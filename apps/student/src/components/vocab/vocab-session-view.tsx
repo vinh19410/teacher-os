@@ -1,26 +1,32 @@
-import type { VocabSessionData } from "@teacher-os/api/contracts";
+import type {
+	VocabSessionCard,
+	VocabSessionData,
+} from "@teacher-os/api/contracts";
 import { LearnSession } from "@teacher-os/api/srs/learn-session";
 import {
 	type QuizResponse,
 	ReviewSession,
 } from "@teacher-os/api/srs/review-session";
 import type { RandomSource } from "@teacher-os/api/srs/rng";
+import { BackButton } from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/button";
+import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Badge } from "@/components/ui/badge";
 import { isHttpError } from "@/lib/query-client";
-import {
-	fetchVocabAudioObjectUrl,
-	postVocabAnswer,
-	postVocabLearnCommit,
-} from "@/lib/repos/vocab";
+import { postVocabAnswer, postVocabLearnCommit } from "@/lib/repos/vocab";
 import { PromptListeningChoice } from "./prompt-listening-choice";
 import { PromptMeaningChoice } from "./prompt-meaning-choice";
 import { PromptSelfCheck } from "./prompt-self-check";
 import { PromptTyping } from "./prompt-typing";
 import { PromptWordChoice } from "./prompt-word-choice";
+import { formatVocabExample } from "./vocab-example";
 import { VocabFeedbackPanel } from "./vocab-feedback-panel";
-import { VocabPronunciationButtons } from "./vocab-pronunciation-buttons";
+import { VocabParaphrasePairsList } from "./vocab-paraphrase-pairs-list";
+import { VocabWordAudioControl } from "./vocab-pronunciation-buttons";
 import { VocabSummary } from "./vocab-summary";
+import { VocabSynonymsList } from "./vocab-synonyms-list";
+import { VocabWordImage } from "./vocab-word-image";
 import { WrongStreakOverlay } from "./wrong-streak-overlay";
 
 interface EngineHolder {
@@ -42,12 +48,14 @@ export function VocabSessionView({
 	mode,
 	rng,
 	onExit,
+	onCardUpdated,
 }: {
 	sessionData: VocabSessionData;
 	sessionNonce?: number;
 	mode?: "learn" | "review";
 	rng?: RandomSource;
-	onExit: () => void;
+	onExit: () => void | Promise<void>;
+	onCardUpdated?: (card: VocabSessionCard) => void;
 }) {
 	const [, setRenderTick] = useState(0);
 	const bumpRender = useCallback(() => setRenderTick((n) => n + 1), []);
@@ -58,6 +66,43 @@ export function VocabSessionView({
 	>("idle");
 	const [deletedDialogOpen, setDeletedDialogOpen] = useState(false);
 	const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+	const [isExiting, setIsExiting] = useState(false);
+	const isExitingRef = useRef(false);
+	const mountedRef = useRef(true);
+	const onCardUpdatedRef = useRef(onCardUpdated);
+	onCardUpdatedRef.current = onCardUpdated;
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
+
+	const handleExitAction = useCallback(() => {
+		if (isExitingRef.current) return;
+		isExitingRef.current = true;
+		let result: void | Promise<void>;
+		try {
+			result = onExit();
+		} catch (err) {
+			isExitingRef.current = false;
+			throw err;
+		}
+		if (result && typeof (result as PromiseLike<void>).then === "function") {
+			setIsExiting(true);
+			void Promise.resolve(result)
+				.catch(() => undefined)
+				.finally(() => {
+					isExitingRef.current = false;
+					if (mountedRef.current) {
+						setIsExiting(false);
+					}
+				});
+		} else {
+			isExitingRef.current = false;
+		}
+	}, [onExit]);
 
 	const pendingTasksRef = useRef<PendingPersistTask[]>([]);
 	// Phản hồi người dùng bấm trong lúc POST chưa xong KHÔNG bị bỏ im lặng —
@@ -127,12 +172,15 @@ export function VocabSessionView({
 						clientLogId,
 						cardId: ev.card.id,
 						execute: async () => {
-							await postVocabLearnCommit({
+							const res = await postVocabLearnCommit({
 								clientLogId,
 								cardId: ev.card.id,
 								gradeGood: ev.gradeGood,
 								durationMs: ev.durationMs,
 							});
+							if (res?.card) {
+								onCardUpdatedRef.current?.(res.card);
+							}
 						},
 					});
 				},
@@ -155,12 +203,15 @@ export function VocabSessionView({
 						clientLogId,
 						cardId: ev.card.id,
 						execute: async () => {
-							await postVocabAnswer({
+							const res = await postVocabAnswer({
 								clientLogId,
 								cardId: ev.card.id,
 								correct: ev.result === "correct",
 								durationMs: ev.durationMs,
 							});
+							if (res?.card) {
+								onCardUpdatedRef.current?.(res.card);
+							}
 						},
 					});
 				},
@@ -302,7 +353,7 @@ export function VocabSessionView({
 	// Keyboard shortcuts: Enter advances feedback when unblocked; Escape prompts exit confirm
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
-			if (deletedDialogOpen || exitConfirmOpen) return;
+			if (deletedDialogOpen || exitConfirmOpen || isExiting) return;
 			if (e.key === "Escape") {
 				if (showEncouragement) return; // overlay chặn mọi input tới khi dismiss
 				if (!finished) {
@@ -329,6 +380,7 @@ export function VocabSessionView({
 		feedback,
 		finished,
 		handleContinue,
+		isExiting,
 		persistStatus,
 		showEncouragement,
 	]);
@@ -342,7 +394,8 @@ export function VocabSessionView({
 				mode={holder.mode}
 				learnSummary={learn?.summary()}
 				reviewSummary={review?.summary()}
-				onBack={onExit}
+				onBack={handleExitAction}
+				exiting={isExiting}
 			/>
 		);
 	}
@@ -359,7 +412,8 @@ export function VocabSessionView({
 			<div className="flex items-center justify-between gap-4">
 				<div>
 					<p className="font-mono text-[11px] text-primary uppercase tracking-[0.2em]">
-						{isLearn ? "Học từ mới" : "Ôn tập SRS"} · {sessionData.deck.title}
+						{isLearn ? "Học từ mới" : "Ôn tập ngắt quãng"} ·{" "}
+						{sessionData.deck.title}
 					</p>
 					<p
 						data-testid="vocab-session-progress"
@@ -368,15 +422,14 @@ export function VocabSessionView({
 						Tiến độ: {done}/{total}
 					</p>
 				</div>
-				<Button
-					type="button"
-					variant="outline"
-					size="sm"
+				<BackButton
+					size="compact"
 					data-testid="vocab-session-exit-btn"
+					disabled={isExiting}
 					onClick={() => setExitConfirmOpen(true)}
 				>
 					Thoát
-				</Button>
+				</BackButton>
 			</div>
 
 			<div
@@ -396,6 +449,7 @@ export function VocabSessionView({
 			{isLearn && currentLearnStep?.kind === "intro" && currentCard ? (
 				<LearnIntroCard
 					card={currentCard}
+					lang={sessionData.deck.lang}
 					isRevealed={isRevealed}
 					introRevealedOnce={introRevealedOnce}
 					disabled={persistStatus !== "idle"}
@@ -410,8 +464,11 @@ export function VocabSessionView({
 					{prompt.kind === "meaningChoice" ? (
 						<PromptMeaningChoice
 							key={`p-${prompt.cardId}-${currentLearnStep?.kind ?? prompt.kind}-${done}`}
+							wordId={currentCard.wordId}
 							word={currentCard.word}
 							ipa={currentCard.ipa}
+							lang={sessionData.deck.lang}
+							hasAudio={currentCard.hasAudio === true}
 							prompt={prompt}
 							disabled={inputDisabled}
 							selectedOption={selectedOption}
@@ -462,9 +519,18 @@ export function VocabSessionView({
 					) : (
 						<PromptSelfCheck
 							key={`p-${prompt.cardId}-${currentLearnStep?.kind ?? prompt.kind}-${done}`}
+							wordId={currentCard.wordId}
 							word={currentCard.word}
 							ipa={currentCard.ipa}
 							translation={currentCard.translation}
+							entryType={currentCard.entryType}
+							pos={currentCard.pos}
+							example={currentCard.example}
+							lang={sessionData.deck.lang}
+							hasAudio={currentCard.hasAudio === true}
+							hasImage={currentCard.hasImage === true}
+							synonyms={currentCard.synonyms}
+							paraphrasePairs={currentCard.paraphrasePairs}
 							isRevealed={isRevealed}
 							disabled={inputDisabled}
 							onReveal={() => {
@@ -479,9 +545,18 @@ export function VocabSessionView({
 					{feedback !== null && prompt.kind !== "selfCheck" ? (
 						<VocabFeedbackPanel
 							result={feedback}
+							wordId={currentCard.wordId}
 							word={currentCard.word}
 							ipa={currentCard.ipa}
 							translation={currentCard.translation}
+							entryType={currentCard.entryType}
+							pos={currentCard.pos}
+							example={currentCard.example}
+							lang={sessionData.deck.lang}
+							hasAudio={currentCard.hasAudio === true}
+							hasImage={currentCard.hasImage === true}
+							synonyms={currentCard.synonyms}
+							paraphrasePairs={currentCard.paraphrasePairs}
 							persistStatus={persistStatus}
 							onContinue={handleContinue}
 							onRetryPersist={() => void runPendingTasks(holder)}
@@ -497,9 +572,18 @@ export function VocabSessionView({
 					persistStatus === "error" ? (
 						<VocabFeedbackPanel
 							result={feedback}
+							wordId={currentCard.wordId}
 							word={currentCard.word}
 							ipa={currentCard.ipa}
 							translation={currentCard.translation}
+							entryType={currentCard.entryType}
+							pos={currentCard.pos}
+							example={currentCard.example}
+							lang={sessionData.deck.lang}
+							hasAudio={currentCard.hasAudio === true}
+							hasImage={currentCard.hasImage === true}
+							synonyms={currentCard.synonyms}
+							paraphrasePairs={currentCard.paraphrasePairs}
 							persistStatus={persistStatus}
 							onContinue={handleContinue}
 							onRetryPersist={() => void runPendingTasks(holder)}
@@ -541,9 +625,21 @@ export function VocabSessionView({
 							<Button
 								type="button"
 								data-testid="vocab-deleted-exit-btn"
-								onClick={onExit}
+								disabled={isExiting}
+								aria-busy={isExiting || undefined}
+								onClick={handleExitAction}
 							>
-								Về trang từ vựng
+								{isExiting ? (
+									<>
+										<Loader2
+											aria-hidden="true"
+											className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
+										/>
+										Đang thoát…
+									</>
+								) : (
+									"Về trang từ vựng"
+								)}
 							</Button>
 						</div>
 					</div>
@@ -569,6 +665,8 @@ export function VocabSessionView({
 							<Button
 								type="button"
 								variant="outline"
+								data-testid="vocab-cancel-exit-btn"
+								disabled={isExiting}
 								onClick={() => setExitConfirmOpen(false)}
 							>
 								Tiếp tục học
@@ -576,9 +674,21 @@ export function VocabSessionView({
 							<Button
 								type="button"
 								data-testid="vocab-confirm-exit-btn"
-								onClick={onExit}
+								disabled={isExiting}
+								aria-busy={isExiting || undefined}
+								onClick={handleExitAction}
 							>
-								Thoát phiên
+								{isExiting ? (
+									<>
+										<Loader2
+											aria-hidden="true"
+											className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
+										/>
+										Đang thoát…
+									</>
+								) : (
+									"Thoát phiên"
+								)}
 							</Button>
 						</div>
 					</div>
@@ -588,8 +698,17 @@ export function VocabSessionView({
 	);
 }
 
+function formatPos(pos?: string | null): string | null {
+	const trimmed = pos?.trim();
+	if (!trimmed) return null;
+	return trimmed.startsWith("(") && trimmed.endsWith(")")
+		? trimmed
+		: `(${trimmed})`;
+}
+
 function LearnIntroCard({
 	card,
+	lang,
 	isRevealed,
 	introRevealedOnce,
 	disabled,
@@ -597,36 +716,15 @@ function LearnIntroCard({
 	onContinue,
 }: {
 	card: VocabSessionData["cards"][number];
+	lang?: string;
 	isRevealed: boolean;
 	introRevealedOnce: boolean;
 	disabled: boolean;
 	onReveal: () => void;
 	onContinue: () => void;
 }) {
-	const [audioUrl, setAudioUrl] = useState<string | null>(null);
-
-	useEffect(() => {
-		if (!card.audioKey && !card.hasAudio) {
-			setAudioUrl(null);
-			return;
-		}
-		const controller = new AbortController();
-		let created: string | null = null;
-		fetchVocabAudioObjectUrl(card.wordId, controller.signal)
-			.then((url) => {
-				if (controller.signal.aborted) {
-					URL.revokeObjectURL(url);
-					return;
-				}
-				created = url;
-				setAudioUrl(url);
-			})
-			.catch(() => undefined);
-		return () => {
-			controller.abort();
-			if (created) URL.revokeObjectURL(created);
-		};
-	}, [card.audioKey, card.hasAudio, card.wordId]);
+	const formattedPos = formatPos(card.pos);
+	const displayExample = formatVocabExample(card.example);
 
 	return (
 		<div data-testid="vocab-learn-intro" className="space-y-6">
@@ -634,37 +732,90 @@ function LearnIntroCard({
 				<p className="font-mono text-[11px] text-primary uppercase tracking-[0.2em]">
 					Làm quen từ mới
 				</p>
+				{card.hasImage ? (
+					<VocabWordImage
+						wordId={card.wordId}
+						alt={card.word}
+						hasImage={card.hasImage}
+						size="card"
+						testId="vocab-intro-image"
+					/>
+				) : null}
 				<p
 					data-testid="vocab-intro-word"
 					className="font-extrabold text-3xl text-foreground tracking-[-0.03em]"
 				>
 					{card.word}
 				</p>
+				{card.entryType === "word" ||
+				card.entryType === "chunk" ||
+				formattedPos ? (
+					<div className="flex flex-wrap items-center justify-center gap-2">
+						{card.entryType === "chunk" ? (
+							<Badge variant="secondary" data-testid="vocab-intro-entry-type">
+								Chunk
+							</Badge>
+						) : card.entryType === "word" ? (
+							<Badge variant="outline" data-testid="vocab-intro-entry-type">
+								Word
+							</Badge>
+						) : null}
+						{formattedPos ? (
+							<span
+								data-testid="vocab-intro-pos"
+								className="font-mono text-muted-foreground text-xs"
+							>
+								{formattedPos}
+							</span>
+						) : null}
+					</div>
+				) : null}
 				{card.ipa ? (
 					<p className="font-mono text-muted-foreground text-sm">{card.ipa}</p>
 				) : null}
 
-				{audioUrl ? (
-					<div className="flex justify-center pt-2">
-						<VocabPronunciationButtons
-							src={audioUrl}
-							testIdPrefix="vocab-intro-audio"
-							disabled={disabled}
-						/>
-					</div>
-				) : null}
+				<div className="flex justify-center pt-1">
+					<VocabWordAudioControl
+						wordId={card.wordId}
+						word={card.word}
+						lang={lang}
+						hasAudio={card.hasAudio === true}
+						testIdPrefix="vocab-intro-audio"
+						disabled={disabled}
+					/>
+				</div>
 
 				{isRevealed ? (
-					<div className="mt-4 border-border border-t pt-4">
-						<p className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.15em]">
-							Nghĩa tiếng Việt
-						</p>
-						<p
-							data-testid="vocab-intro-translation"
-							className="mt-1 font-semibold text-foreground text-xl"
-						>
-							{card.translation}
-						</p>
+					<div className="mt-4 space-y-3 border-border border-t pt-4">
+						<div>
+							<p className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.15em]">
+								Nghĩa tiếng Việt
+							</p>
+							<p
+								data-testid="vocab-intro-translation"
+								className="mt-1 font-semibold text-foreground text-xl"
+							>
+								{card.translation}
+							</p>
+						</div>
+						{displayExample ? (
+							<p
+								data-testid="vocab-intro-example"
+								className="text-muted-foreground text-sm italic"
+							>
+								{displayExample}
+							</p>
+						) : null}
+						<VocabSynonymsList
+							synonyms={card.synonyms}
+							align="center"
+							testId="vocab-intro-synonyms"
+						/>
+						<VocabParaphrasePairsList
+							paraphrasePairs={card.paraphrasePairs}
+							align="center"
+							testId="vocab-intro-paraphrase-pairs"
+						/>
 					</div>
 				) : (
 					<p className="pt-2 font-mono text-muted-foreground text-xs">

@@ -3,7 +3,10 @@ import type {
 	AssignmentSkill,
 	AssignmentWritingSection,
 	AttendanceStatus,
+	ClassAssignmentTargetScope,
+	ClassStatus,
 	ClassType,
+	GradingScale,
 	KernelAssignmentTestRow,
 	KernelEnrollmentRow,
 	KernelEventRow,
@@ -12,8 +15,11 @@ import type {
 	KernelHolidaySummary,
 	KernelViewer,
 	KernelVocabDeckRow,
+	KernelVocabGroupRow,
 	KernelVocabSuggestionRow,
 } from "@teacher-os/api/contracts";
+import { classTypeUsesBand } from "@teacher-os/api/contracts";
+import type { SyllabusBankMaterialRef } from "@teacher-os/api/material-contracts";
 
 export interface Student {
 	id: string;
@@ -27,6 +33,8 @@ export interface Student {
 	/** false = chưa có gói (tạo không lớp — D2): pkg là ZERO_PKG, view render "Chưa có gói". */
 	hasPackage: boolean;
 	parent: { name: string; phone: string };
+	/** Điểm đầu vào tự do ("" = chưa có). */
+	entryScore?: string;
 	targetBand: string;
 	skills: string[];
 	examDate: string;
@@ -59,6 +67,8 @@ export interface Lesson {
 	 * tab scopes rows by it (studentIds filtering breaks for multi-class
 	 * students, issue #83). */
 	classId: string;
+	/** Owning enrollment — maps 1:1 from KernelLessonRow.enrollmentId; optional for synthetic test fixtures. */
+	enrollmentId?: string;
 	sid: string;
 	day: number;
 	time: string;
@@ -86,6 +96,7 @@ export interface AssignmentPrompt {
 	genre: string;
 	title: string;
 	band: string;
+	level?: string;
 	source: string;
 	prompt: string;
 	intro?: string;
@@ -94,11 +105,15 @@ export interface AssignmentPrompt {
 	cueTopic?: string;
 	cuePoints?: string;
 	audioName?: string;
+	audioUrl?: string;
+	hasAudio?: boolean;
 	/** Diagram image URL (https-only) — diagram prompts render it (#269). */
 	imageUrl?: string;
 	questions?: AssignmentQuestion[];
 	/** Phase-02 FR7 — structured option bank (labeled choice list). */
 	optionBank?: string[];
+	/** Speaking-only suggested chunks (Word Bank). */
+	wordBank?: string[];
 	note: string;
 	status: "draft" | "ready";
 	/** #574: phần Writing đính kèm của đề tự chấm (null = đề đơn kỹ năng). */
@@ -116,6 +131,10 @@ export interface ClassAssignment {
 	title: string;
 	due: string;
 	dueAt?: string | null;
+	sessionDate?: string | null;
+	targetScope?: ClassAssignmentTargetScope;
+	hasGradableTask?: boolean;
+	inProgressCount?: number;
 	note: string;
 	createdAt: string;
 	targets: Array<{
@@ -125,6 +144,9 @@ export interface ClassAssignment {
 		attemptId?: string | null;
 		gradedAt?: string | null;
 		band?: number | null;
+		gradeScale?: GradingScale | null;
+		correctCount?: number | null;
+		totalQuestions?: number | null;
 	}>;
 }
 
@@ -201,11 +223,28 @@ export interface ClassGroup {
 	/** Raw string: JSON `{days,start,end}` (new) or legacy free text. */
 	schedule: string;
 	sessionsDone: number;
+	/** Buổi đã diễn ra (theo ngày hoặc đã điểm danh), tách khỏi `sessionsDone`. */
+	sessionsElapsed?: number;
 	sessionsTotal: number;
-	status: string;
+	status: ClassStatus;
 	startDate: string;
 	tuitionFee: number | null;
 	notes: string;
+	schedulingMode?: "auto" | "manual" | string;
+	openingConfirmedAt?: string | null;
+	openingNote?: string;
+	openingAnnouncementVersion?: number;
+	openingNotifiedStudentIds?: string[];
+}
+
+export interface ClassSessionItem {
+	id: string;
+	classId: string;
+	date: string;
+	time: string;
+	dur: number;
+	topic: string;
+	zoom: string;
 }
 
 export type SyllabusLessonStatus = "done" | "current" | "upcoming";
@@ -216,6 +255,8 @@ export interface SyllabusLesson {
 	title: string;
 	objectives: string;
 	materials: string;
+	/** Tài liệu ngân hàng gắn trên bài (#655) — vắng mặt với snapshot cũ. */
+	bankMaterials?: SyllabusBankMaterialRef[];
 	kind: SyllabusLessonKind;
 	status: SyllabusLessonStatus;
 }
@@ -240,7 +281,7 @@ export interface Syllabus {
 	modules: SyllabusModule[];
 }
 
-/** Template giáo trình dùng chung — `classId` chắc chắn null (issue #394). */
+/** Mẫu giáo trình dùng chung — `classId` chắc chắn null (issue #394). */
 export type SyllabusTemplate = Syllabus & { classId: null };
 
 /** Giáo trình của một lớp — bản copy với `classId` trỏ đúng lớp đó (issue #394). */
@@ -260,6 +301,7 @@ export interface MockData {
 	/** TOS-17 (#451): quyền tài chính của thành viên hiện tại; mặc định cho phép
 	 * trong fixture cũ khi không truyền. */
 	viewer?: KernelViewer;
+	classSessions?: ClassSessionItem[];
 }
 
 export type KernelHydratedData = Pick<
@@ -283,6 +325,8 @@ export type KernelHydratedData = Pick<
 	/** Full-test builder: full tests (parts đã group theo test);
 	 * MockData itself has no such collection. */
 	assignmentTests: KernelAssignmentTestRow[];
+	/** Danh mục nhóm bộ từ vựng theo org. */
+	vocabGroups: KernelVocabGroupRow[];
 	/** Student Vocab SRS (#359): deck list (aggregate wordCount) cho trang lớp. */
 	vocabDecks: KernelVocabDeckRow[];
 	/** Pending vocab suggestions (#363): danh sách gợi ý đang chờ học viên phản hồi. */
@@ -291,10 +335,13 @@ export type KernelHydratedData = Pick<
 	holidays: KernelHolidaySummary[];
 	holidayShifts: KernelHolidayShiftRow[];
 	holidayCancels: KernelHolidayCancelRow[];
+	absenceShifts?: import("@teacher-os/api/contracts").KernelAbsenceShiftRow[];
 	/** TOS-14 (#447): sự kiện vận hành ngoài lịch lớp (org_event). */
 	events: KernelEventRow[];
 	/** TOS-17 (#451): ngữ cảnh quyền tài chính của thành viên hiện tại. */
 	viewer?: KernelViewer;
+	classSessions?: ClassSessionItem[];
+	sessionMeetings?: import("@teacher-os/api/contracts").KernelSessionMeetingRow[];
 };
 
 export const dayNames = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
@@ -307,7 +354,9 @@ export const CLASS_TYPE_LABELS: Record<ClassType, string> = {
 
 /** One-line class summary: "Band 7.0 · Writing, Speaking · Online". */
 export function classMeta(c: ClassGroup): string {
-	return [c.level, c.skills.join(", "), c.mode].filter(Boolean).join(" · ");
+	return [classTypeUsesBand(c.type) ? c.level : "", c.skills.join(", "), c.mode]
+		.filter(Boolean)
+		.join(" · ");
 }
 export function fmtVND(n: number): string {
 	return `${n.toLocaleString("vi-VN")}đ`;
@@ -330,5 +379,5 @@ export function initials(name: string): string {
 		: (parts[parts.length - 2][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 export function isAlmostOut(s: Student): boolean {
-	return s.pkg.remaining <= 3;
+	return s.hasPackage && s.pkg.total > 0 && s.pkg.remaining <= 3;
 }

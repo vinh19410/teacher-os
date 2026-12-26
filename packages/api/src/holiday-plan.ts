@@ -33,9 +33,12 @@ import {
 import { addDaysISO } from "./vietnam-date";
 
 export interface PlanLessonRow {
+	id?: string;
 	date: string | null;
 	status: string;
 	enrollmentId: string;
+	/** #948: buổi bù cá nhân từ `attendance_absence_shift` — giữ trong `occupiedDates` nhưng không đưa vào `classShifts`. */
+	isAbsenceMakeup?: boolean;
 }
 
 export interface PlanClassInput {
@@ -170,7 +173,8 @@ export function planHolidayShift(input: PlanInput): PlanResult {
 		const classShifts: ShiftSeed[] = [];
 		for (const date of dates) {
 			if (date < fromDate || date > toDate) continue;
-			const rows = byDate.get(date) ?? [];
+			const rows = (byDate.get(date) ?? []).filter((r) => !r.isAbsenceMakeup);
+			if (rows.length === 0) continue;
 			const ordinal = ordinalByDate.get(date);
 			if (ordinal === undefined) continue; // mọi dòng cancelled/holiday
 			const hasSettled = rows.some(

@@ -7,7 +7,16 @@
 		"./app": "./src/app.ts",
 		"./session": "./src/session.ts",
 		"./lib/exam-import/fake-extractor": "./src/lib/exam-import/fake-extractor.ts",
-		"./lib/ai-grading/fake-grader": "./src/lib/ai-grading/fake-grader.ts"
+		"./lib/ai-grading/fake-grader": "./src/lib/ai-grading/fake-grader.ts",
+		"./lib/comment-suggestion/fake-comment-suggester": "./src/lib/comment-suggestion/fake-comment-suggester.ts",
+		"./lib/placement-ai/fake-grader": "./src/lib/placement-ai/fake-grader.ts",
+		"./lib/quiz-explanation/fake-generator": "./src/lib/quiz-explanation/fake-generator.ts",
+		"./lib/speaking-analysis/fake-analyzer": "./src/lib/speaking-analysis/fake-analyzer.ts",
+		"./lib/study-pack-audio": "./src/lib/study-pack-audio.ts",
+		"./lib/vocab/fake-audio-generator": "./src/lib/vocab/fake-audio-generator.ts",
+		"./lib/vocab/fake-image-generator": "./src/lib/vocab/fake-image-generator.ts",
+		"./lib/zoom/fake-zoom-client": "./src/lib/zoom/fake-zoom-client.ts",
+		"./lib/zoom/session-zoom-service": "./src/lib/zoom/session-zoom-service.ts"
 	},
 	"scripts": {
 		"build": "tsdown",
@@ -17,6 +26,7 @@
 		"compile": "bun build --compile --minify --sourcemap --bytecode ./src/index.ts --outfile server"
 	},
 	"dependencies": {
+		"@modelcontextprotocol/server": "^2.4.0",
 		"@teacher-os/api": "workspace:*",
 		"@teacher-os/auth": "workspace:*",
 		"@teacher-os/db": "workspace:*",
@@ -31,6 +41,7 @@
 	"devDependencies": {
 		"@cloudflare/workers-types": "catalog:",
 		"@libsql/client": "catalog:",
+		"@modelcontextprotocol/client": "^2.4.0",
 		"@teacher-os/config": "workspace:*",
 		"@types/node": "catalog:",
 		"tsdown": "^0.22.14",

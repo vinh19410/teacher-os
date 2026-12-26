@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { signUpViaUi } from "./helpers";
+import { signUpViaApi } from "./helpers";
 
 const REPORT_DIR = path.resolve(
 	process.cwd(),
@@ -23,9 +23,9 @@ const VIEWPORTS = [
 test("Modal 'Tạo syllabus mới' spacing và DOM measurements trên 3 viewports (issue #416)", async ({
 	page,
 }) => {
-	await signUpViaUi(page);
+	await signUpViaApi(page);
 
-	await page.goto("/syllabus");
+	await page.goto("/teacher/syllabus");
 	await page.getByRole("button", { name: "+ Tạo syllabus" }).click();
 
 	const dialog = page.getByRole("dialog");
@@ -83,12 +83,12 @@ test("Modal 'Tạo syllabus mới' spacing và DOM measurements trên 3 viewport
 		expect(metrics).not.toBeNull();
 		if (!metrics) return;
 
-		// Root font-size là 14px (globals.css:222) -> gap-4 = 1rem = 14px chuẩn
+		// Root font-size là 16px (mặc định trình duyệt) -> gap-4 = 1rem = 16px chuẩn
 		for (const g of metrics.gaps) {
-			expect(g.gap).toBe(14);
+			expect(g.gap).toBe(16);
 		}
-		// Label -> control trong Field: gap-2 = 0.5rem = 7px chuẩn
-		expect(metrics.labelToControl).toBe(7);
+		// Label -> control trong Field: gap-2 = 0.5rem = 8px chuẩn
+		expect(metrics.labelToControl).toBe(8);
 	}
 	// 1. Khi chưa có lỗi/notice: wrapper trạng thái rỗng và bị ẩn hoàn toàn (empty:hidden)
 	const emptyHiddenState = await dialog.evaluate((d) => {
@@ -107,8 +107,8 @@ test("Modal 'Tạo syllabus mới' spacing và DOM measurements trên 3 viewport
 	const alert = dialog.getByRole("alert").first();
 	await expect(alert).toBeVisible();
 
-	// 3. Khi có lỗi: Field error nằm trong Field (gap-2 = 7px dưới input, 14px đến field sau)
-	// Và wrapper lỗi submit (div.empty:hidden) hiện ra cách field trước 14px (gap-4)
+	// 3. Khi có lỗi: Field error nằm trong Field (gap-2 = 8px dưới input, 16px đến field sau)
+	// Và wrapper lỗi submit (div.empty:hidden) hiện ra cách field trước 16px (gap-4)
 	const errorMetrics = await dialog.evaluate((d) => {
 		const firstField = d.querySelector("form")?.firstElementChild;
 		const input = firstField?.querySelector("input");
@@ -146,10 +146,10 @@ test("Modal 'Tạo syllabus mới' spacing và DOM measurements trên 3 viewport
 
 	expect(errorMetrics).not.toBeNull();
 	if (errorMetrics) {
-		expect(errorMetrics.inputToAlert).toBe(7);
-		expect(errorMetrics.alertToNextField).toBe(14);
+		expect(errorMetrics.inputToAlert).toBe(8);
+		expect(errorMetrics.alertToNextField).toBe(16);
 		expect(errorMetrics.wrapperDisplay).toBe("flex");
-		expect(errorMetrics.wrapperGap).toBe(14);
+		expect(errorMetrics.wrapperGap).toBe(16);
 	}
 
 	await dialog.screenshot({
@@ -164,9 +164,9 @@ test("Modal 'Tạo syllabus mới' spacing và DOM measurements trên 3 viewport
 test("Modal 'Tạo lớp mới' TemplatePicker 'Lớp trống' không bị khoảng hở kép (issue #416)", async ({
 	page,
 }) => {
-	await signUpViaUi(page);
+	await signUpViaApi(page);
 
-	await page.goto("/classes");
+	await page.goto("/teacher/classes");
 	await page.getByRole("button", { name: "+ Tạo lớp" }).click();
 
 	const dialog = page.getByRole("dialog");
@@ -185,7 +185,7 @@ test("Modal 'Tạo lớp mới' TemplatePicker 'Lớp trống' không bị kho�
 			if (!form) return null;
 			const children = Array.from(form.children);
 			const templateIdx = children.findIndex((c) =>
-				c.textContent?.includes("Template giáo trình"),
+				c.textContent?.includes("Mẫu giáo trình"),
 			);
 			if (templateIdx === -1 || templateIdx >= children.length - 1) return null;
 			const templateEl = children[templateIdx];
@@ -202,8 +202,8 @@ test("Modal 'Tạo lớp mới' TemplatePicker 'Lớp trống' không bị kho�
 
 		expect(templateGap).not.toBeNull();
 		if (templateGap) {
-			// gap-4 = 1rem = 14px (root font-size 14px)
-			expect(templateGap.gap).toBe(14);
+			// gap-4 = 1rem = 16px (root font-size 16px)
+			expect(templateGap.gap).toBe(16);
 		}
 	}
 
@@ -211,15 +211,15 @@ test("Modal 'Tạo lớp mới' TemplatePicker 'Lớp trống' không bị kho�
 	await expect(dialog).toBeHidden();
 });
 
-test("Modal 'Mời học viên' (form đã bỏ class trùng) nhận đúng gap-4 = 14px từ Modal body", async ({
+test("Modal 'Thêm học viên mới' trên /students nhận đúng gap-4 = 16px từ Modal body wrapper (#716)", async ({
 	page,
-}) => {
-	await signUpViaUi(page);
+}, testInfo) => {
+	await signUpViaApi(page);
 
-	await page.goto("/students");
-	await page.getByRole("button", { name: "Mời học viên" }).click();
+	await page.goto("/teacher/students");
+	await page.getByRole("button", { name: "Thêm học viên" }).first().click();
 
-	const dialog = page.getByRole("dialog");
+	const dialog = page.getByRole("dialog", { name: "Thêm học viên mới" });
 	await expect(dialog).toBeVisible();
 
 	for (const vp of VIEWPORTS) {
@@ -227,34 +227,36 @@ test("Modal 'Mời học viên' (form đã bỏ class trùng) nhận đúng gap-
 		await page.waitForTimeout(100);
 
 		await dialog.screenshot({
-			path: path.join(REPORT_DIR, `invite-student-${vp.name}.png`),
+			path: testInfo.outputPath(`add-student-${vp.name}.png`),
 		});
 
-		const gaps = await dialog.evaluate((d) => {
-			const form = d.querySelector("form#invite-student-form");
+		const metrics = await dialog.evaluate((d) => {
+			const form = d.querySelector("form");
 			if (!form) return null;
+			const rowGap = window.getComputedStyle(form).rowGap;
 			const children = Array.from(form.children).filter(
 				(el) =>
 					(el as HTMLElement).offsetWidth > 0 &&
 					(el as HTMLElement).offsetHeight > 0,
 			);
-			const measured: number[] = [];
+			const gaps: number[] = [];
 			for (let i = 0; i < children.length - 1; i++) {
 				const c1 = children[i];
 				const c2 = children[i + 1];
 				if (!c1 || !c2) continue;
 				const r1 = c1.getBoundingClientRect();
 				const r2 = c2.getBoundingClientRect();
-				measured.push(Math.round(r2.top - r1.bottom));
+				gaps.push(Math.round(r2.top - r1.bottom));
 			}
-			return measured;
+			return { rowGap, gaps };
 		});
 
-		expect(gaps).not.toBeNull();
-		if (gaps) {
-			for (const gap of gaps) {
-				// 14px chuẩn gap-4
-				expect(gap).toBe(14);
+		expect(metrics).not.toBeNull();
+		if (metrics) {
+			// Modal body wrapper ([&>form]:gap-4) ép form nhận gap-4 = 1rem = 16px (root font-size 16px)
+			expect(metrics.rowGap).toBe("16px");
+			for (const gap of metrics.gaps) {
+				expect(gap).toBe(16);
 			}
 		}
 	}

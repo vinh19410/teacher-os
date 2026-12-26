@@ -48,16 +48,24 @@ vi.mock("@/lib/data-store", () => ({
 	useData: () => dataFixture,
 }));
 
-import type { ComposerValue } from "@/components/assignments/prompt-composer";
-import type { PreviewDraft } from "@/lib/assignment-preview-draft";
 import {
 	actionCopyFor,
 	missingRequirementsFor,
-	NewAssignmentPage,
-	NewAssignmentRoute,
 	previewDraftFrom,
-	Route,
-} from "./new";
+} from "@/components/assignments/new-assignment-helpers";
+import type { ComposerValue } from "@/components/assignments/prompt-composer";
+import type { PreviewDraft } from "@/lib/assignment-preview-draft";
+import { Route } from "./new";
+
+const NewAssignmentPage =
+	(
+		Route as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(Route as unknown as { component: React.ComponentType }).component;
+const NewAssignmentRoute = NewAssignmentPage;
 
 describe("NewAssignmentRoute (#218 v5)", () => {
 	it("renders design v5 structure with 4 skills and a blank form", () => {
@@ -68,7 +76,7 @@ describe("NewAssignmentRoute (#218 v5)", () => {
 		expect(html).toContain("Reading");
 		expect(html).toContain("Listening");
 		expect(html).toContain("Speaking");
-		expect(html).toContain("Task 2 · 250 từ");
+		expect(html).toContain("Bài 2 · 250 từ");
 		expect(html).toContain("Discuss both views");
 		expect(html).toContain("Đặt tên đề rồi lưu vào ngân hàng.");
 		expect(html).toContain("Trạng thái");
@@ -114,6 +122,7 @@ describe("NewAssignmentRoute (#218 v5)", () => {
 			audioName: "",
 			imageUrl: "",
 			optionBank: [],
+			wordBank: [],
 			note: "",
 			items: [],
 		};
@@ -394,6 +403,7 @@ describe("NewAssignmentRoute (#218 v5)", () => {
 			audioName: "",
 			imageUrl: "",
 			optionBank: [],
+			wordBank: [],
 			items: [],
 			note: "",
 			status: "ready",
@@ -425,6 +435,7 @@ describe("NewAssignmentRoute (#218 v5)", () => {
 			audioName: "",
 			imageUrl: "",
 			optionBank: [],
+			wordBank: [],
 			items: [],
 			note: "",
 		};
@@ -475,19 +486,57 @@ describe("NewAssignmentRoute (#218 v5)", () => {
 			expect(missing[0].fieldId).toBe("assignment-field-image");
 		});
 
-		it("ignores stale imageUrl on non-image types to avoid dead-end validation (#581)", () => {
-			const readingTfngWithStaleImg: ComposerValue = {
+		it("ignores stale imageUrl on non-image listening/form type to avoid dead-end validation (#581)", () => {
+			const listeningFormWithStaleImg: ComposerValue = {
+				...blankWritingReady,
+				skill: "listening",
+				part: "s1",
+				type: "form",
+				title: "Listening Test",
+				audioName: "track.mp3",
+				imageUrl: "http://insecure.com/old.png",
+				items: [{ stem: "Q1", answer: "yes", opts: null, alts: "" }],
+			};
+			const missing = missingRequirementsFor(
+				listeningFormWithStaleImg,
+				"draft",
+			);
+			expect(missing.some((m) => m.id === "imageUrl")).toBe(false);
+		});
+
+		it("validates optional reading passage illustration URL on non-diagram reading", () => {
+			const baseReading: ComposerValue = {
 				...blankWritingReady,
 				skill: "reading",
 				part: "p1",
 				type: "tfng",
 				title: "Reading Test",
 				passage: "<p>Passage</p>",
-				imageUrl: "http://insecure.com/old.png",
-				items: [{ stem: "Q1", answer: "", opts: null, alts: "" }],
+				items: [{ stem: "Q1", answer: "TRUE", opts: null, alts: "" }],
 			};
-			const missing = missingRequirementsFor(readingTfngWithStaleImg, "draft");
-			expect(missing.some((m) => m.id === "imageUrl")).toBe(false);
+			expect(
+				missingRequirementsFor({ ...baseReading, imageUrl: "" }, "ready").some(
+					(m) => m.id === "imageUrl",
+				),
+			).toBe(false);
+			expect(
+				missingRequirementsFor(
+					{ ...baseReading, imageUrl: "/public/library-images/hw-1.webp" },
+					"ready",
+				).some((m) => m.id === "imageUrl"),
+			).toBe(false);
+			expect(
+				missingRequirementsFor(
+					{ ...baseReading, imageUrl: "https://cdn.example.com/pic.webp" },
+					"ready",
+				).some((m) => m.id === "imageUrl"),
+			).toBe(false);
+			const bad = missingRequirementsFor(
+				{ ...baseReading, imageUrl: "http://insecure.com/pic.png" },
+				"draft",
+			);
+			expect(bad.map((m) => m.id)).toEqual(["imageUrl"]);
+			expect(bad[0].fieldId).toBe("assignment-field-image");
 		});
 
 		it("requires audio file for listening in ready status", () => {
@@ -589,10 +638,25 @@ describe("NewAssignmentRoute (#218 v5)", () => {
 						type: "form",
 						title: "Listening Section 1",
 						audioName: "section1.mp3",
+						audioFileId: "123e4567-e89b-12d3-a456-426614174000.mp3",
 						items: [{ stem: "Q1", answer: "A", opts: null, alts: "" }],
 					},
 					status: "ready",
 					expectedValid: true,
+				},
+				{
+					desc: "listening ready with only audioName (no audioFileId/hasSavedAudio) is invalid",
+					value: {
+						...blankWritingReady,
+						skill: "listening",
+						part: "s1",
+						type: "form",
+						title: "Listening Section 1 Legacy",
+						audioName: "section1.mp3",
+						items: [{ stem: "Q1", answer: "A", opts: null, alts: "" }],
+					},
+					status: "ready",
+					expectedValid: false,
 				},
 				{
 					desc: "listening ready missing audio is invalid",
@@ -764,6 +828,7 @@ describe("previewDraftFrom — preview payload parity (phase-01 FR6 bug fix)", (
 		audioName: "sec1.mp3",
 		imageUrl: "",
 		optionBank: [],
+		wordBank: [],
 		note: "",
 		items: [{ stem: "Name:", answer: "Clarke", opts: null, alts: "" }],
 	};
@@ -771,6 +836,19 @@ describe("previewDraftFrom — preview payload parity (phase-01 FR6 bug fix)", (
 	it("carries transcript so the preview round trip cannot drop it", () => {
 		const draft = previewDraftFrom(full, "draft");
 		expect(draft.transcript).toBe("W: Good morning…");
+	});
+
+	it("carries listening audioFileId, hasSavedAudio, and savedPromptId through previewDraftFrom", () => {
+		const withAudio: ComposerValue = {
+			...full,
+			audioFileId: "123e4567-e89b-12d3-a456-426614174000.mp3",
+			hasSavedAudio: true,
+			savedPromptId: "prompt-listen-1",
+		};
+		const draft = previewDraftFrom(withAudio, "ready");
+		expect(draft.audioFileId).toBe("123e4567-e89b-12d3-a456-426614174000.mp3");
+		expect(draft.hasSavedAudio).toBe(true);
+		expect(draft.savedPromptId).toBe("prompt-listen-1");
 	});
 
 	it("carries the option bank so the preview round trip cannot drop it (phase-02 FR7)", () => {
@@ -834,6 +912,7 @@ describe("hybrid writing section validation & preview handoff (#574)", () => {
 			audioName: "",
 			imageUrl: "",
 			optionBank: [],
+			wordBank: [],
 			note: "",
 			items: [
 				{ stem: "She ___ home.", answer: "B", opts: ["go", "goes"], alts: "" },
@@ -978,6 +1057,7 @@ describe("NewAssignmentRoute — class-based default band (#585)", () => {
 			audioName: "",
 			imageUrl: "",
 			optionBank: [],
+			wordBank: [],
 			note: "",
 			items: [],
 			writing: null,
@@ -1036,7 +1116,7 @@ describe("NewAssignmentRoute — edit mode via promptId (#614)", () => {
 
 		// Skill & part are static chips, not interactive ChipFilter options
 		expect(html).toContain("Writing Academic");
-		expect(html).toContain("Task 2 · 250 từ");
+		expect(html).toContain("Bài 2 · 250 từ");
 
 		// Clean up
 		searchFixture.current = {};

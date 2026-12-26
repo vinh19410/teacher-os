@@ -1,3 +1,7 @@
+import {
+	lessonStatusForAttendance,
+	normalizeClassLevel,
+} from "@teacher-os/api/contracts";
 import type { CurriculumTarget, KernelAction } from "./data-actions";
 import type {
 	ClassGroup,
@@ -66,6 +70,21 @@ export function reducer(state: MockData, action: KernelAction): MockData {
 				),
 			};
 		}
+		case "set-lesson-attendance": {
+			return {
+				...state,
+				lessons: state.lessons.map((l) =>
+					l.id === action.lessonId
+						? {
+								...l,
+								status: lessonStatusForAttendance(action.attendance),
+								attendance: action.attendance,
+								attendanceNote: action.note,
+							}
+						: l,
+				),
+			};
+		}
 		case "cancel-lesson": {
 			return {
 				...state,
@@ -97,7 +116,11 @@ export function reducer(state: MockData, action: KernelAction): MockData {
 		case "add-comment-bank":
 		case "create-report":
 		case "create-assignment-prompt":
+		case "delete-assignment-prompt":
+		case "replace-assignment-prompt":
 		case "assign-class-prompt":
+		case "assign-class-prompts-bulk":
+		case "add-class-assignment-targets":
 		case "record-invoice-payment":
 		case "add-student":
 			// #450 / #508: figures come from the post-write snapshot refresh — the
@@ -134,7 +157,7 @@ export function reducer(state: MockData, action: KernelAction): MockData {
 			const cls: ClassGroup = {
 				id: uid("c"),
 				name: action.payload.name,
-				level: action.payload.level,
+				level: normalizeClassLevel(action.payload.type, action.payload.level),
 				type: action.payload.type,
 				skills: action.payload.type === "ielts" ? action.payload.skills : [],
 				mode: action.payload.mode,
@@ -162,7 +185,7 @@ export function reducer(state: MockData, action: KernelAction): MockData {
 				id: action.payload.id,
 				name: action.payload.name,
 				type: action.payload.type,
-				level: action.payload.level,
+				level: normalizeClassLevel(action.payload.type, action.payload.level),
 				skills: action.payload.skills,
 				description: action.payload.description,
 				totalLessons: action.payload.totalLessons,
@@ -340,6 +363,42 @@ export function reducer(state: MockData, action: KernelAction): MockData {
 			};
 		}
 
+		case "update-class": {
+			const { payload } = action;
+			return {
+				...state,
+				classes: state.classes.map((c) => {
+					if (c.id !== action.classId) return c;
+					return {
+						...c,
+						name: payload.name,
+						type: payload.type,
+						level: normalizeClassLevel(payload.type, payload.level),
+						skills: payload.type === "ielts" ? payload.skills : [],
+						mode: payload.mode,
+						tuitionFee:
+							payload.tuitionFee !== undefined
+								? payload.tuitionFee
+								: c.tuitionFee,
+						schedule:
+							payload.schedule !== undefined
+								? JSON.stringify({
+										...payload.schedule,
+										days: [...new Set(payload.schedule.days)].sort(
+											(a, b) => a - b,
+										),
+									})
+								: c.schedule,
+						startDate:
+							payload.startDate !== undefined ? payload.startDate : c.startDate,
+						sessionsTotal:
+							payload.sessionsTotal !== undefined
+								? payload.sessionsTotal
+								: c.sessionsTotal,
+					};
+				}),
+			};
+		}
 		case "update-class-notes": {
 			return {
 				...state,
@@ -355,6 +414,14 @@ export function reducer(state: MockData, action: KernelAction): MockData {
 					c.id === action.payload.classId
 						? { ...c, tuitionFee: action.payload.tuitionFee }
 						: c,
+				),
+			};
+		}
+		case "update-class-status": {
+			return {
+				...state,
+				classes: state.classes.map((c) =>
+					c.id === action.classId ? { ...c, status: action.status } : c,
 				),
 			};
 		}

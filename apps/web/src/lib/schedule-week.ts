@@ -16,16 +16,20 @@
 
 import {
 	findClassOccurrence,
+	lessonWeekdayFromISO,
 	type OccurrenceSidState,
 	projectClassSessions,
 	sessionStatus,
 } from "@/lib/class-sessions";
 import type {
 	ClassGroup,
+	ClassSessionItem,
 	Lesson,
 	LessonStatus,
 	LessonType,
+	Syllabus,
 } from "@/lib/mock-data";
+import { splitSyllabi } from "@/lib/repos/syllabus";
 
 /** Real lessons for one weekday column of the viewed week. */
 export function selectWeekColumnLessons(
@@ -183,21 +187,68 @@ export interface ProjectedWeekBlock {
  * Projected (display-only) blocks for the viewed week from every class that
  * has zero lesson rows. Classes with any real row are skipped entirely — the
  * projection never mixes with persisted rows.
+ *
+ * Issue #649: manual classes (`schedulingMode: "manual"`) skip the schedule
+ * skeleton projection — their real occurrences come from `classSessions`
+ * (optional 4th arg) and fall on the teacher-chosen dates, not the weekday
+ * skeleton. Without that arg a manual class simply renders no projected
+ * block (its sessions still show on the class tab).
  */
 export function selectProjectedWeekBlocks(
 	classes: readonly ClassGroup[],
 	lessons: readonly Lesson[],
 	dates: readonly string[],
+	classSessions: readonly ClassSessionItem[] = [],
+	syllabi?: readonly Syllabus[],
 ): ProjectedWeekBlock[] {
 	const classIdsWithRows = new Set(lessons.map((l) => l.classId));
+	const curriculumByClassId =
+		syllabi !== undefined
+			? splitSyllabi([...syllabi]).curriculumByClassId
+			: null;
 	const dateSet = new Set(dates);
 	const blocks: ProjectedWeekBlock[] = [];
 	for (const cls of classes) {
+		if (cls.status === "paused") continue;
 		if (classIdsWithRows.has(cls.id)) continue;
+		const byDate = new Map<string, ClassSessionItem>();
+		for (const cs of classSessions) {
+			if (cs.classId === cls.id) byDate.set(cs.date, cs);
+		}
+		const attachedCurriculum = curriculumByClassId
+			? (curriculumByClassId.get(cls.id) ?? null)
+			: null;
+		const hasCurriculum = curriculumByClassId
+			? attachedCurriculum !== null
+			: Boolean(cls.syllabusId);
+		const isManual =
+			byDate.size > 0 || (!hasCurriculum && cls.schedulingMode === "manual");
+		if (isManual) {
+			// Manual class: real occurrences only — from class_session rows.
+			for (const dateISO of dates) {
+				const cs = byDate.get(dateISO);
+				if (!cs) continue;
+				blocks.push({
+					classId: cls.id,
+					className: cls.name,
+					day: lessonWeekdayFromISO(cs.date),
+					time: cs.time,
+					dateISO: cs.date,
+				});
+			}
+			continue;
+		}
+		const attachedLessonCount = attachedCurriculum
+			? attachedCurriculum.modules.reduce((sum, m) => sum + m.lessons.length, 0)
+			: 0;
+		const effectiveSessionsTotal =
+			cls.sessionsTotal === 0 && attachedLessonCount > 0
+				? attachedLessonCount
+				: cls.sessionsTotal;
 		const sessions = projectClassSessions({
 			schedule: cls.schedule,
 			startDate: cls.startDate,
-			sessionsTotal: cls.sessionsTotal,
+			sessionsTotal: effectiveSessionsTotal,
 		});
 		if (!sessions) continue;
 		for (const session of sessions) {
@@ -254,6 +305,8 @@ export function buildWeekModel(
 	data: {
 		classes: ClassGroup[];
 		lessons: Lesson[];
+		classSessions?: ClassSessionItem[];
+		syllabi?: Syllabus[];
 	},
 	dates: readonly string[],
 ): WeekModel {
@@ -269,6 +322,8 @@ export function buildWeekModel(
 		data.classes,
 		data.lessons,
 		dates,
+		data.classSessions ?? [],
+		data.syllabi,
 	);
 	return { columns, projected, slotCount: weekSlotCount(columns, projected) };
 }
@@ -292,12 +347,17 @@ export function fallbackSidStates(
 		const targetLessonId = target?.id ?? null;
 		const canCancelEdit = targetLessonId !== null;
 		const future = target?.date != null && target.date > todayISO;
+		const displayRow = target ?? first;
 		return {
 			sid: first.sid,
 			status: target ? "upcoming" : first.status,
 			targetLessonId,
+			lessonId: targetLessonId ?? first.id,
+			attendance: displayRow.attendance ?? null,
+			attendanceNote: displayRow.attendanceNote ?? "",
 			canCancelEdit,
 			canCheckIn: canCancelEdit && !future,
+			canEditAttendance: false,
 		};
 	});
 }
@@ -317,10 +377,26 @@ export function resolveWeekColumnEntries(
 ): WeekSessionEntry[] {
 	const out: WeekSessionEntry[] = [];
 	for (const entry of entries) {
-		const cls =
-			entry.dateISO === null
-				? classes.find((c) => c.id === entry.classId)
-				: undefined;
+		const targetCls = classes.find((c) => c.id === entry.classId);
+		if (targetCls && targetCls.status === "paused") {
+			// Paused class (#694): drop all legacy undated rows and unrecorded
+			// dated buckets, while preserving dated buckets with >= 1 historical
+			// completed/absent row and their full headcount at a non-upcoming status.
+			if (entry.dateISO === null) continue;
+			const hasHistoricalAttendance = entry.rows.some(
+				(r) => r.status === "completed" || r.status === "absent",
+			);
+			if (!hasHistoricalAttendance) continue;
+			const normalizedStatus: LessonStatus =
+				entry.status === "upcoming"
+					? entry.rows.some((r) => r.status === "completed")
+						? "completed"
+						: "absent"
+					: entry.status;
+			out.push({ ...entry, status: normalizedStatus });
+			continue;
+		}
+		const cls = entry.dateISO === null ? targetCls : undefined;
 		if (!cls) {
 			out.push(entry);
 			continue;

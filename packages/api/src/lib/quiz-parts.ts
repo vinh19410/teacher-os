@@ -1,4 +1,4 @@
-import type { StudentQuizQuestion } from "../contracts";
+import type { StudentQuizGroup, StudentQuizQuestion } from "../contracts";
 import { splitQuizIntro } from "./quiz-intro-sections";
 
 /** Một câu hỏi trong part, mang sẵn index `q` (0-based, key của answers
@@ -6,7 +6,12 @@ import { splitQuizIntro } from "./quiz-intro-sections";
 export interface QuizPartQuestion extends StudentQuizQuestion {
 	q: number;
 	number: number;
+	answerSet?: string | null;
 }
+
+type QuizPartSourceQuestion = StudentQuizQuestion & {
+	answerSet?: string | null;
+};
 
 /**
  * Part hiển thị trên take screen. Nguồn part: (1) cụm câu liên tiếp cùng
@@ -27,7 +32,7 @@ export interface QuizPart {
 	 * cụm theo type → header dùng QUIZ_TYPE_DISPLAY. */
 	instructionHtml?: string;
 	/** Option bank riêng của part (nhóm thư viện #433). undefined = part dùng
-	 * bank cấp đề (`detail.optionBank`) như trước — caller cũ không đổi. */
+	 * bank cấp đề (`detail.optionBank`) như trước — chỉ áp dụng cho part không phải "group". */
 	optionBank?: string[];
 	/** Nguồn dựng part: `"intro"` = section tách từ marker intro (#301);
 	 * `"group"` = nhóm câu có cấu trúc (thư viện, #433); undefined = cụm theo
@@ -41,7 +46,7 @@ export interface QuizPart {
  * type hiệu dụng. `qStart`/`number` đánh theo q toàn cục (1-based) với offset
  * `qOffset` (0 cho take screen — hành vi cũ; >0 cho view multi-part #433). */
 function clusterByType(
-	questions: readonly StudentQuizQuestion[],
+	questions: readonly QuizPartSourceQuestion[],
 	fromQ: number,
 	toQ: number,
 	promptType: string,
@@ -92,7 +97,7 @@ function finalizeParts(parts: QuizPart[]): QuizPart[] {
  * đổi) cộng vào `q`/`number`/`qStart` SAU khi split (split tự quy số về
  * local — red-team R2). Section part mang `source: "intro"` (RT11). */
 export function buildQuizParts(
-	questions: readonly StudentQuizQuestion[],
+	questions: readonly QuizPartSourceQuestion[],
 	promptType: string,
 	intro = "",
 	qOffset = 0,
@@ -147,6 +152,61 @@ export function buildQuizParts(
 		);
 	}
 	return finalizeParts(parts);
+}
+
+/**
+ * Dựng QuizPart từ danh sách nhóm có cấu trúc (`groups`) nếu có và phủ đúng
+ * mảng `questions`; ngược lại fallback về `buildQuizParts` (đề cũ hoặc đề không nhóm).
+ * Giữ nguyên `optionBank` và `instructionHtml` riêng từng nhóm khi học viên làm bài
+ * (hỗ trợ đề nhiều nhóm có nhiều option bank độc lập, ví dụ map + summary/matching).
+ */
+export function buildQuizPartsFromGroups(
+	questions: readonly QuizPartSourceQuestion[],
+	groups: readonly StudentQuizGroup[] | undefined,
+	promptType: string,
+	intro = "",
+	qOffset = 0,
+): QuizPart[] {
+	if (!groups || groups.length === 0) {
+		return buildQuizParts(questions, promptType, intro, qOffset);
+	}
+	let cursor = 0;
+	let validCoverage = true;
+	for (const group of groups) {
+		if (group.startIndex !== cursor || group.count < 1) {
+			validCoverage = false;
+			break;
+		}
+		cursor += group.count;
+	}
+	if (!validCoverage || cursor !== questions.length) {
+		return buildQuizParts(questions, promptType, intro, qOffset);
+	}
+	const parts: QuizPart[] = groups.map((group, index) => {
+		const slice = questions.slice(
+			group.startIndex,
+			group.startIndex + group.count,
+		);
+		const qStart = qOffset + group.startIndex + 1;
+		const last = qStart + slice.length - 1;
+		return {
+			id: `part-${index + 1}`,
+			label:
+				qStart === last ? `Questions ${qStart}` : `Questions ${qStart}–${last}`,
+			qStart,
+			typeId: group.type,
+			instructionHtml: group.instruction,
+			optionBank: [...group.optionBank],
+			source: "group",
+			questions: slice.map((question, offset) => ({
+				q: qOffset + group.startIndex + offset,
+				number: qOffset + group.startIndex + offset + 1,
+				...question,
+				type: question.type ?? group.type,
+			})),
+		};
+	});
+	return parts;
 }
 
 /** Câu được tính là đã trả lời khi value tồn tại và khác rỗng sau trim

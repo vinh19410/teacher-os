@@ -1,10 +1,13 @@
+import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import {
 	type KernelSnapshot,
+	normalizeVocabGroupName,
 	VOCAB_ERROR_CODES,
 	vocabLibraryCoursesResponseSchema,
 	vocabLibraryDecksResponseSchema,
 	vocabLibraryWordsResponseSchema,
+	vocabOverviewSchema,
 	vocabTeacherWordsResponseSchema,
 } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
@@ -16,10 +19,10 @@ import { buildApp, type Db, type ServerApp } from "../app";
 import type { SessionUser } from "../session";
 
 const TEACHER_ORIGIN = "http://localhost:8001";
-const MIGRATIONS_DIR = new URL(
-	"../../../../packages/db/src/migrations",
-	import.meta.url,
-).pathname;
+const STUDENT_ORIGIN = "http://localhost:8003";
+const MIGRATIONS_DIR = fileURLToPath(
+	new URL("../../../../packages/db/src/migrations", import.meta.url).href,
+);
 
 describe("built-in vocab library routes (/api/kernel/vocab-library/*, #361)", () => {
 	let app: ServerApp;
@@ -39,6 +42,13 @@ describe("built-in vocab library routes (/api/kernel/vocab-library/*, #361)", ()
 			email: "teacher-b@test.local",
 			emailVerified: true,
 			role: "teacher",
+		},
+		studentA: {
+			userId: "user-student-a",
+			userName: "Student A",
+			email: "student-a@test.local",
+			emailVerified: true,
+			role: "student",
 		},
 	};
 
@@ -162,7 +172,8 @@ describe("built-in vocab library routes (/api/kernel/vocab-library/*, #361)", ()
 				translation: "Giáo viên",
 				sentenceVi: "Cô ấy là giáo viên.",
 				sentenceEn: "She is a teacher.",
-				pictureUrl: null,
+				pictureUrl:
+					"https://mochien3.1-api.mochidemy.com/public/images/question/teacher.png",
 				audioUrl:
 					"https://mochien3.1-api.mochidemy.com/public/audios/question/teacher.mp3",
 				sortOrder: 0,
@@ -199,7 +210,7 @@ describe("built-in vocab library routes (/api/kernel/vocab-library/*, #361)", ()
 
 		app = buildApp({
 			getDb: () => libsql,
-			corsOrigin: [TEACHER_ORIGIN],
+			corsOrigin: [TEACHER_ORIGIN, STUDENT_ORIGIN],
 			authHandler: async () => new Response("not used", { status: 404 }),
 			getSessionUser: async (headers) => {
 				const key = headers.get("x-test-user") ?? "";
@@ -506,6 +517,11 @@ describe("built-in vocab library routes (/api/kernel/vocab-library/*, #361)", ()
 			"https://mochien3.1-api.mochidemy.com/public/audios/question/teacher.mp3",
 		);
 		expect(teacherWords.words[0]?.audioKey).toBeNull();
+		expect(teacherWords.words[0]?.imageUrl).toBe(
+			"https://mochien3.1-api.mochidemy.com/public/images/question/teacher.png",
+		);
+		expect(teacherWords.words[0]?.imageKey).toBeNull();
+		expect(teacherWords.words[0]?.synonyms).toEqual([]);
 
 		// Re-cloning libdeck-101 succeeds and reports libdeck-101 in duplicates[]
 		const resReclone = await app.request("/api/kernel/vocab-library/clone", {
@@ -585,5 +601,296 @@ describe("built-in vocab library routes (/api/kernel/vocab-library/*, #361)", ()
 			duplicates: string[];
 		};
 		expect(body2.duplicates).toEqual(["libdeck-102"]);
+	});
+
+	test("POST /clone supports groupByCourse, multi-batch/case-insensitive group reuse, skipDuplicates, backward compat, and student overview visibility", async () => {
+		const classGroupId = "class-a-group";
+		await libsql.insert(schema.classTable).values({
+			id: classGroupId,
+			orgId: "org-a",
+			name: "IELTS Group Class",
+			level: "IELTS",
+			mode: "Online",
+			schedule: "Wed 18:00",
+			sessionsDone: 0,
+			sessionsTotal: 12,
+			status: "active",
+		});
+		await libsql.insert(schema.student).values({
+			id: "student-a-rec",
+			orgId: "org-a",
+			name: "Student A",
+			email: "student-a@test.local",
+			phone: "0901112233",
+		});
+		await libsql.insert(schema.enrollment).values({
+			id: "enr-a-group",
+			orgId: "org-a",
+			classId: classGroupId,
+			studentId: "student-a-rec",
+			status: "active",
+		});
+		await libsql.insert(schema.vocabLibraryDeck).values({
+			id: "libdeck-201",
+			courseId: "libcourse-7",
+			title: "Lesson 1: Basics",
+			imageUrl: null,
+			sortOrder: 1,
+		});
+
+		// 1. Default backward-compat (no groupByCourse / skipDuplicates)
+		const compatRes = await app.request("/api/kernel/vocab-library/clone", {
+			method: "POST",
+			headers: headersFor("teacherA"),
+			body: JSON.stringify({
+				classId: classGroupId,
+				deckIds: ["libdeck-101"],
+			}),
+		});
+		expect(compatRes.status).toBe(201);
+		const compatBody = (await compatRes.json()) as {
+			id: string;
+			updated: number;
+			duplicates: string[];
+		};
+		expect(compatBody.updated).toBe(1);
+		const [compatDeck] = await libsql
+			.select()
+			.from(schema.vocabDeck)
+			.where(eq(schema.vocabDeck.id, compatBody.id));
+		expect(compatDeck?.groupId).toBeNull();
+
+		// Clean compatDeck before testing skipDuplicates + groupByCourse on fresh class
+		await libsql
+			.delete(schema.vocabDeck)
+			.where(eq(schema.vocabDeck.id, compatBody.id));
+
+		// 2. groupByCourse: true creates group for libcourse-6 ("IELTS CƠ BẢN") and skips zero existing
+		const grpRes1 = await app.request("/api/kernel/vocab-library/clone", {
+			method: "POST",
+			headers: headersFor("teacherA"),
+			body: JSON.stringify({
+				classId: classGroupId,
+				deckIds: ["libdeck-101"],
+				groupByCourse: true,
+				skipDuplicates: true,
+			}),
+		});
+		expect(grpRes1.status).toBe(201);
+		const grpBody1 = (await grpRes1.json()) as {
+			id: string;
+			updated: number;
+			skipped?: number;
+			duplicates: string[];
+		};
+		expect(grpBody1.updated).toBe(1);
+		expect(grpBody1.skipped).toBe(0);
+		expect(grpBody1.duplicates).toEqual([]);
+
+		const [clonedDeck1] = await libsql
+			.select()
+			.from(schema.vocabDeck)
+			.where(eq(schema.vocabDeck.id, grpBody1.id));
+		expect(clonedDeck1?.groupId).toBeTruthy();
+
+		const [createdGroup] = await libsql
+			.select()
+			.from(schema.vocabGroup)
+			.where(eq(schema.vocabGroup.id, clonedDeck1?.groupId ?? ""));
+		expect(createdGroup?.name).toBe("IELTS CƠ BẢN");
+		expect(createdGroup?.normalizedName).toBe(
+			normalizeVocabGroupName("IELTS CƠ BẢN"),
+		);
+
+		// 3. Partial duplicate with skipDuplicates: true & groupByCourse: true (multi-batch reuse same groupId)
+		const grpRes2 = await app.request("/api/kernel/vocab-library/clone", {
+			method: "POST",
+			headers: headersFor("teacherA"),
+			body: JSON.stringify({
+				classId: classGroupId,
+				deckIds: ["libdeck-101", "libdeck-102"],
+				groupByCourse: true,
+				skipDuplicates: true,
+			}),
+		});
+		expect(grpRes2.status).toBe(201);
+		const grpBody2 = (await grpRes2.json()) as {
+			id: string;
+			updated: number;
+			skipped?: number;
+			duplicates: string[];
+		};
+		expect(grpBody2.updated).toBe(1);
+		expect(grpBody2.skipped).toBe(1);
+		expect(grpBody2.duplicates).toEqual(["libdeck-101"]);
+		const [clonedDeck2] = await libsql
+			.select()
+			.from(schema.vocabDeck)
+			.where(eq(schema.vocabDeck.id, grpBody2.id));
+		expect(clonedDeck2?.groupId).toBe(clonedDeck1?.groupId);
+
+		// 4. All-duplicate returns 200 and creates NO new vocab_group rows (verify on libcourse-7)
+		// First clone libdeck-201 without groupByCourse so libcourse-7 has NO vocab_group in org-a
+		await app.request("/api/kernel/vocab-library/clone", {
+			method: "POST",
+			headers: headersFor("teacherA"),
+			body: JSON.stringify({
+				classId: classGroupId,
+				deckIds: ["libdeck-201"],
+			}),
+		});
+		const allDupRes = await app.request("/api/kernel/vocab-library/clone", {
+			method: "POST",
+			headers: headersFor("teacherA"),
+			body: JSON.stringify({
+				classId: classGroupId,
+				deckIds: ["libdeck-201"],
+				groupByCourse: true,
+				skipDuplicates: true,
+			}),
+		});
+		expect(allDupRes.status).toBe(200);
+		const allDupBody = (await allDupRes.json()) as {
+			id: string;
+			updated: number;
+			skipped?: number;
+			duplicates: string[];
+		};
+		expect(allDupBody).toEqual({
+			id: "",
+			updated: 0,
+			skipped: 1,
+			duplicates: ["libdeck-201"],
+		});
+		const libcourse7Norm = normalizeVocabGroupName("1000 TỪ CƠ BẢN");
+		const orgGroupsBeforeCase = await libsql
+			.select()
+			.from(schema.vocabGroup)
+			.where(eq(schema.vocabGroup.orgId, "org-a"));
+		expect(
+			orgGroupsBeforeCase.filter((g) => g.normalizedName === libcourse7Norm),
+		).toHaveLength(0);
+
+		// 5. Case-insensitive Vietnamese group reuse on libcourse-7
+		const preGroupId = "grp-1000-lower";
+		await libsql.insert(schema.vocabGroup).values({
+			id: preGroupId,
+			orgId: "org-a",
+			name: "1000 từ cơ bản",
+			normalizedName: libcourse7Norm,
+		});
+		await libsql.insert(schema.vocabLibraryDeck).values({
+			id: "libdeck-202",
+			courseId: "libcourse-7",
+			title: "Lesson 2: Daily",
+			imageUrl: null,
+			sortOrder: 2,
+		});
+		await libsql.insert(schema.vocabLibraryWord).values({
+			id: "libword-202-1",
+			deckId: "libdeck-202",
+			word: "routine",
+			translation: "thói quen",
+			sortOrder: 0,
+		});
+		const reuseCaseRes = await app.request("/api/kernel/vocab-library/clone", {
+			method: "POST",
+			headers: headersFor("teacherA"),
+			body: JSON.stringify({
+				classId: classGroupId,
+				deckIds: ["libdeck-202"],
+				groupByCourse: true,
+				skipDuplicates: true,
+			}),
+		});
+		expect(reuseCaseRes.status).toBe(201);
+		const reuseCaseBody = (await reuseCaseRes.json()) as { id: string };
+		const [clonedDeck202] = await libsql
+			.select()
+			.from(schema.vocabDeck)
+			.where(eq(schema.vocabDeck.id, reuseCaseBody.id));
+		expect(clonedDeck202?.groupId).toBe(preGroupId);
+
+		// 6. Student GET /api/student/vocab/overview sees groupId & groupName of cloned course decks
+		const studentRes = await app.request("/api/student/vocab/overview", {
+			headers: {
+				"x-test-user": "studentA",
+				Origin: STUDENT_ORIGIN,
+			},
+		});
+		expect(studentRes.status).toBe(200);
+		const studentOverview = vocabOverviewSchema.parse(await studentRes.json());
+		const d101Overview = studentOverview.decks.find(
+			(d) => d.deckId === grpBody1.id,
+		);
+		expect(d101Overview?.groupId).toBe(clonedDeck1?.groupId);
+		expect(d101Overview?.groupName).toBe("IELTS CƠ BẢN");
+		const d202Overview = studentOverview.decks.find(
+			(d) => d.deckId === reuseCaseBody.id,
+		);
+		expect(d202Overview?.groupId).toBe(preGroupId);
+		expect(d202Overview?.groupName).toBe("1000 từ cơ bản");
+	});
+
+	test("GET /decks/:deckId/words exposes paraphrasePairs and POST /clone preserves paraphrase_pairs (STORY-4.1b)", async () => {
+		const serializedPairs = JSON.stringify([
+			{ source: "increase sharply", target: "surge", note: "Task 1" },
+		]);
+		await libsql
+			.update(schema.vocabLibraryWord)
+			.set({ paraphrasePairs: serializedPairs })
+			.where(eq(schema.vocabLibraryWord.id, "libword-1"));
+
+		const previewRes = await app.request(
+			"/api/kernel/vocab-library/decks/libdeck-101/words",
+			{ headers: headersFor("teacherA") },
+		);
+		expect(previewRes.status).toBe(200);
+		const previewBody = (await previewRes.json()) as {
+			words: Array<{
+				id: string;
+				paraphrasePairs?: Array<{
+					source: string;
+					target: string;
+					note?: string;
+				}>;
+			}>;
+		};
+		expect(
+			previewBody.words.find((w) => w.id === "libword-1")?.paraphrasePairs,
+		).toEqual([
+			{ source: "increase sharply", target: "surge", note: "Task 1" },
+		]);
+		expect(
+			previewBody.words.find((w) => w.id === "libword-2")?.paraphrasePairs,
+		).toEqual([]);
+
+		const cloneRes = await app.request("/api/kernel/vocab-library/clone", {
+			method: "POST",
+			headers: headersFor("teacherA"),
+			body: JSON.stringify({
+				classId: null,
+				deckIds: ["libdeck-101"],
+			}),
+		});
+		expect(cloneRes.status).toBe(201);
+		const { id: clonedId } = (await cloneRes.json()) as { id: string };
+
+		const clonedWords = vocabTeacherWordsResponseSchema.parse(
+			await (
+				await app.request(`/api/kernel/vocab/decks/${clonedId}/words`, {
+					headers: headersFor("teacherA"),
+				})
+			).json(),
+		);
+		expect(clonedWords.words[0]?.paraphrasePairs).toEqual([
+			{ source: "increase sharply", target: "surge", note: "Task 1" },
+		]);
+		expect(clonedWords.words[1]?.paraphrasePairs).toEqual([]);
+
+		await libsql
+			.update(schema.vocabLibraryWord)
+			.set({ paraphrasePairs: null })
+			.where(eq(schema.vocabLibraryWord.id, "libword-1"));
 	});
 });

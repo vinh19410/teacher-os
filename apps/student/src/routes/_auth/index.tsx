@@ -1,222 +1,468 @@
-import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
-import { STUDENT_ERROR_CODES } from "@teacher-os/api/contracts";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+	createFileRoute,
+	Link,
+	Navigate,
+	useNavigate,
+} from "@tanstack/react-router";
+import {
+	ACCOUNT_ERROR_CODES,
+	STUDENT_ERROR_CODES,
+	type StudentMe,
+	type StudentOverview,
+} from "@teacher-os/api/contracts";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
+import { buttonVariants } from "@teacher-os/ui/components/button";
+import { ArrowRight } from "lucide-react";
+import {
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import { toast } from "sonner";
 import { StudentShell } from "@/components/layout/student-shell";
 import Loader from "@/components/loader";
-import { getCurrentLevelLabel } from "@/components/onboarding/onboarding-steps";
 import { AssignmentList } from "@/components/overview/assignment-list";
 import { ClassCard } from "@/components/overview/class-card";
 import { OverviewEmptyState } from "@/components/overview/empty-state";
+import { GoalProgressCard } from "@/components/overview/goal-progress-card";
 import { GreetingHeader } from "@/components/overview/greeting-header";
-import { StatCard } from "@/components/overview/stat-card";
+import { NextTaskHero } from "@/components/overview/next-task-hero";
+import {
+	OnboardingChecklistCard,
+	OnboardingChecklistRestoreButton,
+} from "@/components/overview/onboarding-checklist-card";
 import { StudentErrorView } from "@/components/overview/student-error-view";
-import { TuitionList } from "@/components/overview/tuition-list";
-import { UpcomingSessions } from "@/components/overview/upcoming-sessions";
+import { TodayScheduleCard } from "@/components/overview/today-schedule-card";
+import { TuitionSummaryCard } from "@/components/overview/tuition-summary-card";
+import { PlacementHighlightBanner } from "@/components/placement/placement-highlight-banner";
+import { PlacementPromptModal } from "@/components/placement/placement-prompt-modal";
 import {
 	deriveVocabLibrarySummary,
 	type VocabLibrarySummary,
 } from "@/components/vocab/vocab-courses-cta";
-import { deriveAssignmentStatus } from "@/lib/assignment-status";
+import { cn } from "@/lib/cn";
+import {
+	resetFeedbackPlacementBlocking,
+	setFeedbackPlacementBlocking,
+} from "@/lib/feedback-modal-gate";
+import { useOnboardingChecklist } from "@/lib/onboarding-checklist-store";
 import { isHttpError } from "@/lib/query-client";
 import {
+	useDismissPlacementPrompt,
+	useStudentPlacementStatus,
+} from "@/lib/repos/placement-test";
+import {
+	countActiveEnrolledClasses,
+	resolveAcceptEnrollmentErrorMessage,
 	useAcceptClassEnrollment,
 	useStudentInvoices,
 	useStudentMe,
 	useStudentOverview,
+	useStudentSchedule,
 } from "@/lib/repos/student";
 import { useVocabLibraryCourses, useVocabOverview } from "@/lib/repos/vocab";
+import {
+	getActiveStudentOrgId,
+	subscribeActiveStudentOrg,
+} from "@/lib/student-org-storage";
+import {
+	deriveStudentGoalSummary,
+	selectNextTaskHero,
+	selectStudentTuitionSummary,
+	selectTodaySchedule,
+} from "@/lib/student-overview-selectors";
+
 export const Route = createFileRoute("/_auth/")({
 	component: StudentOverviewPage,
 });
 
-function StudentOverviewPage() {
+export function StudentOverviewPage() {
 	const { session } = Route.useRouteContext();
 	const sessionEmail = session?.data?.user?.email;
 	const meQuery = useStudentMe();
 	const overviewQuery = useStudentOverview();
-	const acceptEnrollmentMutation = useAcceptClassEnrollment();
+	const isOverviewWrongRole =
+		isHttpError(overviewQuery.error) &&
+		overviewQuery.error.code === ACCOUNT_ERROR_CODES.TEACHER_ON_STUDENT_PORTAL;
+	const canFetchPlacement =
+		!meQuery.error &&
+		meQuery.data?.student.onboardingCompletedAt != null &&
+		!isOverviewWrongRole;
+	const placementStatusQuery = useStudentPlacementStatus(canFetchPlacement);
 	const isLoading = meQuery.isLoading || overviewQuery.isLoading;
+	const [promptDismissedLocally, setPromptDismissedLocally] = useState(false);
+	const [navigatingToPlacement, setNavigatingToPlacement] = useState(false);
+
+	const placementStatus = placementStatusQuery.isError
+		? undefined
+		: placementStatusQuery.data;
+	const showPlacementHighlight = Boolean(
+		placementStatus?.status === "not_started" && placementStatus.testAvailable,
+	);
+	const showPlacementModal =
+		showPlacementHighlight &&
+		placementStatus?.promptDismissedAt === null &&
+		!promptDismissedLocally;
+	const placementBlocking =
+		isLoading ||
+		(canFetchPlacement && placementStatusQuery.isPending) ||
+		showPlacementModal ||
+		navigatingToPlacement;
+
+	useLayoutEffect(() => {
+		setFeedbackPlacementBlocking(placementBlocking);
+	}, [placementBlocking]);
+
+	useLayoutEffect(() => {
+		return () => {
+			resetFeedbackPlacementBlocking();
+		};
+	}, []);
+	const activeOrgId = useSyncExternalStore(
+		subscribeActiveStudentOrg,
+		getActiveStudentOrgId,
+		getActiveStudentOrgId,
+	);
+	const isOrgAligned =
+		!activeOrgId || meQuery.data?.student.orgId === activeOrgId;
+	const scheduleQuery = useStudentSchedule({
+		enabled:
+			isOrgAligned &&
+			meQuery.data?.student.onboardingCompletedAt != null &&
+			overviewQuery.data != null,
+		orgIdOverride: activeOrgId ?? meQuery.data?.student.orgId,
+	});
+
+	if (!isLoading) {
+		if (meQuery.error) {
+			const err = meQuery.error;
+			const code = isHttpError(err) ? err.code : undefined;
+			if (code === ACCOUNT_ERROR_CODES.TEACHER_ON_STUDENT_PORTAL) {
+				return <Loader />;
+			}
+			if (code === STUDENT_ERROR_CODES.NOT_LINKED) {
+				return (
+					<StudentShell userEmail={sessionEmail}>
+						<StudentErrorView code={code} userEmail={sessionEmail} />
+					</StudentShell>
+				);
+			}
+			return (
+				<StudentErrorView
+					code={code}
+					userEmail={sessionEmail}
+					showWrongRoleNotice
+				/>
+			);
+		}
+
+		if (meQuery.data?.student.onboardingCompletedAt == null) {
+			return <Navigate to="/onboarding" />;
+		}
+
+		if (overviewQuery.error) {
+			const err = overviewQuery.error;
+			const code = isHttpError(err) ? err.code : undefined;
+			if (code === ACCOUNT_ERROR_CODES.TEACHER_ON_STUDENT_PORTAL) {
+				return <Loader />;
+			}
+			return (
+				<StudentShell
+					userName={
+						meQuery.data?.student.name.trim() ||
+						meQuery.data?.user?.name?.trim() ||
+						undefined
+					}
+					userEmail={sessionEmail ?? meQuery.data?.user.email}
+				>
+					<StudentErrorView
+						code={code}
+						userEmail={sessionEmail ?? meQuery.data?.user.email}
+					/>
+				</StudentShell>
+			);
+		}
+	}
+
+	const me = meQuery.data;
+	const overview = overviewQuery.data;
+	const isScheduleWrongRole =
+		isHttpError(scheduleQuery.error) &&
+		scheduleQuery.error.code === ACCOUNT_ERROR_CODES.TEACHER_ON_STUDENT_PORTAL;
+
+	if (!isLoading && (!me || !overview || isScheduleWrongRole)) {
+		return <Loader />;
+	}
+
+	// Một StudentShell chung cho lúc tải và lúc đã có dữ liệu: dựng lại khung sẽ
+	// làm mất focus bàn phím và đóng drawer mobile đang mở.
+	return (
+		<StudentShell
+			userName={me?.student.name.trim() || me?.user?.name?.trim() || undefined}
+			userEmail={me?.user.email ?? sessionEmail}
+			showWrongRoleNotice={!isLoading}
+		>
+			{isLoading || !me || !overview ? (
+				<>
+					<p role="status" className="text-muted-foreground text-sm">
+						Đang tải trang chủ…
+					</p>
+					<div aria-hidden="true" className="mt-4 grid gap-4">
+						<div className="h-24 animate-pulse rounded-xl bg-muted" />
+						<div className="h-40 animate-pulse rounded-xl bg-muted" />
+					</div>
+				</>
+			) : (
+				<StudentOverviewContent
+					me={me}
+					userId={session?.data?.user?.id}
+					overview={overview}
+					isOrgAligned={isOrgAligned}
+					scheduleQuery={scheduleQuery}
+					showPlacementHighlight={showPlacementHighlight}
+					showPlacementModal={showPlacementModal}
+					onDismissPlacementLocally={() => setPromptDismissedLocally(true)}
+					onStartPlacementTest={() => {
+						setNavigatingToPlacement(true);
+						setPromptDismissedLocally(true);
+					}}
+				/>
+			)}
+		</StudentShell>
+	);
+}
+
+function StudentOverviewContent({
+	me,
+	userId,
+	overview,
+	isOrgAligned,
+	scheduleQuery,
+	showPlacementHighlight,
+	showPlacementModal,
+	onDismissPlacementLocally,
+	onStartPlacementTest,
+}: {
+	me: StudentMe;
+	userId?: string;
+	overview: StudentOverview;
+	isOrgAligned: boolean;
+	scheduleQuery: ReturnType<typeof useStudentSchedule>;
+	showPlacementHighlight: boolean;
+	showPlacementModal: boolean;
+	onDismissPlacementLocally: () => void;
+	onStartPlacementTest: () => void;
+}) {
+	const navigate = useNavigate();
+	const queryClient = useQueryClient();
+	const acceptEnrollmentMutation = useAcceptClassEnrollment();
+	const dismissPromptMutation = useDismissPlacementPrompt();
+	const checklistUserId = userId?.trim() || me.student.id;
+	const onboardingChecklist = useOnboardingChecklist(checklistUserId);
+
+	// Đồng hồ cục bộ cập nhật mỗi phút + khi tab quay lại foreground để mốc
+	// "Bây giờ HH:mm", cửa sổ Zoom và hạn nộp bài luôn khớp thời gian thực.
+	const [nowMs, setNowMs] = useState(() => Date.now());
+	const todayISO = vietnamTodayISO(new Date(nowMs));
+	const prevTodayIsoRef = useRef(todayISO);
+
+	useEffect(() => {
+		const tick = () => setNowMs(Date.now());
+		const timerId = window.setInterval(tick, 60_000);
+		const handleVisibilityChange = () => {
+			if (!document.hidden) {
+				tick();
+			}
+		};
+		document.addEventListener("visibilitychange", handleVisibilityChange);
+		return () => {
+			window.clearInterval(timerId);
+			document.removeEventListener("visibilitychange", handleVisibilityChange);
+		};
+	}, []);
+
+	// Khi bước sang ngày mới theo giờ Việt Nam, làm mới overview và lịch học.
+	useEffect(() => {
+		if (prevTodayIsoRef.current !== todayISO) {
+			prevTodayIsoRef.current = todayISO;
+			void queryClient.invalidateQueries({ queryKey: ["student", "overview"] });
+			void queryClient.invalidateQueries({ queryKey: ["student", "schedule"] });
+		}
+	}, [queryClient, todayISO]);
+
+	const vocabQuery = useVocabOverview();
+	const invoicesQuery = useStudentInvoices();
 
 	const handleAcceptEnrollment = (enrollmentId: string) => {
 		acceptEnrollmentMutation.mutate(enrollmentId, {
 			onSuccess: () => {
 				toast.success("Đã xác nhận tham gia lớp thành công!");
 			},
-			onError: () => {
-				toast.error("Không thể xác nhận tham gia lớp. Vui lòng thử lại.");
+			onError: (err) => {
+				toast.error(resolveAcceptEnrollmentErrorMessage(err));
 			},
 		});
 	};
 
-	const nowMs = Date.now();
-	const todayISO = vietnamTodayISO(new Date(nowMs));
-	const dueSoonCount = overviewQuery.data?.assignments
-		? overviewQuery.data.assignments.filter(
-				(a) => deriveAssignmentStatus(a, todayISO, nowMs).status === "due-soon",
-			).length
-		: 0;
+	const nextTask = selectNextTaskHero(overview.assignments, todayISO, nowMs);
+	const todaySchedule = selectTodaySchedule({
+		classes: scheduleQuery.isSuccess
+			? scheduleQuery.data.classes
+			: overview.classes,
+		lessons: scheduleQuery.isSuccess
+			? scheduleQuery.data.lessons
+			: scheduleQuery.isError
+				? null
+				: [],
+		nowMs,
+	});
+	const goalSummary = deriveStudentGoalSummary({
+		student: me.student,
+		activeClassCount: countActiveEnrolledClasses(overview.classes),
+	});
+	const tuitionSummary =
+		isOrgAligned && !invoicesQuery.isError && invoicesQuery.data
+			? selectStudentTuitionSummary(invoicesQuery.data)
+			: null;
 
-	if (isLoading) {
-		return <Loader />;
-	}
+	const handleDismissPlacementPrompt = () => {
+		onDismissPlacementLocally();
+		dismissPromptMutation.mutate(undefined, {
+			onError: () => {
+				// Modal đóng cục bộ để không chặn thao tác; server đồng bộ lại ở lần tải sau.
+			},
+		});
+	};
 
-	if (meQuery.error) {
-		const err = meQuery.error;
-		const code = isHttpError(err) ? err.code : undefined;
-		if (code === STUDENT_ERROR_CODES.NOT_LINKED) {
-			return (
-				<StudentShell userEmail={sessionEmail}>
-					<StudentErrorView code={code} userEmail={sessionEmail} />
-				</StudentShell>
-			);
-		}
-		return <StudentErrorView code={code} userEmail={sessionEmail} />;
-	}
-
-	if (meQuery.data?.student.onboardingCompletedAt == null) {
-		return <Navigate to="/onboarding" />;
-	}
-
-	if (overviewQuery.error) {
-		const err = overviewQuery.error;
-		const code = isHttpError(err) ? err.code : undefined;
-		return (
-			<StudentShell
-				userName={meQuery.data?.student.name}
-				userEmail={sessionEmail ?? meQuery.data?.user.email}
-			>
-				<StudentErrorView
-					code={code}
-					userEmail={sessionEmail ?? meQuery.data?.user.email}
-				/>
-			</StudentShell>
-		);
-	}
-
-	const me = meQuery.data;
-	const overview = overviewQuery.data;
-
-	if (!me || !overview) {
-		return <Loader />;
-	}
+	const handleStartPlacementTest = () => {
+		onStartPlacementTest();
+		void navigate({ to: "/placement-test" });
+	};
 
 	return (
-		<StudentShell userName={me.student.name} userEmail={me.user.email}>
+		<>
 			<GreetingHeader
 				studentName={me.student.name}
-				dueSoonCount={dueSoonCount}
+				fallbackName={me.user?.name}
+				dueSoonCount={nextTask.dueSoonCount}
+				overdueCount={nextTask.overdueCount}
+				remainingSessionsToday={
+					isOrgAligned && scheduleQuery.isSuccess
+						? todaySchedule.remainingCount
+						: undefined
+				}
+				totalSessionsToday={
+					isOrgAligned && scheduleQuery.isSuccess
+						? todaySchedule.todayItems.length
+						: undefined
+				}
+				nowMs={nowMs}
 			/>
 
-			{/* Dải stat 4 cột (design-v2 Dashboard): chỉ hiển thị số liệu CÓ dữ
-			 * liệu thật — trình độ hiện tại, band mục tiêu từ onboarding, việc cần làm,
-			 * số lớp đang học. Chuyên cần chưa có nguồn → ẨN thay vì bịa. */}
-			<div className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
-				{me.student.currentLevel && me.student.currentLevel !== "unsure" ? (
-					<StatCard
-						label="Trình độ hiện tại"
-						value={getCurrentLevelLabel(
-							me.student.currentLevel,
-							me.student.examInterest,
-						)}
-						sub={
-							me.student.examInterest === "toeic"
-								? "Điểm TOEIC tự đánh giá"
-								: "Band IELTS tự đánh giá"
-						}
-					/>
-				) : null}
-				{me.student.targetScore ? (
-					<StatCard
-						label="Band mục tiêu"
-						value={me.student.targetScore}
-						sub={
-							me.student.examInterest === "toeic"
-								? "Điểm TOEIC mục tiêu"
-								: "Band IELTS mục tiêu"
-						}
-					/>
-				) : null}
-				<StatCard
-					label="Việc cần làm"
-					value={String(dueSoonCount)}
-					sub={
-						dueSoonCount > 0
-							? "Bài tập sắp đến hạn"
-							: "Không có bài quá hạn gần"
-					}
+			{showPlacementHighlight && !goalSummary.hasGoalData ? (
+				<PlacementHighlightBanner />
+			) : null}
+
+			<PlacementPromptModal
+				open={showPlacementModal}
+				isDismissing={dismissPromptMutation.isPending}
+				onStart={handleStartPlacementTest}
+				onDismiss={handleDismissPlacementPrompt}
+			/>
+
+			<div className="mb-6 grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(340px,1fr)]">
+				<NextTaskHero
+					data={nextTask}
+					vocabDueCount={vocabQuery.data?.dueCount ?? 0}
 				/>
-				<StatCard
-					label="Lớp đang học"
-					value={String(
-						overview.classes.filter((c) => c.enrollmentStatus === "active")
-							.length,
-					)}
-					sub="Lớp đã kích hoạt"
+				<TodayScheduleCard
+					data={todaySchedule}
+					isLoading={!isOrgAligned || scheduleQuery.isPending}
+					nowMs={nowMs}
 				/>
 			</div>
 
-			{/* Lưới design Home: lớp học chiếm cột trái rộng, học phí cột phải. */}
-			<div className="grid grid-cols-1 gap-10 lg:grid-cols-[1.5fr_1fr] lg:items-start">
-				<section className="min-w-0 space-y-10">
-					<UpcomingSessions classes={overview.classes} />
+			<GoalProgressCard
+				summary={goalSummary}
+				showPlacementHighlight={showPlacementHighlight}
+				className="mb-10"
+			/>
 
-					<section>
-						<h2 className="mb-4 font-extrabold text-[20px] text-foreground tracking-[-0.02em]">
-							Lớp học của tôi
-						</h2>
-
-						{overview.classes.length === 0 ? (
-							<OverviewEmptyState
-								icon="calendar"
-								title="Bạn chưa tham gia lớp học nào"
-								description="Khi giáo viên ghi danh bạn vào lớp, thông tin khóa học và buổi học tiếp theo sẽ hiển thị tại đây."
-							/>
-						) : (
-							<div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-								{overview.classes.map((cls) => (
-									<ClassCard
-										key={cls.id}
-										cls={cls}
-										onAccept={handleAcceptEnrollment}
-										accepting={
-											acceptEnrollmentMutation.isPending &&
-											acceptEnrollmentMutation.variables === cls.enrollmentId
-										}
-										todayISO={todayISO}
-										nowMs={nowMs}
-									/>
-								))}
-							</div>
-						)}
-					</section>
-				</section>
-
-				{/* Học phí (#320) — ẩn khi không có hóa đơn nào. */}
-				<StudentTuitionSection />
-			</div>
-
-			{/* Bài tập */}
-			<StudentVocabEntrySection />
+			{!onboardingChecklist.state.dismissed ? (
+				<OnboardingChecklistCard
+					userId={checklistUserId}
+					checklist={onboardingChecklist}
+					showInlineRestoreWhenDismissed={false}
+					className="mb-10"
+				/>
+			) : null}
 
 			<AssignmentList
+				id="assignments"
 				assignments={overview.assignments}
 				todayISO={todayISO}
 				nowMs={nowMs}
+				className="mb-10 scroll-mt-20"
 			/>
-		</StudentShell>
-	);
-}
 
-/**
- * Học phí (#320): danh sách hóa đơn của học viên — khoản đã thanh toán hiện
- * gọn với badge, ẩn khi rỗng. Tách component để chỉ fetch khi overview đã
- * load xong (cùng org header).
- */
-function StudentTuitionSection() {
-	const invoices = useStudentInvoices();
-	if (invoices.isError || !invoices.data) return null;
-	return <TuitionList invoices={invoices.data} />;
+			<section
+				id="classes"
+				aria-labelledby="classes-heading"
+				className="mb-10 scroll-mt-20"
+			>
+				<h2
+					id="classes-heading"
+					className="mb-4 font-semibold text-foreground text-lg tracking-tight"
+				>
+					Lớp học của tôi
+				</h2>
+
+				{overview.classes.length === 0 ? (
+					<OverviewEmptyState
+						icon="calendar"
+						title="Bạn chưa tham gia lớp học nào"
+						description="Khi giáo viên ghi danh bạn vào lớp, thông tin khóa học và buổi học tiếp theo sẽ hiển thị tại đây."
+					/>
+				) : (
+					<div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3">
+						{overview.classes.map((cls) => (
+							<ClassCard
+								key={cls.id}
+								cls={cls}
+								onAccept={handleAcceptEnrollment}
+								accepting={
+									acceptEnrollmentMutation.isPending &&
+									acceptEnrollmentMutation.variables === cls.enrollmentId
+								}
+								todayISO={todayISO}
+								nowMs={nowMs}
+							/>
+						))}
+					</div>
+				)}
+			</section>
+
+			<div
+				className={cn(
+					"grid grid-cols-1 gap-4",
+					tuitionSummary && "sm:grid-cols-2",
+				)}
+			>
+				<StudentVocabEntrySection className="mt-0" />
+				<TuitionSummaryCard summary={tuitionSummary} />
+			</div>
+
+			{onboardingChecklist.state.dismissed ? (
+				<OnboardingChecklistRestoreButton
+					onRestore={() => onboardingChecklist.setDismissed(false)}
+					className="mt-6"
+				/>
+			) : null}
+		</>
+	);
 }
 
 export function deriveStudentHomeVocabSubtitle(
@@ -233,7 +479,11 @@ export function deriveStudentHomeVocabSubtitle(
 		: "Ôn tập từ vựng theo 5 cấp độ trí nhớ";
 }
 
-export function StudentVocabEntrySection() {
+export function StudentVocabEntrySection({
+	className = "mt-10",
+}: {
+	className?: string;
+} = {}) {
 	const vocab = useVocabOverview();
 	const libraryCourses = useVocabLibraryCourses();
 	const dueCount = vocab.data?.dueCount ?? 0;
@@ -243,37 +493,49 @@ export function StudentVocabEntrySection() {
 		: null;
 
 	return (
-		<section className="mt-10">
-			<div className="flex flex-wrap items-center justify-between gap-4 rounded-md rounded-xl border bg-card p-5 shadow-sm">
-				<div>
-					<p className="font-mono text-[11px] text-primary uppercase tracking-[0.2em]">
-						Spaced Repetition
-					</p>
-					<h2 className="mt-1 font-extrabold text-[20px] text-foreground tracking-[-0.02em]">
-						Từ vựng của tôi
-					</h2>
-					<p className="mt-1 text-muted-foreground text-sm">
-						{deriveStudentHomeVocabSubtitle(deckCount, librarySummary)}
-					</p>
-				</div>
-				<div className="flex items-center gap-3">
-					{dueCount > 0 ? (
-						<span
-							data-testid="vocab-home-due-badge"
-							aria-hidden="true"
-							className="rounded-full bg-primary px-2.5 py-0.5 font-mono text-primary-foreground text-xs"
-						>
-							{dueCount} đến hạn
-						</span>
-					) : null}
-					<Link
-						to="/practice/vocabulary"
-						data-testid="vocab-home-entry"
-						className="rounded-md rounded-md border border-input bg-transparent px-4 py-2 font-medium text-foreground text-sm transition-colors duration-150 hover:border-primary hover:text-primary"
+		<section
+			id="vocab"
+			aria-labelledby="vocab-heading"
+			className={cn(
+				"flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-5 shadow-sm",
+				className,
+			)}
+		>
+			<div className="min-w-0 space-y-1">
+				<p className="font-medium text-muted-foreground text-xs">
+					Từ vựng · ôn ngắt quãng
+				</p>
+				<h2
+					id="vocab-heading"
+					className="font-semibold text-base text-foreground tracking-tight"
+				>
+					Từ vựng của tôi
+				</h2>
+				<p className="text-muted-foreground text-sm">
+					{deriveStudentHomeVocabSubtitle(deckCount, librarySummary)}
+				</p>
+			</div>
+			<div className="flex flex-wrap items-center gap-2.5">
+				{dueCount > 0 ? (
+					<span
+						data-testid="vocab-home-due-badge"
+						aria-hidden="true"
+						className="rounded-full bg-primary px-2.5 py-0.5 font-mono text-primary-foreground text-xs tabular-nums"
 					>
-						Vào học từ vựng →
-					</Link>
-				</div>
+						{dueCount} đến hạn
+					</span>
+				) : null}
+				<Link
+					to="/practice/vocabulary"
+					data-testid="vocab-home-entry"
+					className={cn(
+						buttonVariants({ variant: "outline", size: "sm" }),
+						"focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0",
+					)}
+				>
+					<span>Vào học từ vựng</span>
+					<ArrowRight aria-hidden="true" className="size-3.5" />
+				</Link>
 			</div>
 		</section>
 	);

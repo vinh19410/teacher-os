@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 
-import type { HolidayPreview } from "@teacher-os/api/contracts";
+import {
+	type HolidayPreview,
+	RECORDING_ERROR_CODES,
+} from "@teacher-os/api/contracts";
 import {
 	cleanup,
 	fireEvent,
@@ -18,14 +21,23 @@ vi.mock("@/lib/repos/holidays", () => repos);
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 
+import { todayISOVietnam } from "@/lib/week-grid";
 import { HolidayModal } from "./holiday-modal";
+
+function addDaysISO(iso: string, days: number): string {
+	return new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000)
+		.toISOString()
+		.slice(0, 10);
+}
+
+const FUTURE_HOLIDAY_DATE = addDaysISO(todayISOVietnam(), 14);
 
 const PREVIEW: HolidayPreview = {
 	shifts: [
 		{
 			classId: "cl-1",
 			className: "IELTS Writing",
-			originalDate: "2026-11-20",
+			originalDate: FUTURE_HOLIDAY_DATE,
 			sessionOrdinal: 3,
 			makeupDate: "2027-01-22",
 			time: "19:00",
@@ -48,10 +60,10 @@ function fillValidForm() {
 		target: { value: "Nghỉ lễ 20/11" },
 	});
 	fireEvent.change(screen.getByTestId("holiday-from"), {
-		target: { value: "2026-11-20" },
+		target: { value: FUTURE_HOLIDAY_DATE },
 	});
 	fireEvent.change(screen.getByTestId("holiday-to"), {
-		target: { value: "2026-11-20" },
+		target: { value: FUTURE_HOLIDAY_DATE },
 	});
 }
 
@@ -116,8 +128,8 @@ describe("HolidayModal (TOS-11 phase 5)", () => {
 		);
 		expect(repos.previewHoliday).toHaveBeenCalledWith({
 			name: "Nghỉ lễ 20/11",
-			fromDate: "2026-11-20",
-			toDate: "2026-11-20",
+			fromDate: FUTURE_HOLIDAY_DATE,
+			toDate: FUTURE_HOLIDAY_DATE,
 			scope: "org",
 			classIds: [],
 			mode: "shift",
@@ -280,7 +292,7 @@ describe("HolidayModal TOS-12: nhảy kỳ nghỉ và giữ nguyên buổi đã 
 				{
 					classId: "cl-1",
 					className: "IELTS Writing",
-					date: "2026-11-20",
+					date: FUTURE_HOLIDAY_DATE,
 					sessionOrdinal: 3,
 				},
 			],
@@ -364,7 +376,7 @@ describe("HolidayModal TOS-13: phương thức Hủy buổi (không bù)", () =>
 						{
 							classId: "cl-1",
 							className: "IELTS Writing",
-							date: "2026-11-20",
+							date: FUTURE_HOLIDAY_DATE,
 							sessionOrdinal: 3,
 						},
 					],
@@ -423,5 +435,239 @@ describe("HolidayModal TOS-13: phương thức Hủy buổi (không bù)", () =>
 		);
 		expect(toast.success).toHaveBeenCalledWith("Đã hủy 1 buổi.");
 		expect(onClose).toHaveBeenCalled();
+	});
+});
+
+describe("HolidayModal CLASS_PAUSED (#694)", () => {
+	it("shows Vietnamese paused-class error and refreshes classes when previewHoliday returns CLASS_PAUSED", async () => {
+		const onRefreshClasses = vi.fn();
+		repos.previewHoliday.mockRejectedValueOnce(
+			Object.assign(new Error("CLASS_PAUSED"), {
+				holidayErrorCode: "CLASS_PAUSED",
+			}),
+		);
+		render(
+			<HolidayModal
+				open
+				classes={CLASSES}
+				onClose={vi.fn()}
+				onApplied={vi.fn()}
+				onRefreshClasses={onRefreshClasses}
+			/>,
+		);
+		fillValidForm();
+		await waitFor(() => expect(repos.previewHoliday).toHaveBeenCalled());
+		expect(
+			await screen.findByText(
+				"Lớp đang tạm dừng — không thể áp dụng lịch nghỉ cho lớp này.",
+			),
+		).toBeTruthy();
+		expect(onRefreshClasses).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows Vietnamese toast error, clears stale preview, and refreshes classes when applyHoliday rejects with CLASS_PAUSED", async () => {
+		const onRefreshClasses = vi.fn();
+		repos.applyHoliday.mockRejectedValueOnce(
+			Object.assign(new Error("CLASS_PAUSED"), {
+				holidayErrorCode: "CLASS_PAUSED",
+			}),
+		);
+		render(
+			<HolidayModal
+				open
+				classes={CLASSES}
+				onClose={vi.fn()}
+				onApplied={vi.fn()}
+				onRefreshClasses={onRefreshClasses}
+			/>,
+		);
+		fillValidForm();
+		await waitFor(() =>
+			expect(screen.getByTestId("holiday-preview")).toBeTruthy(),
+		);
+		fireEvent.click(
+			screen.getByRole("button", { name: "Xác nhận áp dụng & Dời buổi" }),
+		);
+		await waitFor(() =>
+			expect(toast.error).toHaveBeenCalledWith(
+				"Lớp đang tạm dừng — không thể áp dụng lịch nghỉ cho lớp này.",
+			),
+		);
+		expect(screen.queryByTestId("holiday-preview")).toBeNull();
+		expect(onRefreshClasses).toHaveBeenCalledTimes(1);
+	});
+
+	it("prunes paused classIds after classes refresh so subsequent preview/apply exclude stale paused IDs", async () => {
+		const twoClasses = [
+			{ id: "cl-1", name: "IELTS Writing" },
+			{ id: "cl-2", name: "IELTS Speaking" },
+		];
+		let rerenderFn!: (ui: React.ReactElement) => void;
+		const onRefreshClasses = vi.fn(() => {
+			rerenderFn(
+				<HolidayModal
+					open
+					classes={[twoClasses[1]]}
+					onClose={vi.fn()}
+					onApplied={vi.fn()}
+					onRefreshClasses={onRefreshClasses}
+				/>,
+			);
+		});
+		repos.previewHoliday
+			.mockRejectedValueOnce(
+				Object.assign(new Error("CLASS_PAUSED"), {
+					holidayErrorCode: "CLASS_PAUSED",
+				}),
+			)
+			.mockResolvedValueOnce({
+				...PREVIEW,
+				shifts: [
+					{
+						...PREVIEW.shifts[0],
+						classId: "cl-2",
+						className: "IELTS Speaking",
+					},
+				],
+				planHash: "hash-cl2",
+			});
+
+		const view = render(
+			<HolidayModal
+				open
+				classes={twoClasses}
+				onClose={vi.fn()}
+				onApplied={vi.fn()}
+				onRefreshClasses={onRefreshClasses}
+			/>,
+		);
+		rerenderFn = view.rerender;
+
+		fillValidForm();
+		fireEvent.click(screen.getByLabelText("Chọn lớp học cụ thể"));
+		fireEvent.click(screen.getByRole("button", { name: "IELTS Writing" }));
+		fireEvent.click(screen.getByRole("button", { name: "IELTS Speaking" }));
+
+		await waitFor(() => expect(onRefreshClasses).toHaveBeenCalledTimes(1));
+		await waitFor(() =>
+			expect(
+				screen.queryByRole("button", { name: "IELTS Writing" }),
+			).toBeNull(),
+		);
+		await waitFor(() =>
+			expect(repos.previewHoliday).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					scope: "classes",
+					classIds: ["cl-2"],
+				}),
+			),
+		);
+		await waitFor(() =>
+			expect(screen.getByTestId("holiday-preview")).toBeTruthy(),
+		);
+
+		fireEvent.click(
+			screen.getByRole("button", { name: "Xác nhận áp dụng & Dời buổi" }),
+		);
+		await waitFor(() =>
+			expect(repos.applyHoliday).toHaveBeenCalledWith(
+				expect.objectContaining({
+					scope: "classes",
+					classIds: ["cl-2"],
+				}),
+				"hash-cl2",
+			),
+		);
+	});
+
+	it("clears single paused classId after classes refresh instead of leaving a hidden selection trap", async () => {
+		let rerenderFn!: (ui: React.ReactElement) => void;
+		const onRefreshClasses = vi.fn(() => {
+			rerenderFn(
+				<HolidayModal
+					open
+					classes={[]}
+					onClose={vi.fn()}
+					onApplied={vi.fn()}
+					onRefreshClasses={onRefreshClasses}
+				/>,
+			);
+		});
+		repos.previewHoliday.mockResolvedValueOnce(PREVIEW);
+		repos.applyHoliday.mockRejectedValueOnce(
+			Object.assign(new Error("CLASS_PAUSED"), {
+				holidayErrorCode: "CLASS_PAUSED",
+			}),
+		);
+
+		const view = render(
+			<HolidayModal
+				open
+				classes={CLASSES}
+				onClose={vi.fn()}
+				onApplied={vi.fn()}
+				onRefreshClasses={onRefreshClasses}
+			/>,
+		);
+		rerenderFn = view.rerender;
+
+		fillValidForm();
+		fireEvent.click(screen.getByLabelText("Chọn lớp học cụ thể"));
+		fireEvent.click(screen.getByRole("button", { name: "IELTS Writing" }));
+
+		await waitFor(() =>
+			expect(screen.getByTestId("holiday-preview")).toBeTruthy(),
+		);
+		repos.previewHoliday.mockClear();
+
+		fireEvent.click(
+			screen.getByRole("button", { name: "Xác nhận áp dụng & Dời buổi" }),
+		);
+		await waitFor(() => expect(onRefreshClasses).toHaveBeenCalledTimes(1));
+		await waitFor(() =>
+			expect(screen.getByText("Chọn ít nhất một lớp")).toBeTruthy(),
+		);
+		expect(
+			(
+				screen.getByRole("button", {
+					name: "Xác nhận áp dụng & Dời buổi",
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+		await settle();
+		expect(repos.previewHoliday).not.toHaveBeenCalled();
+	});
+
+	it("shows dedicated toast error when applyHoliday rejects with RECORDING_LOCKED", async () => {
+		repos.previewHoliday.mockResolvedValueOnce(PREVIEW);
+		repos.applyHoliday.mockRejectedValueOnce(
+			Object.assign(new Error(RECORDING_ERROR_CODES.LOCKED), {
+				holidayErrorCode: RECORDING_ERROR_CODES.LOCKED,
+			}),
+		);
+
+		render(
+			<HolidayModal
+				open
+				classes={CLASSES}
+				onClose={vi.fn()}
+				onApplied={vi.fn()}
+				onRefreshClasses={vi.fn()}
+			/>,
+		);
+
+		fillValidForm();
+		await waitFor(() =>
+			expect(screen.getByTestId("holiday-preview")).toBeTruthy(),
+		);
+		fireEvent.click(
+			screen.getByRole("button", { name: "Xác nhận áp dụng & Dời buổi" }),
+		);
+
+		await waitFor(() =>
+			expect(toast.error).toHaveBeenCalledWith(
+				expect.stringContaining("video recording"),
+			),
+		);
 	});
 });

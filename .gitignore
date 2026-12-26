@@ -55,6 +55,7 @@ coverage
 apps/e2e/playwright-report/
 apps/e2e/test-results/
 
+.bruno-report-*.json
 # Misc
 *.tgz
 .cache
@@ -69,7 +70,10 @@ __pycache__/
 
 # Agent tooling
 .zcode/
+docs/_shared/kg/
 .claude/*
+!.claude/skills/
+!.claude/scripts/
 !.claude/state/
 .claude/state/*
 !.claude/state/atlassian/
@@ -88,7 +92,12 @@ node_modules/
 
 # Raw master data (committed copy lives in packages/db/seed-data/vocab-library/)
 raw-data/
+docs/self-study-data/
 
 # Design v2 compare harness (local only — private repo clone + dev server)
 .cache/design-v2/
 scripts/design-compare/.state/
+
+# Audit #663 cleanup dump (backup trước khi ghi; chứa internal id — KHÔNG commit)
+audit-663-apply-dump-*.json
+.claude/

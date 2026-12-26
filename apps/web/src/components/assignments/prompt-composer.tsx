@@ -1,6 +1,11 @@
 import type { AssignmentWritingSection } from "@teacher-os/api/contracts";
 import { ASSIGNMENT_BANDS } from "@teacher-os/api/contracts";
 import { htmlToPlainText } from "@teacher-os/api/rich-text";
+import { SpeakingWordBankEditor } from "@teacher-os/ui/components/assignments/editor/speaking-word-bank-editor";
+import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
+import { resolveAssignmentImageSrc } from "@teacher-os/ui/lib/study-pack-images";
+import { AlertTriangle, AudioLines, ImageUp, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
@@ -8,7 +13,16 @@ import { Field, Input, Textarea } from "@/components/ui/field";
 import { RichTextEditor } from "@/components/ui/rich-text-editor";
 import { SectionLabel } from "@/components/ui/section-label";
 import {
+	ASSIGNMENT_AUDIO_ACCEPT,
+	assignmentPromptAudioUrl,
+	assignmentTempAudioUrl,
+	uploadAssignmentAudio,
+} from "@/lib/repos/assignment-audio";
+import { uploadAssignmentImage } from "@/lib/repos/assignment-images";
+import {
+	defaultTypeIdOf,
 	isAutoSkill,
+	isImageBased,
 	partOf,
 	type QuestionItem,
 	SKILLS,
@@ -33,9 +47,14 @@ export interface ComposerValue {
 	cueTopic: string;
 	cuePoints: string;
 	audioName: string;
+	audioFileId?: string | null;
+	hasSavedAudio?: boolean;
+	savedPromptId?: string;
 	imageUrl: string;
 	/** Phase-02 FR3 — structured option bank rows for bankable matching types. */
 	optionBank: string[];
+	/** Speaking-only suggested chunks (Word Bank). */
+	wordBank: string[];
 	note: string;
 	items: QuestionItem[];
 	/** #574: phần Writing đi kèm cho đề tự chấm. */
@@ -49,6 +68,7 @@ export function PromptComposer({
 	status,
 	lockPart = false,
 	allowWriting,
+	onAudioUploadingChange,
 	onFieldChange,
 }: {
 	value: ComposerValue;
@@ -64,6 +84,7 @@ export function PromptComposer({
 	 */
 	lockPart?: boolean;
 	allowWriting?: boolean;
+	onAudioUploadingChange?: (uploading: boolean) => void;
 	onFieldChange: (patch: Partial<ComposerValue>) => void;
 }) {
 	const skill = skillOf(value.skill);
@@ -71,6 +92,75 @@ export function PromptComposer({
 	const selectedType = selectedTypeOf(value.skill, value.part, value.type);
 	const isAuto = isAutoSkill(value.skill);
 	const isCue = value.skill === "speaking" && value.part === "part2";
+	const showReadingIllustrationInput =
+		value.skill === "reading" && !isImageBased(value.skill, value.type);
+	const showReadingIllustrationRef = useRef(showReadingIllustrationInput);
+	showReadingIllustrationRef.current = showReadingIllustrationInput;
+	const uploadRequestSeqRef = useRef(0);
+	const [uploadingImage, setUploadingImage] = useState(false);
+	const [uploadImageError, setUploadImageError] = useState<string | null>(null);
+	const invalidatePendingUpload = () => {
+		uploadRequestSeqRef.current += 1;
+		setUploadingImage(false);
+	};
+	useEffect(() => {
+		if (!showReadingIllustrationInput) {
+			uploadRequestSeqRef.current += 1;
+			setUploadingImage(false);
+			setUploadImageError(null);
+		}
+	}, [showReadingIllustrationInput]);
+	const isListeningSkill = value.skill === "listening";
+	const isListeningSkillRef = useRef(isListeningSkill);
+	isListeningSkillRef.current = isListeningSkill;
+	const audioUploadSeqRef = useRef(0);
+	const audioAbortRef = useRef<AbortController | null>(null);
+	const onAudioUploadingChangeRef = useRef(onAudioUploadingChange);
+	onAudioUploadingChangeRef.current = onAudioUploadingChange;
+	const [uploadingAudio, setUploadingAudio] = useState(false);
+	const [audioUploadProgress, setAudioUploadProgress] = useState(0);
+	const [uploadAudioError, setUploadAudioError] = useState<string | null>(null);
+	const cancelPendingAudioUpload = () => {
+		audioUploadSeqRef.current += 1;
+		audioAbortRef.current?.abort();
+		audioAbortRef.current = null;
+		setUploadingAudio(false);
+		setAudioUploadProgress(0);
+		onAudioUploadingChangeRef.current?.(false);
+	};
+	useEffect(() => {
+		if (!isListeningSkill) {
+			audioUploadSeqRef.current += 1;
+			audioAbortRef.current?.abort();
+			audioAbortRef.current = null;
+			setUploadingAudio(false);
+			setAudioUploadProgress(0);
+			setUploadAudioError(null);
+			onAudioUploadingChangeRef.current?.(false);
+		}
+	}, [isListeningSkill]);
+	useEffect(() => {
+		return () => {
+			audioUploadSeqRef.current += 1;
+			audioAbortRef.current?.abort();
+			audioAbortRef.current = null;
+			onAudioUploadingChangeRef.current?.(false);
+		};
+	}, []);
+	const audioPreviewSrc =
+		typeof value.audioFileId === "string" && value.audioFileId.trim().length > 0
+			? assignmentTempAudioUrl(value.audioFileId.trim())
+			: value.audioFileId !== null && value.hasSavedAudio && value.savedPromptId
+				? assignmentPromptAudioUrl(value.savedPromptId)
+				: null;
+	const hasRealAudio = Boolean(
+		audioPreviewSrc || (value.hasSavedAudio && value.audioFileId !== null),
+	);
+	const showMissingAudioWarning =
+		isListeningSkill &&
+		!uploadingAudio &&
+		!hasRealAudio &&
+		value.audioName.trim().length > 0;
 	const writingSpec = skillOf("writing");
 	const activeWriting = value.writing ?? null;
 	const activeWritingPart = activeWriting
@@ -113,7 +203,7 @@ export function PromptComposer({
 								onFieldChange({
 									skill: next.id,
 									part: next.parts[0].id,
-									type: next.id === "writing" ? "" : next.parts[0].types[0].id,
+									type: defaultTypeIdOf(next.id, next.parts[0].id),
 								});
 							}}
 						/>
@@ -123,6 +213,7 @@ export function PromptComposer({
 							{skill.partLabel}
 						</span>
 						<ChipFilter
+							ariaLabel={skill.partLabel}
 							options={skill.parts.map((entry) => entry.label)}
 							value={part.label}
 							onChange={(label) => {
@@ -135,7 +226,7 @@ export function PromptComposer({
 								if (next.id === value.part) return;
 								onFieldChange({
 									part: next.id,
-									type: value.skill === "writing" ? "" : next.types[0].id,
+									type: defaultTypeIdOf(value.skill, next.id),
 								});
 							}}
 						/>
@@ -149,6 +240,7 @@ export function PromptComposer({
 			>
 				<span className="text-muted-foreground text-xs">{skill.typeLabel}</span>
 				<ChipFilter
+					ariaLabel={skill.typeLabel}
 					options={part.types.map((entry) => entry.label)}
 					value={selectedType?.label ?? ""}
 					onChange={(label) => {
@@ -238,47 +330,295 @@ export function PromptComposer({
 					{wordCount(htmlToPlainText(value.passage))} từ
 				</span>
 			)}
-			{value.skill === "listening" && (
+			{showReadingIllustrationInput && (
 				<div
-					id="assignment-field-audio"
-					className="scroll-mt-24 scroll-mb-28 rounded-md rounded-md bg-muted p-3"
+					id="assignment-field-image"
+					tabIndex={-1}
+					data-testid="composer-reading-illustration-section"
+					className="scroll-mt-24 scroll-mb-28 rounded-lg border border-border bg-muted/30 p-3.5 outline-none"
 				>
-					<p className="font-medium text-muted-foreground text-xs">File nghe</p>
-					<div className="mt-2 flex flex-wrap items-center gap-2">
-						<label className="inline-flex cursor-pointer rounded-md rounded-md border border-input bg-transparent px-3 py-2 font-medium text-xs transition-colors hover:text-primary">
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<div>
+							<p className="font-medium text-foreground text-xs">
+								Ảnh minh hoạ bài đọc (tuỳ chọn)
+							</p>
+							<p className="mt-0.5 text-muted-foreground text-xs">
+								Hỗ trợ PNG, JPG, WebP (tối đa 5 MB) hoặc dán link https://
+							</p>
+						</div>
+						{value.imageUrl.trim() && (
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								onClick={() => {
+									invalidatePendingUpload();
+									setUploadImageError(null);
+									onFieldChange({ imageUrl: "" });
+								}}
+							>
+								<Trash2 className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+								Xoá ảnh
+							</Button>
+						)}
+					</div>
+					<div className="mt-2.5 flex flex-wrap items-center gap-2">
+						<label className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 font-medium text-foreground text-xs transition-colors focus-within:shadow-[var(--focus-ring)] hover:border-primary hover:text-primary">
+							<ImageUp className="h-3.5 w-3.5" aria-hidden="true" />
+							<span>{uploadingImage ? "Đang tải ảnh…" : "Tải ảnh từ máy"}</span>
 							<input
 								type="file"
 								className="sr-only"
-								accept=".mp3,.wav,audio/mpeg,audio/wav"
-								onChange={(event) =>
-									onFieldChange({
-										audioName: event.target.files?.[0]?.name ?? "",
-									})
-								}
+								accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+								disabled={uploadingImage}
+								onChange={async (e) => {
+									const file = e.target.files?.[0];
+									e.target.value = "";
+									if (!file) return;
+									const requestSeq = ++uploadRequestSeqRef.current;
+									setUploadImageError(null);
+									setUploadingImage(true);
+									try {
+										const uploaded = await uploadAssignmentImage(file);
+										if (
+											uploadRequestSeqRef.current !== requestSeq ||
+											!showReadingIllustrationRef.current
+										) {
+											return;
+										}
+										onFieldChange({ imageUrl: uploaded.imageUrl });
+									} catch (error) {
+										if (
+											uploadRequestSeqRef.current !== requestSeq ||
+											!showReadingIllustrationRef.current
+										) {
+											return;
+										}
+										setUploadImageError(
+											error instanceof Error
+												? error.message
+												: "Tải ảnh lên thất bại.",
+										);
+									} finally {
+										if (uploadRequestSeqRef.current === requestSeq) {
+											setUploadingImage(false);
+										}
+									}
+								}}
 							/>
-							Đính file nghe / MP3 hoặc WAV
+						</label>
+						<Input
+							value={value.imageUrl}
+							onChange={(e) => {
+								invalidatePendingUpload();
+								setUploadImageError(null);
+								onFieldChange({ imageUrl: e.target.value });
+							}}
+							placeholder="https://... hoặc tải ảnh từ máy"
+							aria-label="Link ảnh minh hoạ bài đọc"
+							className="min-w-[220px] flex-1 bg-background"
+						/>
+					</div>
+					{(uploadImageError || (showErrors && errors.imageUrl)) && (
+						<p role="alert" className="mt-1.5 text-destructive text-xs">
+							{uploadImageError ?? errors.imageUrl}
+						</p>
+					)}
+					{resolveAssignmentImageSrc(value.imageUrl) && (
+						<ReadingIllustrationFigure
+							imageUrl={value.imageUrl}
+							alt={value.title || "Xem trước ảnh minh hoạ bài đọc"}
+							className="mb-0"
+						/>
+					)}
+				</div>
+			)}
+			{value.skill === "listening" && (
+				<div
+					id="assignment-field-audio"
+					tabIndex={-1}
+					className="scroll-mt-24 scroll-mb-28 rounded-lg border border-border bg-muted/30 p-3.5 outline-none"
+				>
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<div>
+							<p className="font-medium text-foreground text-xs">File nghe</p>
+							<p className="mt-0.5 text-muted-foreground text-xs">
+								Hỗ trợ MP3, M4A, AAC, WAV, OGG, WebM (tối đa 50 MB)
+							</p>
+						</div>
+						{(value.audioName || hasRealAudio || uploadingAudio) && (
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								onClick={() => {
+									cancelPendingAudioUpload();
+									setUploadAudioError(null);
+									onFieldChange({
+										audioFileId: null,
+										audioName: "",
+										hasSavedAudio: false,
+									});
+								}}
+							>
+								Gỡ file
+							</Button>
+						)}
+					</div>
+					{showMissingAudioWarning && (
+						<div
+							role="alert"
+							data-testid="composer-missing-audio-warning"
+							className="mt-2.5 flex items-start gap-2 rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-foreground text-xs"
+						>
+							<AlertTriangle
+								aria-hidden="true"
+								className="mt-0.5 size-4 shrink-0 text-warn"
+							/>
+							<span>
+								Đề nghe này chưa có file âm thanh trên hệ thống — học viên hiện
+								không thể nghe. Vui lòng chọn và tải lại file nghe (MP3, WAV,
+								M4A…).
+							</span>
+						</div>
+					)}
+					<div className="mt-2.5 flex flex-wrap items-center gap-2">
+						<label className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 font-medium text-foreground text-xs transition-colors focus-within:shadow-[var(--focus-ring)] hover:border-primary hover:text-primary">
+							<AudioLines className="h-3.5 w-3.5" aria-hidden="true" />
+							<input
+								type="file"
+								className="sr-only"
+								data-testid="composer-audio-input"
+								accept={ASSIGNMENT_AUDIO_ACCEPT}
+								disabled={uploadingAudio}
+								onChange={async (event) => {
+									const file = event.target.files?.[0];
+									event.target.value = "";
+									if (!file) return;
+									cancelPendingAudioUpload();
+									const requestSeq = audioUploadSeqRef.current;
+									const controller = new AbortController();
+									audioAbortRef.current = controller;
+									setUploadAudioError(null);
+									setUploadingAudio(true);
+									setAudioUploadProgress(0);
+									onAudioUploadingChangeRef.current?.(true);
+									try {
+										const uploaded = await uploadAssignmentAudio(file, {
+											signal: controller.signal,
+											onProgress: (pct) => {
+												if (
+													audioUploadSeqRef.current === requestSeq &&
+													isListeningSkillRef.current
+												) {
+													setAudioUploadProgress(pct);
+												}
+											},
+										});
+										if (
+											audioUploadSeqRef.current !== requestSeq ||
+											!isListeningSkillRef.current
+										) {
+											return;
+										}
+										onFieldChange({
+											audioFileId: uploaded.audioFileId,
+											audioName: uploaded.audioName,
+										});
+									} catch (error) {
+										if (
+											error instanceof DOMException &&
+											error.name === "AbortError"
+										) {
+											return;
+										}
+										if (
+											audioUploadSeqRef.current !== requestSeq ||
+											!isListeningSkillRef.current
+										) {
+											return;
+										}
+										setUploadAudioError(
+											error instanceof Error
+												? error.message
+												: "Tải file nghe lên thất bại.",
+										);
+									} finally {
+										if (audioUploadSeqRef.current === requestSeq) {
+											audioAbortRef.current = null;
+											setUploadingAudio(false);
+											setAudioUploadProgress(0);
+											onAudioUploadingChangeRef.current?.(false);
+										}
+									}
+								}}
+							/>
+							<span>
+								{uploadingAudio
+									? `Đang tải file nghe (${audioUploadProgress}%)…`
+									: hasRealAudio
+										? "Thay file nghe"
+										: "Đính file nghe / MP3 hoặc WAV"}
+							</span>
 						</label>
 						{value.audioName ? (
-							<>
-								<span className="text-sm">{value.audioName}</span>
-								<button
-									type="button"
-									className="text-primary text-xs"
-									onClick={() => onFieldChange({ audioName: "" })}
-								>
-									Gỡ file
-								</button>
-							</>
+							<span className="truncate font-medium text-foreground text-sm">
+								{value.audioName}
+							</span>
 						) : null}
 					</div>
-					<p className="mt-1 text-[11px] text-muted-foreground">
-						{value.audioName
+					{uploadingAudio && (
+						<div className="mt-2.5 flex items-center gap-2.5">
+							<div
+								role="progressbar"
+								aria-valuemin={0}
+								aria-valuemax={100}
+								aria-valuenow={audioUploadProgress}
+								aria-label="Tiến độ tải file nghe"
+								className="h-2 flex-1 overflow-hidden rounded-full bg-muted"
+							>
+								<div
+									className="h-full bg-primary transition-[width] duration-150"
+									style={{ width: `${audioUploadProgress}%` }}
+								/>
+							</div>
+							<span className="text-muted-foreground text-xs tabular-nums">
+								{audioUploadProgress}%
+							</span>
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								onClick={() => {
+									cancelPendingAudioUpload();
+									setUploadAudioError(null);
+								}}
+							>
+								Huỷ
+							</Button>
+						</div>
+					)}
+					{audioPreviewSrc && (
+						<div className="mt-2.5">
+							{/* biome-ignore lint/a11y/useMediaCaption: Listening audio preview has no caption track */}
+							<audio
+								controls
+								preload="metadata"
+								src={audioPreviewSrc}
+								aria-label="Nghe thử file nghe"
+								className="w-full"
+								data-testid="composer-listening-audio-player"
+							/>
+						</div>
+					)}
+					<p className="mt-1.5 text-[11px] text-muted-foreground">
+						{hasRealAudio
 							? "Sẽ phát cho học viên khi được giao"
 							: "Section này khoảng 8–10 phút"}
 					</p>
-					{showErrors && errors.audioName && (
+					{(uploadAudioError || (showErrors && errors.audioName)) && (
 						<p role="alert" className="mt-1 text-destructive text-xs">
-							{errors.audioName}
+							{uploadAudioError ?? errors.audioName}
 						</p>
 					)}
 				</div>
@@ -352,7 +692,8 @@ export function PromptComposer({
 									onFieldChange({
 										writing: {
 											part: next.id,
-											type: next.types[0].id,
+											type:
+												defaultTypeIdOf("writing", next.id) || next.types[0].id,
 											prompt: activeWriting.prompt,
 										},
 									});
@@ -487,7 +828,27 @@ export function PromptComposer({
 						</Field>
 					</div>
 				))}
-			<Field label="Hướng dẫn thêm (không bắt buộc)">
+			{value.skill === "speaking" && (
+				<div
+					id="assignment-field-wordBank"
+					className="scroll-mt-24 scroll-mb-28"
+				>
+					<SpeakingWordBankEditor
+						id="assignment-field-wordBank-input"
+						value={value.wordBank}
+						onChange={(wordBank) => onFieldChange({ wordBank })}
+						error={showErrors ? errors.wordBank : undefined}
+					/>
+				</div>
+			)}
+			<Field
+				label="Hướng dẫn thêm (không bắt buộc)"
+				help={
+					value.skill === "speaking"
+						? "Hiển thị cho học viên (dòng bắt đầu bằng Answer key:, Đáp án:, Hướng dẫn chấm: hoặc Teacher's note: sẽ tự ẩn). Chunks gợi ý nên nhập ở Word Bank phía trên."
+						: undefined
+				}
+			>
 				<RichTextEditor
 					value={value.note}
 					onChange={(note) => onFieldChange({ note })}

@@ -3,7 +3,7 @@ import {
 	addDaysISO,
 	gotoWeek,
 	mondayWeekStartISO,
-	signUpViaUi,
+	signUpViaApi,
 	vietnamTodayISO,
 } from "./helpers";
 import { seedDatedClass } from "./helpers-dated-class";
@@ -79,7 +79,7 @@ test("AC-002 (1440×900): ngày bù nhảy qua kỳ nghỉ đã khai báo → (*
 	page,
 }) => {
 	await page.setViewportSize({ width: 1440, height: 900 });
-	const teacherEmail = await signUpViaUi(page);
+	const teacherEmail = await signUpViaApi(page);
 
 	// Lớp chính T3 & T7: 4 buổi s0 (T3), s0+4 (T7), s0+7 (T3), s0+11 (T7);
 	// ngày bù tự nhiên cho buổi s0+7 là M = s0+14 (T3 đầu tiên sau buổi cuối
@@ -168,7 +168,7 @@ test("AC-002 (1440×900): ngày bù nhảy qua kỳ nghỉ đã khai báo → (*
 });
 
 async function seedClassWithAttendanceToday(page: Page): Promise<string> {
-	const teacherEmail = await signUpViaUi(page);
+	const teacherEmail = await signUpViaApi(page);
 	const dowMon0 = (new Date(`${TODAY}T00:00:00Z`).getUTCDay() + 6) % 7;
 	await seedDatedClass(page, {
 		name: "Giao tiếp 1",
@@ -179,7 +179,7 @@ async function seedClassWithAttendanceToday(page: Page): Promise<string> {
 	});
 
 	// Điểm danh buổi hôm nay qua /attendance.
-	await page.goto(`/attendance?date=${TODAY}`);
+	await page.goto(`/teacher/attendance?date=${TODAY}`);
 	await page.getByRole("button", { name: /Giao tiếp 1/ }).click();
 	const groupA = page.getByRole("radiogroup", {
 		name: "Trạng thái điểm danh của Hằng Nguyễn",
@@ -228,7 +228,7 @@ test("AC-002 (1440×900): buổi đã điểm danh trong khoảng nghỉ → Gi�
 	await expect(dialog).toBeHidden();
 
 	// Buổi hôm nay vẫn hiện ca đã điểm danh, nguyên trạng.
-	await page.goto(`/attendance?date=${TODAY}`);
+	await page.goto(`/teacher/attendance?date=${TODAY}`);
 	await expect(page.getByText("Giao tiếp 1")).toBeVisible();
 	await expect(page.getByText("Đã điểm danh (2/2 có mặt)")).toBeVisible();
 });
@@ -279,7 +279,7 @@ for (const viewport of [
 			.click();
 		await expect(page.getByText(/Đã dời 1 buổi của 1 lớp/)).toBeVisible();
 		await expect(dialog).toBeHidden();
-		await page.goto(`/attendance?date=${TODAY}`);
+		await page.goto(`/teacher/attendance?date=${TODAY}`);
 		await expect(page.getByText("Đã điểm danh (2/2 có mặt)")).toBeVisible();
 	});
 }

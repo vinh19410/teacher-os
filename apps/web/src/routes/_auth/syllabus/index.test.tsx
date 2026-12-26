@@ -21,7 +21,16 @@ vi.mock("@tanstack/react-router", async () =>
 	(await import("@/test/router-mock")).routerMock(),
 );
 
-import { SyllabusRoute } from "./index";
+import { Route as SyllabusRouteDef } from "./index";
+
+const SyllabusRoute =
+	(
+		SyllabusRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(SyllabusRouteDef as unknown as { component: React.ComponentType }).component;
 
 beforeEach(() => {
 	resetRouterState();
@@ -76,6 +85,21 @@ describe("syllabus gallery", () => {
 		expect(
 			within(card("Template Speaking")).getByText("Đang dùng 0 lớp"),
 		).toBeTruthy();
+	});
+
+	it("disables delete while a template is in use (#971)", async () => {
+		renderWithKernel(<SyllabusRoute />);
+		await screen.findByText("Template Writing");
+		const usedDelete = within(card("Template Writing")).getByRole("button", {
+			name: "Xóa",
+		}) as HTMLButtonElement;
+		const freeDelete = within(card("Template Speaking")).getByRole("button", {
+			name: "Xóa",
+		}) as HTMLButtonElement;
+		expect(usedDelete.disabled).toBe(true);
+		expect(freeDelete.disabled).toBe(false);
+		fireEvent.click(usedDelete);
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 });
 
@@ -167,5 +191,149 @@ describe("syllabus gallery header and filters", () => {
 				.getAllByRole("button")
 				.map((b) => b.textContent),
 		).toEqual(["Tất cả", "Viết", "Nói", "Đọc", "Nghe"]);
+	});
+
+	it("shows Excel-only guidance in empty state", async () => {
+		startKernelServer(snapshotFixture());
+		renderWithKernel(<SyllabusRoute />);
+		const empty = await screen.findByTestId("syllabus-empty-state");
+		expect(empty.textContent).toContain("file Excel (.xlsx).");
+		expect(empty.textContent).not.toContain("CSV");
+	});
+
+	it("hides level tag for communication syllabus while keeping level tag for IELTS syllabus", async () => {
+		vi.unstubAllGlobals();
+		startKernelServer(
+			snapshotFixture({
+				syllabi: [
+					syllabusRow({
+						id: "sy-ielts",
+						name: "IELTS Writing 7.0",
+						type: "ielts",
+						level: "Band 7.0",
+						skills: ["Writing"],
+					}),
+					syllabusRow({
+						id: "sy-comm",
+						name: "Giao tiếp phản xạ",
+						type: "communication",
+						level: "Band 6.5",
+						skills: [],
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<SyllabusRoute />);
+		await screen.findByText("Giao tiếp phản xạ");
+		expect(
+			within(card("IELTS Writing 7.0")).getByText("Band 7.0"),
+		).toBeTruthy();
+		const commCard = card("Giao tiếp phản xạ");
+		expect(within(commCard).getByText("Giao tiếp")).toBeTruthy();
+		expect(within(commCard).queryByText("Band 6.5")).toBeNull();
+	});
+});
+
+describe("duplicate syllabus from the gallery", () => {
+	it("enables Nhân bản on every card (including inUse > 0) and opens modal without triggering card navigation", async () => {
+		renderWithKernel(<SyllabusRoute />);
+		await screen.findByText("Template Writing");
+
+		const usedCard = card("Template Writing");
+		const usedDupBtn = within(usedCard).getByTestId(
+			"duplicate-syllabus-btn-sy-t",
+		) as HTMLButtonElement;
+		expect(usedDupBtn.disabled).toBe(false);
+		expect(
+			(
+				within(usedCard).getByRole("button", {
+					name: "Xóa",
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+
+		fireEvent.click(usedDupBtn);
+		expect(routerState.navigate).not.toHaveBeenCalled();
+
+		const dialog = await screen.findByRole("dialog", {
+			name: "Nhân bản syllabus",
+		});
+		expect(
+			within(dialog).getByTestId("duplicate-syllabus-source-summary")
+				.textContent,
+		).toContain("không ảnh hưởng 1 lớp đang dùng giáo trình gốc");
+
+		const nameInput = within(dialog).getByTestId(
+			"duplicate-syllabus-name-input",
+		) as HTMLInputElement;
+		expect(nameInput.value).toBe("Template Writing (Bản sao)");
+
+		// Gõ Space / Enter trong modal hoisted ngoài Card không trigger Card.onKeyDown
+		fireEvent.keyDown(nameInput, { key: " " });
+		fireEvent.keyDown(nameInput, { key: "Enter" });
+		fireEvent.change(nameInput, {
+			target: { value: "Template Writing Custom" },
+		});
+		expect(routerState.navigate).not.toHaveBeenCalled();
+	});
+
+	it("stops Enter and Space key propagation from the Nhân bản button to the Card", async () => {
+		renderWithKernel(<SyllabusRoute />);
+		await screen.findByText("Template Speaking");
+
+		const freeDupBtn = within(card("Template Speaking")).getByTestId(
+			"duplicate-syllabus-btn-sy-unused",
+		);
+		fireEvent.keyDown(freeDupBtn, { key: "Enter" });
+		fireEvent.keyDown(freeDupBtn, { key: " " });
+		expect(routerState.navigate).not.toHaveBeenCalled();
+	});
+
+	it("duplicates from gallery and navigates to /syllabus/$newId after snapshot refresh", async () => {
+		vi.unstubAllGlobals();
+		const server = startKernelServer(
+			snapshotFixture({
+				syllabi: [
+					syllabusRow({
+						id: "sy-t",
+						name: "Template Writing",
+						skills: ["Writing"],
+					}),
+				],
+			}),
+			(req, srv) => {
+				if (req.path === "/api/syllabus-templates/sy-t/duplicate") {
+					srv.snapshot.syllabi.push(
+						syllabusRow({
+							id: "sy-dup",
+							name: "Template Writing (Bản sao)",
+							skills: ["Writing"],
+						}),
+					);
+					return { status: 201, body: { ok: true, id: "sy-dup" } };
+				}
+				return undefined;
+			},
+		);
+
+		renderWithKernel(<SyllabusRoute />);
+		fireEvent.click(await screen.findByTestId("duplicate-syllabus-btn-sy-t"));
+		const dialog = await screen.findByRole("dialog", {
+			name: "Nhân bản syllabus",
+		});
+		fireEvent.click(
+			within(dialog).getByTestId("duplicate-syllabus-submit-btn"),
+		);
+
+		await waitFor(() =>
+			expect(routerState.navigate).toHaveBeenCalledWith({
+				to: "/syllabus/$syllabusId",
+				params: { syllabusId: "sy-dup" },
+			}),
+		);
+		expect(server.writes).toHaveLength(1);
+		expect(server.writes[0]?.path).toBe(
+			"/api/syllabus-templates/sy-t/duplicate",
+		);
 	});
 });

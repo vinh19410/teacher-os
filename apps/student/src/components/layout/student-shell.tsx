@@ -1,7 +1,9 @@
 import { useRouterState } from "@tanstack/react-router";
+import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { AppShell as Shell } from "@teacher-os/ui/components/app-shell/app-shell";
+import { BrandMark } from "@teacher-os/ui/components/brand-mark";
 import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
-import { GraduationCap } from "lucide-react";
+import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
 import type { ReactNode } from "react";
 import { AvatarMenuContent } from "@/components/layout/avatar-menu";
 import { NotificationBell } from "@/components/layout/notification-bell";
@@ -16,6 +18,7 @@ import {
 interface StudentShellProps {
 	userName?: string;
 	userEmail?: string;
+	showWrongRoleNotice?: boolean;
 	children: ReactNode;
 }
 
@@ -28,11 +31,13 @@ interface StudentShellProps {
 export function StudentShell({
 	userName,
 	userEmail,
+	showWrongRoleNotice = true,
 	children,
 }: StudentShellProps) {
 	const team = useStudentTeam();
 	const activeKey = useStudentActiveKey();
 	const pathname = useRouterState({ select: (s) => s.location.pathname });
+
 	const displayName = userName || "Học viên";
 	const initials = displayName.trim().charAt(0).toUpperCase() || "H";
 	const crumbs = [team?.name, STUDENT_PAGE_LABEL[activeKey]].filter(
@@ -60,16 +65,12 @@ export function StudentShell({
 			}
 			linkComponent={StudentShellLink}
 			navLabel="Điều hướng học viên"
-			logo={
-				<span
-					aria-hidden="true"
-					className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground"
-				>
-					<GraduationCap className="size-4" />
-				</span>
-			}
+			logo={<BrandMark />}
 			dismissOnKeyChange={pathname}
 		>
+			{showWrongRoleNotice ? (
+				<WrongRoleNotice storageKey={WRONG_ROLE_NOTICE_STORAGE_KEY} />
+			) : null}
 			{children}
 		</Shell>
 	);

@@ -307,6 +307,82 @@ describe("buildQuizSim — sanitize opts/pin như parseQuizQuestions phía serve
 		expect(sim?.fullQuestions[0]?.pin).toBeNull();
 		expect(sim?.takeQuestions[0]?.pin).toBeNull();
 	});
+
+	it("giữ nguyên answerSet cho câu chọn nhiều đáp án không phân biệt thứ tự (#720)", () => {
+		const groupedItems: QuestionItem[] = [
+			{
+				stem: "Choose TWO letters A-E (1)",
+				opts: ["A", "B", "C", "D", "E"],
+				answer: "B",
+				alts: "",
+				type: "multi",
+				answerSet: "pair-1",
+			},
+			{
+				stem: "Choose TWO letters A-E (2)",
+				opts: ["A", "B", "C", "D", "E"],
+				answer: "D",
+				alts: "",
+				type: "multi",
+				answerSet: " pair-1 ",
+			},
+			{
+				stem: "Regular question without set",
+				opts: null,
+				answer: "river",
+				alts: "",
+				type: "note",
+			},
+		];
+		const sim = buildQuizSim(
+			draft({
+				skill: "reading",
+				part: "p2",
+				type: "multi",
+				items: groupedItems,
+			}),
+		);
+		expect(sim?.fullQuestions[0]?.answerSet).toBe("pair-1");
+		expect(sim?.fullQuestions[1]?.answerSet).toBe("pair-1");
+		expect(sim?.takeQuestions[0]?.answerSet).toBe("pair-1");
+		expect(sim?.takeQuestions[1]?.answerSet).toBe("pair-1");
+		expect("answerSet" in (sim?.takeQuestions[2] ?? {})).toBe(false);
+	});
+
+	it("sanitize answerSet dài > 20 ký tự đồng nhất giữa fullQuestions và takeQuestions", () => {
+		const overlong = "legacy-overlong-answerset-key-01";
+		const sim = buildQuizSim(
+			draft({
+				skill: "listening",
+				part: "s3",
+				type: "mcq_many",
+				items: [
+					{
+						stem: "Choose TWO letters, A-E.",
+						opts: ["A", "B", "C", "D", "E"],
+						answer: "B",
+						alts: "",
+						type: "mcq_many",
+						answerSet: overlong,
+					},
+					{
+						stem: "Choose TWO letters, A-E.",
+						opts: ["A", "B", "C", "D", "E"],
+						answer: "E",
+						alts: "",
+						type: "mcq_many",
+						answerSet: overlong,
+					},
+				],
+			}),
+		);
+		const k0 = sim?.fullQuestions[0]?.answerSet ?? "";
+		expect(k0.length).toBeGreaterThan(0);
+		expect(k0.length).toBeLessThanOrEqual(20);
+		expect(sim?.fullQuestions[1]?.answerSet).toBe(k0);
+		expect(sim?.takeQuestions[0]?.answerSet).toBe(k0);
+		expect(sim?.takeQuestions[1]?.answerSet).toBe(k0);
+	});
 });
 
 describe("simKey — bank id | draft fingerprint", () => {
@@ -334,4 +410,24 @@ describe("simKey — bank id | draft fingerprint", () => {
 		});
 		expect(draftSimKey(changed)).not.toBe(draftSimKey(a));
 	});
+});
+
+it("draftSimKey changes when optionBank (including classify example after tab) changes", () => {
+	const a = draft({
+		skill: "listening",
+		part: "s1",
+		type: "classify",
+		optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+		items: [{ stem: "say", opts: null, answer: "A", alts: "" }],
+	});
+	const b = draft({
+		skill: "listening",
+		part: "s1",
+		type: "classify",
+		optionBank: ["/eɪ/\tmake", "/ɒ/\thot"],
+		items: [{ stem: "say", opts: null, answer: "A", alts: "" }],
+	});
+	expect(draftSimKey(a)).not.toBe(draftSimKey(b));
+	const sim = buildQuizSim(a, "sim-classify");
+	expect(sim?.detail.optionBank).toEqual(["/eɪ/\tplace", "/ɒ/\thot"]);
 });

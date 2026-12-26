@@ -96,7 +96,10 @@ async function savePart(page: Page): Promise<void> {
  * có thể để query rơi vào error state — bấm nút "Thử lại" của chính trang.
  */
 async function backToListAndFindRow(page: Page, title: string) {
-	await page.getByRole("link", { name: "← Thư viện đề" }).click();
+	await page
+		.getByRole("main")
+		.getByRole("link", { name: "Thư viện đề" })
+		.click();
 	await expect(page).toHaveURL(/\/library\/tests$/);
 	const row = page.getByRole("row", { name: title });
 	await expect(row).toBeVisible();

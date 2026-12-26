@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import {
 	AI_GRADING_ERROR_CODES,
@@ -37,10 +38,9 @@ import {
 // SQLite THẬT in-memory + migration thật (0054 ai_grading_draft) — chứng
 // minh CAS UPDATE + ON CONFLICT DO NOTHING nguyên tử trên SQL thật
 // (precedent wallet.test.ts).
-const MIGRATIONS_DIR = new URL(
-	"../../../../../packages/db/src/migrations",
-	import.meta.url,
-).pathname;
+const MIGRATIONS_DIR = fileURLToPath(
+	new URL("../../../../../packages/db/src/migrations", import.meta.url).href,
+);
 
 const ORG = "org-ag";
 let db: Db;
@@ -1266,5 +1266,283 @@ describe("releaseStaleGradings per-occasion (TOS-33 #481 kongming 2.5)", () => {
 			"released",
 		]);
 		expect((await readWallet(db, ORG))?.held).toBe(0);
+	});
+});
+
+describe("communication_100 grading scale pipeline", () => {
+	test("lớp communication chạy AI grading theo gradingScale='communication_100' và lưu đúng gradeScale vào draft", async () => {
+		await db.insert(classTable).values({
+			id: "class-comm-ag",
+			orgId: ORG,
+			name: "Giao tiếp Foundation",
+			type: "communication",
+			level: "",
+			mode: "Online",
+			schedule: "T2 19:00",
+			sessionsDone: 0,
+			sessionsTotal: 10,
+			status: "active",
+		});
+		await db.insert(classAssignment).values({
+			id: "ca-comm-ag",
+			orgId: ORG,
+			classId: "class-comm-ag",
+			promptId: "prompt-ag",
+			title: "Writing Giao tiếp",
+			due: "2026-11-05",
+		});
+		await db.insert(quizAttempt).values({
+			id: "a-comm-ag",
+			orgId: ORG,
+			assignmentId: "ca-comm-ag",
+			studentId: "s-ag",
+			mode: "assignment",
+			status: "submitted",
+			questionsSnapshot: "[]",
+			answers: "{}",
+			essay: "<p>My daily routine starts at 7am.</p>",
+			submittedAt: new Date(),
+		});
+
+		let receivedScale: string | undefined;
+		await runAiGrading(
+			{
+				getDb: () => db,
+				getAiGrader: () => ({
+					async grade(input) {
+						receivedScale = input.gradingScale;
+						return {
+							scores: {
+								task: 82.4,
+								coherence: 80,
+								lexical: 78.6,
+								grammar: 85,
+							},
+							feedback: "Diễn đạt mạch lạc theo rubric FOU&FT.",
+						};
+					},
+				}),
+				retryDelaysMs: [0, 0],
+			},
+			"a-comm-ag",
+		);
+
+		expect(receivedScale).toBe("communication_100");
+		const row = await draft("a-comm-ag");
+		expect(row?.status).toBe("ai_drafted");
+		expect(row?.gradeScale).toBe("communication_100");
+		expect(row?.aiScores).toEqual({
+			task: 82,
+			coherence: 80,
+			lexical: 79,
+			grammar: 85,
+		});
+	});
+
+	test("Speaking multi-file chấm theo thứ tự position ASC, ghép [File N] và cô lập lỗi per-file", async () => {
+		await db
+			.insert(assignmentPrompt)
+			.values({
+				id: "prompt-ag-spk-multi",
+				orgId: ORG,
+				task: "part2",
+				genre: "",
+				skill: "speaking",
+				part: "part2",
+				type: "cue",
+				title: "Speaking Multi AG",
+				prompt: "Talk about your hometown.",
+				cueTopic: "Your hometown",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			})
+			.onConflictDoNothing();
+		await db.insert(classAssignment).values([
+			{
+				id: "ca-spk-multi-ok",
+				orgId: ORG,
+				classId: "class-ag",
+				promptId: "prompt-ag-spk-multi",
+				title: "Speaking Multi OK",
+				due: "2026-11-05",
+			},
+			{
+				id: "ca-spk-multi-err",
+				orgId: ORG,
+				classId: "class-ag",
+				promptId: "prompt-ag-spk-multi",
+				title: "Speaking Multi Partial",
+				due: "2026-11-05",
+			},
+		]);
+
+		const now = new Date();
+		await db.insert(quizAttempt).values([
+			{
+				id: "a-spk-multi-ok",
+				orgId: ORG,
+				assignmentId: "ca-spk-multi-ok",
+				studentId: "s-ag",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				answers: "{}",
+				mediaKey: "k/pos1.mp3",
+				submittedAt: now,
+			},
+			{
+				id: "a-spk-multi-err",
+				orgId: ORG,
+				assignmentId: "ca-spk-multi-err",
+				studentId: "s-ag",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				answers: "{}",
+				mediaKey: "k/err-1.mp3",
+				submittedAt: now,
+			},
+		]);
+
+		// Cố ý insert sai thứ tự (3, 1, 2) để kiểm tra ORDER BY position ASC
+		await db.insert(schema.quizAttemptMedia).values([
+			{
+				id: "ag-m3",
+				attemptId: "a-spk-multi-ok",
+				orgId: ORG,
+				position: 3,
+				mediaKey: "k/pos3.mp3",
+				mediaName: "pos3.mp3",
+				mediaType: "audio/mpeg",
+				mediaSize: 100,
+				uploadedAt: now,
+			},
+			{
+				id: "ag-m1",
+				attemptId: "a-spk-multi-ok",
+				orgId: ORG,
+				position: 1,
+				mediaKey: "k/pos1.mp3",
+				mediaName: "pos1.mp3",
+				mediaType: "audio/mpeg",
+				mediaSize: 100,
+				uploadedAt: now,
+			},
+			{
+				id: "ag-m2",
+				attemptId: "a-spk-multi-ok",
+				orgId: ORG,
+				position: 2,
+				mediaKey: "k/pos2.mp3",
+				mediaName: "pos2.mp3",
+				mediaType: "audio/mpeg",
+				mediaSize: 100,
+				uploadedAt: now,
+			},
+			{
+				id: "ag-e1",
+				attemptId: "a-spk-multi-err",
+				orgId: ORG,
+				position: 1,
+				mediaKey: "k/err-1.mp3",
+				mediaName: "e1.mp3",
+				mediaType: "audio/mpeg",
+				mediaSize: 100,
+				uploadedAt: now,
+			},
+			{
+				id: "ag-e2",
+				attemptId: "a-spk-multi-err",
+				orgId: ORG,
+				position: 2,
+				mediaKey: "k/err-2.mp3",
+				mediaName: "e2.mp3",
+				mediaType: "audio/mpeg",
+				mediaSize: 100,
+				uploadedAt: now,
+			},
+			{
+				id: "ag-e3",
+				attemptId: "a-spk-multi-err",
+				orgId: ORG,
+				position: 3,
+				mediaKey: "k/err-3.mp3",
+				mediaName: "e3.mp3",
+				mediaType: "audio/mpeg",
+				mediaSize: 100,
+				uploadedAt: now,
+			},
+		]);
+
+		const callOrder: string[] = [];
+		let gradedText = "";
+		await runAiGrading(
+			{
+				getDb: () => db,
+				getTranscriber: () => ({
+					async transcribe(key) {
+						callOrder.push(key);
+						return `transcript-${key}`;
+					},
+				}),
+				getAiGrader: () => ({
+					async grade(input) {
+						gradedText = input.transcript ?? "";
+						return {
+							scores: {
+								fluency: 6.5,
+								lexical: 6.5,
+								grammar: 6.5,
+								pronunciation: 6.5,
+							},
+							feedback: "Multi-file ok",
+						};
+					},
+				}),
+				retryDelaysMs: [0, 0],
+			},
+			"a-spk-multi-ok",
+		);
+		expect(callOrder).toEqual(["k/pos1.mp3", "k/pos2.mp3", "k/pos3.mp3"]);
+		expect(gradedText).toBe(
+			"[File 1]\ntranscript-k/pos1.mp3\n\n[File 2]\ntranscript-k/pos2.mp3\n\n[File 3]\ntranscript-k/pos3.mp3",
+		);
+		expect((await draft("a-spk-multi-ok"))?.status).toBe("ai_drafted");
+
+		// Cô lập lỗi file #2 throw: file #1 và #3 vẫn chấm được bình thường
+		let gradedPartial = "";
+		await runAiGrading(
+			{
+				getDb: () => db,
+				getTranscriber: () => ({
+					async transcribe(key) {
+						if (key === "k/err-2.mp3") throw new Error("stt failed");
+						return `ok-${key}`;
+					},
+				}),
+				getAiGrader: () => ({
+					async grade(input) {
+						gradedPartial = input.transcript ?? "";
+						return {
+							scores: {
+								fluency: 6,
+								lexical: 6,
+								grammar: 6,
+								pronunciation: 6,
+							},
+							feedback: "Partial ok",
+						};
+					},
+				}),
+				retryDelaysMs: [0, 0],
+			},
+			"a-spk-multi-err",
+		);
+		expect(gradedPartial).toBe(
+			"[File 1]\nok-k/err-1.mp3\n\n[File 3]\nok-k/err-3.mp3",
+		);
+		expect((await draft("a-spk-multi-err"))?.status).toBe("ai_drafted");
 	});
 });

@@ -18,8 +18,7 @@ Bạn điền vào cột "Trả lời" hoặc trả lời trong chat, mình sẽ
 | # | Câu hỏi | Liên quan | Trả lời |
 |---|---------|-----------|---------|
 | Q1 | Có được nâng `better-auth` lên ≥1.7.7 ngay, trước khi làm #578 không? | TD-01 | Có, nâng ngay (2026-11-04) |
-| Q2 | Dự kiến bật SePay khi nào, hay chưa có kế hoạch? Câu trả lời này quyết định mức ưu tiên của TD-04. | TD-04 | |
-| Q3 | Bạn có chấp nhận lâu dài việc E2E không chạy trên CI không? Hiện prod và staging chỉ gate bằng quality, E2E dựa vào kỷ luật chạy local. | TD-06 | |
+| Q3 | Có cần bật E2E trên CI cho PR vào `develop` hoặc staging không? Hiện `e2e.yml` đã chạy cho PR vào `main` và `deploy.yml` prod, còn PR vào `develop` và staging chưa chạy E2E. | TD-06 | Đã bật smoke E2E gate độc lập (`.github/workflows/e2e-smoke.yml`, 7 specs / 19 tests, 1 runner) cho PR vào `develop` trong Đợt 4 (`STORY-4.3`); giữ `deploy-staging.yml` không chạy E2E để deploy nhanh. |
 | Q4 | Mỗi tuần hoặc mỗi đợt release, bạn muốn dành bao nhiêu thời gian trả nợ (ví dụ 20%, hay một đợt riêng)? | TD-07, TD-08 | |
 | Q5 | Với repo nặng: chỉ dừng thêm file nặng từ nay, hay chấp nhận viết lại lịch sử git để giảm dung lượng? Viết lại lịch sử sẽ làm đổi hash và ảnh hưởng mọi clone. | TD-12 | |
 | Q6 | Có cần giữ ảnh trong `plans/` và `dogfood-output/` trên git không, hay chuyển ra kho ngoài được? | TD-12 | |
@@ -42,9 +41,9 @@ Mức ưu tiên:
 | TD-01 | P0 | `better-auth` nằm trong dải advisory critical | Bảo mật | Đã nâng trên nhánh, chờ staging |
 | TD-02 | P1 | `dompurify` có advisory, nâng bản dễ | Bảo mật | Mở |
 | TD-03 | P1 | Một số secret không được redact trong cấu hình deploy | Bảo mật | Mở |
-| TD-04 | P1 | Lỗi SePay Bank Hub phải sửa trước khi bật (#329) | Thanh toán | Chờ Q2 |
+| TD-04 | P1 | Lỗi thanh toán SePay phải sửa trước khi bật (#329) | Thanh toán | Còn H6 |
 | TD-05 | P2 | Chưa thấy test IDOR cho media bài nộp | Test | Cần xác minh |
-| TD-06 | P2 | E2E không chạy trên CI | Quy trình | Chờ Q3 |
+| TD-06 | P2 | E2E trên CI chỉ chạy ở PR `main` và deploy prod | Quy trình | Đã xử lý (smoke E2E PR `develop`) |
 | TD-07 | P2 | File nguồn quá lớn | Kiến trúc | Chờ Q4 |
 | TD-08 | P2 | Lớp map sang "legacy UI shape" ở web | Kiến trúc | Chờ Q4 |
 | TD-09 | P2 | Tính ngày kết thúc lớp bỏ qua buổi bù | Nghiệp vụ | Cần xác minh |
@@ -59,6 +58,11 @@ Mức ưu tiên:
 | TD-18 | P3 | Vite 8 có thể crash native khi thiếu bộ nhớ | Dev tooling | Đã giảm nhẹ |
 | TD-19 | P2 | Nhiều nhánh tương thích dữ liệu legacy | Kiến trúc | Chờ Q10 |
 | TD-20 | P3 | Module dùng thật nhưng tên là `mock-data.ts` | Kiến trúc | Mở |
+| TD-21 | P1 | Prompt đã materialize không được làm mới khi nội dung `library_exercise` đổi mà giữ ID | Nghiệp vụ | Đã sửa trên develop (chờ audit prod trên main) |
+| TD-22 | P2 | Workflow sync audio chạy `yt-dlp` không pin, kế thừa Cloudflare token | Bảo mật | Mở |
+| TD-23 | P2 | Job sinh giải thích AI thử lại không giới hạn, không trần token, không cờ tắt riêng | Vận hành | Mở |
+| TD-24 | P2 | Khoá cache giải thích dùng chung chưa bao phủ hết đầu vào của bước sinh | Kiến trúc | Mở |
+| TD-25 | P3 | Cấp lại Zoom meeting không reset các trường reup recording | Nghiệp vụ | Mở |
 
 ## Chi tiết
 
@@ -85,18 +89,17 @@ SELECT provider_id, account_id, count(*) FROM account GROUP BY 1, 2 HAVING count
 
 ### TD-03: Secret không được redact trong cấu hình deploy
 
-- **Bằng chứng:** `packages/infra/alchemy.run.ts:222` dùng `Config.string` cho `RESEND_API_KEY`, và các secret `SEPAY_BANKHUB_*` đi theo cùng pattern, vì `redacted` không kết hợp được với `withDefault`. Nợ này đã được ghi từ release 0.0.7 (`plans/journals/2026-10-01-ship-release-0011-mail-env-deploy-fix.md`).
+- **Bằng chứng:** `packages/infra/alchemy.run.ts` dùng `Config.String(...).pipe(Config.withDefault(""))` cho `RESEND_API_KEY`, và các secret `SEPAY_WEBHOOK_SECRET`, `SEPAY_API_TOKEN` đi theo cùng pattern, vì `redacted` không kết hợp được với `withDefault`. Nợ này đã được ghi từ release 0.0.7 (`plans/journals/2026-10-01-ship-release-0011-mail-env-deploy-fix.md`).
 - **Hướng xử lý:** bỏ `withDefault` với secret, dùng `Config.redacted` kèm `Config.option` hoặc cách tương đương, rồi xử lý giá trị rỗng trong code. Cần kiểm tra phía Cloudflare để biết biến đang là secret hay plain text.
 
-### TD-04: Lỗi SePay Bank Hub phải sửa trước khi bật (#329)
+### TD-04: Lỗi thanh toán SePay phải sửa trước khi bật (#329)
 
-- **Trạng thái:** tính năng đang tắt, secret rỗng thì route trả 503 `BANKHUB_DISABLED`, nên chưa ảnh hưởng người dùng.
+- **Trạng thái:** release v0.0.32 bật SePay chuẩn ở production (environment `production` đã có `SEPAY_WEBHOOK_SECRET`). Để rỗng secret thì route trả 503 `SEPAY_DISABLED`. #329 được viết cho SePay Bank Hub; tích hợp đã chuyển sang SePay chuẩn (`my.sepay.vn`).
 - **Đã kiểm tra lại trong code hiện tại:**
-  - H1: `apps/web/src/components/modals/bank-hub-link-modal.tsx:133` gọi `finish()` ngay khi `linked`, nên modal huỷ liên kết tự đóng.
-  - H2: lệnh UPDATE ở `apps/server/src/routes/payment-transactions.ts:118-126` chỉ lọc theo `id`, không có điều kiện `matchStatus = 'unmatched'`, nên hai request đồng thời có thể gán một giao dịch cho hai hoá đơn.
-  - H5: `.github/workflows/` chưa có biến `SEPAY_BANKHUB_*`.
-- **Chưa kiểm tra lại:** H3, H4, H6 và các mục Medium. Xem chi tiết tại #329.
-- **Lưu ý:** đây là lỗi liên quan đến tiền, nên phải đóng toàn bộ #329 trước khi bật ở bất kỳ môi trường nào.
+  - H1, H3, H5: không còn áp dụng. Toàn bộ modal, webhook lifecycle và bước tạo company của Bank Hub đã bị gỡ, và `deploy.yml` / `deploy-staging.yml` đã truyền các biến `SEPAY_*`.
+  - H4: không còn áp dụng. `ingest-transaction.ts` không còn gọi API ngoài cho từng giao dịch.
+  - H2: đã sửa. Lệnh gán trong `apps/server/src/routes/payment-transactions.ts` chỉ nhận dòng còn `unmatched`, lệnh gán đồng thời thứ hai nhận 404.
+- **Còn lại:** H6 cần một giao dịch thật để đối chiếu field giữa webhook và API v2 (chống trùng dựa trên `referenceCode`, số tiền và `transactionDate`). Các mục Medium chưa kiểm tra lại, xem #329 và #1067.
 
 ### TD-05: Chưa thấy test IDOR cho media bài nộp
 
@@ -104,10 +107,11 @@ SELECT provider_id, account_id, count(*) FROM account GROUP BY 1, 2 HAVING count
 - **Mức độ thực tế:** code có guard `ownedAttempt` (`apps/server/src/routes/student.ts:809`), nên đây là thiếu test bảo vệ, chưa phải lỗ hổng đã xác nhận.
 - **Hướng xử lý:** soát toàn bộ test server rồi thêm test GET và DELETE bằng tài khoản học viên khác.
 
-### TD-06: E2E không chạy trên CI
+### TD-06: E2E trên CI chỉ chạy ở PR `main` và deploy production
 
-- **Bằng chứng:** `AGENTS.md` ghi rõ đã gỡ `e2e.yml`, deploy chỉ gate bằng quality. Đây là quyết định có chủ đích nên mục này chỉ ghi nhận rủi ro, không tự đảo ngược.
-- **Rủi ro:** nếu bỏ sót bước chạy local, lỗi có thể lên staging hoặc prod mà không có lưới chặn nào.
+- **Trạng thái:** Đã xử lý phần smoke gate ở Đợt 4 (`STORY-4.3`).
+- **Đã triển khai:** Thêm workflow độc lập `.github/workflows/e2e-smoke.yml` kích hoạt duy nhất trên `pull_request` vào `develop` (`paths-ignore: ["plans/**/*.md", "plans/reports/**/*.html"]`, 1 runner `ubuntu-latest`, `timeout-minutes: 12`, `permissions: contents: read`, không dùng secrets, chia sẻ cache `~/.cache/ms-playwright` cùng `e2e.yml`), chạy script single-source `pnpm --filter e2e run e2e:smoke` (7 specs / 19 tests: `login.smoke.spec.ts`, `signup-ui-smoke.spec.ts`, `no-service-worker.spec.ts`, `student-portal-provisioning.spec.ts`, `student-wrong-role-redirect.spec.ts`, `student-auth-resilience.spec.ts`, `vocab-srs.spec.ts`) và được bảo vệ bằng contract test trong `scripts/ci-workflow.test.mjs`.
+- **Giữ nguyên ranh giới:** `.github/workflows/e2e.yml` (full 6 shard, `--fully-parallel`) vẫn chỉ chạy ở PR vào `main` và `deploy.yml` prod; `deploy-staging.yml` (push vào `develop`) không chạy E2E để giữ tốc độ deploy staging.
 
 ### TD-07: File nguồn quá lớn
 
@@ -187,6 +191,43 @@ SELECT provider_id, account_id, count(*) FROM account GROUP BY 1, 2 HAVING count
 
 - **Bằng chứng:** `apps/web/src/lib/mock-data.ts` (328 dòng) được 75 file không phải test import, và phần đầu file khai báo type của domain.
 - **Tác động:** tên file gây hiểu nhầm là dữ liệu giả. Cần xem còn dữ liệu giả nào trong file không trước khi đổi tên.
+
+### TD-21: Prompt đã materialize không được làm mới khi nội dung `library_exercise` đổi mà giữ ID
+
+- `materializePrompts` (`apps/server/src/lib/study-pack-clone.ts`) chèn `assignment_prompt` bằng `.onConflictDoNothing()`, với unique index `assignment_prompt_org_library_ref_uq` trên `(org_id, library_ref)` (`packages/db/src/schema/assignment-prompt.ts`). Seed và promote (`packages/db/src/seed/study-packs.ts`, `promote-study-packs.ts`) chỉ upsert `library_exercise`, không đụng prompt đã materialize.
+- Khi giao lại bộ đề, `apps/server/src/lib/study-pack-assign.ts` lấy `title` từ `library_exercise` mới nhưng `promptId` vẫn trỏ về prompt cũ của tổ chức. Kết quả là tiêu đề mới đi với nội dung cũ.
+- Đang bị kích hoạt bởi First Step/GT2: bản 73 bài dùng lại cả 62 ID `sysex-first-step-gt2-*` cũ với nội dung khác (27 bài đổi cả kỹ năng). So `packages/db/seed-data/study-packs/first-step-gt2.json` với bản trước để kiểm.
+- Lượt giao và attempt đã có không bị ảnh hưởng vì giữ bản copy prompt và `questionsSnapshot`.
+- Bản 73 bài đã được apply lên prod ngày 2026-11-29 (run `46251962133`). Trước lượt đó pack cũ trên prod đã hiện dưới tên `IELTS Bridge` (62 bài, 1 lớp active); repo không ghi lại prompt đã materialize có được trỏ sang ID mới hay chưa.
+- Kiểm tra (đọc-only trên D1 prod): `SELECT org_id, COUNT(*) FROM assignment_prompt WHERE library_ref LIKE 'library_exercise:sysex-first-step-gt2-%' GROUP BY org_id;`. Có dòng được tạo trước lượt apply trên thì cần forward-fix trước khi giao lại bộ đề.
+- **Đã sửa trên `develop` (#1084):** `materializePrompts` (`apps/server/src/lib/study-pack-clone.ts`) giữ nguyên bất biến INF-03 cho `library_test_part`, đồng thời tự động đồng bộ `library_exercise` bị lệch khi giao lại: prompt chưa bị tham chiếu (`class_assignment`, `assignment_test_part`, `study_pack_item(org_prompt)`) được cập nhật tại chỗ nguyên tử qua `UPDATE ... WHERE NOT EXISTS ... RETURNING id`; prompt đang bị tham chiếu được giữ nguyên nội dung cũ, retire `library_ref` sang `<canonicalRef>@superseded:<promptId>` và chèn bản mới trong cùng `db.batch`. Đã có bộ test unit + tái gán trong `study-pack-clone.test.ts` và `study-pack-assign.test.ts`.
+- **Audit read-only D1 (#1084):** bổ sung `packages/db/src/audit/study-pack-materialized-prompts.ts`, CLI `packages/db/scripts/audit-1084-study-pack-prompts.ts`, và workflow `.github/workflows/audit-1084.yml` (`--public-logs` ẩn `org_id`). Cần chạy `audit-1084.yml` với `stage=prod` sau khi promote lên `main` để chốt Done-means #1 của #1084 trước khi chuyển TD-21 xuống "Đã trả".
+
+### TD-22: Workflow sync audio chạy `yt-dlp` không pin, kế thừa Cloudflare token
+
+- `.github/workflows/sync-study-pack-audio-staging.yml` cài `yt-dlp[default]` bằng `pip install --upgrade` không pin phiên bản, và đặt `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN` của Environment `staging` cho cùng bước chạy.
+- `packages/db/src/seed/r2-audio.ts` gọi `spawnSync` với `--remote-components ejs:github` (tải JS từ GitHub rồi chạy bằng node) và không truyền `env`, nên process con thừa hưởng token.
+- Giảm nhẹ hiện có: chỉ chạy bằng `workflow_dispatch`, mặc định dry-run, apply phải gõ `staging`; argv dạng mảng nên không có shell injection.
+- Hướng trả: truyền `env` tối thiểu cho `spawnSync`, pin phiên bản `yt-dlp`, giới hạn token staging trong quyền R2 `library-audio`. Phạm vi quyền thật của token staging chưa được xác minh.
+
+### TD-23: Job sinh giải thích AI thử lại không giới hạn, không trần token, không cờ tắt riêng
+
+- Cache `failed` được claim lại mỗi khi có người mở màn xem lại và đã qua `EXPLANATION_FAILED_RETRY_COOLDOWN_MS` (`apps/server/src/lib/quiz-explanation/service.ts`); không có bộ đếm hay trần số lần thử. Một part luôn thất bại sẽ bị gọi lại có trả phí chừng nào còn người xem.
+- Request tạo job trong `apps/server/src/lib/quiz-explanation/openai-generator.ts` không đặt `max_output_tokens`.
+- Tính năng chỉ phụ thuộc `OPENAI_API_KEY` (`createQuizExplanationGenerator`). Tắt khẩn cấp phải gỡ key đó, kéo theo tắt chấm nháp AI bài test đầu vào. Quy trình vận hành hiện tại: `docs/production-release-runbook.md`, mục "Giải thích AI tự bật trên production".
+- Hướng trả: thêm trần số lần thử hoặc backoff luỹ tiến, đặt `max_output_tokens`, và thêm cờ tắt riêng cho giải thích.
+
+### TD-24: Khoá cache giải thích dùng chung chưa bao phủ hết đầu vào của bước sinh
+
+- Cache dùng chung được khoá theo `resolveExplanationScopeKey` và `computePartContentHash` (`apps/server/src/lib/quiz-explanation/service.ts`), nhưng hai khoá này chưa gồm toàn bộ dữ liệu mà generator (`openai-generator.ts`) đưa vào prompt.
+- Mức ảnh hưởng có giới hạn: hệ thống đang chạy single-org và HTML giải thích được sanitize khi hiển thị.
+- Hướng trả: làm cho khoá cache và đầu vào của bước sinh khớp nhau. Chi tiết trao đổi ngoài repo.
+
+### TD-25: Cấp lại Zoom meeting không reset các trường reup recording
+
+- `saveClaimedMeeting` trong `apps/server/src/lib/zoom/session-zoom-service.ts` reset các trường Trash khi gắn meeting mới, nhưng giữ nguyên `recording_reup_attempts`, `recording_next_retry_at`, `recording_reup_lease_until`, `recording_zoom_meeting_uuid` và `recording_partial` (thêm ở migration `0105`).
+- Tác động: một buổi đã dùng hết lượt reup với meeting cũ rồi được gắn meeting mới (ví dụ hủy rồi khôi phục, hoặc dời lịch) sẽ không được reup recording mới lên R2, chỉ còn link Zoom. Trường hợp hiếm.
+- Hướng trả: reset các trường trên khi `zoomMeetingId` thay đổi.
 
 ## Đã kiểm tra, không xếp vào nợ
 

@@ -1,4 +1,7 @@
-import { ASSIGNMENT_IMAGE_SRC_PATTERN } from "@teacher-os/api/contracts";
+import {
+	isLibraryBankableType,
+	isLibraryImageBasedType,
+} from "@teacher-os/api/library-contracts";
 import { htmlToPlainText } from "@teacher-os/api/rich-text";
 import { Button } from "@teacher-os/ui/components/web-kit/button";
 import {
@@ -7,13 +10,20 @@ import {
 	Textarea,
 } from "@teacher-os/ui/components/web-kit/field";
 import { RichTextEditor } from "@teacher-os/ui/components/web-kit/rich-text-editor";
-import { CLOZE_EDITOR_TYPES, TABLECOMP_TYPE } from "@teacher-os/ui/lib/cloze";
-import { useEffect, useState } from "react";
+import {
+	CLOZE_EDITOR_TYPES,
+	parseTableStem,
+	TABLECOMP_TYPE,
+} from "@teacher-os/ui/lib/cloze";
+import { resolveAssignmentImageSrc } from "@teacher-os/ui/lib/study-pack-images";
+import { cn } from "@teacher-os/ui/lib/utils";
+import { useEffect, useRef, useState } from "react";
 import { AnswerKeyGrid, QUESTION_MAX_COUNT } from "./answer-key-grid";
 import {
 	emptyItem,
 	isBankableType,
 	isImageBased,
+	OPTION_BANK_MAX,
 	type QuestionItem,
 	qStartOf,
 	TYPE_HINTS,
@@ -22,7 +32,9 @@ import {
 	applyBulkKeyPaste,
 	type BulkKeyPasteLineError,
 } from "./bulk-key-paste";
+import { ClassifyBoardEditor } from "./classify-board-editor";
 import { ClozeEditor } from "./cloze-editor";
+import { McqManyEditor } from "./mcq-many-editor";
 import { OptionBankEditor } from "./option-bank-editor";
 import { PinEditor } from "./pin-editor";
 import { TableGridEditor } from "./table-grid-editor";
@@ -53,6 +65,12 @@ export function QuestionKeyEditor({
 	openRow = null,
 	onOpenRowChange,
 	imageId,
+	maxBank = OPTION_BANK_MAX,
+	libraryReadingMode = false,
+	libraryMode = false,
+	maxQuestions = QUESTION_MAX_COUNT,
+	lockAddQuestion = false,
+	allowedTypesOverride,
 }: {
 	skill: string;
 	partId: string;
@@ -87,35 +105,79 @@ export function QuestionKeyEditor({
 	openRow?: number | null;
 	onOpenRowChange?: (index: number | null) => void;
 	imageId?: string;
+	maxBank?: number;
+	libraryReadingMode?: boolean;
+	libraryMode?: boolean;
+	maxQuestions?: number;
+	lockAddQuestion?: boolean;
+	/** Ghi đè danh sách dạng câu dùng cho dropdown per-question (ví dụ grammar/vocabulary
+	 * cho phép các dạng tương ứng thay vì fallback về LIBRARY_READING_TYPES). */
+	allowedTypesOverride?: readonly string[];
 }) {
+	const isLibraryMode = libraryMode || libraryReadingMode;
 	const actualImageId = imageId ?? `assignment-field-image-${partId}`;
 	const qStart = qStartOverride ?? qStartOf(skill, partId);
+	const isClassify = typeId === "classify";
+	const isMcqMany = typeId === "mcq_many";
+	const supportsLibraryToggle =
+		isLibraryMode && (typeId === "summary" || typeId === "fill_blank");
+	const supportsOptionalWordBank =
+		isLibraryMode &&
+		(typeId === "summary" || (skill === "listening" && typeId === "flow"));
+	const [summaryWordBankOpen, setSummaryWordBankOpen] = useState(false);
+	const wordBankChecked =
+		supportsOptionalWordBank && (optionBank.length > 0 || summaryWordBankOpen);
+	const [completionMode, setCompletionMode] = useState<"cloze" | "table">(() =>
+		items.some((item) => parseTableStem(item.stem) !== null)
+			? "table"
+			: "cloze",
+	);
+	const itemsRef = useRef(items);
+	itemsRef.current = items;
+
 	// Bank là prompt-level nhưng editor hiện khi type đề HOẶC bất kỳ câu
 	// bankable (đề trộn dạng) — không thì cụm bankable không có chỗ nhập bank
 	// mà instruction take screen vẫn nói "choose from the option bank".
-	const bankTypeId = isBankableType(skill, typeId)
-		? typeId
-		: (items.find((item) => item.type && isBankableType(skill, item.type))
-				?.type ?? null);
-	// Phase-04 FR2/FR3 — image-based pairs (reading diagram + listening map,
-	// skill-qualified) surface the URL field + pin editor; `map` gains the
-	// field it never had while writing task1's shared `map` id stays clear.
-	const isImage = isImageBased(skill, typeId);
+	const bankableCheck = isLibraryMode ? isLibraryBankableType : isBankableType;
+	const isOptionalBankType = (t: string) =>
+		t === "summary" || (skill === "listening" && t === "flow");
+	const bankTypeId = isOptionalBankType(typeId)
+		? wordBankChecked
+			? typeId
+			: null
+		: bankableCheck(skill, typeId)
+			? typeId
+			: (items.find(
+					(item) =>
+						item.type &&
+						(!isOptionalBankType(item.type) || optionBank.length > 0) &&
+						bankableCheck(skill, item.type),
+				)?.type ?? null);
+	// Phase-04 FR2/FR3 — image-based pairs (reading diagram + listening map/diagram
+	// trong thư viện) surface the URL field + pin editor; writing task1's shared `map` stays clear.
+	const isImage = isLibraryMode
+		? isLibraryImageBasedType(skill, typeId)
+		: isImageBased(skill, typeId);
 	// Same scheme policy as the contract — the thumbnail never renders an
 	// unsafe URL, even while the field still carries a draft value.
 	const safeImageUrl = imageUrl.trim();
 	const showThumbnail =
-		isImage &&
-		safeImageUrl.length > 0 &&
-		ASSIGNMENT_IMAGE_SRC_PATTERN.test(safeImageUrl);
+		isImage && resolveAssignmentImageSrc(safeImageUrl).length > 0;
 	const hint = TYPE_HINTS[typeId];
-	const atMax = items.length >= QUESTION_MAX_COUNT;
+	const atMax = lockAddQuestion || items.length >= maxQuestions;
 	// Phase-03: the 8 cloze completion types get the click-to-blank editor,
 	// tablecomp gets the grid editor; `shortans` keeps the phase-01 text rows
 	// (no content block — coordinator scope note).
 	// `gap` (Grammar/Vocabulary) reuses the click-to-blank editor without being an IELTS completion type.
-	const showClozeEditor = CLOZE_EDITOR_TYPES.has(typeId) || typeId === "gap";
-	const showTableEditor = typeId === TABLECOMP_TYPE;
+	// Library mode (#762 & listening): `summary`/`fill_blank` support cloze/table toggle, `diagram` shows ClozeEditor.
+	const showClozeEditor = supportsLibraryToggle
+		? completionMode === "cloze"
+		: CLOZE_EDITOR_TYPES.has(typeId) ||
+			typeId === "gap" ||
+			(isLibraryMode && (typeId === "fill_blank" || typeId === "diagram"));
+	const showTableEditor = supportsLibraryToggle
+		? completionMode === "table"
+		: typeId === TABLECOMP_TYPE;
 	const [pasteOpen, setPasteOpen] = useState(false);
 	const [pasteRaw, setPasteRaw] = useState("");
 	const [pasteOutcome, setPasteOutcome] = useState<{
@@ -133,10 +195,43 @@ export function QuestionKeyEditor({
 		setPasteRaw("");
 		setPasteOutcome(null);
 		setSelectedPin(null);
+		setSummaryWordBankOpen(false);
+		setCompletionMode(
+			itemsRef.current.some((item) => parseTableStem(item.stem) !== null)
+				? "table"
+				: "cloze",
+		);
 	}, [skill, partId, typeId]);
+	const handleToggleSummaryWordBank = (checked: boolean) => {
+		if (checked) {
+			setSummaryWordBankOpen(true);
+			return;
+		}
+		if (
+			optionBank.length > 0 &&
+			!window.confirm(
+				"Tắt ngân hàng từ sẽ xóa toàn bộ các từ trong ngân hàng. Tiếp tục?",
+			)
+		) {
+			return;
+		}
+		setSummaryWordBankOpen(false);
+		if (optionBank.length > 0) {
+			onBankChange([]);
+		}
+	};
 	const addQuestion = () => {
 		if (atMax) return false;
-		onItemsChange([...items, emptyItem(typeId)]);
+		const fresh = emptyItem(typeId);
+		const lastItem = items.at(-1);
+		if (
+			typeId === "mcq" &&
+			(lastItem?.type ?? typeId) === "mcq" &&
+			lastItem?.opts?.length === 3
+		) {
+			fresh.opts = ["", "", ""];
+		}
+		onItemsChange([...items, fresh]);
 		return true;
 	};
 	const insertPresetIntro = () => {
@@ -159,6 +254,8 @@ export function QuestionKeyEditor({
 			typeId,
 			qStart,
 			items,
+			optionBank,
+			maxBank,
 		});
 		onItemsChange(outcome.items);
 		if (outcome.errors.length > 0) {
@@ -176,6 +273,7 @@ export function QuestionKeyEditor({
 		setPasteOpen(false);
 		setPasteOutcome(null);
 	};
+	const requirePin = isImage && status === "ready" && !isLibraryMode;
 	return (
 		<div className="flex flex-col gap-4 rounded-md rounded-md bg-muted p-4">
 			<div>
@@ -203,130 +301,231 @@ export function QuestionKeyEditor({
 					/>
 				</Field>
 			</div>
-			<div hidden={view === "intro"}>
-				{showClozeEditor && (
-					<ClozeEditor typeId={typeId} items={items} onApply={onItemsChange} />
-				)}
-				{showTableEditor && (
-					<TableGridEditor items={items} onApply={onItemsChange} />
-				)}
-				{showErrors && questionsError && (
-					<p role="alert" className="text-destructive text-xs">
-						{questionsError}
-					</p>
-				)}
-				{bankTypeId && (
-					<OptionBankEditor
-						typeId={bankTypeId}
-						bank={optionBank}
+			<div hidden={view === "intro"} className="flex flex-col gap-3">
+				{isClassify ? (
+					<ClassifyBoardEditor
+						optionBank={optionBank}
 						items={items}
 						showErrors={showErrors}
-						error={optionBankError}
+						requireFilled={status === "ready"}
+						optionBankError={optionBankError}
+						questionsError={questionsError}
+						showExplanation={showExplanation}
+						maxQuestions={maxQuestions}
+						lockAddQuestion={lockAddQuestion}
 						onBankChange={onBankChange}
 						onItemsChange={onItemsChange}
 					/>
-				)}
-				{isImage && (
-					<div className="flex flex-col gap-1">
-						<Field
-							label={
-								skill === "listening" ? "Ảnh bản đồ (URL)" : "Ảnh biểu đồ (URL)"
-							}
-							help="Chỉ nhận link ảnh https. Học viên thấy ảnh này khi làm đề."
-							error={imageUrlError}
-							htmlFor={actualImageId}
-						>
-							<Input
-								id={actualImageId}
-								className="scroll-mt-24 scroll-mb-28"
-								value={imageUrl}
-								placeholder="https://…"
-								maxLength={500}
-								onChange={(event) => onImageUrlChange(event.target.value)}
-							/>
-						</Field>
-						{showThumbnail && (
-							<PinEditor
-								imageUrl={safeImageUrl}
+				) : (
+					<>
+						{supportsLibraryToggle && (
+							<fieldset
+								aria-label="Chế độ soạn nội dung"
+								className="m-0 flex flex-wrap items-center gap-1.5 border-0 p-0"
+							>
+								<button
+									type="button"
+									aria-pressed={completionMode === "cloze"}
+									onClick={() => setCompletionMode("cloze")}
+									className={cn(
+										"rounded-full border px-[10px] py-[4px] font-medium text-xs focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
+										completionMode === "cloze"
+											? "border-primary bg-primary text-primary-foreground"
+											: "border-border text-muted-foreground hover:border-primary",
+									)}
+								>
+									Đoạn văn (Cloze)
+								</button>
+								<button
+									type="button"
+									aria-pressed={completionMode === "table"}
+									onClick={() => setCompletionMode("table")}
+									className={cn(
+										"rounded-full border px-[10px] py-[4px] font-medium text-xs focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
+										completionMode === "table"
+											? "border-primary bg-primary text-primary-foreground"
+											: "border-border text-muted-foreground hover:border-primary",
+									)}
+								>
+									Bảng (Grid)
+								</button>
+							</fieldset>
+						)}
+						{supportsOptionalWordBank && (
+							<label className="flex cursor-pointer items-center gap-2 text-sm">
+								<input
+									type="checkbox"
+									checked={wordBankChecked}
+									onChange={(event) =>
+										handleToggleSummaryWordBank(event.target.checked)
+									}
+									className="size-4 shrink-0 accent-primary"
+								/>
+								<span>Dùng ngân hàng từ (Word Bank)</span>
+							</label>
+						)}
+						{showClozeEditor && (
+							<ClozeEditor
+								typeId={typeId}
 								items={items}
-								qStart={qStart}
-								selectedIndex={selectedPin}
-								onItemsChange={onItemsChange}
-								onSelect={setSelectedPin}
+								maxBlanks={maxQuestions}
+								onApply={onItemsChange}
 							/>
 						)}
-					</div>
+						{showTableEditor && (
+							<TableGridEditor
+								items={items}
+								maxBlanks={maxQuestions}
+								onApply={onItemsChange}
+							/>
+						)}
+						{showErrors && questionsError && (
+							<p role="alert" className="text-destructive text-xs">
+								{questionsError}
+							</p>
+						)}
+						{bankTypeId && (
+							<OptionBankEditor
+								typeId={bankTypeId}
+								bank={optionBank}
+								items={items}
+								showErrors={showErrors}
+								error={optionBankError}
+								maxBank={maxBank}
+								title={
+									bankTypeId === "summary"
+										? "Ngân hàng từ (Word Bank)"
+										: undefined
+								}
+								onBankChange={onBankChange}
+								onItemsChange={onItemsChange}
+							/>
+						)}
+						{isImage && (
+							<div className="flex flex-col gap-1">
+								<Field
+									label={
+										skill === "listening"
+											? "Ảnh bản đồ (URL)"
+											: "Ảnh biểu đồ (URL)"
+									}
+									help="Chỉ nhận link ảnh https. Học viên thấy ảnh này khi làm đề."
+									error={imageUrlError}
+									htmlFor={actualImageId}
+								>
+									<Input
+										id={actualImageId}
+										className="scroll-mt-24 scroll-mb-28"
+										value={imageUrl}
+										placeholder="https://…"
+										maxLength={500}
+										onChange={(event) => onImageUrlChange(event.target.value)}
+									/>
+								</Field>
+								{showThumbnail && (
+									<PinEditor
+										imageUrl={safeImageUrl}
+										items={items}
+										qStart={qStart}
+										selectedIndex={selectedPin}
+										onItemsChange={onItemsChange}
+										onSelect={setSelectedPin}
+									/>
+								)}
+							</div>
+						)}
+						{isMcqMany ? (
+							<McqManyEditor
+								items={items}
+								qStart={qStart}
+								showErrors={showErrors}
+								requireFilled={status === "ready"}
+								showExplanation={showExplanation}
+								maxTotalQuestions={maxQuestions}
+								lockAddQuestion={lockAddQuestion}
+								onItemsChange={onItemsChange}
+							/>
+						) : (
+							<>
+								<div className="flex flex-wrap items-center justify-between gap-2">
+									<span className="font-medium text-muted-foreground text-xs">
+										{items.length}/{QUESTION_MAX_COUNT} câu
+									</span>
+									<Button
+										type="button"
+										size="sm"
+										variant="secondary"
+										onClick={() => setPasteOpen(true)}
+									>
+										Thêm key hàng loạt
+									</Button>
+								</div>
+								{pasteOpen && (
+									<BulkKeyPastePanel
+										value={pasteRaw}
+										onValueChange={(next) => {
+											setPasteRaw(next);
+											// A stale outcome list must not linger over edited content.
+											if (pasteOutcome) setPasteOutcome(null);
+										}}
+										errors={pasteOutcome?.errors ?? []}
+										appliedCount={pasteOutcome?.appliedCount ?? 0}
+										onApply={applyPaste}
+										onClose={closePaste}
+									/>
+								)}
+								{/* Remount on skill/part/type change so the index-keyed blur flags
+					never leak across wipes (review #3). */}
+								<AnswerKeyGrid
+									key={`${skill}-${partId}-${typeId}`}
+									typeId={typeId}
+									skill={skill}
+									partId={partId}
+									items={items}
+									showErrors={showErrors}
+									requireFilled={status === "ready"}
+									requirePin={requirePin}
+									selectedIndex={selectedPin}
+									optionBank={optionBank}
+									maxBank={maxBank}
+									onItemsChange={onItemsChange}
+									onAddQuestion={addQuestion}
+									qStartOverride={qStart}
+									showExplanation={showExplanation}
+									collapsible={collapsibleRows}
+									openRow={openRow}
+									onOpenRowChange={onOpenRowChange}
+									libraryReadingMode={libraryReadingMode}
+									libraryMode={isLibraryMode}
+									allowedTypesOverride={allowedTypesOverride}
+								/>
+								<div className="flex flex-col gap-1">
+									<Button
+										type="button"
+										variant="secondary"
+										onClick={addQuestion}
+										disabled={atMax}
+									>
+										Thêm câu
+									</Button>
+									{atMax && (
+										<p className="text-muted-foreground text-xs">
+											Tối đa {QUESTION_MAX_COUNT} câu — khớp giới hạn của đề.
+										</p>
+									)}
+								</div>
+								<p className="text-right text-muted-foreground text-xs">
+									{items
+										.map(
+											(item, index) =>
+												`${qStart + index} ${item.answer.trim() || "—"}`,
+										)
+										.join(" · ")}
+								</p>
+							</>
+						)}
+					</>
 				)}
-				<div className="flex flex-wrap items-center justify-between gap-2">
-					<span className="font-medium text-muted-foreground text-xs">
-						{items.length}/{QUESTION_MAX_COUNT} câu
-					</span>
-					<Button
-						type="button"
-						size="sm"
-						variant="secondary"
-						onClick={() => setPasteOpen(true)}
-					>
-						Thêm key hàng loạt
-					</Button>
-				</div>
-				{pasteOpen && (
-					<BulkKeyPastePanel
-						value={pasteRaw}
-						onValueChange={(next) => {
-							setPasteRaw(next);
-							// A stale outcome list must not linger over edited content.
-							if (pasteOutcome) setPasteOutcome(null);
-						}}
-						errors={pasteOutcome?.errors ?? []}
-						appliedCount={pasteOutcome?.appliedCount ?? 0}
-						onApply={applyPaste}
-						onClose={closePaste}
-					/>
-				)}
-				{/* Remount on skill/part/type change so the index-keyed blur flags
-			never leak across wipes (review #3). */}
-				<AnswerKeyGrid
-					key={`${skill}-${partId}-${typeId}`}
-					typeId={typeId}
-					skill={skill}
-					partId={partId}
-					items={items}
-					showErrors={showErrors}
-					requireFilled={status === "ready"}
-					requirePin={isImage && status === "ready"}
-					selectedIndex={selectedPin}
-					optionBank={optionBank}
-					onItemsChange={onItemsChange}
-					onAddQuestion={addQuestion}
-					qStartOverride={qStart}
-					showExplanation={showExplanation}
-					collapsible={collapsibleRows}
-					openRow={openRow}
-					onOpenRowChange={onOpenRowChange}
-				/>
-				<div className="flex flex-col gap-1">
-					<Button
-						type="button"
-						variant="secondary"
-						onClick={addQuestion}
-						disabled={atMax}
-					>
-						Thêm câu
-					</Button>
-					{atMax && (
-						<p className="text-muted-foreground text-xs">
-							Tối đa {QUESTION_MAX_COUNT} câu — khớp giới hạn của đề.
-						</p>
-					)}
-				</div>
-				<p className="text-right text-muted-foreground text-xs">
-					{items
-						.map(
-							(item, index) => `${qStart + index} ${item.answer.trim() || "—"}`,
-						)
-						.join(" · ")}
-				</p>
 			</div>
 		</div>
 	);

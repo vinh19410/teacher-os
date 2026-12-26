@@ -1,7 +1,9 @@
 import {
 	CLASS_TYPES,
 	type ClassType,
+	classTypeUsesBand,
 	IELTS_SKILLS,
+	normalizeClassLevel,
 } from "@teacher-os/api/contracts";
 import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
 import { SyllabusImportPreview } from "@/components/syllabus/import-preview";
@@ -11,7 +13,7 @@ import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { CLASS_TYPE_LABELS } from "@/lib/mock-data";
 import {
-	buildSampleCsv,
+	downloadSyllabusSampleXlsx,
 	parseSyllabusFile,
 	type SyllabusImportResult,
 } from "@/lib/syllabus-import";
@@ -69,20 +71,6 @@ export function AddSyllabusModal({
 		}
 	}
 
-	function downloadSample() {
-		const csv = buildSampleCsv();
-		const url = URL.createObjectURL(
-			new Blob([csv], { type: "text/csv;charset=utf-8" }),
-		);
-		const a = document.createElement("a");
-		a.href = url;
-		a.download = "syllabus-template.csv";
-		a.click();
-		// Revoke sau khi download khởi hành — revoke đồng bộ ngay sau click
-		// có thể hủy download trên Safari/Firefox.
-		setTimeout(() => URL.revokeObjectURL(url), 0);
-	}
-
 	const importBlocked = importResult !== null && !importResult.ok;
 
 	async function submit(e: FormEvent) {
@@ -105,7 +93,7 @@ export function AddSyllabusModal({
 				id: "",
 				name: name.trim(),
 				type: classType,
-				level,
+				level: normalizeClassLevel(classType, level),
 				skills: classType === "ielts" ? skills : [],
 				description: description.trim(),
 				totalLessons: importResult?.ok
@@ -155,17 +143,19 @@ export function AddSyllabusModal({
 						}}
 					/>
 				</Field>
-				<div className="grid grid-cols-2 gap-5 max-app:grid-cols-1">
-					<Field label="Trình độ">
-						<Select value={level} onChange={(e) => setLevel(e.target.value)}>
-							<option>Band 5.5</option>
-							<option>Band 6.0</option>
-							<option>Band 6.5</option>
-							<option>Band 7.0</option>
-							<option>Band 7.5+</option>
-						</Select>
-					</Field>
-				</div>
+				{classTypeUsesBand(classType) && (
+					<div className="grid grid-cols-2 gap-5 max-app:grid-cols-1">
+						<Field label="Trình độ">
+							<Select value={level} onChange={(e) => setLevel(e.target.value)}>
+								<option>Band 5.5</option>
+								<option>Band 6.0</option>
+								<option>Band 6.5</option>
+								<option>Band 7.0</option>
+								<option>Band 7.5+</option>
+							</Select>
+						</Field>
+					</div>
+				)}
 				{classType === "ielts" && (
 					<Field label="Kỹ năng *">
 						<ChipMulti
@@ -182,11 +172,11 @@ export function AddSyllabusModal({
 						placeholder="Mô tả lộ trình và mục tiêu…"
 					/>
 				</Field>
-				<Field label="Nhập nhanh từ Excel/CSV (tùy chọn)">
+				<Field label="Nhập nhanh từ Excel (tùy chọn)">
 					<input
 						ref={fileInputRef}
 						type="file"
-						accept=".csv,.xlsx"
+						accept=".xlsx"
 						className="hidden"
 						onChange={onFileChange}
 					/>
@@ -204,7 +194,7 @@ export function AddSyllabusModal({
 							type="button"
 							variant="secondary"
 							size="sm"
-							onClick={downloadSample}
+							onClick={downloadSyllabusSampleXlsx}
 						>
 							Tải file mẫu
 						</Button>

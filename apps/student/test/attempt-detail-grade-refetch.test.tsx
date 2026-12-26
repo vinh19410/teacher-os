@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	AWAITING_GRADE_POLL_INTERVAL_MS,
 	attemptDetailQueryOptions,
+	EXPLANATION_POLL_INTERVAL_MS,
 	useAttemptDetail,
 } from "@/lib/repos/quiz";
 
@@ -210,5 +211,90 @@ describe("useAttemptDetail automatic grade refetch (#618)", () => {
 		expect(result.current.data?.id).toBe("att-detail-1");
 		// Ensure no immediate duplicate fetch was triggered on mount
 		expect(jsonFetcher).toHaveBeenCalledTimes(0);
+	});
+
+	it("polls detail when explanationStatus is generating and stops once explanations arrive", async () => {
+		const generatingDetail: QuizAttemptDetail = {
+			...UNGRADED_ATTEMPT,
+			skill: "reading",
+			essay: null,
+			grade: undefined,
+			explanationStatus: "generating",
+			questions: [
+				{
+					stem: "Q1",
+					opts: ["A", "B"],
+					type: "mcq",
+					pin: null,
+					key: "A",
+					alts: "",
+					verdict: "correct",
+					answer: "A",
+				},
+			],
+		};
+		const readyDetail: QuizAttemptDetail = {
+			...generatingDetail,
+			explanationStatus: undefined,
+			questions: [
+				{
+					stem: "Q1",
+					opts: ["A", "B"],
+					type: "mcq",
+					pin: null,
+					key: "A",
+					alts: "",
+					verdict: "correct",
+					answer: "A",
+					explanation: "Giải thích AI cho câu 1.",
+				},
+			],
+		};
+
+		let callCount = 0;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockImplementation(() => {
+				callCount++;
+				const payload = callCount === 1 ? generatingDetail : readyDetail;
+				return Promise.resolve({
+					ok: true,
+					status: 200,
+					json: () => Promise.resolve(payload),
+				});
+			}),
+		);
+
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+
+		const { result } = renderHook(() => useAttemptDetail("att-exp-1"), {
+			wrapper,
+		});
+
+		await waitFor(() => {
+			expect(result.current.isSuccess).toBe(true);
+		});
+		expect(result.current.data?.explanationStatus).toBe("generating");
+
+		const query = queryClient
+			.getQueryCache()
+			.find({ queryKey: ["student", "attempt", "att-exp-1", "detail"] });
+		expect(query).toBeDefined();
+
+		const options = attemptDetailQueryOptions("att-exp-1");
+		const refetchIntervalFn = options.refetchInterval as (
+			q: unknown,
+		) => number | false;
+		expect(refetchIntervalFn(query)).toBe(EXPLANATION_POLL_INTERVAL_MS);
+
+		await result.current.refetch();
+		await waitFor(() => {
+			expect(result.current.data?.questions[0]?.explanation).toBe(
+				"Giải thích AI cho câu 1.",
+			);
+		});
+		expect(refetchIntervalFn(query)).toBe(false);
 	});
 });

@@ -49,6 +49,7 @@ function composerValue(overrides: Partial<ComposerValue> = {}): ComposerValue {
 		audioName: "",
 		imageUrl: "",
 		optionBank: [],
+		wordBank: [],
 		note: "",
 		items: [
 			{ stem: "First", answer: "TRUE", opts: null, alts: "" },
@@ -398,5 +399,37 @@ describe("composerDraftHasContent — autosave skip gate (FR6)", () => {
 				}),
 			),
 		).toBe(false);
+	});
+
+	test("normalizes legacy drafts missing wordBank to [] and detects wordBank as draft content", () => {
+		const store = fakeStorage();
+		const legacyValue = composerValue({ wordBank: [] });
+		const { wordBank: _omitted, ...withoutWordBank } = legacyValue;
+		store.setItem(
+			ASSIGNMENT_DRAFT_KEY,
+			JSON.stringify({
+				schemaVersion: ASSIGNMENT_DRAFT_SCHEMA_VERSION,
+				savedAt: Date.now(),
+				status: "draft",
+				value: withoutWordBank,
+			}),
+		);
+		const readLegacy = readAssignmentDraft(store);
+		expect(readLegacy?.value.wordBank).toEqual([]);
+
+		expect(
+			composerDraftHasContent(
+				composerValue({
+					skill: "speaking",
+					part: "part1",
+					type: "hometown",
+					title: "",
+					passage: "",
+					intro: "",
+					wordBank: ["born and raised in …"],
+					items: [],
+				}),
+			),
+		).toBe(true);
 	});
 });

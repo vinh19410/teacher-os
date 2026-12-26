@@ -1,6 +1,7 @@
 import { LogOut } from "lucide-react";
 import { useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { syncActiveStudentUser } from "@/lib/student-org-storage";
 
 /**
  * Nội dung menu tài khoản học viên — mở từ user footer của shell chung
@@ -23,6 +24,7 @@ export function AvatarMenuContent({
 		} catch {
 			// Best-effort sign-out
 		} finally {
+			syncActiveStudentUser(null);
 			window.location.assign("/login");
 		}
 	}
@@ -31,7 +33,7 @@ export function AvatarMenuContent({
 		<div
 			role="menu"
 			aria-label="Menu tài khoản"
-			className="w-56 rounded-md border bg-popover text-popover-foreground shadow-md"
+			className="w-full rounded-md border bg-popover text-popover-foreground shadow-md"
 		>
 			<div className="border-b px-3 py-2.5">
 				<div className="flex items-center justify-between gap-2">

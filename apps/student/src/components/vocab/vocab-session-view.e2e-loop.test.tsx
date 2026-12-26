@@ -10,7 +10,6 @@ import {
 	waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as vocabRepo from "@/lib/repos/vocab";
 import { VocabSessionView } from "./vocab-session-view";
 
 vi.mock("@/lib/repos/vocab", () => ({
@@ -33,6 +32,7 @@ vi.mock("@/lib/repos/vocab", () => ({
 		},
 	})),
 	fetchVocabAudioObjectUrl: vi.fn(async () => "blob:http://localhost/audio-1"),
+	fetchVocabImageObjectUrl: vi.fn(async () => "blob:http://localhost/image-1"),
 }));
 
 const NOW = 1_700_000_000_000;

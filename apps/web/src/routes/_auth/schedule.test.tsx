@@ -29,7 +29,17 @@ vi.mock("@tanstack/react-router", async () =>
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 
-import { ScheduleRoute } from "./schedule";
+import { ClassSessionModal } from "@/components/schedule/class-session-modal";
+import { Route as ScheduleRouteDef } from "./schedule";
+
+const ScheduleRoute =
+	(
+		ScheduleRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(ScheduleRouteDef as unknown as { component: React.ComponentType }).component;
 
 // Monday 12/10/2026, 10:00 Vietnam time.
 const MONDAY = new Date("2026-10-12T03:00:00Z");
@@ -108,7 +118,7 @@ describe("schedule week grid", () => {
 		renderWithKernel(<ScheduleRoute />);
 		expect(await screen.findByText(/^Tuần 12–18\/10 · 1 buổi$/)).toBeTruthy();
 		expect(dayColumnLabels()).toEqual([
-			"T2 12/10Hôm nay",
+			"T2 12/101Hôm nay",
 			"T3 13/10",
 			"T4 14/10",
 			"T5 15/10",
@@ -228,7 +238,7 @@ describe("class session dialog from the week grid", () => {
 		]);
 	});
 
-	it("edits the session with all five fields prefilled and leaves edit mode only after the refresh", async () => {
+	it("edits the session without a Link Zoom field while preserving the existing zoom link on submit", async () => {
 		start();
 		const dialog = await openMondaySession();
 		fireEvent.click(
@@ -241,7 +251,7 @@ describe("class session dialog from the week grid", () => {
 		expect(value("Thứ")).toBe("1");
 		expect(value("Giờ (HH:MM)")).toBe("19:00");
 		expect(value("Thời lượng (phút)")).toBe("90");
-		expect(value("Link Zoom/Meet")).toBe("https://meet.example/abc");
+		expect(within(dialog).queryByLabelText(/Link Zoom/i)).toBeNull();
 		expect(value("Chủ đề")).toBe("Line chart");
 
 		fireEvent.change(within(dialog).getByLabelText("Thời lượng (phút)"), {
@@ -409,12 +419,12 @@ describe("class session dialog from the week grid", () => {
 		expect(
 			within(
 				within(dialog).getByRole("group", { name: "HV Có Phép" }),
-			).getByText("Vắng có phép"),
+			).getByText("Bảo lưu buổi"),
 		).toBeTruthy();
 		expect(
 			within(
 				within(dialog).getByRole("group", { name: "HV Không Phép" }),
-			).getByText("Vắng không phép"),
+			).getByText("Vắng không bù"),
 		).toBeTruthy();
 		expect(
 			within(
@@ -737,5 +747,460 @@ describe("schedule views and org events (TOS-14)", () => {
 		// Bấm ca học mở ClassSessionModal như view Tuần.
 		fireEvent.click(within(agenda).getByText("IELTS Writing"));
 		expect(await screen.findByRole("dialog")).toBeTruthy();
+	});
+});
+
+describe("paused classes on /schedule (#694)", () => {
+	it("shows empty state when all classes are paused and have no historical attendance", async () => {
+		server = startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-p",
+						name: "Lớp Tạm Dừng",
+						status: "paused",
+						schedule: '{"days":[1],"start":"19:00","end":"20:30"}',
+						startDate: "2026-10-12",
+					}),
+				],
+				students: [studentRow()],
+				enrollments: [enrollmentRow({ classId: "cl-p" })],
+				lessons: [
+					lessonRow({
+						id: "les-up",
+						classId: "cl-p",
+						day: 1,
+						date: "2026-10-12",
+						status: "upcoming",
+					}),
+				],
+				events: [],
+			}),
+		);
+		renderWithKernel(<ScheduleRoute />);
+		expect(await screen.findByTestId("schedule-empty-state")).toBeTruthy();
+		expect(screen.queryByText("Lớp Tạm Dừng")).toBeNull();
+		expect(document.querySelector(".week-cal")).toBeTruthy();
+		expect(document.querySelectorAll(".day-col")).toHaveLength(7);
+		expect(
+			screen.queryByText("Không có buổi học nào trong tuần này."),
+		).toBeNull();
+	});
+
+	it("keeps dated historical attendance visible when all classes are paused", async () => {
+		server = startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-p",
+						name: "Lớp Có Lịch Sử",
+						status: "paused",
+						schedule: '{"days":[1],"start":"19:00","end":"20:30"}',
+						startDate: "2026-10-12",
+					}),
+				],
+				students: [studentRow()],
+				enrollments: [enrollmentRow({ classId: "cl-p" })],
+				lessons: [
+					lessonRow({
+						id: "les-comp",
+						classId: "cl-p",
+						day: 1,
+						date: "2026-10-12",
+						status: "completed",
+					}),
+				],
+				events: [],
+			}),
+		);
+		renderWithKernel(<ScheduleRoute />);
+		expect(
+			await screen.findByRole("button", { name: /Lớp Có Lịch Sử/ }),
+		).toBeTruthy();
+		expect(screen.queryByTestId("schedule-empty-state")).toBeNull();
+	});
+
+	it("hides Điểm danh action inside ClassSessionModal when the class is paused (#694)", async () => {
+		startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-p",
+						name: "Lớp Tạm Dừng",
+						status: "paused",
+						schedule: '{"days":[0],"start":"19:00","end":"20:30"}',
+						startDate: "2026-10-12",
+					}),
+				],
+				students: [studentRow({ id: "st-1", name: "Học viên Một" })],
+				enrollments: [
+					enrollmentRow({ id: "en-1", classId: "cl-p", studentId: "st-1" }),
+				],
+				lessons: [
+					lessonRow({
+						id: "les-1",
+						classId: "cl-p",
+						enrollmentId: "en-1",
+						day: 1,
+						time: "19:00",
+						date: "2026-10-12",
+						status: "upcoming",
+					}),
+				],
+			}),
+		);
+		renderWithKernel(
+			<ClassSessionModal
+				sessionRef={{
+					classId: "cl-p",
+					dateISO: "2026-10-12",
+					day: 1,
+					time: "19:00",
+				}}
+				onClose={vi.fn()}
+			/>,
+		);
+		const dialog = await screen.findByRole("dialog");
+		expect(dialog.textContent).toContain("Lớp Tạm Dừng");
+		expect(dialog.textContent).toContain("Học viên Một");
+		expect(
+			within(dialog).queryByRole("button", { name: "Điểm danh" }),
+		).toBeNull();
+	});
+});
+
+describe("schedule empty calendar and full-width cards", () => {
+	it("renders month grid alongside empty banner when 0 classes exist", async () => {
+		server = startKernelServer(
+			snapshotFixture({ classes: [], lessons: [], events: [], holidays: [] }),
+		);
+		routerState.search = { view: "month", date: "2026-10-12" };
+		renderWithKernel(<ScheduleRoute />);
+		expect(await screen.findByTestId("schedule-empty-state")).toBeTruthy();
+		const grid = await screen.findByTestId("schedule-month-grid");
+		expect(grid.querySelectorAll(".month-cell")).toHaveLength(42);
+	});
+
+	it("renders day agenda alongside empty banner without duplicate empty card when 0 classes exist", async () => {
+		server = startKernelServer(
+			snapshotFixture({ classes: [], lessons: [], events: [], holidays: [] }),
+		);
+		routerState.search = { view: "day", date: "2026-10-12" };
+		renderWithKernel(<ScheduleRoute />);
+		expect(await screen.findByTestId("schedule-empty-state")).toBeTruthy();
+		expect(await screen.findByTestId("schedule-day-agenda")).toBeTruthy();
+		expect(
+			screen.queryByText("Không có ca học hay sự kiện nào trong ngày này."),
+		).toBeNull();
+	});
+
+	it("renders session and projected cards full width across week columns", async () => {
+		server = startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-real",
+						name: "IELTS Writing",
+						schedule: '{"days":[1],"start":"19:00","end":"20:30"}',
+						startDate: "2026-10-12",
+					}),
+					classRow({
+						id: "cl-proj",
+						name: "Speaking Dự Kiến",
+						schedule: '{"days":[2],"start":"18:00","end":"19:30"}',
+						startDate: "2026-10-12",
+						sessionsTotal: 4,
+					}),
+				],
+				students: [studentRow({ id: "st-1", name: "Học viên Một" })],
+				enrollments: [
+					enrollmentRow({ id: "en-1", classId: "cl-real", studentId: "st-1" }),
+				],
+				lessons: [
+					lessonRow({
+						id: "les-1",
+						classId: "cl-real",
+						enrollmentId: "en-1",
+						day: 1,
+						date: "2026-10-12",
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<ScheduleRoute />);
+		const realButton = await screen.findByRole("button", {
+			name: /IELTS Writing/,
+		});
+		const projCard = await screen.findByText("Speaking Dự Kiến");
+		const projBlock = projCard.closest(".lesson-block");
+		expect(realButton.className).toContain("w-full");
+		expect(realButton.className).toContain("min-w-0");
+		expect(projBlock?.className).toContain("w-full");
+		expect(projBlock?.className).toContain("min-w-0");
+		const dayCol = realButton.closest(".day-col");
+		expect(dayCol?.className).toContain("min-w-0");
+		expect(realButton.parentElement?.className).toContain("flex-col");
+	});
+
+	it("hides empty banner and preserves week notice when only holidays exist", async () => {
+		server = startKernelServer(
+			snapshotFixture({
+				classes: [],
+				lessons: [],
+				events: [],
+				holidays: [
+					{
+						id: "hol-only",
+						name: "Nghỉ lễ toàn trung tâm",
+						fromDate: "2026-10-12",
+						toDate: "2026-10-12",
+						scope: "org",
+						mode: "shift",
+					},
+				],
+			}),
+		);
+		renderWithKernel(<ScheduleRoute />);
+		const holidayCard = await screen.findByTestId("holiday-calendar-card");
+		expect(holidayCard.className).toContain("w-full");
+		expect(holidayCard.className).toContain("min-w-0");
+		expect(screen.queryByTestId("schedule-empty-state")).toBeNull();
+		expect(
+			screen.getByText("Không có buổi học nào trong tuần này."),
+		).toBeTruthy();
+	});
+
+	it("renders day view projected and real blocks full width", async () => {
+		server = startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-real",
+						name: "IELTS Writing",
+						schedule: '{"days":[1],"start":"19:00","end":"20:30"}',
+						startDate: "2026-10-12",
+					}),
+					classRow({
+						id: "cl-proj",
+						name: "Speaking Dự Kiến",
+						schedule: '{"days":[0],"start":"18:00","end":"19:00"}',
+						startDate: "2026-10-12",
+						sessionsTotal: 4,
+					}),
+				],
+				students: [studentRow({ id: "st-1", name: "Học viên Một" })],
+				enrollments: [
+					enrollmentRow({ id: "en-1", classId: "cl-real", studentId: "st-1" }),
+				],
+				lessons: [
+					lessonRow({
+						id: "les-1",
+						classId: "cl-real",
+						enrollmentId: "en-1",
+						day: 1,
+						date: "2026-10-12",
+					}),
+				],
+			}),
+		);
+		routerState.search = { view: "day", date: "2026-10-12" };
+		renderWithKernel(<ScheduleRoute />);
+		const realButton = await screen.findByRole("button", {
+			name: /IELTS Writing/,
+		});
+		const projBlock = (await screen.findByText("Speaking Dự Kiến")).closest(
+			".lesson-block",
+		);
+		expect(realButton.className).toContain("w-full");
+		expect(realButton.className).toContain("min-w-0");
+		expect(projBlock?.className).toContain("w-full");
+		expect(projBlock?.className).toContain("min-w-0");
+	});
+
+	it("renders day view into 3 period sections (Sáng / Trưa-Chiều / Tối) and allows 5-status attendance edit in ClassSessionModal", async () => {
+		server = startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-am",
+						name: "Morning Grammar",
+						schedule: '{"days":[1],"start":"09:00","end":"10:30"}',
+						startDate: "2026-10-12",
+					}),
+					classRow({
+						id: "cl-pm",
+						name: "Evening IELTS",
+						schedule: '{"days":[1],"start":"19:00","end":"20:30"}',
+						startDate: "2026-10-12",
+					}),
+				],
+				students: [studentRow({ id: "st-1", name: "Học viên Một" })],
+				enrollments: [
+					enrollmentRow({ id: "en-am", classId: "cl-am", studentId: "st-1" }),
+					enrollmentRow({ id: "en-pm", classId: "cl-pm", studentId: "st-1" }),
+				],
+				lessons: [
+					lessonRow({
+						id: "les-am",
+						classId: "cl-am",
+						enrollmentId: "en-am",
+						day: 1,
+						time: "09:00",
+						dur: 90,
+						date: "2026-10-12",
+					}),
+					lessonRow({
+						id: "les-pm",
+						classId: "cl-pm",
+						enrollmentId: "en-pm",
+						day: 1,
+						time: "19:00",
+						dur: 90,
+						date: "2026-10-12",
+					}),
+				],
+				events: [
+					{
+						id: "ev-aft",
+						title: "Họp bộ môn",
+						date: "2026-10-12",
+						startTime: "14:00",
+						endTime: "15:00",
+						note: "",
+					},
+				],
+			}),
+		);
+		routerState.search = { view: "day", date: "2026-10-12" };
+		renderWithKernel(<ScheduleRoute />);
+
+		const morningSection = await screen.findByTestId(
+			"schedule-day-period-morning",
+		);
+		const afternoonSection = screen.getByTestId(
+			"schedule-day-period-afternoon",
+		);
+		const eveningSection = screen.getByTestId("schedule-day-period-evening");
+
+		expect(within(morningSection).getByText("Morning Grammar")).toBeTruthy();
+		expect(within(afternoonSection).getByText("Họp bộ môn")).toBeTruthy();
+		expect(within(eveningSection).getByText("Evening IELTS")).toBeTruthy();
+
+		fireEvent.click(
+			within(eveningSection).getByRole("button", { name: /Evening IELTS/ }),
+		);
+		const dialog = screen.getByRole("dialog");
+		const group = within(dialog).getByRole("group", { name: "Học viên Một" });
+		fireEvent.click(within(group).getByRole("button", { name: "Vắng / Khác" }));
+
+		const shiftRadio = within(group).getByRole("radio", {
+			name: /Vắng dời buổi/,
+		});
+		fireEvent.click(shiftRadio);
+
+		await waitFor(() =>
+			expect(server.writes).toContainEqual({
+				method: "PUT",
+				path: "/api/lessons/les-pm/attendance",
+				body: { attendance: "excused_shift", note: "" },
+			}),
+		);
+	});
+
+	it("shows 'Đã điểm danh (có vắng)' on day view card when a session settles with mixed present and excused_shift", async () => {
+		server = startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-mix",
+						name: "Mixed Attendance",
+						schedule: '{"days":[1],"start":"19:00","end":"20:30"}',
+						startDate: "2026-10-12",
+					}),
+				],
+				students: [
+					studentRow({ id: "st-1", name: "HV A" }),
+					studentRow({ id: "st-2", name: "HV B" }),
+				],
+				enrollments: [
+					enrollmentRow({ id: "en-1", classId: "cl-mix", studentId: "st-1" }),
+					enrollmentRow({ id: "en-2", classId: "cl-mix", studentId: "st-2" }),
+				],
+				lessons: [
+					lessonRow({
+						id: "les-1",
+						classId: "cl-mix",
+						enrollmentId: "en-1",
+						day: 1,
+						time: "19:00",
+						date: "2026-10-12",
+						status: "completed",
+						attendance: "present",
+					}),
+					lessonRow({
+						id: "les-2",
+						classId: "cl-mix",
+						enrollmentId: "en-2",
+						day: 1,
+						time: "19:00",
+						date: "2026-10-12",
+						status: "absent",
+						attendance: "excused_shift",
+					}),
+				],
+			}),
+		);
+		routerState.search = { view: "day", date: "2026-10-12" };
+		renderWithKernel(<ScheduleRoute />);
+
+		const evening = await screen.findByTestId("schedule-day-period-evening");
+		expect(within(evening).getByText("Đã điểm danh (có vắng)")).toBeTruthy();
+	});
+
+	it("keeps aggregate status for legacy undated sessions in day view instead of showing 'Đang điểm danh'", async () => {
+		server = startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-leg",
+						name: "Legacy Class",
+						schedule: '{"days":[1],"start":"19:00","end":"20:30"}',
+						startDate: "",
+						sessionsDone: 1,
+						sessionsTotal: 2,
+					}),
+				],
+				students: [studentRow({ id: "st-1", name: "HV Legacy" })],
+				enrollments: [
+					enrollmentRow({ id: "en-1", classId: "cl-leg", studentId: "st-1" }),
+				],
+				lessons: [
+					lessonRow({
+						id: "les-1",
+						classId: "cl-leg",
+						enrollmentId: "en-1",
+						day: 1,
+						time: "19:00",
+						date: null,
+						status: "completed",
+					}),
+					lessonRow({
+						id: "les-2",
+						classId: "cl-leg",
+						enrollmentId: "en-1",
+						day: 1,
+						time: "19:00",
+						date: null,
+						status: "upcoming",
+					}),
+				],
+			}),
+		);
+		routerState.search = { view: "day", date: "2026-10-12" };
+		renderWithKernel(<ScheduleRoute />);
+
+		const evening = await screen.findByTestId("schedule-day-period-evening");
+		expect(within(evening).getByText("Chưa điểm danh")).toBeTruthy();
+		expect(within(evening).queryByText("Đang điểm danh")).toBeNull();
 	});
 });

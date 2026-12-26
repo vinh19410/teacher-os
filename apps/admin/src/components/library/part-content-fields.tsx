@@ -1,7 +1,7 @@
-import { isImageBasedType } from "@teacher-os/api/contracts";
-import type {
-	LibraryPartDto,
-	LibrarySkill,
+import {
+	isLibraryImageBasedType,
+	type LibraryPartDto,
+	type LibrarySkill,
 } from "@teacher-os/api/library-contracts";
 import { Field, Input, Select } from "@teacher-os/ui/components/web-kit/field";
 import { RichTextEditor } from "@teacher-os/ui/components/web-kit/rich-text-editor";
@@ -43,7 +43,9 @@ export function PartContentFields({
 	onAudioChanged: () => void;
 }) {
 	const isListening = skill === "listening";
-	const isImage = isImageBasedType(skill, value.type);
+	const isImage =
+		isLibraryImageBasedType(skill, value.type) ||
+		value.groups.some((group) => isLibraryImageBasedType(skill, group.type));
 
 	return (
 		<div className="flex flex-col gap-4">
@@ -123,7 +125,7 @@ export function PartContentFields({
 
 			{isImage && (
 				<p className="text-muted-foreground text-xs">
-					Dạng bài dùng ảnh — nhập URL ảnh và đặt ghim cho từng câu ở khối «Câu
+					Dạng bài dùng ảnh — nhập URL ảnh (và đặt ghim tùy chọn) ở khối «Câu
 					hỏi và đáp án đúng» bên dưới.
 				</p>
 			)}

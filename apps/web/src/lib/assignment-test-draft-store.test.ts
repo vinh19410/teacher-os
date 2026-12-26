@@ -48,6 +48,7 @@ function composerValue(overrides: Partial<ComposerValue> = {}): ComposerValue {
 		audioName: "",
 		imageUrl: "",
 		optionBank: [],
+		wordBank: [],
 		note: "",
 		items: [{ stem: "Heading of para A", answer: "iv", opts: null, alts: "" }],
 		...overrides,
@@ -251,5 +252,59 @@ describe("assignment test draft store — schemaVersion 2 (Task 3.6)", () => {
 			store.setItem(ASSIGNMENT_TEST_DRAFT_KEY, JSON.stringify(corrupt));
 			expect(readAssignmentTestDraft(store)).toBeNull();
 		}
+	});
+
+	test("normalizes legacy slotDrafts missing wordBank to [] and counts wordBank in testDraftHasContent", () => {
+		const store = fakeStorage();
+		const slot = composerValue({
+			skill: "speaking",
+			part: "part1",
+			type: "hometown",
+			title: "",
+			passage: "",
+			intro: "",
+			wordBank: [],
+			items: [],
+		});
+		const { wordBank: _omitted, ...legacySlot } = slot;
+		store.setItem(
+			ASSIGNMENT_TEST_DRAFT_KEY,
+			JSON.stringify({
+				schemaVersion: ASSIGNMENT_TEST_DRAFT_SCHEMA_VERSION,
+				savedAt: Date.now(),
+				test: {
+					title: "",
+					description: "",
+					skill: "speaking",
+					timeLimitSeconds: null,
+					collection: "",
+					testGroup: "",
+				},
+				assigned: {},
+				overrides: {},
+				slotDrafts: { part1: legacySlot },
+			}),
+		);
+		const readBack = readAssignmentTestDraft(store);
+		expect(readBack?.slotDrafts.part1?.wordBank).toEqual([]);
+
+		expect(
+			testDraftHasContent(
+				{
+					title: "",
+					description: "",
+					skill: "speaking",
+					timeLimitSeconds: null,
+					collection: "",
+					testGroup: "",
+				},
+				{
+					part1: {
+						...slot,
+						wordBank: ["come from + city/country"],
+					},
+				},
+			),
+		).toBe(true);
 	});
 });

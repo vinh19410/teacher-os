@@ -1,15 +1,15 @@
+import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, type Mock, test, vi } from "vitest";
 import { type Auth, createAuth } from "./index";
 import type { Mailer } from "./mail/mailer";
 
-const MIGRATIONS_DIR = new URL(
-	"../../../packages/db/src/migrations",
-	import.meta.url,
-).pathname;
+const MIGRATIONS_DIR = fileURLToPath(
+	new URL("../../../packages/db/src/migrations", import.meta.url),
+);
 
 const API_ORIGIN = "http://api.test";
 const WEB_ORIGIN = "http://web.test";
@@ -23,7 +23,7 @@ interface Ctx {
 async function setup(): Promise<Ctx> {
 	const client = createClient({ url: "file::memory:" });
 	const libsql = drizzle(client, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const send = vi.fn().mockResolvedValue(undefined);
 	const auth = createAuth({
 		db: libsql,

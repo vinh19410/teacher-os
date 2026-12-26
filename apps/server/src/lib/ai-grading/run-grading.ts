@@ -8,7 +8,10 @@ import {
 	criteriaForSkill,
 	essayTaskOf,
 	type GradableSkill,
+	type GradingScale,
+	gradingScaleForClassType,
 	isGradableSkill,
+	roundScoreForScale,
 } from "@teacher-os/api/lib/ielts-band";
 import { htmlToPlainText } from "@teacher-os/api/rich-text";
 import {
@@ -17,7 +20,9 @@ import {
 	assignmentTest,
 	assignmentTestPart,
 	classAssignment,
+	classTable,
 	quizAttempt,
+	quizAttemptMedia,
 } from "@teacher-os/db/schema/index";
 import { and, asc, eq } from "drizzle-orm";
 import type { Db } from "../../app";
@@ -35,7 +40,6 @@ import {
 	type AiGrader,
 	AiGradingFailedError,
 	type AiGradingResult,
-	roundBandStep,
 } from "./grader";
 
 /**
@@ -85,14 +89,16 @@ export interface AiGradingDeps {
 		| undefined;
 }
 
-/** Dữ liệu attempt pipeline cần — skill/prompt từ đề (join theo mode). */
+/** Dữ liệu attempt pipeline cần — skill/prompt/gradingScale từ đề & lớp. */
 interface AttemptForGrading {
 	orgId: string;
 	skill: GradableSkill;
+	gradingScale: GradingScale;
 	part: string;
 	prompt: string;
 	essay: string;
 	mediaKey: string | null;
+	mediaKeys: string[];
 	hybrid?: boolean;
 }
 
@@ -126,6 +132,7 @@ async function loadAttemptForGrading(
 		prompt: string | null;
 		writingPart?: string | null;
 		writingPrompt?: string | null;
+		classType?: string | null;
 	};
 	const practice = base.mode === "practice";
 	const [header]: PromptHeader[] = practice
@@ -163,6 +170,7 @@ async function loadAttemptForGrading(
 					prompt: assignmentPrompt.prompt,
 					writingPart: assignmentPrompt.writingPart,
 					writingPrompt: assignmentPrompt.writingPrompt,
+					classType: classTable.type,
 				})
 				.from(classAssignment)
 				.innerJoin(
@@ -170,6 +178,13 @@ async function loadAttemptForGrading(
 					and(
 						eq(assignmentPrompt.id, classAssignment.promptId),
 						eq(assignmentPrompt.orgId, base.orgId),
+					),
+				)
+				.leftJoin(
+					classTable,
+					and(
+						eq(classTable.id, classAssignment.classId),
+						eq(classTable.orgId, base.orgId),
 					),
 				)
 				.where(
@@ -181,17 +196,40 @@ async function loadAttemptForGrading(
 				)
 				.limit(1);
 
+	const gradingScale = gradingScaleForClassType(header?.classType);
+	const attemptMediaRows = await db
+		.select({ mediaKey: quizAttemptMedia.mediaKey })
+		.from(quizAttemptMedia)
+		.where(
+			and(
+				eq(quizAttemptMedia.orgId, base.orgId),
+				eq(quizAttemptMedia.attemptId, attemptId),
+			),
+		)
+		.orderBy(
+			asc(quizAttemptMedia.position),
+			asc(quizAttemptMedia.uploadedAt),
+			asc(quizAttemptMedia.id),
+		);
+	const mediaKeys =
+		attemptMediaRows.length > 0
+			? attemptMediaRows.map((r) => r.mediaKey)
+			: base.mediaKey
+				? [base.mediaKey]
+				: [];
 	const essayTask = header ? essayTaskOf(header) : null;
 	if (essayTask) {
 		return {
 			orgId: base.orgId,
 			skill: "writing",
+			gradingScale,
 			part: essayTask.part,
 			prompt: essayTask.hybrid
 				? htmlToPlainText(essayTask.prompt)
 				: essayTask.prompt,
 			essay: base.essay,
 			mediaKey: base.mediaKey,
+			mediaKeys,
 			hybrid: essayTask.hybrid,
 		};
 	}
@@ -200,10 +238,12 @@ async function loadAttemptForGrading(
 	return {
 		orgId: base.orgId,
 		skill,
+		gradingScale,
 		part: header?.part ?? "",
 		prompt: header?.prompt ?? "",
 		essay: base.essay,
 		mediaKey: base.mediaKey,
+		mediaKeys,
 	};
 }
 
@@ -348,11 +388,17 @@ export async function runAiGrading(
 				attemptId,
 				orgId: attempt.orgId,
 				skill: attempt.skill,
+				gradeScale: attempt.gradingScale,
 				creditCost: cost,
 			})
 			.onConflictDoNothing()
 			.returning({ attemptId: aiGradingDraft.attemptId });
 		if (inserted.length === 0) return;
+	} else {
+		await db
+			.update(aiGradingDraft)
+			.set({ gradeScale: attempt.gradingScale })
+			.where(eq(aiGradingDraft.attemptId, attemptId));
 	}
 
 	const settle = {
@@ -369,9 +415,41 @@ export async function runAiGrading(
 	// nội dung thật, không phải chuỗi rỗng (code review #478).
 	let transcript: string | undefined;
 	if (attempt.skill === "speaking") {
-		const text = attempt.mediaKey
-			? ((await deps.getTranscriber?.()?.transcribe(attempt.mediaKey)) ?? "")
-			: "";
+		const transcriber = deps.getTranscriber?.();
+		const keys =
+			attempt.mediaKeys.length > 0
+				? attempt.mediaKeys
+				: attempt.mediaKey
+					? [attempt.mediaKey]
+					: [];
+		let text = "";
+		if (transcriber && keys.length > 0) {
+			if (keys.length === 1) {
+				const onlyKey = keys[0];
+				if (onlyKey) {
+					try {
+						text = await transcriber.transcribe(onlyKey);
+					} catch {
+						text = "";
+					}
+				}
+			} else {
+				const blocks: string[] = [];
+				for (let i = 0; i < keys.length; i += 1) {
+					const key = keys[i];
+					if (!key) continue;
+					try {
+						const part = (await transcriber.transcribe(key)).trim();
+						if (part.length > 0) {
+							blocks.push(`[File ${i + 1}]\n${part}`);
+						}
+					} catch {
+						// Cô lập lỗi per-file để không đánh rớt các file còn lại.
+					}
+				}
+				text = blocks.join("\n\n");
+			}
+		}
 		if (text.length === 0) {
 			await casDraftFromProcessing(db, attemptId, {
 				status: "manual_pending",
@@ -451,6 +529,7 @@ export async function runAiGrading(
 	const deadlineAt = Date.now() + budgetMs;
 	const graderInput = {
 		skill: attempt.skill,
+		gradingScale: attempt.gradingScale,
 		prompt: attempt.prompt,
 		part: attempt.part,
 		essay:
@@ -485,7 +564,7 @@ export async function runAiGrading(
 			const scores = Object.fromEntries(
 				Object.entries(result.scores).map(([key, value]) => [
 					key,
-					roundBandStep(value),
+					roundScoreForScale(value, attempt.gradingScale),
 				]),
 			);
 			const checked: Record<string, number> = {};

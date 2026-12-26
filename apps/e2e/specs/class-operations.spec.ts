@@ -1,13 +1,18 @@
+import { mkdirSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import {
 	addDaysISO,
 	gotoWeek,
 	openClassScheduleTab,
+	openSession,
 	seedStudent,
-	signUpViaUi,
+	signUpViaApi,
 	vietnamTodayISO,
 	vnWeekdayMon0,
 } from "./helpers";
+import { seedDatedClass } from "./helpers-dated-class";
 import { API_ORIGIN, WEB_ORIGIN } from "./origins";
 
 /**
@@ -35,25 +40,21 @@ test("login → tạo lớp có lịch → thấy buổi → buổi tương lai 
 	const STUDENT_NAME = "Nguyễn Văn E2E";
 
 	// 1. Sign-up (org bootstrap happens on the first GET /api/kernel).
-	const teacherEmail = await signUpViaUi(page);
+	const teacherEmail = await signUpViaApi(page);
 
-	// 2. Create a scheduled class (T2+T4, Writing; keep defaults:
-	// 19:00–20:30, 12 buổi, start tomorrow).
+	// 2. Create a scheduled auto class (T2+T4, Writing, 19:00–20:30, 12 buổi, start tomorrow).
 	await page.getByText("Lớp học", { exact: true }).first().click();
 	await expect(page).toHaveURL(/\/classes$/);
-	await page.getByRole("button", { name: "+ Tạo lớp" }).click();
-	const dialog = page.getByRole("dialog");
-	await expect(dialog.getByText("Tạo lớp mới")).toBeVisible();
-	await dialog.getByLabel("Tên lớp *").fill(CLASS_NAME);
-	await dialog.getByRole("button", { name: "Writing", exact: true }).click();
-	await dialog.getByRole("button", { name: "T2", exact: true }).click();
-	await dialog.getByRole("button", { name: "T4", exact: true }).click();
-	await dialog.getByRole("button", { name: "Tạo lớp", exact: true }).click();
-	// The modal only closes after the kernel refresh applies.
-	await expect(dialog).toBeHidden();
+	await seedDatedClass(page, {
+		name: CLASS_NAME,
+		schedule: { days: [0, 2], start: "19:00", end: "20:30" },
+		startDate: addDaysISO(vietnamTodayISO(), 1),
+		sessionsTotal: 12,
+		schedulingMode: "auto",
+	});
+	await page.reload();
 	await expect(page.getByText(CLASS_NAME)).toBeVisible();
 	await expect(page.getByText("0/12 buổi")).toBeVisible();
-
 	// 3. Open the class and add a student — THIS generates the lessons.
 	await page.getByText(CLASS_NAME).click();
 	await seedStudent({ teacherEmail, name: STUDENT_NAME });
@@ -76,11 +77,13 @@ test("login → tạo lớp có lịch → thấy buổi → buổi tương lai 
 	await expect(confirmModal1).toBeHidden();
 	await expect(page.getByText("Đang học")).toBeVisible();
 
-	// 4. See the generated sessions: "Buổi học & luyện tập" tab → 12 "Sắp tới".
+	// 4. See the generated sessions: "Buổi học & luyện tập" tab → 12 upcoming sessions.
 	await page
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
-	await expect(page.getByText("Sắp tới", { exact: true })).toHaveCount(12);
+	await expect(
+		page.getByRole("heading", { name: "Sắp tới (12)", exact: true }),
+	).toBeVisible();
 	// Issue #91: the class starts tomorrow → the VN date gate keeps every
 	// occurrence future → badges only, never an in-place check-in button.
 	await expect(page.getByRole("button", { name: "Điểm danh" })).toHaveCount(0);
@@ -130,7 +133,9 @@ test("login → tạo lớp có lịch → thấy buổi → buổi tương lai 
 	// Badge counts live on the class "Buổi học & luyện tập" tab, never on /schedule.
 	await openClassScheduleTab(page, CLASS_NAME);
 	await expect(page.getByText("đã điểm danh")).toHaveCount(0);
-	await expect(page.getByText("Sắp tới", { exact: true })).toHaveCount(12);
+	await expect(
+		page.getByRole("heading", { name: "Sắp tới (12)", exact: true }),
+	).toBeVisible();
 });
 
 /**
@@ -142,12 +147,14 @@ test("login → tạo lớp có lịch → thấy buổi → buổi tương lai 
  * - API is API_ORIGIN (mặc định :8000) while Playwright's baseURL is the Vite
  *   origin :8001 — a relative page.request.post would 404.
  * - CSRF demands the Vite Origin header plus the session cookie that
- *   page.request carries after signUpViaUi.
+ *   page.request carries after signUpViaApi.
  * - The ['kernel'] query cache is staleTime: Infinity — only a reload (never
  *   a goto-heal) makes the SPA refetch the seeded class.
  * - Lessons are generated when a STUDENT is added, not at class creation.
  * - One weekly slot starting today: after the first check-in the next head
- *   is 7 days out → future → badge, 0 buttons.
+ *   is 7 days out → future → badge, no one-click button.
+ * - "Điểm danh" must match exactly: the attended row keeps a "Sửa điểm danh"
+ *   link that a substring match would also pick up.
  */
 test("điểm danh tại chỗ trên tab Buổi học & luyện tập (lớp start hôm nay)", async ({
 	page,
@@ -155,7 +162,7 @@ test("điểm danh tại chỗ trên tab Buổi học & luyện tập (lớp sta
 	const CLASS_NAME = `E2E Attendance CTA ${Date.now()}`;
 	const STUDENT_NAME = "Trần Atten E2E";
 
-	const teacherEmail2 = await signUpViaUi(page);
+	const teacherEmail2 = await signUpViaApi(page);
 
 	const startDate = vietnamTodayISO();
 	const response = await page.request.post(`${API_ORIGIN}/api/classes`, {
@@ -214,13 +221,18 @@ test("điểm danh tại chỗ trên tab Buổi học & luyện tập (lớp sta
 	await page
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
-	const checkInButton = page.getByRole("button", { name: "Điểm danh" });
+	const checkInButton = page.getByRole("button", {
+		name: "Điểm danh",
+		exact: true,
+	});
 	await expect(checkInButton).toHaveCount(1);
 	await checkInButton.click();
 	await expect(page.getByText("Đã điểm danh.")).toBeVisible();
 	// Badge flip is the deterministic completion barrier (toast is transient).
 	await expect(page.getByText("1/1 đã điểm danh")).toHaveCount(1);
-	await expect(page.getByText("Sắp tới", { exact: true })).toHaveCount(11);
+	await expect(
+		page.getByRole("heading", { name: "Sắp tới (11)", exact: true }),
+	).toBeVisible();
 
 	// Persisted server-side: survives a reload; next head is a week out →
 	// future → no CTA left on the tab.
@@ -229,5 +241,342 @@ test("điểm danh tại chỗ trên tab Buổi học & luyện tập (lớp sta
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
 	await expect(page.getByText("1/1 đã điểm danh")).toHaveCount(1);
-	await expect(page.getByRole("button", { name: "Điểm danh" })).toHaveCount(0);
+	await expect(checkInButton).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Sửa điểm danh" })).toHaveCount(
+		1,
+	);
+});
+
+const POT_REPORT_DIR = fileURLToPath(
+	new URL("../../../plans/reports", import.meta.url),
+);
+
+test("thẻ lớp học giáo viên chỉ hiện STT · loại lớp và ẩn cụm Band · kỹ năng · hình thức (#1117)", async ({
+	page,
+}) => {
+	await signUpViaApi(page);
+
+	const startDate = addDaysISO(vietnamTodayISO(), 1);
+	const headers = {
+		Origin: WEB_ORIGIN,
+		"Content-Type": "application/json",
+	};
+
+	const resIelts = await page.request.post(`${API_ORIGIN}/api/classes`, {
+		data: {
+			name: "[IB] Vy 1-1",
+			type: "ielts",
+			level: "Band 5.5",
+			skills: ["Writing", "Speaking", "Reading", "Listening"],
+			mode: "Offline",
+			templateId: "",
+			schedule: { days: [0, 2], start: "19:00", end: "20:30" },
+			sessionsTotal: 26,
+			startDate,
+		},
+		headers,
+	});
+	expect(resIelts.status(), await resIelts.text()).toBe(201);
+
+	const resComm = await page.request.post(`${API_ORIGIN}/api/classes`, {
+		data: {
+			name: "Giao tiếp công sở",
+			type: "communication",
+			level: "",
+			skills: [],
+			mode: "Online",
+			templateId: "",
+			schedule: { days: [1, 3], start: "18:30", end: "20:00" },
+			sessionsTotal: 16,
+			startDate,
+		},
+		headers,
+	});
+	expect(resComm.status(), await resComm.text()).toBe(201);
+
+	await page.goto("/teacher/classes");
+	await expect(page).toHaveURL(/\/classes$/);
+
+	const ieltsCard = page.locator("button", { hasText: "[IB] Vy 1-1" });
+	await expect(ieltsCard).toBeVisible();
+	await expect(ieltsCard).toContainText("01 · IELTS");
+	await expect(ieltsCard).toContainText("[IB] Vy 1-1");
+	await expect(ieltsCard).toContainText("19:00–20:30");
+	await expect(ieltsCard).toContainText("0 học viên");
+	await expect(ieltsCard).toContainText("Đã diễn ra 0/26 buổi");
+	await expect(ieltsCard).toContainText("Đang học");
+	for (const hidden of [
+		"Band 5.5",
+		"Writing",
+		"Speaking",
+		"Reading",
+		"Listening",
+		"Offline",
+	]) {
+		await expect(ieltsCard).not.toContainText(hidden);
+	}
+
+	const commCard = page.locator("button", { hasText: "Giao tiếp công sở" });
+	await expect(commCard).toBeVisible();
+	await expect(commCard).toContainText("02 · Giao tiếp");
+	await expect(commCard).not.toContainText("Online");
+
+	await page.getByRole("button", { name: "Trực tiếp", exact: true }).click();
+	await expect(ieltsCard).toBeVisible();
+	await expect(commCard).toHaveCount(0);
+
+	await page.getByRole("button", { name: "Trực tuyến", exact: true }).click();
+	await expect(commCard).toBeVisible();
+	await expect(ieltsCard).toHaveCount(0);
+
+	await page.getByRole("button", { name: "Tất cả", exact: true }).click();
+	await expect(ieltsCard).toBeVisible();
+	await expect(commCard).toBeVisible();
+
+	await ieltsCard.focus();
+	await expect(ieltsCard).toBeFocused();
+
+	const viewports = [
+		{ label: "desktop", width: 1440, height: 900, capture: true },
+		{ label: "tablet", width: 768, height: 1024, capture: true },
+		{ label: "mobile", width: 375, height: 812, capture: true },
+		{ label: "reflow-320", width: 320, height: 568, capture: false },
+	] as const;
+
+	if (process.env.CAPTURE_POT === "1") {
+		mkdirSync(POT_REPORT_DIR, { recursive: true });
+	}
+
+	for (const vp of viewports) {
+		await page.setViewportSize({ width: vp.width, height: vp.height });
+		await page.evaluate(() =>
+			document.documentElement.classList.remove("dark"),
+		);
+		const overflow = await page.evaluate(
+			() => document.documentElement.scrollWidth > window.innerWidth,
+		);
+		expect(overflow, `horizontal overflow at ${vp.label}`).toBe(false);
+
+		if (vp.capture && process.env.CAPTURE_POT === "1") {
+			await page.waitForTimeout(150);
+			await page.screenshot({
+				path: resolve(
+					POT_REPORT_DIR,
+					`1117-remove-teacher-class-card-meta-${vp.label}-light.png`,
+				),
+				fullPage: true,
+			});
+			await page.evaluate(() => document.documentElement.classList.add("dark"));
+			await page.waitForTimeout(150);
+			await page.screenshot({
+				path: resolve(
+					POT_REPORT_DIR,
+					`1117-remove-teacher-class-card-meta-${vp.label}-dark.png`,
+				),
+				fullPage: true,
+			});
+		}
+	}
+
+	await page.evaluate(() => document.documentElement.classList.remove("dark"));
+	await page.setViewportSize({ width: 1440, height: 900 });
+});
+
+test("danh sách buổi học giáo viên ẩn section Tài liệu / Mục tiêu mở rộng và giữ nguyên nút Tài liệu, Sao chép link, Điều chỉnh (#1158)", async ({
+	page,
+}) => {
+	test.setTimeout(90_000);
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+
+	const runToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+	const teacherEmail = await signUpViaApi(page);
+	const headers = {
+		Origin: WEB_ORIGIN,
+		"Content-Type": "application/json",
+	};
+
+	const tplRes = await page.request.post(
+		`${API_ORIGIN}/api/syllabus-templates`,
+		{
+			data: {
+				name: `Giáo trình Buổi Học ${runToken}`,
+				type: "ielts",
+				level: "Band 6.5",
+				skills: ["Speaking", "Listening"],
+				description: "",
+				totalLessons: 0,
+			},
+			headers,
+		},
+	);
+	expect(tplRes.status(), await tplRes.text()).toBe(201);
+	const { id: templateId } = (await tplRes.json()) as { id: string };
+
+	const modRes = await page.request.post(
+		`${API_ORIGIN}/api/syllabus-templates/${templateId}/modules`,
+		{
+			data: {
+				title: "Module 6 — Internet & Changing World",
+				description: "",
+			},
+			headers,
+		},
+	);
+	expect(modRes.status(), await modRes.text()).toBe(201);
+	const { id: moduleId } = (await modRes.json()) as { id: string };
+
+	const l1Res = await page.request.post(
+		`${API_ORIGIN}/api/syllabus-templates/${templateId}/modules/${moduleId}/lessons`,
+		{
+			data: {
+				title: "Buổi 19",
+				materials:
+					"IELTS Bridge Textbook tr. 108–112; Audio Guide; Cambridge IELTS 13",
+				objectives: "Speaking chủ đề Internet · Listening Family (Basic)",
+				status: "upcoming",
+			},
+			headers,
+		},
+	);
+	expect(l1Res.status(), await l1Res.text()).toBe(201);
+
+	const l2Res = await page.request.post(
+		`${API_ORIGIN}/api/syllabus-templates/${templateId}/modules/${moduleId}/lessons`,
+		{
+			data: {
+				title: "Buổi 20",
+				materials: "",
+				objectives: "",
+				status: "upcoming",
+			},
+			headers,
+		},
+	);
+	expect(l2Res.status(), await l2Res.text()).toBe(201);
+
+	const startDate = addDaysISO(vietnamTodayISO(), 1);
+	const classId = await seedDatedClass(page, {
+		name: `Lớp IELTS ${runToken}`,
+		templateId,
+		schedule: { days: [0, 2], start: "19:00", end: "20:30" },
+		startDate,
+		sessionsTotal: 2,
+		students: {
+			teacherEmail,
+			names: ["Nguyễn Minh Anh E2E"],
+		},
+	});
+
+	await page.goto(`/teacher/classes/${classId}`);
+	await expect(page).toHaveURL(new RegExp(`/classes/${classId}$`), {
+		timeout: 15_000,
+	});
+
+	const rows = page.getByTestId("session-row");
+	await expect(rows).toHaveCount(2, { timeout: 15_000 });
+	await expect(
+		page.getByRole("button", {
+			name: /Mở rộng chi tiết bài học|Thu gọn chi tiết bài học/,
+		}),
+	).toHaveCount(0);
+
+	const firstRow = rows.first();
+	await expect(firstRow).toContainText("Module 6 — Internet & Changing World");
+
+	for (const [idx, topic] of ["Buổi 19", "Buổi 20"].entries()) {
+		const row = await openSession(page, rows.nth(idx));
+		await expect(row).toContainText(topic);
+		for (const forbidden of [
+			"Tài liệu:",
+			"Mục tiêu:",
+			"IELTS Bridge Textbook",
+			"Speaking chủ đề Internet",
+			"Chưa có tài liệu",
+			"Chưa có mục tiêu",
+		]) {
+			await expect(row).not.toContainText(forbidden);
+		}
+	}
+
+	const detail = await openSession(page, firstRow);
+	const materialsBtn = detail.getByRole("button", { name: /^Tài liệu buổi/ });
+	const copyLinkBtn = detail.getByRole("button", { name: /^Sao chép link/ });
+	const adjustBtn = detail.getByRole("button", {
+		name: "Dời, sửa hoặc hủy buổi",
+	});
+	await expect(materialsBtn).toBeVisible();
+	await expect(copyLinkBtn).toBeVisible();
+	await expect(adjustBtn).toBeVisible();
+
+	await materialsBtn.click();
+	const materialsDialog = page.getByRole("dialog", { name: /^Tài liệu buổi/ });
+	await expect(materialsDialog).toBeVisible();
+	await materialsDialog.getByText("Đóng", { exact: true }).click();
+	await expect(materialsDialog).toBeHidden();
+
+	await copyLinkBtn.click();
+	await expect(
+		detail.getByRole("button", { name: /^Đã sao chép/ }),
+	).toBeVisible();
+	const copiedUrl = await page.evaluate(() => navigator.clipboard.readText());
+	expect(copiedUrl).toContain(`/student/classes/${classId}/sessions/`);
+
+	await materialsBtn.focus();
+	await expect(materialsBtn).toBeFocused();
+	await adjustBtn.focus();
+	await expect(adjustBtn).toBeFocused();
+
+	const viewports = [
+		{ label: "desktop", width: 1440, height: 900, capture: true },
+		{ label: "tablet", width: 768, height: 1024, capture: true },
+		{ label: "mobile", width: 375, height: 812, capture: true },
+		{ label: "reflow-320", width: 320, height: 568, capture: false },
+	] as const;
+
+	if (process.env.CAPTURE_POT === "1") {
+		mkdirSync(POT_REPORT_DIR, { recursive: true });
+		await expect(copyLinkBtn).toBeVisible({ timeout: 5_000 });
+		await page
+			.locator("[data-sonner-toast]")
+			.waitFor({ state: "detached", timeout: 6_000 })
+			.catch(() => {});
+		await page.evaluate(() =>
+			(document.activeElement as HTMLElement | null)?.blur(),
+		);
+	}
+
+	for (const vp of viewports) {
+		await page.setViewportSize({ width: vp.width, height: vp.height });
+		await page.evaluate(() =>
+			document.documentElement.classList.remove("dark"),
+		);
+		const overflow = await page.evaluate(
+			() => document.documentElement.scrollWidth > window.innerWidth + 1,
+		);
+		expect(overflow, `horizontal overflow at ${vp.label}`).toBe(false);
+
+		if (vp.capture && process.env.CAPTURE_POT === "1") {
+			await firstRow.scrollIntoViewIfNeeded();
+			await page.waitForTimeout(150);
+			await page.screenshot({
+				path: resolve(
+					POT_REPORT_DIR,
+					`1158-remove-teacher-session-materials-${vp.label}-light.png`,
+				),
+				animations: "disabled",
+			});
+			await page.evaluate(() => document.documentElement.classList.add("dark"));
+			await page.waitForTimeout(150);
+			await page.screenshot({
+				path: resolve(
+					POT_REPORT_DIR,
+					`1158-remove-teacher-session-materials-${vp.label}-dark.png`,
+				),
+				animations: "disabled",
+			});
+		}
+	}
+
+	await page.evaluate(() => document.documentElement.classList.remove("dark"));
+	await page.setViewportSize({ width: 1440, height: 900 });
 });

@@ -1,4 +1,10 @@
-import { ASSIGNMENT_PROMPT_ERROR_CODES } from "@teacher-os/api/contracts";
+import {
+	ASSIGNMENT_PROMPT_ERROR_CODES,
+	ASSIGNMENT_TEST_ERROR_CODES,
+	CLASS_ASSIGNMENT_ERROR_CODES,
+	CLASS_ERROR_CODES,
+	RECORDING_ERROR_CODES,
+} from "@teacher-os/api/contracts";
 import { useCallback, useState } from "react";
 import { useData } from "@/lib/data-store";
 import { type HttpError, isHttpError } from "@/lib/kernel-load-state";
@@ -19,6 +25,50 @@ function lockFailureMessage(error: unknown): string {
 			return "Đề đã có học viên làm bài nên không sửa được nội dung. Bạn vẫn có thể đổi tiêu đề, band, nguồn và trạng thái. Muốn đổi nội dung, hãy tạo đề mới.";
 		case ASSIGNMENT_PROMPT_ERROR_CODES.WRITING_SECTION_LOCKED:
 			return "Đề đã được giao hoặc đang dùng trong bộ đề nên không sửa được phần Writing. Hãy trả phần này về như cũ để lưu các thay đổi khác.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_NOT_DRAFT:
+			return "Chỉ có thể xóa bản nháp. Đề đã sẵn sàng không xóa được — dữ liệu đã được tải lại.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_REFERENCED:
+			return "Bản nháp đang được dùng trong lớp học, bộ đề thi hoặc Self Study Plan nên không thể xóa. Dữ liệu đã được tải lại.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_INVALID:
+			return "Bài thay thế không còn dùng được ở những nơi này. Hãy chọn bài khác.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_LOCKED:
+			return "Mọi nơi đang dùng bản nháp đều đã có bài làm của học viên nên không thay được. Dữ liệu đã được tải lại.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_CONFLICT:
+			return "Bài thay thế đã có sẵn trong cùng ngày của một Self Study Plan. Hãy chọn bài khác.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_IN_PROGRESS:
+			return "Vừa có thêm học viên bắt đầu làm bài. Hãy xem lại số bản làm dở rồi xác nhận lần nữa.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE:
+			return "File nghe không hợp lệ hoặc chưa được tải lên thành công. Vui lòng chọn và tải lại file nghe.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.AUDIO_STORAGE_UNAVAILABLE:
+			return "Kho lưu trữ file nghe tạm thời chưa sẵn sàng. Vui lòng thử lại sau.";
+		case ASSIGNMENT_TEST_ERROR_CODES.PARTS_LOCKED:
+			return "Bộ đề đã có học viên làm bài nên không thể thay đổi hoặc gỡ part. Bạn vẫn có thể đổi tên, thời gian và trạng thái bộ đề. Muốn thay đổi đề, hãy tạo bộ đề mới.";
+		case CLASS_ERROR_CODES.SCHEDULE_LOCKED:
+			return "Lớp đã đến ngày khai giảng hoặc đã có buổi học thực tế nên không sửa được lịch học hoặc số buổi. Dữ liệu lớp đã được tải lại.";
+		case CLASS_ERROR_CODES.START_DATE_LOCKED:
+			return "Lớp đã bắt đầu học hoặc lịch không hỗ trợ dời tự động nên không sửa được ngày khai giảng. Dữ liệu lớp đã được tải lại.";
+		case CLASS_ERROR_CODES.CLASS_PAUSED:
+			return "Lớp đang tạm dừng — mở lại lớp để tiếp tục thao tác này.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS:
+			return "Không thể thu hồi vì đã có học viên nộp bài. Dữ liệu đã được tải lại.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.NOT_FOUND:
+			return "Bài tập đã được thu hồi trước đó hoặc không còn tồn tại. Dữ liệu đã được tải lại.";
+		case RECORDING_ERROR_CODES.LOCKED:
+			return "Buổi học đang có video recording còn hạn lưu trữ nên chưa thể đổi lịch học hoặc ngày khai giảng. Dữ liệu lớp đã được tải lại.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.ASSIGNMENT_LIMIT_REACHED:
+			return "Lớp đã đạt giới hạn tối đa 200 bài tập. Hãy chọn ít đề hơn hoặc kiểm tra lại danh sách bài đã giao.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_READY:
+			return "Có đề vừa chuyển sang bản nháp nên không thể giao. Dữ liệu đã được tải lại.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_OPTION_BANK_INVALID:
+			return "Đề đang thiếu hoặc không đủ ngân hàng lựa chọn — hãy mở chỉnh sửa đề trước khi giao.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_FOUND:
+			return "Có đề đã chọn không còn tồn tại trong ngân hàng. Dữ liệu đã được tải lại.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.INVALID_SESSION:
+			return "Buổi học đã chọn không còn khả dụng để gắn bài tập. Dữ liệu đã được tải lại.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.INVALID_DATE:
+			return "Chọn hạn nộp từ hôm nay trở đi.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.PAST_TIME:
+			return "Giờ hạn nộp hôm nay phải sau thời điểm hiện tại.";
 		default:
 			return GENERIC_FAILURE_MESSAGE;
 	}
@@ -70,8 +120,32 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 					return result;
 				}
 				if (result.kind === "definite-failure") {
-					setFailureError(isHttpError(result.error) ? result.error : undefined);
+					const httpErr = isHttpError(result.error) ? result.error : undefined;
+					setFailureError(httpErr);
 					setError(lockFailureMessage(result.error));
+					if (
+						httpErr?.code === CLASS_ERROR_CODES.CLASS_PAUSED ||
+						httpErr?.code === CLASS_ERROR_CODES.SCHEDULE_LOCKED ||
+						httpErr?.code === CLASS_ERROR_CODES.START_DATE_LOCKED ||
+						httpErr?.code === RECORDING_ERROR_CODES.LOCKED ||
+						httpErr?.code === ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_NOT_DRAFT ||
+						httpErr?.code === ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_REFERENCED ||
+						httpErr?.code ===
+							ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_INVALID ||
+						httpErr?.code ===
+							ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_LOCKED ||
+						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS ||
+						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.NOT_FOUND ||
+						httpErr?.code ===
+							CLASS_ASSIGNMENT_ERROR_CODES.ASSIGNMENT_LIMIT_REACHED ||
+						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_READY ||
+						httpErr?.code ===
+							CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_OPTION_BANK_INVALID ||
+						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_FOUND ||
+						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.INVALID_SESSION
+					) {
+						void refresh();
+					}
 					return result;
 				}
 				setError(undefined);
@@ -86,7 +160,7 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 				setSaving(false);
 			}
 		},
-		[dispatch, saving, notice],
+		[dispatch, refresh, saving, notice],
 	);
 
 	const reconcile = useCallback(async (): Promise<boolean> => {

@@ -5,10 +5,10 @@ import {
 	type DailyStudyHourOption,
 	EXAM_INTERESTS,
 	type ExamInterest,
-	IELTS_TARGET_BANDS,
+	getTargetScoreOptions,
 	type LearningGoalOption,
 	type StudentOnboardingPayload,
-	TOEIC_TARGET_SCORES,
+	validateOnboardingConsistency,
 } from "@teacher-os/api/contracts";
 import { ArrowLeft, ArrowRight, Loader2 } from "lucide-react";
 import { useState } from "react";
@@ -22,18 +22,30 @@ import {
 	TargetScoreStep,
 } from "@/components/onboarding/onboarding-steps";
 import { cn } from "@/lib/cn";
-import { useSubmitOnboarding } from "@/lib/repos/student";
+import {
+	resolveOnboardingErrorMessage,
+	useSubmitOnboarding,
+} from "@/lib/repos/student";
 
 export interface OnboardingWizardProps {
 	onCompleted: () => void;
+	/** Điểm đầu vào đã có (giáo viên nhập trước) — điền sẵn để học viên thấy và sửa có chủ đích. */
+	initialEntryScore?: string | null;
+	/** Ghim orgId từ `/api/student/me` để tránh ghi nhầm sang org mặc định khi org cũ vừa bị gỡ (#675). */
+	orgId?: string;
 }
 
-export function OnboardingWizard({ onCompleted }: OnboardingWizardProps) {
+export function OnboardingWizard({
+	onCompleted,
+	initialEntryScore,
+	orgId,
+}: OnboardingWizardProps) {
 	const [step, setStep] = useState(0);
 	const [answers, setAnswers] = useState<{
 		examInterest: ExamInterest | null;
 		currentLevel: CurrentLevelOption | null;
 		targetScore: string | null;
+		entryScore: string;
 		learningGoals: LearningGoalOption[];
 		learningGoalsNote: string;
 		dailyStudyHours: DailyStudyHourOption | null;
@@ -41,11 +53,30 @@ export function OnboardingWizard({ onCompleted }: OnboardingWizardProps) {
 		examInterest: null,
 		currentLevel: null,
 		targetScore: null,
+		entryScore: initialEntryScore ?? "",
 		learningGoals: [],
 		learningGoalsNote: "",
 		dailyStudyHours: null,
 	});
-	const submitMutation = useSubmitOnboarding();
+	const submitMutation = useSubmitOnboarding(orgId);
+
+	const consistencyIssues = answers.examInterest
+		? validateOnboardingConsistency({
+				examInterest: answers.examInterest,
+				currentLevel: answers.currentLevel,
+				entryScore: answers.entryScore.trim() || undefined,
+				targetScore: answers.targetScore,
+			})
+		: [];
+	const levelEntryIssue = consistencyIssues.find(
+		(issue) => issue.code === "LEVEL_ENTRY_SCORE_MISMATCH",
+	);
+	const targetIssue = consistencyIssues.find(
+		(issue) =>
+			issue.code === "TARGET_BELOW_ENTRY_SCORE" ||
+			issue.code === "TARGET_BELOW_CURRENT_LEVEL",
+	);
+	const hasAnyConsistencyError = consistencyIssues.length > 0;
 
 	const isExamStepValid =
 		answers.examInterest !== null &&
@@ -53,16 +84,14 @@ export function OnboardingWizard({ onCompleted }: OnboardingWizardProps) {
 
 	const isLevelStepValid =
 		answers.currentLevel !== null &&
-		CURRENT_LEVEL_OPTIONS.includes(answers.currentLevel);
+		CURRENT_LEVEL_OPTIONS.includes(answers.currentLevel) &&
+		!levelEntryIssue;
 
 	const isTargetStepValid =
 		answers.targetScore !== null &&
 		answers.examInterest !== null &&
-		(answers.examInterest === "ielts"
-			? (IELTS_TARGET_BANDS as readonly string[]).includes(answers.targetScore)
-			: (TOEIC_TARGET_SCORES as readonly string[]).includes(
-					answers.targetScore,
-				));
+		getTargetScoreOptions(answers.examInterest).includes(answers.targetScore) &&
+		!targetIssue;
 
 	const isGoalsStepValid =
 		answers.learningGoals.length >= 1 &&
@@ -100,6 +129,21 @@ export function OnboardingWizard({ onCompleted }: OnboardingWizardProps) {
 			toast.error("Vui lòng điền đầy đủ các thông tin bắt buộc.");
 			return;
 		}
+		if (consistencyIssues.length > 0) {
+			toast.error(
+				consistencyIssues[0]?.message ??
+					"Thông tin thiết lập chưa nhất quán, vui lòng kiểm tra lại.",
+			);
+			return;
+		}
+
+		const trimmedEntryScore = answers.entryScore.trim();
+		const hadInitialEntryScore = Boolean(initialEntryScore?.trim());
+		const entryScorePayload = trimmedEntryScore
+			? trimmedEntryScore
+			: hadInitialEntryScore
+				? ""
+				: undefined;
 
 		const payload: StudentOnboardingPayload = {
 			examInterest: answers.examInterest,
@@ -108,14 +152,15 @@ export function OnboardingWizard({ onCompleted }: OnboardingWizardProps) {
 			learningGoals: answers.learningGoals,
 			learningGoalsNote: answers.learningGoalsNote.trim() || undefined,
 			dailyStudyHours: answers.dailyStudyHours,
+			entryScore: entryScorePayload,
 		};
 
 		try {
 			await submitMutation.mutateAsync(payload);
 			toast.success("Thiết lập mục tiêu thành công!");
 			onCompleted();
-		} catch {
-			toast.error("Không thể lưu thông tin. Vui lòng thử lại.");
+		} catch (err) {
+			toast.error(resolveOnboardingErrorMessage(err));
 		}
 	};
 
@@ -167,6 +212,11 @@ export function OnboardingWizard({ onCompleted }: OnboardingWizardProps) {
 								currentLevel: v,
 							}))
 						}
+						entryScore={answers.entryScore}
+						onEntryScoreChange={(entryScore) =>
+							setAnswers((prev) => ({ ...prev, entryScore }))
+						}
+						consistencyError={levelEntryIssue?.message}
 					/>
 				)}
 
@@ -180,6 +230,9 @@ export function OnboardingWizard({ onCompleted }: OnboardingWizardProps) {
 								targetScore: v,
 							}))
 						}
+						currentLevel={answers.currentLevel}
+						entryScore={answers.entryScore}
+						consistencyError={targetIssue?.message}
 					/>
 				)}
 
@@ -229,7 +282,9 @@ export function OnboardingWizard({ onCompleted }: OnboardingWizardProps) {
 								learningGoalsNote:
 									answers.learningGoalsNote.trim() || undefined,
 								dailyStudyHours: answers.dailyStudyHours ?? "1-2",
+								entryScore: answers.entryScore.trim() || undefined,
 							}}
+							consistencyIssues={consistencyIssues}
 						/>
 					)}
 			</div>
@@ -268,9 +323,10 @@ export function OnboardingWizard({ onCompleted }: OnboardingWizardProps) {
 				) : (
 					<button
 						type="button"
-						disabled={submitMutation.isPending}
+						disabled={submitMutation.isPending || hasAnyConsistencyError}
+						aria-disabled={submitMutation.isPending || hasAnyConsistencyError}
 						onClick={handleSubmit}
-						className="inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-2 font-medium text-primary-foreground text-sm transition-colors hover:bg-primary/90 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+						className="inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-2 font-medium text-primary-foreground text-sm transition-colors hover:bg-primary/90 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
 					>
 						{submitMutation.isPending ? (
 							<>

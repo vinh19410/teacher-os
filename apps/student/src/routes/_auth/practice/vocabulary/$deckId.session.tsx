@@ -1,8 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import type {
+	VocabSessionCard,
+	VocabSessionData,
+} from "@teacher-os/api/contracts";
+import { useCallback, useRef, useState } from "react";
 import { StudentShell } from "@/components/layout/student-shell";
 import Loader from "@/components/loader";
+import { parseSafeVocabEntityId } from "@/components/vocab/vocab-overview-helpers";
 import { VocabSessionView } from "@/components/vocab/vocab-session-view";
 import { useStudentMe } from "@/lib/repos/student";
 import { useVocabSessionData } from "@/lib/repos/vocab";
@@ -11,13 +16,12 @@ export const Route = createFileRoute(
 	"/_auth/practice/vocabulary/$deckId/session",
 )({
 	validateSearch: (input: {
-		course?: string;
-		mode?: string;
-	}): { course?: string; mode?: "learn" | "review" } => ({
-		course:
-			typeof input.course === "string" && input.course.trim().length > 0
-				? input.course.trim()
-				: undefined,
+		course?: unknown;
+		group?: unknown;
+		mode?: unknown;
+	}): { course?: string; group?: string; mode?: "learn" | "review" } => ({
+		course: parseSafeVocabEntityId(input.course),
+		group: parseSafeVocabEntityId(input.group),
 		mode:
 			input.mode === "learn" || input.mode === "review"
 				? input.mode
@@ -26,15 +30,71 @@ export const Route = createFileRoute(
 	component: VocabSessionRoutePage,
 });
 
-function VocabSessionRoutePage() {
+export function VocabSessionRoutePage() {
 	const { deckId } = Route.useParams();
-	const { course, mode } = Route.useSearch();
+	const { course, group, mode } = Route.useSearch();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const meQuery = useStudentMe();
 	const sessionQuery = useVocabSessionData(deckId);
 	// Nonce ổn định suốt vòng đời mount (I2): refetch không được đổi key engine.
 	const [sessionNonce] = useState(() => Date.now());
+	const exitingRef = useRef(false);
+
+	const handleCardUpdated = useCallback(
+		(updatedCard: VocabSessionCard) => {
+			queryClient.setQueryData<VocabSessionData>(
+				["student", "vocab-session-data", deckId],
+				(prev) => {
+					if (!prev) return prev;
+					let replaced = false;
+					const nextCards = prev.cards.map((card) => {
+						if (card.id !== updatedCard.id) return card;
+						replaced = true;
+						return updatedCard;
+					});
+					return replaced ? { ...prev, cards: nextCards } : prev;
+				},
+			);
+			void queryClient.invalidateQueries({
+				queryKey: ["student", "vocab-overview"],
+				refetchType: "none",
+			});
+			void queryClient.invalidateQueries({
+				queryKey: ["student", "vocab-library"],
+				refetchType: "none",
+			});
+		},
+		[deckId, queryClient],
+	);
+
+	const handleExit = useCallback(async () => {
+		if (exitingRef.current) return;
+		exitingRef.current = true;
+		try {
+			// Chỉ đánh dấu stale (refetchType: "none") trước khi chuyển route để
+			// tránh query đang mount trên màn phiên gọi refetch chặn điều hướng.
+			void queryClient.invalidateQueries({
+				queryKey: ["student", "vocab-overview"],
+				refetchType: "none",
+			});
+			void queryClient.invalidateQueries({
+				queryKey: ["student", "vocab-library"],
+				refetchType: "none",
+			});
+			void queryClient.invalidateQueries({
+				queryKey: ["student", "vocab-session-data", deckId],
+				refetchType: "none",
+			});
+			await navigate({
+				to: "/practice/vocabulary/$deckId",
+				params: { deckId },
+				search: course ? { course } : group ? { group } : {},
+			});
+		} finally {
+			exitingRef.current = false;
+		}
+	}, [course, deckId, group, navigate, queryClient]);
 
 	if (meQuery.isLoading || sessionQuery.isLoading) {
 		return <Loader />;
@@ -42,25 +102,6 @@ function VocabSessionRoutePage() {
 
 	const me = meQuery.data;
 	const data = sessionQuery.data;
-
-	const handleExit = async () => {
-		await Promise.all([
-			queryClient.invalidateQueries({
-				queryKey: ["student", "vocab-overview"],
-			}),
-			queryClient.invalidateQueries({
-				queryKey: ["student", "vocab-library"],
-			}),
-			queryClient.invalidateQueries({
-				queryKey: ["student", "vocab-session-data", deckId],
-			}),
-		]);
-		void navigate({
-			to: "/practice/vocabulary/$deckId",
-			params: { deckId },
-			search: course ? { course } : {},
-		});
-	};
 
 	if (!data) {
 		return (
@@ -82,7 +123,8 @@ function VocabSessionRoutePage() {
 				sessionData={data}
 				sessionNonce={sessionNonce}
 				mode={mode}
-				onExit={() => void handleExit()}
+				onExit={handleExit}
+				onCardUpdated={handleCardUpdated}
 			/>
 		</StudentShell>
 	);

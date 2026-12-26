@@ -33,6 +33,10 @@ export interface TestPreviewPartDraft {
 	/** File nghe placeholder (listening) — transcript KHÔNG bao giờ đưa vào. */
 	audioName: string;
 	optionBank: string[];
+	note?: string;
+	wordBank?: string[];
+	cueTopic?: string;
+	cuePoints?: string;
 	items: QuestionItem[];
 }
 
@@ -104,6 +108,12 @@ function isPartDraft(value: unknown): value is TestPreviewPartDraft {
 		typeof v.audioName === "string" &&
 		Array.isArray(v.optionBank) &&
 		v.optionBank.every((row) => typeof row === "string") &&
+		(v.note === undefined || typeof v.note === "string") &&
+		(v.wordBank === undefined ||
+			(Array.isArray(v.wordBank) &&
+				v.wordBank.every((row) => typeof row === "string"))) &&
+		(v.cueTopic === undefined || typeof v.cueTopic === "string") &&
+		(v.cuePoints === undefined || typeof v.cuePoints === "string") &&
 		Array.isArray(v.items) &&
 		v.items.every(isQuestionItem)
 	);

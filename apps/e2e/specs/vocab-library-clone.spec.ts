@@ -2,8 +2,8 @@ import { mkdirSync } from "node:fs";
 import { type Client, createClient } from "@libsql/client";
 import { expect, test } from "@playwright/test";
 import { EXPECTED_COUNTS } from "@teacher-os/db/seed/vocab-library";
-import { verifyStudentEmailFromMailLog } from "./helpers";
-import { STUDENT_ORIGIN, WEB_ORIGIN } from "./origins";
+import { signUpViaApi, verifyStudentEmailFromMailLog } from "./helpers";
+import { LMS_ORIGIN, STUDENT_BASE_URL, TEACHER_BASE_URL } from "./origins";
 
 /**
  * Built-in Vocabulary Courses — Clone-on-Assign E2E (#361).
@@ -37,6 +37,7 @@ test.describe
 		let classId = "";
 		let studentId = "";
 		let targetCourseId = "";
+		let createdGroupId = "";
 		let libDeck1Id = "";
 		let libDeck2Id = "";
 		let clonedDeck1Id = "";
@@ -78,13 +79,12 @@ test.describe
 				dbSeed.close();
 			}
 
-			// 2) Teacher signs up through real UI (bootstraps org + membership)
-			await page.goto(`${WEB_ORIGIN}/login`);
-			await page.locator("#su-name").fill("Library Teacher");
-			await page.locator("#su-email").fill(teacherEmail);
-			await page.locator("#su-password").fill(PASSWORD);
-			await page.getByRole("button", { name: "Create account" }).click();
-			await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
+			// 2) Teacher signs up via API (promotes to verified teacher + bootstraps org)
+			await signUpViaApi(page, {
+				name: "Library Teacher",
+				email: teacherEmail,
+				password: PASSWORD,
+			});
 
 			// 3) Resolve orgId and seed class + student + active enrollment in DB
 			const dbSetup = openDb();
@@ -145,7 +145,7 @@ test.describe
 			}
 
 			// 4) Teacher opens class -> tab "Từ vựng" -> "Thêm từ thư viện" -> selects course -> ticks 2 decks -> clones
-			await page.goto(`${WEB_ORIGIN}/classes`);
+			await page.goto(`${TEACHER_BASE_URL}/classes`);
 			const classCard = page.locator("h3", { hasText: className });
 			await expect(classCard).toBeVisible();
 			await classCard.click();
@@ -180,7 +180,7 @@ test.describe
 			try {
 				for (let attempt = 0; attempt < 20; attempt++) {
 					const clonedRows = await dbCheck.execute({
-						sql: "SELECT id, source_library_deck_id FROM vocab_deck WHERE class_id = ? ORDER BY created_at ASC, id ASC",
+						sql: "SELECT id, group_id, source_library_deck_id FROM vocab_deck WHERE class_id = ? ORDER BY created_at ASC, id ASC",
 						args: [classId],
 					});
 					if (clonedRows.rows.length === 2) {
@@ -192,6 +192,9 @@ test.describe
 						);
 						clonedDeck1Id = String(row1?.id ?? "");
 						clonedDeck2Id = String(row2?.id ?? "");
+						createdGroupId = String(row1?.group_id ?? "");
+						expect(createdGroupId.length).toBeGreaterThan(0);
+						expect(String(row2?.group_id ?? "")).toBe(createdGroupId);
 						break;
 					}
 					await page.waitForTimeout(300);
@@ -204,6 +207,18 @@ test.describe
 					args: [clonedDeck1Id, clonedDeck2Id],
 				});
 				expect(Number(audioWords.rows[0]?.cnt)).toBeGreaterThan(0);
+
+				const libImgWords = await dbCheck.execute({
+					sql: "SELECT COUNT(*) AS cnt FROM vocab_library_word WHERE deck_id IN (?, ?) AND picture_url IS NOT NULL AND length(picture_url) > 0",
+					args: [libDeck1Id, libDeck2Id],
+				});
+				const clonedImgWords = await dbCheck.execute({
+					sql: "SELECT COUNT(*) AS cnt FROM vocab_word WHERE deck_id IN (?, ?) AND image_url IS NOT NULL AND length(image_url) > 0",
+					args: [clonedDeck1Id, clonedDeck2Id],
+				});
+				expect(Number(clonedImgWords.rows[0]?.cnt)).toBe(
+					Number(libImgWords.rows[0]?.cnt),
+				);
 			} finally {
 				dbCheck.close();
 			}
@@ -222,10 +237,10 @@ test.describe
 				page.getByTestId(`vocab-deck-library-badge-${clonedDeck2Id}`),
 			).toHaveText("Thư viện");
 
-			// 5) Re-open dialog -> verify "Đã có trong lớp" chips appear for the 2 cloned decks
+			// 5) Re-open dialog -> verify "Đã có trong lớp" chips + disabled checkboxes + "Chọn cả khóa" flow
 			await page.getByTestId("vocab-add-from-library").click();
 			await page
-				.getByTestId(`vocab-library-select-course-${targetCourseId}`)
+				.getByTestId(`vocab-library-assign-course-${targetCourseId}`)
 				.click();
 			await expect(
 				page.getByTestId(`vocab-library-existing-chip-${libDeck1Id}`),
@@ -233,6 +248,15 @@ test.describe
 			await expect(
 				page.getByTestId(`vocab-library-existing-chip-${libDeck2Id}`),
 			).toHaveText("Đã có trong lớp");
+			await expect(
+				page.getByTestId(`vocab-library-deck-checkbox-${libDeck1Id}`),
+			).toBeDisabled();
+			await expect(
+				page.getByTestId(`vocab-library-deck-checkbox-${libDeck2Id}`),
+			).toBeDisabled();
+			await expect(
+				page.getByTestId("vocab-library-group-by-course"),
+			).toBeChecked();
 
 			// Verify 3 viewports (1440x900, 768x1024, 375x812) have no horizontal overflow
 			for (const vp of [
@@ -257,11 +281,13 @@ test.describe
 		test("enrolled student sees cloned deck, session-data reports hasAudio=true, and Learn intro renders", async ({
 			page,
 		}) => {
-			await page.goto(`${STUDENT_ORIGIN}/login`);
+			await page.goto(`${LMS_ORIGIN}/login`);
 			await page.locator("#tab-signup").click();
 			await page.locator("#signup-name").fill("Library Student");
 			await page.locator("#signup-email").fill(studentEmail);
 			await page.locator("#signup-password").fill(PASSWORD);
+			await page.locator("#signup-confirm-password").fill(PASSWORD);
+			await page.locator("#signup-accept-terms").check();
 			await page.locator("#panel-signup button[type='submit']").click();
 			await expect(page.getByText("Email chưa được xác thực")).toBeVisible({
 				timeout: 15_000,
@@ -272,6 +298,23 @@ test.describe
 
 			await page.getByTestId("vocab-home-entry").click();
 			await expect(page.getByTestId("vocab-overview-page")).toBeVisible();
+			await expect(
+				page.getByTestId(`vocab-student-folder-group:${createdGroupId}`),
+			).toBeVisible();
+			await page
+				.getByTestId(`vocab-student-folder-detail-${createdGroupId}`)
+				.click();
+			await expect(page).toHaveURL(
+				new RegExp(`/practice/vocabulary/groups/${createdGroupId}$`),
+			);
+			await expect(
+				page.getByTestId(`vocab-deck-card-${clonedDeck1Id}`),
+			).toBeVisible();
+			await expect(
+				page.getByTestId(`vocab-deck-card-${clonedDeck2Id}`),
+			).toBeVisible();
+			await page.getByTestId("vocab-group-back-link").first().click();
+			await expect(page).toHaveURL(/\/practice\/vocabulary(?:\?.*)?$/);
 			await expect(
 				page.getByTestId(`vocab-deck-card-${clonedDeck1Id}`),
 			).toBeVisible();
@@ -289,10 +332,11 @@ test.describe
 			await page.getByTestId(`vocab-deck-card-${clonedDeck1Id}`).click();
 			const sessionDataRes = await sessionDataPromise;
 			const sessionDataJson = (await sessionDataRes.json()) as {
-				cards: Array<{ hasAudio?: boolean }>;
+				cards: Array<{ hasAudio?: boolean; hasImage?: boolean }>;
 			};
 			expect(sessionDataJson.cards.length).toBeGreaterThan(0);
 			expect(sessionDataJson.cards.some((c) => c.hasAudio === true)).toBe(true);
+			expect(sessionDataJson.cards.some((c) => c.hasImage === true)).toBe(true);
 
 			await expect(page.getByTestId("vocab-deck-detail")).toBeVisible();
 			// Deck mới tinh: Ôn tập disabled kèm title giải thích (#372, review I1)
@@ -314,11 +358,13 @@ test.describe
 			).pathname;
 			mkdirSync(screenshots, { recursive: true });
 
-			await page.goto(`${STUDENT_ORIGIN}/login`);
+			await page.goto(`${LMS_ORIGIN}/login`);
 			await page.locator("#tab-signup").click();
 			await page.locator("#signup-name").fill("Free Course Student");
 			await page.locator("#signup-email").fill(freeStudentEmail);
 			await page.locator("#signup-password").fill(PASSWORD);
+			await page.locator("#signup-confirm-password").fill(PASSWORD);
+			await page.locator("#signup-accept-terms").check();
 			await page.locator("#panel-signup button[type='submit']").click();
 			await expect(page.getByText("Email chưa được xác thực")).toBeVisible({
 				timeout: 15_000,
@@ -543,7 +589,7 @@ test.describe
 			// Thứ tự query do router serialize — assert bằng searchParams thay vì regex (#372)
 			const sessionUrl = new URL(page.url());
 			expect(sessionUrl.pathname).toBe(
-				`/practice/vocabulary/${libDeck1Id}/session`,
+				`/student/practice/vocabulary/${libDeck1Id}/session`,
 			);
 			expect(sessionUrl.searchParams.get("course")).toBe(targetCourseId);
 			expect(sessionUrl.searchParams.get("mode")).toBe("learn");
@@ -578,7 +624,7 @@ test.describe
 				),
 			);
 
-			// 7. Click "← Bài học trong khóa" -> returns to /practice/vocabulary/courses/<targetCourseId> and shows "Đang học 1/N"
+			// 7. Click "Bài học trong khóa" -> returns to /practice/vocabulary/courses/<targetCourseId> and shows "Đang học 1/N"
 			await page.getByTestId("vocab-deck-back-link").click();
 			await expect(page).toHaveURL(
 				new RegExp(`/practice/vocabulary/courses/${targetCourseId}$`),
@@ -597,8 +643,8 @@ test.describe
 				page.getByTestId(`vocab-deck-source-${libDeck1Id}`),
 			).toContainText("Khóa ");
 
-			// 8. Legacy redirect /vocab/courses?q=IELTS -> /practice/vocabulary/courses?q=IELTS
-			await page.goto(`${STUDENT_ORIGIN}/vocab/courses?q=IELTS`);
+			// 8. Legacy redirect /student/vocab/courses?q=IELTS -> /student/practice/vocabulary/courses?q=IELTS
+			await page.goto(`${STUDENT_BASE_URL}/vocab/courses?q=IELTS`);
 			await expect(page).toHaveURL(/\/practice\/vocabulary\/courses\?q=IELTS/);
 		});
 	});

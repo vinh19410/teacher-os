@@ -2,6 +2,7 @@ import type { KernelSnapshot } from "@teacher-os/api/contracts";
 import { describe, expect, test } from "vitest";
 
 import { mapAssignmentPrompts } from "./assignment-prompts";
+import { kernelCommand } from "./kernel";
 
 describe("mapAssignmentPrompts (#202)", () => {
 	test("projects snapshot rows field-for-field", () => {
@@ -31,11 +32,15 @@ describe("mapAssignmentPrompts (#202)", () => {
 				genre: "discuss",
 				title: "Discuss both views",
 				band: "7.0",
+				level: "",
 				source: "Cambridge 10",
 				prompt: "Some people think…",
 				audioName: "section1.mp3",
+				audioUrl: "",
+				hasAudio: false,
 				imageUrl: "https://example.com/diagram.png",
 				optionBank: [],
+				wordBank: [],
 				note: "",
 				status: "ready",
 				writing: null,
@@ -117,6 +122,35 @@ describe("mapAssignmentPrompts (#202)", () => {
 		const [withBank, legacy] = mapAssignmentPrompts(snapshot);
 		expect(withBank?.optionBank).toEqual(["Brunel", "Darwin"]);
 		expect(legacy?.optionBank).toEqual([]);
+		expect(withBank?.wordBank).toEqual([]);
+		expect(legacy?.wordBank).toEqual([]);
+	});
+
+	test("wordBank projects through for Speaking rows and collapses to [] when omitted", () => {
+		const snapshot = {
+			assignmentPrompts: [
+				{
+					id: "ap-spk-wb",
+					task: "part1",
+					genre: "hometown",
+					skill: "speaking",
+					part: "part1",
+					type: "hometown",
+					title: "Hometown",
+					band: "6.5",
+					source: "",
+					prompt: "<p>Where are you from?</p>",
+					note: "",
+					status: "ready",
+					wordBank: ["born and raised in …", "bustling city"],
+					createdAt: "2026-09-25T00:00:00.000Z",
+				},
+			],
+		} as unknown as KernelSnapshot;
+		expect(mapAssignmentPrompts(snapshot)[0]?.wordBank).toEqual([
+			"born and raised in …",
+			"bustling city",
+		]);
 	});
 
 	test("writing section projects through; absent writing maps to null (#574)", () => {
@@ -166,5 +200,95 @@ describe("mapAssignmentPrompts (#202)", () => {
 			prompt: "<p>Write 250 words.</p>",
 		});
 		expect(pure?.writing).toBeNull();
+	});
+
+	test("delete-assignment-prompt maps to DELETE /api/assignments/prompts/:id with no body", () => {
+		expect(
+			kernelCommand({ type: "delete-assignment-prompt", promptId: "ap-1" }),
+		).toEqual({
+			path: "/api/assignments/prompts/ap-1",
+			method: "DELETE",
+			body: undefined,
+		});
+	});
+
+	test("replace-assignment-prompt maps to POST /api/assignments/prompts/:id/replace", () => {
+		const payload = { replacementId: "ap-2", confirmedInProgressCount: 1 };
+		expect(
+			kernelCommand({
+				type: "replace-assignment-prompt",
+				promptId: "ap-1",
+				payload,
+			}),
+		).toEqual({
+			path: "/api/assignments/prompts/ap-1/replace",
+			body: payload,
+		});
+	});
+
+	test("mapAssignmentPrompts tính hasAudio từ row.hasAudio hoặc row.audioUrl", () => {
+		const mapped = mapAssignmentPrompts({
+			assignmentPrompts: [
+				{
+					id: "ap-r2",
+					task: "s1",
+					genre: "form",
+					type: "form",
+					skill: "listening",
+					title: "R2 audio",
+					band: "6.5",
+					source: "",
+					prompt: "",
+					passage: "",
+					intro: "",
+					transcript: "",
+					cueTopic: "",
+					cuePoints: "",
+					audioName: "track.mp3",
+					audioUrl: "",
+					hasAudio: true,
+					imageUrl: "",
+					questions: [],
+					optionBank: [],
+					wordBank: [],
+					writing: null,
+					note: "",
+					level: "6.5",
+					status: "ready",
+					createdAt: "2026-09-01T00:00:00Z",
+				},
+				{
+					id: "ap-missing",
+					task: "s1",
+					genre: "form",
+					type: "form",
+					skill: "listening",
+					title: "Missing audio",
+					band: "6.5",
+					source: "",
+					prompt: "",
+					passage: "",
+					intro: "",
+					transcript: "",
+					cueTopic: "",
+					cuePoints: "",
+					audioName: "legacy.mp3",
+					audioUrl: "",
+					hasAudio: false,
+					imageUrl: "",
+					questions: [],
+					optionBank: [],
+					wordBank: [],
+					writing: null,
+					note: "",
+					level: "6.5",
+					status: "ready",
+					createdAt: "2026-09-01T00:00:00Z",
+				},
+			],
+		} as unknown as KernelSnapshot);
+
+		expect(mapped.find((p) => p.id === "ap-r2")?.hasAudio).toBe(true);
+		expect(mapped.find((p) => p.id === "ap-missing")?.hasAudio).toBe(false);
 	});
 });

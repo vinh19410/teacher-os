@@ -7,6 +7,7 @@ export type AppRole = "teacher" | "student" | "admin";
  * originating app (plan #260 D5).
  */
 export const OAUTH_APP_STATE_KEY = "app";
+export const OAUTH_REMEMBER_ME_STATE_KEY = "rememberMe";
 
 /** DB role column → AppRole. NULL/unknown falls back to teacher (defensive for
  * out-of-band rows; migration 0024 guarantees no NULL rows after backfill).
@@ -15,6 +16,169 @@ export function resolveUserRole(role: string | null | undefined): AppRole {
 	if (role === "student") return "student";
 	if (role === "admin") return "admin";
 	return "teacher";
+}
+
+export const ROLE_HOME_PATH: Record<AppRole, string> = {
+	teacher: "/teacher",
+	student: "/student",
+	admin: "/admin",
+};
+
+export function roleHomePath(role: string | null | undefined): string {
+	return ROLE_HOME_PATH[resolveUserRole(role)];
+}
+
+export function isPathForRole(pathname: string, role: AppRole): boolean {
+	const prefix = ROLE_HOME_PATH[role];
+	return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+const REDIRECT_SCHEME_PREFIX_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const REDIRECT_BASE_ORIGIN = "https://lms.invalid";
+const PORTAL_ROLES: readonly AppRole[] = ["teacher", "student", "admin"];
+const TRAVERSAL_SEGMENTS = new Set(["..", "%2e%2e", ".%2e", "%2e."]);
+
+function hasControlCharacter(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) return true;
+	}
+	return false;
+}
+
+function parseSafeRelativeReturnUrl(
+	returnUrl: string | null | undefined,
+): URL | null {
+	if (typeof returnUrl !== "string" || returnUrl.length === 0) {
+		return null;
+	}
+	if (hasControlCharacter(returnUrl)) {
+		return null;
+	}
+
+	let candidate = returnUrl;
+	for (let round = 0; round < 2; round += 1) {
+		let decoded: string;
+		try {
+			decoded = decodeURIComponent(candidate);
+		} catch {
+			return null;
+		}
+		if (hasControlCharacter(decoded)) {
+			return null;
+		}
+		if (decoded === candidate) {
+			break;
+		}
+		candidate = decoded;
+	}
+
+	if (
+		!candidate.startsWith("/") ||
+		candidate.startsWith("//") ||
+		candidate.startsWith("/\\") ||
+		REDIRECT_SCHEME_PREFIX_RE.test(candidate)
+	) {
+		return null;
+	}
+
+	const pathEnd = candidate.search(/[?#]/);
+	const rawPathname = pathEnd === -1 ? candidate : candidate.slice(0, pathEnd);
+	const hasPathTraversal =
+		rawPathname.includes("\\") ||
+		rawPathname
+			.split("/")
+			.some((segment) => TRAVERSAL_SEGMENTS.has(segment.toLowerCase()));
+	if (hasPathTraversal) {
+		return null;
+	}
+
+	let parsed: URL;
+	try {
+		parsed = new URL(candidate, REDIRECT_BASE_ORIGIN);
+	} catch {
+		return null;
+	}
+
+	if (parsed.origin !== REDIRECT_BASE_ORIGIN) {
+		return null;
+	}
+
+	return parsed;
+}
+
+export interface PostAuthRedirectResult {
+	target: string;
+	deniedArea: AppRole | null;
+}
+
+/**
+ * Chuẩn hóa đích redirect sau đăng nhập theo role hiện tại, đồng thời xác định
+ * khu vực cổng bị từ chối khi `returnUrl` thuộc một cổng hợp lệ khác (không
+ * gắn cờ đối với open-redirect, URL ngoài hoặc path traversal).
+ */
+export function resolvePostAuthRedirectWithNotice(
+	role: string | null | undefined,
+	returnUrl: string | null | undefined,
+): PostAuthRedirectResult {
+	const resolvedRole = resolveUserRole(role);
+	const fallback = ROLE_HOME_PATH[resolvedRole];
+	const parsed = parseSafeRelativeReturnUrl(returnUrl);
+	if (!parsed) {
+		return { target: fallback, deniedArea: null };
+	}
+
+	if (isPathForRole(parsed.pathname, resolvedRole)) {
+		return {
+			target: `${parsed.pathname}${parsed.search}${parsed.hash}`,
+			deniedArea: null,
+		};
+	}
+
+	const deniedArea =
+		PORTAL_ROLES.find(
+			(area) => area !== resolvedRole && isPathForRole(parsed.pathname, area),
+		) ?? null;
+	return { target: fallback, deniedArea };
+}
+
+/**
+ * Chuẩn hóa đích redirect sau đăng nhập theo role hiện tại. Chặn open redirect
+ * (scheme, protocol-relative `//`, backslash `/\`, ký tự điều khiển, URI lỗi,
+ * path traversal) và chỉ chấp nhận đường dẫn thuộc namespace của role đó.
+ */
+export function resolvePostAuthRedirect(
+	role: string | null | undefined,
+	returnUrl: string | null | undefined,
+): string {
+	return resolvePostAuthRedirectWithNotice(role, returnUrl).target;
+}
+
+/**
+ * Xác định role khi đăng ký qua domain hợp nhất dựa trên allowlist email.
+ * Ưu tiên: `adminEmails` > `teacherEmails` > `"student"` (least privilege).
+ */
+export function resolveAllowlistRole(
+	email: string | null | undefined,
+	options: { adminEmails?: string[]; teacherEmails?: string[] } = {},
+): AppRole {
+	const normalized = (email ?? "").trim().toLowerCase();
+	if (!normalized) return "student";
+	if (
+		(options.adminEmails ?? []).some(
+			(entry) => entry.trim().toLowerCase() === normalized,
+		)
+	) {
+		return "admin";
+	}
+	if (
+		(options.teacherEmails ?? []).some(
+			(entry) => entry.trim().toLowerCase() === normalized,
+		)
+	) {
+		return "teacher";
+	}
+	return "student";
 }
 
 function matchOrigin(origin: string, known: string[]): boolean {
@@ -139,4 +303,204 @@ export function canPublishGrade(role: string | null | undefined): boolean {
 
 export function canReviewGrade(role: string | null | undefined): boolean {
 	return typeof role === "string" && GRADING_REVIEW_ROLE_MAP[role] === true;
+}
+
+/**
+ * #646: vai trò đọc/ghi Ngân hàng tài liệu & tài liệu buổi học — tách độc lập
+ * hoàn toàn khỏi `GRADING_*` để thay đổi chính sách chấm bài không làm trôi
+ * quyền học liệu:
+ * - `canWriteMaterials`: `teacher`, `owner`, `admin`, `class_teacher`.
+ * - `canReadMaterials`: các vai trên + `ta` (chỉ đọc/mở/chọn từ ngân hàng).
+ */
+export const MATERIAL_WRITE_ROLES = [
+	"teacher",
+	"owner",
+	"admin",
+	"class_teacher",
+] as const;
+export const MATERIAL_READ_ROLES = [...MATERIAL_WRITE_ROLES, "ta"] as const;
+
+const MATERIAL_WRITE_ROLE_MAP: Record<string, true> = {
+	teacher: true,
+	owner: true,
+	admin: true,
+	class_teacher: true,
+};
+
+const MATERIAL_READ_ROLE_MAP: Record<string, true> = {
+	...MATERIAL_WRITE_ROLE_MAP,
+	ta: true,
+};
+
+export function canWriteMaterials(role: string | null | undefined): boolean {
+	return typeof role === "string" && MATERIAL_WRITE_ROLE_MAP[role] === true;
+}
+
+export function canReadMaterials(role: string | null | undefined): boolean {
+	return typeof role === "string" && MATERIAL_READ_ROLE_MAP[role] === true;
+}
+
+/**
+ * #694: vai trò chuyển trạng thái lớp (Tạm dừng ↔ Đang học) — theo chuẩn
+ * `MATERIAL_WRITE_ROLES` (`teacher`, `owner`, `admin`, `class_teacher`); `ta` bị
+ * chặn `403`. Khác với wrapper ở `kernel.ts` (giữ `role === undefined` cho test
+ * harness), helper trong `@teacher-os/auth` luôn fail-closed.
+ */
+export const CLASS_STATUS_MANAGE_ROLES = MATERIAL_WRITE_ROLES;
+
+const CLASS_STATUS_MANAGE_ROLE_MAP: Record<string, true> = {
+	...MATERIAL_WRITE_ROLE_MAP,
+};
+
+export function canManageClassStatus(role: string | null | undefined): boolean {
+	return (
+		typeof role === "string" && CLASS_STATUS_MANAGE_ROLE_MAP[role] === true
+	);
+}
+
+/**
+ * Vai trò đọc/ghi Ngân hàng mẫu tin nhắn — tách độc lập khỏi `MATERIAL_*`
+ * và `GRADING_*`:
+ * - `canWriteMessageTemplates`: `teacher`, `owner`, `admin`, `class_teacher`.
+ * - `canReadMessageTemplates`: các vai trên + `ta` (chỉ xem và sao chép).
+ * Lưu ý: quyền xem/ghi nhóm mẫu `tuition` vẫn chịu ràng buộc riêng bởi
+ * `canAccessFinance(role)` (TOS-17).
+ */
+export const MESSAGE_TEMPLATE_WRITE_ROLES = [
+	"teacher",
+	"owner",
+	"admin",
+	"class_teacher",
+] as const;
+export const MESSAGE_TEMPLATE_READ_ROLES = [
+	...MESSAGE_TEMPLATE_WRITE_ROLES,
+	"ta",
+] as const;
+
+const MESSAGE_TEMPLATE_WRITE_ROLE_MAP: Record<string, true> = {
+	teacher: true,
+	owner: true,
+	admin: true,
+	class_teacher: true,
+};
+
+const MESSAGE_TEMPLATE_READ_ROLE_MAP: Record<string, true> = {
+	...MESSAGE_TEMPLATE_WRITE_ROLE_MAP,
+	ta: true,
+};
+
+export function canReadMessageTemplates(
+	role: string | null | undefined,
+): boolean {
+	return (
+		typeof role === "string" && MESSAGE_TEMPLATE_READ_ROLE_MAP[role] === true
+	);
+}
+
+export function canWriteMessageTemplates(
+	role: string | null | undefined,
+): boolean {
+	return (
+		typeof role === "string" && MESSAGE_TEMPLATE_WRITE_ROLE_MAP[role] === true
+	);
+}
+
+/**
+ * Quyền đọc thống kê học vụ (dạng bài đúng/sai, biểu đồ phân tích lỗi sớm):
+ * mở cho toàn bộ thành viên giảng dạy trong org (`teacher`, `owner`, `admin`,
+ * `class_teacher`, `ta`). Allowlist độc lập, fail-closed theo chuẩn TOS-17.
+ */
+export const ANALYTICS_READ_ROLES = [
+	"teacher",
+	"owner",
+	"admin",
+	"class_teacher",
+	"ta",
+] as const;
+
+const ANALYTICS_READ_ROLE_MAP: Record<string, true> = {
+	teacher: true,
+	owner: true,
+	admin: true,
+	class_teacher: true,
+	ta: true,
+};
+
+export function canReadAnalytics(role: string | null | undefined): boolean {
+	return typeof role === "string" && ANALYTICS_READ_ROLE_MAP[role] === true;
+}
+
+/**
+ * Quyền đọc và quản lý báo cáo học tập hằng tuần gửi email giáo viên (R-10).
+ * Hai allowlist độc lập, fail-closed theo chuẩn TOS-17:
+ * - `canManageWeeklyReports`: chỉ `owner`, `teacher`, `admin` được sửa email
+ *   đích, bật/tắt cron, gửi ngay, xem lịch sử gửi và retry.
+ * - `canReadWeeklyReports`: các vai trên + `class_teacher`, `ta` (chỉ xem cấu
+ *   hình không kèm email đích và xem trước báo cáo học thuật).
+ */
+export const WEEKLY_REPORT_MANAGE_ROLES = [
+	"owner",
+	"teacher",
+	"admin",
+] as const;
+
+export const WEEKLY_REPORT_READ_ROLES = [
+	"owner",
+	"teacher",
+	"admin",
+	"class_teacher",
+	"ta",
+] as const;
+
+const WEEKLY_REPORT_MANAGE_ROLE_MAP: Record<string, true> = {
+	owner: true,
+	teacher: true,
+	admin: true,
+};
+
+const WEEKLY_REPORT_READ_ROLE_MAP: Record<string, true> = {
+	owner: true,
+	teacher: true,
+	admin: true,
+	class_teacher: true,
+	ta: true,
+};
+
+export function canManageWeeklyReports(
+	role: string | null | undefined,
+): boolean {
+	return (
+		typeof role === "string" && WEEKLY_REPORT_MANAGE_ROLE_MAP[role] === true
+	);
+}
+
+export function canReadWeeklyReports(role: string | null | undefined): boolean {
+	return typeof role === "string" && WEEKLY_REPORT_READ_ROLE_MAP[role] === true;
+}
+
+/**
+ * Vai trò được force-end toàn bộ meeting Zoom đang chạy và tạo lại phòng mới
+ * (tác động phá hủy live session toàn pool Zoom Pro của tổ chức).
+ * Allowlist độc lập, fail-closed: chỉ `teacher`, `owner`, `admin`,
+ * `class_teacher`; `ta`, `student`, `null`, `undefined`, `""` và mọi giá trị
+ * lạ đều bị chặn (`false`).
+ */
+export const ZOOM_MANAGE_ROLES = [
+	"teacher",
+	"owner",
+	"admin",
+	"class_teacher",
+] as const;
+
+const ZOOM_MANAGE_ROLE_MAP: Record<string, true> = {
+	teacher: true,
+	owner: true,
+	admin: true,
+	class_teacher: true,
+};
+
+export function canManageZoomMeetings(
+	role: string | null | undefined,
+): boolean {
+	return typeof role === "string" && ZOOM_MANAGE_ROLE_MAP[role] === true;
 }

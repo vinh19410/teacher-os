@@ -20,10 +20,14 @@ export interface PreviewDraft {
 	cueTopic?: string;
 	cuePoints?: string;
 	audioName?: string;
+	audioFileId?: string | null;
+	hasSavedAudio?: boolean;
+	savedPromptId?: string;
 	imageUrl?: string;
 	/** Phase-02 FR7 — the bank must survive the preview round trip like
 	 * `transcript` does; dropping it here would silently wipe the panel. */
 	optionBank?: string[];
+	wordBank?: string[];
 	items?: QuestionItem[];
 	writing?: AssignmentWritingSection | null;
 	promptId?: string;
@@ -43,7 +47,15 @@ function isPreviewDraft(value: unknown): value is PreviewDraft {
 				typeof (v.writing as Record<string, unknown>).part === "string" &&
 				typeof (v.writing as Record<string, unknown>).type === "string" &&
 				typeof (v.writing as Record<string, unknown>).prompt === "string")) &&
-		(v.promptId === undefined || typeof v.promptId === "string")
+		(v.promptId === undefined || typeof v.promptId === "string") &&
+		(v.audioFileId === undefined ||
+			v.audioFileId === null ||
+			typeof v.audioFileId === "string") &&
+		(v.hasSavedAudio === undefined || typeof v.hasSavedAudio === "boolean") &&
+		(v.savedPromptId === undefined || typeof v.savedPromptId === "string") &&
+		(v.wordBank === undefined ||
+			(Array.isArray(v.wordBank) &&
+				v.wordBank.every((item) => typeof item === "string")))
 	);
 }
 function storage(): Storage | null {

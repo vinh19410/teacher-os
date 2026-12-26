@@ -4,7 +4,7 @@ import {
 	readVerificationEmails,
 	verifyStudentEmailFromMailLog,
 } from "./helpers";
-import { STUDENT_ORIGIN } from "./origins";
+import { LMS_ORIGIN } from "./origins";
 
 test.describe("Student Portal Email Verification", () => {
 	test.beforeAll(async () => {
@@ -33,13 +33,15 @@ test.describe("Student Portal Email Verification", () => {
 		const email = `e2e-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@test.local`;
 		const studentName = "Học Viên Happy Path";
 		// 1. Mở trang login student portal
-		await page.goto(`${STUDENT_ORIGIN}/login`);
+		await page.goto(`${LMS_ORIGIN}/login`);
 
 		// 2. Chuyển sang tab Đăng ký
 		await page.locator("#tab-signup").click();
 		await page.locator("#signup-name").fill(studentName);
 		await page.locator("#signup-email").fill(email);
 		await page.locator("#signup-password").fill("password-8chars");
+		await page.locator("#signup-confirm-password").fill("password-8chars");
+		await page.locator("#signup-accept-terms").check();
 
 		// 3. Submit tạo tài khoản
 		await page.locator("#panel-signup button[type='submit']").click();
@@ -59,7 +61,7 @@ test.describe("Student Portal Email Verification", () => {
 		await verifyStudentEmailFromMailLog(page, email);
 		await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
 		await expect(
-			page.getByText("Bạn đang quan tâm chứng chỉ nào?"),
+			page.getByText("Bạn muốn học tiếng Anh theo hướng nào?"),
 		).toBeVisible();
 		await expect(page.getByText("Email chưa được xác thực")).not.toBeVisible();
 
@@ -87,11 +89,13 @@ test.describe("Student Portal Email Verification", () => {
 		const studentName = "Học Viên Resend";
 
 		// 1. Đăng ký qua student portal
-		await page.goto(`${STUDENT_ORIGIN}/login`);
+		await page.goto(`${LMS_ORIGIN}/login`);
 		await page.locator("#tab-signup").click();
 		await page.locator("#signup-name").fill(studentName);
 		await page.locator("#signup-email").fill(email);
 		await page.locator("#signup-password").fill("password-8chars");
+		await page.locator("#signup-confirm-password").fill("password-8chars");
+		await page.locator("#signup-accept-terms").check();
 		await page.locator("#panel-signup button[type='submit']").click();
 
 		// 2. Chờ màn chờ xác thực

@@ -1,10 +1,12 @@
 import { Link, useRouterState } from "@tanstack/react-router";
+import { env } from "@teacher-os/env/web";
 import type {
 	NavGroup,
 	NavItem,
 	ShellLinkProps,
 } from "@teacher-os/ui/components/app-shell/nav-group";
 import {
+	BookA,
 	BookOpenCheck,
 	CalendarDays,
 	ClipboardList,
@@ -15,11 +17,23 @@ import {
 } from "lucide-react";
 
 /**
- * "Luyện tập" (phase 10) + "Lịch sử" (phase 11, #378) đã có route — mục
- * Luyện tập gồm 5 skill con (KHÔNG có Dictation: chưa có đề trong thư viện).
+ * Cờ build-time `VITE_STUDENT_PRACTICE_ENABLED`:
+ * - `true` (Staging / E2E): hiển thị đầy đủ "Luyện tập" (5 skill con, không
+ *   Dictation) và "Lịch sử".
+ * - `false` / chưa đặt (mặc định trên PROD): ẩn nhóm "Luyện tập" + "Lịch sử",
+ *   chỉ hiển thị mục cấp 1 "Từ vựng" (/practice/vocabulary) và chặn các path
+ *   tự luyện còn lại tại router.
  */
-const PRACTICE_ROUTES_LIVE = true;
-const HISTORY_ROUTES_LIVE = true;
+export const PRACTICE_ROUTES_LIVE =
+	env.VITE_STUDENT_PRACTICE_ENABLED === "true";
+export const HISTORY_ROUTES_LIVE = PRACTICE_ROUTES_LIVE;
+
+export const VOCABULARY_NAV_ITEM: NavItem = {
+	key: "vocabulary",
+	label: "Từ vựng",
+	icon: BookA,
+	href: "/practice/vocabulary",
+};
 
 /** 5 skill luyện tập — thứ tự hiển thị ở nav và redirect trang chủ mục. */
 export const PRACTICE_NAV_SKILLS = [
@@ -30,7 +44,7 @@ export const PRACTICE_NAV_SKILLS = [
 	{ slug: "vocabulary", label: "Vocabulary" },
 ] as const;
 
-const PRACTICE_HISTORY_ITEMS: NavItem[] = [
+export const PRACTICE_HISTORY_ITEMS: NavItem[] = [
 	{
 		key: "practice",
 		label: "Luyện tập",
@@ -70,7 +84,9 @@ export const STUDENT_NAV: NavGroup[] = [
 				icon: ClipboardList,
 				href: "/assignments",
 			},
-			...(PRACTICE_ROUTES_LIVE ? PRACTICE_HISTORY_ITEMS : []),
+			...(PRACTICE_ROUTES_LIVE
+				? PRACTICE_HISTORY_ITEMS
+				: [VOCABULARY_NAV_ITEM]),
 			{ key: "tuition", label: "Học phí", icon: Wallet, href: "/tuition" },
 		],
 	},
@@ -84,6 +100,9 @@ export function StudentShellLink({
 	href,
 	className,
 	"aria-current": ariaCurrent,
+	"aria-label": ariaLabel,
+	"data-testid": dataTestId,
+	title,
 	onClick,
 	children,
 }: ShellLinkProps) {
@@ -93,6 +112,9 @@ export function StudentShellLink({
 			onClick={onClick}
 			className={className}
 			aria-current={ariaCurrent}
+			aria-label={ariaLabel}
+			data-testid={dataTestId}
+			title={title}
 			activeOptions={href === "/" ? { exact: true } : undefined}
 		>
 			{children}
@@ -101,6 +123,7 @@ export function StudentShellLink({
 }
 
 export const ACTIVE_KEY_BY_PREFIX: Record<string, string> = {
+	"/placement-test": "placement-test",
 	"/classes": "classes",
 	"/schedule": "schedule",
 	"/assignments": "assignments",
@@ -109,22 +132,36 @@ export const ACTIVE_KEY_BY_PREFIX: Record<string, string> = {
 	"/tuition": "tuition",
 };
 
-/** activeKey cho shell — "/" là Tổng quan (exact), còn lại khớp prefix. */
-export function useStudentActiveKey(): string {
-	const pathname = useRouterState({ select: (s) => s.location.pathname });
-	if (pathname === "/") return "overview";
+/** activeKey cho shell — "/" hoặc "/student" là Tổng quan (exact), còn lại khớp prefix. */
+export function resolveStudentActiveKey(pathname: string): string {
+	const normalized = pathname.replace(/^\/student(?=\/|$)/, "") || "/";
+	if (normalized === "/") return "overview";
+	if (
+		!PRACTICE_ROUTES_LIVE &&
+		(normalized === "/practice/vocabulary" ||
+			normalized.startsWith("/practice/vocabulary/"))
+	) {
+		return "vocabulary";
+	}
 	for (const [prefix, key] of Object.entries(ACTIVE_KEY_BY_PREFIX)) {
-		if (pathname.startsWith(prefix)) return key;
+		if (normalized.startsWith(prefix)) return key;
 	}
 	return "";
+}
+
+export function useStudentActiveKey(): string {
+	const pathname = useRouterState({ select: (s) => s.location.pathname });
+	return resolveStudentActiveKey(pathname);
 }
 
 /** Nhãn crumb theo activeKey ("tổ chức › mục"). */
 export const STUDENT_PAGE_LABEL: Record<string, string> = {
 	overview: "Tổng quan",
+	"placement-test": "Kiểm tra đầu vào",
 	classes: "Lớp học",
 	schedule: "Lịch học",
 	assignments: "Bài tập",
+	vocabulary: "Từ vựng",
 	practice: "Luyện tập",
 	history: "Lịch sử",
 	tuition: "Học phí",

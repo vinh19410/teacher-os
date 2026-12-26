@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { LeadListResponse, LeadRow } from "@teacher-os/api/lead-contracts";
+import type { PlacementSubmissionDetail } from "@teacher-os/api/placement-test-contracts";
 import {
 	cleanup,
 	fireEvent,
@@ -32,6 +33,7 @@ vi.mock("@tanstack/react-router", () => ({
 	}),
 	useNavigate: () => mockNavigate,
 	useSearch: () => mockSearch.current,
+	useBlocker: vi.fn(),
 }));
 vi.mock("sonner", () => ({ toast: toastMock }));
 vi.mock("@/lib/reauth", () => ({ reauth: reauthMock }));
@@ -154,6 +156,67 @@ describe("màn /leads (#506 phase 4)", () => {
 		expect(table.getByText("Mới")).toBeTruthy();
 	});
 
+	it("ẩn cột trống và ghi Chưa cung cấp khi lead chưa có khóa, hình thức, lịch (#974)", async () => {
+		renderRoute(
+			seedResponse({
+				rows: [
+					row({
+						id: "lead-empty",
+						course: "",
+						studyMode: "",
+						studyDays: "",
+						timeSlot: "",
+					}),
+				],
+			}),
+		);
+		await screen.findByText("Nguyễn Thu Hà");
+		const table = within(screen.getByTestId("leads-table"));
+		expect(table.queryByRole("columnheader", { name: "Khóa" })).toBeNull();
+		expect(table.queryByRole("columnheader", { name: "Hình thức" })).toBeNull();
+		expect(
+			table.queryByRole("columnheader", { name: "Lịch mong muốn" }),
+		).toBeNull();
+
+		fireEvent.click(screen.getByText("Nguyễn Thu Hà"));
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getAllByText("Chưa cung cấp")).toHaveLength(3);
+	});
+
+	it("hiện Chưa cung cấp trên hàng thiếu ở cột còn hiện và bỏ qua khoảng trắng (#974)", async () => {
+		renderRoute(
+			seedResponse({
+				rows: [
+					row({
+						id: "lead-has-course",
+						name: "Học viên Có Khóa",
+						course: "ielts-foundation",
+						studyMode: "",
+						studyDays: "   ",
+						timeSlot: "",
+					}),
+					row({
+						id: "lead-no-course",
+						name: "Học viên Thiếu Khóa",
+						course: "  ",
+						studyMode: "",
+						studyDays: "",
+						timeSlot: "",
+					}),
+				],
+			}),
+		);
+		await screen.findByText("Học viên Có Khóa");
+		const table = within(screen.getByTestId("leads-table"));
+		expect(table.getByRole("columnheader", { name: "Khóa" })).toBeTruthy();
+		expect(table.queryByRole("columnheader", { name: "Hình thức" })).toBeNull();
+		expect(
+			table.queryByRole("columnheader", { name: "Lịch mong muốn" }),
+		).toBeNull();
+		expect(table.getByText("IELTS Foundation (0–3.0)")).toBeTruthy();
+		expect(table.getByText("Chưa cung cấp")).toBeTruthy();
+	});
+
 	it("badge đếm chip trạng thái lấy từ counts server", async () => {
 		renderRoute();
 		await screen.findByText("Nguyễn Thu Hà");
@@ -267,5 +330,356 @@ describe("màn /leads (#506 phase 4)", () => {
 		const view = renderRoute();
 		expect(view.container.innerHTML).toBe("");
 		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("hiển thị badge Chờ chấm W&S, phát media Speaking blob:, preview quy tắc sàn -1 bậc và lưu điểm chấm (#721)", async () => {
+		const sampleSub: PlacementSubmissionDetail = {
+			id: "sub-1",
+			leadId: "lead-1",
+			studentName: "Nguyễn Thu Hà",
+			studentPhone: "0909123456",
+			testVersion: 1,
+			status: "pending_grading",
+			submittedAt: "2026-11-14T10:00:00.000Z",
+			snapshot: {
+				version: 1,
+				bands: [
+					{
+						min: 0,
+						max: 24,
+						cefr: "A1",
+						course: "foundation-core",
+						courseLabel: "Xây Nền Từ Gốc",
+						displayCourse: "Xây Nền Từ Gốc",
+						advice: "",
+					},
+					{
+						min: 25,
+						max: 49,
+						cefr: "A2",
+						course: "comm-1",
+						courseLabel: "Giao tiếp 1",
+						displayCourse: "Giao tiếp 1",
+						advice: "",
+					},
+					{
+						min: 50,
+						max: 74,
+						cefr: "B1",
+						course: "comm-2",
+						courseLabel: "Giao tiếp 2",
+						displayCourse: "Giao tiếp 2",
+						advice: "",
+					},
+					{
+						min: 75,
+						max: 100,
+						cefr: "B2",
+						course: "comm-3",
+						courseLabel: "Giao tiếp 3",
+						displayCourse: "Giao tiếp 3",
+						advice: "Lộ trình B2",
+					},
+				],
+				parts: [
+					{ id: "listening", title: "Listening", clips: [] },
+					{ id: "vocab-grammar", title: "G&V", questions: [] },
+					{ id: "reading", title: "Reading", passages: [] },
+					{
+						id: "writing",
+						title: "Writing",
+						promptTitle: "Email",
+						promptBody: "Write",
+						minWords: 50,
+						maxWords: 80,
+					},
+					{ id: "speaking", title: "Speaking", tasks: [] },
+				],
+			},
+			answers: {
+				listening: { "l-01": 0 },
+				vocabGrammar: { "vg-01": 1 },
+				reading: { "r-01": 2 },
+			},
+			objective: {
+				listening: { correct: 11, total: 13, pct: 85 },
+				vocabGrammar: { correct: 10, total: 12, pct: 83 },
+				reading: { correct: 12, total: 15, pct: 80 },
+				totalCorrect: 33,
+				totalQuestions: 40,
+				averagePct: 83,
+				byLevel: [{ level: "B1", correct: 10, total: 12, pct: 83 }],
+				items: [
+					{
+						id: "l-01",
+						section: "listening",
+						type: "mcq",
+						level: "A2",
+						prompt: "Where?",
+						expected: 0,
+						studentAnswer: 0,
+						correct: true,
+					},
+				],
+				provisionalBand: {
+					min: 75,
+					max: 100,
+					cefr: "B2",
+					course: "comm-3",
+					courseLabel: "Giao tiếp 3",
+					displayCourse: "Giao tiếp 3",
+					advice: "Lộ trình B2",
+				},
+				provisionalSummary: "Tạm tính B2",
+			},
+			writingText: "Hello Sarah, I live in District 1 with my family.",
+			writingWordCount: 10,
+			speakingStatus: "uploaded",
+			speakingMediaUrl: "/api/leads/lead-1/placement-submission/media",
+			speakingMediaMime: "video/webm",
+			speakingMediaSize: 128,
+			speakingDurationSec: 42,
+			writingRubric: null,
+			writingScore: null,
+			writingCriterionComments: null,
+			speakingRubric: null,
+			speakingScore: null,
+			speakingCriterionComments: null,
+			teacherFeedback: "",
+			finalBandLevel: null,
+			finalCourseId: null,
+			finalCourse: null,
+			finalDisplayCourse: null,
+			finalScorePct: null,
+			finalNote: "",
+			gradedAt: null,
+			zaloText: "ZALO MOCK",
+			aiStatus: "none",
+			aiErrorCode: null,
+			aiDraftedAt: null,
+			aiWriting: null,
+			aiSpeaking: null,
+			speakingTranscript: "",
+			writingErrors: null,
+			speakingErrors: null,
+			resultUrl: null,
+			resultEmailStatus: null,
+		};
+
+		const origCreateObjectURL = URL.createObjectURL;
+		const origRevokeObjectURL = URL.revokeObjectURL;
+		const createObjectURLMock = vi.fn(() => "blob:mock-speaking");
+		const revokeObjectURLMock = vi.fn();
+		Object.defineProperty(URL, "createObjectURL", {
+			configurable: true,
+			writable: true,
+			value: createObjectURLMock,
+		});
+		Object.defineProperty(URL, "revokeObjectURL", {
+			configurable: true,
+			writable: true,
+			value: revokeObjectURLMock,
+		});
+		const clipboardWriteMock = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText: clipboardWriteMock },
+		});
+
+		const listData = seedResponse({
+			rows: [
+				row({
+					source: "placement-test",
+					hasPlacementSubmission: true,
+					placementSubmissionStatus: "pending_grading",
+				}),
+			],
+		});
+
+		let gradePatchBody: unknown = null;
+		fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			const method = init?.method ?? "GET";
+			if (url.includes("/api/courses?activeOnly=true") && method === "GET") {
+				return Promise.resolve(
+					new Response(
+						JSON.stringify({
+							categories: [
+								{
+									id: "cat-comm",
+									name: "Giao Tiếp",
+									sortOrder: 0,
+									isActive: true,
+									createdAt: "2026-11-01T00:00:00.000Z",
+									updatedAt: "2026-11-01T00:00:00.000Z",
+									courses: [
+										{
+											id: "course-comm-1",
+											categoryId: "cat-comm",
+											name: "Communication English Level 1",
+											sortOrder: 0,
+											isActive: true,
+											createdAt: "2026-11-01T00:00:00.000Z",
+											updatedAt: "2026-11-01T00:00:00.000Z",
+										},
+									],
+								},
+							],
+						}),
+						{
+							status: 200,
+							headers: { "content-type": "application/json" },
+						},
+					),
+				);
+			}
+			if (url.endsWith("/placement-submission/media")) {
+				return Promise.resolve(
+					new Response(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]), {
+						status: 200,
+						headers: { "content-type": "video/webm" },
+					}),
+				);
+			}
+			if (url.endsWith("/placement-submission") && method === "GET") {
+				return Promise.resolve(
+					new Response(JSON.stringify(sampleSub), {
+						status: 200,
+						headers: { "content-type": "application/json" },
+					}),
+				);
+			}
+			if (url.endsWith("/placement-submission") && method === "PATCH") {
+				gradePatchBody = JSON.parse(String(init?.body ?? "{}"));
+				return Promise.resolve(
+					new Response(
+						JSON.stringify({
+							...sampleSub,
+							status: "graded",
+							writingScore: 9,
+							speakingScore: 0,
+							finalBandLevel: "A2",
+							finalScorePct: 70,
+						}),
+						{
+							status: 200,
+							headers: { "content-type": "application/json" },
+						},
+					),
+				);
+			}
+			return Promise.resolve(
+				new Response(JSON.stringify(listData), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				}),
+			);
+		});
+		vi.stubGlobal("fetch", fetchMock);
+
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		render(
+			<QueryClientProvider client={client}>
+				<Leads />
+			</QueryClientProvider>,
+		);
+
+		await screen.findByText("Chờ chấm W&S");
+		fireEvent.click(screen.getByText("Nguyễn Thu Hà"));
+
+		await screen.findByTestId("placement-submission-panel");
+		await waitFor(() => {
+			const player = screen.getByTestId("speaking-media-player");
+			expect(player.tagName).toBe("VIDEO");
+			expect(player.getAttribute("src")).toBe("blob:mock-speaking");
+		});
+
+		// Chấm Writing Band 9.0 (100%) và Speaking Band 0.0 (0%, A1) -> trung bình (85+83+80+100+0)/5 = 70% (B1),
+		// Speaking bậc 0 (A1) thấp hơn B1 >= 2 bậc => hạ 1 bậc xuống A2 + cảnh báo speaking-floor-note!
+		fireEvent.change(screen.getByTestId("writing-task-input"), {
+			target: { value: "9" },
+		});
+		fireEvent.change(screen.getByTestId("writing-coherence-input"), {
+			target: { value: "9" },
+		});
+		fireEvent.change(screen.getByTestId("writing-lexical-input"), {
+			target: { value: "9" },
+		});
+		fireEvent.change(screen.getByTestId("writing-grammar-input"), {
+			target: { value: "9" },
+		});
+		fireEvent.change(screen.getByTestId("speaking-fluency-input"), {
+			target: { value: "0" },
+		});
+		fireEvent.change(screen.getByTestId("speaking-lexical-input"), {
+			target: { value: "0" },
+		});
+		fireEvent.change(screen.getByTestId("speaking-grammar-input"), {
+			target: { value: "0" },
+		});
+		fireEvent.change(screen.getByTestId("speaking-pronunciation-input"), {
+			target: { value: "0" },
+		});
+
+		await screen.findByTestId("speaking-floor-note");
+		expect(screen.getByTestId("final-band-preview").textContent).toContain(
+			"A2 (70%)",
+		);
+
+		fireEvent.change(screen.getByLabelText("Nhận xét bài kiểm tra đầu vào"), {
+			target: { value: "Cần luyện nói thêm" },
+		});
+
+		const courseSelect = (await screen.findByTestId(
+			"placement-course-select",
+		)) as HTMLSelectElement;
+		await waitFor(() => expect(courseSelect.disabled).toBe(false));
+		fireEvent.change(courseSelect, { target: { value: "course-comm-1" } });
+
+		fireEvent.click(screen.getByTestId("copy-zalo-result-btn"));
+		await waitFor(() => expect(clipboardWriteMock).toHaveBeenCalled());
+
+		fireEvent.click(screen.getByTestId("save-placement-grade-btn"));
+		await waitFor(() => expect(gradePatchBody).not.toBeNull());
+		expect(gradePatchBody).toEqual({
+			writingRubric: { task: 9, coherence: 9, lexical: 9, grammar: 9 },
+			writingScore: 9,
+			writingCriterionComments: {
+				task: "",
+				coherence: "",
+				lexical: "",
+				grammar: "",
+			},
+			speakingRubric: {
+				fluency: 0,
+				lexical: 0,
+				grammar: 0,
+				pronunciation: 0,
+			},
+			speakingScore: 0,
+			speakingCriterionComments: {
+				fluency: "",
+				lexical: "",
+				grammar: "",
+				pronunciation: "",
+			},
+			courseId: "course-comm-1",
+			teacherFeedback: "Cần luyện nói thêm",
+			writingErrors: [],
+			speakingErrors: [],
+		});
+		expect(toastMock.success).toHaveBeenCalled();
+		Object.defineProperty(URL, "createObjectURL", {
+			configurable: true,
+			writable: true,
+			value: origCreateObjectURL,
+		});
+		Object.defineProperty(URL, "revokeObjectURL", {
+			configurable: true,
+			writable: true,
+			value: origRevokeObjectURL,
+		});
 	});
 });

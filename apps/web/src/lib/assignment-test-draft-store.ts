@@ -77,9 +77,25 @@ function composerValueShape(value: unknown): value is ComposerValue {
 	if (!stringFields.every((field) => typeof v[field] === "string"))
 		return false;
 	if (
+		v.audioFileId !== undefined &&
+		v.audioFileId !== null &&
+		typeof v.audioFileId !== "string"
+	)
+		return false;
+	if (v.hasSavedAudio !== undefined && typeof v.hasSavedAudio !== "boolean")
+		return false;
+	if (v.savedPromptId !== undefined && typeof v.savedPromptId !== "string")
+		return false;
+	if (
 		v.optionBank !== undefined &&
 		(!Array.isArray(v.optionBank) ||
 			v.optionBank.some((row) => typeof row !== "string"))
+	)
+		return false;
+	if (
+		v.wordBank !== undefined &&
+		(!Array.isArray(v.wordBank) ||
+			v.wordBank.some((row) => typeof row !== "string"))
 	)
 		return false;
 	if (!Array.isArray(v.items)) return false;
@@ -182,7 +198,19 @@ export function readAssignmentTestDraft(
 			store?.removeItem(ASSIGNMENT_TEST_DRAFT_KEY);
 			return null;
 		}
-		return value;
+		const normalizedSlots: Record<string, ComposerValue | null> = {};
+		for (const [partKey, slot] of Object.entries(value.slotDrafts)) {
+			normalizedSlots[partKey] = slot
+				? {
+						...slot,
+						wordBank: Array.isArray(slot.wordBank) ? slot.wordBank : [],
+					}
+				: null;
+		}
+		return {
+			...value,
+			slotDrafts: normalizedSlots,
+		};
 	} catch {
 		try {
 			store?.removeItem(ASSIGNMENT_TEST_DRAFT_KEY);
@@ -241,11 +269,13 @@ function composerDraftHasContent(value: ComposerValue): boolean {
 		value.cueTopic.trim() ||
 		value.cuePoints.trim() ||
 		value.audioName.trim() ||
+		value.audioFileId ||
 		value.imageUrl.trim() ||
 		!isEmptyRichText(value.note)
 	)
 		return true;
 	if ((value.optionBank ?? []).some((row) => row.trim())) return true;
+	if ((value.wordBank ?? []).some((row) => row.trim())) return true;
 	const blank = emptyItem(value.type);
 	return value.items.some(
 		(item) =>

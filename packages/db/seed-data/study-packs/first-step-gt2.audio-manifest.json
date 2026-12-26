@@ -1,0 +1,177 @@
+[
+	{
+		"dayIndex": 2,
+		"exerciseId": "sysex-first-step-gt2-b02",
+		"audioKey": "study-packs/first-step-gt2/parroto-do-you-speak-english.mp3",
+		"youtubeId": "rxUm-2x-2dM",
+		"sourceUrl": "https://parroto.app/vi/lessons/shadowing/do-you-speak-english"
+	},
+	{
+		"dayIndex": 4,
+		"exerciseId": "sysex-first-step-gt2-b04",
+		"audioKey": "study-packs/first-step-gt2/parroto-a-conversation-about-a-rainy-day.mp3",
+		"youtubeId": "GBq79hLCqCw",
+		"sourceUrl": "https://parroto.app/vi/lessons/shadowing/a-conversation-about-a-rainy-day"
+	},
+	{
+		"dayIndex": 6,
+		"exerciseId": "sysex-first-step-gt2-b06",
+		"audioKey": "study-packs/first-step-gt2/parroto-talking-about-your-job.mp3",
+		"youtubeId": "SSAWEDhszA8",
+		"sourceUrl": "https://parroto.app/vi/lessons/shadowing/talking-about-your-job"
+	},
+	{
+		"dayIndex": 9,
+		"exerciseId": "sysex-first-step-gt2-b09",
+		"audioKey": "study-packs/first-step-gt2/parroto-superlative-adjectives-in-english-conversation.mp3",
+		"youtubeId": "9o1LBpvhElg",
+		"sourceUrl": "https://parroto.app/vi/lessons/shadowing/superlative-adjectives-in-english-conversation"
+	},
+	{
+		"dayIndex": 11,
+		"exerciseId": "sysex-first-step-gt2-b11",
+		"audioKey": "study-packs/first-step-gt2/parroto-talking-about-your-job.mp3",
+		"youtubeId": "SSAWEDhszA8",
+		"sourceUrl": "https://parroto.app/vi/lessons/dictation/talking-about-your-job"
+	},
+	{
+		"dayIndex": 13,
+		"exerciseId": "sysex-first-step-gt2-b13",
+		"audioKey": "study-packs/first-step-gt2/parroto-do-you-speak-english.mp3",
+		"youtubeId": "rxUm-2x-2dM",
+		"sourceUrl": "https://parroto.app/vi/lessons/dictation/do-you-speak-english"
+	},
+	{
+		"dayIndex": 16,
+		"exerciseId": "sysex-first-step-gt2-b16",
+		"audioKey": "study-packs/first-step-gt2/parroto-a-conversation-about-a-rainy-day.mp3",
+		"youtubeId": "GBq79hLCqCw",
+		"sourceUrl": "https://parroto.app/vi/lessons/dictation/a-conversation-about-a-rainy-day"
+	},
+	{
+		"dayIndex": 18,
+		"exerciseId": "sysex-first-step-gt2-b18",
+		"audioKey": "study-packs/first-step-gt2/parroto-describing-things-english-conversation.mp3",
+		"youtubeId": "jKkZZFTZcy8",
+		"sourceUrl": "https://parroto.app/vi/lessons/dictation/describing-things-english-conversation"
+	},
+	{
+		"dayIndex": 20,
+		"exerciseId": "sysex-first-step-gt2-b20",
+		"audioKey": "study-packs/first-step-gt2/parroto-balancing-study-and-life.mp3",
+		"youtubeId": "ElM4KYvoOA0",
+		"sourceUrl": "https://parroto.app/vi/lessons/shadowing/balancing-study-and-life"
+	},
+	{
+		"dayIndex": 22,
+		"exerciseId": "sysex-first-step-gt2-b22",
+		"audioKey": "study-packs/first-step-gt2/parroto-eating-like-a-bird.mp3",
+		"youtubeId": "ZqEbl66HCmA",
+		"sourceUrl": "https://parroto.app/vi/lessons/shadowing/eating-like-a-bird"
+	},
+	{
+		"dayIndex": 24,
+		"exerciseId": "sysex-first-step-gt2-b24",
+		"audioKey": "study-packs/first-step-gt2/parroto-finding-baby-with-facebook.mp3",
+		"youtubeId": "iKBV3XKyx2A",
+		"sourceUrl": "https://parroto.app/vi/lessons/shadowing/finding-baby-with-facebook"
+	},
+	{
+		"dayIndex": 26,
+		"exerciseId": "sysex-first-step-gt2-b26",
+		"audioKey": "study-packs/first-step-gt2/parroto-peter-s-first-fortune-cookie.mp3",
+		"youtubeId": "LRD3Y7NvQJc",
+		"sourceUrl": "https://parroto.app/vi/lessons/shadowing/peter-s-first-fortune-cookie"
+	},
+	{
+		"dayIndex": 28,
+		"exerciseId": "sysex-first-step-gt2-b28",
+		"audioKey": "study-packs/first-step-gt2/parroto-high-school-or-vocational-school.mp3",
+		"youtubeId": "cbDjtIxABEA",
+		"sourceUrl": "https://parroto.app/vi/lessons/shadowing/high-school-or-vocational-school"
+	},
+	{
+		"dayIndex": 31,
+		"exerciseId": "sysex-first-step-gt2-b31",
+		"audioKey": "study-packs/first-step-gt2/parroto-eating-like-a-bird.mp3",
+		"youtubeId": "ZqEbl66HCmA",
+		"sourceUrl": "https://parroto.app/vi/lessons/dictation/eating-like-a-bird"
+	},
+	{
+		"dayIndex": 33,
+		"exerciseId": "sysex-first-step-gt2-b33",
+		"audioKey": "study-packs/first-step-gt2/parroto-finding-baby-with-facebook.mp3",
+		"youtubeId": "iKBV3XKyx2A",
+		"sourceUrl": "https://parroto.app/vi/lessons/dictation/finding-baby-with-facebook"
+	},
+	{
+		"dayIndex": 35,
+		"exerciseId": "sysex-first-step-gt2-b35",
+		"audioKey": "study-packs/first-step-gt2/parroto-peter-s-first-fortune-cookie.mp3",
+		"youtubeId": "LRD3Y7NvQJc",
+		"sourceUrl": "https://parroto.app/vi/lessons/dictation/peter-s-first-fortune-cookie"
+	},
+	{
+		"dayIndex": 37,
+		"exerciseId": "sysex-first-step-gt2-b37",
+		"audioKey": "study-packs/first-step-gt2/parroto-high-school-or-vocational-school.mp3",
+		"youtubeId": "cbDjtIxABEA",
+		"sourceUrl": "https://parroto.app/vi/lessons/dictation/high-school-or-vocational-school"
+	},
+	{
+		"dayIndex": 39,
+		"exerciseId": "sysex-first-step-gt2-b39",
+		"audioKey": "study-packs/first-step-gt2/parroto-a-brother-s-love.mp3",
+		"youtubeId": "-3TY7NEpRJk",
+		"sourceUrl": "https://parroto.app/vi/lessons/shadowing/a-brother-s-love"
+	},
+	{
+		"dayIndex": 41,
+		"exerciseId": "sysex-first-step-gt2-b41",
+		"audioKey": "study-packs/first-step-gt2/parroto-an-esl-conversation-about-social-media.mp3",
+		"youtubeId": "Z1kE702Fu_Q",
+		"sourceUrl": "https://parroto.app/vi/lessons/shadowing/an-esl-conversation-about-social-media"
+	},
+	{
+		"dayIndex": 43,
+		"exerciseId": "sysex-first-step-gt2-b43",
+		"audioKey": "study-packs/first-step-gt2/parroto-the-comic-book-and-the-ghost.mp3",
+		"youtubeId": "Ku1P5ZNQzN0",
+		"sourceUrl": "https://parroto.app/vi/lessons/shadowing/the-comic-book-and-the-ghost"
+	},
+	{
+		"dayIndex": 46,
+		"exerciseId": "sysex-first-step-gt2-b46",
+		"audioKey": "study-packs/first-step-gt2/parroto-small-talk-everyday-english.mp3",
+		"youtubeId": "ry9SYnV3svc",
+		"sourceUrl": "https://parroto.app/vi/lessons/shadowing/small-talk-everyday-english"
+	},
+	{
+		"dayIndex": 48,
+		"exerciseId": "sysex-first-step-gt2-b48",
+		"audioKey": "study-packs/first-step-gt2/parroto-a-brother-s-love.mp3",
+		"youtubeId": "-3TY7NEpRJk",
+		"sourceUrl": "https://parroto.app/vi/lessons/dictation/a-brother-s-love"
+	},
+	{
+		"dayIndex": 50,
+		"exerciseId": "sysex-first-step-gt2-b50",
+		"audioKey": "study-packs/first-step-gt2/parroto-an-esl-conversation-about-social-media.mp3",
+		"youtubeId": "Z1kE702Fu_Q",
+		"sourceUrl": "https://parroto.app/vi/lessons/dictation/an-esl-conversation-about-social-media"
+	},
+	{
+		"dayIndex": 52,
+		"exerciseId": "sysex-first-step-gt2-b52",
+		"audioKey": "study-packs/first-step-gt2/parroto-the-comic-book-and-the-ghost.mp3",
+		"youtubeId": "Ku1P5ZNQzN0",
+		"sourceUrl": "https://parroto.app/vi/lessons/dictation/the-comic-book-and-the-ghost"
+	},
+	{
+		"dayIndex": 55,
+		"exerciseId": "sysex-first-step-gt2-b55",
+		"audioKey": "study-packs/first-step-gt2/parroto-small-talk-everyday-english.mp3",
+		"youtubeId": "ry9SYnV3svc",
+		"sourceUrl": "https://parroto.app/vi/lessons/dictation/small-talk-everyday-english"
+	}
+]

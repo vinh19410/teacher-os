@@ -1,7 +1,13 @@
 import { mkdirSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
-import { signUpViaUi, vietnamTodayISO } from "./helpers";
+import {
+	isoInDaysFromTodayVN,
+	orgIdForTeacherEmail,
+	signUpViaApi,
+	vietnamTodayISO,
+} from "./helpers";
 import { seedDatedClass } from "./helpers-dated-class";
+import { seedQuizFixture } from "./helpers-quiz";
 import { API_ORIGIN, WEB_ORIGIN } from "./origins";
 
 /**
@@ -14,7 +20,7 @@ import { API_ORIGIN, WEB_ORIGIN } from "./origins";
 const TODAY = vietnamTodayISO();
 
 async function seedTodayClasses(page: Page) {
-	const teacherEmail = await signUpViaUi(page);
+	const teacherEmail = await signUpViaApi(page);
 	const mainClassId = await seedDatedClass(page, {
 		name: "IELTS 6.5A Hôm Nay",
 		startDate: TODAY,
@@ -56,12 +62,12 @@ test("AC-002: lọc theo ngày trên URL, buổi huỷ không hiện, tải ≤ 
 }) => {
 	await seedTodayClasses(page);
 
-	// 1. Mở /dashboard, ghi lại số trên thẻ "Ca học hôm nay chưa điểm danh" (N = 1).
-	await page.goto("/dashboard");
+	// 1. Mở /dashboard, ghi lại số trên thẻ "Ca dạy chưa điểm danh" (N = 1).
+	await page.goto("/teacher/dashboard");
 	const remindersSection = page.locator("section", {
 		hasText: "Việc cần làm hôm nay",
 	});
-	await expect(remindersSection.getByText("1 ca")).toBeVisible({
+	await expect(remindersSection.getByText("1 ca dạy")).toBeVisible({
 		timeout: 5000,
 	});
 
@@ -77,7 +83,7 @@ test("AC-002: lọc theo ngày trên URL, buổi huỷ không hiện, tải ≤ 
 	expect(dailyRes.status()).toBe(200);
 	expect(loadElapsedMs).toBeLessThanOrEqual(2000);
 
-	await page.goto(`/attendance?date=${TODAY}`);
+	await page.goto(`/teacher/attendance?date=${TODAY}`);
 	// 3. Lớp có buổi hôm nay hiện với nhãn "Chưa điểm danh"; buổi đã huỷ không xuất hiện.
 	await expect(page.getByText("IELTS 6.5A Hôm Nay")).toBeVisible();
 	await expect(page.getByText("IELTS Huỷ Hôm Nay")).toHaveCount(0);
@@ -100,8 +106,8 @@ test("AC-002: lọc theo ngày trên URL, buổi huỷ không hiện, tải ≤ 
 	});
 
 	await groupAn.getByRole("radio", { name: "Có mặt" }).click();
-	await groupBinh.getByRole("radio", { name: "Vắng có phép" }).click();
-	await groupCuong.getByRole("radio", { name: "Vắng không phép" }).click();
+	await groupBinh.getByRole("radio", { name: "Bảo lưu buổi" }).click();
+	await groupCuong.getByRole("radio", { name: "Vắng không bù" }).click();
 
 	let putFired = false;
 	const onRequest = (req: { method(): string; url(): string }) => {
@@ -188,14 +194,17 @@ test("AC-002: lọc theo ngày trên URL, buổi huỷ không hiện, tải ≤ 
 	};
 	expect(reminders.attendance.pending).toBe(0);
 
-	await page.goto("/dashboard");
-	const attendanceCard = page
-		.getByRole("heading", { name: "Ca học hôm nay chưa điểm danh" })
-		.locator("xpath=..");
+	await page.goto("/teacher/dashboard");
+	const attendanceCard = page.getByTestId("reminder-card-attendance");
+	await expect(
+		attendanceCard.getByRole("heading", {
+			name: "Ca dạy chưa điểm danh",
+		}),
+	).toBeVisible({ timeout: 5000 });
 	await expect(attendanceCard.getByText("Đã hoàn tất hôm nay")).toBeVisible({
 		timeout: 5000,
 	});
-	await expect(page.getByText("1 ca")).toHaveCount(0);
+	await expect(page.getByText("1 ca dạy")).toHaveCount(0);
 });
 
 test("3 viewport (1440×900, 768×1024, 375×812): chụp screenshot ca đang mở và kiểm không cuộn ngang ở 375px", async ({
@@ -208,7 +217,7 @@ test("3 viewport (1440×900, 768×1024, 375×812): chụp screenshot ca đang m�
 	mkdirSync(screenshotsDir, { recursive: true });
 
 	await seedTodayClasses(page);
-	await page.goto(`/attendance?date=${TODAY}&status=pending`);
+	await page.goto(`/teacher/attendance?date=${TODAY}&status=pending`);
 
 	// Với status=pending, ca chưa điểm danh đầu tiên tự mở sẵn.
 	await expect(
@@ -295,7 +304,7 @@ test.describe("AC-003 mark all present (TOS-8)", () => {
 	test("điền nhanh giữ lựa chọn có sẵn; chỉnh Nam vắng có phép rồi lưu đúng qua API", async ({
 		page,
 	}) => {
-		const teacherEmail = await signUpViaUi(page);
+		const teacherEmail = await signUpViaApi(page);
 		const classId = await seedDatedClass(page, {
 			name: "TOS-8 AC-003",
 			startDate: TODAY,
@@ -307,7 +316,7 @@ test.describe("AC-003 mark all present (TOS-8)", () => {
 			},
 		});
 
-		await page.goto(`/attendance?date=${TODAY}`);
+		await page.goto(`/teacher/attendance?date=${TODAY}`);
 		await page.getByRole("button", { name: /TOS-8 AC-003/ }).click();
 
 		// Không ghi đè: An đã chọn Đi muộn TRƯỚC khi bấm điền nhanh.
@@ -331,12 +340,12 @@ test.describe("AC-003 mark all present (TOS-8)", () => {
 			await expect(radio).toHaveAttribute("aria-checked", "true");
 		}
 
-		// Chỉnh Nam sang Vắng có phép rồi lưu; URL không đổi, toast ≤ 2s.
+		// Chỉnh Nam sang Bảo lưu buổi rồi lưu; URL không đổi, toast ≤ 2s.
 		await page
 			.getByRole("radiogroup", {
 				name: "Trạng thái điểm danh của Trần Hoàng Nam",
 			})
-			.getByRole("radio", { name: "Vắng có phép" })
+			.getByRole("radio", { name: "Bảo lưu buổi" })
 			.click();
 		const urlBeforeSave = page.url();
 		await page.getByRole("button", { name: "Lưu điểm danh ca học" }).click();
@@ -353,7 +362,7 @@ test.describe("AC-003 mark all present (TOS-8)", () => {
 				.getByRole("radiogroup", {
 					name: "Trạng thái điểm danh của Trần Hoàng Nam",
 				})
-				.getByRole("radio", { name: "Vắng có phép" }),
+				.getByRole("radio", { name: "Bảo lưu buổi" }),
 		).toHaveAttribute("aria-checked", "true");
 
 		// API: Nam = excused/absent; An giữ Đi muộn (late/completed); 2 người
@@ -374,7 +383,7 @@ test.describe("AC-003 mark all present (TOS-8)", () => {
 	test("lưu khi thiếu 2 người: modal ghi đúng 2, quay lại chỉnh không PUT, gán rồi lưu đủ sĩ số", async ({
 		page,
 	}) => {
-		const teacherEmail = await signUpViaUi(page);
+		const teacherEmail = await signUpViaApi(page);
 		await seedDatedClass(page, {
 			name: "TOS-8 Modal Xác Nhận",
 			startDate: TODAY,
@@ -386,7 +395,7 @@ test.describe("AC-003 mark all present (TOS-8)", () => {
 			},
 		});
 
-		await page.goto(`/attendance?date=${TODAY}`);
+		await page.goto(`/teacher/attendance?date=${TODAY}`);
 		await page.getByRole("button", { name: /TOS-8 Modal Xác Nhận/ }).click();
 
 		// Chỉ chọn 2/4 → bấm lưu → modal "Còn 2 học viên".
@@ -441,7 +450,7 @@ test.describe("AC-003 mark all present (TOS-8)", () => {
 		page,
 	}) => {
 		test.setTimeout(180_000);
-		const teacherEmail = await signUpViaUi(page);
+		const teacherEmail = await signUpViaApi(page);
 		const classes: Array<{ name: string; students: string[] }> = [
 			{ name: "TOS-8 NFR 1", students: ["An Nguyễn", "Bình Trần", "Cường Lê"] },
 			{
@@ -478,7 +487,7 @@ test.describe("AC-003 mark all present (TOS-8)", () => {
 		).attendance.pending;
 		expect(before).toBe(5);
 
-		await page.goto(`/attendance?date=${TODAY}&status=pending`);
+		await page.goto(`/teacher/attendance?date=${TODAY}&status=pending`);
 		// t0: ca đầu tiên tự mở sẵn (pending).
 		await expect(page.getByRole("radiogroup").first()).toBeVisible();
 		const t0 = Date.now();
@@ -499,10 +508,10 @@ test.describe("AC-003 mark all present (TOS-8)", () => {
 				await bulk.click();
 			}
 
-			// Chỉnh 1 học viên sang Vắng không phép (radio đầu của ca đang mở).
+			// Chỉnh 1 học viên sang Vắng không bù (radio đầu của ca đang mở).
 			await page
 				.getByRole("radiogroup")
-				.getByRole("radio", { name: "Vắng không phép" })
+				.getByRole("radio", { name: "Vắng không bù" })
 				.first()
 				.click();
 			await page.getByRole("button", { name: "Lưu điểm danh ca học" }).click();
@@ -543,7 +552,7 @@ test.describe("AC-003 mark all present (TOS-8)", () => {
 		).pathname;
 		mkdirSync(screenshotsDir, { recursive: true });
 
-		const teacherEmail = await signUpViaUi(page);
+		const teacherEmail = await signUpViaApi(page);
 		await seedDatedClass(page, {
 			name: "TOS-8 Viewport",
 			startDate: TODAY,
@@ -552,7 +561,7 @@ test.describe("AC-003 mark all present (TOS-8)", () => {
 			students: { teacherEmail, names: ["An Nguyễn", "Bình Trần", "Cường Lê"] },
 		});
 
-		await page.goto(`/attendance?date=${TODAY}&status=pending`);
+		await page.goto(`/teacher/attendance?date=${TODAY}&status=pending`);
 		await expect(
 			page.getByRole("radiogroup", {
 				name: "Trạng thái điểm danh của An Nguyễn",
@@ -601,4 +610,232 @@ test.describe("AC-003 mark all present (TOS-8)", () => {
 			fullPage: false,
 		});
 	});
+});
+
+test("nợ điểm danh 6 buổi quá khứ (#959): banner đỏ trên tab ngày, điểm danh trực tiếp tab Quá hạn giảm bộ đếm và không tràn ngang ở 375px/320px Light & Dark", async ({
+	page,
+}) => {
+	const teacherEmail = await signUpViaApi(page);
+	const orgId = await orgIdForTeacherEmail(teacherEmail);
+	const pastDates = [-11, -9, -7, -5, -3, -1].map((offset) =>
+		isoInDaysFromTodayVN(offset),
+	);
+	await seedQuizFixture({
+		orgName: `Attendance Overdue 959 ${Date.now()}`,
+		orgId,
+		className: "IELTS Foundation 5.5 (Test)",
+		studentName: "Nguyễn Minh Anh",
+		studentEmail: `att-overdue-${Date.now()}@e2e.test`,
+		prompts: [
+			{
+				skill: "writing",
+				part: "task2",
+				type: "essay",
+				title: "Writing Task 2",
+				passage: "",
+				note: "",
+				questions: [],
+			},
+		],
+		lessons: pastDates.map((date) => ({
+			date,
+			time: "19:00",
+			dur: 90,
+			status: "upcoming" as const,
+			topic: "",
+		})),
+	});
+
+	// Mở mặc định /teacher/attendance (hôm nay 0 ca): vẫn thấy chip Quá hạn (6) và banner đỏ.
+	await page.goto("/teacher/attendance");
+	const banner = page.getByTestId("attendance-overdue-banner");
+	await expect(banner).toBeVisible({ timeout: 5000 });
+	await expect(banner).toContainText(
+		"Có 6 ca học từ các ngày trước chưa điểm danh.",
+	);
+	const chipGroup = page.getByRole("group", {
+		name: "Lọc trạng thái điểm danh",
+	});
+	await expect(
+		chipGroup.getByRole("button", { name: "Quá hạn" }),
+	).toContainText("6");
+
+	const reportsDir = new URL("../../../plans/reports/", import.meta.url)
+		.pathname;
+	if (process.env.CAPTURE_POT_959 === "1") {
+		mkdirSync(reportsDir, { recursive: true });
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.waitForTimeout(200);
+		await page.screenshot({
+			path: `${reportsDir}959-attendance-banner-1440-light.png`,
+			fullPage: true,
+		});
+	}
+
+	await banner.getByRole("button", { name: "Xem ca quá hạn" }).click();
+	await expect(page).toHaveURL(/status=overdue/);
+	await expect(page.getByText("IELTS Foundation 5.5 (Test)")).toHaveCount(6);
+	await expect(
+		page.getByRole("radiogroup", {
+			name: /Trạng thái điểm danh của Nguyễn Minh Anh/,
+		}),
+	).toBeVisible();
+
+	// Kiểm tra 3 viewport + 320px reflow ở cả Light và Dark theme.
+	for (const [w, h, suffix] of [
+		[1440, 900, "1440-light"],
+		[768, 1024, "768-light"],
+		[375, 812, "375-light"],
+		[320, 568, null],
+	] as const) {
+		await page.setViewportSize({ width: w, height: h });
+		await page.waitForTimeout(200);
+		const overflow = await page.evaluate(
+			() =>
+				document.documentElement.scrollWidth >
+				document.documentElement.clientWidth,
+		);
+		expect(overflow, `horizontal overflow at ${w}x${h} light`).toBe(false);
+		if (process.env.CAPTURE_POT_959 === "1" && suffix) {
+			await page.screenshot({
+				path: `${reportsDir}959-attendance-overdue-${suffix}.png`,
+				fullPage: true,
+			});
+		}
+	}
+
+	// Dark theme check at 1440 & 320.
+	await page.setViewportSize({ width: 1440, height: 900 });
+	const themeSwitch = page.getByRole("switch", { name: "Giao diện tối" });
+	await themeSwitch.click();
+	await page.waitForTimeout(250);
+	if (process.env.CAPTURE_POT_959 === "1") {
+		await page.screenshot({
+			path: `${reportsDir}959-attendance-overdue-1440-dark.png`,
+			fullPage: true,
+		});
+	}
+	await page.setViewportSize({ width: 320, height: 568 });
+	await page.waitForTimeout(200);
+	expect(
+		await page.evaluate(
+			() =>
+				document.documentElement.scrollWidth >
+				document.documentElement.clientWidth,
+		),
+	).toBe(false);
+
+	// Quay lại Light 1440 để điểm danh 1 ca quá hạn và kiểm tra giảm bộ đếm + auto-advance.
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await themeSwitch.click();
+	await page.waitForTimeout(150);
+
+	await page.getByRole("button", { name: "Đánh dấu tất cả Có mặt" }).click();
+	await page.getByRole("button", { name: "Lưu điểm danh ca học" }).click();
+	await expect(page.getByText("Đã lưu điểm danh")).toBeVisible({
+		timeout: 3000,
+	});
+	await expect(page.getByText("IELTS Foundation 5.5 (Test)")).toHaveCount(5);
+
+	// Auto-advance: ca quá hạn kế tiếp tự mở và focus vào picker đầu tiên.
+	const nextFirstRadio = page
+		.getByRole("radiogroup", {
+			name: /Trạng thái điểm danh của Nguyễn Minh Anh/,
+		})
+		.getByRole("radio", { name: "Có mặt" });
+	await expect(nextFirstRadio).toBeFocused();
+
+	const afterRes = await page.request.get(
+		`${API_ORIGIN}/api/dashboard/reminders?v=2`,
+		{ headers: { Origin: WEB_ORIGIN } },
+	);
+	expect(afterRes.status()).toBe(200);
+	const afterBody = (await afterRes.json()) as {
+		attendance: { pending: number; overdue?: number };
+	};
+	expect(afterBody.attendance.pending).toBe(5);
+	expect(afterBody.attendance.overdue).toBe(5);
+});
+
+test("#948: Vắng dời buổi tạo buổi bù cuối khóa, hiển thị Đã dời sang dd/MM và khóa ở 3/3", async ({
+	page,
+}) => {
+	const teacherEmail = await signUpViaApi(page);
+	const startDate = isoInDaysFromTodayVN(-21);
+	const dates = [
+		startDate,
+		isoInDaysFromTodayVN(-14),
+		isoInDaysFromTodayVN(-7),
+		TODAY,
+	];
+	const classId = await seedDatedClass(page, {
+		name: "IELTS Quota 1-1",
+		startDate,
+		schedule: { start: "18:00", end: "19:30" },
+		sessionsTotal: 4,
+		students: {
+			teacherEmail,
+			names: ["Minh Anh Dời Buổi"],
+		},
+	});
+
+	for (let i = 0; i < 3; i++) {
+		await page.goto(`/teacher/attendance?date=${dates[i]}`);
+		const rowBtn = page.getByRole("button", { name: /IELTS Quota 1-1/ });
+		await expect(rowBtn).toBeVisible();
+		const group = page.getByRole("radiogroup", {
+			name: "Trạng thái điểm danh của Minh Anh Dời Buổi",
+		});
+		if (!(await group.isVisible())) {
+			await rowBtn.click();
+		}
+		const shiftRadio = group.getByRole("radio", { name: /Vắng dời buổi/ });
+		await expect(shiftRadio).toBeEnabled();
+		await expect(shiftRadio).toContainText(`${i}/3`);
+		await shiftRadio.click();
+
+		await page.getByRole("button", { name: "Lưu điểm danh ca học" }).click();
+		await expect(page.getByText("Đã lưu điểm danh")).toBeVisible({
+			timeout: 3000,
+		});
+		// Sau khi lưu, /attendance thu gọn ca vừa lưu -> mở lại ca để kiểm badge Đã dời sang dd/MM và quota tăng lên i+1/3.
+		if (!(await group.isVisible())) {
+			await rowBtn.click();
+		}
+		await expect(page.getByText(/Đã dời sang \d{2}\/\d{2}/)).toBeVisible();
+		await expect(shiftRadio).toContainText(`${i + 1}/3`);
+	}
+
+	// Xác nhận trong /api/kernel có tổng cộng 7 lessons (4 gốc + 3 buổi bù upcoming) và 3 absenceShifts.
+	const kernelRes = await page.request.get(`${API_ORIGIN}/api/kernel`, {
+		headers: { Origin: WEB_ORIGIN },
+	});
+	expect(kernelRes.status()).toBe(200);
+	const snap = (await kernelRes.json()) as {
+		lessons?: Array<{ classId: string; status: string }>;
+		absenceShifts?: Array<{ classId: string }>;
+	};
+	const classLessons = (snap.lessons ?? []).filter(
+		(l) => l.classId === classId,
+	);
+	expect(classLessons).toHaveLength(7);
+	expect(classLessons.filter((l) => l.status === "upcoming")).toHaveLength(4);
+	expect(
+		(snap.absenceShifts ?? []).filter((s) => s.classId === classId),
+	).toHaveLength(3);
+
+	// Buổi thứ 4: quota đã 3/3 -> Vắng dời buổi bị khóa.
+	await page.goto(`/teacher/attendance?date=${dates[3]}`);
+	const row4 = page.getByRole("button", { name: /IELTS Quota 1-1/ });
+	const group4 = page.getByRole("radiogroup", {
+		name: "Trạng thái điểm danh của Minh Anh Dời Buổi",
+	});
+	if (!(await group4.isVisible())) {
+		await row4.click();
+	}
+	const lockedShiftRadio = group4.getByRole("radio", {
+		name: /Vắng dời buổi/,
+	});
+	await expect(lockedShiftRadio).toContainText("3/3");
+	await expect(lockedShiftRadio).toBeDisabled();
 });

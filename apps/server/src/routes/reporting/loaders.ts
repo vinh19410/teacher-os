@@ -6,10 +6,7 @@ import { student } from "@teacher-os/db/schema/student";
 import { and, asc, eq } from "drizzle-orm";
 import type { Db } from "../../app";
 
-export function loadReports(
-	db: Db,
-	orgId: string,
-): Promise<KernelSnapshot["reports"]> {
+export function buildReportsQuery(db: Db, orgId: string) {
 	return db
 		.select({
 			id: report.id,
@@ -29,10 +26,14 @@ export function loadReports(
 		.orderBy(asc(report.createdAt), asc(report.id));
 }
 
-export function loadNotifs(
+export function loadReports(
 	db: Db,
 	orgId: string,
-): Promise<KernelSnapshot["notifs"]> {
+): Promise<KernelSnapshot["reports"]> {
+	return buildReportsQuery(db, orgId);
+}
+
+export function buildNotifsQuery(db: Db, orgId: string) {
 	return db
 		.select({
 			id: notif.id,
@@ -46,10 +47,14 @@ export function loadNotifs(
 		.orderBy(asc(notif.createdAt), asc(notif.id));
 }
 
-export function loadCommentBank(
+export function loadNotifs(
 	db: Db,
 	orgId: string,
-): Promise<KernelSnapshot["commentBank"]> {
+): Promise<KernelSnapshot["notifs"]> {
+	return buildNotifsQuery(db, orgId);
+}
+
+export function buildCommentBankQuery(db: Db, orgId: string) {
 	return db
 		.select({
 			id: commentBank.id,
@@ -59,4 +64,11 @@ export function loadCommentBank(
 		.from(commentBank)
 		.where(eq(commentBank.orgId, orgId))
 		.orderBy(asc(commentBank.createdAt), asc(commentBank.id));
+}
+
+export function loadCommentBank(
+	db: Db,
+	orgId: string,
+): Promise<KernelSnapshot["commentBank"]> {
+	return buildCommentBankQuery(db, orgId);
 }

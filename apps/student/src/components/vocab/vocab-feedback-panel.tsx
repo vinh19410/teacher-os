@@ -1,21 +1,54 @@
+import type { VocabParaphrasePair } from "@teacher-os/api/contracts";
 import type { AnswerResult } from "@teacher-os/api/srs/quiz-generator";
 import { Button } from "@teacher-os/ui/components/button";
 import { CheckIcon, XIcon } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { formatVocabExample } from "./vocab-example";
+import { VocabParaphrasePairsList } from "./vocab-paraphrase-pairs-list";
+import { VocabWordAudioControl } from "./vocab-pronunciation-buttons";
+import { VocabSynonymsList } from "./vocab-synonyms-list";
+import { VocabWordImage } from "./vocab-word-image";
+
+function formatPos(pos?: string | null): string | null {
+	const trimmed = pos?.trim();
+	if (!trimmed) return null;
+	return trimmed.startsWith("(") && trimmed.endsWith(")")
+		? trimmed
+		: `(${trimmed})`;
+}
 
 export function VocabFeedbackPanel({
 	result,
+	wordId,
 	word,
 	ipa,
 	translation,
+	entryType,
+	pos,
+	example,
+	lang,
+	hasAudio = false,
+	hasImage = false,
+	synonyms,
+	paraphrasePairs,
 	persistStatus,
 	onContinue,
 	onRetryPersist,
 	onDiscardPersist,
 }: {
 	result: AnswerResult;
+	wordId?: string;
 	word: string;
 	ipa: string | null;
 	translation: string;
+	entryType?: "word" | "chunk";
+	pos?: string | null;
+	example?: string | null;
+	lang?: string;
+	hasAudio?: boolean;
+	hasImage?: boolean;
+	synonyms?: readonly string[];
+	paraphrasePairs?: readonly VocabParaphrasePair[];
 	persistStatus: "idle" | "saving" | "error";
 	onContinue: () => void;
 	onRetryPersist: () => void;
@@ -23,6 +56,8 @@ export function VocabFeedbackPanel({
 }) {
 	const isCorrect = result === "correct";
 	const isContinueBlocked = persistStatus !== "idle";
+	const formattedPos = formatPos(pos);
+	const displayExample = formatVocabExample(example);
 
 	return (
 		<div
@@ -63,15 +98,79 @@ export function VocabFeedbackPanel({
 						</span>
 					</div>
 
-					<p className="mt-2 font-extrabold text-foreground text-xl">
-						{word}
+					<div className="mt-2 flex flex-wrap items-center gap-2">
+						<span className="font-extrabold text-foreground text-xl">
+							{word}
+						</span>
+						{entryType === "chunk" ? (
+							<Badge
+								variant="secondary"
+								data-testid="vocab-feedback-entry-type"
+							>
+								Chunk
+							</Badge>
+						) : entryType === "word" ? (
+							<Badge variant="outline" data-testid="vocab-feedback-entry-type">
+								Word
+							</Badge>
+						) : null}
+						{formattedPos ? (
+							<span
+								data-testid="vocab-feedback-pos"
+								className="font-mono text-muted-foreground text-xs"
+							>
+								{formattedPos}
+							</span>
+						) : null}
 						{ipa ? (
-							<span className="ml-2 font-mono font-normal text-muted-foreground text-sm">
+							<span className="font-mono font-normal text-muted-foreground text-sm">
 								{ipa}
 							</span>
 						) : null}
-					</p>
+					</div>
 					<p className="mt-1 text-foreground text-sm">{translation}</p>
+					{displayExample ? (
+						<p
+							data-testid="vocab-feedback-example"
+							className="mt-1 text-muted-foreground text-xs italic"
+						>
+							{displayExample}
+						</p>
+					) : null}
+					<VocabSynonymsList
+						synonyms={synonyms}
+						align="left"
+						testId="vocab-feedback-synonyms"
+						className="mt-2"
+					/>
+					<VocabParaphrasePairsList
+						paraphrasePairs={paraphrasePairs}
+						align="left"
+						testId="vocab-feedback-paraphrase-pairs"
+						className="mt-2"
+					/>
+					{wordId ? (
+						<div className="mt-3 flex flex-wrap items-center gap-3">
+							<VocabWordAudioControl
+								wordId={wordId}
+								word={word}
+								lang={lang}
+								hasAudio={hasAudio}
+								testIdPrefix="vocab-feedback-audio"
+							/>
+						</div>
+					) : null}
+					{wordId && hasImage ? (
+						<div className="mt-3">
+							<VocabWordImage
+								wordId={wordId}
+								alt={word}
+								hasImage={hasImage}
+								size="feedback"
+								testId="vocab-feedback-image"
+							/>
+						</div>
+					) : null}
 				</div>
 
 				<Button

@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import type { HistoryListResponse } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
@@ -8,10 +9,9 @@ import { buildApp, type Db, type ServerApp } from "../app";
 import type { SessionUser } from "../session";
 
 const CORS_ORIGINS = ["http://localhost:8003"];
-const MIGRATIONS_DIR = new URL(
-	"../../../../packages/db/src/migrations",
-	import.meta.url,
-).pathname;
+const MIGRATIONS_DIR = fileURLToPath(
+	new URL("../../../../packages/db/src/migrations", import.meta.url).href,
+);
 
 const QUESTIONS = [
 	{ stem: "Q1", opts: ["A", "B"], answer: "A", alts: "", pin: null },
@@ -563,5 +563,495 @@ describe("student history (#378 phase 11)", () => {
 			method: "GET",
 		});
 		expect(res.status).toBe(401);
+	});
+
+	test("lớp communication: hiển thị XX/100 cho bài chấm thang 100 và ẩn Band cho bài cũ chấm IELTS", async () => {
+		const submitted = new Date("2026-10-03T08:00:00Z");
+		await libsql.insert(schema.classTable).values({
+			id: "class-comm-hist",
+			orgId: "org-1",
+			name: "Giao tiếp 1",
+			type: "communication",
+			level: "",
+			mode: "Online",
+			schedule: "T2 19:00",
+			sessionsDone: 0,
+			sessionsTotal: 10,
+			status: "active",
+		});
+		await libsql.insert(schema.assignmentPrompt).values({
+			id: "prompt-comm-sp",
+			orgId: "org-1",
+			task: "part1",
+			genre: "",
+			skill: "speaking",
+			part: "part1",
+			type: "speaking",
+			title: "Speaking Comm",
+			prompt: "Introduce yourself",
+			questions: "[]",
+			status: "ready",
+		});
+		await libsql.insert(schema.classAssignment).values([
+			{
+				id: "ca-comm-100",
+				orgId: "org-1",
+				classId: "class-comm-hist",
+				promptId: "prompt-comm-sp",
+				title: "Bài nói thang 100",
+				due: "2026-10-10",
+			},
+			{
+				id: "ca-comm-ielts-legacy",
+				orgId: "org-1",
+				classId: "class-comm-hist",
+				promptId: "prompt-comm-sp",
+				title: "Bài nói cũ chấm IELTS",
+				due: "2026-10-11",
+			},
+		]);
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "attempt-comm-100",
+				orgId: "org-1",
+				assignmentId: "ca-comm-100",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				gradeScores: {
+					fluency: 80,
+					lexical: 85,
+					grammar: 80,
+					pronunciation: 90,
+				},
+				gradeScale: "communication_100",
+				gradedAt: submitted,
+				startedAt: new Date("2026-10-03T07:50:00Z"),
+				submittedAt: submitted,
+			},
+			{
+				id: "attempt-comm-legacy",
+				orgId: "org-1",
+				assignmentId: "ca-comm-ielts-legacy",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				gradeScores: {
+					fluency: 6.5,
+					lexical: 6.5,
+					grammar: 6.5,
+					pronunciation: 6.5,
+				},
+				gradeScale: "ielts",
+				gradedAt: submitted,
+				startedAt: new Date("2026-10-03T07:40:00Z"),
+				submittedAt: new Date("2026-10-03T07:55:00Z"),
+			},
+		]);
+
+		const res = await studentGet("/api/student/history?skill=speaking");
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as HistoryListResponse;
+
+		const comm100 = body.entries.find((e) => e.id === "attempt-comm-100");
+		expect(comm100).toMatchObject({
+			score: "84/100",
+			status: "graded",
+		});
+
+		const commLegacy = body.entries.find((e) => e.id === "attempt-comm-legacy");
+		expect(commLegacy).toMatchObject({
+			score: null,
+			status: "graded",
+		});
+	});
+
+	test("gắn Band ước tính/chuẩn cho Reading/Listening IELTS và ẩn cho 0/N, communication, shadowing, grammar, hybrid", async () => {
+		const qs = (n: number) =>
+			JSON.stringify(
+				Array.from({ length: n }, (_, i) => ({
+					stem: `Q${i + 1}`,
+					opts: ["A", "B"],
+					answer: "A",
+					alts: "",
+					pin: null,
+				})),
+			);
+		const submittedAt = new Date("2026-10-12T08:00:00Z");
+
+		await libsql.insert(schema.classTable).values({
+			id: "class-comm-auto",
+			orgId: "org-1",
+			name: "Giao tiếp Auto",
+			type: "communication",
+			level: "",
+			mode: "Online",
+			schedule: "T4 19:00",
+			sessionsDone: 0,
+			sessionsTotal: 10,
+			status: "active",
+		});
+
+		await libsql.insert(schema.assignmentPrompt).values([
+			{
+				id: "p-hist-comm-read",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "mcq",
+				title: "Comm Reading",
+				prompt: "",
+				questions: qs(2),
+				status: "ready",
+			},
+			{
+				id: "p-hist-shadow",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "listening",
+				part: "s1",
+				type: "shadowing",
+				title: "Shadowing Listening",
+				prompt: "",
+				questions: JSON.stringify([
+					{
+						stem: "Hello.",
+						opts: null,
+						answer: "",
+						alts: "",
+						type: "shadowing",
+						pin: null,
+					},
+					{
+						stem: "World.",
+						opts: null,
+						answer: "",
+						alts: "",
+						type: "shadowing",
+						pin: null,
+					},
+				]),
+				status: "ready",
+			},
+			{
+				id: "p-hist-vocab",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "vocabulary",
+				part: "v1",
+				type: "mcq",
+				title: "Vocab Check",
+				prompt: "",
+				questions: qs(2),
+				status: "ready",
+			},
+			{
+				id: "p-hist-hybrid",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "mcq",
+				title: "Hybrid Reading+Writing",
+				prompt: "",
+				questions: qs(13),
+				writingPart: "task1",
+				writingType: "chart",
+				writingPrompt: "<p>Write</p>",
+				status: "ready",
+			},
+		]);
+
+		await libsql.insert(schema.classAssignment).values([
+			{
+				id: "ca-hist-comm-read",
+				orgId: "org-1",
+				classId: "class-comm-auto",
+				promptId: "p-hist-comm-read",
+				title: "Đọc hiểu Giao tiếp",
+				due: "2026-10-20",
+			},
+			{
+				id: "ca-hist-shadow",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-hist-shadow",
+				title: "Shadowing S1",
+				due: "2026-10-20",
+			},
+			{
+				id: "ca-hist-vocab",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-hist-vocab",
+				title: "Từ vựng V1",
+				due: "2026-10-20",
+			},
+			{
+				id: "ca-hist-hybrid",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-hist-hybrid",
+				title: "Bài gộp Reading + Writing",
+				due: "2026-10-20",
+			},
+		]);
+
+		await libsql.insert(schema.assignmentTest).values([
+			{
+				id: "test-read-40",
+				orgId: "org-1",
+				title: "Full Test 40",
+				skill: "reading",
+				status: "ready",
+			},
+			{
+				id: "test-listen-13",
+				orgId: "org-1",
+				title: "Listening 13",
+				skill: "listening",
+				status: "ready",
+			},
+		]);
+
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-hist-40",
+				orgId: "org-1",
+				studentId: "student-hoa",
+				testId: "test-read-40",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: qs(40),
+				correctCount: 34,
+				startedAt: new Date("2026-10-12T07:00:00Z"),
+				submittedAt,
+			},
+			{
+				id: "att-hist-low",
+				orgId: "org-1",
+				studentId: "student-hoa",
+				testId: "test-listen-13",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: qs(13),
+				correctCount: 1,
+				startedAt: new Date("2026-10-12T07:05:00Z"),
+				submittedAt,
+			},
+			{
+				id: "att-hist-zero",
+				orgId: "org-1",
+				studentId: "student-hoa",
+				testId: "test-listen-13",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: qs(13),
+				correctCount: 0,
+				startedAt: new Date("2026-10-12T07:10:00Z"),
+				submittedAt,
+			},
+			{
+				id: "att-hist-comm-read",
+				orgId: "org-1",
+				assignmentId: "ca-hist-comm-read",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: qs(2),
+				correctCount: 2,
+				startedAt: new Date("2026-10-12T07:15:00Z"),
+				submittedAt,
+			},
+			{
+				id: "att-hist-shadow",
+				orgId: "org-1",
+				assignmentId: "ca-hist-shadow",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Hello.",
+						opts: null,
+						answer: "",
+						alts: "",
+						type: "shadowing",
+						pin: null,
+					},
+					{
+						stem: "World.",
+						opts: null,
+						answer: "",
+						alts: "",
+						type: "shadowing",
+						pin: null,
+					},
+				]),
+				correctCount: 1,
+				startedAt: new Date("2026-10-12T07:20:00Z"),
+				submittedAt,
+			},
+			{
+				id: "att-hist-vocab",
+				orgId: "org-1",
+				assignmentId: "ca-hist-vocab",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: qs(2),
+				correctCount: 2,
+				startedAt: new Date("2026-10-12T07:25:00Z"),
+				submittedAt,
+			},
+			{
+				id: "att-hist-hybrid",
+				orgId: "org-1",
+				assignmentId: "ca-hist-hybrid",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: qs(13),
+				correctCount: 11,
+				essay: "Essay body.",
+				startedAt: new Date("2026-10-12T07:30:00Z"),
+				submittedAt,
+			},
+		]);
+
+		const res = await studentGet("/api/student/history?page=1");
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as HistoryListResponse;
+		const byId = new Map(body.entries.map((e) => [e.id, e]));
+
+		// Seed gốc: 2/2 -> ~Band 9.0, 1/2 -> ~Band 5.5
+		expect(byId.get("attempt-practice-read")?.score).toBe("2/2 · ~Band 9.0");
+		expect(byId.get("attempt-assignment-read")?.score).toBe("1/2 · ~Band 5.5");
+
+		expect(byId.get("att-hist-40")?.score).toBe("34/40 · Band 7.5");
+		expect(byId.get("att-hist-low")?.score).toBe("1/13 · ~Band < 4.0");
+		expect(byId.get("att-hist-zero")?.score).toBe("0/13");
+		expect(byId.get("att-hist-comm-read")?.score).toBe("2/2");
+		expect(byId.get("att-hist-shadow")?.score).toBe("1/2");
+		expect(byId.get("att-hist-vocab")?.score).toBe("2/2");
+		expect(byId.get("att-hist-hybrid")?.score).toBe("11/13");
+	});
+
+	test("LMS-FB-28: sanitize tiền tố gói nội bộ khỏi title lịch sử cho lớp communication, giữ nguyên cho lớp IELTS", async () => {
+		const submittedAt = new Date("2026-10-13T08:00:00Z");
+		const qs = JSON.stringify([
+			{ stem: "Q1", opts: ["A", "B"], answer: "A", alts: "", pin: null },
+		]);
+
+		await libsql.insert(schema.classTable).values({
+			id: "class-comm-title",
+			orgId: "org-1",
+			name: "Giao tiếp Sáng",
+			type: "communication",
+			level: "",
+			mode: "Online",
+			schedule: "T3 19:00",
+			sessionsDone: 0,
+			sessionsTotal: 10,
+			status: "active",
+		});
+
+		await libsql.insert(schema.assignmentPrompt).values({
+			id: "p-hist-title-sanitize",
+			orgId: "org-1",
+			task: "task1",
+			genre: "",
+			skill: "reading",
+			part: "p1",
+			type: "mcq",
+			title: "Lesson 1 Prompt",
+			prompt: "",
+			questions: qs,
+			status: "ready",
+		});
+
+		await libsql.insert(schema.classAssignment).values([
+			{
+				id: "ca-hist-comm-prefix",
+				orgId: "org-1",
+				classId: "class-comm-title",
+				promptId: "p-hist-title-sanitize",
+				title: "First Step/GT2 — Lesson 1 Greetings",
+				due: "2026-10-20",
+			},
+			{
+				id: "ca-hist-comm-syspack",
+				orgId: "org-1",
+				classId: "class-comm-title",
+				promptId: "p-hist-title-sanitize",
+				title: "syspackitem-gt2-l02 — Daily Routine",
+				due: "2026-10-20",
+			},
+			{
+				id: "ca-hist-ielts-prefix",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-hist-title-sanitize",
+				title: "First Step/GT2 — Academic Reading 1",
+				due: "2026-10-20",
+			},
+		]);
+
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-hist-comm-prefix",
+				orgId: "org-1",
+				assignmentId: "ca-hist-comm-prefix",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: qs,
+				correctCount: 1,
+				startedAt: new Date("2026-10-13T07:50:00Z"),
+				submittedAt,
+			},
+			{
+				id: "att-hist-comm-syspack",
+				orgId: "org-1",
+				assignmentId: "ca-hist-comm-syspack",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: qs,
+				correctCount: 1,
+				startedAt: new Date("2026-10-13T07:52:00Z"),
+				submittedAt,
+			},
+			{
+				id: "att-hist-ielts-prefix",
+				orgId: "org-1",
+				assignmentId: "ca-hist-ielts-prefix",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: qs,
+				correctCount: 1,
+				startedAt: new Date("2026-10-13T07:55:00Z"),
+				submittedAt,
+			},
+		]);
+
+		const res = await studentGet("/api/student/history?page=1");
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as HistoryListResponse;
+		const byId = new Map(body.entries.map((e) => [e.id, e]));
+
+		expect(byId.get("att-hist-comm-prefix")?.title).toBe("Lesson 1 Greetings");
+		expect(byId.get("att-hist-comm-syspack")?.title).toBe("Daily Routine");
+		expect(byId.get("att-hist-ielts-prefix")?.title).toBe(
+			"First Step/GT2 — Academic Reading 1",
+		);
 	});
 });

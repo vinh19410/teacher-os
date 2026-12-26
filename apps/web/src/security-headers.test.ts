@@ -1,4 +1,3 @@
-import { BANK_HUB_LINK_ORIGINS } from "@teacher-os/api/lib/bank-hub-origins";
 import { describe, expect, it } from "vitest";
 import { applySecurityHeaders, shouldRedirectHost } from "./security-headers";
 
@@ -29,27 +28,27 @@ describe("shouldRedirectHost (issue #117)", () => {
 		).toBeNull();
 	});
 
-	it("redirects apex domain to canonical app host with https", () => {
+	it("redirects the former prod apex to the current prod app host with https", () => {
 		expect(shouldRedirectHost(new Request("http://teacheros.io.vn/"))).toBe(
-			"https://app.teacheros.io.vn/",
+			"https://app.msmy.io.vn/",
 		);
 		expect(
 			shouldRedirectHost(new Request("https://teacheros.io.vn/students")),
-		).toBe("https://app.teacheros.io.vn/students");
+		).toBe("https://app.msmy.io.vn/students");
 		expect(
 			shouldRedirectHost(
 				new Request("https://TEACHEROS.IO.VN/classes?tab=active"),
 			),
-		).toBe("https://app.teacheros.io.vn/classes?tab=active");
+		).toBe("https://app.msmy.io.vn/classes?tab=active");
 	});
 
-	it("redirects www domain to canonical app host with https", () => {
+	it("redirects the former prod www host to the current prod app host with https", () => {
 		expect(shouldRedirectHost(new Request("http://www.teacheros.io.vn/"))).toBe(
-			"https://app.teacheros.io.vn/",
+			"https://app.msmy.io.vn/",
 		);
 		expect(
 			shouldRedirectHost(new Request("https://www.teacheros.io.vn/tuition")),
-		).toBe("https://app.teacheros.io.vn/tuition");
+		).toBe("https://app.msmy.io.vn/tuition");
 	});
 
 	it("redirects staging domain to app.staging host", () => {
@@ -71,7 +70,7 @@ describe("shouldRedirectHost (issue #117)", () => {
 	it("strips redundant www.app prefix", () => {
 		expect(
 			shouldRedirectHost(new Request("https://www.app.teacheros.io.vn/")),
-		).toBe("https://app.teacheros.io.vn/");
+		).toBe("https://app.msmy.io.vn/");
 		expect(
 			shouldRedirectHost(
 				new Request("https://www.app.staging.teacheros.io.vn/dashboard"),
@@ -91,6 +90,9 @@ describe("applySecurityHeaders (issue #203)", () => {
 			"max-age=31536000; includeSubDomains",
 		);
 		expect(headers.get("x-frame-options")).toBe("DENY");
+		expect(headers.get("permissions-policy")).toBe(
+			"camera=(), microphone=(self), geolocation=(), browsing-topics=()",
+		);
 	});
 
 	it("keeps the full CSP for real hosts", () => {
@@ -104,21 +106,32 @@ describe("applySecurityHeaders (issue #203)", () => {
 		expect(headers.get("content-security-policy")).toContain(
 			"media-src 'self' blob:",
 		);
+		// pdfjs nạp PDF xem trước từ blob URL bằng fetch → cần connect-src blob:.
+		expect(headers.get("content-security-policy")).toContain(
+			"connect-src 'self' blob: https:",
+		);
+	});
+
+	it("allows microphone=(self) in Permissions-Policy for teacher portal", () => {
+		const headers = applySecurityHeaders(
+			new Request("https://app.teacheros.io.vn/grading/att-1"),
+			new Headers({ "Content-Type": "text/html" }),
+		);
+		expect(headers.get("permissions-policy")).toBe(
+			"camera=(), microphone=(self), geolocation=(), browsing-topics=()",
+		);
 	});
 });
 
-describe("CSP frame-src for the Bank Hub hosted link (#320)", () => {
-	it("allows exactly the shared BANK_HUB_LINK_ORIGINS", () => {
+describe("CSP frame-src removal (#320)", () => {
+	it("omits Bank Hub frame-src origins", () => {
 		const headers = applySecurityHeaders(
-			// CSP là global (không route-scoped) — URL mẫu là /profile sau khi
-			// route /payments gỡ (#338).
 			new Request("https://app.teacheros.io.vn/profile"),
 			new Headers({ "Content-Type": "text/html" }),
 		);
 		const csp = headers.get("content-security-policy") ?? "";
-		expect(csp).toContain("frame-src https://bankhub.sepay.vn");
-		expect(csp).toContain("https://bankhub-sandbox.sepay.vn;");
-		// Sourced from the same const the server validates against.
-		expect(csp).toContain(BANK_HUB_LINK_ORIGINS.join(" "));
+		expect(csp).not.toContain("frame-src");
+		expect(csp).not.toContain("bankhub.sepay.vn");
+		expect(csp).not.toContain("bankhub-sandbox.sepay.vn");
 	});
 });

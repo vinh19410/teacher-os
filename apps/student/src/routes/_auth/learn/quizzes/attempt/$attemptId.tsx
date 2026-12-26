@@ -4,15 +4,28 @@ import {
 	Outlet,
 	redirect,
 	useChildMatches,
+	useRouterState,
 } from "@tanstack/react-router";
-import type { QuizAttemptSummary } from "@teacher-os/api/contracts";
+import type {
+	QuizAttemptMediaItem,
+	QuizAttemptSummary,
+} from "@teacher-os/api/contracts";
+import { estimateObjectiveIeltsBand } from "@teacher-os/api/lib/ielts-band";
 import {
 	formatMediaSize,
 	isVideoMediaType,
+	resolveAttemptMediaItems,
 } from "@teacher-os/api/lib/quiz-media";
+import {
+	parseShadowingProgress,
+	type ShadowingSentenceProgress,
+	summarizeShadowingProgress,
+} from "@teacher-os/api/lib/shadowing";
 import { countWords } from "@teacher-os/api/lib/word-count";
 import {
 	Attachment,
+	AttachmentAction,
+	AttachmentActions,
 	AttachmentContent,
 	AttachmentDescription,
 	AttachmentMedia,
@@ -22,35 +35,73 @@ import { buttonVariants } from "@teacher-os/ui/components/button";
 import { AttemptCompactList } from "@teacher-os/ui/components/quiz/attempt-compact-list";
 import { AttemptScoreCard } from "@teacher-os/ui/components/quiz/attempt-score-card";
 import { EssayWithHighlights } from "@teacher-os/ui/components/quiz/essay-with-highlights";
-import { MusicIcon, VideoIcon } from "lucide-react";
-import { useEffect } from "react";
-import Loader from "@/components/loader";
+import { ShadowingSummaryPanel } from "@teacher-os/ui/components/quiz/shadowing-summary-panel";
+import { DownloadIcon, Loader2Icon, MusicIcon, VideoIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { AttemptGradeCard } from "@/components/quiz/attempt-grade-card";
 import { AttemptReviewError } from "@/components/quiz/attempt-review-error";
 import { QuizMediaPlayer } from "@/components/quiz/quiz-media-player";
+import { QuizRoutePending } from "@/components/quiz/quiz-route-pending";
 import { QuizRuntimeHeader } from "@/components/quiz/quiz-runtime-header";
+import { speakingMediaItemKey } from "@/components/quiz/speaking-submission-panel";
 import {
 	formatAttemptDuration,
 	formatVietnamSubmittedAt,
 } from "@/lib/attempt-format";
 import { cn } from "@/lib/cn";
-import { isHttpError, studentQueryClient } from "@/lib/query-client";
+import { isHttpError, reauth, studentQueryClient } from "@/lib/query-client";
 import {
 	quizAttemptEssayMirrorKey,
 	quizAttemptMirrorKey,
 } from "@/lib/quiz-attempt-store";
 import {
+	resolveQuizExitTarget,
+	sanitizeReturnTo,
+} from "@/lib/quiz-exit-target";
+import {
 	attemptSummaryQueryOptions,
+	fetchQuizMediaObjectUrl,
 	isAttemptAwaitingGrade,
 	useAttemptSummary,
 } from "@/lib/repos/quiz";
+
+function AttemptRoutePending() {
+	const { isDetail, returnTo } = useRouterState({
+		select: (s) => ({
+			isDetail: s.location.pathname.replace(/\/+$/, "").endsWith("/detail"),
+			returnTo: (s.location.search as Record<string, unknown>)?.returnTo,
+		}),
+	});
+	return (
+		<QuizRoutePending
+			label={
+				isDetail ? "Đang tải chi tiết bài làm…" : "Đang tải kết quả bài làm…"
+			}
+			exitTarget={resolveQuizExitTarget({
+				sourceKind: "assignment",
+				returnTo,
+			})}
+		/>
+	);
+}
+
 export const Route = createFileRoute("/_auth/learn/quizzes/attempt/$attemptId")(
 	{
-		loader: async ({ params: { attemptId } }) => {
+		validateSearch: (
+			search: Record<string, unknown>,
+		): { returnTo?: string } => {
+			const safe = sanitizeReturnTo(search.returnTo);
+			return safe ? { returnTo: safe } : {};
+		},
+		pendingMs: 0,
+		pendingMinMs: 0,
+		pendingComponent: AttemptRoutePending,
+		loader: async ({ params: { attemptId }, abortController }) => {
 			try {
 				await studentQueryClient.ensureQueryData(
 					attemptSummaryQueryOptions(attemptId),
 				);
+				if (abortController.signal.aborted) return;
 				try {
 					localStorage.removeItem(quizAttemptMirrorKey(attemptId));
 					localStorage.removeItem(quizAttemptEssayMirrorKey(attemptId));
@@ -58,6 +109,7 @@ export const Route = createFileRoute("/_auth/learn/quizzes/attempt/$attemptId")(
 					// Storage hỏng/blocked — không chặn render kết quả.
 				}
 			} catch (error) {
+				if (abortController.signal.aborted) return;
 				// 409 = attempt còn in_progress (RT#6) — không render partial. Body
 				// 409 không mang assignmentId nên không dựng được URL take screen;
 				// overview là điểm hạ cánh an toàn (row bài tập dẫn về take).
@@ -97,6 +149,169 @@ export function isSplitWritingResult(summary: QuizAttemptSummary): boolean {
 	);
 }
 
+function triggerBlobDownload(blobUrl: string, fileName: string): void {
+	const anchor = document.createElement("a");
+	anchor.href = blobUrl;
+	anchor.download = fileName;
+	anchor.style.display = "none";
+	document.body.appendChild(anchor);
+	anchor.click();
+	anchor.remove();
+}
+
+function AttemptSpeakingMediaItemRow({
+	item,
+	index,
+	totalCount,
+	attemptId,
+}: {
+	item: QuizAttemptMediaItem;
+	index: number;
+	totalCount: number;
+	attemptId: string;
+}) {
+	const [downloading, setDownloading] = useState(false);
+	const [downloadError, setDownloadError] = useState(false);
+	const playerBlobUrlRef = useRef<string | null>(null);
+	const downloadControllerRef = useRef<AbortController | null>(null);
+
+	useEffect(() => {
+		return () => {
+			downloadControllerRef.current?.abort();
+		};
+	}, []);
+
+	const isVideo = isVideoMediaType(item.type);
+	const playerLabel = isVideo ? "Xem lại bài nói" : "Nghe lại bài nói";
+
+	const handleDownload = async () => {
+		if (downloading) return;
+		setDownloadError(false);
+
+		const existingBlobUrl = playerBlobUrlRef.current;
+		if (existingBlobUrl) {
+			triggerBlobDownload(existingBlobUrl, item.name);
+			return;
+		}
+
+		const controller = new AbortController();
+		downloadControllerRef.current = controller;
+		setDownloading(true);
+		try {
+			const objectUrl = await fetchQuizMediaObjectUrl(attemptId, {
+				mediaId: item.id,
+				signal: controller.signal,
+			});
+			if (controller.signal.aborted) {
+				URL.revokeObjectURL(objectUrl);
+				return;
+			}
+			triggerBlobDownload(objectUrl, item.name);
+			setTimeout(() => {
+				URL.revokeObjectURL(objectUrl);
+			}, 0);
+		} catch (error) {
+			if (controller.signal.aborted) return;
+			if (isHttpError(error) && error.status === 401) {
+				reauth();
+				return;
+			}
+			setDownloadError(true);
+		} finally {
+			if (downloadControllerRef.current === controller) {
+				downloadControllerRef.current = null;
+			}
+			if (!controller.signal.aborted) {
+				setDownloading(false);
+			}
+		}
+	};
+
+	return (
+		<li
+			data-testid="attempt-speaking-media-item"
+			data-index={index + 1}
+			className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-card p-3"
+		>
+			<div className="flex min-w-0 flex-wrap items-start gap-2.5 sm:flex-nowrap">
+				{totalCount > 1 && (
+					<span className="mt-1 shrink-0 rounded bg-muted px-2 py-0.5 font-medium font-mono text-muted-foreground text-xs tabular-nums">
+						File {index + 1}
+					</span>
+				)}
+				<Attachment
+					state="done"
+					className="min-w-[220px] flex-1 basis-56 flex-wrap rounded-md bg-background sm:min-w-0 sm:flex-nowrap"
+				>
+					<AttachmentMedia>
+						{isVideo ? <VideoIcon aria-hidden /> : <MusicIcon aria-hidden />}
+					</AttachmentMedia>
+					<AttachmentContent className="min-w-[140px] basis-36">
+						<AttachmentTitle
+							data-testid="speaking-media-name"
+							title={item.name}
+						>
+							{item.name}
+						</AttachmentTitle>
+						<AttachmentDescription className="tabular-nums">
+							{formatMediaSize(item.size)}
+						</AttachmentDescription>
+					</AttachmentContent>
+					<AttachmentActions>
+						<AttachmentAction
+							size="sm"
+							variant="outline"
+							data-testid="attempt-speaking-download-btn"
+							aria-label={`Tải về ${item.name}`}
+							disabled={downloading}
+							onClick={() => void handleDownload()}
+						>
+							{downloading ? (
+								<>
+									<Loader2Icon
+										aria-hidden="true"
+										className="size-3.5 animate-spin motion-reduce:animate-none"
+									/>
+									Đang tải…
+								</>
+							) : (
+								<>
+									<DownloadIcon aria-hidden="true" className="size-3.5" />
+									Tải về
+								</>
+							)}
+						</AttachmentAction>
+					</AttachmentActions>
+				</Attachment>
+			</div>
+
+			{downloadError && (
+				<p role="alert" className="text-destructive text-xs">
+					Không tải được file. Thử lại.
+				</p>
+			)}
+
+			<QuizMediaPlayer
+				key={speakingMediaItemKey(item)}
+				media={item}
+				mediaId={item.id}
+				attemptId={attemptId}
+				playButtonAriaLabel={
+					totalCount > 1
+						? `${playerLabel} — File ${index + 1}: ${item.name}`
+						: undefined
+				}
+				onObjectUrlLoaded={(url) => {
+					playerBlobUrlRef.current = url;
+				}}
+				onObjectUrlRevoked={() => {
+					playerBlobUrlRef.current = null;
+				}}
+			/>
+		</li>
+	);
+}
+
 /**
  * Body màn kết quả — export để unit test các nhánh (#304, red-team I):
  * Speaking (`skill === "speaking"`, #305) hiện bài nói đã nộp + nghe lại;
@@ -109,9 +324,11 @@ export function isSplitWritingResult(summary: QuizAttemptSummary): boolean {
 export function AttemptSummaryBody({
 	summary,
 	attemptId,
+	returnTo,
 }: {
 	summary: QuizAttemptSummary;
 	attemptId: string;
+	returnTo?: string;
 }) {
 	const duration = formatAttemptDuration(
 		summary.startedAt,
@@ -149,44 +366,54 @@ export function AttemptSummaryBody({
 
 	// Field `skill` optional (server cũ vắng mặt) → rơi về nhánh khác.
 	if (summary.skill === "speaking") {
-		const media = summary.media ?? null;
+		const mediaItems = resolveAttemptMediaItems({
+			id: attemptId,
+			media: summary.media ?? null,
+			mediaItems: summary.mediaItems,
+		});
+		const totalSize = mediaItems.reduce((sum, item) => sum + item.size, 0);
 		return (
 			<>
 				{submittedLine}
-				<h2 className="mt-6 mb-2 font-semibold text-foreground">
-					Bài nói của bạn
-				</h2>
-				{media ? (
-					<div className="flex flex-col gap-3">
-						<Attachment
-							state="done"
-							className="w-full rounded-md bg-background"
+				<div className="mt-6 mb-2 flex flex-wrap items-baseline justify-between gap-2">
+					<h2 className="font-semibold text-foreground">Bài nói của bạn</h2>
+					{mediaItems.length > 1 && (
+						<p
+							data-testid="attempt-speaking-summary-meta"
+							className="font-mono text-muted-foreground text-xs tabular-nums"
 						>
-							<AttachmentMedia>
-								{isVideoMediaType(media.type) ? (
-									<VideoIcon aria-hidden />
-								) : (
-									<MusicIcon aria-hidden />
-								)}
-							</AttachmentMedia>
-							<AttachmentContent>
-								<AttachmentTitle data-testid="speaking-media-name">
-									{media.name}
-								</AttachmentTitle>
-								<AttachmentDescription>
-									{formatMediaSize(media.size)}
-								</AttachmentDescription>
-							</AttachmentContent>
-						</Attachment>
-						<QuizMediaPlayer media={media} attemptId={attemptId} />
-					</div>
+							{mediaItems.length} file · Tổng {formatMediaSize(totalSize)}
+						</p>
+					)}
+				</div>
+				{mediaItems.length > 0 ? (
+					<ol
+						aria-label="Danh sách file bài nói đã nộp"
+						data-testid="attempt-speaking-media-list"
+						className="flex flex-col gap-3"
+					>
+						{mediaItems.map((item, idx) => (
+							<AttemptSpeakingMediaItemRow
+								key={speakingMediaItemKey(item)}
+								item={item}
+								index={idx}
+								totalCount={mediaItems.length}
+								attemptId={attemptId}
+							/>
+						))}
+					</ol>
 				) : (
 					<p className="text-muted-foreground text-sm">
 						Bài này được nộp khi chưa có file bài nói.
 					</p>
 				)}
 				{grade ? (
-					<AttemptGradeCard grade={grade} skill="speaking" part={part} />
+					<AttemptGradeCard
+						grade={grade}
+						skill="speaking"
+						part={part}
+						attemptId={attemptId}
+					/>
 				) : (
 					<p className="mt-3 text-muted-foreground text-sm">
 						Giáo viên sẽ chấm bài nói của bạn.
@@ -196,7 +423,54 @@ export function AttemptSummaryBody({
 		);
 	}
 
+	if (summary.type === "shadowing") {
+		const progressByIndex: Record<
+			number,
+			ShadowingSentenceProgress | undefined
+		> = {};
+		for (let i = 0; i < summary.items.length; i += 1) {
+			const parsed = parseShadowingProgress(summary.items[i]?.answer);
+			if (parsed) progressByIndex[i] = parsed;
+		}
+		const shadowingSummary = summarizeShadowingProgress(
+			summary.items.length,
+			progressByIndex,
+		);
+		return (
+			<>
+				{submittedLine}
+				<div className="mt-4">
+					<ShadowingSummaryPanel
+						summary={shadowingSummary}
+						progressByIndex={progressByIndex}
+						actions={
+							<Link
+								to="/learn/quizzes/attempt/$attemptId/detail"
+								params={{ attemptId }}
+								search={returnTo ? { returnTo } : undefined}
+								className={cn(buttonVariants())}
+							>
+								Xem chi tiết &amp; luyện lại
+							</Link>
+						}
+					/>
+				</div>
+			</>
+		);
+	}
+
 	const hasQuizSection = summary.totalCount > 0 || essay === null;
+	const ieltsBand =
+		essay === null
+			? estimateObjectiveIeltsBand({
+					skill: summary.skill,
+					correctCount: summary.correctCount,
+					totalCount: summary.totalCount,
+					isShadowing: summary.type === "shadowing",
+					isClassify: summary.type === "classify",
+					classType: summary.classType,
+				})
+			: null;
 	const quizSection = hasQuizSection ? (
 		<>
 			<div className="mt-4">
@@ -205,10 +479,12 @@ export function AttemptSummaryBody({
 					wrongCount={summary.wrongCount}
 					skippedCount={summary.skippedCount}
 					totalCount={summary.totalCount}
+					ieltsBand={ieltsBand}
 					action={
 						<Link
 							to="/learn/quizzes/attempt/$attemptId/detail"
 							params={{ attemptId }}
+							search={returnTo ? { returnTo } : undefined}
 							className={cn(buttonVariants(), "mt-5")}
 						>
 							Xem chi tiết bài làm
@@ -219,7 +495,10 @@ export function AttemptSummaryBody({
 			<h2 className="mt-6 mb-2 font-extrabold text-foreground tracking-[-0.02em]">
 				Bảng đáp án
 			</h2>
-			<AttemptCompactList items={summary.items} />
+			<AttemptCompactList
+				items={summary.items}
+				stemLayout={summary.type === "classify" ? "inline" : "stacked"}
+			/>
 		</>
 	) : null;
 
@@ -274,6 +553,7 @@ export function AttemptSummaryBody({
 						<AttemptGradeCard
 							grade={grade}
 							part={part}
+							attemptId={attemptId}
 							scrollable
 							skill="writing"
 							className="app:sticky app:top-20 min-w-0"
@@ -288,7 +568,12 @@ export function AttemptSummaryBody({
 				{quizSection}
 				{essayFrame}
 				{grade ? (
-					<AttemptGradeCard grade={grade} skill="writing" part={part} />
+					<AttemptGradeCard
+						grade={grade}
+						skill="writing"
+						part={part}
+						attemptId={attemptId}
+					/>
 				) : (
 					<p className="mt-3 text-muted-foreground text-sm">
 						Giáo viên sẽ chấm bài viết của bạn.
@@ -308,6 +593,7 @@ export function AttemptSummaryBody({
 
 function AttemptSummaryPage() {
 	const { attemptId } = Route.useParams();
+	const { returnTo } = Route.useSearch();
 	const summaryQuery = useAttemptSummary(attemptId);
 	const summary = summaryQuery.data;
 
@@ -315,13 +601,28 @@ function AttemptSummaryPage() {
 	// in_progress, nhưng không render partial theo RT#6).
 	useEffect(() => {
 		if (isHttpError(summaryQuery.error) && summaryQuery.error.status === 409) {
-			window.location.assign("/");
+			window.location.assign("/student");
 		}
 	}, [summaryQuery.error]);
 
 	if (summaryQuery.isPending || !summary) {
-		return <Loader />;
+		return (
+			<QuizRoutePending
+				label="Đang tải kết quả bài làm…"
+				exitTarget={resolveQuizExitTarget({
+					sourceKind: "assignment",
+					returnTo,
+				})}
+			/>
+		);
 	}
+
+	const summaryExitTarget = resolveQuizExitTarget({
+		sourceKind: summary.practice ? "practice" : "assignment",
+		skill: summary.skill,
+		classId: summary.classId,
+		returnTo,
+	});
 
 	return (
 		<div className="flex min-h-svh flex-col bg-muted/30">
@@ -329,14 +630,23 @@ function AttemptSummaryPage() {
 				title={summary.title}
 				saveState={null}
 				onSubmitClick={null}
+				exitTarget={summaryExitTarget}
 			/>
 			<main
 				className={cn(
 					"mx-auto w-full flex-1 px-4 py-6",
-					isSplitWritingResult(summary) ? "max-w-[1120px]" : "max-w-[720px]",
+					isSplitWritingResult(summary)
+						? "max-w-[1120px]"
+						: summary.type === "shadowing"
+							? "max-w-[960px]"
+							: "max-w-[720px]",
 				)}
 			>
-				<AttemptSummaryBody summary={summary} attemptId={attemptId} />
+				<AttemptSummaryBody
+					summary={summary}
+					attemptId={attemptId}
+					returnTo={returnTo}
+				/>
 			</main>
 		</div>
 	);

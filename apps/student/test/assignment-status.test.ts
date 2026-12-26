@@ -240,6 +240,57 @@ describe("deriveAssignmentStatus", () => {
 		expect(derived.statusLabel).toBe("Điểm: 6.5");
 		expect(derived.bandScore).toBe(6.5);
 	});
+
+	it("hides band score for communication classType and honors hideBandScore option", () => {
+		const commAsg: StudentAssignment = {
+			id: "comm-1",
+			title: "Roleplay Speaking",
+			source: "class_assignment",
+			classId: "c-comm",
+			className: "Giao tiếp",
+			classType: "communication",
+			due: "2026-09-20",
+			submittedAt: "2026-09-19T10:00:00Z",
+			gradedAt: "2026-09-20T08:00:00Z",
+			scores: { task: 6.5, coherence: 6.0, lexical: 6.5, grammar: 6.0 },
+		};
+		const commDerived = deriveAssignmentStatus(commAsg, today);
+		expect(commDerived.status).toBe("graded");
+		expect(commDerived.statusLabel).toBe("Đã chấm");
+		expect(commDerived.bandScore).toBeNull();
+		expect(commDerived.sortOrder).toBe(4);
+
+		const commLateAsg: StudentAssignment = {
+			...commAsg,
+			id: "comm-late",
+			dueAt: "2026-09-20T10:00:00.000Z",
+			submittedAt: "2026-09-20T10:05:00.000Z",
+		};
+		const commLateDerived = deriveAssignmentStatus(commLateAsg, today);
+		expect(commLateDerived.status).toBe("graded");
+		expect(commLateDerived.statusLabel).toBe("Đã chấm · Nộp trễ");
+		expect(commLateDerived.bandScore).toBeNull();
+		expect(commLateDerived.isLate).toBe(true);
+
+		const ieltsAsg: StudentAssignment = {
+			...commAsg,
+			id: "ielts-1",
+			classType: "ielts",
+		};
+		const forcedHide = deriveAssignmentStatus(ieltsAsg, today, Date.now(), {
+			hideBandScore: true,
+		});
+		expect(forcedHide.status).toBe("graded");
+		expect(forcedHide.statusLabel).toBe("Đã chấm");
+		expect(forcedHide.bandScore).toBeNull();
+
+		const forcedShow = deriveAssignmentStatus(commAsg, today, Date.now(), {
+			hideBandScore: false,
+		});
+		expect(forcedShow.status).toBe("graded");
+		expect(forcedShow.statusLabel).toBe("Điểm: 6.5");
+		expect(forcedShow.bandScore).toBe(6.5);
+	});
 });
 
 describe("deriveAssignmentStatus with dueAt (#526)", () => {
@@ -479,5 +530,74 @@ describe("formatQuizDueText (#587)", () => {
 		expect(
 			formatQuizDueText({ due: "not-a-date", dueAt: "invalid-timestamp" }),
 		).toBe("");
+	});
+});
+
+describe("deriveAssignmentStatus — communication_100 scale (#1214)", () => {
+	const today = "2026-11-04";
+	const dueAtISO = "2026-11-02T10:00:00.000Z"; // 17:00 VN
+
+	it("returns XX/100 statusLabel and communicationScore when gradeScale='communication_100' while keeping legacy IELTS hidden", () => {
+		const commOnTime: StudentAssignment = {
+			id: "comm-100-1",
+			title: "Speaking Reflection",
+			source: "class_assignment",
+			classId: "c-comm",
+			className: "Giao tiếp A2",
+			classType: "communication",
+			due: "2026-11-10",
+			submittedAt: "2026-11-03T08:00:00.000Z",
+			gradedAt: "2026-11-04T09:00:00.000Z",
+			scores: null,
+			gradeScale: "communication_100",
+			gradeScore: 85,
+			gradeCriteria: {
+				fluency: 85,
+				lexical: 80,
+				grammar: 90,
+				pronunciation: 85,
+			},
+			skill: "speaking",
+		};
+		const onTimeDerived = deriveAssignmentStatus(commOnTime, today);
+		expect(onTimeDerived.status).toBe("graded");
+		expect(onTimeDerived.statusLabel).toBe("Điểm: 85/100");
+		expect(onTimeDerived.bandScore).toBeNull();
+		expect(onTimeDerived.communicationScore).toBe(85);
+
+		const commLate: StudentAssignment = {
+			...commOnTime,
+			id: "comm-100-late",
+			due: "2026-11-02",
+			dueAt: dueAtISO,
+			submittedAt: "2026-11-02T10:05:00.000Z",
+			gradeScore: 82,
+		};
+		const lateDerived = deriveAssignmentStatus(commLate, today);
+		expect(lateDerived.status).toBe("graded");
+		expect(lateDerived.isLate).toBe(true);
+		expect(lateDerived.statusLabel).toBe("Điểm: 82/100 · Nộp trễ");
+		expect(lateDerived.bandScore).toBeNull();
+		expect(lateDerived.communicationScore).toBe(82);
+
+		// Legacy IELTS grade inside communication class remains hidden ("Đã chấm")
+		const commLegacy: StudentAssignment = {
+			id: "comm-legacy",
+			title: "Legacy Speaking",
+			source: "class_assignment",
+			classId: "c-comm",
+			className: "Giao tiếp A2",
+			classType: "communication",
+			due: "2026-11-10",
+			submittedAt: "2026-11-03T08:00:00.000Z",
+			gradedAt: "2026-11-04T09:00:00.000Z",
+			scores: { task: 6.5, coherence: 6.5, lexical: 6.5, grammar: 6.5 },
+			skill: "speaking",
+		};
+		const legacyDerived = deriveAssignmentStatus(commLegacy, today);
+		expect(legacyDerived.status).toBe("graded");
+		expect(legacyDerived.statusLabel).toBe("Đã chấm");
+		expect(legacyDerived.bandScore).toBeNull();
+		expect(legacyDerived.communicationScore).toBeNull();
 	});
 });

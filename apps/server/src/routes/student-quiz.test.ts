@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import {
 	QUIZ_ANSWER_VALUE_MAX,
@@ -15,10 +16,9 @@ import type { SessionUser } from "../session";
 
 const CORS_ORIGINS = ["http://localhost:8003"];
 const STUDENT_ORIGIN = "http://localhost:8003";
-const MIGRATIONS_DIR = new URL(
-	"../../../../packages/db/src/migrations",
-	import.meta.url,
-).pathname;
+const MIGRATIONS_DIR = fileURLToPath(
+	new URL("../../../../packages/db/src/migrations", import.meta.url).href,
+);
 
 /** Answer key lives ONLY here + in the DB — never in a take payload assert. */
 const QUIZ_QUESTIONS = [
@@ -46,6 +46,7 @@ const writeHeaders = (origin: string = STUDENT_ORIGIN) => ({
 
 describe("student quiz take & review (/api/student/* quiz attempt domain)", () => {
 	let app: ServerApp;
+	const fetchedAudioUrls: string[] = [];
 	const backgroundJobs: Promise<unknown>[] = [];
 	let libsql: Db;
 
@@ -102,6 +103,13 @@ describe("student quiz take & review (/api/student/* quiz attempt domain)", () =
 			schedule: "T2 & T5 18:30–20:00",
 			sessionsDone: 10,
 			sessionsTotal: 20,
+			status: "active",
+		});
+		await libsql.insert(schema.enrollment).values({
+			id: "enr-1",
+			orgId: "org-1",
+			classId: "class-1",
+			studentId: "student-1",
 			status: "active",
 		});
 
@@ -393,6 +401,53 @@ describe("student quiz take & review (/api/student/* quiz attempt domain)", () =
 				return null;
 			},
 			authHandler: () => new Response("auth OK"),
+			fetchExternalAudio: async (input, init) => {
+				const url = typeof input === "string" ? input : input.toString();
+				fetchedAudioUrls.push(url);
+				if (url.includes("off-allowlist")) {
+					if (init?.redirect === "manual") {
+						return new Response(null, {
+							status: 302,
+							headers: { location: "https://evil.example.com/x.mp3" },
+						});
+					}
+					fetchedAudioUrls.push("https://evil.example.com/x.mp3");
+					return new Response(new Uint8Array([0x49, 0x44, 0x33]), {
+						status: 200,
+						headers: { "content-type": "audio/mpeg" },
+					});
+				}
+				const payload = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0, 0]);
+				const range = new Headers(init?.headers).get("range");
+				if (range === "bytes=0-2") {
+					return new Response(payload.subarray(0, 3), {
+						status: 206,
+						headers: {
+							"content-type": "audio/mpeg",
+							"content-length": "3",
+							"content-range": "bytes 0-2/6",
+							"accept-ranges": "bytes",
+						},
+					});
+				}
+				if (range === "bytes=100-200") {
+					return new Response(null, {
+						status: 416,
+						headers: {
+							"content-range": "bytes */6",
+							"accept-ranges": "bytes",
+						},
+					});
+				}
+				return new Response(payload, {
+					status: 200,
+					headers: {
+						"content-type": "audio/mpeg",
+						"content-length": String(payload.byteLength),
+						"accept-ranges": "bytes",
+					},
+				});
+			},
 		});
 	});
 
@@ -581,6 +636,9 @@ describe("student quiz take & review (/api/student/* quiz attempt domain)", () =
 			headers: OWNER,
 		});
 		expect(takeRes.status).toBe(200);
+		expect(takeRes.headers.get("cache-control")).toBe("no-store");
+		expect(takeRes.headers.get("vary")).toContain("Cookie");
+		expect(takeRes.headers.get("vary")).toContain("x-student-org-id");
 		const takeText = await takeRes.text();
 		const take = JSON.parse(takeText) as StudentQuizDetail;
 		expect(take.attempt?.id).toBe(attemptId);
@@ -749,6 +807,7 @@ describe("student quiz take & review (/api/student/* quiz attempt domain)", () =
 			verdict: "skipped",
 			key: "Paris",
 			answer: null,
+			stem: "Câu 1 — điền từ",
 		});
 		// RT D: đề Reading không bao giờ lộ essay — null trên cả summary lẫn detail.
 		expect(summaryBody.essay).toBeNull();
@@ -868,6 +927,8 @@ describe("student quiz take & review (/api/student/* quiz attempt domain)", () =
 		const summaryBody = (await summary.json()) as QuizAttemptSummary;
 		expect(summaryBody.items[0]?.key).toBe("Paris");
 		expect(summaryBody.items[0]?.verdict).toBe("correct");
+		// Câu hỏi trong bảng đáp án là câu học viên đã làm, không phải bản sửa sau.
+		expect(summaryBody.items[0]?.stem).toBe("Câu 1 — điền từ");
 	});
 
 	// Per-question type: đề trộn dạng → payload mang type từng câu; đề cũ
@@ -1567,5 +1628,894 @@ describe("student quiz take & review (/api/student/* quiz attempt domain)", () =
 		const untimedBody = (await untimedRes.json()) as StudentQuizDetail;
 		expect(untimedBody.due).toBe("2026-11-20");
 		expect(untimedBody.dueAt).toBeNull();
+	});
+
+	test("listening assignment exposes level & hasAudio on take without transcript, then reveals transcript only after submit (#702)", async () => {
+		await libsql.insert(schema.assignmentPrompt).values([
+			{
+				id: "prompt-listening-702",
+				orgId: "org-1",
+				task: "task2",
+				genre: "",
+				skill: "listening",
+				part: "part1",
+				type: "gap",
+				title: "Listening Foundation Day 1",
+				band: "5.0",
+				level: "IELTS Foundation",
+				prompt: "",
+				intro: "<p>Listen and complete.</p>",
+				audioName: "accidents.mp3",
+				audioUrl: "https://listenaminute.com/a/accidents.mp3",
+				transcript: "Accidents happen every day at work.",
+				questions: JSON.stringify([
+					{
+						stem: "Accidents happen every ____ at work.",
+						opts: null,
+						answer: "day",
+						alts: "",
+						pin: null,
+					},
+				]),
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "prompt-listening-bad-host",
+				orgId: "org-1",
+				task: "task2",
+				genre: "",
+				skill: "listening",
+				part: "part1",
+				type: "gap",
+				title: "Bad Host Audio",
+				band: "5.0",
+				level: "IELTS Foundation",
+				prompt: "",
+				audioName: "bad.mp3",
+				audioUrl: "https://listenaminute.com/a/off-allowlist.mp3",
+				transcript: "Secret",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+		]);
+
+		await libsql.insert(schema.classAssignment).values([
+			{
+				id: "ca-listen-702",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "prompt-listening-702",
+				title: "Listening Foundation Day 1",
+				due: "2026-11-25",
+			},
+			{
+				id: "ca-listen-bad-host",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "prompt-listening-bad-host",
+				title: "Bad Host Audio",
+				due: "2026-11-25",
+			},
+		]);
+		await libsql.insert(schema.classAssignmentTarget).values([
+			{
+				id: "cat-listen-702",
+				orgId: "org-1",
+				assignmentId: "ca-listen-702",
+				studentId: "student-1",
+				submittedAt: null,
+			},
+			{
+				id: "cat-listen-bad-host",
+				orgId: "org-1",
+				assignmentId: "ca-listen-bad-host",
+				studentId: "student-1",
+				submittedAt: null,
+			},
+		]);
+
+		const quizRes = await app.request(
+			"/api/student/assignments/ca-listen-702/quiz",
+			{ headers: OWNER },
+		);
+		expect(quizRes.status).toBe(200);
+		const quizBody = (await quizRes.json()) as StudentQuizDetail & {
+			transcript?: string;
+			audioUrl?: string;
+		};
+		expect(quizBody.level).toBe("IELTS Foundation");
+		expect(quizBody.hasAudio).toBe(true);
+		expect(quizBody.transcript).toBeUndefined();
+		expect(quizBody.audioUrl).toBeUndefined();
+
+		const audioOk = await app.request(
+			"/api/student/assignments/ca-listen-702/audio",
+			{ headers: OWNER },
+		);
+		expect(audioOk.status).toBe(200);
+		expect(audioOk.headers.get("content-type")).toBe("audio/mpeg");
+		expect(audioOk.headers.get("accept-ranges")).toBe("bytes");
+		expect(audioOk.headers.get("cache-control")).toBe("private, no-cache");
+
+		const audioPartial = await app.request(
+			"/api/student/assignments/ca-listen-702/audio",
+			{ headers: { ...OWNER, Range: "bytes=0-2" } },
+		);
+		expect(audioPartial.status).toBe(206);
+		expect(audioPartial.headers.get("content-range")).toBe("bytes 0-2/6");
+		expect(audioPartial.headers.get("content-length")).toBe("3");
+		expect(
+			Array.from(new Uint8Array(await audioPartial.arrayBuffer())),
+		).toEqual([0x49, 0x44, 0x33]);
+
+		const audioOutOfRange = await app.request(
+			"/api/student/assignments/ca-listen-702/audio",
+			{ headers: { ...OWNER, Range: "bytes=100-200" } },
+		);
+		expect(audioOutOfRange.status).toBe(416);
+		expect(audioOutOfRange.headers.get("content-range")).toBe("bytes */6");
+
+		const audioBad = await app.request(
+			"/api/student/assignments/ca-listen-bad-host/audio",
+			{ headers: OWNER },
+		);
+		expect(audioBad.status).toBe(404);
+		expect(
+			fetchedAudioUrls.some((url) => url.includes("evil.example.com")),
+		).toBe(false);
+
+		const attemptId = await startAttempt("ca-listen-702");
+		// in_progress detail is blocked -> 409
+		const lockedDetail = await app.request(
+			`/api/student/attempts/${attemptId}/detail`,
+			{ headers: OWNER },
+		);
+		expect(lockedDetail.status).toBe(409);
+
+		await patchAnswer(attemptId, 0, "day");
+		const submitRes = await submit(attemptId);
+		expect(submitRes.status).toBe(200);
+
+		const reviewRes = await app.request(
+			`/api/student/attempts/${attemptId}/detail`,
+			{ headers: OWNER },
+		);
+		expect(reviewRes.status).toBe(200);
+		const reviewBody = (await reviewRes.json()) as QuizAttemptDetail;
+		expect(reviewBody.hasAudio).toBe(true);
+		expect(reviewBody.transcript).toBe("Accidents happen every day at work.");
+	});
+
+	test("GET /assignments/:id/quiz emits X-Server-Now header and attempt.startedAt with zero new top-level keys", async () => {
+		// Tự seed lượt giao riêng để test chạy độc lập bằng `-t`, không phụ thuộc thứ tự test trước.
+		await libsql.insert(schema.classAssignment).values({
+			id: "ca-timing-880",
+			orgId: "org-1",
+			classId: "class-1",
+			promptId: "prompt-quiz",
+			title: "Assignment Timing Check",
+			due: "2099-01-10",
+		});
+		await libsql.insert(schema.classAssignmentTarget).values({
+			id: "cat-timing-880",
+			orgId: "org-1",
+			assignmentId: "ca-timing-880",
+			studentId: "student-1",
+			submittedAt: null,
+		});
+		await startAttempt("ca-timing-880");
+
+		const takeRes = await app.request(
+			"/api/student/assignments/ca-timing-880/quiz",
+			{ headers: OWNER },
+		);
+		expect(takeRes.status).toBe(200);
+		const serverNow = takeRes.headers.get("X-Server-Now");
+		expect(serverNow).toBeTruthy();
+		expect(Number.isNaN(Date.parse(serverNow ?? ""))).toBe(false);
+
+		const body = (await takeRes.json()) as Record<string, unknown> & {
+			attempt: { id: string; startedAt?: string } | null;
+		};
+		expect("timeLimitSeconds" in body).toBe(false);
+		expect("serverNow" in body).toBe(false);
+		expect(body.attempt?.startedAt).toBeTruthy();
+		expect(Number.isNaN(Date.parse(body.attempt?.startedAt ?? ""))).toBe(false);
+	});
+
+	describe("Choose THREE unordered grading, summary set keys, and practice promptType parity", () => {
+		const BIKES_OPTS = [
+			"Option A",
+			"Option B",
+			"Option C",
+			"Option D",
+			"Option E",
+			"Option F",
+		];
+
+		test("Bikes Choose THREE with answerSet returns set key on summary while keeping single wire key on detail", async () => {
+			await libsql.insert(schema.assignmentPrompt).values({
+				id: "prompt-bikes-explicit",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "listening",
+				part: "s3",
+				type: "mcq_many",
+				title: "Talking about the history of bikes",
+				prompt: "",
+				passage: "",
+				questions: JSON.stringify([
+					{
+						stem: "Choose THREE letters, A-F.",
+						opts: BIKES_OPTS,
+						answer: "C",
+						alts: "",
+						type: "mcq_many",
+						answerSet: "set-2",
+					},
+					{
+						stem: "Choose THREE letters, A-F.",
+						opts: BIKES_OPTS,
+						answer: "D",
+						alts: "",
+						type: "mcq_many",
+						answerSet: "set-2",
+					},
+					{
+						stem: "Choose THREE letters, A-F.",
+						opts: BIKES_OPTS,
+						answer: "F",
+						alts: "",
+						type: "mcq_many",
+						answerSet: "set-2",
+					},
+				]),
+				status: "ready",
+			});
+			await libsql.insert(schema.classAssignment).values({
+				id: "ca-bikes-explicit",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "prompt-bikes-explicit",
+				title: "Bikes Explicit",
+				due: "2099-01-10",
+			});
+			await libsql.insert(schema.classAssignmentTarget).values({
+				id: "cat-bikes-explicit",
+				orgId: "org-1",
+				assignmentId: "ca-bikes-explicit",
+				studentId: "student-1",
+				submittedAt: null,
+			});
+
+			const attemptId = await startAttempt("ca-bikes-explicit");
+			await patchAnswer(attemptId, 0, "A");
+			await patchAnswer(attemptId, 1, "C");
+			await patchAnswer(attemptId, 2, "D");
+
+			const submitRes = await submit(attemptId);
+			expect(submitRes.status).toBe(200);
+			expect(await submitRes.json()).toEqual({
+				correctCount: 2,
+				totalCount: 3,
+				wrongCount: 1,
+				skippedCount: 0,
+			});
+
+			const summaryRes = await app.request(
+				`/api/student/attempts/${attemptId}`,
+				{
+					headers: OWNER,
+				},
+			);
+			expect(summaryRes.status).toBe(200);
+			const summary = (await summaryRes.json()) as QuizAttemptSummary;
+			expect(summary.items.map((item) => item.verdict)).toEqual([
+				"wrong",
+				"correct",
+				"correct",
+			]);
+			expect(summary.items.map((item) => item.key)).toEqual([
+				"C, D, F",
+				"C, D, F",
+				"C, D, F",
+			]);
+
+			const detailRes = await app.request(
+				`/api/student/attempts/${attemptId}/detail`,
+				{ headers: OWNER },
+			);
+			expect(detailRes.status).toBe(200);
+			const detail = (await detailRes.json()) as QuizAttemptDetail;
+			expect(detail.questions.map((q) => q.key)).toEqual(["C", "D", "F"]);
+			expect(detail.questions.map((q) => q.verdict)).toEqual([
+				"wrong",
+				"correct",
+				"correct",
+			]);
+		});
+
+		test("legacy assignment snapshot missing answerSet with prompt.type=mcq_many and question.type=null grades unordered", async () => {
+			await libsql.insert(schema.assignmentPrompt).values({
+				id: "prompt-bikes-legacy",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "listening",
+				part: "s3",
+				type: "mcq_many",
+				title: "Bikes Legacy Missing AnswerSet",
+				prompt: "",
+				passage: "",
+				questions: JSON.stringify([
+					{
+						stem: "Choose THREE letters, A-F.",
+						opts: BIKES_OPTS,
+						answer: "C",
+						alts: "",
+						type: null,
+					},
+					{
+						stem: "Choose THREE letters, A-F.",
+						opts: BIKES_OPTS,
+						answer: "D",
+						alts: "",
+						type: null,
+					},
+					{
+						stem: "Choose THREE letters, A-F.",
+						opts: BIKES_OPTS,
+						answer: "F",
+						alts: "",
+						type: null,
+					},
+				]),
+				status: "ready",
+			});
+			await libsql.insert(schema.classAssignment).values({
+				id: "ca-bikes-legacy",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "prompt-bikes-legacy",
+				title: "Bikes Legacy",
+				due: "2099-01-10",
+			});
+			await libsql.insert(schema.classAssignmentTarget).values({
+				id: "cat-bikes-legacy",
+				orgId: "org-1",
+				assignmentId: "ca-bikes-legacy",
+				studentId: "student-1",
+				submittedAt: null,
+			});
+
+			const attemptId = await startAttempt("ca-bikes-legacy");
+			await patchAnswer(attemptId, 0, "F");
+			await patchAnswer(attemptId, 1, "C");
+			await patchAnswer(attemptId, 2, "D");
+
+			const submitRes = await submit(attemptId);
+			expect(submitRes.status).toBe(200);
+			expect(await submitRes.json()).toEqual({
+				correctCount: 3,
+				totalCount: 3,
+				wrongCount: 0,
+				skippedCount: 0,
+			});
+
+			const summaryRes = await app.request(
+				`/api/student/attempts/${attemptId}`,
+				{
+					headers: OWNER,
+				},
+			);
+			expect(summaryRes.status).toBe(200);
+			const summary = (await summaryRes.json()) as QuizAttemptSummary;
+			expect(summary.correctCount).toBe(3);
+			expect(summary.items.map((item) => item.key)).toEqual([
+				"C, D, F",
+				"C, D, F",
+				"C, D, F",
+			]);
+
+			const detailRes = await app.request(
+				`/api/student/attempts/${attemptId}/detail`,
+				{ headers: OWNER },
+			);
+			expect(detailRes.status).toBe(200);
+			const detail = (await detailRes.json()) as QuizAttemptDetail;
+			expect(detail.questions.map((q) => q.verdict)).toEqual([
+				"correct",
+				"correct",
+				"correct",
+			]);
+			expect(detail.questions.map((q) => q.key)).toEqual(["C", "D", "F"]);
+		});
+
+		test("practice 2-part attempt keeps submit, summary, and detail in parity without bleeding Part 1 mcq_many onto Part 2", async () => {
+			await libsql.insert(schema.assignmentTest).values({
+				id: "test-parity-2part",
+				orgId: "org-1",
+				title: "Practice 2-part Parity",
+				skill: "listening",
+				timeLimitSeconds: null,
+				status: "ready",
+			});
+			await libsql.insert(schema.assignmentPrompt).values([
+				{
+					id: "prompt-parity-p1",
+					orgId: "org-1",
+					task: "task1",
+					genre: "",
+					skill: "listening",
+					part: "s1",
+					type: "mcq_many",
+					title: "Part 1 mcq_many",
+					prompt: "",
+					passage: "",
+					questions: JSON.stringify([
+						{
+							stem: "Choose TWO letters, A-E.",
+							opts: ["A", "B", "C", "D", "E"],
+							answer: "A",
+							alts: "",
+							type: "mcq_many",
+						},
+						{
+							stem: "Choose TWO letters, A-E.",
+							opts: ["A", "B", "C", "D", "E"],
+							answer: "B",
+							alts: "",
+							type: "mcq_many",
+						},
+					]),
+					status: "ready",
+				},
+				{
+					id: "prompt-parity-p2",
+					orgId: "org-1",
+					task: "task1",
+					genre: "",
+					skill: "listening",
+					part: "s2",
+					type: "mcq",
+					title: "Part 2 regular",
+					prompt: "",
+					passage: "",
+					questions: JSON.stringify([
+						{
+							stem: "Pick the matching option",
+							opts: ["A", "B", "C"],
+							answer: "A",
+							alts: "",
+							type: null,
+						},
+						{
+							stem: "Pick the matching option",
+							opts: ["A", "B", "C"],
+							answer: "B",
+							alts: "",
+							type: null,
+						},
+					]),
+					status: "ready",
+				},
+			]);
+			await libsql.insert(schema.assignmentTestPart).values([
+				{
+					id: "atp-parity-1",
+					testId: "test-parity-2part",
+					promptId: "prompt-parity-p1",
+					part: "s1",
+					position: 1,
+				},
+				{
+					id: "atp-parity-2",
+					testId: "test-parity-2part",
+					promptId: "prompt-parity-p2",
+					part: "s2",
+					position: 2,
+				},
+			]);
+
+			// Seed an in_progress practice attempt whose snapshot has Part 1 mcq_many
+			// and Part 2 questions with empty/null type (testing zero bleed from Part 1 prompt.type).
+			const attemptId = "attempt-parity-2part";
+			await libsql.insert(schema.quizAttempt).values({
+				id: attemptId,
+				orgId: "org-1",
+				assignmentId: null,
+				testId: "test-parity-2part",
+				studentId: "student-1",
+				mode: "practice",
+				status: "in_progress",
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Choose TWO letters, A-E.",
+						opts: ["A", "B", "C", "D", "E"],
+						answer: "A",
+						alts: "",
+						type: "mcq_many",
+					},
+					{
+						stem: "Choose TWO letters, A-E.",
+						opts: ["A", "B", "C", "D", "E"],
+						answer: "B",
+						alts: "",
+						type: "mcq_many",
+					},
+					{
+						stem: "Pick the matching option",
+						opts: ["A", "B", "C"],
+						answer: "A",
+						alts: "",
+						type: "",
+					},
+					{
+						stem: "Pick the matching option",
+						opts: ["A", "B", "C"],
+						answer: "B",
+						alts: "",
+						type: null,
+					},
+				]),
+				answers: JSON.stringify({ "0": "B", "1": "A", "2": "B", "3": "A" }),
+			});
+
+			const submitRes = await submit(attemptId);
+			expect(submitRes.status).toBe(200);
+			const submitted = (await submitRes.json()) as {
+				correctCount: number;
+				wrongCount: number;
+			};
+			expect(submitted.correctCount).toBe(2);
+			expect(submitted.wrongCount).toBe(2);
+
+			const summaryRes = await app.request(
+				`/api/student/attempts/${attemptId}`,
+				{
+					headers: OWNER,
+				},
+			);
+			expect(summaryRes.status).toBe(200);
+			const summary = (await summaryRes.json()) as QuizAttemptSummary;
+			expect(summary.correctCount).toBe(2);
+			expect(summary.items.map((item) => item.verdict)).toEqual([
+				"correct",
+				"correct",
+				"wrong",
+				"wrong",
+			]);
+			expect(summary.items.map((item) => item.key)).toEqual([
+				"A, B",
+				"A, B",
+				"A",
+				"B",
+			]);
+
+			const detailRes = await app.request(
+				`/api/student/attempts/${attemptId}/detail`,
+				{ headers: OWNER },
+			);
+			expect(detailRes.status).toBe(200);
+			const detail = (await detailRes.json()) as QuizAttemptDetail;
+			expect(detail.correctCount).toBe(2);
+			expect(detail.questions.map((q) => q.verdict)).toEqual([
+				"correct",
+				"correct",
+				"wrong",
+				"wrong",
+			]);
+			expect(detail.questions.map((q) => q.type)).toEqual([
+				"mcq_many",
+				"mcq_many",
+				"",
+				"",
+			]);
+		});
+
+		test("GET /attempts/:id emits classType='communication' only for communication class and omits it for IELTS/practice and /detail", async () => {
+			await libsql.insert(schema.classTable).values({
+				id: "class-comm-quiz",
+				orgId: "org-1",
+				name: "Giao tiếp Quiz",
+				type: "communication",
+				level: "",
+				mode: "Online",
+				schedule: "T2 19:00",
+				sessionsDone: 0,
+				sessionsTotal: 10,
+				status: "active",
+			});
+			await libsql.insert(schema.enrollment).values({
+				id: "enr-comm-quiz",
+				orgId: "org-1",
+				classId: "class-comm-quiz",
+				studentId: "student-1",
+				status: "active",
+			});
+			await libsql.insert(schema.classAssignment).values({
+				id: "ca-comm-reading",
+				orgId: "org-1",
+				classId: "class-comm-quiz",
+				promptId: "prompt-quiz",
+				title: "Communication Reading",
+				due: "2099-01-10",
+			});
+			await libsql.insert(schema.classAssignmentTarget).values({
+				id: "cat-comm-reading",
+				orgId: "org-1",
+				assignmentId: "ca-comm-reading",
+				studentId: "student-1",
+				submittedAt: null,
+			});
+
+			const commAttempt = await startAttempt("ca-comm-reading");
+			expect((await patchAnswer(commAttempt, 0, "Paris")).status).toBe(200);
+			expect((await submit(commAttempt)).status).toBe(200);
+
+			const commSummaryRes = await app.request(
+				`/api/student/attempts/${commAttempt}`,
+				{ headers: OWNER },
+			);
+			expect(commSummaryRes.status).toBe(200);
+			const commSummary = (await commSummaryRes.json()) as Record<
+				string,
+				unknown
+			>;
+			expect(commSummary.classType).toBe("communication");
+
+			const commDetailRes = await app.request(
+				`/api/student/attempts/${commAttempt}/detail`,
+				{ headers: OWNER },
+			);
+			expect(commDetailRes.status).toBe(200);
+			const commDetail = (await commDetailRes.json()) as Record<
+				string,
+				unknown
+			>;
+			expect("classType" in commDetail).toBe(false);
+
+			// Lớp IELTS không emit classType
+			await libsql.insert(schema.classAssignment).values({
+				id: "ca-ielts-reading-check",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "prompt-quiz",
+				title: "IELTS Reading Check",
+				due: "2099-01-10",
+			});
+			await libsql.insert(schema.classAssignmentTarget).values({
+				id: "cat-ielts-reading-check",
+				orgId: "org-1",
+				assignmentId: "ca-ielts-reading-check",
+				studentId: "student-1",
+				submittedAt: null,
+			});
+			const ieltsAttempt = await startAttempt("ca-ielts-reading-check");
+			expect((await patchAnswer(ieltsAttempt, 0, "Paris")).status).toBe(200);
+			expect((await submit(ieltsAttempt)).status).toBe(200);
+
+			const ieltsSummaryRes = await app.request(
+				`/api/student/attempts/${ieltsAttempt}`,
+				{ headers: OWNER },
+			);
+			expect(ieltsSummaryRes.status).toBe(200);
+			const ieltsSummary = (await ieltsSummaryRes.json()) as Record<
+				string,
+				unknown
+			>;
+			expect("classType" in ieltsSummary).toBe(false);
+
+			// Practice attempt không emit classType
+			await libsql.insert(schema.quizAttempt).values({
+				id: "att-prac-class-check",
+				orgId: "org-1",
+				studentId: "student-1",
+				testId: null,
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify(QUIZ_QUESTIONS),
+				answers: JSON.stringify({ 0: "Paris" }),
+				correctCount: 1,
+				submittedAt: new Date("2026-10-10T01:00:00Z"),
+			});
+			const pracSummaryRes = await app.request(
+				"/api/student/attempts/att-prac-class-check",
+				{ headers: OWNER },
+			);
+			expect(pracSummaryRes.status).toBe(200);
+			const pracSummary = (await pracSummaryRes.json()) as Record<
+				string,
+				unknown
+			>;
+			expect("classType" in pracSummary).toBe(false);
+		});
+
+		test("LMS-FB-29: GET /assignments/:assignmentId/quiz and GET /attempts/:attemptId return classId for class assignments", async () => {
+			await libsql.insert(schema.classAssignment).values({
+				id: "ca-class-exit-29",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "prompt-quiz",
+				title: "Class Exit Check",
+				due: "2099-02-15",
+			});
+			await libsql.insert(schema.classAssignmentTarget).values({
+				id: "cat-class-exit-29",
+				orgId: "org-1",
+				assignmentId: "ca-class-exit-29",
+				studentId: "student-1",
+				submittedAt: null,
+			});
+
+			const quizRes = await app.request(
+				"/api/student/assignments/ca-class-exit-29/quiz",
+				{ headers: OWNER },
+			);
+			expect(quizRes.status).toBe(200);
+			const quizDetail = (await quizRes.json()) as StudentQuizDetail;
+			expect(quizDetail.classId).toBe("class-1");
+
+			// Start + submit -> summary also returns classId
+			const attId = await startAttempt("ca-class-exit-29");
+			expect((await patchAnswer(attId, 0, "Paris")).status).toBe(200);
+			expect((await submit(attId)).status).toBe(200);
+			const sumRes = await app.request(`/api/student/attempts/${attId}`, {
+				headers: OWNER,
+			});
+			expect(sumRes.status).toBe(200);
+			const summary = (await sumRes.json()) as QuizAttemptSummary;
+			expect(summary.classId).toBe("class-1");
+		});
+
+		test("LMS-FB-28: hides IELTS First Step level and internal pack prefixes for communication classes while preserving them for IELTS classes", async () => {
+			await libsql.insert(schema.classTable).values({
+				id: "class-comm-thanh",
+				orgId: "org-1",
+				name: "Giao tiếp lớp Thanh",
+				type: "communication",
+				level: "",
+				mode: "Online",
+				schedule: "T3 & T5 19:00–20:30",
+				sessionsDone: 0,
+				sessionsTotal: 20,
+				status: "active",
+			});
+			await libsql.insert(schema.enrollment).values({
+				id: "enr-comm-thanh",
+				orgId: "org-1",
+				classId: "class-comm-thanh",
+				studentId: "student-1",
+				status: "active",
+			});
+			await libsql.insert(schema.assignmentPrompt).values({
+				id: "prompt-fs-gt2-shared",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "listening",
+				part: "s1",
+				type: "shadowing",
+				title: "Buổi 2 — Do you speak English?",
+				band: "5.5",
+				level: "IELTS First Step",
+				intro: "Listen and repeat.",
+				prompt: "",
+				passage: "",
+				questions: JSON.stringify([
+					{
+						stem: "Do you speak English?",
+						opts: null,
+						answer: "PASS",
+						alts: "",
+						type: "shadowing",
+						pin: null,
+					},
+				]),
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			});
+			await libsql.insert(schema.studyPack).values({
+				id: "pack-fs-gt2-28",
+				orgId: null,
+				title: "First Step/GT2 — Self Study Plan (15 phút/ngày)",
+				description: "Shared pack",
+				level: "IELTS First Step",
+				status: "ready",
+			});
+			await libsql.insert(schema.classStudyPack).values({
+				id: "csp-comm-thanh",
+				orgId: "org-1",
+				classId: "class-comm-thanh",
+				packId: "pack-fs-gt2-28",
+				title: "First Step/GT2 — Self Study Plan (15 phút/ngày)",
+				startDate: "2026-10-01",
+				status: "active",
+			});
+			await libsql.insert(schema.classAssignment).values([
+				{
+					id: "ca-comm-thanh-fs",
+					orgId: "org-1",
+					classId: "class-comm-thanh",
+					promptId: "prompt-fs-gt2-shared",
+					classStudyPackId: "csp-comm-thanh",
+					title: "First Step/GT2 — Buổi 2: Do you speak English?",
+					due: "2099-02-20",
+				},
+				{
+					id: "ca-ielts-fs",
+					orgId: "org-1",
+					classId: "class-1",
+					promptId: "prompt-fs-gt2-shared",
+					title: "First Step/GT2 — Buổi 2: Do you speak English?",
+					due: "2099-02-20",
+				},
+			]);
+			await libsql.insert(schema.classAssignmentTarget).values([
+				{
+					id: "cat-comm-thanh-fs",
+					orgId: "org-1",
+					assignmentId: "ca-comm-thanh-fs",
+					studentId: "student-1",
+					submittedAt: null,
+				},
+				{
+					id: "cat-ielts-fs",
+					orgId: "org-1",
+					assignmentId: "ca-ielts-fs",
+					studentId: "student-1",
+					submittedAt: null,
+				},
+			]);
+
+			// 1) Lớp Giao tiếp (classTypeUsesBand === false): ẩn level & band IELTS, làm sạch tiêu đề
+			const commQuizRes = await app.request(
+				"/api/student/assignments/ca-comm-thanh-fs/quiz",
+				{ headers: OWNER },
+			);
+			expect(commQuizRes.status).toBe(200);
+			const commQuiz = (await commQuizRes.json()) as StudentQuizDetail;
+			expect(commQuiz.level).toBeUndefined();
+			expect(commQuiz.band).toBe("");
+			expect(commQuiz.title).toBe("Buổi 2: Do you speak English?");
+
+			// 2) Lớp Giao tiếp trên GET /api/student/classes/:classId: studyPackTitle + title không còn tiền tố First Step/GT2
+			const commClassRes = await app.request(
+				"/api/student/classes/class-comm-thanh",
+				{ headers: OWNER },
+			);
+			expect(commClassRes.status).toBe(200);
+			const commClass = (await commClassRes.json()) as {
+				assignments: Array<{
+					id: string;
+					title: string;
+					studyPackTitle?: string | null;
+				}>;
+			};
+			const commAssign = commClass.assignments.find(
+				(a) => a.id === "ca-comm-thanh-fs",
+			);
+			expect(commAssign?.title).toBe("Buổi 2: Do you speak English?");
+			expect(commAssign?.studyPackTitle).toBe("Self Study Plan (15 phút/ngày)");
+
+			// 3) Lớp IELTS (classTypeUsesBand === true): vẫn giữ nguyên level "IELTS First Step" & band
+			const ieltsQuizRes = await app.request(
+				"/api/student/assignments/ca-ielts-fs/quiz",
+				{ headers: OWNER },
+			);
+			expect(ieltsQuizRes.status).toBe(200);
+			const ieltsQuiz = (await ieltsQuizRes.json()) as StudentQuizDetail;
+			expect(ieltsQuiz.level).toBe("IELTS First Step");
+			expect(ieltsQuiz.band).toBe("5.5");
+			expect(ieltsQuiz.title).toBe(
+				"First Step/GT2 — Buổi 2: Do you speak English?",
+			);
+		});
 	});
 });

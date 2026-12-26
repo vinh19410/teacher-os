@@ -1,0 +1,1 @@
+ALTER TABLE `study_pack_exercise` ADD `image_url` text DEFAULT '' NOT NULL;

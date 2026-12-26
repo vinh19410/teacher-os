@@ -32,10 +32,14 @@ export const notificationRecord = sqliteTable(
 		idempotencyKey: text("idempotency_key").notNull(),
 		title: text("title").notNull(),
 		body: text("body").notNull(),
+		/** Nội dung HTML đã render sẵn cho email giàu định dạng; null = dùng plain renderer mặc định. */
+		htmlBody: text("html_body"),
+		/** Nội dung plain-text đầy đủ cho email giàu định dạng; null = fallback từ body + linkPath. */
+		textBody: text("text_body"),
 		linkPath: text("link_path").notNull().default(""),
 		refType: text("ref_type").notNull().default(""),
 		refId: text("ref_id").notNull().default(""),
-		/** "email,in_app" hoặc "in_app". */
+		/** "email,in_app", "email" hoặc "in_app". */
 		channels: text("channels").notNull().default("in_app"),
 		/** Snapshot email học viên lúc gửi. */
 		recipientEmail: text("recipient_email"),
@@ -46,8 +50,12 @@ export const notificationRecord = sqliteTable(
 			.notNull()
 			.default("queued"),
 		retryCount: integer("retry_count").notNull().default(0),
+		/** Số lần gửi lại thủ công (tăng nguyên tử khi requeue để tách khóa Resend Idempotency-Key). */
+		resendEpoch: integer("resend_epoch").notNull().default(0),
 		lastError: text("last_error"),
 		sentAt: integer("sent_at", { mode: "timestamp_ms" }),
+		/** Mốc thời điểm bản ghi gần nhất vào trạng thái `queued` (đặt khi requeue; null ở lần enqueue đầu -> fallback `created_at`). */
+		queuedAt: integer("queued_at", { mode: "timestamp_ms" }),
 		readAt: integer("read_at", { mode: "timestamp_ms" }),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
@@ -66,6 +74,17 @@ export const notificationRecord = sqliteTable(
 		index("notification_record_org_student_created_idx").on(
 			table.orgId,
 			table.studentId,
+			table.createdAt,
+		),
+		index("notification_record_org_event_ref_idx").on(
+			table.orgId,
+			table.eventType,
+			table.refType,
+			table.refId,
+		),
+		index("notification_record_status_queued_idx").on(
+			table.status,
+			table.queuedAt,
 			table.createdAt,
 		),
 	],

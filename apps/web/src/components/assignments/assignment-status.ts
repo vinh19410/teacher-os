@@ -80,6 +80,14 @@ export function fmtDate(iso: string): string {
 	}
 }
 
+/** Format ISO datetime string or yyyy-mm-dd → dd/mm in Vietnam timezone. */
+export function fmtDayMonth(iso: string): string {
+	const full = fmtDate(iso);
+	if (!full) return "";
+	const match = full.match(/^(\d{2}\/\d{2})(?:\/\d{4})?$/);
+	return match?.[1] ?? full;
+}
+
 /** Format ISO datetime (e.g. 2026-09-11T21:14:00) → dd/mm/yyyy · HH:mm. */
 export function fmtWhen(iso: string): string {
 	if (!iso) return "";
@@ -121,16 +129,16 @@ export function extractDateISO(submittedAt: string): string {
 
 /**
  * Rollup trạng thái cấp bài giao (v2):
- * - Đã nộp hết (ok) nếu tất cả target đã có submittedAt
+ * - Đã nộp hết (ok) nếu tất cả target đã nộp (`submittedAt !== null || attemptId != null`)
  * - Quá hạn (danger) nếu chưa đủ && due < today
  * - Đang mở (neutral) còn lại
- * Guard 0-target → Đang mở (red-team F2).
+ * Guard 0-target → Đang mở.
  */
 export function rollupStatus(
 	assignment: {
 		due: string;
 		dueAt?: string | null;
-		targets: Array<{ submittedAt: string | null }>;
+		targets: Array<{ submittedAt: string | null; attemptId?: string | null }>;
 	},
 	todayISO: string,
 	nowMs?: number,
@@ -139,7 +147,7 @@ export function rollupStatus(
 		return { label: "Đang mở", tone: "neutral" };
 	}
 	const submittedCount = assignment.targets.filter(
-		(t) => t.submittedAt !== null,
+		(t) => t.submittedAt !== null || t.attemptId != null,
 	).length;
 	if (submittedCount === assignment.targets.length) {
 		return { label: "Đã nộp hết", tone: "ok" };
@@ -192,7 +200,7 @@ export function studentSubmissionStatus(
 /**
  * Tag trạng thái cho hàng đề trong ngân hàng:
  * - draft → Bản nháp (draft tone)
- * - used > 0 → Đã dùng {N} lớp (used tone)
+ * - used > 0 → Đã giao {N} lớp (used tone)
  * - ready, chưa dùng → Sẵn sàng (ok tone)
  */
 export function promptStatus(status: string, used: number): PromptStatusResult {
@@ -200,7 +208,7 @@ export function promptStatus(status: string, used: number): PromptStatusResult {
 		return { label: "Bản nháp", tone: "draft" };
 	}
 	if (used > 0) {
-		return { label: `Đã dùng ${used} lớp`, tone: "used" };
+		return { label: `Đã giao ${used} lớp`, tone: "used" };
 	}
 	return { label: "Sẵn sàng", tone: "ok" };
 }

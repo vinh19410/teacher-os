@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import type { KernelSnapshot } from "@teacher-os/api/contracts";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
@@ -12,17 +13,16 @@ import { invoice } from "@teacher-os/db/schema/invoice";
 import { membership } from "@teacher-os/db/schema/membership";
 import { organization } from "@teacher-os/db/schema/organization";
 import { student } from "@teacher-os/db/schema/student";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test } from "vitest";
 import { buildApp, type Db } from "../app";
 
 const CORS_ORIGIN = "http://localhost:8001";
-const MIGRATIONS_DIR = new URL(
-	"../../../../packages/db/src/migrations",
-	import.meta.url,
-).pathname;
+const MIGRATIONS_DIR = fileURLToPath(
+	new URL("../../../../packages/db/src/migrations", import.meta.url).href,
+);
 
 interface TestSession {
 	userId: string;
@@ -33,7 +33,7 @@ interface TestSession {
 async function createFinanceTestHarness() {
 	const client = createClient({ url: "file::memory:" });
 	const libsql = drizzle(client, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const db = libsql as unknown as Db;
 
 	async function getSessionUser(headers: Headers) {
@@ -186,7 +186,7 @@ async function createFinanceTestHarness() {
 }
 
 const FINANCE_ENDPOINTS: ReadonlyArray<{
-	method: "GET" | "POST";
+	method: "GET" | "POST" | "PUT" | "DELETE";
 	path: (invoiceId: string) => string;
 	body?: (enrollmentId: string, invoiceId: string) => unknown;
 }> = [
@@ -236,9 +236,13 @@ const FINANCE_ENDPOINTS: ReadonlyArray<{
 	},
 	{ method: "GET", path: () => "/api/bank-link" },
 	{
-		method: "POST",
-		path: () => "/api/bank-link/link-token",
-		body: () => ({ purpose: "link" }),
+		method: "PUT",
+		path: () => "/api/bank-link",
+		body: () => ({
+			bankBin: "970422",
+			accountNumber: "0123456789",
+			holderName: "NGUYEN VAN A",
+		}),
 	},
 	{
 		method: "POST",
@@ -246,9 +250,8 @@ const FINANCE_ENDPOINTS: ReadonlyArray<{
 		body: () => ({}),
 	},
 	{
-		method: "POST",
-		path: () => "/api/bank-link/sync",
-		body: () => ({}),
+		method: "DELETE",
+		path: () => "/api/bank-link",
 	},
 	{
 		method: "GET",

@@ -240,7 +240,7 @@ describe("StudentPreviewPaper — rich text render (rich text plan phase 4)", ()
 		expect(html).toContain("whitespace-pre-line");
 	});
 
-	it("tag-only note hides the extra-guidance tag", () => {
+	it("does not render extra-guidance tag regardless of note content", () => {
 		const html = renderToStaticMarkup(
 			<StudentPreviewPaper {...base({ note: "<p></p>" })} />,
 		);
@@ -248,7 +248,7 @@ describe("StudentPreviewPaper — rich text render (rich text plan phase 4)", ()
 		const withNote = renderToStaticMarkup(
 			<StudentPreviewPaper {...base({ note: "<p>Chú ý</p>" })} />,
 		);
-		expect(withNote).toContain("Có hướng dẫn thêm");
+		expect(withNote).not.toContain("Có hướng dẫn thêm");
 	});
 
 	it("word count runs on plain text extracted from HTML", () => {
@@ -321,5 +321,226 @@ describe("StudentPreviewPaper — hybrid writing section (#574)", () => {
 		expect(html).toContain("She ___ coffee.");
 		expect(html).toContain("Phần 2 · Writing");
 		expect(html).toContain("Discuss remote education.");
+	});
+});
+
+describe("StudentPreviewPaper — omits difficulty band", () => {
+	it("renders part spec without band in header or tag row", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper {...base({ band: "7.0" })} />,
+		);
+		expect(html).toContain(">Academic · Passage 3 · 20 phút</p>");
+		expect(html).not.toContain("Band 7.0");
+		expect(html).not.toContain("· Band");
+	});
+});
+
+describe("StudentPreviewPaper — Speaking Word Bank & Answer key visibility", () => {
+	it("renders structured wordBank chips, hides Answer key, and omits extra-note tag when only Answer key was present", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper
+				{...base({
+					skill: "speaking",
+					part: "part1",
+					type: "hometown",
+					passage: "",
+					intro: "<p>Speak for 45 seconds.</p>",
+					prompt: "<p>Where are you from?</p>",
+					wordBank: ["come from + city/country", "born and raised in …"],
+					note: "<p>Answer key: I was born in Da Nang.</p>",
+				})}
+			/>,
+		);
+		expect(html).toContain('data-testid="speaking-word-bank"');
+		expect(html).toContain("2 cụm");
+		expect(html).not.toContain("Answer key:");
+		expect(html).not.toContain("Có hướng dẫn thêm");
+	});
+
+	it("keeps visible student guidance after filtering Teacher's note without rendering extra-note tag", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper
+				{...base({
+					skill: "speaking",
+					part: "part1",
+					type: "hometown",
+					passage: "",
+					prompt: "<p>Where are you from?</p>",
+					wordBank: ["lively neighborhood"],
+					note: "<p>Nói rõ ràng từng câu.</p><p>Teacher's note: Grade fluency.</p>",
+				})}
+			/>,
+		);
+		expect(html).toContain("Nói rõ ràng từng câu.");
+		expect(html).not.toContain("Có hướng dẫn thêm");
+		expect(html).not.toContain("Teacher's note:");
+	});
+});
+
+describe("StudentPreviewPaper — omits metadata tag row below questions", () => {
+	it("omits bottom metadata tags on Speaking Part 1 preview while preserving Word Bank and questions", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper
+				{...base({
+					skill: "speaking",
+					part: "part1",
+					type: "hometown",
+					title: "Lesson 1 Homework 5.1 – Record your answers",
+					source: "Communication English Level 1 – Lesson 1, Homework 5.1",
+					passage: "",
+					intro: "<p>Record yourself answering the 6 questions below.</p>",
+					prompt: "<p>1. Can you introduce yourself a little bit?</p>",
+					wordBank: [
+						"tell you a little bit about myself",
+						"suit my personality",
+					],
+					note: "<p>Gửi file ghi âm cho giáo viên.</p>",
+					status: "ready",
+				})}
+			/>,
+		);
+		expect(html).toContain("Lesson 1 Homework 5.1 – Record your answers");
+		expect(html).toContain("Part 1 · 4–5 phút");
+		expect(html).toContain("Can you introduce yourself a little bit?");
+		expect(html).toContain('data-testid="speaking-word-bank"');
+		expect(html).not.toContain(">Speaking<");
+		expect(html).not.toContain("Part 1 · Phỏng vấn");
+		expect(html).not.toContain("Hometown");
+		expect(html).not.toContain(
+			"Communication English Level 1 – Lesson 1, Homework 5.1",
+		);
+		expect(html).not.toContain("Sẵn sàng giao");
+		expect(html).not.toContain("Bản nháp");
+		expect(html).not.toContain("Có hướng dẫn thêm");
+	});
+
+	it("omits bottom metadata tags on auto-graded and hybrid prompts while preserving content", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper
+				{...base({
+					skill: "grammar",
+					part: "tenses",
+					type: "",
+					title: "Hybrid Grammar Test",
+					source: "Cambridge 12",
+					passage: "",
+					intro: "<p>Choose the best answer.</p>",
+					note: "<p>Chú ý thì quá khứ.</p>",
+					status: "draft",
+					items: [
+						{
+							stem: "She ___ coffee.",
+							opts: ["drink", "drinks"],
+							answer: "B",
+							alts: "",
+						},
+					],
+					writing: {
+						part: "task2",
+						type: "discuss",
+						prompt: "<p>Discuss remote education.</p>",
+					},
+				})}
+			/>,
+		);
+		expect(html).toContain("Hybrid Grammar Test");
+		expect(html).toContain("Phần 2 · Writing");
+		expect(html).not.toContain(">Grammar<");
+		expect(html).not.toContain(">Ngữ pháp<");
+		expect(html).not.toContain("Chấm tự động");
+		expect(html).not.toContain("+ Writing");
+		expect(html).not.toContain("Cambridge 12");
+		expect(html).not.toContain("Bản nháp");
+		expect(html).not.toContain("Có hướng dẫn thêm");
+		expect(html).not.toContain("Chưa chọn dạng");
+	});
+
+	it("preserves Writing word count without rendering bottom metadata tags", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper
+				{...base({
+					skill: "writing",
+					part: "task2",
+					type: "discuss",
+					source: "Cambridge 15",
+					passage: undefined,
+					prompt: "<p>one two</p>",
+					note: "<p>Write clearly.</p>",
+					status: "ready",
+				})}
+			/>,
+		);
+		expect(html).toContain("2 từ");
+		expect(html).not.toContain("Cambridge 15");
+		expect(html).not.toContain("Sẵn sàng giao");
+		expect(html).not.toContain("Có hướng dẫn thêm");
+	});
+});
+
+describe("StudentPreviewPaper — Inline Word Bank chips for Vocabulary & Writing", () => {
+	it("renders Vocabulary Gap-fill Word Bank chips instead of squished Chunks line", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper
+				{...base({
+					skill: "vocabulary",
+					part: "v1",
+					type: "gap",
+					title: "Lesson 1 · Housing Vocabulary",
+					passage: "",
+					intro: [
+						"1.1 Complete each sentence with a suitable chunk from the Word Bank. Change the verb form if necessary.",
+						"Chunks: live in a large house / an apartment · share the rent and other expenses · be really close to my office · available facilities and services · be an ideal place to focus on my work · expand the dining area · a common space for family members to gather · be aesthetically pleasing · get in touch with the natural world · get a chance to do something",
+					].join("\n"),
+					items: [
+						{
+							...emptyItem("gap"),
+							stem: "1. My flatmate and I ____ every month — we pay half each.",
+						},
+					],
+				})}
+			/>,
+		);
+
+		expect(html).toContain('data-testid="word-bank-card"');
+		expect(html).toContain("10 cụm");
+		expect(html).toContain("live in a large house / an apartment");
+		expect(html).toContain("get a chance to do something");
+		expect(html).toContain(
+			"1.1 Complete each sentence with a suitable chunk from the Word Bank.",
+		);
+		expect(html).not.toContain("Chunks: live in a large house");
+	});
+});
+
+describe("StudentPreviewPaper — classify board", () => {
+	it("renders ClassifyPreviewBoard with deterministic shuffle, no raw tab, and no answer leak", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper
+				{...base({
+					promptId: "prompt-classify-1",
+					skill: "listening",
+					part: "s1",
+					type: "classify",
+					title: "4.2 Vowel sounds /eɪ/ /ɒ/ /ɪ/ /ʌ/",
+					passage: undefined,
+					intro: "<p>Listen to Track 1.1.</p>",
+					optionBank: ["/eɪ/\tplace", "/ɒ/\thot", "/ɪ/\tquick", "/ʌ/\tup"],
+					items: [
+						{ ...emptyItem("classify"), stem: "built", answer: "C" },
+						{ ...emptyItem("classify"), stem: "hundreds", answer: "D" },
+						{ ...emptyItem("classify"), stem: "long", answer: "B" },
+						{ ...emptyItem("classify"), stem: "say", answer: "A" },
+					],
+				})}
+			/>,
+		);
+		expect(html).toContain('data-testid="classify-board"');
+		expect(html).toContain('data-testid="classify-word-bank"');
+		expect(html).toContain('data-testid="classify-col-header-A"');
+		expect(html).toContain("/eɪ/");
+		expect(html).toContain("place");
+		expect(html).toContain("built");
+		expect(html).not.toContain("\t");
+		expect(html).not.toContain("Ngân hàng lựa chọn");
 	});
 });

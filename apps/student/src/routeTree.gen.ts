@@ -17,6 +17,7 @@ import { Route as VerifyEmailRouteImport } from './routes/verify-email'
 import { Route as AuthIndexRouteImport } from './routes/_auth/index'
 import { Route as AuthHistoryRouteImport } from './routes/_auth/history'
 import { Route as AuthOnboardingRouteImport } from './routes/_auth/onboarding'
+import { Route as AuthPlacementTestRouteImport } from './routes/_auth/placement-test'
 import { Route as AuthScheduleRouteImport } from './routes/_auth/schedule'
 import { Route as AuthAssignmentsIndexRouteImport } from './routes/_auth/assignments/index'
 import { Route as AuthClassesIndexRouteImport } from './routes/_auth/classes/index'
@@ -30,11 +31,14 @@ import { Route as AuthVocabSplatRouteImport } from './routes/_auth/vocab/$'
 import { Route as AuthLearnQuizzesAssignmentIdRouteImport } from './routes/_auth/learn/quizzes/$assignmentId'
 import { Route as AuthPracticeVocabularyIndexRouteImport } from './routes/_auth/practice/vocabulary/index'
 import { Route as AuthPracticeVocabularyDeckIdRouteImport } from './routes/_auth/practice/vocabulary/$deckId'
+import { Route as AuthClassesClassIdMaterialsMaterialIdRouteImport } from './routes/_auth/classes/$classId_.materials.$materialId'
+import { Route as AuthClassesClassIdSessionsDateRouteImport } from './routes/_auth/classes/$classId_.sessions.$date'
 import { Route as AuthLearnQuizzesAttemptAttemptIdRouteImport } from './routes/_auth/learn/quizzes/attempt/$attemptId'
 import { Route as AuthLearnQuizzesPracticeTestIdRouteImport } from './routes/_auth/learn/quizzes/practice/$testId'
 import { Route as AuthPracticeVocabularyDeckIdSessionRouteImport } from './routes/_auth/practice/vocabulary/$deckId.session'
 import { Route as AuthPracticeVocabularyCoursesIndexRouteImport } from './routes/_auth/practice/vocabulary/courses/index'
 import { Route as AuthPracticeVocabularyCoursesCourseIdRouteImport } from './routes/_auth/practice/vocabulary/courses/$courseId'
+import { Route as AuthPracticeVocabularyGroupsGroupIdRouteImport } from './routes/_auth/practice/vocabulary/groups/$groupId'
 import { Route as AuthLearnQuizzesAttemptAttemptIdDetailRouteImport } from './routes/_auth/learn/quizzes/attempt/$attemptId.detail'
 
 const AuthRouteRoute = AuthRouteRouteImport.update({
@@ -74,6 +78,11 @@ const AuthHistoryRoute = AuthHistoryRouteImport.update({
 const AuthOnboardingRoute = AuthOnboardingRouteImport.update({
   id: '/onboarding',
   path: '/onboarding',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
+const AuthPlacementTestRoute = AuthPlacementTestRouteImport.update({
+  id: '/placement-test',
+  path: '/placement-test',
   getParentRoute: () => AuthRouteRoute,
 } as any)
 const AuthScheduleRoute = AuthScheduleRouteImport.update({
@@ -144,6 +153,18 @@ const AuthPracticeVocabularyDeckIdRoute =
     path: '/practice/vocabulary/$deckId',
     getParentRoute: () => AuthRouteRoute,
   } as any)
+const AuthClassesClassIdMaterialsMaterialIdRoute =
+  AuthClassesClassIdMaterialsMaterialIdRouteImport.update({
+    id: '/classes/$classId_/materials/$materialId',
+    path: '/classes/$classId/materials/$materialId',
+    getParentRoute: () => AuthRouteRoute,
+  } as any)
+const AuthClassesClassIdSessionsDateRoute =
+  AuthClassesClassIdSessionsDateRouteImport.update({
+    id: '/classes/$classId_/sessions/$date',
+    path: '/classes/$classId/sessions/$date',
+    getParentRoute: () => AuthRouteRoute,
+  } as any)
 const AuthLearnQuizzesAttemptAttemptIdRoute =
   AuthLearnQuizzesAttemptAttemptIdRouteImport.update({
     id: '/learn/quizzes/attempt/$attemptId',
@@ -174,6 +195,12 @@ const AuthPracticeVocabularyCoursesCourseIdRoute =
     path: '/practice/vocabulary/courses/$courseId',
     getParentRoute: () => AuthRouteRoute,
   } as any)
+const AuthPracticeVocabularyGroupsGroupIdRoute =
+  AuthPracticeVocabularyGroupsGroupIdRouteImport.update({
+    id: '/practice/vocabulary/groups/$groupId',
+    path: '/practice/vocabulary/groups/$groupId',
+    getParentRoute: () => AuthRouteRoute,
+  } as any)
 const AuthLearnQuizzesAttemptAttemptIdDetailRoute =
   AuthLearnQuizzesAttemptAttemptIdDetailRouteImport.update({
     id: '/detail',
@@ -189,6 +216,7 @@ export interface FileRoutesByFullPath {
   '/verify-email': typeof VerifyEmailRoute
   '/history': typeof AuthHistoryRoute
   '/onboarding': typeof AuthOnboardingRoute
+  '/placement-test': typeof AuthPlacementTestRoute
   '/schedule': typeof AuthScheduleRoute
   '/classes/$classId': typeof AuthClassesClassIdRoute
   '/practice/$skill': typeof AuthPracticeSkillRoute
@@ -202,10 +230,13 @@ export interface FileRoutesByFullPath {
   '/learn/quizzes/$assignmentId': typeof AuthLearnQuizzesAssignmentIdRoute
   '/practice/vocabulary/$deckId': typeof AuthPracticeVocabularyDeckIdRouteWithChildren
   '/practice/vocabulary/': typeof AuthPracticeVocabularyIndexRoute
+  '/classes/$classId/materials/$materialId': typeof AuthClassesClassIdMaterialsMaterialIdRoute
+  '/classes/$classId/sessions/$date': typeof AuthClassesClassIdSessionsDateRoute
   '/learn/quizzes/attempt/$attemptId': typeof AuthLearnQuizzesAttemptAttemptIdRouteWithChildren
   '/learn/quizzes/practice/$testId': typeof AuthLearnQuizzesPracticeTestIdRoute
   '/practice/vocabulary/$deckId/session': typeof AuthPracticeVocabularyDeckIdSessionRoute
   '/practice/vocabulary/courses/$courseId': typeof AuthPracticeVocabularyCoursesCourseIdRoute
+  '/practice/vocabulary/groups/$groupId': typeof AuthPracticeVocabularyGroupsGroupIdRoute
   '/practice/vocabulary/courses/': typeof AuthPracticeVocabularyCoursesIndexRoute
   '/learn/quizzes/attempt/$attemptId/detail': typeof AuthLearnQuizzesAttemptAttemptIdDetailRoute
 }
@@ -216,6 +247,7 @@ export interface FileRoutesByTo {
   '/verify-email': typeof VerifyEmailRoute
   '/history': typeof AuthHistoryRoute
   '/onboarding': typeof AuthOnboardingRoute
+  '/placement-test': typeof AuthPlacementTestRoute
   '/schedule': typeof AuthScheduleRoute
   '/': typeof AuthIndexRoute
   '/classes/$classId': typeof AuthClassesClassIdRoute
@@ -230,10 +262,13 @@ export interface FileRoutesByTo {
   '/learn/quizzes/$assignmentId': typeof AuthLearnQuizzesAssignmentIdRoute
   '/practice/vocabulary/$deckId': typeof AuthPracticeVocabularyDeckIdRouteWithChildren
   '/practice/vocabulary': typeof AuthPracticeVocabularyIndexRoute
+  '/classes/$classId/materials/$materialId': typeof AuthClassesClassIdMaterialsMaterialIdRoute
+  '/classes/$classId/sessions/$date': typeof AuthClassesClassIdSessionsDateRoute
   '/learn/quizzes/attempt/$attemptId': typeof AuthLearnQuizzesAttemptAttemptIdRouteWithChildren
   '/learn/quizzes/practice/$testId': typeof AuthLearnQuizzesPracticeTestIdRoute
   '/practice/vocabulary/$deckId/session': typeof AuthPracticeVocabularyDeckIdSessionRoute
   '/practice/vocabulary/courses/$courseId': typeof AuthPracticeVocabularyCoursesCourseIdRoute
+  '/practice/vocabulary/groups/$groupId': typeof AuthPracticeVocabularyGroupsGroupIdRoute
   '/practice/vocabulary/courses': typeof AuthPracticeVocabularyCoursesIndexRoute
   '/learn/quizzes/attempt/$attemptId/detail': typeof AuthLearnQuizzesAttemptAttemptIdDetailRoute
 }
@@ -246,6 +281,7 @@ export interface FileRoutesById {
   '/verify-email': typeof VerifyEmailRoute
   '/_auth/history': typeof AuthHistoryRoute
   '/_auth/onboarding': typeof AuthOnboardingRoute
+  '/_auth/placement-test': typeof AuthPlacementTestRoute
   '/_auth/schedule': typeof AuthScheduleRoute
   '/_auth/': typeof AuthIndexRoute
   '/_auth/classes/$classId': typeof AuthClassesClassIdRoute
@@ -260,10 +296,13 @@ export interface FileRoutesById {
   '/_auth/learn/quizzes/$assignmentId': typeof AuthLearnQuizzesAssignmentIdRoute
   '/_auth/practice/vocabulary/$deckId': typeof AuthPracticeVocabularyDeckIdRouteWithChildren
   '/_auth/practice/vocabulary/': typeof AuthPracticeVocabularyIndexRoute
+  '/_auth/classes/$classId_/materials/$materialId': typeof AuthClassesClassIdMaterialsMaterialIdRoute
+  '/_auth/classes/$classId_/sessions/$date': typeof AuthClassesClassIdSessionsDateRoute
   '/_auth/learn/quizzes/attempt/$attemptId': typeof AuthLearnQuizzesAttemptAttemptIdRouteWithChildren
   '/_auth/learn/quizzes/practice/$testId': typeof AuthLearnQuizzesPracticeTestIdRoute
   '/_auth/practice/vocabulary/$deckId/session': typeof AuthPracticeVocabularyDeckIdSessionRoute
   '/_auth/practice/vocabulary/courses/$courseId': typeof AuthPracticeVocabularyCoursesCourseIdRoute
+  '/_auth/practice/vocabulary/groups/$groupId': typeof AuthPracticeVocabularyGroupsGroupIdRoute
   '/_auth/practice/vocabulary/courses/': typeof AuthPracticeVocabularyCoursesIndexRoute
   '/_auth/learn/quizzes/attempt/$attemptId/detail': typeof AuthLearnQuizzesAttemptAttemptIdDetailRoute
 }
@@ -277,6 +316,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/history'
     | '/onboarding'
+    | '/placement-test'
     | '/schedule'
     | '/classes/$classId'
     | '/practice/$skill'
@@ -290,10 +330,13 @@ export interface FileRouteTypes {
     | '/learn/quizzes/$assignmentId'
     | '/practice/vocabulary/$deckId'
     | '/practice/vocabulary/'
+    | '/classes/$classId/materials/$materialId'
+    | '/classes/$classId/sessions/$date'
     | '/learn/quizzes/attempt/$attemptId'
     | '/learn/quizzes/practice/$testId'
     | '/practice/vocabulary/$deckId/session'
     | '/practice/vocabulary/courses/$courseId'
+    | '/practice/vocabulary/groups/$groupId'
     | '/practice/vocabulary/courses/'
     | '/learn/quizzes/attempt/$attemptId/detail'
   fileRoutesByTo: FileRoutesByTo
@@ -304,6 +347,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/history'
     | '/onboarding'
+    | '/placement-test'
     | '/schedule'
     | '/'
     | '/classes/$classId'
@@ -318,10 +362,13 @@ export interface FileRouteTypes {
     | '/learn/quizzes/$assignmentId'
     | '/practice/vocabulary/$deckId'
     | '/practice/vocabulary'
+    | '/classes/$classId/materials/$materialId'
+    | '/classes/$classId/sessions/$date'
     | '/learn/quizzes/attempt/$attemptId'
     | '/learn/quizzes/practice/$testId'
     | '/practice/vocabulary/$deckId/session'
     | '/practice/vocabulary/courses/$courseId'
+    | '/practice/vocabulary/groups/$groupId'
     | '/practice/vocabulary/courses'
     | '/learn/quizzes/attempt/$attemptId/detail'
   id:
@@ -333,6 +380,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/_auth/history'
     | '/_auth/onboarding'
+    | '/_auth/placement-test'
     | '/_auth/schedule'
     | '/_auth/'
     | '/_auth/classes/$classId'
@@ -347,10 +395,13 @@ export interface FileRouteTypes {
     | '/_auth/learn/quizzes/$assignmentId'
     | '/_auth/practice/vocabulary/$deckId'
     | '/_auth/practice/vocabulary/'
+    | '/_auth/classes/$classId_/materials/$materialId'
+    | '/_auth/classes/$classId_/sessions/$date'
     | '/_auth/learn/quizzes/attempt/$attemptId'
     | '/_auth/learn/quizzes/practice/$testId'
     | '/_auth/practice/vocabulary/$deckId/session'
     | '/_auth/practice/vocabulary/courses/$courseId'
+    | '/_auth/practice/vocabulary/groups/$groupId'
     | '/_auth/practice/vocabulary/courses/'
     | '/_auth/learn/quizzes/attempt/$attemptId/detail'
   fileRoutesById: FileRoutesById
@@ -419,6 +470,13 @@ declare module '@tanstack/react-router' {
       path: '/onboarding'
       fullPath: '/onboarding'
       preLoaderRoute: typeof AuthOnboardingRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/_auth/placement-test': {
+      id: '/_auth/placement-test'
+      path: '/placement-test'
+      fullPath: '/placement-test'
+      preLoaderRoute: typeof AuthPlacementTestRouteImport
       parentRoute: typeof AuthRouteRoute
     }
     '/_auth/schedule': {
@@ -512,6 +570,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthPracticeVocabularyDeckIdRouteImport
       parentRoute: typeof AuthRouteRoute
     }
+    '/_auth/classes/$classId_/materials/$materialId': {
+      id: '/_auth/classes/$classId_/materials/$materialId'
+      path: '/classes/$classId/materials/$materialId'
+      fullPath: '/classes/$classId/materials/$materialId'
+      preLoaderRoute: typeof AuthClassesClassIdMaterialsMaterialIdRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/_auth/classes/$classId_/sessions/$date': {
+      id: '/_auth/classes/$classId_/sessions/$date'
+      path: '/classes/$classId/sessions/$date'
+      fullPath: '/classes/$classId/sessions/$date'
+      preLoaderRoute: typeof AuthClassesClassIdSessionsDateRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
     '/_auth/learn/quizzes/attempt/$attemptId': {
       id: '/_auth/learn/quizzes/attempt/$attemptId'
       path: '/learn/quizzes/attempt/$attemptId'
@@ -545,6 +617,13 @@ declare module '@tanstack/react-router' {
       path: '/practice/vocabulary/courses/$courseId'
       fullPath: '/practice/vocabulary/courses/$courseId'
       preLoaderRoute: typeof AuthPracticeVocabularyCoursesCourseIdRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/_auth/practice/vocabulary/groups/$groupId': {
+      id: '/_auth/practice/vocabulary/groups/$groupId'
+      path: '/practice/vocabulary/groups/$groupId'
+      fullPath: '/practice/vocabulary/groups/$groupId'
+      preLoaderRoute: typeof AuthPracticeVocabularyGroupsGroupIdRouteImport
       parentRoute: typeof AuthRouteRoute
     }
     '/_auth/learn/quizzes/attempt/$attemptId/detail': {
@@ -590,6 +669,7 @@ const AuthLearnQuizzesAttemptAttemptIdRouteWithChildren =
 interface AuthRouteRouteChildren {
   AuthHistoryRoute: typeof AuthHistoryRoute
   AuthOnboardingRoute: typeof AuthOnboardingRoute
+  AuthPlacementTestRoute: typeof AuthPlacementTestRoute
   AuthScheduleRoute: typeof AuthScheduleRoute
   AuthIndexRoute: typeof AuthIndexRoute
   AuthClassesClassIdRoute: typeof AuthClassesClassIdRoute
@@ -604,15 +684,19 @@ interface AuthRouteRouteChildren {
   AuthLearnQuizzesAssignmentIdRoute: typeof AuthLearnQuizzesAssignmentIdRoute
   AuthPracticeVocabularyDeckIdRoute: typeof AuthPracticeVocabularyDeckIdRouteWithChildren
   AuthPracticeVocabularyIndexRoute: typeof AuthPracticeVocabularyIndexRoute
+  AuthClassesClassIdMaterialsMaterialIdRoute: typeof AuthClassesClassIdMaterialsMaterialIdRoute
+  AuthClassesClassIdSessionsDateRoute: typeof AuthClassesClassIdSessionsDateRoute
   AuthLearnQuizzesAttemptAttemptIdRoute: typeof AuthLearnQuizzesAttemptAttemptIdRouteWithChildren
   AuthLearnQuizzesPracticeTestIdRoute: typeof AuthLearnQuizzesPracticeTestIdRoute
   AuthPracticeVocabularyCoursesCourseIdRoute: typeof AuthPracticeVocabularyCoursesCourseIdRoute
+  AuthPracticeVocabularyGroupsGroupIdRoute: typeof AuthPracticeVocabularyGroupsGroupIdRoute
   AuthPracticeVocabularyCoursesIndexRoute: typeof AuthPracticeVocabularyCoursesIndexRoute
 }
 
 const AuthRouteRouteChildren: AuthRouteRouteChildren = {
   AuthHistoryRoute: AuthHistoryRoute,
   AuthOnboardingRoute: AuthOnboardingRoute,
+  AuthPlacementTestRoute: AuthPlacementTestRoute,
   AuthScheduleRoute: AuthScheduleRoute,
   AuthIndexRoute: AuthIndexRoute,
   AuthClassesClassIdRoute: AuthClassesClassIdRoute,
@@ -628,11 +712,16 @@ const AuthRouteRouteChildren: AuthRouteRouteChildren = {
   AuthPracticeVocabularyDeckIdRoute:
     AuthPracticeVocabularyDeckIdRouteWithChildren,
   AuthPracticeVocabularyIndexRoute: AuthPracticeVocabularyIndexRoute,
+  AuthClassesClassIdMaterialsMaterialIdRoute:
+    AuthClassesClassIdMaterialsMaterialIdRoute,
+  AuthClassesClassIdSessionsDateRoute: AuthClassesClassIdSessionsDateRoute,
   AuthLearnQuizzesAttemptAttemptIdRoute:
     AuthLearnQuizzesAttemptAttemptIdRouteWithChildren,
   AuthLearnQuizzesPracticeTestIdRoute: AuthLearnQuizzesPracticeTestIdRoute,
   AuthPracticeVocabularyCoursesCourseIdRoute:
     AuthPracticeVocabularyCoursesCourseIdRoute,
+  AuthPracticeVocabularyGroupsGroupIdRoute:
+    AuthPracticeVocabularyGroupsGroupIdRoute,
   AuthPracticeVocabularyCoursesIndexRoute:
     AuthPracticeVocabularyCoursesIndexRoute,
 }

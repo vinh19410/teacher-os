@@ -292,4 +292,58 @@ describe("TimeInput24h (#572)", () => {
 		expect(onInvalid).toHaveBeenLastCalledWith(false);
 		expect(input.value).toBe("21:00");
 	});
+
+	it("clears aria-invalid and notifies onInvalidChange(false) when value updates externally", () => {
+		const onDateInvalid = vi.fn();
+		const { rerender } = render(
+			<DatePickerInput
+				data-testid="ext-date"
+				value="2026-11-01"
+				onChange={vi.fn()}
+				onInvalidChange={onDateInvalid}
+			/>,
+		);
+		const dateInput = screen.getByTestId("ext-date") as HTMLInputElement;
+		fireEvent.change(dateInput, { target: { value: "99/99" } });
+		expect(onDateInvalid).toHaveBeenLastCalledWith(true);
+		expect(dateInput.getAttribute("aria-invalid")).toBe("true");
+
+		rerender(
+			<DatePickerInput
+				data-testid="ext-date"
+				value="2026-11-10"
+				onChange={vi.fn()}
+				onInvalidChange={onDateInvalid}
+			/>,
+		);
+		expect(onDateInvalid).toHaveBeenLastCalledWith(false);
+		expect(dateInput.getAttribute("aria-invalid")).toBeNull();
+		expect(dateInput.value).toBe("10/11/2026");
+
+		const onTimeInvalid = vi.fn();
+		rerender(
+			<TimeInput24h
+				data-testid="ext-time"
+				value="19:00"
+				onChange={vi.fn()}
+				onInvalidChange={onTimeInvalid}
+			/>,
+		);
+		const timeInput = screen.getByTestId("ext-time") as HTMLInputElement;
+		fireEvent.change(timeInput, { target: { value: "99:99" } });
+		expect(onTimeInvalid).toHaveBeenLastCalledWith(true);
+		expect(timeInput.getAttribute("aria-invalid")).toBe("true");
+
+		rerender(
+			<TimeInput24h
+				data-testid="ext-time"
+				value="20:30"
+				onChange={vi.fn()}
+				onInvalidChange={onTimeInvalid}
+			/>,
+		);
+		expect(onTimeInvalid).toHaveBeenLastCalledWith(false);
+		expect(timeInput.getAttribute("aria-invalid")).toBeNull();
+		expect(timeInput.value).toBe("20:30");
+	});
 });

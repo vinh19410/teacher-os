@@ -1,4 +1,8 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { TestBuilderShell } from "@/components/assignment-tests/test-builder-shell";
 import { Card } from "@/components/ui/card";
 import { PageHead } from "@/components/ui/page-head";
@@ -11,8 +15,9 @@ export const Route = createFileRoute("/_auth/assignments/tests/$id")({
 			<p className="mb-2 text-sm">Không tìm thấy bộ đề.</p>
 			<Link
 				to="/assignments"
-				className="text-muted-foreground text-xs transition-colors hover:text-primary"
+				className={backButtonVariants({ className: "mt-4" })}
 			>
+				<BackButtonIcon />
 				Về trang Bài tập
 			</Link>
 		</Card>
@@ -28,12 +33,10 @@ function EditAssignmentTestRoute() {
 		<div>
 			<nav
 				aria-label="Breadcrumb"
-				className="mb-3 flex items-center gap-2 text-muted-foreground text-xs"
+				className="mb-4 flex flex-wrap items-center gap-2 text-muted-foreground text-sm"
 			>
-				<Link
-					to="/assignments"
-					className="underline-offset-[3px] transition-colors hover:text-primary hover:underline"
-				>
+				<Link to="/assignments" className={backButtonVariants()}>
+					<BackButtonIcon />
 					Bài tập
 				</Link>
 				<span aria-hidden="true">›</span>

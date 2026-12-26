@@ -1,27 +1,44 @@
 import { Link } from "@tanstack/react-router";
-import type {
-	StudentClass,
-	StudentScheduleLesson,
+import {
+	classTypeUsesBand,
+	RECORDING_RETENTION_DAYS,
+	type StudentClass,
+	type StudentScheduleLesson,
 } from "@teacher-os/api/contracts";
 import { formatSchedule } from "@teacher-os/api/format-schedule";
 import {
 	vietnamSessionEndMs,
 	vietnamTodayISO,
 } from "@teacher-os/api/vietnam-date";
+import { buttonVariants } from "@teacher-os/ui/components/button";
+import {
+	formatRecordingExpiryVN,
+	RecordingPlayerModal,
+} from "@teacher-os/ui/components/recording-player-modal";
 import {
 	Check,
 	CircleDashed,
 	Clock,
 	GraduationCap,
+	PlayCircle,
 	Sparkles,
 	UserRound,
 	X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
+import { RecordingPassword } from "@/components/class/recording-password";
+import { ZoomJoinButton } from "@/components/class/zoom-join-button";
 import { OverviewEmptyState } from "@/components/overview/empty-state";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
+import { resolveStudentAttendanceBadge } from "@/lib/lesson-attendance-badge";
 import {
+	getActiveStudentOrgId,
+	studentSessionRecordingVideoUrl,
+} from "@/lib/repos/student";
+import { subscribeActiveStudentOrg } from "@/lib/student-org-storage";
+import {
+	formatShortDayMonth,
 	formatVietnamDateFromISO,
 	VI_DAY_NAMES,
 } from "@/lib/vietnam-display-date";
@@ -68,6 +85,11 @@ const LESSON_STATUS_CONFIG: Record<
 		variant: "outline",
 		badgeClass: "text-muted-foreground",
 	},
+	paused_upcoming: {
+		label: "Tạm hoãn",
+		variant: "outline",
+		badgeClass: "text-muted-foreground",
+	},
 };
 
 export function isSessionEnded(
@@ -109,6 +131,18 @@ export function StudentScheduleView({
 }: StudentScheduleViewProps) {
 	const [currentNow] = useState(() => now ?? new Date());
 	const todayISO = vietnamTodayISO(currentNow);
+	useSyncExternalStore(
+		subscribeActiveStudentOrg,
+		getActiveStudentOrgId,
+		getActiveStudentOrgId,
+	);
+	const [activeRecording, setActiveRecording] = useState<{
+		classId: string;
+		date: string;
+		title: string;
+		subtitle: string;
+		expiresAt: string | null;
+	} | null>(null);
 
 	const [internalTab, setInternalTab] = useState<ScheduleTab>("upcoming");
 	const activeTab = controlledTab ?? internalTab;
@@ -134,6 +168,12 @@ export function StudentScheduleView({
 	};
 
 	// Lọc danh sách bài học theo lớp đang chọn trước
+	const pausedClassIds = useMemo(
+		() =>
+			new Set(classes.filter((c) => c.status === "paused").map((c) => c.id)),
+		[classes],
+	);
+
 	const scopedLessons = useMemo(() => {
 		return resolvedClassId === "all"
 			? lessons
@@ -144,13 +184,14 @@ export function StudentScheduleView({
 	const nextSessionId = useMemo(() => {
 		const next = scopedLessons.find(
 			(l) =>
+				!pausedClassIds.has(l.classId) &&
 				l.date != null &&
 				l.date >= todayISO &&
 				l.status === "upcoming" &&
 				!isSessionEnded(l, currentNow),
 		);
 		return next?.id ?? null;
-	}, [scopedLessons, todayISO, currentNow]);
+	}, [scopedLessons, pausedClassIds, todayISO, currentNow]);
 	// Phân loại và đếm số lượng cho từng tab
 	const { categorizedLessons, tabCounts } = useMemo(() => {
 		const counts: Record<ScheduleTab, number> = {
@@ -165,6 +206,18 @@ export function StudentScheduleView({
 		const completedList: StudentScheduleLesson[] = [];
 
 		for (const l of scopedLessons) {
+			if (pausedClassIds.has(l.classId)) {
+				if (
+					l.status === "completed" ||
+					l.status === "absent" ||
+					((l.status === "cancelled" || l.status === "holiday") &&
+						l.date != null &&
+						l.date < todayISO)
+				) {
+					completedList.push(l);
+				}
+				continue;
+			}
 			const ended = isSessionEnded(l, currentNow);
 
 			if (l.date != null) {
@@ -204,7 +257,7 @@ export function StudentScheduleView({
 			categorizedLessons: resultList,
 			tabCounts: counts,
 		};
-	}, [scopedLessons, currentNow, todayISO, activeTab]);
+	}, [scopedLessons, pausedClassIds, currentNow, todayISO, activeTab]);
 
 	return (
 		<div data-testid="student-schedule-page" className="space-y-8">
@@ -261,9 +314,14 @@ export function StudentScheduleView({
 												>
 													{cls.name}
 												</Link>
-												<span className="flex-none rounded-full bg-muted px-2 py-0.5 font-medium text-[11px] text-muted-foreground">
-													{cls.mode}
-												</span>
+												<div className="flex shrink-0 items-center gap-1.5">
+													{cls.status === "paused" && (
+														<Badge variant="secondary">Tạm dừng</Badge>
+													)}
+													<span className="flex-none rounded-full bg-muted px-2 py-0.5 font-medium text-[11px] text-muted-foreground">
+														{cls.mode}
+													</span>
+												</div>
 											</div>
 
 											<div className="space-y-1.5 text-sm">
@@ -287,7 +345,7 @@ export function StudentScheduleView({
 													</div>
 												)}
 
-												{cls.level && (
+												{classTypeUsesBand(cls.type) && cls.level && (
 													<div className="flex items-center gap-2 text-muted-foreground">
 														<GraduationCap
 															aria-hidden="true"
@@ -299,9 +357,13 @@ export function StudentScheduleView({
 											</div>
 										</div>
 
-										<div className="mt-4 border-border border-t pt-3 text-xs">
-											{cls.nextSession?.date ? (
-												<span className="text-muted-foreground">
+										<div className="mt-4 space-y-2.5 border-border border-t pt-3 text-xs">
+											{cls.status === "paused" ? (
+												<span className="block text-muted-foreground">
+													Lớp đang tạm dừng
+												</span>
+											) : cls.nextSession?.date ? (
+												<span className="block text-muted-foreground">
 													Buổi tới:{" "}
 													<strong className="font-semibold text-foreground">
 														{formatVietnamDateFromISO(cls.nextSession.date)}
@@ -311,10 +373,26 @@ export function StudentScheduleView({
 													</strong>
 												</span>
 											) : (
-												<span className="text-muted-foreground">
+												<span className="block text-muted-foreground">
 													Chưa có lịch buổi tới
 												</span>
 											)}
+											{cls.status !== "paused" &&
+												cls.nextSession &&
+												Boolean(
+													cls.nextSession.hasZoom ?? cls.nextSession.joinUrl,
+												) && (
+													<ZoomJoinButton
+														classId={cls.id}
+														date={cls.nextSession.date}
+														time={cls.nextSession.time}
+														dur={cls.nextSession.dur}
+														variant="default"
+														size="sm"
+														className="w-full"
+														nowMs={now?.getTime()}
+													/>
+												)}
 										</div>
 									</div>
 								);
@@ -470,26 +548,77 @@ export function StudentScheduleView({
 								<div className="grid gap-3">
 									{categorizedLessons.map((lesson) => {
 										const isNext = lesson.id === nextSessionId;
+										const isPausedClass = pausedClassIds.has(lesson.classId);
 										const isEnded = isSessionEnded(lesson, currentNow);
-										const displayStatus = isEnded ? "ended" : lesson.status;
+										const displayStatus =
+											isPausedClass && lesson.status === "upcoming"
+												? "paused_upcoming"
+												: isEnded
+													? "ended"
+													: lesson.status;
 
-										const statusConfig = LESSON_STATUS_CONFIG[
+										const baseStatusConfig = LESSON_STATUS_CONFIG[
 											displayStatus
 										] ?? {
 											label: displayStatus,
 											variant: "outline" as const,
 											badgeClass: "text-muted-foreground",
 										};
+										const statusConfig = resolveStudentAttendanceBadge(
+											lesson,
+											baseStatusConfig,
+										);
 
+										const isUnexcusedAbsent =
+											lesson.status === "completed" &&
+											lesson.attendance === "unexcused";
 										const StatusIcon =
-											displayStatus === "completed"
+											displayStatus === "completed" && !isUnexcusedAbsent
 												? Check
 												: displayStatus === "absent" ||
-														displayStatus === "cancelled"
+														displayStatus === "cancelled" ||
+														isUnexcusedAbsent
 													? X
 													: displayStatus === "ended"
 														? Clock
 														: CircleDashed;
+
+										const showZoomLink =
+											displayStatus === "upcoming" &&
+											Boolean(lesson.hasZoom ?? lesson.joinUrl);
+										const canShowRecording =
+											lesson.status !== "cancelled" &&
+											lesson.status !== "holiday";
+										const hasR2Video =
+											canShowRecording &&
+											lesson.date != null &&
+											Boolean(lesson.hasRecordingVideo) &&
+											lesson.recordingStatus !== "expired";
+										const showExternalRecordingLink =
+											canShowRecording &&
+											!hasR2Video &&
+											Boolean(lesson.recordingUrl);
+										const showExpiredRecording =
+											canShowRecording &&
+											!hasR2Video &&
+											!lesson.recordingUrl &&
+											lesson.recordingStatus === "expired";
+										const showPendingRecording =
+											!hasR2Video &&
+											!lesson.recordingUrl &&
+											lesson.recordingStatus === "pending" &&
+											(isEnded ||
+												lesson.status === "completed" ||
+												lesson.status === "absent");
+										const recordingExpiryLabel = hasR2Video
+											? formatRecordingExpiryVN(lesson.recordingExpiresAt)
+											: null;
+										const hasActions =
+											showZoomLink ||
+											hasR2Video ||
+											showExternalRecordingLink ||
+											showExpiredRecording ||
+											showPendingRecording;
 
 										return (
 											<div
@@ -502,7 +631,7 @@ export function StudentScheduleView({
 														: "border-border bg-card",
 												)}
 											>
-												<div className="flex items-start gap-3 sm:items-center">
+												<div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
 													<span
 														aria-hidden="true"
 														className={cn(
@@ -512,12 +641,14 @@ export function StudentScheduleView({
 															displayStatus === "absent" &&
 																"border-destructive bg-destructive text-white",
 															(displayStatus === "cancelled" ||
-																displayStatus === "ended") &&
+																displayStatus === "ended" ||
+																displayStatus === "paused_upcoming") &&
 																"bg-muted text-muted-foreground",
 															displayStatus !== "completed" &&
 																displayStatus !== "absent" &&
 																displayStatus !== "cancelled" &&
 																displayStatus !== "ended" &&
+																displayStatus !== "paused_upcoming" &&
 																"bg-background text-muted-foreground",
 															isNext && "ring-2 ring-primary ring-offset-2",
 														)}
@@ -541,6 +672,15 @@ export function StudentScheduleView({
 																	Buổi kế tiếp
 																</span>
 															)}
+															{lesson.makeupFromDate && (
+																<Badge
+																	variant="outline"
+																	className="text-[11px] tabular-nums"
+																>
+																	Buổi bù (từ{" "}
+																	{formatShortDayMonth(lesson.makeupFromDate)})
+																</Badge>
+															)}
 														</div>
 
 														<p className="truncate text-muted-foreground text-sm">
@@ -549,25 +689,129 @@ export function StudentScheduleView({
 													</div>
 												</div>
 
-												{/* Right Side: Thời gian và Badge trạng thái */}
-												<div className="flex items-center justify-between gap-4 border-border/50 border-t pt-2 sm:border-t-0 sm:pt-0">
-													<div className="text-left sm:text-right">
-														<span className="block font-medium text-foreground text-sm tabular-nums">
-															{lessonWeekdayOrDate(lesson)}
-														</span>
-														<span className="block text-muted-foreground text-xs tabular-nums">
-															{lesson.time} · {lesson.dur} phút
-														</span>
+												{/* Right Side: Thời gian, Badge trạng thái & Meet/Recording */}
+												<div className="flex flex-col gap-2.5 border-border/50 border-t pt-2 sm:flex-row sm:items-center sm:gap-4 sm:border-t-0 sm:pt-0">
+													<div className="flex items-center justify-between gap-4 sm:justify-end">
+														<div className="text-left sm:text-right">
+															<span className="block font-medium text-foreground text-sm tabular-nums">
+																{lessonWeekdayOrDate(lesson)}
+															</span>
+															<span className="block text-muted-foreground text-xs tabular-nums">
+																{lesson.time} · {lesson.dur} phút
+															</span>
+														</div>
+
+														<div className="flex-none">
+															<Badge
+																variant={statusConfig.variant}
+																className={statusConfig.badgeClass}
+															>
+																{statusConfig.label}
+															</Badge>
+														</div>
 													</div>
 
-													<div className="flex-none">
-														<Badge
-															variant={statusConfig.variant}
-															className={statusConfig.badgeClass}
-														>
-															{statusConfig.label}
-														</Badge>
-													</div>
+													{hasActions && (
+														<div className="flex flex-wrap items-center gap-2 sm:justify-end">
+															{showZoomLink && (
+																<ZoomJoinButton
+																	classId={lesson.classId}
+																	date={lesson.date}
+																	time={lesson.time}
+																	dur={lesson.dur}
+																	variant={isNext ? "default" : "outline"}
+																	size="sm"
+																	className="max-w-full"
+																	nowMs={now?.getTime()}
+																/>
+															)}
+															{hasR2Video && lesson.date && (
+																<button
+																	type="button"
+																	onClick={() => {
+																		if (!lesson.date) return;
+																		setActiveRecording({
+																			classId: lesson.classId,
+																			date: lesson.date,
+																			title: lesson.topic
+																				? `${lesson.className} — ${lesson.topic}`
+																				: `Recording — ${lesson.className}`,
+																			subtitle: `${lessonWeekdayOrDate(lesson)} · ${lesson.time}`,
+																			expiresAt:
+																				lesson.recordingExpiresAt ?? null,
+																		});
+																	}}
+																	className={cn(
+																		buttonVariants({
+																			variant: "outline",
+																			size: "sm",
+																		}),
+																		"max-w-full whitespace-normal text-center focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0",
+																	)}
+																>
+																	<PlayCircle
+																		aria-hidden="true"
+																		className="size-3.5"
+																	/>
+																	Xem recording
+																</button>
+															)}
+															{hasR2Video && recordingExpiryLabel && (
+																<span className="text-muted-foreground text-xs tabular-nums">
+																	Lưu đến {recordingExpiryLabel}
+																</span>
+															)}
+															{showExternalRecordingLink &&
+																lesson.recordingUrl && (
+																	<a
+																		href={lesson.recordingUrl}
+																		target="_blank"
+																		rel="noopener noreferrer"
+																		className={cn(
+																			buttonVariants({
+																				variant: "outline",
+																				size: "sm",
+																			}),
+																			"max-w-full whitespace-normal text-center focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0",
+																		)}
+																	>
+																		<PlayCircle
+																			aria-hidden="true"
+																			className="size-3.5"
+																		/>
+																		Xem recording
+																	</a>
+																)}
+															{showExternalRecordingLink &&
+																lesson.recordingUrl &&
+																lesson.recordingPassword && (
+																	<RecordingPassword
+																		password={lesson.recordingPassword}
+																	/>
+																)}
+															{showExpiredRecording && (
+																<Badge
+																	variant="outline"
+																	className="text-muted-foreground"
+																>
+																	Recording đã hết hạn (
+																	{RECORDING_RETENTION_DAYS} ngày)
+																</Badge>
+															)}
+															{showPendingRecording && (
+																<Badge
+																	variant="outline"
+																	className="text-muted-foreground"
+																>
+																	<Clock
+																		aria-hidden="true"
+																		className="size-3"
+																	/>
+																	Đang chờ recording
+																</Badge>
+															)}
+														</div>
+													)}
 												</div>
 											</div>
 										);
@@ -577,6 +821,19 @@ export function StudentScheduleView({
 						)}
 					</section>
 				</>
+			)}
+			{activeRecording !== null && (
+				<RecordingPlayerModal
+					open={true}
+					onClose={() => setActiveRecording(null)}
+					title={activeRecording.title}
+					subtitle={activeRecording.subtitle}
+					videoUrl={studentSessionRecordingVideoUrl(
+						activeRecording.classId,
+						activeRecording.date,
+					)}
+					expiresAt={activeRecording.expiresAt}
+				/>
 			)}
 		</div>
 	);

@@ -1,8 +1,8 @@
 import { mkdirSync } from "node:fs";
 import { type Client, createClient } from "@libsql/client";
 import { expect, type Page, test } from "@playwright/test";
-import { verifyStudentEmailFromMailLog } from "./helpers";
-import { STUDENT_ORIGIN, WEB_ORIGIN } from "./origins";
+import { signUpViaApi, verifyStudentEmailFromMailLog } from "./helpers";
+import { LMS_ORIGIN, STUDENT_BASE_URL, TEACHER_BASE_URL } from "./origins";
 
 /**
  * Vocab Independent Hub, Suggestion Lifecycle & Per-Student Progress E2E (#363).
@@ -27,10 +27,7 @@ const studentName = `Hub Student ${runToken}`;
 const className = `Hub Class ${runToken}`;
 const deckTitle1 = `TOEIC cơ bản ${runToken}`;
 const deckTitle2 = `IELTS Extra ${runToken}`;
-const SCREENSHOT_DIR = new URL(
-	"../../../plans/261019-0323-vocab-independent-hub/reports/screenshots",
-	import.meta.url,
-).pathname;
+const REPORT_DIR = new URL("../../../plans/reports", import.meta.url).pathname;
 
 function openDb(): Client {
 	const client = createClient({
@@ -41,15 +38,12 @@ function openDb(): Client {
 }
 
 async function signInTeacher(page: Page): Promise<void> {
-	await page.goto(`${WEB_ORIGIN}/login`);
+	await page.goto(`${LMS_ORIGIN}/login`);
 	await page.locator("#tab-signin").click();
-	await page.locator("#si-email").fill(teacherEmail);
-	await page.locator("#si-password").fill(PASSWORD);
-	await page
-		.locator("#panel-signin")
-		.getByRole("button", { name: "Sign in" })
-		.click();
-	await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
+	await page.locator("#signin-email").fill(teacherEmail);
+	await page.locator("#signin-password").fill(PASSWORD);
+	await page.locator("#panel-signin button[type='submit']").click();
+	await expect(page).toHaveURL(/\/teacher\/dashboard/, { timeout: 30_000 });
 }
 
 test.describe
@@ -63,13 +57,12 @@ test.describe
 		test("teacher creates independent decks in /vocab hub (not shown in class tab) and suggests to student", async ({
 			page,
 		}) => {
-			// 1) Teacher signs up through real UI (bootstraps org + membership)
-			await page.goto(`${WEB_ORIGIN}/login`);
-			await page.locator("#su-name").fill("Hub Teacher");
-			await page.locator("#su-email").fill(teacherEmail);
-			await page.locator("#su-password").fill(PASSWORD);
-			await page.getByRole("button", { name: "Create account" }).click();
-			await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
+			// 1) Teacher signs up via API (promotes to verified teacher + bootstraps org)
+			await signUpViaApi(page, {
+				name: "Hub Teacher",
+				email: teacherEmail,
+				password: PASSWORD,
+			});
 
 			// 2) Seed a class and a student (NOT enrolled in the class) in the teacher's org
 			const db = openDb();
@@ -114,7 +107,7 @@ test.describe
 
 			// Reload so teacher kernel snapshot picks up the seeded class and student
 			await page.reload();
-			await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
+			await expect(page).toHaveURL(/\/teacher\/dashboard/, { timeout: 30_000 });
 
 			// 3) Navigate to /vocab via sidebar "Từ vựng"
 			const sidebarVocabLink = page
@@ -177,7 +170,7 @@ test.describe
 				await row
 					.getByLabel("Nghĩa tiếng Việt", { exact: false })
 					.fill(translation);
-				await row.locator("button", { hasText: "Thêm" }).click();
+				await row.getByTestId(`vocab-save-word-${draftId}`).click();
 				await expect(page.getByTestId(`vocab-word-row-${draftId}`)).toHaveCount(
 					0,
 					{ timeout: 20_000 },
@@ -224,7 +217,7 @@ test.describe
 			await page.getByTestId("vocab-suggest-close").click();
 
 			// 5) Verify independent decks do NOT appear in class's "Từ vựng" tab
-			await page.goto(`${WEB_ORIGIN}/classes/${classId}`);
+			await page.goto(`${TEACHER_BASE_URL}/classes/${classId}`);
 			await page.getByRole("tab", { name: "Từ vựng" }).click();
 			await expect(page.getByTestId(`vocab-deck-row-${deckId1}`)).toHaveCount(
 				0,
@@ -238,11 +231,13 @@ test.describe
 			page,
 		}) => {
 			// 1) Student signs up and verifies email
-			await page.goto(`${STUDENT_ORIGIN}/login`);
+			await page.goto(`${LMS_ORIGIN}/login`);
 			await page.locator("#tab-signup").click();
 			await page.locator("#signup-name").fill(studentName);
 			await page.locator("#signup-email").fill(studentEmail);
 			await page.locator("#signup-password").fill(PASSWORD);
+			await page.locator("#signup-confirm-password").fill(PASSWORD);
+			await page.locator("#signup-accept-terms").check();
 			await page.locator("#panel-signup button[type='submit']").click();
 			await expect(page.getByText("Email chưa được xác thực")).toBeVisible({
 				timeout: 15_000,
@@ -250,9 +245,9 @@ test.describe
 			await verifyStudentEmailFromMailLog(page, studentEmail);
 			await expect(page.getByTestId("vocab-home-entry")).toBeVisible();
 
-			// 2) Student opens /practice/vocabulary -> sees "Gợi ý cho bạn" with both suggestions
+			// 2) Student opens /student/practice/vocabulary -> sees "Gợi ý cho bạn" with both suggestions
 			await page.getByTestId("vocab-home-entry").click();
-			await expect(page).toHaveURL(`${STUDENT_ORIGIN}/practice/vocabulary`);
+			await expect(page).toHaveURL(`${STUDENT_BASE_URL}/practice/vocabulary`);
 			await expect(page.getByTestId("vocab-overview-page")).toBeVisible();
 			await expect(page.getByTestId("vocab-suggestions-section")).toBeVisible();
 			await expect(page.getByTestId("vocab-suggestions-section")).toContainText(
@@ -266,7 +261,6 @@ test.describe
 			);
 
 			// Check 3 viewports on student /practice/vocabulary with suggestions visible
-			mkdirSync(SCREENSHOT_DIR, { recursive: true });
 			for (const vp of [
 				{ width: 1440, height: 900 },
 				{ width: 768, height: 1024 },
@@ -282,11 +276,6 @@ test.describe
 					hasOverflow,
 					`student /practice/vocabulary overflow at ${vp.width}x${vp.height}`,
 				).toBe(false);
-				if (vp.width === 1440) {
-					await page.screenshot({
-						path: `${SCREENSHOT_DIR}/vocab-student-suggestions-1440x900.png`,
-					});
-				}
 			}
 			await page.setViewportSize({ width: 1280, height: 720 });
 
@@ -298,12 +287,12 @@ test.describe
 				page.getByTestId("vocab-suggestions-section"),
 			).not.toContainText(deckTitle2);
 
-			// 4) Accept 1st suggestion ("Bắt đầu học") -> navigates to /practice/vocabulary/$deckId1
+			// 4) Accept 1st suggestion ("Bắt đầu học") -> navigates to /student/practice/vocabulary/$deckId1
 			await page
 				.getByRole("button", { name: `Bắt đầu học ${deckTitle1}` })
 				.click();
 			await expect(page).toHaveURL(
-				`${STUDENT_ORIGIN}/practice/vocabulary/${deckId1}`,
+				`${STUDENT_BASE_URL}/practice/vocabulary/${deckId1}`,
 			);
 			await expect(page.getByTestId("vocab-deck-detail")).toBeVisible();
 			await expect(page.getByTestId("vocab-deck-title")).toHaveText(deckTitle1);
@@ -429,7 +418,7 @@ test.describe
 			await page.getByTestId("vocab-summary-back").click();
 
 			// Back to overview -> deck card has badge "Gợi ý" and learnedCount = 1 (level >= 2)
-			await page.getByRole("link", { name: "← Danh sách bộ từ" }).click();
+			await page.getByRole("link", { name: "Danh sách bộ từ" }).click();
 			await expect(page.getByTestId("vocab-overview-page")).toBeVisible();
 			await expect(page.getByTestId(`vocab-deck-source-${deckId1}`)).toHaveText(
 				"Gợi ý",
@@ -441,65 +430,50 @@ test.describe
 			page,
 		}) => {
 			await signInTeacher(page);
-			await page.goto(`${WEB_ORIGIN}/vocab`);
+			await page.goto(`${TEACHER_BASE_URL}/vocab`);
 
-			// Switch to "Tiến độ" tab
+			// Switch to "Tiến độ" tab -> defaults to "Chưa xếp lớp" for the unenrolled student
 			await page.getByRole("tab", { name: "Tiến độ" }).click();
 			await expect(page.getByTestId("vocab-progress-tab")).toBeVisible();
+			await expect(page.getByTestId("vocab-progress-class-select")).toHaveValue(
+				"unassigned",
+			);
 
-			await page
-				.getByTestId("vocab-progress-student-select")
-				.selectOption(studentId);
+			// Open student detail sheet from class table
 			await expect(
-				page.getByTestId(`vocab-progress-deck-${deckId1}`),
+				page.getByTestId(`vocab-progress-student-row-${studentId}`),
+			).toBeVisible();
+			await page.getByTestId(`vocab-progress-student-row-${studentId}`).click();
+			const sheet = page.getByTestId("vocab-progress-sheet");
+			await expect(sheet).toBeVisible();
+			await expect(
+				sheet.getByTestId(`vocab-progress-deck-${deckId1}`),
 			).toBeVisible();
 			await expect(
-				page.getByTestId(`vocab-progress-deck-source-${deckId1}`),
+				sheet.getByTestId(`vocab-progress-deck-source-${deckId1}`),
 			).toHaveText("Gợi ý");
 			await expect(
-				page.getByTestId(`vocab-progress-deck-${deckId1}-level-2`),
+				sheet.getByTestId(`vocab-progress-deck-${deckId1}-level-2`),
 			).toContainText("1");
 			await expect(
-				page.getByTestId("vocab-progress-stat-learning"),
+				sheet.getByTestId("vocab-progress-stat-learning"),
 			).toContainText("3");
 			await expect(
-				page.getByTestId("vocab-progress-stat-activity7d"),
+				sheet.getByTestId("vocab-progress-stat-activity"),
 			).toContainText("4");
 
-			// Verify 3 viewports on teacher /vocab Progress tab + capture screenshots
-			for (const vp of [
-				{ width: 1440, height: 900 },
-				{ width: 768, height: 1024 },
-				{ width: 375, height: 812 },
-			]) {
-				await page.setViewportSize(vp);
-				const hasOverflow = await page.evaluate(
-					() =>
-						document.documentElement.scrollWidth >
-						document.documentElement.clientWidth,
-				);
-				expect(
-					hasOverflow,
-					`teacher /vocab progress overflow at ${vp.width}x${vp.height}`,
-				).toBe(false);
-				await page.screenshot({
-					path: `${SCREENSHOT_DIR}/vocab-hub-progress-${vp.width}x${vp.height}.png`,
-				});
-			}
-
-			// Switch back to "Bộ từ vựng" tab -> capture 3-viewport screenshots -> open suggest dialog -> revoke
-			await page.getByRole("tab", { name: "Bộ từ vựng" }).click();
-			for (const vp of [
-				{ width: 1440, height: 900 },
-				{ width: 768, height: 1024 },
-				{ width: 375, height: 812 },
-			]) {
-				await page.setViewportSize(vp);
-				await page.screenshot({
-					path: `${SCREENSHOT_DIR}/vocab-hub-decks-${vp.width}x${vp.height}.png`,
-				});
-			}
-			await page.setViewportSize({ width: 1280, height: 720 });
+			// Close sheet via Escape and verify inline "Từng học viên" + 30d toggle
+			await page.keyboard.press("Escape");
+			await expect(sheet).toBeHidden();
+			await page.getByTestId("vocab-progress-mode-student").click();
+			await expect(
+				page.getByTestId("vocab-progress-student-select"),
+			).toHaveValue(studentId);
+			await page.getByTestId("vocab-progress-range-30").click();
+			await expect(
+				page.getByTestId("vocab-progress-stat-activity"),
+			).toContainText("30 ngày");
+			await page.getByTestId("vocab-progress-range-7").click();
 
 			// Switch back to "Bộ từ vựng" tab -> open suggest dialog on deckId1 -> sees "Đã chấp nhận" -> clicks "Thu hồi"
 			await page.getByRole("tab", { name: "Bộ từ vựng" }).click();
@@ -516,8 +490,183 @@ test.describe
 			);
 			await page.getByTestId("vocab-suggest-close").click();
 
-			// Verify deckId1 is no longer in student's progress
+			// Verify staleTime: 0 refreshes overview and deckId1 is no longer in student's progress
 			await page.getByRole("tab", { name: "Tiến độ" }).click();
-			await expect(page.getByTestId("vocab-progress-empty")).toBeVisible();
+			const refreshedRow = page.getByTestId(
+				`vocab-progress-student-row-${studentId}`,
+			);
+			await expect(refreshedRow).toContainText("0 bộ từ · 0 từ");
+			await refreshedRow.click();
+			const refreshedSheet = page.getByTestId("vocab-progress-sheet");
+			await expect(
+				refreshedSheet.getByTestId("vocab-progress-empty"),
+			).toBeVisible();
+			await page.keyboard.press("Escape");
+		});
+
+		test("teacher class progress overview renders cleanly across 4 viewports (Light/Dark) without overflow", async ({
+			page,
+		}) => {
+			const db = openDb();
+			const enrolledStudent2Id = crypto.randomUUID();
+			const classDeckId = crypto.randomUUID();
+			const w1Id = crypto.randomUUID();
+			const w2Id = crypto.randomUUID();
+			const now = Date.now();
+			try {
+				await db.execute({
+					sql: "INSERT INTO student (id, org_id, name, email, onboarding_completed_at, created_at) VALUES (?,?,?,?,?,?)",
+					args: [
+						enrolledStudent2Id,
+						orgId,
+						"Nguyễn Minh Anh",
+						`minhanh.${runToken}@test.local`,
+						now,
+						now,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO enrollment (id, org_id, class_id, student_id, status, created_at) VALUES (?,?,?,?,?,?)",
+					args: [crypto.randomUUID(), orgId, classId, studentId, "active", now],
+				});
+				await db.execute({
+					sql: "INSERT INTO enrollment (id, org_id, class_id, student_id, status, created_at) VALUES (?,?,?,?,?,?)",
+					args: [
+						crypto.randomUUID(),
+						orgId,
+						classId,
+						enrolledStudent2Id,
+						"active",
+						now + 1,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_deck (id, org_id, class_id, title, lang, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+					args: [
+						classDeckId,
+						orgId,
+						classId,
+						"IELTS Environment",
+						"en",
+						now,
+						now,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_word (id, deck_id, word, translation, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+					args: [
+						w1Id,
+						classDeckId,
+						"biodiversity",
+						"đa dạng sinh học",
+						0,
+						now,
+						now,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_word (id, deck_id, word, translation, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+					args: [w2Id, classDeckId, "sustainability", "bền vững", 1, now, now],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_card (id, student_id, word_id, level, is_warning, state, interval_days, due_at, lapses, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+					args: [
+						crypto.randomUUID(),
+						enrolledStudent2Id,
+						w1Id,
+						4,
+						0,
+						"review",
+						7,
+						now - 1000,
+						0,
+						now,
+						now,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_review_log (id, student_id, card_id, deck_id, session_kind, grade, duration_ms, reviewed_at, word, translation) VALUES (?,?,?,?,?,?,?,?,?,?)",
+					args: [
+						crypto.randomUUID(),
+						enrolledStudent2Id,
+						"card-e2e-1",
+						classDeckId,
+						"review",
+						"good",
+						1000,
+						now,
+						"biodiversity",
+						"đa dạng sinh học",
+					],
+				});
+			} finally {
+				db.close();
+			}
+
+			await signInTeacher(page);
+			await page.goto(
+				`${TEACHER_BASE_URL}/vocab?tab=progress&classId=${encodeURIComponent(classId)}`,
+			);
+			await expect(page.getByTestId("vocab-progress-tab")).toBeVisible();
+			await expect(
+				page.getByTestId(`vocab-progress-student-row-${enrolledStudent2Id}`),
+			).toBeVisible();
+
+			if (process.env.CAPTURE_POT === "1") {
+				mkdirSync(REPORT_DIR, { recursive: true });
+			}
+
+			for (const vp of [
+				{ key: "1440", width: 1440, height: 900, capture: true },
+				{ key: "768", width: 768, height: 1024, capture: true },
+				{ key: "375", width: 375, height: 812, capture: true },
+				{ key: "320", width: 320, height: 568, capture: false },
+			] as const) {
+				await page.setViewportSize({ width: vp.width, height: vp.height });
+				for (const theme of ["light", "dark"] as const) {
+					await page.evaluate(
+						(isDark) =>
+							document.documentElement.classList.toggle("dark", isDark),
+						theme === "dark",
+					);
+					await page.waitForTimeout(120);
+					const hasOverflow = await page.evaluate(
+						() =>
+							document.documentElement.scrollWidth >
+							document.documentElement.clientWidth,
+					);
+					expect(
+						hasOverflow,
+						`teacher /vocab progress overflow (${theme}) at ${vp.width}x${vp.height}`,
+					).toBe(false);
+					if (process.env.CAPTURE_POT === "1" && vp.capture) {
+						await page.screenshot({
+							path: `${REPORT_DIR}/1122-vocab-progress-${vp.key}-${theme}.png`,
+						});
+					}
+				}
+			}
+			await page.evaluate(() =>
+				document.documentElement.classList.remove("dark"),
+			);
+
+			// Verify 30-day mode has zero horizontal overflow on narrow mobile viewports (375px & 320px)
+			await page.getByTestId("vocab-progress-range-30").click();
+			for (const vp of [
+				{ width: 375, height: 812 },
+				{ width: 320, height: 568 },
+			]) {
+				await page.setViewportSize(vp);
+				await page.waitForTimeout(80);
+				const hasOverflow30 = await page.evaluate(
+					() =>
+						document.documentElement.scrollWidth >
+						document.documentElement.clientWidth,
+				);
+				expect(
+					hasOverflow30,
+					`teacher /vocab progress 30d overflow at ${vp.width}x${vp.height}`,
+				).toBe(false);
+			}
 		});
 	});

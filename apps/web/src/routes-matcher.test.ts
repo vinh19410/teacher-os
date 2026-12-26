@@ -21,6 +21,7 @@ describe("routes-matcher", () => {
 			"/dashboard",
 			"/attendance",
 			"/profile",
+			"/changelog",
 			"/reports",
 			"/schedule",
 			"/tuition",
@@ -36,8 +37,11 @@ describe("routes-matcher", () => {
 			"/students",
 			"/leads",
 			"/placement-test",
+			"/courses",
 			"/syllabus",
 			"/vocab",
+			"/analytics",
+			"/templates",
 		];
 
 		for (const route of validStaticRoutes) {
@@ -83,6 +87,12 @@ describe("routes-matcher", () => {
 			// Prefix reasoning test "new"/"preview" vẫn match exact route ở trên.
 			expect(isValidAppRoute("/assignments/tests/new")).toBe(true);
 			expect(isValidAppRoute("/assignments/tests/preview")).toBe(true);
+			// Study pack detail route (#720): /assignments/packs/<packId>
+			expect(isValidAppRoute("/assignments/packs")).toBe(true);
+			expect(isValidAppRoute("/assignments/packs/")).toBe(true);
+			expect(isValidAppRoute("/assignments/packs/pack-123")).toBe(true);
+			expect(isValidAppRoute("/assignments/packs/pack-123/")).toBe(true);
+			expect(isValidAppRoute("/assignments/packs/pack-123/extra")).toBe(false);
 			// Trang chấm bài (#319): /grading/<attemptId> — một segment.
 			expect(isValidAppRoute("/grading/att-123")).toBe(true);
 			expect(isValidAppRoute("/grading/att-123/")).toBe(true);
@@ -97,6 +107,12 @@ describe("routes-matcher", () => {
 				isValidAppRoute("/tuition/6da91f92-1faf-40a6-ac57-09724ad29bf3/"),
 			).toBe(true);
 			expect(isValidAppRoute("/tuition/inv-1/extra")).toBe(false);
+			// Chi tiết nhóm bộ từ vựng: /vocab/groups/<groupId>
+			expect(isValidAppRoute("/vocab/groups/grp-123")).toBe(true);
+			expect(isValidAppRoute("/vocab/groups/grp-123/")).toBe(true);
+			expect(isValidAppRoute("/vocab/groups/grp-123?classId=cl-1")).toBe(true);
+			expect(isValidAppRoute("/vocab/groups")).toBe(false);
+			expect(isValidAppRoute("/vocab/groups/grp-123/extra")).toBe(false);
 		});
 
 		it("rejects non-existent pages reported in QC issue #113", () => {
@@ -141,7 +157,9 @@ describe("routes-matcher", () => {
 					.replace(/\$classId/g, "sample-id")
 					.replace(/\$syllabusId/g, "sample-id")
 					.replace(/\$assignmentId/g, "sample-id")
-					.replace(/\$invoiceId/g, "sample-id");
+					.replace(/\$packId/g, "sample-id")
+					.replace(/\$invoiceId/g, "sample-id")
+					.replace(/\$groupId/g, "sample-id");
 				expect(
 					isValidAppRoute(concretePath),
 					`Route "${path}" (resolved as "${concretePath}") should be recognized as valid`,

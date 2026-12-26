@@ -1,5 +1,6 @@
 import {
-	LIBRARY_AUDIO_MAX_BYTES,
+	deserializeVocabParaphrasePairs,
+	deserializeVocabSynonyms,
 	VOCAB_DURATION_MAX_MS,
 	VOCAB_ERROR_CODES,
 	type VocabOverview,
@@ -19,6 +20,7 @@ import {
 	type student,
 	vocabCard,
 	vocabDeck,
+	vocabGroup,
 	vocabLibraryCourse,
 	vocabLibraryDeck,
 	vocabLibraryWord,
@@ -31,6 +33,10 @@ import type { Context, Hono, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Db } from "../app";
 import { mediaObjectResponse } from "../lib/media-response";
+import {
+	proxyAllowedLibraryMedia,
+	serveStoredVocabAudio,
+} from "../lib/vocab/vocab-media";
 import {
 	ensureDeckCards,
 	loadPool,
@@ -69,10 +75,17 @@ async function loadOwnedSessionCard(
 			wordId: vocabWord.id,
 			deckId: vocabDeck.id,
 			word: vocabWord.word,
+			entryType: vocabWord.entryType,
 			translation: vocabWord.translation,
 			ipa: vocabWord.ipa,
+			pos: vocabWord.pos,
+			example: vocabWord.example,
 			audioKey: vocabWord.audioKey,
 			audioUrl: vocabWord.audioUrl,
+			imageKey: vocabWord.imageKey,
+			imageUrl: vocabWord.imageUrl,
+			synonyms: vocabWord.synonyms,
+			paraphrasePairs: vocabWord.paraphrasePairs,
 			level: vocabCard.level,
 			isWarning: vocabCard.isWarning,
 			state: vocabCard.state,
@@ -98,12 +111,20 @@ async function loadOwnedSessionCard(
 			wordId: row.wordId,
 			deckId: row.deckId,
 			word: row.word,
+			entryType: row.entryType === "chunk" ? "chunk" : "word",
 			translation: row.translation,
 			ipa: row.ipa ?? null,
+			pos: row.pos ?? null,
+			example: row.example ?? null,
 			audioKey: row.audioKey ?? null,
 			hasAudio:
 				(row.audioKey !== null && row.audioKey.trim().length > 0) ||
 				(row.audioUrl !== null && row.audioUrl.trim().length > 0),
+			hasImage:
+				(row.imageKey !== null && row.imageKey.trim().length > 0) ||
+				(row.imageUrl !== null && row.imageUrl.trim().length > 0),
+			synonyms: deserializeVocabSynonyms(row.synonyms),
+			paraphrasePairs: deserializeVocabParaphrasePairs(row.paraphrasePairs),
 			level: row.level,
 			isWarning: Boolean(row.isWarning),
 			state: row.state === "review" ? "review" : "new",
@@ -121,7 +142,11 @@ async function loadOwnedSessionCard(
 			word: vocabLibraryWord.word,
 			translation: vocabLibraryWord.translation,
 			ipa: vocabLibraryWord.ipa,
+			pos: vocabLibraryWord.pos,
+			sentenceEn: vocabLibraryWord.sentenceEn,
+			pictureUrl: vocabLibraryWord.pictureUrl,
 			audioUrl: vocabLibraryWord.audioUrl,
+			paraphrasePairs: vocabLibraryWord.paraphrasePairs,
 			level: vocabCard.level,
 			isWarning: vocabCard.isWarning,
 			state: vocabCard.state,
@@ -144,10 +169,16 @@ async function loadOwnedSessionCard(
 		wordId: libRow.wordId,
 		deckId: libRow.deckId,
 		word: libRow.word,
+		entryType: "word",
 		translation: libRow.translation,
 		ipa: libRow.ipa ?? null,
+		pos: libRow.pos ?? null,
+		example: libRow.sentenceEn ?? null,
 		audioKey: null,
 		hasAudio: libRow.audioUrl !== null && libRow.audioUrl.trim().length > 0,
+		hasImage: libRow.pictureUrl !== null && libRow.pictureUrl.trim().length > 0,
+		synonyms: [],
+		paraphrasePairs: deserializeVocabParaphrasePairs(libRow.paraphrasePairs),
 		level: libRow.level,
 		isWarning: Boolean(libRow.isWarning),
 		state: libRow.state === "review" ? "review" : "new",
@@ -162,128 +193,6 @@ function stripDeckId(
 ): VocabSessionCard {
 	const { deckId: _deckId, ...rest } = card;
 	return rest;
-}
-
-const ALLOWED_LIBRARY_AUDIO_ORIGIN_HOSTS: Record<string, true> = {
-	"mochien3.1-api.mochidemy.com": true,
-};
-const ALLOWED_LIBRARY_AUDIO_REDIRECT_HOSTS: Record<string, true> = {
-	"mochien3.1-api.mochidemy.com": true,
-	"mochien-server.mochidemy.com": true,
-};
-const LIBRARY_AUDIO_TIMEOUT_MS = 10_000;
-const MAX_AUDIO_REDIRECT_HOPS = 3;
-
-async function proxyRemoteAudio(
-	c: Context<VocabStudentEnv>,
-	audioUrl: string,
-): Promise<Response> {
-	const notFound = () =>
-		c.json(
-			{ error: "audio not found", code: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND },
-			404,
-		);
-
-	let parsedOrigin: URL;
-	try {
-		parsedOrigin = new URL(audioUrl);
-	} catch {
-		return notFound();
-	}
-
-	if (
-		parsedOrigin.protocol !== "https:" ||
-		!ALLOWED_LIBRARY_AUDIO_ORIGIN_HOSTS[parsedOrigin.hostname]
-	) {
-		return notFound();
-	}
-
-	try {
-		let currentUrl = parsedOrigin.toString();
-		let response: Response | null = null;
-
-		for (let hop = 0; hop <= MAX_AUDIO_REDIRECT_HOPS; hop++) {
-			const res = await fetch(currentUrl, {
-				method: "GET",
-				redirect: "follow",
-				signal: AbortSignal.timeout(LIBRARY_AUDIO_TIMEOUT_MS),
-			});
-			if (res.status >= 300 && res.status < 400) {
-				const location = res.headers.get("location");
-				if (!location || hop === MAX_AUDIO_REDIRECT_HOPS) {
-					return notFound();
-				}
-				const nextUrl = new URL(location, currentUrl);
-				if (
-					nextUrl.protocol !== "https:" ||
-					!ALLOWED_LIBRARY_AUDIO_REDIRECT_HOSTS[nextUrl.hostname]
-				) {
-					return notFound();
-				}
-				currentUrl = nextUrl.toString();
-				continue;
-			}
-			response = res;
-			break;
-		}
-
-		if (!response?.ok) {
-			return notFound();
-		}
-		if (response.url) {
-			try {
-				const finalUrl = new URL(response.url);
-				if (
-					finalUrl.protocol !== "https:" ||
-					!ALLOWED_LIBRARY_AUDIO_REDIRECT_HOSTS[finalUrl.hostname]
-				) {
-					return notFound();
-				}
-			} catch {
-				return notFound();
-			}
-		}
-
-		const rawContentType = (
-			response.headers.get("content-type") ?? ""
-		).toLowerCase();
-		const mimeType = rawContentType.split(";")[0]?.trim() ?? "";
-		if (!mimeType.startsWith("audio/")) {
-			return notFound();
-		}
-
-		const contentLengthHeader = response.headers.get("content-length");
-		if (contentLengthHeader) {
-			const declaredBytes = Number.parseInt(contentLengthHeader, 10);
-			if (
-				Number.isFinite(declaredBytes) &&
-				declaredBytes > LIBRARY_AUDIO_MAX_BYTES
-			) {
-				return notFound();
-			}
-		}
-
-		const buffer = await response.arrayBuffer();
-		if (
-			buffer.byteLength === 0 ||
-			buffer.byteLength > LIBRARY_AUDIO_MAX_BYTES
-		) {
-			return notFound();
-		}
-
-		return new Response(buffer, {
-			status: 200,
-			headers: {
-				"Content-Type": mimeType || "audio/mpeg",
-				"Content-Length": String(buffer.byteLength),
-				"Cache-Control": "private, max-age=86400",
-				"X-Content-Type-Options": "nosniff",
-				"Content-Security-Policy": "sandbox",
-			},
-		});
-	} catch {
-		return notFound();
-	}
 }
 
 /**
@@ -339,6 +248,8 @@ export function registerVocabRoutes(
 	router.use("/vocab/learn-commit/*", vocabWriteGuard);
 	router.use("/vocab/audio/:wordId", requireStudent);
 	router.use("/vocab/audio/:wordId/*", requireStudent);
+	router.use("/vocab/image/:wordId", requireStudent);
+	router.use("/vocab/image/:wordId/*", requireStudent);
 	router.use("/vocab/suggestions/:id/accept", requireStudent);
 	router.use("/vocab/suggestions/:id/accept/*", requireStudent);
 	router.use("/vocab/suggestions/:id/accept", vocabWriteGuard);
@@ -571,6 +482,7 @@ export function registerVocabRoutes(
 					id: vocabSuggestion.id,
 					deckId: vocabDeck.id,
 					title: vocabDeck.title,
+					groupName: vocabGroup.name,
 					note: vocabSuggestion.note,
 					createdAt: vocabSuggestion.createdAt,
 					wordCount: sql<number>`count(${vocabWord.id})`,
@@ -581,6 +493,13 @@ export function registerVocabRoutes(
 					and(
 						eq(vocabSuggestion.deckId, vocabDeck.id),
 						eq(vocabSuggestion.orgId, vocabDeck.orgId),
+					),
+				)
+				.leftJoin(
+					vocabGroup,
+					and(
+						eq(vocabDeck.groupId, vocabGroup.id),
+						eq(vocabGroup.orgId, vocabDeck.orgId),
 					),
 				)
 				.leftJoin(vocabWord, eq(vocabWord.deckId, vocabDeck.id))
@@ -685,6 +604,24 @@ export function registerVocabRoutes(
 			}
 		}
 
+		const streakDays: [
+			boolean,
+			boolean,
+			boolean,
+			boolean,
+			boolean,
+			boolean,
+			boolean,
+		] = [
+			logDays.has(addDaysISO(todayISO, -6)),
+			logDays.has(addDaysISO(todayISO, -5)),
+			logDays.has(addDaysISO(todayISO, -4)),
+			logDays.has(addDaysISO(todayISO, -3)),
+			logDays.has(addDaysISO(todayISO, -2)),
+			logDays.has(addDaysISO(todayISO, -1)),
+			logDays.has(todayISO),
+		];
+
 		const retention =
 			logs.length === 0
 				? null
@@ -694,22 +631,36 @@ export function registerVocabRoutes(
 			const wordIds = wordsByDeck.get(d.deckId) ?? [];
 			let deckNewCount = 0;
 			let deckDueCount = 0;
+			const deckLevelDistribution: [number, number, number, number, number] = [
+				0, 0, 0, 0, 0,
+			];
 			for (const wId of wordIds) {
 				const card = cardByWordId.get(wId);
 				if (!card || card.state === "new") {
 					deckNewCount += 1;
-				} else if (card.dueAt <= now) {
-					deckDueCount += 1;
+				} else if (card.state === "review") {
+					if (card.dueAt <= now) {
+						deckDueCount += 1;
+					}
+					if (card.level >= 1 && card.level <= 5) {
+						deckLevelDistribution[card.level - 1] =
+							(deckLevelDistribution[card.level - 1] ?? 0) + 1;
+					}
 				}
 			}
 			return {
 				deckId: d.deckId,
 				title: d.title,
+				lessonNumber: d.lessonNumber ?? null,
 				className: d.className,
 				source: d.source,
+				groupId: d.groupId ?? null,
+				groupName: d.groupName ?? null,
+				courseId: d.courseId ?? null,
 				total: wordIds.length,
 				newCount: deckNewCount,
 				dueCount: deckDueCount,
+				levelDistribution: deckLevelDistribution,
 			};
 		});
 
@@ -718,6 +669,7 @@ export function registerVocabRoutes(
 			deckId: row.deckId,
 			title: row.title,
 			wordCount: Number(row.wordCount) || 0,
+			groupName: row.groupName ?? null,
 			note: row.note ?? null,
 			createdAt:
 				row.createdAt instanceof Date
@@ -733,6 +685,7 @@ export function registerVocabRoutes(
 			matureCount,
 			levelDistribution,
 			streak,
+			streakDays,
 			retention,
 			forecast,
 			decks,
@@ -1029,10 +982,16 @@ export function registerVocabRoutes(
 			id: current.id,
 			wordId: current.wordId,
 			word: current.word,
+			entryType: current.entryType,
 			translation: current.translation,
 			ipa: current.ipa,
+			pos: current.pos,
+			example: current.example,
 			audioKey: current.audioKey,
 			hasAudio: current.hasAudio,
+			hasImage: current.hasImage,
+			synonyms: current.synonyms,
+			paraphrasePairs: current.paraphrasePairs ?? [],
 			level: applied.level,
 			isWarning: applied.isWarning,
 			state: applied.state,
@@ -1146,10 +1105,16 @@ export function registerVocabRoutes(
 			id: current.id,
 			wordId: current.wordId,
 			word: current.word,
+			entryType: current.entryType,
 			translation: current.translation,
 			ipa: current.ipa,
+			pos: current.pos,
+			example: current.example,
 			audioKey: current.audioKey,
 			hasAudio: current.hasAudio,
+			hasImage: current.hasImage,
+			synonyms: current.synonyms,
+			paraphrasePairs: current.paraphrasePairs ?? [],
 			level: applied.level,
 			isWarning: applied.isWarning,
 			state: applied.state,
@@ -1163,6 +1128,7 @@ export function registerVocabRoutes(
 	router.get("/vocab/audio/:wordId", async (c) => {
 		const { student: s, orgId } = c.get("studentCtx");
 		const wordId = c.req.param("wordId");
+		const rangeHeader = c.req.header("Range");
 		const db = deps.getDb();
 
 		if (!wordId.startsWith("libword-")) {
@@ -1188,24 +1154,22 @@ export function registerVocabRoutes(
 					if (!store) {
 						return c.json({ error: "media storage unavailable" }, 503);
 					}
-					const object = await store.get(row.audioKey);
-					if (!object) {
-						return c.json(
-							{
-								error: "audio not found",
-								code: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND,
-							},
-							404,
-						);
-					}
-					return mediaObjectResponse(object, {
-						mediaType: object.contentType,
-						mediaName: `${row.word}.mp3`,
+					return serveStoredVocabAudio({
+						store,
+						key: row.audioKey,
+						word: row.word,
+						notFoundCode: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND,
+						rangeHeader,
 					});
 				}
 
 				if (row.audioUrl !== null && row.audioUrl.trim().length > 0) {
-					return proxyRemoteAudio(c, row.audioUrl);
+					return proxyAllowedLibraryMedia({
+						url: row.audioUrl,
+						kind: "audio",
+						notFoundCode: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND,
+						rangeHeader,
+					});
 				}
 
 				return c.json(
@@ -1234,11 +1198,113 @@ export function registerVocabRoutes(
 			libRow.audioUrl !== null &&
 			libRow.audioUrl.trim().length > 0
 		) {
-			return proxyRemoteAudio(c, libRow.audioUrl);
+			return proxyAllowedLibraryMedia({
+				url: libRow.audioUrl,
+				kind: "audio",
+				notFoundCode: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND,
+				rangeHeader,
+			});
 		}
 
 		return c.json(
 			{ error: "audio not found", code: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND },
+			404,
+		);
+	});
+
+	router.get("/vocab/image/:wordId", async (c) => {
+		const { student: s, orgId } = c.get("studentCtx");
+		const wordId = c.req.param("wordId");
+		const db = deps.getDb();
+
+		if (!wordId.startsWith("libword-")) {
+			const [row] = await db
+				.select({
+					word: vocabWord.word,
+					imageKey: vocabWord.imageKey,
+					imageUrl: vocabWord.imageUrl,
+				})
+				.from(vocabWord)
+				.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
+				.where(
+					and(
+						eq(vocabWord.id, wordId),
+						studentCanAccessDeckCondition(s.id, orgId),
+					),
+				)
+				.limit(1);
+
+			if (row) {
+				if (row.imageKey !== null && row.imageKey.trim().length > 0) {
+					const store = deps.getMediaStore?.();
+					if (!store) {
+						return c.json({ error: "media storage unavailable" }, 503);
+					}
+					const object = await store.get(row.imageKey);
+					if (!object) {
+						return c.json(
+							{
+								error: "image not found",
+								code: VOCAB_ERROR_CODES.IMAGE_NOT_FOUND,
+							},
+							404,
+						);
+					}
+					const ext =
+						object.contentType === "image/jpeg"
+							? "jpg"
+							: object.contentType === "image/webp"
+								? "webp"
+								: "png";
+					return mediaObjectResponse(object, {
+						mediaType: object.contentType,
+						mediaName: `${row.word}.${ext}`,
+					});
+				}
+
+				if (row.imageUrl !== null && row.imageUrl.trim().length > 0) {
+					return proxyAllowedLibraryMedia({
+						url: row.imageUrl,
+						kind: "image",
+						notFoundCode: VOCAB_ERROR_CODES.IMAGE_NOT_FOUND,
+					});
+				}
+
+				return c.json(
+					{
+						error: "image not found",
+						code: VOCAB_ERROR_CODES.IMAGE_NOT_FOUND,
+					},
+					404,
+				);
+			}
+		}
+
+		const [libRow] = await db
+			.select({
+				pictureUrl: vocabLibraryWord.pictureUrl,
+			})
+			.from(vocabLibraryWord)
+			.innerJoin(vocabCard, eq(vocabCard.wordId, vocabLibraryWord.id))
+			.where(
+				and(eq(vocabLibraryWord.id, wordId), eq(vocabCard.studentId, s.id)),
+			)
+			.limit(1);
+
+		if (
+			libRow &&
+			libRow.pictureUrl !== null &&
+			libRow.pictureUrl.trim().length > 0
+		) {
+			return proxyAllowedLibraryMedia({
+				url: libRow.pictureUrl,
+				kind: "image",
+				notFoundCode: VOCAB_ERROR_CODES.IMAGE_NOT_FOUND,
+			});
+		}
+
+		return c.json(
+			{ error: "image not found", code: VOCAB_ERROR_CODES.IMAGE_NOT_FOUND },
 			404,
 		);
 	});

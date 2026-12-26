@@ -7,12 +7,17 @@
  * Flow notes:
  * - class seeded with startDate = today via seedDatedClass (session cookies
  *   ride on page.request; Origin must be the Vite origin or CSRF fails).
- * - "Điều chỉnh" entries exist on FUTURE occurrences too (entry gate is
+ * - Adjust entries ("Dời, sửa hoặc hủy buổi") exist on FUTURE occurrences too (entry gate is
  *   target-based, C5) — the first future Friday slot is the cancel victim;
  * - after cancelling, aggregate badge flips to "Đã hủy" and persists reload.
  */
 import { expect, test } from "@playwright/test";
-import { seedStudent, signUpViaUi, vietnamTodayISO } from "./helpers";
+import {
+	openSession,
+	seedStudent,
+	signUpViaApi,
+	vietnamTodayISO,
+} from "./helpers";
 import { seedDatedClass } from "./helpers-dated-class";
 
 test("hủy buổi tương lai từ modal Điều chỉnh → persist sau reload", async ({
@@ -21,7 +26,7 @@ test("hủy buổi tương lai từ modal Điều chỉnh → persist sau reload
 	const CLASS_NAME = `E2E Occurrence Cancel ${Date.now()}`;
 	const STUDENT_NAME = "Lê Hủy Tươnglai E2E";
 
-	const teacherEmail = await signUpViaUi(page);
+	const teacherEmail = await signUpViaApi(page);
 
 	// Tue+Fri starting today ⇒ two distinct slots; 4 occurrences each week
 	// family kept small: total 8 (4 Tue + 4 Fri).
@@ -59,13 +64,15 @@ test("hủy buổi tương lai từ modal Điều chỉnh → persist sau reload
 	await page
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
-	// Fully-upcoming class: every row offers Điều chỉnh; nothing settled yet.
-	const adjustButtons = page.getByRole("button", { name: "Điều chỉnh" });
-	await expect(adjustButtons.first()).toBeVisible();
+	// Fully-upcoming class: the open session offers its adjust action; nothing settled yet.
+	await expect(
+		page.getByRole("button", { name: "Dời, sửa hoặc hủy buổi" }),
+	).toBeVisible();
 
 	// Open the modal on a FUTURE row: the LAST occurrence (never today).
 	const lastRow = page.locator("[data-testid='session-row']").last();
-	await lastRow.getByRole("button", { name: "Điều chỉnh" }).click();
+	const detail = await openSession(page, lastRow);
+	await detail.getByRole("button", { name: "Dời, sửa hoặc hủy buổi" }).click();
 	const dialog = page.getByRole("dialog");
 	await expect(dialog).toBeVisible();
 	await expect(dialog.getByText("Hành động cả lớp")).toBeVisible();
@@ -96,7 +103,7 @@ test("edit topic trên occurrence k hiển thị đúng row k (ngay + sau reload
 }) => {
 	const CLASS_NAME = `E2E Occurrence Topic ${Date.now()}`;
 
-	const teacherEmail2 = await signUpViaUi(page);
+	const teacherEmail2 = await signUpViaApi(page);
 	await seedDatedClass(page, {
 		name: CLASS_NAME,
 		schedule: { days: [1] }, // one weekly slot → k indexes cleanly
@@ -132,7 +139,8 @@ test("edit topic trên occurrence k hiển thị đúng row k (ngay + sau reload
 
 	// Edit occurrence #3 (0-based row index 2) with a distinctive topic.
 	const targetRow = page.locator("[data-testid='session-row']").nth(2);
-	await targetRow.getByRole("button", { name: "Điều chỉnh" }).click();
+	const detail = await openSession(page, targetRow);
+	await detail.getByRole("button", { name: "Dời, sửa hoặc hủy buổi" }).click();
 	const dialog = page.getByRole("dialog");
 	await expect(dialog).toBeVisible();
 	await dialog.getByLabel("Chủ đề").fill("Occurrence số ba — chủ đề riêng");
@@ -145,9 +153,11 @@ test("edit topic trên occurrence k hiển thị đúng row k (ngay + sau reload
 	await expect(
 		targetRow.getByText("Occurrence số ba — chủ đề riêng"),
 	).toBeVisible();
-	await expect(page.getByText("Occurrence số ba — chủ đề riêng")).toHaveCount(
-		1,
-	);
+	await expect(
+		page
+			.getByTestId("session-row")
+			.filter({ hasText: "Occurrence số ba — chủ đề riêng" }),
+	).toHaveCount(1);
 
 	// Reload persistence: the topic lives on THIS occurrence only.
 	await page.reload();

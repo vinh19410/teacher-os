@@ -37,14 +37,30 @@ export const classAssignment = sqliteTable(
 		dueAt: integer("due_at", { mode: "timestamp_ms" }),
 		availableAt: integer("available_at", { mode: "timestamp_ms" }),
 		classStudyPackId: text("class_study_pack_id"),
+		/** Ngày buổi học (ISO yyyy-mm-dd) nếu bài tập được gắn với một buổi cụ thể; NULL = bài tập chung cấp lớp. */
+		sessionDate: text("session_date"),
+		targetScope: text("target_scope").notNull().default("class"),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
 	},
 	(table) => [
 		index("class_assignment_org_idx").on(table.orgId),
+		// Snapshot lọc org + bài không thuộc bộ đề tự học (#960).
+		index("class_assignment_org_pack_idx").on(
+			table.orgId,
+			table.classStudyPackId,
+		),
 		index("class_assignment_class_idx").on(table.classId),
 		index("class_assignment_study_pack_idx").on(table.classStudyPackId),
+		index("class_assignment_class_session_idx").on(
+			table.classId,
+			table.sessionDate,
+		),
+		// Tối ưu truy vấn lọc bài tập đến hạn trong ngày cho cả due_at lẫn legacy due.
+		index("class_assignment_due_at_idx").on(table.dueAt),
+		index("class_assignment_due_idx").on(table.due),
+		index("class_assignment_org_prompt_idx").on(table.promptId, table.orgId),
 	],
 );
 

@@ -1,45 +1,78 @@
-import type { CreatedResponse } from "@teacher-os/api/contracts";
+import type {
+	AssignmentPromptReplaceResponse,
+	AssignmentPromptUsage,
+	CreatedResponse,
+} from "@teacher-os/api/contracts";
 import {
-	ASSIGNMENT_ANSWER_CHOICES,
-	ASSIGNMENT_PART_TYPES,
+	ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES,
+	ASSIGNMENT_IMAGE_UPLOAD_MIME,
 	ASSIGNMENT_PROMPT_ERROR_CODES,
-	type AssignmentSkill,
-	answerKindByType,
 	assignmentGradeSchema,
 	assignmentPromptCreateSchema,
+	assignmentPromptReplaceSchema,
 	assignmentPromptUpdateSchema,
-	assignmentQuestionSchema,
+	buildAssignmentAudioKey,
+	isValidAssignmentAudioFileId,
 } from "@teacher-os/api/contracts";
-import { isAutoGradableSkill } from "@teacher-os/api/lib/ielts-band";
+import {
+	libraryAudioExtensionMatches,
+	matchesLibraryAudioMagic,
+	normalizeMediaType,
+	QUIZ_MEDIA_MAGIC_PEEK_BYTES,
+	sanitizeMediaFileName,
+} from "@teacher-os/api/lib/quiz-media";
+import {
+	LIBRARY_AUDIO_MAX_BYTES,
+	LIBRARY_AUDIO_MIME,
+} from "@teacher-os/api/library-contracts";
+import {
+	MATERIAL_MAGIC_PEEK_BYTES,
+	matchesMaterialMagic,
+	materialExtensionMatches,
+} from "@teacher-os/api/material-contracts";
+import { canPublishGrade } from "@teacher-os/auth/role";
 import { assignment } from "@teacher-os/db/schema/assignment";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
-import {
-	assignmentTest,
-	assignmentTestPart,
-} from "@teacher-os/db/schema/assignment-test";
-import { classAssignment } from "@teacher-os/db/schema/class-assignment";
-import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
-import { studyPack, studyPackItem } from "@teacher-os/db/schema/study-pack";
-import { and, eq, or } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { z } from "zod";
+import type { z } from "zod";
 import type { Db, KernelCtx } from "../../app";
+import {
+	createAssignmentPrompt,
+	deleteAssignmentPrompt,
+	updateAssignmentPrompt,
+} from "../../lib/assignments/assignment-service";
+import {
+	loadPromptUsage,
+	replaceAssignmentPrompt,
+} from "../../lib/assignments/replace-prompt-service";
+import { MediaSizeMismatchError, type MediaStore } from "../../lib/media-store";
 import {
 	emitNotifications,
 	notificationDepsFrom,
 } from "../../lib/notifications/emit";
 import { gradeReturnedEvent } from "../../lib/notifications/templates";
+import { type PeekedStream, peekStream } from "../../lib/peek-stream";
+import { serveStudyPackAudio } from "../../lib/study-pack-audio";
+import { LIBRARY_IMAGE_R2_PREFIX } from "../public-library-images";
 import { loadSnapshot } from "../snapshot";
-import { parseQuizOptionBank } from "../student";
 import { testsRoutes } from "./tests";
 
 type Env = { Variables: { kernelCtx: KernelCtx } };
 type AssignmentContext = Context<Env>;
 
-/** Chuẩn hoá questions cho so sánh khoá nội dung (#630) — schema bất biến,
- * không dựng lại mỗi request. */
-const promptQuestionsSchema = z.array(assignmentQuestionSchema);
+const ASSIGNMENT_AUDIO_EXT_BY_MIME: Readonly<Record<string, string>> = {
+	"audio/mpeg": "mp3",
+	"audio/mp4": "m4a",
+	"audio/x-m4a": "m4a",
+	"audio/aac": "aac",
+	"audio/wav": "wav",
+	"audio/x-wav": "wav",
+	"audio/wave": "wav",
+	"audio/webm": "webm",
+	"audio/ogg": "ogg",
+};
 
 /**
  * Wave 6 assignments router. Mounted INSIDE kernelRoutes via
@@ -58,6 +91,13 @@ export function assignmentRoutes(deps: {
 	studentOrigin?: Parameters<typeof emitNotifications>[0]["studentOrigin"];
 	/** #463: khoảng chờ giữa các lượt retry email thông báo (test/E2E truyền [0, 0]). */
 	notificationRetryDelaysMs?: number[];
+	/** #1110: khoảng giãn (ms) giữa hai email liên tiếp khi gửi nền. */
+	notificationSendIntervalMs?: number;
+	/** #702: injectable fetch cho audio proxy của listening study-pack prompts. */
+	fetchExternalAudio?: typeof fetch;
+	getLibraryAudioStore?(): MediaStore | undefined;
+	/** Bucket file bài làm của học viên — dọn khi bản làm dở bị xóa. */
+	getMediaStore?(): MediaStore | undefined;
 }) {
 	const routes = new Hono<Env>();
 	routes.use("*", async (c, next) => {
@@ -115,41 +155,25 @@ export function assignmentRoutes(deps: {
 		if (!ctx) return unauthorized(c);
 		const body = await readBody(c, assignmentPromptCreateSchema);
 		if (!body.ok) return body.response;
-		const [created] = await deps
-			.getDb()
-			.insert(assignmentPrompt)
-			.values({
-				id: crypto.randomUUID(),
-				orgId: ctx.orgId,
-				task: body.data.skill === "writing" ? body.data.part : "task2",
-				genre: body.data.skill === "writing" ? body.data.type : "",
-				skill: body.data.skill,
-				part: body.data.part,
-				type: body.data.type,
-				title: body.data.title,
-				band: body.data.band,
-				source: body.data.source,
-				prompt: body.data.prompt,
-				intro: body.data.intro,
-				passage: body.data.passage,
-				transcript: body.data.transcript,
-				cueTopic: body.data.cueTopic,
-				cuePoints: body.data.cuePoints,
-				audioName: body.data.audioName,
-				imageUrl: body.data.imageUrl,
-				questions: JSON.stringify(body.data.questions),
-				// Phase-02 FR7: explicit map — a missing entry here silently drops
-				// the field (data saves but never round-trips).
-				optionBank: JSON.stringify(body.data.optionBank),
-				note: body.data.note,
-				status: body.data.status,
-				writingPart: body.data.writing?.part ?? null,
-				writingType: body.data.writing?.type ?? null,
-				writingPrompt: body.data.writing?.prompt ?? "",
-			})
-			.returning({ id: assignmentPrompt.id });
-		if (!created) return c.json({ error: "prompt write conflict" }, 500);
-		return c.json<CreatedResponse>(created, 201);
+		const result = await createAssignmentPrompt(
+			deps.getDb(),
+			ctx.orgId,
+			body.data,
+			{
+				getLibraryAudioStore: deps.getLibraryAudioStore,
+				runInBackground: deps.runInBackground,
+			},
+		);
+		if (!result.ok) {
+			return c.json(
+				{
+					error: result.error,
+					...(result.code ? { code: result.code } : {}),
+				},
+				result.status,
+			);
+		}
+		return c.json<CreatedResponse>(result.data, 201);
 	});
 
 	// One org-scoped UPDATE sets scores AND status together — the reload
@@ -202,30 +226,251 @@ export function assignmentRoutes(deps: {
 		const body = await readBody(c, assignmentPromptUpdateSchema);
 		if (!body.ok) return body.response;
 		const promptId = c.req.param("id");
-		const db = deps.getDb();
-		// #630 phase-1: nạp đủ cột nội dung bị khoá để so sánh payload-vs-row
-		// (đề có attempt chỉ được sửa metadata, nên phải biết "đổi hay chưa").
-		const [row] = await db
+		const result = await updateAssignmentPrompt(
+			deps.getDb(),
+			ctx.orgId,
+			promptId,
+			body.data,
+			{
+				getLibraryAudioStore: deps.getLibraryAudioStore,
+				runInBackground: deps.runInBackground,
+			},
+		);
+		if (!result.ok) {
+			return c.json(
+				{
+					error: result.error,
+					...(result.code ? { code: result.code } : {}),
+					...(result.question !== undefined
+						? { question: result.question }
+						: {}),
+				},
+				result.status,
+			);
+		}
+		return c.json(result.data satisfies CreatedResponse);
+	});
+
+	routes.delete("/prompts/:id", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const promptId = c.req.param("id");
+		const result = await deleteAssignmentPrompt(
+			deps.getDb(),
+			ctx.orgId,
+			promptId,
+			{
+				getLibraryAudioStore: deps.getLibraryAudioStore,
+				runInBackground: deps.runInBackground,
+			},
+		);
+		if (!result.ok) {
+			return c.json(
+				{
+					error: result.error,
+					...(result.code ? { code: result.code } : {}),
+				},
+				result.status,
+			);
+		}
+		return c.json(result.data satisfies CreatedResponse);
+	});
+
+	routes.get("/prompts/:id/usage", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const usage = await loadPromptUsage(
+			deps.getDb(),
+			ctx.orgId,
+			c.req.param("id"),
+		);
+		if (!usage) return c.json({ error: "prompt not found" }, 404);
+		return c.json(usage satisfies AssignmentPromptUsage);
+	});
+
+	routes.post("/prompts/:id/replace", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const body = await readBody(c, assignmentPromptReplaceSchema);
+		if (!body.ok) return body.response;
+		const result = await replaceAssignmentPrompt(
+			deps.getDb(),
+			ctx.orgId,
+			c.req.param("id"),
+			body.data,
+			{
+				getLibraryAudioStore: deps.getLibraryAudioStore,
+				getMediaStore: deps.getMediaStore,
+				runInBackground: deps.runInBackground,
+			},
+		);
+		if (!result.ok) {
+			return c.json(
+				{
+					error: result.error,
+					...(result.code ? { code: result.code } : {}),
+				},
+				result.status,
+			);
+		}
+		return c.json(result.data satisfies AssignmentPromptReplaceResponse);
+	});
+
+	routes.put("/audio", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const cancelBody = () => c.req.raw.body?.cancel().catch(() => undefined);
+		const store = deps.getLibraryAudioStore?.();
+		if (!store) {
+			await cancelBody();
+			return c.json(
+				{
+					error: "audio storage unavailable",
+					code: ASSIGNMENT_PROMPT_ERROR_CODES.AUDIO_STORAGE_UNAVAILABLE,
+				},
+				503,
+			);
+		}
+
+		const lengthHeader = c.req.header("Content-Length");
+		const size =
+			lengthHeader !== undefined && /^\d+$/.test(lengthHeader)
+				? Number(lengthHeader)
+				: Number.NaN;
+		if (!Number.isSafeInteger(size)) {
+			await cancelBody();
+			return c.json({ error: "length required" }, 411);
+		}
+		if (size === 0) {
+			await cancelBody();
+			return c.json({ error: "empty file" }, 400);
+		}
+		if (size > LIBRARY_AUDIO_MAX_BYTES) {
+			await cancelBody();
+			return c.json({ error: "payload too large" }, 413);
+		}
+
+		const contentType = normalizeMediaType(c.req.header("Content-Type") ?? "");
+		const ext = Object.hasOwn(LIBRARY_AUDIO_MIME, contentType)
+			? ASSIGNMENT_AUDIO_EXT_BY_MIME[contentType]
+			: undefined;
+		if (!ext) {
+			await cancelBody();
+			return c.json({ error: "unsupported audio type" }, 415);
+		}
+
+		let fileName: string | null = null;
+		try {
+			fileName = sanitizeMediaFileName(
+				decodeURIComponent(c.req.header("X-File-Name") ?? ""),
+			);
+		} catch {
+			fileName = null;
+		}
+		const body = c.req.raw.body;
+		if (!fileName || body === null) {
+			await body?.cancel().catch(() => undefined);
+			return c.json({ error: "invalid file name" }, 400);
+		}
+		if (!libraryAudioExtensionMatches(fileName, contentType)) {
+			await body.cancel().catch(() => undefined);
+			return c.json({ error: "unsupported audio extension" }, 415);
+		}
+
+		let peeked: PeekedStream;
+		try {
+			peeked = await peekStream(
+				body,
+				Math.min(QUIZ_MEDIA_MAGIC_PEEK_BYTES, size + 1),
+			);
+		} catch (error) {
+			console.error("[assignments] audio upload stream failed", { error });
+			return c.json({ error: "upload failed" }, 500);
+		}
+		if (
+			(peeked.ended && peeked.readBytes !== size) ||
+			peeked.readBytes > size
+		) {
+			await peeked.abort("size mismatch");
+			return c.json({ error: "size mismatch" }, 400);
+		}
+		if (!matchesLibraryAudioMagic(contentType, peeked.head, size)) {
+			await peeked.abort("unsupported audio magic");
+			return c.json({ error: "unsupported audio magic" }, 415);
+		}
+
+		const fileId = `${crypto.randomUUID()}.${ext}`;
+		const key = buildAssignmentAudioKey(ctx.orgId, fileId);
+		try {
+			await store.put(key, peeked.stream, { size, contentType });
+		} catch (error) {
+			await peeked.abort("store error");
+			await store.delete(key).catch(() => undefined);
+			if (error instanceof MediaSizeMismatchError) {
+				return c.json({ error: "size mismatch" }, 400);
+			}
+			console.error("[assignments] store audio failed", { error, key });
+			return c.json({ error: "upload failed" }, 500);
+		}
+
+		return c.json(
+			{
+				audioFileId: fileId,
+				audioName: fileName,
+				contentType,
+				sizeBytes: size,
+			},
+			201,
+		);
+	});
+
+	routes.get("/audio/:fileId", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		const fileId = c.req.param("fileId");
+		if (!isValidAssignmentAudioFileId(fileId)) {
+			return c.json(
+				{
+					error: "invalid audio file id",
+					code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+				},
+				400,
+			);
+		}
+		return serveStudyPackAudio({
+			audioKey: buildAssignmentAudioKey(ctx.orgId, fileId),
+			audioName: fileId,
+			rangeHeader: c.req.header("Range"),
+			ifNoneMatch: c.req.header("If-None-Match"),
+			cacheControl: "private, no-store",
+			vary: "Cookie",
+			getLibraryAudioStore: deps.getLibraryAudioStore,
+			fetchExternalAudio: deps.fetchExternalAudio,
+		});
+	});
+
+	routes.get("/prompts/:id/audio", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		const promptId = c.req.param("id");
+		const [row] = await deps
+			.getDb()
 			.select({
-				skill: assignmentPrompt.skill,
-				part: assignmentPrompt.part,
-				type: assignmentPrompt.type,
-				genre: assignmentPrompt.genre,
-				status: assignmentPrompt.status,
-				prompt: assignmentPrompt.prompt,
-				intro: assignmentPrompt.intro,
-				passage: assignmentPrompt.passage,
-				transcript: assignmentPrompt.transcript,
-				cueTopic: assignmentPrompt.cueTopic,
-				cuePoints: assignmentPrompt.cuePoints,
+				audioUrl: assignmentPrompt.audioUrl,
+				audioKey: assignmentPrompt.audioKey,
 				audioName: assignmentPrompt.audioName,
-				imageUrl: assignmentPrompt.imageUrl,
-				note: assignmentPrompt.note,
-				questions: assignmentPrompt.questions,
-				optionBank: assignmentPrompt.optionBank,
-				writingPart: assignmentPrompt.writingPart,
-				writingType: assignmentPrompt.writingType,
-				writingPrompt: assignmentPrompt.writingPrompt,
 			})
 			.from(assignmentPrompt)
 			.where(
@@ -233,295 +478,126 @@ export function assignmentRoutes(deps: {
 					eq(assignmentPrompt.id, promptId),
 					eq(assignmentPrompt.orgId, ctx.orgId),
 				),
-			);
-		if (!row) return c.json({ error: "prompt not found" }, 404);
-
-		// Rule phụ thuộc skill/part của ROW (contract không có context):
-		// type membership + questions chỉ hợp cho reading/listening.
-		const partTypes =
-			ASSIGNMENT_PART_TYPES[row.skill as AssignmentSkill]?.types[row.part] ??
-			[];
-		const effectiveStatus = body.data.status ?? row.status;
-		const effectiveType =
-			body.data.type !== undefined ? body.data.type : row.type;
-		if (effectiveStatus === "ready") {
-			if (!effectiveType || !partTypes.includes(effectiveType)) {
-				return c.json({ error: "invalid type" }, 400);
-			}
-		} else if (row.skill === "writing") {
-			if (effectiveType && !partTypes.includes(effectiveType)) {
-				return c.json({ error: "invalid type" }, 400);
-			}
-		} else if (!effectiveType || !partTypes.includes(effectiveType)) {
-			return c.json({ error: "invalid type" }, 400);
+			)
+			.limit(1);
+		if (!row || (!row.audioUrl && !row.audioKey)) {
+			return c.json({ error: "audio not found" }, 404);
 		}
-		// Per-question type (#286) — mirror rule của create: type câu phải thuộc
-		// catalog part; answer-choice theo type HIỆU DỤNG (type câu ?? type
-		// payload ?? type row) thay vì chỉ type prompt.
-		if (body.data.questions !== undefined) {
-			const effectivePromptType = body.data.type ?? row.type;
-			for (const [index, question] of body.data.questions.entries()) {
-				if (question.type && !partTypes.includes(question.type))
-					return c.json(
-						{ error: "invalid question type", question: index },
-						400,
-					);
-				const kind =
-					answerKindByType[question.type ?? effectivePromptType] ?? null;
-				if (kind) {
-					const choices = ASSIGNMENT_ANSWER_CHOICES[kind];
-					if (question.answer && !choices.includes(question.answer as never)) {
-						return c.json(
-							{ error: "invalid answer choice", question: index },
-							400,
-						);
-					}
-				}
-			}
+		return serveStudyPackAudio({
+			audioKey: row.audioKey,
+			audioUrl: row.audioUrl,
+			audioName: row.audioName,
+			rangeHeader: c.req.header("Range"),
+			ifNoneMatch: c.req.header("If-None-Match"),
+			cacheControl: "private, no-store",
+			vary: "Cookie",
+			getLibraryAudioStore: deps.getLibraryAudioStore,
+			fetchExternalAudio: deps.fetchExternalAudio,
+		});
+	});
+
+	routes.put("/images", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const store = deps.getLibraryAudioStore?.();
+		if (!store) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "image storage unavailable" }, 503);
+		}
+
+		const lengthHeader = c.req.header("Content-Length");
+		const size =
+			lengthHeader !== undefined && /^\d+$/.test(lengthHeader)
+				? Number(lengthHeader)
+				: Number.NaN;
+		if (!Number.isSafeInteger(size)) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "length required" }, 411);
+		}
+		if (size === 0) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "empty file" }, 400);
+		}
+		if (size > ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "payload too large" }, 413);
+		}
+
+		const contentType = normalizeMediaType(c.req.header("Content-Type") ?? "");
+		const ext = Object.hasOwn(ASSIGNMENT_IMAGE_UPLOAD_MIME, contentType)
+			? ASSIGNMENT_IMAGE_UPLOAD_MIME[contentType]
+			: undefined;
+		if (!ext) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "unsupported image type" }, 415);
+		}
+
+		let fileName: string | null = null;
+		try {
+			fileName = sanitizeMediaFileName(
+				decodeURIComponent(c.req.header("X-File-Name") ?? ""),
+			);
+		} catch {
+			fileName = null;
+		}
+		const body = c.req.raw.body;
+		if (!fileName || body === null) {
+			await body?.cancel().catch(() => undefined);
+			return c.json({ error: "invalid file name" }, 400);
+		}
+		if (!materialExtensionMatches(fileName, contentType)) {
+			await body.cancel().catch(() => undefined);
+			return c.json({ error: "unsupported image extension" }, 415);
+		}
+
+		let peeked: PeekedStream;
+		try {
+			peeked = await peekStream(
+				body,
+				Math.min(MATERIAL_MAGIC_PEEK_BYTES, size + 1),
+			);
+		} catch (error) {
+			console.error("[assignments] image upload stream failed", { error });
+			return c.json({ error: "upload failed" }, 500);
 		}
 		if (
-			body.data.questions?.length &&
-			row.skill !== "reading" &&
-			row.skill !== "listening" &&
-			row.skill !== "grammar" &&
-			row.skill !== "vocabulary"
-		)
-			return c.json(
-				{ error: "questions only apply to reading or listening" },
-				400,
-			);
-
-		// #630 phase-1: cờ hoisted lên đây — content-lock bên dưới cần biết
-		// payload có thay đổi phần Writing không để khoá nội dung.
-		let writingChanged = false;
-		if (body.data.writing !== undefined) {
-			if (body.data.writing !== null && !isAutoGradableSkill(row.skill)) {
-				return c.json(
-					{ error: "writing section only applies to auto-graded skills" },
-					400,
-				);
-			}
-			const nextW = body.data.writing;
-			const curW = row.writingPart
-				? {
-						part: row.writingPart,
-						type: row.writingType ?? "",
-						prompt: row.writingPrompt ?? "",
-					}
-				: null;
-			writingChanged =
-				nextW === null || curW === null
-					? nextW !== curW
-					: nextW.part.trim() !== curW.part.trim() ||
-						nextW.type.trim() !== curW.type.trim() ||
-						nextW.prompt.trim() !== curW.prompt.trim();
-			if (writingChanged) {
-				const [assigned, inTest, inPack] = await Promise.all([
-					db
-						.select({ id: classAssignment.id })
-						.from(classAssignment)
-						.where(
-							and(
-								eq(classAssignment.promptId, promptId),
-								eq(classAssignment.orgId, ctx.orgId),
-							),
-						)
-						.limit(1),
-					nextW !== null
-						? db
-								.select({ id: assignmentTestPart.id })
-								.from(assignmentTestPart)
-								.innerJoin(
-									assignmentTest,
-									and(
-										eq(assignmentTest.id, assignmentTestPart.testId),
-										eq(assignmentTest.orgId, ctx.orgId),
-									),
-								)
-								.where(eq(assignmentTestPart.promptId, promptId))
-								.limit(1)
-						: Promise.resolve([]),
-					nextW !== null
-						? db
-								.select({ id: studyPackItem.id })
-								.from(studyPackItem)
-								.innerJoin(
-									studyPack,
-									and(
-										eq(studyPack.id, studyPackItem.packId),
-										eq(studyPack.orgId, ctx.orgId),
-									),
-								)
-								.where(
-									and(
-										eq(studyPackItem.sourceKind, "org_prompt"),
-										eq(studyPackItem.sourceId, promptId),
-									),
-								)
-								.limit(1)
-						: Promise.resolve([]),
-				]);
-				if (assigned.length > 0 || inTest.length > 0 || inPack.length > 0) {
-					return c.json(
-						{
-							error: "writing section locked",
-							code: ASSIGNMENT_PROMPT_ERROR_CODES.WRITING_SECTION_LOCKED,
-						},
-						409,
-					);
-				}
-			}
+			(peeked.ended && peeked.readBytes !== size) ||
+			peeked.readBytes > size
+		) {
+			await peeked.abort("size mismatch");
+			return c.json({ error: "size mismatch" }, 400);
+		}
+		if (!matchesMaterialMagic(contentType, peeked.head)) {
+			await peeked.abort("unsupported file type");
+			return c.json({ error: "unsupported image magic" }, 415);
 		}
 
-		// #630 phase-1 — khoá nội dung đề đã có lượt làm bài. Đề có quiz_attempt
-		// (trên lớp hoặc tự luyện) chỉ được sửa metadata (title/band/source/
-		// status); mọi field content phải y nguyên value mới qua. So sánh sau
-		// trim 2 phía để save-lại-kèm-whitespace không tính là đổi; khi không
-		// đổi thì KHÔNG ghi field đó — đề trong DB không bị rewrite bản
-		// normalized (questions/optionBank) chỉ vì giáo viên bấm lưu.
-		let contentChanged = writingChanged;
-		for (const [stored, incoming] of [
-			[row.type, body.data.type],
-			[row.prompt, body.data.prompt],
-			[row.intro, body.data.intro],
-			[row.passage, body.data.passage],
-			[row.transcript, body.data.transcript],
-			[row.cueTopic, body.data.cueTopic],
-			[row.cuePoints, body.data.cuePoints],
-			[row.audioName, body.data.audioName],
-			[row.imageUrl, body.data.imageUrl],
-			[row.note, body.data.note],
-		] as const) {
-			if (
-				incoming !== undefined &&
-				(incoming ?? "").trim() !== (stored ?? "").trim()
-			) {
-				contentChanged = true;
-				break;
+		const storedFilename = `hw-${crypto.randomUUID()}.${ext}`;
+		const key = `${LIBRARY_IMAGE_R2_PREFIX}${storedFilename}`;
+		try {
+			await store.put(key, peeked.stream, { size, contentType });
+		} catch (error) {
+			await peeked.abort("store error");
+			await store.delete(key).catch(() => undefined);
+			if (error instanceof MediaSizeMismatchError) {
+				return c.json({ error: "size mismatch" }, 400);
 			}
-		}
-		if (!contentChanged && body.data.questions !== undefined) {
-			// 2 phía chuẩn hoá qua cùng schema (corrupt/legacy stored → dùng raw)
-			// rồi so JSON — đổi thứ tự key/giá trị mặc định không tính là đổi.
-			const normalizeQuestions = (value: unknown) => {
-				const parsed = promptQuestionsSchema.safeParse(value);
-				return JSON.stringify(parsed.success ? parsed.data : value);
-			};
-			let storedQuestions: unknown;
-			try {
-				storedQuestions = row.questions ? JSON.parse(row.questions) : [];
-			} catch {
-				storedQuestions = [];
-			}
-			contentChanged =
-				normalizeQuestions(storedQuestions) !==
-				normalizeQuestions(body.data.questions);
-		}
-		if (!contentChanged && body.data.optionBank !== undefined) {
-			// parseQuizOptionBank là guard đọc phía student (corrupt → []); trim
-			// từng mục 2 phía để payload whitespace-only không tính là đổi.
-			contentChanged =
-				JSON.stringify(
-					parseQuizOptionBank(row.optionBank).map((item) => item.trim()),
-				) !== JSON.stringify(body.data.optionBank.map((item) => item.trim()));
-		}
-		if (contentChanged) {
-			// Org-scoped: attempt của org khác trùng prompt id không khoá đề này.
-			// Attempt gắn lượt giao (class_assignment.prompt_id) hoặc đề tự luyện
-			// (quiz_attempt.test_id → assignment_test_part.prompt_id).
-			const [attempt] = await db
-				.select({ id: quizAttempt.id })
-				.from(quizAttempt)
-				.leftJoin(
-					classAssignment,
-					eq(quizAttempt.assignmentId, classAssignment.id),
-				)
-				.leftJoin(assignmentTest, eq(quizAttempt.testId, assignmentTest.id))
-				.leftJoin(
-					assignmentTestPart,
-					eq(assignmentTestPart.testId, assignmentTest.id),
-				)
-				.where(
-					and(
-						eq(quizAttempt.orgId, ctx.orgId),
-						or(
-							eq(classAssignment.promptId, promptId),
-							eq(assignmentTestPart.promptId, promptId),
-						),
-					),
-				)
-				.limit(1);
-			if (attempt) {
-				return c.json(
-					{
-						error: "prompt content locked",
-						code: ASSIGNMENT_PROMPT_ERROR_CODES.CONTENT_LOCKED,
-					},
-					409,
-				);
-			}
+			console.error("[assignments] store image failed", { error, key });
+			return c.json({ error: "upload failed" }, 500);
 		}
 
-		// Explicit map — a missing entry here silently drops the field.
-		const updates: Partial<typeof assignmentPrompt.$inferInsert> = {};
-		// Metadata: không bao giờ khoá — đổi tên/điểm/nguồn/trạng thái luôn được.
-		if (body.data.title !== undefined) updates.title = body.data.title;
-		if (body.data.band !== undefined) updates.band = body.data.band;
-		if (body.data.source !== undefined) updates.source = body.data.source;
-		if (body.data.status !== undefined) updates.status = body.data.status;
-		// Content: chỉ ghi khi thực sự đổi (đến được đây với contentChanged
-		//=true nghĩa là KHÔNG có attempt — row có attempt đã 409 ở trên).
-		// Prompt bị khoá với payload không đổi thì bỏ qua hẳn phần content.
-		if (contentChanged) {
-			if (body.data.type !== undefined) {
-				updates.type = body.data.type;
-				updates.genre = row.skill === "writing" ? body.data.type : "";
-			}
-			if (body.data.prompt !== undefined) updates.prompt = body.data.prompt;
-			if (body.data.intro !== undefined) updates.intro = body.data.intro;
-			if (body.data.passage !== undefined) updates.passage = body.data.passage;
-			if (body.data.transcript !== undefined)
-				updates.transcript = body.data.transcript;
-			if (body.data.cueTopic !== undefined)
-				updates.cueTopic = body.data.cueTopic;
-			if (body.data.cuePoints !== undefined)
-				updates.cuePoints = body.data.cuePoints;
-			if (body.data.audioName !== undefined)
-				updates.audioName = body.data.audioName;
-			if (body.data.imageUrl !== undefined)
-				updates.imageUrl = body.data.imageUrl;
-			if (body.data.note !== undefined) updates.note = body.data.note;
-			if (body.data.questions !== undefined)
-				updates.questions = JSON.stringify(body.data.questions);
-			if (body.data.optionBank !== undefined)
-				updates.optionBank = JSON.stringify(body.data.optionBank);
-			if (body.data.writing !== undefined) {
-				if (body.data.writing === null) {
-					updates.writingPart = null;
-					updates.writingType = null;
-					updates.writingPrompt = "";
-				} else {
-					updates.writingPart = body.data.writing.part;
-					updates.writingType = body.data.writing.type;
-					updates.writingPrompt = body.data.writing.prompt;
-				}
-			}
-		}
-
-		if (Object.keys(updates).length === 0)
-			return c.json({ id: promptId } satisfies CreatedResponse);
-		const updated = await db
-			.update(assignmentPrompt)
-			.set(updates)
-			.where(
-				and(
-					eq(assignmentPrompt.id, promptId),
-					eq(assignmentPrompt.orgId, ctx.orgId),
-				),
-			)
-			.returning({ id: assignmentPrompt.id });
-		if (!updated[0]) return c.json({ error: "prompt not found" }, 404);
-		return c.json({ id: promptId } satisfies CreatedResponse);
+		return c.json(
+			{
+				imageUrl: `/public/library-images/${storedFilename}`,
+				filename: storedFilename,
+				contentType,
+				sizeBytes: size,
+			},
+			201,
+		);
 	});
 
 	// Full-test builder CRUD — mount con để tự nằm trong kernel mount

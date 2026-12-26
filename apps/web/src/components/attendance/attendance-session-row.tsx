@@ -7,9 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/field";
 import {
+	type AttendanceRowSession,
 	attendanceDraftReducer,
 	createAttendanceDraft,
-	type DailyAttendanceSession,
+	isSessionPaused,
 	markAllPresentState,
 	missingAttendanceLessonIds,
 	toSaveEntries,
@@ -19,7 +20,13 @@ import { AttendanceStatusPicker } from "./attendance-status-picker";
 import { FillMissingConfirm } from "./fill-missing-confirm";
 
 export interface AttendanceSessionRowProps {
-	session: DailyAttendanceSession;
+	session: AttendanceRowSession;
+	/** Ngày học YYYY-MM-DD của ca (dùng khi hiện cột ngày ở tab Quá hạn). */
+	sessionDate?: string;
+	/** Có hiển thị ngày học trên header ca không (bật ở tab Quá hạn). */
+	showDate?: boolean;
+	/** Ca dated đã qua ngày học và chưa điểm danh → badge Quá hạn (--destructive). */
+	isOverdue?: boolean;
 	expanded: boolean;
 	onToggle: () => void;
 	isFutureDate: boolean;
@@ -35,6 +42,10 @@ export interface AttendanceSessionRowProps {
 	busy?: boolean;
 }
 
+function formatVNDate(iso: string): string {
+	return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+}
+
 function formatTimeWindow(time: string, dur: number): string {
 	const [hhRaw, mmRaw] = time.split(":");
 	const hh = Number(hhRaw);
@@ -48,6 +59,9 @@ function formatTimeWindow(time: string, dur: number): string {
 
 export function AttendanceSessionRow({
 	session,
+	sessionDate,
+	showDate = false,
+	isOverdue = false,
 	expanded,
 	onToggle,
 	isFutureDate,
@@ -61,6 +75,8 @@ export function AttendanceSessionRow({
 	// Saving của chính ca này hoặc một ca khác đang bay — mọi nút ghi đều khoá
 	// để tránh double-PUT và dead-click nuốt save im lặng (CR-Bugs F1/FAIL-3).
 	const lockSaving = saving || busy;
+	const classPaused = isSessionPaused(session);
+	const isReadOnly = isFutureDate || classPaused;
 	const [draft, dispatch] = useReducer(
 		attendanceDraftReducer,
 		session.students,
@@ -134,7 +150,7 @@ export function AttendanceSessionRow({
 	};
 
 	const handleSubmit = () => {
-		if (isFutureDate || lockSaving || session.mode === "legacy") return;
+		if (isReadOnly || lockSaving || session.mode === "legacy") return;
 		const currentMissing = missingAttendanceLessonIds(draft);
 		if (currentMissing.length > 0) {
 			// TOS-8 D2: ca chưa recorded → hỏi xác nhận "Gán Có mặt và lưu".
@@ -180,27 +196,49 @@ export function AttendanceSessionRow({
 					"focus-visible:ring-[3px] focus-visible:ring-ring/50",
 				)}
 			>
-				<div className="flex min-w-0 items-center gap-2.5">
+				<div className="flex min-w-0 items-start gap-2.5 sm:items-center">
 					{expanded ? (
 						<ChevronDown
 							aria-hidden="true"
-							className="size-4 shrink-0 text-muted-foreground"
+							className="mt-0.5 size-4 shrink-0 text-muted-foreground sm:mt-0"
 						/>
 					) : (
 						<ChevronRight
 							aria-hidden="true"
-							className="size-4 shrink-0 text-muted-foreground"
+							className="mt-0.5 size-4 shrink-0 text-muted-foreground sm:mt-0"
 						/>
 					)}
-					<div className="min-w-0">
-						<span className="font-medium text-foreground text-sm tabular-nums">
-							{timeLabel}
+					<div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 sm:gap-x-1.5">
+						<span className="inline-flex shrink-0 items-baseline gap-1.5">
+							{showDate && sessionDate && (
+								<>
+									<span className="font-medium font-mono text-destructive text-xs tabular-nums">
+										{formatVNDate(sessionDate)}
+									</span>
+									<span aria-hidden="true" className="text-muted-foreground">
+										·
+									</span>
+								</>
+							)}
+							<span className="font-medium text-foreground text-sm tabular-nums">
+								{timeLabel}
+							</span>
 						</span>
-						<span className="mx-1.5 text-muted-foreground">·</span>
-						<span className="font-semibold text-foreground text-sm">
+						<span
+							aria-hidden="true"
+							className="hidden text-muted-foreground sm:inline"
+						>
+							·
+						</span>
+						<span className="basis-full break-words font-semibold text-foreground text-sm [overflow-wrap:anywhere] sm:basis-auto">
 							{session.className}
 						</span>
-						<span className="mx-1.5 text-muted-foreground">·</span>
+						<span
+							aria-hidden="true"
+							className="hidden text-muted-foreground sm:inline"
+						>
+							·
+						</span>
 						<span className="text-muted-foreground text-xs tabular-nums">
 							Sĩ số {totalStudents} HV
 						</span>
@@ -208,6 +246,7 @@ export function AttendanceSessionRow({
 				</div>
 
 				<div className="flex flex-wrap items-center gap-2">
+					{classPaused && <Badge variant="muted">Tạm dừng</Badge>}
 					{session.mode === "legacy" && (
 						<Badge variant="outline">Lớp chưa gắn lịch ngày</Badge>
 					)}
@@ -217,11 +256,21 @@ export function AttendanceSessionRow({
 								? `Đã điểm danh (${presentCount}/${totalStudents} có mặt)`
 								: "Đã điểm danh"}
 						</Badge>
-					) : (
-						<Badge variant="warn" dot>
-							Chưa điểm danh
-						</Badge>
-					)}
+					) : !classPaused ? (
+						isOverdue ? (
+							<Badge
+								variant="outline"
+								dot
+								className="border-destructive/30 bg-destructive/10 text-destructive"
+							>
+								Quá hạn
+							</Badge>
+						) : (
+							<Badge variant="warn" dot>
+								Chưa điểm danh
+							</Badge>
+						)
+					) : null}
 				</div>
 			</button>
 
@@ -274,6 +323,11 @@ export function AttendanceSessionRow({
 						</div>
 					) : (
 						<div className="space-y-4">
+							{classPaused && (
+								<p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-muted-foreground text-xs">
+									Lớp đang tạm dừng — chỉ xem lịch sử điểm danh.
+								</p>
+							)}
 							{isFutureDate && (
 								<p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-muted-foreground text-xs">
 									Chưa đến ngày học
@@ -299,7 +353,7 @@ export function AttendanceSessionRow({
 										type="button"
 										variant="outline"
 										size="sm"
-										disabled={lockSaving || isFutureDate}
+										disabled={lockSaving || isReadOnly}
 										onClick={handleSubmit}
 									>
 										Thử lại
@@ -309,24 +363,31 @@ export function AttendanceSessionRow({
 
 							{/* TOS-8 D1: điền nhanh chỉ điền ô trống; disabled khi ca đã
 						recorded (không bulk đè lịch sử "Chưa rõ"), ngày tương lai,
-						đang lưu, hoặc không còn ai trống. Lớp legacy không render
+						lớp tạm dừng, đang lưu, hoặc không còn ai trống. Lớp legacy không render
 						(cả nhánh dated này không chạy với legacy). */}
-							<Button
-								type="button"
-								variant="secondary"
-								disabled={
-									lockSaving ||
-									isFutureDate ||
-									session.recorded ||
-									missingIds.length === 0
-								}
-								onClick={() => dispatch({ type: "markAllPresent" })}
-								className="min-h-[44px] w-full lg:min-h-9 lg:w-auto"
-							>
-								Đánh dấu tất cả Có mặt
-							</Button>
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<Button
+									type="button"
+									variant="secondary"
+									disabled={
+										lockSaving ||
+										isReadOnly ||
+										session.recorded ||
+										missingIds.length === 0
+									}
+									onClick={() => dispatch({ type: "markAllPresent" })}
+									className="min-h-[44px] w-full lg:min-h-9 lg:w-auto"
+								>
+									Đánh dấu tất cả Có mặt
+								</Button>
+								<p className="text-muted-foreground text-xs">
+									Vắng dời buổi: tự thêm buổi cuối khóa (tối đa 3/khóa) · Vắng
+									không bù: trừ 1 buổi · Bảo lưu buổi: không trừ & không tính
+									hạn mức.
+								</p>
+							</div>
 
-							<div className="hidden border-border border-b pb-2 font-medium text-muted-foreground text-xs lg:grid lg:grid-cols-[2.5rem_minmax(10rem,1.2fr)_minmax(19rem,2fr)_minmax(12rem,1.4fr)] lg:items-center lg:gap-3">
+							<div className="hidden border-border border-b pb-2 font-medium text-muted-foreground text-xs lg:grid lg:grid-cols-[2.5rem_minmax(9rem,1.1fr)_minmax(22rem,2.4fr)_minmax(11rem,1.2fr)] lg:items-center lg:gap-3">
 								<span>#</span>
 								<span>Học viên</span>
 								<span>Trạng thái điểm danh</span>
@@ -353,7 +414,7 @@ export function AttendanceSessionRow({
 											key={lessonId}
 											data-lesson-id={lessonId}
 											className={cn(
-												"grid grid-cols-1 gap-2.5 rounded-lg border border-border p-3 lg:grid-cols-[2.5rem_minmax(10rem,1.2fr)_minmax(19rem,2fr)_minmax(12rem,1.4fr)] lg:items-center lg:gap-3 lg:rounded-none lg:border-0 lg:px-1 lg:py-2.5",
+												"grid grid-cols-1 gap-2.5 rounded-lg border border-border p-3 lg:grid-cols-[2.5rem_minmax(9rem,1.1fr)_minmax(22rem,2.4fr)_minmax(11rem,1.2fr)] lg:items-center lg:gap-3 lg:rounded-none lg:border-0 lg:px-1 lg:py-2.5",
 												isMissingHighlighted &&
 													"border-warn bg-warn/5 ring-1 ring-warn lg:rounded-md lg:px-2",
 											)}
@@ -371,11 +432,25 @@ export function AttendanceSessionRow({
 															Chưa rõ (điểm danh cũ)
 														</span>
 													)}
+													{student.makeupDate && (
+														<span className="mt-0.5 inline-block rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[11px] text-primary tabular-nums">
+															Đã dời sang {student.makeupDate.slice(8, 10)}/
+															{student.makeupDate.slice(5, 7)}
+														</span>
+													)}
+													{!student.makeupDate &&
+														draftEntry.attendance === "excused_shift" && (
+															<span className="mt-0.5 inline-block text-[11px] text-primary">
+																Tự thêm 1 buổi cuối khóa
+															</span>
+														)}
 												</div>
 											</div>
 
 											<AttendanceStatusPicker
 												value={draftEntry.attendance}
+												excusedShiftUsed={student.excusedShiftUsed}
+												excusedShiftLimit={student.excusedShiftLimit}
 												onChange={(attendance) =>
 													dispatch({
 														type: "set",
@@ -384,7 +459,7 @@ export function AttendanceSessionRow({
 													})
 												}
 												ariaLabel={`Trạng thái điểm danh của ${student.studentName}`}
-												disabled={lockSaving || isFutureDate}
+												disabled={lockSaving || isReadOnly}
 												firstRadioRef={(el) => {
 													firstRadioByLessonRef.current[lessonId] = el;
 												}}
@@ -394,7 +469,7 @@ export function AttendanceSessionRow({
 												type="text"
 												maxLength={255}
 												value={draftEntry.note}
-												disabled={lockSaving || isFutureDate}
+												disabled={lockSaving || isReadOnly}
 												aria-label={`Ghi chú học vụ của ${student.studentName}`}
 												placeholder="Ghi chú học vụ (≤ 255 ký tự)…"
 												onChange={(e) =>
@@ -414,7 +489,7 @@ export function AttendanceSessionRow({
 							<div className="flex flex-col gap-2 border-border border-t pt-3 lg:flex-row lg:items-center lg:justify-end">
 								<Button
 									type="button"
-									disabled={lockSaving || isFutureDate}
+									disabled={lockSaving || isReadOnly}
 									onClick={handleSubmit}
 									className="min-h-[44px] w-full lg:min-h-9 lg:w-auto"
 								>

@@ -15,8 +15,9 @@ export function TemplatePicker({
 	onChange,
 	allowEmpty = false,
 	emptyLabel = "— Lớp trống —",
-	label = "Template giáo trình",
+	label = "Mẫu giáo trình",
 	disabled = false,
+	sourceTemplateId,
 }: {
 	templates: readonly SyllabusTemplate[];
 	value: string;
@@ -26,12 +27,14 @@ export function TemplatePicker({
 	emptyLabel?: string;
 	label?: string;
 	disabled?: boolean;
+	/** Optional linked source template id to label in replace-mode pickers. */
+	sourceTemplateId?: string | null;
 }) {
 	if (templates.length === 0 && !allowEmpty) {
 		return (
 			<Field label={label}>
 				<p className="text-muted-foreground text-sm">
-					Chưa có template nào — tạo syllabus ở trang Syllabus trước.
+					Chưa có mẫu giáo trình — tạo ở trang Giáo trình trước.
 				</p>
 			</Field>
 		);
@@ -52,7 +55,11 @@ export function TemplatePicker({
 					{allowEmpty ? <option value="">{emptyLabel}</option> : null}
 					{templates.map((item) => (
 						<option key={item.id} value={item.id}>
-							{item.name} · {item.totalLessons} buổi
+							{item.name}
+							{sourceTemplateId && item.id === sourceTemplateId
+								? " (Template gốc)"
+								: ""}{" "}
+							· {item.totalLessons} buổi
 						</option>
 					))}
 				</Select>

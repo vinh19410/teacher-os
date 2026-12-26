@@ -11,8 +11,12 @@ import {
 	CalendarCheck,
 	CalendarDays,
 	ClipboardList,
+	GraduationCap,
+	History,
 	Inbox,
 	LayoutDashboard,
+	Library,
+	MessageSquareText,
 	PenLine,
 	ReceiptText,
 	School,
@@ -24,7 +28,7 @@ import { PARENT_REPORTS_ENABLED } from "@/lib/features";
 
 /**
  * Nav giáo viên theo nhóm design v2 — nhãn tiếng Việt. Nhãn giữ nguyên tên
- * app đang có (accessible name e2e): /syllabus là "Syllabus", /tuition là
+ * app đang có (accessible name e2e): /syllabus là "Giáo trình", /tuition là
  * "Doanh thu". Mục "Chấm bài" dẫn tới hàng chờ chấm /grading (#383).
  */
 export const TEACHER_NAV: NavGroup[] = [
@@ -57,6 +61,12 @@ export const TEACHER_NAV: NavGroup[] = [
 				href: "/placement-test",
 			},
 			{
+				key: "courses",
+				label: "Khóa học",
+				icon: GraduationCap,
+				href: "/courses",
+			},
+			{
 				key: "schedule",
 				label: "Lịch dạy",
 				icon: CalendarDays,
@@ -64,9 +74,16 @@ export const TEACHER_NAV: NavGroup[] = [
 			},
 			{
 				key: "syllabus",
-				label: "Syllabus",
+				label: "Giáo trình",
 				icon: BookMarked,
 				href: "/syllabus",
+			},
+			// Ngân hàng tài liệu chung của org — gắn vào buổi học ở trang lớp.
+			{
+				key: "materials",
+				label: "Tài liệu",
+				icon: Library,
+				href: "/materials",
 			},
 			// TOS-21 (#454): nhật ký gửi thông báo Email & In-app — màn [5].
 			{
@@ -74,6 +91,12 @@ export const TEACHER_NAV: NavGroup[] = [
 				label: "Nhật ký thông báo",
 				icon: Bell,
 				href: "/notifications",
+			},
+			{
+				key: "templates",
+				label: "Mẫu tin nhắn",
+				icon: MessageSquareText,
+				href: "/templates",
 			},
 		],
 	},
@@ -93,6 +116,12 @@ export const TEACHER_NAV: NavGroup[] = [
 				href: "/grading",
 			},
 			{ key: "vocab", label: "Từ vựng", icon: BookA, href: "/vocab" },
+			{
+				key: "analytics",
+				label: "Thống kê",
+				icon: BarChart3,
+				href: "/analytics",
+			},
 		],
 	},
 	{
@@ -113,6 +142,12 @@ export const TEACHER_NAV: NavGroup[] = [
 				enabled: PARENT_REPORTS_ENABLED,
 			},
 			{ key: "profile", label: "Hồ sơ", icon: UserRound, href: "/profile" },
+			{
+				key: "changelog",
+				label: "Nhật ký cập nhật",
+				icon: History,
+				href: "/changelog",
+			},
 		],
 	},
 ];
@@ -122,6 +157,7 @@ const FINANCE_NAV_KEY_MAP: Record<string, true> = {
 	debts: true,
 	leads: true,
 	"placement-test": true,
+	courses: true,
 };
 
 /**
@@ -146,6 +182,9 @@ export function TeacherShellLink({
 	href,
 	className,
 	"aria-current": ariaCurrent,
+	"aria-label": ariaLabel,
+	"data-testid": dataTestId,
+	title,
 	onClick,
 	children,
 }: ShellLinkProps) {
@@ -155,6 +194,9 @@ export function TeacherShellLink({
 			onClick={onClick}
 			className={className}
 			aria-current={ariaCurrent}
+			aria-label={ariaLabel}
+			data-testid={dataTestId}
+			title={title}
 			activeOptions={href === "/" ? { exact: true } : undefined}
 		>
 			{children}
@@ -184,22 +226,28 @@ const ACTIVE_KEY_BY_PREFIX: Record<string, string> = {
 	"/students": "students",
 	"/leads": "leads",
 	"/placement-test": "placement-test",
+	"/courses": "courses",
 	"/schedule": "schedule",
 	"/syllabus": "syllabus",
+	"/materials": "materials",
 	"/notifications": "notifications",
+	"/templates": "templates",
 	"/assignments": "assignments",
 	"/grading": "grading",
 	"/vocab": "vocab",
+	"/analytics": "analytics",
 	"/tuition": "tuition",
 	"/debts": "debts",
 	"/reports": "reports",
 	"/profile": "profile",
+	"/changelog": "changelog",
 };
 
 export function teacherActiveKey(pathname: string): string {
-	if (pathname === "/") return "dashboard";
+	const normalized = pathname.replace(/^\/teacher(?=\/|$)/, "") || "/";
+	if (normalized === "/") return "dashboard";
 	for (const [prefix, key] of Object.entries(ACTIVE_KEY_BY_PREFIX)) {
-		if (pathname.startsWith(prefix)) return key;
+		if (normalized.startsWith(prefix)) return key;
 	}
 	return "";
 }

@@ -1,10 +1,14 @@
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
-import { signUpViaUi } from "./helpers";
+import { signUpViaApi } from "./helpers";
 import { API_ORIGIN, WEB_ORIGIN } from "./origins";
 
 const API = API_ORIGIN;
 const ORIGIN = WEB_ORIGIN;
-
+const REPORT_DIR = fileURLToPath(
+	new URL("../../../plans/reports", import.meta.url),
+);
 /**
  * Issue #394 — luồng chính của refactor Template vs Giáo trình của lớp:
  * tạo lớp kèm template, gán sau, sửa bản copy không đổi template, gỡ,
@@ -77,7 +81,7 @@ async function seedTemplate(page: Page, name: string): Promise<string> {
 }
 
 async function openClassFromList(page: Page, className: string) {
-	await page.goto("/classes");
+	await page.goto("/teacher/classes");
 	await page.getByText(className).first().click();
 	await expect(page).toHaveURL(/\/classes\/.+/);
 }
@@ -86,10 +90,10 @@ test("A: tạo lớp kèm template qua TemplatePicker — tab Giáo trình thấ
 	page,
 }) => {
 	const stamp = Date.now();
-	await signUpViaUi(page);
+	await signUpViaApi(page);
 	await seedTemplate(page, `E2E 394 Template ${stamp}`);
 
-	await page.goto("/classes");
+	await page.goto("/teacher/classes");
 	await page.getByRole("button", { name: "+ Tạo lớp" }).click();
 	const dialog = page.getByRole("dialog");
 	await dialog
@@ -97,7 +101,7 @@ test("A: tạo lớp kèm template qua TemplatePicker — tab Giáo trình thấ
 		.fill(`E2E 394 Lớp ${stamp}`);
 	// TemplatePicker: chọn template, preview hiện số buổi + kỹ năng.
 	await dialog
-		.getByLabel("Template giáo trình")
+		.getByLabel("Mẫu giáo trình")
 		.selectOption({ label: `E2E 394 Template ${stamp} · 3 buổi` });
 	// Preview nằm trong vùng aria-live — scope để không đụng text của <option>.
 	const preview = dialog.locator('[aria-live="polite"]');
@@ -125,10 +129,10 @@ test("B: gán sau — lớp trống nhập từ template; nhập lần hai bằn
 	page,
 }) => {
 	const stamp = Date.now();
-	await signUpViaUi(page);
+	await signUpViaApi(page);
 	const templateId = await seedTemplate(page, `E2E 394 Assign ${stamp}`);
 
-	await page.goto("/classes");
+	await page.goto("/teacher/classes");
 	await page.getByRole("button", { name: "+ Tạo lớp" }).click();
 	const dialog = page.getByRole("dialog");
 	await dialog
@@ -136,7 +140,7 @@ test("B: gán sau — lớp trống nhập từ template; nhập lần hai bằn
 		.fill(`E2E 394 Trống ${stamp}`);
 	// Không chọn template — "— Lớp trống —" là mặc định.
 	await expect(
-		dialog.getByLabel("Template giáo trình").locator("option", {
+		dialog.getByLabel("Mẫu giáo trình").locator("option", {
 			hasText: "— Lớp trống —",
 		}),
 	).toHaveCount(1);
@@ -147,34 +151,79 @@ test("B: gán sau — lớp trống nhập từ template; nhập lần hai bằn
 	await expect(dialog).toBeHidden();
 
 	await openClassFromList(page, `E2E 394 Trống ${stamp}`);
-	// #391, #520: tab "Buổi học" đã gộp vào "Buổi học & luyện tập"; empty state
-	// giáo trình nằm ở tab "Giáo trình".
-	const manageBtn = page.getByRole("button", {
-		name: "Sắp xếp buổi",
-		exact: true,
-	});
-	await expect(manageBtn).toBeEnabled();
-	await manageBtn.focus();
-	await expect(manageBtn).toBeFocused();
-	await page.keyboard.press("Enter");
-	const emptyManageDialog = page.getByRole("dialog", {
-		name: "Quản lý buổi của lớp",
-	});
+	// #649: lớp trống (không template) là lớp manual — page head đổi
+	// "Sắp xếp buổi" thành "+ Thêm buổi học" và tab "Buổi học & luyện tập"
+	// hiện empty state thay vì 12 buổi chiếu trước. Modal "Quản lý buổi"
+	// (empty CTA của #521) không còn lối vào khi lớp chưa có giáo trình.
 	await expect(
-		emptyManageDialog.getByText("Gắn giáo trình cho lớp để sắp xếp buổi."),
-	).toBeVisible();
-	const openCurriculumBtn = emptyManageDialog.getByRole("button", {
-		name: "Mở tab Giáo trình",
+		page.getByRole("button", { name: "Sắp xếp buổi", exact: true }),
+	).toHaveCount(0);
+	await expect(page.getByText("Chưa có buổi học nào")).toBeVisible();
+	await expect(
+		page.getByRole("button", { name: "+ Thêm buổi thủ công", exact: true }),
+	).toHaveCount(0);
+	await expect(
+		page.getByRole("button", { name: "+ Thêm buổi học", exact: true }),
+	).toHaveCount(2);
+	const importBtn = page.getByRole("button", {
+		name: "Nhập buổi từ giáo trình",
 		exact: true,
 	});
+	await expect(importBtn).toBeEnabled();
+	await importBtn.focus();
+	await expect(importBtn).toBeFocused();
+	for (const vp of [
+		{ name: "desktop-1440x900", width: 1440, height: 900 },
+		{ name: "tablet-768x1024", width: 768, height: 1024 },
+		{ name: "mobile-375x812", width: 375, height: 812 },
+		{ name: null, width: 320, height: 812 },
+	]) {
+		await page.setViewportSize({ width: vp.width, height: vp.height });
+		await page.waitForTimeout(250);
+		await expect(importBtn).toBeVisible();
+		const overflow = await page.evaluate(
+			() =>
+				document.documentElement.scrollWidth >
+				document.documentElement.clientWidth,
+		);
+		expect(overflow, `Overflow at ${vp.width}x${vp.height}`).toBe(false);
+		if (vp.name) {
+			await page.screenshot({
+				path: resolve(REPORT_DIR, `691-empty-sessions-${vp.name}-light.png`),
+				fullPage: true,
+			});
+			await page.evaluate(() => document.documentElement.classList.add("dark"));
+			await page.screenshot({
+				path: resolve(REPORT_DIR, `691-empty-sessions-${vp.name}-dark.png`),
+				fullPage: true,
+			});
+			await page.evaluate(() =>
+				document.documentElement.classList.remove("dark"),
+			);
+		}
+	}
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await page.evaluate(() => document.documentElement.classList.remove("dark"));
+
+	// Nút đầu tiên là page head; nút thứ hai là CTA của empty state.
+	const addSessionBtn = page
+		.getByRole("button", { name: "+ Thêm buổi học", exact: true })
+		.first();
+	await expect(addSessionBtn).toBeEnabled();
+	await addSessionBtn.focus();
+	await expect(addSessionBtn).toBeFocused();
+	await page.keyboard.press("Enter");
+	const addSessionDialog = page.getByRole("dialog", {
+		name: "Thêm buổi học thủ công",
+	});
+	await expect(addSessionDialog).toBeVisible();
 	for (const vp of [
 		{ width: 1440, height: 900 },
 		{ width: 768, height: 1024 },
 		{ width: 375, height: 812 },
 	]) {
 		await page.setViewportSize(vp);
-		await expect(emptyManageDialog).toBeVisible();
-		await expect(openCurriculumBtn).toBeVisible();
+		await expect(addSessionDialog).toBeVisible();
 		const overflow = await page.evaluate(
 			() =>
 				document.documentElement.scrollWidth >
@@ -183,24 +232,95 @@ test("B: gán sau — lớp trống nhập từ template; nhập lần hai bằn
 		expect(overflow, `Overflow at ${vp.width}x${vp.height}`).toBe(false);
 	}
 	await page.setViewportSize({ width: 1280, height: 720 });
-	await openCurriculumBtn.focus();
-	await expect(openCurriculumBtn).toBeFocused();
-	await page.keyboard.press("Enter");
-	await expect(emptyManageDialog).toBeHidden();
-	await expect(
-		page.getByRole("tab", { name: "Giáo trình", exact: true }),
-	).toHaveAttribute("aria-selected", "true");
-	await expect(
-		page.getByText("Lớp chưa có giáo trình", { exact: false }),
-	).toBeVisible();
-	await page.getByRole("button", { name: "Nhập từ template" }).click();
-	const importDialog = page.getByRole("dialog");
-	await importDialog
-		.getByLabel("Template giáo trình")
-		.selectOption({ index: 0 });
+	// Base Modal đóng bằng Escape.
+	await page.keyboard.press("Escape");
+	await expect(addSessionDialog).toBeHidden();
+
+	// #691: nhập giáo trình trực tiếp từ empty state trong tab "Buổi học & luyện tập".
+	await importBtn.click();
+	const importDialog = page.getByRole("dialog", {
+		name: "Nhập giáo trình từ template",
+	});
+	await importDialog.getByLabel("Mẫu giáo trình").selectOption({ index: 0 });
 	await importDialog.getByRole("button", { name: "Nhập giáo trình" }).click();
 	await expect(importDialog).toBeHidden();
+
+	// Có giáo trình rồi thì page head quay lại "Sắp xếp buổi".
+	await expect(
+		page.getByRole("button", { name: "Sắp xếp buổi", exact: true }),
+	).toBeEnabled();
+	// #670, #973: StatCard cập nhật sang 0/3 buổi đã diễn ra & 3 bài trong giáo trình;
+	// tab "Buổi học & luyện tập" chiếu ngay đủ 3 buổi dự kiến theo giáo trình.
+	const doneStatCard = page.locator("div.rounded-xl", {
+		has: page.getByText("buổi đã diễn ra", { exact: true }),
+	});
+	await expect(doneStatCard.getByText("0/3", { exact: true })).toBeVisible();
+	const syllabusStatCard = page.locator("div.rounded-xl", {
+		has: page.getByText("bài trong giáo trình", { exact: true }),
+	});
+	await expect(syllabusStatCard.getByText("3", { exact: true })).toBeVisible();
+
+	await expect(page.getByText("Chưa có buổi học nào")).toHaveCount(0);
+	await expect(
+		page.getByRole("button", { name: "+ Thêm buổi học", exact: true }),
+	).toHaveCount(0);
+	await expect(
+		page.getByRole("button", { name: "+ Thêm buổi thủ công", exact: true }),
+	).toHaveCount(0);
+	await expect(
+		page.getByRole("button", { name: "Nhập buổi từ giáo trình", exact: true }),
+	).toHaveCount(0);
+	const sessionRows = page.getByTestId("session-row");
+	await expect(sessionRows).toHaveCount(3);
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Buổi A1" }),
+	).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Thi giữa kỳ A" }),
+	).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Buổi B1" }),
+	).toBeVisible();
+
+	for (const vp of [
+		{ name: "desktop-1440x900", width: 1440, height: 900 },
+		{ name: "tablet-768x1024", width: 768, height: 1024 },
+		{ name: "mobile-375x812", width: 375, height: 812 },
+	]) {
+		await page.setViewportSize({ width: vp.width, height: vp.height });
+		await expect(sessionRows).toHaveCount(3);
+		const overflow = await page.evaluate(
+			() =>
+				document.documentElement.scrollWidth >
+				document.documentElement.clientWidth,
+		);
+		expect(overflow, `Overflow at ${vp.width}x${vp.height}`).toBe(false);
+		await page.screenshot({
+			path: resolve(REPORT_DIR, `670-projected-sessions-${vp.name}-light.png`),
+			fullPage: true,
+		});
+		await page.evaluate(() => document.documentElement.classList.add("dark"));
+		await page.screenshot({
+			path: resolve(REPORT_DIR, `670-projected-sessions-${vp.name}-dark.png`),
+			fullPage: true,
+		});
+		await page.evaluate(() =>
+			document.documentElement.classList.remove("dark"),
+		);
+	}
+	await page.setViewportSize({ width: 1280, height: 720 });
+
+	// Tab "Giáo trình" đồng bộ trạng thái đã nhập.
+	const curriculumTab = page.getByRole("tab", {
+		name: "Giáo trình",
+		exact: true,
+	});
+	await curriculumTab.click();
+	await expect(curriculumTab).toHaveAttribute("aria-selected", "true");
 	await expect(page.getByText(`E2E 394 Assign ${stamp}`)).toBeVisible();
+	await expect(
+		page.getByRole("button", { name: "Gỡ giáo trình", exact: true }),
+	).toBeVisible();
 
 	// Nhập lần hai qua API trực tiếp → 409.
 	const classUrl = page.url();
@@ -218,18 +338,18 @@ test("B: gán sau — lớp trống nhập từ template; nhập lần hai bằn
 
 test("C: sửa buổi trên bản copy không đổi template gốc", async ({ page }) => {
 	const stamp = Date.now();
-	await signUpViaUi(page);
+	await signUpViaApi(page);
 	const templateId = await seedTemplate(page, `E2E 394 Copy ${stamp}`);
 
 	// Tạo lớp kèm template bằng API cho nhanh — focus của test là edit copy.
-	await page.goto("/classes");
+	await page.goto("/teacher/classes");
 	await page.getByRole("button", { name: "+ Tạo lớp" }).click();
 	const dialog = page.getByRole("dialog");
 	await dialog
 		.getByPlaceholder("VD: IELTS Writing 7.0 — Nhóm tối")
 		.fill(`E2E 394 Copy Lớp ${stamp}`);
 	await dialog
-		.getByLabel("Template giáo trình")
+		.getByLabel("Mẫu giáo trình")
 		.selectOption({ label: `E2E 394 Copy ${stamp} · 3 buổi` });
 	await dialog.getByRole("button", { name: "T2", exact: true }).click();
 	await dialog.getByRole("button", { name: "Tạo lớp", exact: true }).click();
@@ -257,7 +377,7 @@ test("C: sửa buổi trên bản copy không đổi template gốc", async ({ p
 	await expect(manageDialog.getByText("Buổi A1 (bản copy)")).toBeVisible();
 
 	// Template gốc giữ tiêu đề cũ.
-	await page.goto(`/syllabus/${templateId}`);
+	await page.goto(`/teacher/syllabus/${templateId}`);
 	await expect(page.getByText("Buổi A1", { exact: true })).toBeVisible();
 	await expect(page.getByText("Buổi A1 (bản copy)")).toHaveCount(0);
 });
@@ -266,17 +386,17 @@ test("D: gỡ giáo trình — tab trở về trạng thái trống, template c�
 	page,
 }) => {
 	const stamp = Date.now();
-	await signUpViaUi(page);
+	await signUpViaApi(page);
 	const templateId = await seedTemplate(page, `E2E 394 Remove ${stamp}`);
 
-	await page.goto("/classes");
+	await page.goto("/teacher/classes");
 	await page.getByRole("button", { name: "+ Tạo lớp" }).click();
 	const dialog = page.getByRole("dialog");
 	await dialog
 		.getByPlaceholder("VD: IELTS Writing 7.0 — Nhóm tối")
 		.fill(`E2E 394 Remove Lớp ${stamp}`);
 	await dialog
-		.getByLabel("Template giáo trình")
+		.getByLabel("Mẫu giáo trình")
 		.selectOption({ label: `E2E 394 Remove ${stamp} · 3 buổi` });
 	await dialog.getByRole("button", { name: "T2", exact: true }).click();
 	await dialog.getByRole("button", { name: "Tạo lớp", exact: true }).click();
@@ -299,9 +419,12 @@ test("D: gỡ giáo trình — tab trở về trạng thái trống, template c�
 	await expect(
 		page.getByText("Lớp chưa có giáo trình", { exact: false }),
 	).toBeVisible();
+	await expect(
+		page.getByRole("button", { name: "Nhập từ template" }),
+	).toBeVisible();
 
 	// Template vẫn còn nguyên.
-	await page.goto(`/syllabus/${templateId}`);
+	await page.goto(`/teacher/syllabus/${templateId}`);
 	await expect(page.getByText(`E2E 394 Remove ${stamp}`)).toBeVisible();
 });
 
@@ -309,7 +432,7 @@ test("E: id bản copy không mở được như template — 404 branded", asyn
 	page,
 }) => {
 	const stamp = Date.now();
-	await signUpViaUi(page);
+	await signUpViaApi(page);
 	const templateId = await seedTemplate(page, `E2E 394 Guard ${stamp}`);
 
 	// Import bằng API vào một lớp tạo nhanh.
@@ -334,12 +457,206 @@ test("E: id bản copy không mở được như template — 404 branded", asyn
 	const copyId = copy.id ?? "";
 	expect(copyId).not.toBe("");
 
-	await page.goto(`/syllabus/${copyId}`);
+	await page.goto(`/teacher/syllabus/${copyId}`);
 	await expect(
 		page.getByText("Không tìm thấy syllabus", { exact: true }),
 	).toBeVisible();
 
 	// Còn template id thật thì vẫn mở được.
-	await page.goto(`/syllabus/${templateId}`);
+	await page.goto(`/teacher/syllabus/${templateId}`);
 	await expect(page.getByText(`E2E 394 Guard ${stamp}`)).toBeVisible();
+});
+
+function futureMondayForE2E(): {
+	startMonday: string;
+	otherTuesday: string;
+	startMondayDMY: string;
+	otherTuesdayDMY: string;
+} {
+	const now = new Date();
+	const vn = new Date(now.getTime() + 7 * 3600 * 1000);
+	const base = new Date(
+		Date.UTC(vn.getUTCFullYear(), vn.getUTCMonth(), vn.getUTCDate() + 14),
+	);
+	const delta = (8 - base.getUTCDay()) % 7;
+	base.setUTCDate(base.getUTCDate() + delta);
+	const tue = new Date(base.getTime() + 86400 * 1000);
+	const fmtISO = (d: Date) => d.toISOString().slice(0, 10);
+	const fmtDMY = (d: Date) =>
+		`${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}/${d.getUTCFullYear()}`;
+	return {
+		startMonday: fmtISO(base),
+		otherTuesday: fmtISO(tue),
+		startMondayDMY: fmtDMY(base),
+		otherTuesdayDMY: fmtDMY(tue),
+	};
+}
+
+test("F: nhập giáo trình vào lớp có buổi thủ công trùng ngày — hiện cảnh báo, đồng ý ghi đè chuyển hẳn sang giáo trình (#995)", async ({
+	page,
+}) => {
+	const stamp = Date.now();
+	await signUpViaApi(page);
+	const templateName = `E2E 995 Template ${stamp}`;
+	await seedTemplate(page, templateName);
+	const { startMonday, otherTuesday, startMondayDMY, otherTuesdayDMY } =
+		futureMondayForE2E();
+
+	const cls = await apiPost(page, "/api/classes", {
+		name: `E2E 995 Lớp Manual ${stamp}`,
+		type: "ielts",
+		level: "Band 7.0",
+		skills: ["Writing"],
+		mode: "Online",
+		templateId: "",
+		schedulingMode: "manual",
+		schedule: { days: [0], start: "19:00", end: "20:30" },
+		sessionsTotal: 12,
+		startDate: startMonday,
+	});
+	const classId = cls.id ?? "";
+	expect(classId).not.toBe("");
+
+	await apiPost(page, `/api/classes/${classId}/sessions`, {
+		date: startMonday,
+		time: "14:00",
+		dur: 60,
+		topic: "Buổi thủ công trùng ngày",
+	});
+	await apiPost(page, `/api/classes/${classId}/sessions`, {
+		date: otherTuesday,
+		time: "15:00",
+		dur: 60,
+		topic: "Buổi thủ công ngày khác",
+	});
+
+	await page.goto(`/teacher/classes/${classId}`);
+	await expect(
+		page
+			.getByTestId("session-row")
+			.filter({ hasText: "Buổi thủ công trùng ngày" }),
+	).toBeVisible();
+	await expect(
+		page
+			.getByTestId("session-row")
+			.filter({ hasText: "Buổi thủ công ngày khác" }),
+	).toBeVisible();
+
+	// Chuyển sang tab "Giáo trình" và mở modal "Nhập từ template"
+	await page.getByRole("tab", { name: "Giáo trình", exact: true }).click();
+	await page
+		.getByRole("button", { name: "Nhập từ template", exact: true })
+		.click();
+	const importDialog = page.getByRole("dialog", {
+		name: "Nhập giáo trình từ template",
+	});
+	await importDialog
+		.getByLabel("Mẫu giáo trình")
+		.selectOption({ label: `${templateName} · 3 buổi` });
+	await importDialog
+		.getByRole("button", { name: "Nhập giáo trình", exact: true })
+		.click();
+
+	// Cảnh báo hiện rõ ngày trùng + ngày khác + nút Đồng ý ghi đè
+	const warning = importDialog.getByTestId("curriculum-overwrite-warning");
+	await expect(warning).toBeVisible();
+	await expect(warning).toContainText(startMondayDMY);
+	await expect(warning).toContainText(otherTuesdayDMY);
+
+	const confirmBtn = importDialog.getByRole("button", {
+		name: "Đồng ý ghi đè",
+		exact: true,
+	});
+	await expect(confirmBtn).toBeEnabled();
+	await confirmBtn.focus();
+	await expect(confirmBtn).toBeFocused();
+
+	const capturePot = process.env.CAPTURE_POT === "1";
+
+	// Kiểm tra 3 viewport Light/Dark + 320px reflow cho modal cảnh báo ghi đè
+	for (const vp of [
+		{ name: "desktop-1440x900", width: 1440, height: 900 },
+		{ name: "tablet-768x1024", width: 768, height: 1024 },
+		{ name: "mobile-375x812", width: 375, height: 812 },
+		{ name: null, width: 320, height: 812 },
+	]) {
+		await page.setViewportSize({ width: vp.width, height: vp.height });
+		await page.waitForTimeout(200);
+		await expect(warning).toBeVisible();
+		await expect(confirmBtn).toBeVisible();
+		const overflow = await page.evaluate(
+			() =>
+				document.documentElement.scrollWidth >
+				document.documentElement.clientWidth,
+		);
+		expect(overflow, `Overflow at ${vp.width}x${vp.height}`).toBe(false);
+		if (capturePot && vp.name) {
+			await page.screenshot({
+				path: resolve(REPORT_DIR, `995-overwrite-confirm-${vp.name}-light.png`),
+			});
+			await page.evaluate(() => document.documentElement.classList.add("dark"));
+			await page.screenshot({
+				path: resolve(REPORT_DIR, `995-overwrite-confirm-${vp.name}-dark.png`),
+			});
+			await page.evaluate(() =>
+				document.documentElement.classList.remove("dark"),
+			);
+		}
+	}
+	await page.setViewportSize({ width: 1440, height: 900 });
+
+	// Bấm Đồng ý ghi đè → modal đóng, lớp chuyển hẳn sang giáo trình 3 buổi
+	await confirmBtn.click();
+	await expect(importDialog).toBeHidden();
+	await expect(
+		page.getByRole("button", { name: "Gỡ giáo trình", exact: true }),
+	).toBeVisible();
+
+	await page
+		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
+		.click();
+	await expect(
+		page.getByRole("button", { name: "Sắp xếp buổi", exact: true }),
+	).toBeVisible();
+	await expect(page.getByTestId("session-row")).toHaveCount(3);
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Buổi A1" }),
+	).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Thi giữa kỳ A" }),
+	).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Buổi B1" }),
+	).toBeVisible();
+	await expect(page.getByText("Buổi thủ công trùng ngày")).toHaveCount(0);
+	await expect(page.getByText("Buổi thủ công ngày khác")).toHaveCount(0);
+
+	for (const vp of [
+		{ name: "desktop-1440x900", width: 1440, height: 900 },
+		{ name: "tablet-768x1024", width: 768, height: 1024 },
+		{ name: "mobile-375x812", width: 375, height: 812 },
+	]) {
+		await page.setViewportSize({ width: vp.width, height: vp.height });
+		await page.waitForTimeout(200);
+		const overflow = await page.evaluate(
+			() =>
+				document.documentElement.scrollWidth >
+				document.documentElement.clientWidth,
+		);
+		expect(overflow, `Result overflow at ${vp.width}x${vp.height}`).toBe(false);
+		if (capturePot) {
+			await page.screenshot({
+				path: resolve(REPORT_DIR, `995-overwrite-result-${vp.name}-light.png`),
+				fullPage: true,
+			});
+			await page.evaluate(() => document.documentElement.classList.add("dark"));
+			await page.screenshot({
+				path: resolve(REPORT_DIR, `995-overwrite-result-${vp.name}-dark.png`),
+				fullPage: true,
+			});
+			await page.evaluate(() =>
+				document.documentElement.classList.remove("dark"),
+			);
+		}
+	}
 });

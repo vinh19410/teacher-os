@@ -9,10 +9,15 @@ import {
 	assignmentPromptUpdateSchema,
 	DEFAULT_ASSIGNMENT_BAND,
 	isAssignmentImageUrl,
+	isExternalAssignmentImageUrl,
 	type KernelAssignmentPromptRow,
 	type KernelSnapshot,
 } from "@teacher-os/api/contracts";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { type FormEvent, useContext, useEffect, useRef, useState } from "react";
 import {
 	bandFromClassLevel,
@@ -25,12 +30,20 @@ import {
 	applyComposerFieldChange,
 	clozeStemIssue,
 	hasAuthoringContent,
-	hasPrimaryAuthoringContent,
 	imagePinIssue,
+	invalidMcqChoiceIssue,
 	optionBankIssue,
 	structuralChangeKind,
+	structuralChangeLosesContent,
+	wordBankIssue,
 } from "@/components/assignments/composer-transitions";
 import { CreateSuccessCard } from "@/components/assignments/create-success-card";
+import {
+	actionCopyFor,
+	hasComposerListeningAudio,
+	missingRequirementsFor,
+	previewDraftFrom,
+} from "@/components/assignments/new-assignment-helpers";
 import {
 	type ComposerValue,
 	PromptComposer,
@@ -39,6 +52,7 @@ import { KernelSubmitNotice } from "@/components/modals/kernel-submit-notice";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { PageHead } from "@/components/ui/page-head";
 import {
 	ASSIGNMENT_DRAFT_SCHEMA_VERSION,
@@ -49,7 +63,6 @@ import {
 	saveAssignmentDraft,
 } from "@/lib/assignment-draft-store";
 import {
-	type PreviewDraft,
 	savePreviewDraft,
 	takePreviewDraft,
 } from "@/lib/assignment-preview-draft";
@@ -64,7 +77,7 @@ import {
 } from "@/lib/rich-text-legacy";
 import { useKernelFormSubmit } from "@/lib/use-kernel-form-submit";
 
-export function NewAssignmentPage() {
+function NewAssignmentPage() {
 	const { promptId } = Route.useSearch?.() ?? {};
 	return <NewAssignmentRoute key={promptId ?? "new"} />;
 }
@@ -105,321 +118,6 @@ function freshComposer(
 		writing: null,
 	};
 }
-function countAnswers(value: ComposerValue) {
-	return value.items.filter((item) => item.answer.trim()).length;
-}
-function hasCoreContent(value: ComposerValue) {
-	if (!value.title.trim()) return false;
-	if (value.skill === "writing") return !isEmptyRichText(value.prompt);
-	if (
-		isAutoSkill(value.skill) &&
-		value.writing != null &&
-		isEmptyRichText(value.writing.prompt)
-	)
-		return false;
-	if (value.skill === "reading")
-		return (
-			!isEmptyRichText(value.passage) &&
-			value.items.some((item) => item.stem.trim())
-		);
-	if (
-		value.skill === "listening" ||
-		value.skill === "grammar" ||
-		value.skill === "vocabulary"
-	)
-		return value.items.some((item) => item.stem.trim().length > 0);
-	return value.part === "part2"
-		? !!value.cueTopic.trim()
-		: !isEmptyRichText(value.prompt);
-}
-export type MissingRequirement = {
-	id: string;
-	label: string;
-	fieldId?: string;
-};
-
-export function missingRequirementsFor(
-	value: ComposerValue,
-	status: "draft" | "ready",
-): MissingRequirement[] {
-	const missing: MissingRequirement[] = [];
-
-	// 1. Dạng đề (chỉ bắt buộc khi status === "ready")
-	if (status === "ready" && !value.type.trim()) {
-		missing.push({
-			id: "type",
-			label: "Chọn dạng đề trước khi lưu sẵn sàng giao.",
-			fieldId: "assignment-field-type",
-		});
-	}
-
-	// 2. Tiêu đề bài tập
-	if (!value.title.trim()) {
-		missing.push({
-			id: "title",
-			label: "Nhập tiêu đề bài tập.",
-			fieldId: "assignment-field-title",
-		});
-	}
-
-	// 3. Nội dung đề / bài đọc / cueTopic
-	if (value.skill === "writing") {
-		if (isEmptyRichText(value.prompt)) {
-			missing.push({
-				id: "prompt",
-				label: "Dán hoặc soạn đề trước khi lưu.",
-				fieldId: "assignment-field-prompt",
-			});
-		}
-	} else if (value.skill === "reading") {
-		if (isEmptyRichText(value.passage)) {
-			missing.push({
-				id: "passage",
-				label: "Nhập đoạn đọc.",
-				fieldId: "assignment-field-passage",
-			});
-		}
-		if (!value.items.some((item) => item.stem.trim())) {
-			missing.push({
-				id: "reading-questions",
-				label: "Thêm ít nhất 1 câu hỏi có nội dung.",
-				fieldId: "assignment-field-questions",
-			});
-		}
-	} else if (
-		value.skill === "listening" ||
-		value.skill === "grammar" ||
-		value.skill === "vocabulary"
-	) {
-		if (!value.items.some((item) => item.stem.trim().length > 0)) {
-			missing.push({
-				id: "auto-questions",
-				label: "Thêm ít nhất 1 câu hỏi có nội dung.",
-				fieldId: "assignment-field-questions",
-			});
-		}
-	} else if (value.skill === "speaking") {
-		if (value.part === "part2") {
-			if (!value.cueTopic.trim()) {
-				missing.push({
-					id: "cueTopic",
-					label: "Nhập chủ đề cue card.",
-					fieldId: "assignment-field-cueTopic",
-				});
-			}
-		} else if (isEmptyRichText(value.prompt)) {
-			missing.push({
-				id: "prompt",
-				label: "Dán hoặc soạn đề trước khi lưu.",
-				fieldId: "assignment-field-prompt",
-			});
-		}
-	}
-
-	// Phần Writing đi kèm trong bài gộp (isAutoSkill)
-	if (
-		isAutoSkill(value.skill) &&
-		value.writing != null &&
-		isEmptyRichText(value.writing.prompt)
-	) {
-		missing.push({
-			id: "writingPrompt",
-			label: "Dán hoặc soạn đề phần Writing trước khi lưu.",
-			fieldId: "assignment-field-writing-prompt",
-		});
-	}
-
-	// 4. File nghe
-	if (
-		value.skill === "listening" &&
-		status === "ready" &&
-		!value.audioName.trim()
-	) {
-		missing.push({
-			id: "audioName",
-			label: "Đính file nghe (MP3 hoặc WAV).",
-			fieldId: "assignment-field-audio",
-		});
-	}
-
-	// 5. Ảnh minh họa
-	if (isImageBased(value.skill, value.type)) {
-		const trimmedImageUrl = value.imageUrl.trim();
-		if (trimmedImageUrl && !isAssignmentImageUrl(trimmedImageUrl)) {
-			missing.push({
-				id: "imageUrl",
-				label: "Chỉ nhận link ảnh https (tối đa 500 ký tự).",
-				fieldId: "assignment-field-image",
-			});
-		} else if (status === "ready" && !trimmedImageUrl) {
-			missing.push({
-				id: "imageUrl",
-				label: "Dán link ảnh (https) trước khi lưu.",
-				fieldId: "assignment-field-image",
-			});
-		}
-	}
-
-	// 6. Ngân hàng từ / Lỗi cú pháp câu hỏi / Ghim nhãn ảnh
-	const bankIssue = optionBankIssue(value, status);
-	if (bankIssue) {
-		missing.push({
-			id: "optionBank",
-			label: bankIssue,
-			fieldId: "assignment-field-questions",
-		});
-	}
-
-	const stemIssue = clozeStemIssue(value, status);
-	if (stemIssue) {
-		missing.push({
-			id: "questions-stem",
-			label: stemIssue,
-			fieldId: "assignment-field-questions",
-		});
-	}
-
-	const pinIssue = value.imageUrl.trim() ? imagePinIssue(value, status) : null;
-	if (pinIssue && !stemIssue) {
-		missing.push({
-			id: "questions-pin",
-			label: pinIssue,
-			fieldId: "assignment-field-questions",
-		});
-	}
-
-	// 7. Đáp án chấm tự động
-	if (
-		isAutoSkill(value.skill) &&
-		status === "ready" &&
-		countAnswers(value) !== value.items.length
-	) {
-		missing.push({
-			id: "answers",
-			label: "Khóa đáp án đúng cho mọi câu trước khi lưu sẵn sàng giao.",
-			fieldId: "assignment-field-questions",
-		});
-	}
-
-	return missing;
-}
-
-export function actionCopyFor(value: ComposerValue, status: "draft" | "ready") {
-	const auto = isAutoSkill(value.skill);
-	if (!value.title.trim())
-		return {
-			title: "Đặt tên đề rồi lưu vào ngân hàng.",
-			sub: "Chưa giao lớp.",
-		};
-	if (status === "ready" && !value.type.trim())
-		return {
-			title: "Chưa chọn dạng đề",
-			sub: "Chọn dạng đề trước khi lưu sẵn sàng giao.",
-		};
-	if (
-		value.skill === "listening" &&
-		status === "ready" &&
-		!value.audioName.trim()
-	)
-		return {
-			title: "Thiếu file nghe",
-			sub: "Đính file nghe trước khi lưu sẵn sàng giao.",
-		};
-	if (
-		value.skill === "reading" &&
-		value.imageUrl.trim() &&
-		!isAssignmentImageUrl(value.imageUrl)
-	)
-		return {
-			title: "Link ảnh chưa hợp lệ",
-			sub: "Ảnh chỉ nhận link https (tối đa 500 ký tự). Sửa link trước khi lưu.",
-		};
-	// Phase-04 FR2 mirror: image-based pairs (reading diagram + listening map,
-	// skill-qualified) gate ready on the image AND per-question pins.
-	const pinIssue = imagePinIssue(value, status);
-	if (pinIssue)
-		return {
-			title: "Thiếu ảnh hoặc ghim nhãn",
-			sub: pinIssue,
-		};
-	// Phase-02 FR2/FR3 mirror: the option-bank rules surface as one message —
-	// the same text the bank panel and the save gate show.
-	const bankIssue = optionBankIssue(value, status);
-	if (bankIssue)
-		return {
-			title: "Ngân hàng lựa chọn chưa đạt",
-			sub: bankIssue,
-		};
-	// Phase-03 FR7 mirror: marker count + caps block with the row message.
-	const stemIssue = clozeStemIssue(value, status);
-	if (stemIssue)
-		return {
-			title: "Câu hỏi chưa hợp lệ",
-			sub: stemIssue,
-		};
-	if (auto && status === "ready" && countAnswers(value) !== value.items.length)
-		return {
-			title: "Thiếu đáp án chấm tự động",
-			sub: "Khóa đáp án đúng cho mọi câu trước khi lưu sẵn sàng giao.",
-		};
-	if (auto && value.writing != null && isEmptyRichText(value.writing.prompt))
-		return {
-			title: "Thiếu đề phần Writing",
-			sub: "Nhập nội dung đề cho phần Writing đi kèm hoặc bỏ phần Writing.",
-		};
-	if (!hasCoreContent(value))
-		return {
-			title: "Thiếu nội dung đề",
-			sub: "Soạn xong rồi lưu vào ngân hàng. Chưa giao lớp.",
-		};
-	if (status === "draft")
-		return {
-			title: "Lưu bản nháp",
-			sub:
-				auto && countAnswers(value) !== value.items.length
-					? "Bản nháp chưa đủ đáp án — chưa chấm tự động được."
-					: "Bản nháp chưa hiện khi giao từ trang Lớp học.",
-		};
-	return {
-		title: "Sẵn sàng lưu vào ngân hàng",
-		sub: auto
-			? `${countAnswers(value)}/${value.items.length} đáp án đã khóa. Chưa giao lớp.`
-			: "Chưa giao lớp. Giao sau ở trang Lớp học.",
-	};
-}
-
-/** Snapshot for the preview page (sessionStorage handoff). Includes
- * `transcript` — the preview round trip must never drop it (phase-01 FR6) —
- * and `optionBank` (phase-02 FR7, same rule). */
-export function previewDraftFrom(
-	value: ComposerValue,
-	status: "draft" | "ready",
-): PreviewDraft {
-	return {
-		task: value.part,
-		genre: value.type,
-		skill: value.skill,
-		part: value.part,
-		type: value.type,
-		title: value.title,
-		band: value.band,
-		source: value.source,
-		prompt: value.prompt,
-		passage: value.passage,
-		intro: value.intro,
-		transcript: value.transcript,
-		cueTopic: value.cueTopic,
-		cuePoints: value.cuePoints,
-		audioName: value.audioName,
-		imageUrl: value.imageUrl,
-		optionBank: value.optionBank,
-		items: value.items,
-		note: value.note,
-		status,
-		writing: value.writing ?? null,
-	};
-}
-
 const STRUCTURAL_LABELS = {
 	skill: "kỹ năng",
 	part: "phần thi",
@@ -450,6 +148,7 @@ interface EditBaseline {
 	note: string;
 	questions: QuestionItem[];
 	optionBank: string[];
+	wordBank: string[];
 }
 
 function captureEditBaseline(prompt: AssignmentPrompt): EditBaseline {
@@ -468,6 +167,7 @@ function captureEditBaseline(prompt: AssignmentPrompt): EditBaseline {
 		note: restore(prompt.note),
 		questions: normalizeDraftItems(prompt.questions ?? []),
 		optionBank: prompt.optionBank ?? [],
+		wordBank: prompt.wordBank ?? [],
 	};
 }
 
@@ -493,6 +193,14 @@ function editSubmissionPersisted(
 	payload: Record<string, unknown>,
 ): boolean {
 	for (const [key, sent] of Object.entries(payload)) {
+		if (key === "audioFileId") {
+			if (sent === null) {
+				if (row.hasAudio === true) return false;
+			} else if (row.hasAudio !== true) {
+				return false;
+			}
+			continue;
+		}
 		if (key === "writing") {
 			const next = sent as {
 				part: string;
@@ -514,8 +222,9 @@ function editSubmissionPersisted(
 			continue;
 		}
 		const stored = (row as unknown as Record<string, unknown>)[key];
-		if (key === "questions" || key === "optionBank") {
-			if (canonicalJson(sent) !== canonicalJson(stored)) return false;
+		if (key === "questions" || key === "optionBank" || key === "wordBank") {
+			if (canonicalJson(sent ?? []) !== canonicalJson(stored ?? []))
+				return false;
 			continue;
 		}
 		if (
@@ -528,7 +237,7 @@ function editSubmissionPersisted(
 	return true;
 }
 
-export function NewAssignmentRoute() {
+function NewAssignmentRoute() {
 	const navigate = useNavigate();
 	const submit = useKernelFormSubmit();
 	const queryClient = useContext(QueryClientContext);
@@ -554,7 +263,6 @@ export function NewAssignmentRoute() {
 		? bandFromClassLevel(targetClass.level, targetClass.type)
 		: null;
 	const resolvedDefaultBand = classBand ?? DEFAULT_ASSIGNMENT_BAND;
-	const userChangedBandRef = useRef(false);
 	// Restore precedence (FR6): the destructive preview-draft take wins over
 	// the autosave banner — the teacher deliberately handed off to /preview.
 	const [rawRestored] = useState(() => takePreviewDraft());
@@ -566,6 +274,7 @@ export function NewAssignmentRoute() {
 	const [bannerDraft] = useState<StoredAssignmentDraft | null>(() =>
 		restored || promptId ? null : readAssignmentDraft(),
 	);
+	const userChangedBandRef = useRef(Boolean(bannerDraft?.bandTouched));
 	// Legacy adapter (plan decision 9): stored values may be plain text with
 	// \n — loading them raw into the editor would collapse the newlines and
 	// destroy them on the next save. normalizeLegacyRichText escapes and
@@ -588,8 +297,12 @@ export function NewAssignmentRoute() {
 				cueTopic: restored.cueTopic ?? "",
 				cuePoints: restored.cuePoints ?? "",
 				audioName: restored.audioName ?? "",
+				audioFileId: restored.audioFileId,
+				hasSavedAudio: restored.hasSavedAudio,
+				savedPromptId: restored.savedPromptId ?? promptId,
 				imageUrl: restored.imageUrl ?? "",
 				optionBank: restored.optionBank ?? [],
+				wordBank: restored.wordBank ?? [],
 				items: normalizeDraftItems(restored.items ?? []),
 				writing: restored.writing
 					? {
@@ -623,8 +336,14 @@ export function NewAssignmentRoute() {
 				cueTopic: existingPrompt.cueTopic ?? "",
 				cuePoints: existingPrompt.cuePoints ?? "",
 				audioName: existingPrompt.audioName ?? "",
+				audioFileId: undefined,
+				hasSavedAudio: Boolean(
+					existingPrompt.hasAudio || existingPrompt.audioUrl?.trim(),
+				),
+				savedPromptId: existingPrompt.id,
 				imageUrl: existingPrompt.imageUrl ?? "",
 				optionBank: existingPrompt.optionBank ?? [],
+				wordBank: existingPrompt.wordBank ?? [],
 				items: normalizeDraftItems(existingPrompt.questions ?? []),
 				writing: existingPrompt.writing
 					? {
@@ -643,6 +362,7 @@ export function NewAssignmentRoute() {
 				intro: restoreRich(bannerDraft.value.intro),
 				transcript: restoreRich(bannerDraft.value.transcript),
 				note: restoreRich(bannerDraft.value.note),
+				wordBank: bannerDraft.value.wordBank ?? [],
 				writing: bannerDraft.value.writing
 					? {
 							...bannerDraft.value.writing,
@@ -664,15 +384,23 @@ export function NewAssignmentRoute() {
 		() => !promptId && bannerDraft !== null,
 	);
 	const [showErrors, setShowErrors] = useState(false);
+	const [audioUploading, setAudioUploading] = useState(false);
 	const [saved, setSaved] = useState<SavedPrompt | null>(null);
+	const draftSuspendedRef = useRef(false);
+	const [pendingConfirm, setPendingConfirm] = useState<
+		| { kind: "discard" }
+		| { kind: "structural"; message: string; patch: Partial<ComposerValue> }
+		| null
+	>(null);
 	// Debounced autosave (FR6): skip the success card (the draft was cleared
 	// on purpose) and skip an untouched composer (an empty draft must never
-	// resurrect the restore banner).
+	// resurrect the restore banner). A restored draft keeps an explicit band
+	// the teacher chose; an untouched 7.0 still follows the class band (#980).
 	useEffect(() => {
 		if (isEditing) return;
 		if (!classBand) return;
 		if (userChangedBandRef.current) return;
-		if (restored || bannerDraft) return;
+		if (restored || bannerDraft?.bandTouched) return;
 		setValue((current) => {
 			if (
 				current.band === DEFAULT_ASSIGNMENT_BAND &&
@@ -685,14 +413,16 @@ export function NewAssignmentRoute() {
 	}, [classBand, restored, bannerDraft, isEditing]);
 
 	useEffect(() => {
-		if (saved || isEditing) return;
+		if (saved || isEditing || draftSuspendedRef.current) return;
 		if (!composerDraftHasContent(value)) return;
 		const timer = setTimeout(() => {
+			if (draftSuspendedRef.current) return;
 			saveAssignmentDraft({
 				schemaVersion: ASSIGNMENT_DRAFT_SCHEMA_VERSION,
 				savedAt: Date.now(),
 				status,
 				value,
+				bandTouched: userChangedBandRef.current,
 			});
 		}, 1000);
 		return () => clearTimeout(timer);
@@ -714,15 +444,22 @@ export function NewAssignmentRoute() {
 	if (
 		value.skill === "listening" &&
 		status === "ready" &&
-		!value.audioName.trim()
+		!hasComposerListeningAudio(value)
 	)
-		fieldErrors.audioName = "Đính file nghe (MP3 hoặc WAV).";
+		fieldErrors.audioName = "Đính file nghe (MP3, WAV, M4A…).";
 	const trimmedImageUrl = value.imageUrl.trim();
 	if (isImageBased(value.skill, value.type)) {
-		if (trimmedImageUrl && !isAssignmentImageUrl(trimmedImageUrl))
+		if (trimmedImageUrl && !isExternalAssignmentImageUrl(trimmedImageUrl))
 			fieldErrors.imageUrl = "Chỉ nhận link ảnh https (tối đa 500 ký tự).";
 		else if (status === "ready" && !trimmedImageUrl)
 			fieldErrors.imageUrl = "Dán link ảnh (https) trước khi lưu.";
+	} else if (
+		value.skill === "reading" &&
+		trimmedImageUrl &&
+		!isAssignmentImageUrl(trimmedImageUrl)
+	) {
+		fieldErrors.imageUrl =
+			"Chỉ nhận link ảnh https hoặc ảnh đã tải lên (tối đa 500 ký tự).";
 	}
 	if (
 		value.skill === "speaking" &&
@@ -734,6 +471,8 @@ export function NewAssignmentRoute() {
 	// errors.optionBank) and the save gate below mirrors the contract.
 	const bankIssue = optionBankIssue(value, status);
 	if (bankIssue) fieldErrors.optionBank = bankIssue;
+	const wbIssue = wordBankIssue(value);
+	if (wbIssue) fieldErrors.wordBank = wbIssue;
 	// Phase-03 FR7 mirror — marker count + stem/answer/alts caps block both
 	// statuses (contract parse-time); shown at the key editor and the gate.
 	const stemIssue = clozeStemIssue(value, status);
@@ -741,6 +480,10 @@ export function NewAssignmentRoute() {
 	// Phase-04 FR2 mirror — image-based pairs gate ready on image + pins.
 	const pinIssue = imagePinIssue(value, status);
 	if (pinIssue && !stemIssue) fieldErrors.questions = pinIssue;
+	const choiceIssue = invalidMcqChoiceIssue(value);
+	if (choiceIssue && !stemIssue && !pinIssue) {
+		fieldErrors.questions = choiceIssue;
+	}
 	const missingRequirements = missingRequirementsFor(value, status);
 	const canSave = missingRequirements.length === 0;
 	const actionCopy = actionCopyFor(value, status);
@@ -757,17 +500,16 @@ export function NewAssignmentRoute() {
 				? isAutoSkill(value.skill) &&
 					patch.skill !== undefined &&
 					isAutoSkill(patch.skill)
-					? hasPrimaryAuthoringContent(value)
-					: hasAuthoringContent(value)
-				: change !== null && hasPrimaryAuthoringContent(value);
+					? structuralChangeLosesContent(value, patch)
+					: hasAuthoringContent(value) || value.wordBank.length > 0
+				: change !== null && structuralChangeLosesContent(value, patch);
 		if (change && losesContent) {
-			// title); a part/type change only wipes the type-specific fields.
 			const message =
 				change === "skill"
 					? "Đổi kỹ năng sẽ xóa toàn bộ nội dung đã soạn của đề hiện tại. Tiếp tục?"
 					: `Đổi ${STRUCTURAL_LABELS[change]} sẽ xóa câu hỏi, đáp án và câu lệnh đã soạn của dạng hiện tại. Tiếp tục?`;
-			const ok = window.confirm(message);
-			if (!ok) return;
+			setPendingConfirm({ kind: "structural", message, patch });
+			return;
 		}
 		setValue((current) => applyComposerFieldChange(current, patch));
 	}
@@ -785,6 +527,7 @@ export function NewAssignmentRoute() {
 	}
 	function resetAll() {
 		if (!isEditing) {
+			draftSuspendedRef.current = false;
 			clearAssignmentDraft();
 			userChangedBandRef.current = false;
 			setValue(freshComposer(resolvedDefaultBand));
@@ -828,12 +571,21 @@ export function NewAssignmentRoute() {
 
 	async function handleSubmit(event: FormEvent) {
 		event.preventDefault();
-		if (submit.saving) return;
+		if (submit.saving || audioUploading) return;
 		// Notice (committed/unknown) chưa clear: run() sẽ no-op và payload của
 		// lượt bấm này không được gửi — không được ghi đè lastSubmittedRef
 		// (reconcile phải chứng minh đúng payload thật sự đã submit, #630).
 		if (submit.submitBlocked) return;
 		setShowErrors(true);
+		if (!isEditing && composerDraftHasContent(value)) {
+			saveAssignmentDraft({
+				schemaVersion: ASSIGNMENT_DRAFT_SCHEMA_VERSION,
+				savedAt: Date.now(),
+				status,
+				value,
+				bandTouched: userChangedBandRef.current,
+			});
+		}
 		const missing = missingRequirementsFor(value, status);
 		if (missing.length > 0) {
 			const firstWithField = missing.find((m) => m.fieldId);
@@ -892,8 +644,28 @@ export function NewAssignmentRoute() {
 				payload.cueTopic = value.cueTopic.trim();
 			if (trimmedNotEqual(value.cuePoints, baseline.cuePoints))
 				payload.cuePoints = value.cuePoints;
-			if (trimmedNotEqual(value.audioName, baseline.audioName))
+			if (value.skill === "listening") {
+				if (
+					typeof value.audioFileId === "string" &&
+					value.audioFileId.length > 0
+				) {
+					payload.audioFileId = value.audioFileId;
+					payload.audioName = value.audioName.trim();
+				} else if (
+					value.audioFileId === null &&
+					(Boolean(
+						existingPrompt.hasAudio || existingPrompt.audioUrl?.trim(),
+					) ||
+						trimmedNotEqual("", baseline.audioName))
+				) {
+					payload.audioFileId = null;
+					payload.audioName = "";
+				} else if (trimmedNotEqual(value.audioName, baseline.audioName)) {
+					payload.audioName = value.audioName.trim();
+				}
+			} else if (trimmedNotEqual(value.audioName, baseline.audioName)) {
 				payload.audioName = value.audioName.trim();
+			}
 			if (trimmedNotEqual(value.imageUrl, baseline.imageUrl))
 				payload.imageUrl = value.imageUrl.trim();
 			if (trimmedNotEqual(value.note, baseline.note))
@@ -904,6 +676,11 @@ export function NewAssignmentRoute() {
 				canonicalJson(value.optionBank) !== canonicalJson(baseline.optionBank)
 			)
 				payload.optionBank = value.optionBank;
+			if (
+				value.skill === "speaking" &&
+				canonicalJson(value.wordBank) !== canonicalJson(baseline.wordBank)
+			)
+				payload.wordBank = value.wordBank;
 			if (writingChanged) payload.writing = nextW;
 
 			// Capture payload cho reconcile (phase 3) TRƯỚC run: đầu hàm đã
@@ -949,9 +726,17 @@ export function NewAssignmentRoute() {
 					cueTopic: value.cueTopic.trim(),
 					cuePoints: value.cuePoints,
 					audioName: value.audioName.trim(),
+					...(value.skill === "listening" &&
+					typeof value.audioFileId === "string" &&
+					value.audioFileId.length > 0
+						? { audioFileId: value.audioFileId }
+						: {}),
 					imageUrl: value.imageUrl.trim(),
 					questions: value.items,
 					optionBank: value.optionBank,
+					...(value.skill === "speaking" && value.wordBank.length > 0
+						? { wordBank: value.wordBank }
+						: {}),
 					note: value.note.trim(),
 					status,
 					...(value.writing
@@ -969,14 +754,21 @@ export function NewAssignmentRoute() {
 		// The write may be saved on refreshed/committed and may-or-may-not on
 		// outcome-unknown — the draft must not resurrect in any of those. A
 		// definite-failure (4xx) provably did NOT save: keep the draft.
-		if (
+		// Suspend autosave first so a timer already queued cannot rewrite a
+		// stale draft after the clear (#980).
+		const saveAccepted =
 			!isEditing &&
 			(result?.kind === "refreshed" ||
 				result?.kind === "committed" ||
-				result?.kind === "outcome-unknown")
-		)
+				result?.kind === "outcome-unknown");
+		if (saveAccepted) {
+			draftSuspendedRef.current = true;
 			clearAssignmentDraft();
-		if (result?.kind === "refreshed")
+		}
+		if (
+			result?.kind === "refreshed" ||
+			(!isEditing && result?.kind === "committed")
+		)
 			setSaved({
 				title: value.title.trim(),
 				status,
@@ -992,9 +784,15 @@ export function NewAssignmentRoute() {
 	async function handleReconcile() {
 		const applied = await submit.reconcile();
 		if (!applied) return;
+		if (saved) return;
 		if (!isEditing) {
+			draftSuspendedRef.current = true;
 			clearAssignmentDraft();
-			const row = data.assignmentPrompts.find(
+			const snapshot = queryClient?.getQueryData(kernelQueryKey) as
+				| KernelSnapshot
+				| undefined;
+			const prompts = snapshot?.assignmentPrompts ?? data.assignmentPrompts;
+			const row = prompts.find(
 				(prompt) =>
 					prompt.title === value.title.trim() && prompt.skill === value.skill,
 			);
@@ -1006,7 +804,7 @@ export function NewAssignmentRoute() {
 			}
 			setSaved({
 				title: row.title,
-				status: row.status,
+				status: row.status === "ready" ? "ready" : "draft",
 				skill: row.skill ?? "writing",
 				part: row.part ?? row.task,
 				type: row.type ?? row.genre,
@@ -1079,12 +877,10 @@ export function NewAssignmentRoute() {
 		<div>
 			<nav
 				aria-label="Breadcrumb"
-				className="mb-3 flex items-center gap-2 text-muted-foreground text-xs"
+				className="mb-4 flex flex-wrap items-center gap-2 text-muted-foreground text-sm"
 			>
-				<Link
-					to="/assignments"
-					className="underline-offset-[3px] transition-colors hover:text-primary hover:underline"
-				>
+				<Link to="/assignments" className={backButtonVariants()}>
+					<BackButtonIcon />
 					Bài tập
 				</Link>
 				<span aria-hidden="true">›</span>
@@ -1122,11 +918,21 @@ export function NewAssignmentRoute() {
 				</div>
 			)}
 			{saved ? (
-				<CreateSuccessCard
-					{...saved}
-					isEditing={isEditing}
-					onCreateAnother={resetAll}
-				/>
+				<>
+					{submit.notice && (
+						<KernelSubmitNotice
+							notice={submit.notice}
+							onReconcile={handleReconcile}
+							disabled={submit.saving}
+							className="mb-3 max-w-2xl"
+						/>
+					)}
+					<CreateSuccessCard
+						{...saved}
+						isEditing={isEditing}
+						onCreateAnother={resetAll}
+					/>
+				</>
 			) : (
 				<form onSubmit={handleSubmit} noValidate>
 					<PromptComposer
@@ -1136,6 +942,7 @@ export function NewAssignmentRoute() {
 						status={status}
 						lockPart={isEditing}
 						allowWriting={true}
+						onAudioUploadingChange={setAudioUploading}
 						onFieldChange={handleFieldChange}
 					/>
 					<div className="sticky bottom-0 z-20 mt-5 border-border border-t bg-background/95 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-sm backdrop-blur">
@@ -1202,7 +1009,7 @@ export function NewAssignmentRoute() {
 									}
 								/>
 							</div>
-							<div className="flex gap-2">
+							<div className="flex flex-wrap gap-2">
 								<Button
 									type="button"
 									variant="secondary"
@@ -1223,29 +1030,70 @@ export function NewAssignmentRoute() {
 								<Button
 									type="button"
 									variant="secondary"
-									onClick={
-										isEditing
-											? () => navigate({ to: "/assignments" })
-											: resetAll
-									}
+									onClick={() => {
+										if (isEditing) {
+											navigate({ to: "/assignments" });
+											return;
+										}
+										if (composerDraftHasContent(value) || bannerOpen) {
+											setPendingConfirm({ kind: "discard" });
+											return;
+										}
+										resetAll();
+									}}
 									disabled={submit.saving}
 								>
 									Hủy
 								</Button>
-								<Button type="submit" disabled={submit.saving}>
-									{submit.saving
-										? "Đang lưu…"
-										: status === "draft"
-											? "Lưu bản nháp"
-											: isEditing
-												? "Lưu thay đổi"
-												: "Lưu vào ngân hàng"}
+								<Button
+									type="submit"
+									disabled={submit.saving || audioUploading}
+								>
+									{audioUploading
+										? "Đang tải file nghe…"
+										: submit.saving
+											? "Đang lưu…"
+											: status === "draft"
+												? "Lưu bản nháp"
+												: isEditing
+													? "Lưu thay đổi"
+													: "Lưu vào ngân hàng"}
 								</Button>
 							</div>
 						</div>
 					</div>
 				</form>
 			)}
+			<ConfirmDialog
+				open={pendingConfirm !== null}
+				title={
+					pendingConfirm?.kind === "structural"
+						? "Đổi nội dung đã soạn?"
+						: "Hủy bài đang soạn?"
+				}
+				description={
+					pendingConfirm?.kind === "structural"
+						? pendingConfirm.message
+						: "Nội dung chưa lưu vào ngân hàng sẽ mất."
+				}
+				confirmLabel={
+					pendingConfirm?.kind === "structural" ? "Tiếp tục" : "Hủy bài"
+				}
+				tone={pendingConfirm?.kind === "discard" ? "danger" : "primary"}
+				onClose={() => setPendingConfirm(null)}
+				onConfirm={() => {
+					const pending = pendingConfirm;
+					setPendingConfirm(null);
+					if (!pending) return;
+					if (pending.kind === "discard") {
+						resetAll();
+						return;
+					}
+					setValue((current) =>
+						applyComposerFieldChange(current, pending.patch),
+					);
+				}}
+			/>
 		</div>
 	);
 }

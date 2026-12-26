@@ -1,10 +1,18 @@
-import { isHttpError } from "@/lib/query-client";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
+import Loader from "@/components/loader";
+import { isHttpError, isTeacherOnStudentPortalError } from "@/lib/query-client";
 
 /**
  * Error view chung cho 2 route review (summary + detail). Route files giữ
  *nhận component qua import để router plugin tự code-split không warning.
  */
 export function AttemptReviewError({ error }: { error: unknown }) {
+	if (isTeacherOnStudentPortalError(error)) {
+		return <Loader />;
+	}
 	const notFound = isHttpError(error) && error.status === 404;
 	const code = isHttpError(error) ? error.code : undefined;
 	return (
@@ -23,10 +31,8 @@ export function AttemptReviewError({ error }: { error: unknown }) {
 			{code && (
 				<p className="font-mono text-muted-foreground text-xs">{code}</p>
 			)}
-			<a
-				href="/"
-				className="text-primary text-sm underline-offset-4 hover:underline"
-			>
+			<a href="/student" className={backButtonVariants({ className: "mt-2" })}>
+				<BackButtonIcon />
 				Về trang chủ
 			</a>
 		</div>

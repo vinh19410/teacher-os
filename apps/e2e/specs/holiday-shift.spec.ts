@@ -3,7 +3,7 @@ import {
 	addDaysISO,
 	gotoWeek,
 	mondayWeekStartISO,
-	signUpViaUi,
+	signUpViaApi,
 	vietnamTodayISO,
 } from "./helpers";
 import { seedDatedClass } from "./helpers-dated-class";
@@ -70,7 +70,7 @@ test("AC-001 (1440×900): tạo lịch nghỉ chung, xem trước, dời buổi 
 	page,
 }) => {
 	await page.setViewportSize({ width: 1440, height: 900 });
-	const teacherEmail = await signUpViaUi(page);
+	const teacherEmail = await signUpViaApi(page);
 
 	const f1 = firstUpcomingFridayISO(TODAY);
 	// Lớp T6 (days: [4], 4 buổi: f1, f2=f1+7, f3=f1+14, f4=f1+21) -> bù f5=f1+28
@@ -174,9 +174,9 @@ test("AC-001 (1440×900): tạo lịch nghỉ chung, xem trước, dời buổi 
 	).toBeVisible();
 
 	// 7. /attendance?date=<ngày nghỉ> không còn ca của 2 lớp đó.
-	await page.goto(`/attendance?date=${f2}`);
+	await page.goto(`/teacher/attendance?date=${f2}`);
 	await expect(page.getByText("IELTS T6 19h")).toHaveCount(0);
-	await page.goto(`/attendance?date=${s2}`);
+	await page.goto(`/teacher/attendance?date=${s2}`);
 	await expect(page.getByText("IELTS T3-T7 18h")).toHaveCount(0);
 
 	// 8. Qua API kernel: BR-003 (số buổi completed và không-holiday giữ nguyên) + 1 notif mới.
@@ -204,7 +204,7 @@ for (const viewport of [
 			width: viewport.width,
 			height: viewport.height,
 		});
-		const teacherEmail = await signUpViaUi(page);
+		const teacherEmail = await signUpViaApi(page);
 
 		const f1 = firstUpcomingFridayISO(TODAY);
 		const f2 = addDaysISO(f1, 7);

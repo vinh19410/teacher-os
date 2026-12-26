@@ -8,8 +8,16 @@ import {
 	type HistorySkill,
 	type HistoryWeekResponse,
 	type HistoryWeekRow,
+	sanitizeStudentDisplayTitle,
 } from "@teacher-os/api/contracts";
-import { formatBand } from "@teacher-os/api/lib/ielts-band";
+import { isClassifyQuiz } from "@teacher-os/api/lib/classify";
+import {
+	estimateObjectiveIeltsBand,
+	formatObjectiveScoreWithBand,
+	formatOverallGradeBadge,
+	gradeScaleOf,
+} from "@teacher-os/api/lib/ielts-band";
+import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
 import {
 	addDaysISO,
 	mondayOfISO,
@@ -20,6 +28,7 @@ import {
 	assignmentPrompt,
 	assignmentTest,
 	classAssignment,
+	classTable,
 	quizAttempt,
 	vocabReviewLog,
 } from "@teacher-os/db/schema/index";
@@ -37,7 +46,7 @@ import {
 } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { Db } from "../app";
-import { visibleAssignmentFilter } from "../lib/assignment-visibility";
+import { accessibleAssignmentFilter } from "../lib/assignment-visibility";
 import { toQuizAttemptGrade } from "../lib/quiz-grade";
 import {
 	createStudentGuard,
@@ -65,9 +74,12 @@ type AttemptSourceRow = {
 	startedAt: Date;
 	correctCount: number | null;
 	gradeScores: Record<string, number> | null;
+	gradeScale: string;
 	gradedAt: Date | null;
 	questionsSnapshot: string;
 	writingPart: string | null;
+	classType: string | null;
+	promptType: string | null;
 };
 
 /** Nhóm vocab theo ngày — n thẻ đã ôn + tổng phút trong ngày. */
@@ -123,6 +135,7 @@ function attemptMinutes(row: AttemptSourceRow): number {
 function entryGradeOf(row: AttemptSourceRow): EntryGrade {
 	const graded = toQuizAttemptGrade({
 		gradeScores: row.gradeScores,
+		gradeScale: row.gradeScale,
 		gradeFeedback: "",
 		gradedAt: row.gradedAt,
 	});
@@ -133,17 +146,27 @@ function entryGradeOf(row: AttemptSourceRow): EntryGrade {
 				? `${row.correctCount}/${total}`
 				: null;
 		if (graded) {
-			const band = formatBand(graded.band);
+			const scale = gradeScaleOf(graded);
+			if (row.classType === "communication" && scale !== "communication_100") {
+				return { score: objScore, status: "graded" };
+			}
+			const badge = formatOverallGradeBadge(graded.band, scale);
 			return {
-				score: objScore ? `${objScore} · Band ${band}` : `Band ${band}`,
+				score: objScore ? `${objScore} · ${badge}` : badge,
 				status: "graded",
 			};
 		}
 		return { score: objScore, status: "awaiting" };
 	}
 	if (graded) {
-		const band = formatBand(graded.band);
-		return { score: `Band ${band}`, status: "graded" };
+		const scale = gradeScaleOf(graded);
+		if (row.classType === "communication" && scale !== "communication_100") {
+			return { score: null, status: "graded" };
+		}
+		return {
+			score: formatOverallGradeBadge(graded.band, scale),
+			status: "graded",
+		};
 	}
 	if (row.skill === "writing" || row.skill === "speaking") {
 		return { score: null, status: "awaiting" };
@@ -151,8 +174,25 @@ function entryGradeOf(row: AttemptSourceRow): EntryGrade {
 	if (row.correctCount === null) {
 		return { score: null, status: "auto" };
 	}
-	const total = parseQuizQuestions(row.questionsSnapshot, row.id).length;
-	return { score: `${row.correctCount}/${total}`, status: "auto" };
+	const questions = parseQuizQuestions(row.questionsSnapshot, row.id);
+	const isShadowing = isShadowingQuiz(questions, row.promptType || undefined);
+	const isClassify = isClassifyQuiz(questions, row.promptType || undefined);
+	const estimatedBand = estimateObjectiveIeltsBand({
+		skill: row.skill,
+		correctCount: row.correctCount,
+		totalCount: questions.length,
+		isShadowing,
+		isClassify,
+		classType: row.classType,
+	});
+	return {
+		score: formatObjectiveScoreWithBand(
+			row.correctCount,
+			questions.length,
+			estimatedBand,
+		),
+		status: "auto",
+	};
 }
 
 function attemptToEntry(row: AttemptSourceRow): HistoryEntry {
@@ -232,6 +272,7 @@ async function attemptRows(
 	studentId: string,
 	orgId: string,
 	window: { start: Date; end: Date },
+	now: Date = new Date(),
 ): Promise<AttemptSourceRow[]> {
 	const submittedRange = and(
 		eq(quizAttempt.status, "submitted"),
@@ -245,6 +286,7 @@ async function attemptRows(
 		startedAt: quizAttempt.startedAt,
 		correctCount: quizAttempt.correctCount,
 		gradeScores: quizAttempt.gradeScores,
+		gradeScale: quizAttempt.gradeScale,
 		gradedAt: quizAttempt.gradedAt,
 		questionsSnapshot: quizAttempt.questionsSnapshot,
 	};
@@ -257,6 +299,8 @@ async function attemptRows(
 			skill: assignmentTest.skill,
 			title: assignmentTest.title,
 			writingPart: sql<string | null>`NULL`,
+			classType: sql<string | null>`NULL`,
+			promptType: sql<string | null>`NULL`,
 		})
 		.from(quizAttempt)
 		.innerJoin(
@@ -284,6 +328,8 @@ async function attemptRows(
 			skill: assignmentPrompt.skill,
 			title: classAssignment.title,
 			writingPart: assignmentPrompt.writingPart,
+			classType: classTable.type,
+			promptType: assignmentPrompt.type,
 		})
 		.from(quizAttempt)
 		.innerJoin(
@@ -300,6 +346,13 @@ async function attemptRows(
 				eq(assignmentPrompt.orgId, orgId),
 			),
 		)
+		.leftJoin(
+			classTable,
+			and(
+				eq(classTable.id, classAssignment.classId),
+				eq(classTable.orgId, orgId),
+			),
+		)
 		.where(
 			and(
 				eq(quizAttempt.orgId, orgId),
@@ -309,7 +362,7 @@ async function attemptRows(
 					inArray(assignmentPrompt.skill, [...HISTORY_SKILLS]),
 					isNotNull(assignmentPrompt.writingPart),
 				),
-				visibleAssignmentFilter(new Date()),
+				accessibleAssignmentFilter(now),
 				submittedRange,
 			),
 		)
@@ -321,14 +374,17 @@ async function attemptRows(
 			id: row.id,
 			mode: row.mode,
 			skill: row.skill,
-			title: row.title,
+			title: sanitizeStudentDisplayTitle(row.title, row.classType),
 			submittedAt: row.submittedAt,
 			startedAt: row.startedAt,
 			correctCount: row.correctCount,
 			gradeScores: row.gradeScores,
+			gradeScale: row.gradeScale,
 			gradedAt: row.gradedAt,
 			questionsSnapshot: row.questionsSnapshot,
 			writingPart: row.writingPart,
+			classType: row.classType,
+			promptType: row.promptType,
 		}));
 }
 
@@ -412,6 +468,7 @@ function mergeHistory(
 export function studentHistoryRoutes(deps: HistoryRouteDeps) {
 	const router = new Hono<StudentEnv>();
 	const requireStudent = createStudentGuard(deps);
+	const getNow = () => (deps.now ? deps.now() : new Date());
 
 	// use(path) của Hono chỉ khớp đúng path — đăng ký cả hai dạng như route
 	// invoices (student.ts) để guard phủ /history và mọi path con.
@@ -432,7 +489,9 @@ export function studentHistoryRoutes(deps: HistoryRouteDeps) {
 		}
 		const { start, end } = vietnamWindowUtc(`${ym}-01`, 31);
 		const merged = mergeHistory(
-			(await attemptRows(db, s.id, orgId, { start, end })).map(attemptToEntry),
+			(await attemptRows(db, s.id, orgId, { start, end }, getNow())).map(
+				attemptToEntry,
+			),
 			await vocabDayGroups(db, s.id, { start, end }),
 		);
 		const days: HistoryDay[] = [...merged.days.entries()]
@@ -458,7 +517,9 @@ export function studentHistoryRoutes(deps: HistoryRouteDeps) {
 		const monday = mondayOfISO(rawMonday);
 		const { start, end } = vietnamWindowUtc(monday, 7);
 		const merged = mergeHistory(
-			(await attemptRows(db, s.id, orgId, { start, end })).map(attemptToEntry),
+			(await attemptRows(db, s.id, orgId, { start, end }, getNow())).map(
+				attemptToEntry,
+			),
 			await vocabDayGroups(db, s.id, { start, end }),
 		);
 
@@ -525,7 +586,9 @@ export function studentHistoryRoutes(deps: HistoryRouteDeps) {
 		// không có bảng chung nên SQL offset một mình không trộn được.
 		const window = vietnamWindowUtc("2020-01-01", 365 * 30);
 		const merged = mergeHistory(
-			(await attemptRows(db, s.id, orgId, window)).map(attemptToEntry),
+			(await attemptRows(db, s.id, orgId, window, getNow())).map(
+				attemptToEntry,
+			),
 			await vocabDayGroups(db, s.id, window),
 		);
 		const filtered =

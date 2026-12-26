@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { seedStudent, signUpViaUi } from "./helpers";
+import { seedStudent, signUpViaApi } from "./helpers";
 
 /**
  * Command palette ⌘K trên topbar (phase 8 redesign) — tính năng mới thay ô
@@ -19,7 +19,7 @@ const STUDENT_NAME = "Nguyễn Minh CmdK";
 let currentTeacherEmail = "";
 
 test.beforeEach(async ({ page }) => {
-	currentTeacherEmail = await signUpViaUi(page);
+	currentTeacherEmail = await signUpViaApi(page);
 });
 
 test("trigger 'Tìm kiếm… ⌘K' trên header mở palette", async ({ page }) => {
@@ -35,6 +35,21 @@ test("⌘K mở palette, Escape đóng", async ({ page }) => {
 	await expect(page.getByRole("dialog")).toBeVisible();
 	await page.keyboard.press("Escape");
 	await expect(page.getByRole("dialog")).toBeHidden();
+});
+
+test("ô nhập của palette không vẽ focus ring (popup overflow-hidden cắt mất viền)", async ({
+	page,
+}) => {
+	await expect(page.getByTestId("command-search-trigger")).toBeVisible();
+	await page.keyboard.press("ControlOrMeta+k");
+	const input = page.getByPlaceholder("Tìm học viên, lớp học…");
+	await expect(input).toBeFocused();
+	// `shadow-none` của Tailwind ra chuỗi các lớp bóng 0px chứ không phải
+	// "none", nên kiểm tra không lớp nào có kích thước khác 0.
+	const boxShadow = await input.evaluate(
+		(element) => getComputedStyle(element).boxShadow,
+	);
+	expect(boxShadow).not.toMatch(/[1-9]\d*px/);
 });
 
 test("⌘K → gõ tên học viên seed → Enter điều hướng tới /students/$id", async ({

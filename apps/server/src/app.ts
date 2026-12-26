@@ -1,5 +1,9 @@
-import { ACCOUNT_ERROR_CODES } from "@teacher-os/api/contracts";
+import {
+	ACCOUNT_ERROR_CODES,
+	STUDENT_ERROR_CODES,
+} from "@teacher-os/api/contracts";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
+import { crossSubDomainCookieDomain } from "@teacher-os/auth/topology";
 import { membership } from "@teacher-os/db/schema/membership";
 import { organization } from "@teacher-os/db/schema/organization";
 import { asc, eq } from "drizzle-orm";
@@ -9,37 +13,63 @@ import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import { secureHeaders } from "hono/secure-headers";
 import type { AiGrader } from "./lib/ai-grading/grader";
-import type { BankHubContext } from "./lib/bank-hub/bank-hub-client";
+import {
+	type ApiCtxCookieConfig,
+	buildApiCtxSetCookie,
+	payloadToSessionUser,
+	readExactCookie,
+	resolveApiCtxCookieNames,
+	serializeClearApiCtxCookie,
+	verifyApiCtxCookie,
+} from "./lib/api-ctx-cookie";
+import type { CommentSuggestionRateLimiter } from "./lib/comment-suggestion/rate-limit";
+import type { CommentSuggester } from "./lib/comment-suggestion/suggester";
+import type { DictionaryRateLimiter } from "./lib/dictionary/rate-limit";
+import type { DictionaryUpstreamClient } from "./lib/dictionary/upstream";
 import type { ExamExtractor } from "./lib/exam-import/extractor";
 import type { MediaStore } from "./lib/media-store";
+import type { PlacementAiGrader } from "./lib/placement-ai/grader";
+import type { QuizExplanationGenerator } from "./lib/quiz-explanation/generator";
+import type { RecordingStore } from "./lib/recording-store";
 import { createAdminMeRoutes } from "./lib/require-admin";
+import type { SepayContext } from "./lib/sepay/sepay-client";
+import type { SpeakingTranscriptAnalyzer } from "./lib/speaking-analysis/analyzer";
+import type { SpeakingAnalysisRateLimiter } from "./lib/speaking-analysis/rate-limit";
+
+export type { ZoomPoolMode } from "@teacher-os/api/contracts";
+
+import type { ReadingIllustrationGenerator } from "./lib/study-pack/reading-image-generator";
+import type { VocabAudioGenerator } from "./lib/vocab/audio-generator";
+import type { VocabImageGenerator } from "./lib/vocab/image-generator";
+import type { ZoomClient, ZoomConfig } from "./lib/zoom/zoom-client";
 import { redactResetToken } from "./log-redaction";
+import { adminFeedbackRoutes } from "./routes/admin-feedback";
 import { adminLibraryRoutes } from "./routes/admin-library";
-import { bankHubMockRoutes } from "./routes/bank-hub-mock";
-import { bankHubWebhookRoutes } from "./routes/bank-hub-webhooks";
+import { adminZoomRoutes } from "./routes/admin-zoom";
 import { creditRoutes } from "./routes/credits";
 import { examImportRoutes } from "./routes/exam-imports";
 import { githubWebhookRoutes } from "./routes/github-webhooks";
 import { kernelRoutes } from "./routes/kernel";
+import { mcpRoutes } from "./routes/mcp";
 import { publicLeadRoutes } from "./routes/public-leads";
+import { publicLibraryImagesRoutes } from "./routes/public-library-images";
 import { publicPayRoutes } from "./routes/public-pay";
 import { publicPlacementTestRoutes } from "./routes/public-placement-test";
 import { readinessRoute } from "./routes/readiness";
+import { sepayWebhookRoutes } from "./routes/sepay-webhooks";
 import { studentRoutes } from "./routes/student";
 import { studentClassmatesRoutes } from "./routes/student-classmates";
+import { studentDictionaryRoutes } from "./routes/student-dictionary";
+import { studentFeedbackRoutes } from "./routes/student-feedback";
 import { studentHistoryRoutes } from "./routes/student-history";
+import { studentMaterialRoutes } from "./routes/student-materials";
+import { studentPlacementTestRoutes } from "./routes/student-placement-test";
 import { studentPracticeRoutes } from "./routes/student-practice";
+import { zoomMeetingRoutes } from "./routes/zoom-meeting";
 import type { SessionUser } from "./session";
 
 export type Db = DrizzleD1Database<Record<string, never>>;
-// Re-export cho e2e fake (pattern tương tự MediaStore ở dưới).
-export type {
-	BankHubAccount,
-	BankHubClient,
-	BankHubContext,
-	BankHubLinkPurpose,
-	BankHubTransaction,
-} from "./lib/bank-hub/bank-hub-client";
+export type { ApiCtxCookieConfig } from "./lib/api-ctx-cookie";
 // Re-export cho adapter lưu trữ của e2e (package `server` chỉ export
 // `.`, `./app`, `./session`).
 export {
@@ -48,7 +78,22 @@ export {
 	MediaSizeMismatchError,
 	type MediaStore,
 	type StoredMedia,
+	type StoredMediaMeta,
 } from "./lib/media-store";
+export type {
+	RecordingByteRange,
+	RecordingPutResult,
+	RecordingStore,
+	StoredRecording,
+	StoredRecordingMeta,
+} from "./lib/recording-store";
+// Re-export cho e2e fake (pattern tương tự MediaStore ở dưới).
+export type {
+	SepayClient,
+	SepayContext,
+	SepayTransaction,
+	SepayTransactionPage,
+} from "./lib/sepay/sepay-client";
 
 export interface KernelCtx {
 	orgId: string;
@@ -82,6 +127,18 @@ export interface AppDeps {
 	 */
 	getLibraryAudioStore?(): MediaStore | undefined;
 	/**
+	 * Kho file của ngân hàng tài liệu (bucket `materials`) — R2 ở production,
+	 * đĩa ở e2e. Vắng mặt → route upload/tải file tài liệu trả 503
+	 * MATERIALS_DISABLED; link và metadata vẫn hoạt động.
+	 */
+	getMaterialsStore?(): MediaStore | undefined;
+	/**
+	 * Kho video recording buổi học Zoom (bucket `recordings`, vòng đời 90 ngày) —
+	 * R2 ở production, đĩa ở e2e. Vắng mặt → route phát video trả 503
+	 * RECORDINGS_DISABLED và sync fallback về link chia sẻ Zoom.
+	 */
+	getRecordingStore?(): RecordingStore | undefined;
+	/**
 	 * Plan #413: allowlist email admin (binding ADMIN_EMAILS đã parse; so
 	 * khớp lowercase trong requireAdmin). Rỗng = không ai là admin.
 	 */
@@ -91,20 +148,27 @@ export interface AppDeps {
 	 */
 	teacherEmails?: string[];
 	/**
+	 * Cờ QA staging (`AUTH_ASSUME_EMAIL_VERIFIED === "true"`, bị chặn fail-closed
+	 * trên production bởi `resolveAssumeEmailVerified`). Truyền đồng bộ với
+	 * `getSessionUser` xuống `/mcp` để tài khoản giáo viên QA credential chưa xác
+	 * thực email không bị `403 forbidden_teacher`. Mặc định `false`.
+	 */
+	assumeEmailVerified?: boolean;
+	/**
 	 * Plan #413: origin của console admin dùng cho CSRF /api/admin — cố ý
 	 * tách khỏi `corsOrigin` (gồm cả origin teacher/student). Rỗng → mọi
 	 * write /api/admin bị 403 (fail-closed).
 	 */
 	adminOrigins?: string | string[];
 	/**
-	 * SePay Bank Hub (#320) — vắng mặt (thiếu secret) thì các route ngân hàng
-	 * trả 503 BANKHUB_DISABLED, y hệt hợp đồng của `getMediaStore`.
+	 * SePay cá nhân thường (#320) — vắng mặt (thiếu SEPAY_WEBHOOK_SECRET) thì
+	 * các route ngân hàng trả 503 SEPAY_DISABLED, y hệt hợp đồng của `getMediaStore`.
 	 */
-	getBankHub?(): BankHubContext | undefined;
+	getSepay?(): SepayContext | undefined;
 	/**
 	 * Webhook GitHub (#421) — secret HMAC dùng chung. Rỗng/vắng (chưa cấu
 	 * hình binding) thì `/webhooks/github` trả 503 GITHUB_WEBHOOK_DISABLED,
-	 * cùng hợp đồng fail-closed với `getBankHub`.
+	 * cùng hợp đồng fail-closed với `getSepay`.
 	 */
 	githubWebhookSecret?: string;
 	/**
@@ -130,10 +194,20 @@ export interface AppDeps {
 	 */
 	notificationRetryDelaysMs?: number[];
 	/**
+	 * #1110: khoảng giãn (ms) giữa hai email liên tiếp khi gửi nền (`runInBackground`).
+	 * Production bỏ trống (mặc định 550ms); test có thể truyền 0 để tắt chờ pacing.
+	 */
+	notificationSendIntervalMs?: number;
+	/**
 	 * #570: khoảng chờ chống spam (ms) giữa các lần gửi lại email lời mời học viên.
 	 * Production mặc định 60_000 (60s); E2E truyền 0 để kiểm thử không cần sleep.
 	 */
 	inviteResendCooldownMs?: number;
+	/**
+	 * Cooldown chống spam (ms) giữa các lượt bấm "Gửi ngay" báo cáo tuần.
+	 * Production mặc định 60_000 (60s); test/E2E truyền 0.
+	 */
+	weeklyReportManualCooldownMs?: number;
 	/**
 	 * TOS-33 (#481) D3: khoảng chờ (ms) giữa các lượt gọi grader trong vòng
 	 * "Thử chấm lại AI" / reserve đầu. Production bỏ trống ([1s, 2s]);
@@ -159,6 +233,41 @@ export interface AppDeps {
 	 */
 	getAiGrader?(): AiGrader | undefined;
 	/**
+	 * #730: grader nháp AI Writing/Speaking bài test đầu vào — OpenAI ở
+	 * production (bật khi có OPENAI_API_KEY, độc lập AI_ENABLED), fake ở
+	 * e2e/test. Vắng mặt → bài có thứ để chấm bị đánh dấu AI_GRADING_DISABLED.
+	 */
+	getPlacementAiGrader?(): PlacementAiGrader | undefined;
+	/**
+	 * #1180: gợi ý nhận xét tổng quan bằng AI (Human-in-the-Loop) cho cả
+	 * Placement và Grading Writing/Speaking — OpenAI ở production (khi có
+	 * OPENAI_API_KEY), fake ở test/E2E. Vắng mặt → 503 AI_COMMENT_DISABLED.
+	 */
+	getCommentSuggester?(): CommentSuggester | undefined;
+	/** Rate limiter gợi ý nhận xét AI — test có thể inject để kiểm soát cửa sổ. */
+	commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+	/** Speaking Transcript & Grammar/Idea Analysis (OpenAI STT + Responses API). */
+	getSpeakingTranscriptAnalyzer?(): SpeakingTranscriptAnalyzer | undefined;
+	speakingAnalysisRateLimiter?: SpeakingAnalysisRateLimiter;
+	speakingAnalysisRetryCooldownMs?: number;
+	/** LMS-FB-24: DI client upstream & rate limiter cho `GET /api/student/dictionary`. */
+	dictionaryUpstream?: DictionaryUpstreamClient;
+	dictionaryRateLimiter?: DictionaryRateLimiter;
+	/**
+	 * Generator giải thích câu hỏi tự chấm (OpenAI `gpt-6-luna` ở production,
+	 * bật khi có OPENAI_API_KEY; fake ở E2E/test). Vắng mặt → bỏ qua sinh mới,
+	 * vẫn đọc giải thích thủ công / cache sẵn có.
+	 */
+	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
+	/** Generator tạo ảnh minh họa từ vựng qua GLM Image API (#1171). */
+	getVocabImageGenerator?(): VocabImageGenerator | undefined;
+	/** Generator tạo giọng đọc từ vựng qua VieNeu Cloud TTS (Phương án 1, giọng mặc định `michael`). */
+	getVocabAudioGenerator?(): VocabAudioGenerator | undefined;
+	/** Generator tạo ảnh minh họa 16:9 cho bài Reading Self Study qua GLM Image API. */
+	getReadingIllustrationGenerator?(): ReadingIllustrationGenerator | undefined;
+	/** Cooldown thử lại khi job tạo giải thích failed (test inject ngắn hơn). */
+	quizExplanationRetryCooldownMs?: number;
+	/**
 	 * Lead intake (#506 D4): org đích cho POST /public/leads — org lấy từ
 	 * env, KHÔNG tin client. Rỗng/vắng ⇒ route trả 503 LEAD_INTAKE_DISABLED
 	 * (fail-closed như getBankHub).
@@ -180,6 +289,171 @@ export interface AppDeps {
 	 * (#506 D13) — cùng cách `studentOrigin`.
 	 */
 	appOrigin?: string;
+	/**
+	 * Optional fetch implementation cho audio proxy của bộ đề tự học (#702)
+	 * — production dùng `fetch` mặc định, E2E/test inject mock offline.
+	 */
+	fetchExternalAudio?: typeof fetch;
+	/** Zoom Server-to-Server OAuth; test/E2E inject fake client. */
+	zoom?: ZoomConfig;
+	zoomFetch?: typeof fetch;
+	getZoomClient?: () => ZoomClient;
+	/** Khóa mã hóa `client_secret_encrypted` của bảng `zoom_account`. */
+	zoomCredentialsSecret?: string;
+	/** Đồng hồ server có thể inject cho test/E2E (mặc định `() => new Date()`). */
+	now?: () => Date;
+	/**
+	 * Signed HMAC context cookie (`api_ctx`) loại bỏ 2–3 hop D1 auth+membership.
+	 * Opt-in: vắng mặt (các test unit mock `buildApp`) thì hành vi giữ nguyên 100%.
+	 */
+	apiCtxCookie?: ApiCtxCookieConfig;
+}
+
+interface ApiRequestState {
+	timing: {
+		authMs?: number;
+		membershipMs?: number;
+	};
+	cachedSession?: { resolved: true; user: SessionUser | null };
+	pendingApiCtxSetCookie?: string;
+	pendingApiCtxAction?: "set" | "clear";
+	hadRawApiCtx?: boolean;
+}
+
+interface ApiCtxRuntime {
+	config: ApiCtxCookieConfig;
+	names: { sessionCookieName: string; apiCtxCookieName: string };
+}
+
+const AUTH_CLEAR_POST_PATHS = new Set([
+	"/api/auth/sign-out",
+	"/api/auth/reset-password",
+	"/api/auth/change-password",
+	"/api/auth/update-user",
+	"/api/auth/verify-email",
+	"/api/auth/revoke-session",
+	"/api/auth/revoke-sessions",
+	"/api/auth/revoke-other-sessions",
+	"/api/auth/delete-user",
+	"/api/auth/change-email",
+]);
+
+const PUBLIC_CACHE_CONTROL_RE = /\bpublic\b/i;
+const PRIVATE_OR_NO_STORE_RE = /\b(?:private|no-store)\b/i;
+
+function isAuthGateForbiddenCode(code: unknown): boolean {
+	if (typeof code !== "string") return false;
+	return (
+		code.startsWith("ACCOUNT_") ||
+		code.startsWith("ADMIN_") ||
+		code === STUDENT_ERROR_CODES.EMAIL_UNVERIFIED
+	);
+}
+
+function attachApiCtxSetCookieWithCacheGuard(
+	c: Context,
+	cookieHeader: string,
+): void {
+	const existingCacheControl = c.res.headers.get("cache-control") ?? "";
+	if (PUBLIC_CACHE_CONTROL_RE.test(existingCacheControl)) {
+		return;
+	}
+	const needsPrivateNoStore =
+		!existingCacheControl || !PRIVATE_OR_NO_STORE_RE.test(existingCacheControl);
+	mutateResponseHeaders(c, (headers) => {
+		headers.append("Set-Cookie", cookieHeader);
+		if (needsPrivateNoStore) {
+			headers.set("Cache-Control", "private, no-store");
+		}
+	});
+}
+
+function isMcpTokenPath(pathname: string): boolean {
+	return (
+		pathname === "/api/mcp-tokens" || pathname.startsWith("/api/mcp-tokens/")
+	);
+}
+
+function isMcpEndpointPath(pathname: string): boolean {
+	return pathname === "/mcp" || pathname === "/mcp/";
+}
+
+function formatTimingMs(ms: number): string {
+	return Number.isFinite(ms) ? Math.max(0, ms).toFixed(1) : "0.0";
+}
+
+function mutateResponseHeaders(
+	c: Context,
+	apply: (headers: Headers) => void,
+): void {
+	try {
+		apply(c.res.headers);
+	} catch {
+		const headers = new Headers(c.res.headers);
+		apply(headers);
+		c.res = new Response(c.res.body, {
+			status: c.res.status,
+			statusText: c.res.statusText,
+			headers,
+		});
+	}
+}
+
+function checkTeacherBootstrapAccess(
+	c: Context,
+	session: SessionUser,
+	teacherEmails: string[] | undefined,
+): Response | null {
+	// Account-role gate (plan #260): the shared cross-subdomain cookie zone
+	// gives a portal session full API reach here, so a student role must
+	// never bootstrap an org/membership on the teacher app.
+	if (session.role === "student") {
+		return c.json(
+			{
+				error: ACCOUNT_ERROR_CODES.STUDENT_ON_TEACHER_APP,
+				code: ACCOUNT_ERROR_CODES.STUDENT_ON_TEACHER_APP,
+			},
+			403,
+		);
+	}
+	// Plan #413: role admin không bao giờ bootstrap org/membership trên
+	// kernel tree — admin chỉ làm việc trên /api/admin (bypass ở trên).
+	if (session.role === "admin") {
+		return c.json(
+			{
+				error: ACCOUNT_ERROR_CODES.ADMIN_ON_TEACHER_APP,
+				code: ACCOUNT_ERROR_CODES.ADMIN_ON_TEACHER_APP,
+			},
+			403,
+		);
+	}
+	// Single-org (#513, #524): khi TEACHER_EMAILS khác rỗng, chỉ email trong
+	// allowlist và đã xác thực mới được truy cập kernel và bootstrap org.
+	if ((teacherEmails ?? []).length > 0) {
+		const email = session.email?.trim().toLowerCase() ?? "";
+		const allow = (teacherEmails ?? []).some(
+			(e) => e.trim().toLowerCase() === email,
+		);
+		if (!email || !allow) {
+			return c.json(
+				{
+					error: ACCOUNT_ERROR_CODES.TEACHER_NOT_ALLOWED,
+					code: ACCOUNT_ERROR_CODES.TEACHER_NOT_ALLOWED,
+				},
+				403,
+			);
+		}
+		if (session.emailVerified !== true) {
+			return c.json(
+				{
+					error: ACCOUNT_ERROR_CODES.TEACHER_EMAIL_UNVERIFIED,
+					code: ACCOUNT_ERROR_CODES.TEACHER_EMAIL_UNVERIFIED,
+				},
+				403,
+			);
+		}
+	}
+	return null;
 }
 
 /** Better-Auth handles its own session bootstrapping under /api/auth. */
@@ -192,7 +466,12 @@ function isAuthPath(pathname: string): boolean {
  * membership — idempotent, unique per (orgId, userId), earliest org wins
  * if a concurrent bootstrap race creates two.
  */
-function bootstrapMiddleware(deps: AppDeps) {
+function bootstrapMiddleware(
+	deps: AppDeps,
+	requestStateByHeaders: WeakMap<Headers, ApiRequestState>,
+	apiCtxRuntime: ApiCtxRuntime | undefined,
+	getNowMs: () => number,
+) {
 	return async (
 		c: Context<{ Variables: { kernelCtx: KernelCtx } }>,
 		next: () => Promise<void>,
@@ -207,59 +486,114 @@ function bootstrapMiddleware(deps: AppDeps) {
 		) {
 			return next();
 		}
-		const session = await deps.getSessionUser(c.req.raw.headers);
-		if (!session) {
-			return next(); // unauthenticated: kernel routes answer 401
-		}
-		// Account-role gate (plan #260): the shared cross-subdomain cookie zone
-		// gives a portal session full API reach here, so a student role must
-		// never bootstrap an org/membership on the teacher app.
-		if (session.role === "student") {
-			return c.json(
-				{
-					error: ACCOUNT_ERROR_CODES.STUDENT_ON_TEACHER_APP,
-					code: ACCOUNT_ERROR_CODES.STUDENT_ON_TEACHER_APP,
-				},
-				403,
+
+		const state = requestStateByHeaders.get(c.req.raw.headers);
+		const bypassApiCtx = !apiCtxRuntime || isMcpTokenPath(pathname);
+
+		let session: SessionUser | null = null;
+		let rawSessionToken: string | null = null;
+		let rawApiCtx: string | null = null;
+		let hitPayload: Awaited<ReturnType<typeof verifyApiCtxCookie>> = null;
+
+		const authStart = performance.now();
+		if (bypassApiCtx) {
+			session = await deps.getSessionUser(c.req.raw.headers);
+			if (state) {
+				state.timing.authMs = performance.now() - authStart;
+			}
+			if (!session) {
+				if (apiCtxRuntime && state?.hadRawApiCtx) {
+					state.pendingApiCtxAction = "clear";
+					state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
+						apiCtxRuntime.config,
+					);
+				}
+				return next();
+			}
+		} else {
+			rawSessionToken = readExactCookie(
+				c.req.raw.headers,
+				apiCtxRuntime.names.sessionCookieName,
 			);
-		}
-		// Plan #413: role admin không bao giờ bootstrap org/membership trên
-		// kernel tree — admin chỉ làm việc trên /api/admin (bypass ở trên).
-		if (session.role === "admin") {
-			return c.json(
-				{
-					error: ACCOUNT_ERROR_CODES.ADMIN_ON_TEACHER_APP,
-					code: ACCOUNT_ERROR_CODES.ADMIN_ON_TEACHER_APP,
-				},
-				403,
+			rawApiCtx = readExactCookie(
+				c.req.raw.headers,
+				apiCtxRuntime.names.apiCtxCookieName,
 			);
+			if (!rawSessionToken) {
+				if (state) {
+					state.timing.authMs = performance.now() - authStart;
+					if (rawApiCtx) {
+						state.pendingApiCtxAction = "clear";
+						state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
+							apiCtxRuntime.config,
+						);
+					}
+				}
+				return next(); // 0 D1 queries when session_token cookie is absent
+			}
+			if (rawApiCtx) {
+				const verified = await verifyApiCtxCookie(
+					rawApiCtx,
+					rawSessionToken,
+					apiCtxRuntime.config,
+					getNowMs(),
+				);
+				if (verified) {
+					if (
+						(verified.oid && verified.mr) ||
+						verified.ur === "student" ||
+						verified.ur === "admin"
+					) {
+						hitPayload = verified;
+						session = payloadToSessionUser(verified);
+					}
+				}
+			}
+			if (!session) {
+				session = await deps.getSessionUser(c.req.raw.headers);
+			}
+			if (state) {
+				state.timing.authMs = performance.now() - authStart;
+			}
+			if (!session) {
+				if (state && rawApiCtx) {
+					state.pendingApiCtxAction = "clear";
+					state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
+						apiCtxRuntime.config,
+					);
+				}
+				return next(); // unauthenticated: kernel routes answer 401
+			}
 		}
-		// Single-org (#513, #524): khi TEACHER_EMAILS khác rỗng, chỉ email trong
-		// allowlist và đã xác thực mới được truy cập kernel và bootstrap org.
-		if ((deps.teacherEmails ?? []).length > 0) {
-			const email = session.email?.trim().toLowerCase() ?? "";
-			const allow = (deps.teacherEmails ?? []).some(
-				(e) => e.trim().toLowerCase() === email,
-			);
-			if (!email || !allow) {
-				return c.json(
-					{
-						error: ACCOUNT_ERROR_CODES.TEACHER_NOT_ALLOWED,
-						code: ACCOUNT_ERROR_CODES.TEACHER_NOT_ALLOWED,
-					},
-					403,
+
+		const guardFailure = checkTeacherBootstrapAccess(
+			c,
+			session,
+			deps.teacherEmails,
+		);
+		if (guardFailure) {
+			if (state && apiCtxRuntime && rawApiCtx) {
+				state.pendingApiCtxAction = "clear";
+				state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
+					apiCtxRuntime.config,
 				);
 			}
-			if (session.emailVerified !== true) {
-				return c.json(
-					{
-						error: ACCOUNT_ERROR_CODES.TEACHER_EMAIL_UNVERIFIED,
-						code: ACCOUNT_ERROR_CODES.TEACHER_EMAIL_UNVERIFIED,
-					},
-					403,
-				);
-			}
+			return guardFailure;
 		}
+
+		if (hitPayload?.oid && hitPayload?.mr) {
+			if (state) {
+				state.timing.membershipMs = 0;
+			}
+			c.set("kernelCtx", {
+				orgId: hitPayload.oid,
+				userId: hitPayload.uid,
+				role: hitPayload.mr,
+			});
+			return next();
+		}
+
+		const memStart = performance.now();
 		const db = deps.getDb();
 		const readMemberships = () =>
 			db
@@ -282,8 +616,17 @@ function bootstrapMiddleware(deps: AppDeps) {
 			// Re-read: a racing request may have created an earlier org — first wins.
 			rows = await readMemberships();
 		}
+		if (state) {
+			state.timing.membershipMs = performance.now() - memStart;
+		}
 		const first = rows[0];
 		if (!first) {
+			if (state && apiCtxRuntime && rawApiCtx) {
+				state.pendingApiCtxAction = "clear";
+				state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
+					apiCtxRuntime.config,
+				);
+			}
 			return c.json({ error: "no membership after bootstrap" }, 403);
 		}
 		c.set("kernelCtx", {
@@ -291,34 +634,174 @@ function bootstrapMiddleware(deps: AppDeps) {
 			userId: session.userId,
 			role: first.role,
 		});
+		if (!bypassApiCtx && apiCtxRuntime && rawSessionToken && state) {
+			state.pendingApiCtxAction = "set";
+			state.pendingApiCtxSetCookie = await buildApiCtxSetCookie(
+				{
+					session,
+					orgId: first.orgId,
+					memberRole: first.role,
+				},
+				rawSessionToken,
+				apiCtxRuntime.config,
+				getNowMs(),
+			);
+		}
 		return next();
 	};
 }
 
 export function buildApp(deps: AppDeps) {
 	const app = new Hono<{ Variables: { kernelCtx: KernelCtx } }>();
+	const requestStateByHeaders = new WeakMap<Headers, ApiRequestState>();
+	const getNowMs = () => (deps.now ? deps.now().getTime() : Date.now());
+	const apiCtxRuntime: ApiCtxRuntime | undefined =
+		deps.apiCtxCookie && deps.apiCtxCookie.secret.trim().length > 0
+			? {
+					config: {
+						...deps.apiCtxCookie,
+						cookieDomain: crossSubDomainCookieDomain(
+							deps.apiCtxCookie.cookieDomain,
+						),
+					},
+					names: resolveApiCtxCookieNames(deps.apiCtxCookie),
+				}
+			: undefined;
+
+	const wrappedGetSessionUser = async (
+		headers: Headers,
+	): Promise<SessionUser | null> => {
+		const state = requestStateByHeaders.get(headers);
+		if (state?.cachedSession?.resolved) {
+			return state.cachedSession.user;
+		}
+		const authStart = performance.now();
+		if (!apiCtxRuntime) {
+			const user = await deps.getSessionUser(headers);
+			if (state) {
+				state.timing.authMs = performance.now() - authStart;
+				state.cachedSession = { resolved: true, user };
+			}
+			return user;
+		}
+
+		const rawSessionToken = readExactCookie(
+			headers,
+			apiCtxRuntime.names.sessionCookieName,
+		);
+		const rawApiCtx = readExactCookie(
+			headers,
+			apiCtxRuntime.names.apiCtxCookieName,
+		);
+		if (!rawSessionToken) {
+			if (state) {
+				state.timing.authMs = performance.now() - authStart;
+				state.cachedSession = { resolved: true, user: null };
+				if (rawApiCtx) {
+					state.pendingApiCtxAction = "clear";
+					state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
+						apiCtxRuntime.config,
+					);
+				}
+			}
+			return null;
+		}
+
+		if (rawApiCtx) {
+			const payload = await verifyApiCtxCookie(
+				rawApiCtx,
+				rawSessionToken,
+				apiCtxRuntime.config,
+				getNowMs(),
+			);
+			if (payload) {
+				const user = payloadToSessionUser(payload);
+				if (state) {
+					state.timing.authMs = performance.now() - authStart;
+					state.cachedSession = { resolved: true, user };
+				}
+				return user;
+			}
+		}
+
+		const user = await deps.getSessionUser(headers);
+		if (state) {
+			state.timing.authMs = performance.now() - authStart;
+			state.cachedSession = { resolved: true, user };
+			if (user) {
+				state.pendingApiCtxAction = "set";
+				state.pendingApiCtxSetCookie = await buildApiCtxSetCookie(
+					{ session: user },
+					rawSessionToken,
+					apiCtxRuntime.config,
+					getNowMs(),
+				);
+			} else if (rawApiCtx) {
+				state.pendingApiCtxAction = "clear";
+				state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
+					apiCtxRuntime.config,
+				);
+			}
+		}
+		return user;
+	};
+
+	// Preserve lazy getters on `deps` (e.g. `get mailer()` in index.ts) instead of spreading.
+	const cachedSessionDeps: AppDeps = Object.create(deps, {
+		getSessionUser: {
+			value: wrappedGetSessionUser,
+			enumerable: true,
+			configurable: true,
+		},
+	});
 
 	app.use(
 		logger((line, ...rest) => console.log(redactResetToken(line), ...rest)),
 	);
-	// File bài nói học viên (#305): CORP same-site thay cho `cross-origin`
-	// global — cookie SameSite=None nên trang ngoài nhúng được `<video src>`
-	// tới API. Đăng ký TRƯỚC secureHeaders: secureHeaders ghi header sau
-	// next(), middleware ngoài cùng hơn mới ghi được giá trị cuối.
-	app.use("/api/student/attempts/:attemptId/media", async (c, next) => {
-		await next();
-		c.res.headers.set("Cross-Origin-Resource-Policy", "same-site");
-	});
-	// Media giáo viên (chấm bài) — cùng lý do override CORP như route học viên ở trên.
-	app.use("/api/grading/:attemptId/media", async (c, next) => {
-		await next();
-		c.res.headers.set("Cross-Origin-Resource-Policy", "same-site");
-	});
-	// Audio nháp của đề kiểm tra đầu vào (#515): CORP same-site như media chấm bài.
-	app.use("/api/placement-test/audio/:id", async (c, next) => {
-		await next();
-		c.res.headers.set("Cross-Origin-Resource-Policy", "same-site");
-	});
+	// Các route stream file/media xác thực bằng cookie `SameSite=None` (#305,
+	// #515, #647, #675): đặt `Cross-Origin-Resource-Policy: same-site` để app
+	// cùng site (web/student/admin) đọc/nhúng được nhưng chặn trang ngoài nhúng
+	// `<audio>`/`<video>`/`<img>` kèm cookie, đồng thời đặt `Referrer-Policy:
+	// no-referrer` tránh rò rỉ `?org=`/ID qua Referer. Đăng ký TRƯỚC
+	// `secureHeaders` và ghi SAU `await next()` vì `secureHeaders` ghi đè cuối.
+	for (const path of [
+		"/api/student/attempts/:attemptId/media",
+		"/api/student/attempts/:attemptId/media/:mediaId",
+		"/api/student/attempts/:attemptId/feedback-audio",
+		"/api/student/assignments/:assignmentId/audio",
+		"/api/student/practice/:testId/audio",
+		"/api/grading/:attemptId/media",
+		"/api/grading/:attemptId/media/:mediaId",
+		"/api/grading/:attemptId/feedback-audio",
+		"/api/grading/:attemptId/audio",
+		"/api/placement-test/audio/:id",
+		"/api/student/placement-test/audio/:id",
+		"/api/leads/:id/placement-submission/media",
+		"/api/students/:id/placement-submission/media",
+		"/api/exam-imports/:id/file",
+		"/api/admin/library/tests/:testId/parts/:slot/audio",
+		"/api/admin/library/exercises/:id/audio",
+		"/api/student/dictionary/audio/:wordId",
+		"/api/student/vocab/audio/:wordId",
+		"/api/student/vocab/image/:wordId",
+		"/api/kernel/vocab/words/:wordId/audio",
+		"/api/kernel/vocab/words/:wordId/image",
+		"/api/materials/:id/file",
+		"/api/student/classes/:classId/materials/:materialId/file",
+		"/api/student/classes/:classId/sessions/:date/materials/:materialId/file",
+		"/api/classes/:classId/sessions/:date/recording/video",
+		"/api/student/classes/:classId/sessions/:date/recording/video",
+		"/api/study-packs/exercises/:id/audio",
+		"/api/study-packs/:packId/items/:itemId/audio",
+		"/api/assignments/audio/:fileId",
+		"/api/assignments/prompts/:id/audio",
+	]) {
+		app.use(path, async (c, next) => {
+			await next();
+			c.res.headers.set("Cross-Origin-Resource-Policy", "same-site");
+			c.res.headers.set("Referrer-Policy", "no-referrer");
+		});
+	}
 	app.use(
 		"/*",
 		secureHeaders({
@@ -363,9 +846,25 @@ export function buildApp(deps: AppDeps) {
 		allowHeaders: [
 			"Content-Type",
 			"Authorization",
+			"Range",
+			"If-None-Match",
 			"x-student-org-id",
 			"X-File-Name",
+			"X-Upload-Token",
+			"X-Media-Filename",
+			"X-Speaking-Duration",
+			"X-Audio-Duration",
 		],
+		exposeHeaders: [
+			"Accept-Ranges",
+			"Content-Range",
+			"Content-Length",
+			"ETag",
+			"Retry-After",
+			"X-Server-Now",
+			"Server-Timing",
+		],
+		maxAge: 86400,
 		credentials: true,
 	});
 	// Lead intake (#506 D5): preflight của cors TOÀN CỤC trả sớm với origin
@@ -373,30 +872,162 @@ export function buildApp(deps: AppDeps) {
 	// không credentials) nên path này phải ĐI QUA không đụng middleware dưới.
 	app.use("/*", async (c, next) => {
 		if (
+			isMcpEndpointPath(c.req.path) ||
 			c.req.path === "/public/leads" ||
 			c.req.path.startsWith("/public/leads/") ||
 			c.req.path === "/public/placement-test" ||
-			c.req.path.startsWith("/public/placement-test/")
+			c.req.path.startsWith("/public/placement-test/") ||
+			c.req.path.startsWith("/public/library-images/")
 		) {
 			return next();
 		}
 		return corsMiddleware(c, next);
 	});
-	app.use("/api/*", bootstrapMiddleware(deps));
-	app.on(["POST", "GET"], "/api/auth/*", (c) => deps.authHandler(c.req.raw));
+	app.use("/api/*", async (c, next) => {
+		const totalStart = performance.now();
+		const state: ApiRequestState = { timing: {} };
+		if (apiCtxRuntime) {
+			state.hadRawApiCtx =
+				readExactCookie(
+					c.req.raw.headers,
+					apiCtxRuntime.names.apiCtxCookieName,
+				) !== null;
+		}
+		requestStateByHeaders.set(c.req.raw.headers, state);
+		await next();
+
+		if (apiCtxRuntime && !isAuthPath(c.req.path)) {
+			let shouldClear =
+				state.pendingApiCtxAction === "clear" ||
+				(c.res.status === 401 && Boolean(state.hadRawApiCtx));
+
+			if (
+				!shouldClear &&
+				c.res.status === 403 &&
+				state.hadRawApiCtx &&
+				(c.res.headers.get("content-type") ?? "")
+					.toLowerCase()
+					.includes("application/json")
+			) {
+				try {
+					const body = (await c.res.clone().json()) as {
+						code?: unknown;
+						error?: unknown;
+					} | null;
+					if (
+						isAuthGateForbiddenCode(body?.code) ||
+						isAuthGateForbiddenCode(body?.error)
+					) {
+						shouldClear = true;
+					}
+				} catch {
+					// Ignore unreadable or non-JSON 403 body
+				}
+			}
+
+			if (shouldClear) {
+				const clearCookie =
+					state.pendingApiCtxAction === "clear" && state.pendingApiCtxSetCookie
+						? state.pendingApiCtxSetCookie
+						: serializeClearApiCtxCookie(apiCtxRuntime.config);
+				attachApiCtxSetCookieWithCacheGuard(c, clearCookie);
+			} else if (
+				state.pendingApiCtxAction === "set" &&
+				state.pendingApiCtxSetCookie &&
+				c.res.status >= 200 &&
+				c.res.status < 400
+			) {
+				attachApiCtxSetCookieWithCacheGuard(c, state.pendingApiCtxSetCookie);
+			}
+		}
+
+		const timingParts: string[] = [];
+		if (state.timing.authMs !== undefined) {
+			timingParts.push(`auth;dur=${formatTimingMs(state.timing.authMs)}`);
+		}
+		if (state.timing.membershipMs !== undefined) {
+			timingParts.push(
+				`membership;dur=${formatTimingMs(state.timing.membershipMs)}`,
+			);
+		}
+		timingParts.push(
+			`total;dur=${formatTimingMs(performance.now() - totalStart)}`,
+		);
+		const timingHeader = timingParts.join(", ");
+		mutateResponseHeaders(c, (headers) => {
+			headers.set("Server-Timing", timingHeader);
+		});
+	});
+	app.use(
+		"/api/*",
+		bootstrapMiddleware(deps, requestStateByHeaders, apiCtxRuntime, getNowMs),
+	);
+	app.on(["POST", "GET"], "/api/auth/*", async (c) => {
+		const res = await deps.authHandler(c.req.raw);
+		if (!apiCtxRuntime) {
+			return res;
+		}
+		const normalizedPath = c.req.path.replace(/\/+$/, "");
+		const method = c.req.method.toUpperCase();
+		const isResetPasswordPath =
+			normalizedPath === "/api/auth/reset-password" ||
+			normalizedPath.startsWith("/api/auth/reset-password/");
+		let shouldClear =
+			(method === "POST" && AUTH_CLEAR_POST_PATHS.has(normalizedPath)) ||
+			(method === "GET" && normalizedPath === "/api/auth/verify-email") ||
+			((method === "GET" || method === "POST") && isResetPasswordPath);
+		if (
+			!shouldClear &&
+			method === "GET" &&
+			normalizedPath === "/api/auth/get-session"
+		) {
+			if (res.status === 401) {
+				shouldClear = true;
+			} else if (res.ok) {
+				try {
+					const text = (await res.clone().text()).trim();
+					if (text === "null") {
+						shouldClear = true;
+					}
+				} catch {
+					// ignore unreadable body
+				}
+			}
+		}
+		if (!shouldClear) {
+			return res;
+		}
+		const existingCacheControl = res.headers.get("cache-control") ?? "";
+		if (PUBLIC_CACHE_CONTROL_RE.test(existingCacheControl)) {
+			return res;
+		}
+		const headers = new Headers(res.headers);
+		headers.append(
+			"Set-Cookie",
+			serializeClearApiCtxCookie(apiCtxRuntime.config),
+		);
+		if (
+			!existingCacheControl ||
+			!PRIVATE_OR_NO_STORE_RE.test(existingCacheControl)
+		) {
+			headers.set("Cache-Control", "private, no-store");
+		}
+		return new Response(res.body, {
+			status: res.status,
+			statusText: res.statusText,
+			headers,
+		});
+	});
 	app.get("/", (c) => c.text("OK"));
-	// Bank Hub webhooks (#320): mounted outside /api/* so the bootstrap
-	// middleware and Better Auth never run — auth is the X-Secret-Key header.
-	app.route("/webhooks/sepay/bankhub", bankHubWebhookRoutes(deps));
+	// SePay webhooks (#320): mounted outside /api/* so the bootstrap
+	// middleware and Better Auth never run — auth is X-SePay-Signature HMAC-SHA256.
+	app.route("/webhooks/sepay", sepayWebhookRoutes(deps));
 	// GitHub webhooks (#421): cùng ngoài-/api treatment — auth là HMAC
 	// X-Hub-Signature-256 trên raw body, không session.
 	app.route(
 		"/webhooks/github",
 		githubWebhookRoutes({ secret: deps.githubWebhookSecret }),
 	);
-	// Postman-facing sandbox mock-transaction wrapper: same outside-/api
-	// treatment, auth is the IPN Apikey header (see routes/bank-hub-mock.ts).
-	app.route("/dev/bank-hub", bankHubMockRoutes(deps));
 	// Public pay page data (#320): outside /api/* (bootstrap 403s student
 	// roles there) and readable signed-out — the token is the capability.
 	app.route("/public/pay", publicPayRoutes(deps));
@@ -406,20 +1037,39 @@ export function buildApp(deps: AppDeps) {
 	app.route("/public/leads", publicLeadRoutes(deps));
 	// Bộ đề kiểm tra đầu vào công khai (#515): CORS theo leadOrigins, audio hỗ trợ Range.
 	app.route("/public/placement-test", publicPlacementTestRoutes(deps));
+	// Ảnh bản đồ/biểu đồ thư viện đề re-host trên R2 (read-only, immutable).
+	app.route("/public/library-images", publicLibraryImagesRoutes(deps));
 	// Readiness probe: mounted outside /api/* so the bootstrap middleware and
 	// Better Auth never run — it answers purely from the D1 schema catalog.
 	app.get("/readyz", readinessRoute(deps));
-	app.route("/api/student", studentRoutes(deps));
+	// Remote Streamable HTTP MCP endpoint: mounted outside /api/* and global
+	// cookie CORS so Bearer PAT auth + explicit Origin checks govern access.
+	// Mount both "/mcp" (canonical) and "/mcp/" (Antigravity docs trailing-slash form)
+	// onto one router instance without redirects or relaxing global Hono strict mode.
+	const mcpRouter = mcpRoutes(deps);
+	app.route("/mcp", mcpRouter);
+	app.route("/mcp/", mcpRouter);
+	app.route("/api/student", studentRoutes(cachedSessionDeps));
 	// Bạn cùng lớp (#378): sub-app cùng mount point, route riêng
 	// /classes/:classId/classmates — guard tạo từ chung createStudentGuard.
-	app.route("/api/student", studentClassmatesRoutes(deps));
+	app.route("/api/student", studentClassmatesRoutes(cachedSessionDeps));
 	// Tự luyện (#378 phase 10): sub-app cùng mount point — catalog + take +
 	// start attempt practice; guard tự gắn trong router (bootstrapMiddleware
 	// bỏ qua /api/student).
-	app.route("/api/student", studentPracticeRoutes(deps));
+	app.route("/api/student", studentPracticeRoutes(cachedSessionDeps));
 	// Lịch sử học tập (#378 phase 11): month/week/list — cùng mount point,
 	// guard tự gắn trong router như practice.
-	app.route("/api/student", studentHistoryRoutes(deps));
+	app.route("/api/student", studentHistoryRoutes(cachedSessionDeps));
+	// Tài liệu buổi học (chỉ đọc): cùng mount point, guard học viên + kiểm
+	// enrollment tự gắn trong router.
+	app.route("/api/student", studentMaterialRoutes(cachedSessionDeps));
+	// Kiểm tra đầu vào trong cổng học viên (#748): cùng mount point, guard học viên
+	// + Origin CSRF tự gắn trong router.
+	app.route("/api/student", studentPlacementTestRoutes(cachedSessionDeps));
+	// Từ điển nhanh cho học viên (LMS-FB-24): guard học viên + rate limit 60 req/phút.
+	app.route("/api/student", studentDictionaryRoutes(cachedSessionDeps));
+	// Hệ thống Form Feedback Học viên: hàng đợi pending, nộp & để sau/bỏ qua.
+	app.route("/api/student", studentFeedbackRoutes(cachedSessionDeps));
 	// Plan #413 phase 3: router thật của thư viện đề — requireAdmin +
 	// CSRF Origin(adminOrigins) tự gắn trong router; bootstrapMiddleware vẫn
 	// bypass /api/admin nên không session teacher nào bootstrap org qua
@@ -429,11 +1079,36 @@ export function buildApp(deps: AppDeps) {
 		"/api/admin/library",
 		adminLibraryRoutes({
 			getDb: deps.getDb,
-			getSessionUser: deps.getSessionUser,
+			getSessionUser: wrappedGetSessionUser,
 			adminEmails: deps.adminEmails ?? [],
 			adminOrigins: deps.adminOrigins ?? [],
 			getLibraryAudioStore: deps.getLibraryAudioStore,
+			getReadingIllustrationGenerator: deps.getReadingIllustrationGenerator,
+			fetchExternalAudio: deps.fetchExternalAudio,
 			runInBackground: deps.runInBackground,
+		}),
+	);
+	app.route(
+		"/api/admin/zoom",
+		adminZoomRoutes({
+			getDb: deps.getDb,
+			getSessionUser: wrappedGetSessionUser,
+			adminEmails: deps.adminEmails ?? [],
+			adminOrigins: deps.adminOrigins ?? [],
+			zoom: deps.zoom,
+			zoomFetch: deps.zoomFetch,
+			zoomCredentialsSecret: deps.zoomCredentialsSecret,
+			now: deps.now,
+		}),
+	);
+	app.route(
+		"/api/admin/feedback",
+		adminFeedbackRoutes({
+			getDb: deps.getDb,
+			getSessionUser: wrappedGetSessionUser,
+			adminEmails: deps.adminEmails ?? [],
+			adminOrigins: deps.adminOrigins ?? [],
+			now: deps.now,
 		}),
 	);
 	// Plan #413: GET /api/admin/me — identity admin sau gate, guard _auth của
@@ -442,7 +1117,7 @@ export function buildApp(deps: AppDeps) {
 	app.route(
 		"/api/admin",
 		createAdminMeRoutes({
-			getSessionUser: deps.getSessionUser,
+			getSessionUser: wrappedGetSessionUser,
 			adminEmails: deps.adminEmails ?? [],
 		}),
 	);
@@ -450,6 +1125,7 @@ export function buildApp(deps: AppDeps) {
 	// để path riêng không bị kernel nuốt; guard 401/403 tự gắn trong router.
 	app.route("/api", examImportRoutes(deps));
 	app.route("/api", creditRoutes(deps));
+	app.route("/api", zoomMeetingRoutes(deps));
 	// TOS-33 (#481): grader + retry delays xuống routes chấm (ai-retry).
 	app.route("/api", kernelRoutes(deps));
 

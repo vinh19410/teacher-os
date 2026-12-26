@@ -88,7 +88,7 @@ function DebtStatusBadge({ status }: { status: DebtStatus }) {
 	);
 }
 
-export function DebtsRoute() {
+function DebtsRoute() {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const { data } = useData();

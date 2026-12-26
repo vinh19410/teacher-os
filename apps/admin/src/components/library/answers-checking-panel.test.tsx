@@ -69,4 +69,29 @@ describe("AnswersCheckingPanel (render tĩnh)", () => {
 			"Dán đáp án hàng loạt nằm trong tab Câu hỏi của từng nhóm.",
 		);
 	});
+
+	it("hiển thị từ → tên cột IPA bằng font-sans cho hàng classify và sạch tab", () => {
+		const html = render([
+			row({
+				number: 1,
+				stem: "say",
+				isClassify: true,
+				answer: "/eɪ/",
+				alts: [],
+			}),
+			row({
+				number: 2,
+				stem: "either",
+				isClassify: true,
+				answer: "/iː/",
+				alts: ["/aɪ/"],
+			}),
+		]);
+		expect(html).toContain("say");
+		expect(html).toContain("→ /eɪ/");
+		expect(html).toContain("either");
+		expect(html).toContain("→ /iː/ / /aɪ/");
+		expect(html).toContain("font-sans");
+		expect(html).not.toContain("\t");
+	});
 });

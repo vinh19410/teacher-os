@@ -4,11 +4,25 @@
  * between the two route files).
  */
 import {
+	ASSIGNMENT_WORD_BANK_ITEM_MAX,
+	ASSIGNMENT_WORD_BANK_MAX,
 	CLASS_TYPES,
 	type ClassType,
 	type KernelLessonRow,
 	type KernelSnapshot,
+	normalizeClassLevel,
+	type RecordingSource,
 } from "@teacher-os/api/contracts";
+import { sanitizeAnswerSetKeys } from "@teacher-os/api/lib/grade-quiz";
+import {
+	AUTO_GRADABLE_SKILLS,
+	hasGradableTask,
+} from "@teacher-os/api/lib/ielts-band";
+import { normalizeObjectiveScore } from "@teacher-os/api/lib/objective-score";
+import {
+	isMaterialKind,
+	type SyllabusBankMaterialRef,
+} from "@teacher-os/api/material-contracts";
 import { canAccessFinance } from "@teacher-os/auth/role";
 import { assignment } from "@teacher-os/db/schema/assignment";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
@@ -21,9 +35,16 @@ import {
 	classAssignment,
 	classAssignmentTarget,
 } from "@teacher-os/db/schema/class-assignment";
+import { classSession } from "@teacher-os/db/schema/class-session";
+import { classSessionMeeting } from "@teacher-os/db/schema/class-session-meeting";
 import { enrollment } from "@teacher-os/db/schema/enrollment";
 import { invoice } from "@teacher-os/db/schema/invoice";
-import { lesson } from "@teacher-os/db/schema/lesson";
+import { attendanceAbsenceShift, lesson } from "@teacher-os/db/schema/lesson";
+import {
+	material,
+	syllabusLessonMaterial,
+} from "@teacher-os/db/schema/material";
+import { notificationRecord } from "@teacher-os/db/schema/notification-record";
 import { orgEvent } from "@teacher-os/db/schema/org-event";
 import {
 	holidaySessionCancel,
@@ -40,20 +61,23 @@ import {
 } from "@teacher-os/db/schema/syllabus";
 import {
 	vocabDeck,
+	vocabGroup,
 	vocabSuggestion,
 	vocabWord,
 } from "@teacher-os/db/schema/vocab";
-import { and, asc, desc, eq, isNull, notLike } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, notLike, sql } from "drizzle-orm";
 import type { Db } from "../app";
+import { isOpeningStudentNotified } from "../lib/notifications/templates";
 import { toQuizAttemptGrade } from "../lib/quiz-grade";
-import { loadCommentBank, loadNotifs, loadReports } from "./reporting/loaders";
+import {
+	buildCommentBankQuery,
+	buildNotifsQuery,
+	buildReportsQuery,
+} from "./reporting/loaders";
 
 /** Shared explicit projection for the list endpoint and kernel snapshot. */
-export async function loadInvoices(
-	db: Db,
-	orgId: string,
-): Promise<KernelSnapshot["invoices"]> {
-	const rows = await db
+export function buildInvoicesQuery(db: Db, orgId: string) {
+	return db
 		.select({
 			id: invoice.id,
 			studentId: invoice.studentId,
@@ -75,25 +99,40 @@ export async function loadInvoices(
 		)
 		.where(eq(invoice.orgId, orgId))
 		.orderBy(asc(invoice.createdAt), asc(invoice.id));
+}
+
+function mapInvoiceRow(
+	row: Awaited<ReturnType<typeof buildInvoicesQuery>>[number],
+): KernelSnapshot["invoices"][number] {
 	// #343 — `timestamp_ms` lands as a JS Date; the wire convention is an
 	// explicit ISO string (same as the other createdAt projections below).
-	return rows.map((row) => ({
+	return {
 		...row,
 		createdAt: row.createdAt.toISOString(),
-	}));
+	};
+}
+
+export async function loadInvoices(
+	db: Db,
+	orgId: string,
+): Promise<KernelSnapshot["invoices"]> {
+	const rows = await buildInvoicesQuery(db, orgId);
+	return rows.map(mapInvoiceRow);
 }
 
 /** Sự kiện vận hành của org (TOS-14 / #447) — tách riêng khỏi lesson. */
-export async function loadEvents(
-	db: Db,
-	orgId: string,
-): Promise<KernelSnapshot["events"]> {
-	const rows = await db
+export function buildEventsQuery(db: Db, orgId: string) {
+	return db
 		.select()
 		.from(orgEvent)
 		.where(eq(orgEvent.orgId, orgId))
 		.orderBy(asc(orgEvent.date), asc(orgEvent.startTime), asc(orgEvent.id));
-	return rows.map((row) => ({
+}
+
+function mapEventRow(
+	row: Awaited<ReturnType<typeof buildEventsQuery>>[number],
+): NonNullable<KernelSnapshot["events"]>[number] {
+	return {
 		id: row.id,
 		title: row.title,
 		date: row.date,
@@ -102,7 +141,15 @@ export async function loadEvents(
 		note: row.note,
 		createdByUserId: row.createdByUserId,
 		createdAt: row.createdAt.toISOString(),
-	}));
+	};
+}
+
+export async function loadEvents(
+	db: Db,
+	orgId: string,
+): Promise<KernelSnapshot["events"]> {
+	const rows = await buildEventsQuery(db, orgId);
+	return rows.map(mapEventRow);
 }
 
 /**
@@ -140,7 +187,7 @@ export function parsePin(raw: unknown): { x: number; y: number } | null {
 		: null;
 }
 
-function parseQuestions(
+export function parseQuestions(
 	raw: string,
 	rowId: string,
 ): KernelSnapshot["assignmentPrompts"][number]["questions"] {
@@ -152,35 +199,48 @@ function parseQuestions(
 			);
 			return [];
 		}
-		return parsed.flatMap((item) => {
-			if (!item || typeof item !== "object") return [];
-			const record = item as Record<string, unknown>;
-			return [
-				{
-					stem: typeof record.stem === "string" ? record.stem : "",
-					opts: Array.isArray(record.opts)
-						? record.opts.filter(
-								(option): option is string => typeof option === "string",
-							)
-						: null,
-					answer: typeof record.answer === "string" ? record.answer : "",
-					alts: typeof record.alts === "string" ? record.alts : "",
-					// Per-question type (#286) — forward như pin: write path persist
-					// field này trong cùng JSON, đây là read path duy nhất; strip nó
-					// thì mọi edit/Apply qua test-builder xoá âm thầm type đã soạn.
-					type: typeof record.type === "string" ? record.type : null,
-					// Phase-04 FR7 — forward the pin or the image labels vanish on
-					// the first reload (the write path persists them inside this
-					// same JSON; this destructure is the only read path).
-					pin: parsePin(record.pin),
-					// TOS-26 (#472): forward explanation khi có để giải thích đáp án
-					// không bị rơi lúc load snapshot ngân hàng đề.
-					...(typeof record.explanation === "string"
-						? { explanation: record.explanation }
-						: {}),
-				},
-			];
-		});
+		return sanitizeAnswerSetKeys(
+			parsed.flatMap((item) => {
+				if (!item || typeof item !== "object") return [];
+				const record = item as Record<string, unknown>;
+				return [
+					{
+						stem: typeof record.stem === "string" ? record.stem : "",
+						opts: Array.isArray(record.opts)
+							? record.opts.filter(
+									(option): option is string => typeof option === "string",
+								)
+							: null,
+						answer: typeof record.answer === "string" ? record.answer : "",
+						alts: typeof record.alts === "string" ? record.alts : "",
+						// Per-question type (#286) — forward như pin: write path persist
+						// field này trong cùng JSON, đây là read path duy nhất; strip nó
+						// thì mọi edit/Apply qua test-builder xoá âm thầm type đã soạn.
+						type:
+							typeof record.type === "string" && record.type.trim().length > 0
+								? record.type.trim()
+								: null,
+						// Phase-04 FR7 — forward the pin or the image labels vanish on
+						// the first reload (the write path persists them inside this
+						// same JSON; this destructure is the only read path).
+						pin: parsePin(record.pin),
+						// TOS-26 (#472): forward explanation khi có để giải thích đáp án
+						// không bị rơi lúc load snapshot ngân hàng đề.
+						...(typeof record.explanation === "string"
+							? { explanation: record.explanation }
+							: {}),
+						...(typeof record.answerSet === "string" &&
+						record.answerSet.trim().length > 0
+							? { answerSet: record.answerSet.trim() }
+							: {}),
+						...(typeof record.translation === "string" &&
+						record.translation.trim().length > 0
+							? { translation: record.translation.trim() }
+							: {}),
+					},
+				];
+			}),
+		);
 	} catch {
 		console.warn(
 			`[kernel] invalid assignment prompt questions JSON for row ${rowId}`,
@@ -192,7 +252,7 @@ function parseQuestions(
 /** Phase-02 FR7 — same guard style as parseQuestions: legacy rows carry the
  * `"[]"` column default; corrupted JSON or non-string items fall back to []
  * so the snapshot shape stays `string[]`. */
-function parseOptionBank(
+export function parseOptionBank(
 	raw: string,
 	rowId: string,
 ): KernelSnapshot["assignmentPrompts"][number]["optionBank"] {
@@ -217,6 +277,41 @@ function parseOptionBank(
 	}
 }
 
+/** Parse and sanitize `word_bank` JSON column with length and item bounds. */
+export function parseWordBank(
+	raw: string | null | undefined,
+	rowId = "unknown",
+): string[] {
+	if (!raw || raw === "[]") return [];
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (!Array.isArray(parsed)) {
+			console.warn(
+				`[kernel] invalid assignment prompt word bank JSON for row ${rowId}`,
+			);
+			return [];
+		}
+		const out: string[] = [];
+		for (const item of parsed) {
+			if (typeof item !== "string") continue;
+			const trimmed = item.trim();
+			if (!trimmed) continue;
+			out.push(
+				trimmed.length > ASSIGNMENT_WORD_BANK_ITEM_MAX
+					? trimmed.slice(0, ASSIGNMENT_WORD_BANK_ITEM_MAX).trim()
+					: trimmed,
+			);
+			if (out.length >= ASSIGNMENT_WORD_BANK_MAX) break;
+		}
+		return out;
+	} catch {
+		console.warn(
+			`[kernel] invalid assignment prompt word bank JSON for row ${rowId}`,
+		);
+		return [];
+	}
+}
+
 /** DB text column guard: unknown type values fall back to "ielts". */
 const knownClassTypes = new Set<string>(CLASS_TYPES);
 
@@ -224,35 +319,16 @@ const knownClassTypes = new Set<string>(CLASS_TYPES);
 export async function loadSnapshot(
 	db: Db,
 	orgId: string,
-	opts?: { role?: string },
+	opts?: { role?: string; now?: Date },
 ): Promise<KernelSnapshot> {
 	const viewerRole = opts?.role ?? "teacher";
 	const financeAllowed = canAccessFinance(viewerRole);
-	const [
-		studentRows,
-		classRows,
-		enrollmentRows,
-		packageRows,
-		syllabusRows,
-		moduleRows,
-		lessonRows,
-		scheduledRows,
-		assignmentRows,
-		assignmentPromptRows,
-		invoiceRows,
-		reportRows,
-		notifRows,
-		commentBankRows,
-		assignmentTestRows,
-		assignmentTestPartRows,
-		vocabDeckRows,
-		vocabWordDeckIds,
-		vocabSuggestionRows,
-		holidayRows,
-		holidayShiftRows,
-		holidayCancelRows,
-		eventRows,
-	] = await Promise.all([
+	const now = opts?.now ?? new Date();
+	// #960: gộp toàn bộ query đọc snapshot vào 1 db.batch([...]) duy nhất
+	// để giảm D1 HTTP round-trips từ 31 xuống 1. ClassAssignment header nằm
+	// trước target & submittedAttemptRows trong cùng batch để giữ đúng thứ tự
+	// đọc tuần tự (#208) trên cùng snapshot primary.
+	const baseQueries = [
 		db
 			.select()
 			.from(student)
@@ -330,14 +406,13 @@ export async function loadSnapshot(
 				and(
 					eq(assignmentPrompt.orgId, orgId),
 					notLike(assignmentPrompt.id, "demo-prompt:%"),
-					isNull(assignmentPrompt.libraryRef),
+					sql`likely(${assignmentPrompt.libraryRef} IS NULL)`,
 				),
 			)
 			.orderBy(asc(assignmentPrompt.createdAt), asc(assignmentPrompt.id)),
-		financeAllowed ? loadInvoices(db, orgId) : Promise.resolve([]),
-		loadReports(db, orgId),
-		loadNotifs(db, orgId),
-		loadCommentBank(db, orgId),
+		buildReportsQuery(db, orgId),
+		buildNotifsQuery(db, orgId),
+		buildCommentBankQuery(db, orgId),
 		db
 			.select()
 			.from(assignmentTest)
@@ -373,14 +448,23 @@ export async function loadSnapshot(
 			.orderBy(asc(assignmentTestPart.position)),
 		db
 			.select()
+			.from(vocabGroup)
+			.where(eq(vocabGroup.orgId, orgId))
+			.orderBy(asc(vocabGroup.createdAt), asc(vocabGroup.id)),
+		db
+			.select()
 			.from(vocabDeck)
 			.where(eq(vocabDeck.orgId, orgId))
 			.orderBy(asc(vocabDeck.createdAt), asc(vocabDeck.id)),
 		db
-			.select({ deckId: vocabWord.deckId })
+			.select({
+				deckId: vocabWord.deckId,
+				wordCount: sql<number>`count(*)`.mapWith(Number),
+			})
 			.from(vocabWord)
 			.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
-			.where(eq(vocabDeck.orgId, orgId)),
+			.where(eq(vocabDeck.orgId, orgId))
+			.groupBy(vocabWord.deckId),
 		db
 			.select({
 				id: vocabSuggestion.id,
@@ -426,69 +510,270 @@ export async function loadSnapshot(
 			})
 			.from(holidaySessionCancel)
 			.where(eq(holidaySessionCancel.orgId, orgId)),
-		loadEvents(db, orgId),
-	]);
+		buildEventsQuery(db, orgId),
+		db
+			.select()
+			.from(classSession)
+			.where(eq(classSession.orgId, orgId))
+			.orderBy(asc(classSession.date)),
+		db
+			.select()
+			.from(classSessionMeeting)
+			.where(eq(classSessionMeeting.orgId, orgId))
+			.orderBy(asc(classSessionMeeting.date)),
+		// #655: links tài liệu ngân hàng trên bài học giáo trình — đọc một lần
+		// cho cả template lẫn copy của lớp, projection teacher-safe.
+		db
+			.select({
+				syllabusLessonId: syllabusLessonMaterial.syllabusLessonId,
+				position: syllabusLessonMaterial.position,
+				id: material.id,
+				title: material.title,
+				description: material.description,
+				kind: material.kind,
+				url: material.url,
+				mimeType: material.mimeType,
+				sizeBytes: material.sizeBytes,
+				originalName: material.originalName,
+			})
+			.from(syllabusLessonMaterial)
+			.innerJoin(
+				material,
+				and(
+					eq(material.id, syllabusLessonMaterial.materialId),
+					eq(material.orgId, orgId),
+				),
+			)
+			.where(eq(syllabusLessonMaterial.orgId, orgId))
+			.orderBy(
+				asc(syllabusLessonMaterial.syllabusLessonId),
+				asc(syllabusLessonMaterial.position),
+				asc(syllabusLessonMaterial.createdAt),
+			),
+		db
+			.selectDistinct({
+				refId: notificationRecord.refId,
+				studentId: notificationRecord.studentId,
+				channels: notificationRecord.channels,
+			})
+			.from(notificationRecord)
+			.where(
+				and(
+					eq(notificationRecord.orgId, orgId),
+					eq(notificationRecord.eventType, "class_opening_confirmed"),
+					eq(notificationRecord.refType, "class"),
+				),
+			),
+		// #977: leftJoin assignmentPrompt (không lọc libraryRef) với projection tường
+		// minh để tính hasGradableTask ngay cả khi prompt được materialize từ thư viện.
+		db
+			.select({
+				id: classAssignment.id,
+				classId: classAssignment.classId,
+				promptId: classAssignment.promptId,
+				title: classAssignment.title,
+				due: classAssignment.due,
+				dueAt: classAssignment.dueAt,
+				targetScope: classAssignment.targetScope,
+				note: classAssignment.note,
+				sessionDate: classAssignment.sessionDate,
+				createdAt: classAssignment.createdAt,
+				promptSkill: assignmentPrompt.skill,
+				promptWritingPart: assignmentPrompt.writingPart,
+			})
+			.from(classAssignment)
+			.leftJoin(
+				assignmentPrompt,
+				and(
+					eq(assignmentPrompt.id, classAssignment.promptId),
+					eq(assignmentPrompt.orgId, orgId),
+				),
+			)
+			.where(
+				and(
+					eq(classAssignment.orgId, orgId),
+					isNull(classAssignment.classStudyPackId),
+				),
+			)
+			.orderBy(desc(classAssignment.createdAt), desc(classAssignment.id)),
+		db
+			.select({
+				id: classAssignmentTarget.id,
+				orgId: classAssignmentTarget.orgId,
+				assignmentId: classAssignmentTarget.assignmentId,
+				studentId: classAssignmentTarget.studentId,
+				submittedAt: classAssignmentTarget.submittedAt,
+			})
+			.from(classAssignmentTarget)
+			.innerJoin(
+				classAssignment,
+				and(
+					eq(classAssignment.id, classAssignmentTarget.assignmentId),
+					eq(classAssignment.orgId, orgId),
+					isNull(classAssignment.classStudyPackId),
+				),
+			)
+			.where(
+				and(
+					eq(classAssignmentTarget.orgId, orgId),
+					notLike(classAssignmentTarget.studentId, "demo-student:%"),
+				),
+			),
+		// Trạng thái chấm theo target: chỉ attempt đã nộp của LUỢT GIAO, không kéo
+		// essay/answers/questionsSnapshot về Node.js. Phase 10 (#378): attempt
+		// `mode='practice'` không gắn target và không được lọt bảng điểm lớp.
+		// #533: loại trừ bài bộ đề tự học (`isNull(classAssignment.classStudyPackId)`) ở tầng SQL.
+		// #977: chỉ đánh giá JSON1 trên kỹ năng tự chấm và đếm phần tử `type = 'object'`
+		// để khớp 100% `parseQuizQuestions` mà không đọc overflow page bài Writing/Speaking.
+		db
+			.select({
+				id: quizAttempt.id,
+				assignmentId: quizAttempt.assignmentId,
+				studentId: quizAttempt.studentId,
+				submittedAt: quizAttempt.submittedAt,
+				gradeScores: quizAttempt.gradeScores,
+				gradeScale: quizAttempt.gradeScale,
+				gradedAt: quizAttempt.gradedAt,
+				correctCount: quizAttempt.correctCount,
+				totalQuestions: sql<number>`CASE
+				WHEN ${inArray(assignmentPrompt.skill, [...AUTO_GRADABLE_SKILLS])} THEN
+					CASE
+						WHEN ${quizAttempt.totalQuestions} IS NOT NULL THEN ${quizAttempt.totalQuestions}
+						WHEN ${quizAttempt.questionsSnapshot} IN ('', '[]') THEN 0
+						WHEN json_valid(${quizAttempt.questionsSnapshot}) = 1 THEN
+							CASE
+								WHEN json_type(${quizAttempt.questionsSnapshot}) = 'array' THEN
+									(SELECT COUNT(*) FROM json_each(${quizAttempt.questionsSnapshot}) AS je WHERE je.type = 'object')
+								ELSE 0
+							END
+						ELSE 0
+					END
+				ELSE 0
+			END`
+					.mapWith(Number)
+					.as("total_questions"),
+			})
+			.from(quizAttempt)
+			.innerJoin(
+				classAssignment,
+				and(
+					eq(classAssignment.id, quizAttempt.assignmentId),
+					eq(classAssignment.orgId, orgId),
+					isNull(classAssignment.classStudyPackId),
+				),
+			)
+			.innerJoin(
+				assignmentPrompt,
+				and(
+					eq(assignmentPrompt.id, classAssignment.promptId),
+					eq(assignmentPrompt.orgId, orgId),
+				),
+			)
+			.where(
+				and(
+					eq(quizAttempt.orgId, orgId),
+					eq(quizAttempt.status, "submitted"),
+					eq(quizAttempt.mode, "assignment"),
+					notLike(quizAttempt.studentId, "demo-student:%"),
+				),
+			),
+		db
+			.select({
+				id: attendanceAbsenceShift.id,
+				classId: attendanceAbsenceShift.classId,
+				enrollmentId: attendanceAbsenceShift.enrollmentId,
+				sourceLessonId: attendanceAbsenceShift.sourceLessonId,
+				makeupLessonId: attendanceAbsenceShift.makeupLessonId,
+				originalDate: attendanceAbsenceShift.originalDate,
+				makeupDate: attendanceAbsenceShift.makeupDate,
+			})
+			.from(attendanceAbsenceShift)
+			.where(eq(attendanceAbsenceShift.orgId, orgId)),
+		db
+			.select({
+				assignmentId: quizAttempt.assignmentId,
+				count: sql<number>`count(*)`.mapWith(Number),
+			})
+			.from(quizAttempt)
+			.innerJoin(
+				classAssignment,
+				and(
+					eq(classAssignment.id, quizAttempt.assignmentId),
+					eq(classAssignment.orgId, orgId),
+					isNull(classAssignment.classStudyPackId),
+				),
+			)
+			.innerJoin(
+				classAssignmentTarget,
+				and(
+					eq(classAssignmentTarget.orgId, orgId),
+					eq(classAssignmentTarget.assignmentId, quizAttempt.assignmentId),
+					eq(classAssignmentTarget.studentId, quizAttempt.studentId),
+					isNull(classAssignmentTarget.submittedAt),
+				),
+			)
+			.where(
+				and(
+					eq(quizAttempt.orgId, orgId),
+					eq(quizAttempt.status, "in_progress"),
+					eq(quizAttempt.mode, "assignment"),
+					notLike(quizAttempt.studentId, "demo-student:%"),
+				),
+			)
+			.groupBy(quizAttempt.assignmentId),
+	] as const;
 
-	// #208: headers BEFORE targets, strictly sequential — a write landing
-	// between the two reads can only orphan targets (dropped below), never
-	// emit a header with `targets: []` (red-team F10).
-	const classAssignmentRows = await db
-		.select()
-		.from(classAssignment)
-		.where(
-			and(
-				eq(classAssignment.orgId, orgId),
-				isNull(classAssignment.classStudyPackId),
-			),
-		)
-		.orderBy(desc(classAssignment.createdAt), desc(classAssignment.id));
-	const classAssignmentTargetRows = await db
-		.select({
-			id: classAssignmentTarget.id,
-			orgId: classAssignmentTarget.orgId,
-			assignmentId: classAssignmentTarget.assignmentId,
-			studentId: classAssignmentTarget.studentId,
-			submittedAt: classAssignmentTarget.submittedAt,
-		})
-		.from(classAssignmentTarget)
-		.innerJoin(
-			classAssignment,
-			and(
-				eq(classAssignment.id, classAssignmentTarget.assignmentId),
-				eq(classAssignment.orgId, orgId),
-				isNull(classAssignment.classStudyPackId),
-			),
-		)
-		.where(eq(classAssignmentTarget.orgId, orgId));
-	// Trạng thái chấm theo target: chỉ attempt đã nộp của LUỢT GIAO, chỉ 5
-	// cột nhẹ (không kéo essay/answers/snapshot đề). Phase 10 (#378): attempt
-	// `mode='practice'` không gắn target và không được lọt bảng điểm lớp —
-	// không lọc sẽ sinh key "null:<studentId>" rác trong attemptByTarget.
-	// #533: loại trừ bài bộ đề tự học (`isNull(classAssignment.classStudyPackId)`) ở tầng SQL.
-	const submittedAttemptRows = await db
-		.select({
-			id: quizAttempt.id,
-			assignmentId: quizAttempt.assignmentId,
-			studentId: quizAttempt.studentId,
-			gradeScores: quizAttempt.gradeScores,
-			gradedAt: quizAttempt.gradedAt,
-		})
-		.from(quizAttempt)
-		.innerJoin(
-			classAssignment,
-			and(
-				eq(classAssignment.id, quizAttempt.assignmentId),
-				eq(classAssignment.orgId, orgId),
-				isNull(classAssignment.classStudyPackId),
-			),
-		)
-		.where(
-			and(
-				eq(quizAttempt.orgId, orgId),
-				eq(quizAttempt.status, "submitted"),
-				eq(quizAttempt.mode, "assignment"),
-			),
-		);
+	const batchResult = financeAllowed
+		? await db.batch([...baseQueries, buildInvoicesQuery(db, orgId)])
+		: await db.batch([...baseQueries]);
+
+	const [
+		studentRows,
+		classRows,
+		enrollmentRows,
+		packageRows,
+		syllabusRows,
+		moduleRows,
+		lessonRows,
+		scheduledRows,
+		assignmentRows,
+		assignmentPromptRows,
+		reportRows,
+		notifRows,
+		commentBankRows,
+		assignmentTestRows,
+		assignmentTestPartRows,
+		vocabGroupRows,
+		vocabDeckRows,
+		vocabWordCounts,
+		vocabSuggestionRows,
+		holidayRows,
+		holidayShiftRows,
+		holidayCancelRows,
+		rawEventRows,
+		classSessionRows,
+		classSessionMeetingRows,
+		bankMaterialLinkRows,
+		openingNotifRows,
+		classAssignmentRows,
+		classAssignmentTargetRows,
+		submittedAttemptRows,
+		absenceShiftRows,
+		inProgressAttemptCounts,
+	] = batchResult;
+	const invoiceRows = (batchResult[baseQueries.length] ?? []).map(
+		mapInvoiceRow,
+	);
+	const eventRows = rawEventRows.map(mapEventRow);
+	const vocabWordCountByDeck = new Map(
+		vocabWordCounts.map((row) => [row.deckId, row.wordCount]),
+	);
+	const inProgressCountByAssignment = new Map<string, number>();
+	for (const row of inProgressAttemptCounts) {
+		if (row.assignmentId) {
+			inProgressCountByAssignment.set(row.assignmentId, row.count);
+		}
+	}
 	const attemptByTarget = new Map(
 		submittedAttemptRows.map((row) => [
 			`${row.assignmentId}:${row.studentId}`,
@@ -509,16 +794,27 @@ export async function loadSnapshot(
 		const graded = attempt
 			? toQuizAttemptGrade({
 					gradeScores: attempt.gradeScores,
+					gradeScale: attempt.gradeScale,
 					gradeFeedback: "",
 					gradedAt: attempt.gradedAt,
 				})
 			: null;
+		const objective = attempt
+			? normalizeObjectiveScore(attempt.correctCount, attempt.totalQuestions)
+			: null;
 		list.push({
 			studentId: target.studentId,
-			submittedAt: target.submittedAt,
+			submittedAt:
+				target.submittedAt ??
+				(attempt?.submittedAt ? attempt.submittedAt.toISOString() : null),
 			attemptId: attempt?.id ?? null,
 			gradedAt: graded?.gradedAt ?? null,
 			band: graded?.band ?? null,
+			...(graded?.scale === "communication_100"
+				? { gradeScale: "communication_100" as const }
+				: {}),
+			correctCount: objective?.correctCount ?? null,
+			totalQuestions: objective?.totalQuestions ?? null,
 		});
 		targetsByAssignment.set(target.assignmentId, list);
 	}
@@ -541,10 +837,35 @@ export async function loadSnapshot(
 		partsByTest.set(part.testId, list);
 	}
 
-	const lessonsByModule = new Map<
-		string,
-		KernelSnapshot["syllabi"][number]["modules"][number]["lessons"]
-	>();
+	/**
+	 * #655: lesson của tree view kèm `bankMaterials` — payload thêm field,
+	 * type snapshot chưa khai báo (KernelSyllabusLessonRow không có) nên dựng
+	 * type cục bộ mở rộng; field optional trên wire nên snapshot cũ phía web
+	 * vẫn parse được.
+	 */
+	type SnapshotSyllabusLesson =
+		KernelSnapshot["syllabi"][number]["modules"][number]["lessons"][number] & {
+			bankMaterials: SyllabusBankMaterialRef[];
+		};
+	const bankMaterialsByLesson = new Map<string, SyllabusBankMaterialRef[]>();
+	for (const row of bankMaterialLinkRows) {
+		const list = bankMaterialsByLesson.get(row.syllabusLessonId) ?? [];
+		list.push({
+			id: row.id,
+			title: row.title,
+			description: row.description,
+			kind: (isMaterialKind(row.kind)
+				? row.kind
+				: "file") as SyllabusBankMaterialRef["kind"],
+			url: row.url,
+			mimeType: row.mimeType,
+			sizeBytes: row.sizeBytes,
+			originalName: row.originalName,
+			position: row.position,
+		});
+		bankMaterialsByLesson.set(row.syllabusLessonId, list);
+	}
+	const lessonsByModule = new Map<string, SnapshotSyllabusLesson[]>();
 	for (const lesson of lessonRows) {
 		const list = lessonsByModule.get(lesson.moduleId) ?? [];
 		list.push({
@@ -554,6 +875,7 @@ export async function loadSnapshot(
 			materials: lesson.materials,
 			kind: lesson.kind,
 			status: lesson.status,
+			bankMaterials: bankMaterialsByLesson.get(lesson.id) ?? [],
 		});
 		lessonsByModule.set(lesson.moduleId, list);
 	}
@@ -572,6 +894,40 @@ export async function loadSnapshot(
 		modulesBySyllabus.set(mod.syllabusId, list);
 	}
 
+	const emailByStudentId = new Map<string, string>();
+	for (const row of studentRows) {
+		emailByStudentId.set(row.id, row.email);
+	}
+	const openingChannelsByClass = new Map<string, Map<string, Set<string>>>();
+	for (const row of openingNotifRows) {
+		let byStudent = openingChannelsByClass.get(row.refId);
+		if (!byStudent) {
+			byStudent = new Map();
+			openingChannelsByClass.set(row.refId, byStudent);
+		}
+		let channels = byStudent.get(row.studentId);
+		if (!channels) {
+			channels = new Set();
+			byStudent.set(row.studentId, channels);
+		}
+		channels.add(row.channels);
+	}
+	const openingNotifiedByClass = new Map<string, string[]>();
+	for (const [classId, byStudent] of openingChannelsByClass) {
+		const notifiedIds: string[] = [];
+		for (const [studentId, channels] of byStudent) {
+			if (
+				isOpeningStudentNotified(
+					emailByStudentId.get(studentId) ?? "",
+					channels,
+				)
+			) {
+				notifiedIds.push(studentId);
+			}
+		}
+		openingNotifiedByClass.set(classId, notifiedIds);
+	}
+
 	return {
 		students: studentRows.map((row) => ({
 			id: row.id,
@@ -581,29 +937,44 @@ export async function loadSnapshot(
 			zalo: row.zalo,
 			parentName: row.parentName,
 			parentPhone: row.parentPhone,
+			entryScore: row.entryScore ?? "",
 			portalLinked: row.onboardingCompletedAt != null,
 		})),
-		classes: classRows.map((row) => ({
-			id: row.id,
-			name: row.name,
-			level: row.level,
-			type: knownClassTypes.has(row.type) ? (row.type as ClassType) : "ielts",
-			skills: parseSkills(row.skills),
-			mode: row.mode,
-			syllabusId: row.syllabusId,
-			schedule: row.schedule,
-			sessionsTotal: row.sessionsTotal,
-			sessionsDone: row.sessionsDone,
-			status: row.status,
-			startDate: row.startDate,
-			tuitionFee: row.tuitionFee ?? null,
-			notes: row.notes,
-		})),
+		classes: classRows.map((row) => {
+			const type: ClassType = knownClassTypes.has(row.type)
+				? (row.type as ClassType)
+				: "ielts";
+			return {
+				id: row.id,
+				name: row.name,
+				level: normalizeClassLevel(type, row.level),
+				type,
+				skills: parseSkills(row.skills),
+				mode: row.mode,
+				syllabusId: row.syllabusId,
+				schedule: row.schedule,
+				sessionsTotal: row.sessionsTotal,
+				sessionsDone: row.sessionsDone,
+				status:
+					row.status === "paused" ? ("paused" as const) : ("active" as const),
+				startDate: row.startDate,
+				tuitionFee: row.tuitionFee ?? null,
+				schedulingMode: row.schedulingMode ?? "auto",
+				notes: row.notes,
+				openingConfirmedAt: row.openingConfirmedAt
+					? row.openingConfirmedAt.toISOString()
+					: null,
+				openingNote: row.openingNote ?? "",
+				openingAnnouncementVersion: row.openingAnnouncementVersion ?? 0,
+				openingNotifiedStudentIds: openingNotifiedByClass.get(row.id) ?? [],
+			};
+		}),
 		enrollments: enrollmentRows.map((row) => ({
 			id: row.id,
 			classId: row.classId,
 			studentId: row.studentId,
 			status: row.status,
+			removedAt: row.removedAt ? row.removedAt.toISOString() : null,
 			createdAt: row.createdAt.toISOString(),
 		})),
 		packages: packageRows.map((row) => ({
@@ -619,18 +990,23 @@ export async function loadSnapshot(
 			status: row.status,
 			createdAt: row.createdAt.toISOString(),
 		})),
-		syllabi: syllabusRows.map((row) => ({
-			id: row.id,
-			name: row.name,
-			level: row.level,
-			type: knownClassTypes.has(row.type) ? (row.type as ClassType) : "ielts",
-			skills: parseSkills(row.skills),
-			description: row.description,
-			classId: row.classId,
-			sourceTemplateId: row.sourceTemplateId,
-			totalLessons: row.totalLessons,
-			modules: modulesBySyllabus.get(row.id) ?? [],
-		})),
+		syllabi: syllabusRows.map((row) => {
+			const type: ClassType = knownClassTypes.has(row.type)
+				? (row.type as ClassType)
+				: "ielts";
+			return {
+				id: row.id,
+				name: row.name,
+				level: normalizeClassLevel(type, row.level),
+				type,
+				skills: parseSkills(row.skills),
+				description: row.description,
+				classId: row.classId,
+				sourceTemplateId: row.sourceTemplateId,
+				totalLessons: row.totalLessons,
+				modules: modulesBySyllabus.get(row.id) ?? [],
+			};
+		}),
 		lessons: scheduledRows.map((row) => ({
 			id: row.id,
 			classId: row.classId,
@@ -644,6 +1020,15 @@ export async function loadSnapshot(
 			attendance: (row.attendance ?? null) as KernelLessonRow["attendance"],
 			attendanceNote: (row.attendanceNote ??
 				null) as KernelLessonRow["attendanceNote"],
+			topic: row.topic,
+			zoom: row.zoom,
+		})),
+		classSessions: classSessionRows.map((row) => ({
+			id: row.id,
+			classId: row.classId,
+			date: row.date,
+			time: row.time,
+			dur: row.dur,
 			topic: row.topic,
 			zoom: row.zoom,
 		})),
@@ -669,6 +1054,7 @@ export async function loadSnapshot(
 				type,
 				title,
 				band,
+				level,
 				source,
 				prompt,
 				intro,
@@ -677,9 +1063,12 @@ export async function loadSnapshot(
 				cueTopic,
 				cuePoints,
 				audioName,
+				audioUrl,
+				audioKey,
 				imageUrl,
 				questions,
 				optionBank,
+				wordBank,
 				note,
 				status,
 				writingPart,
@@ -695,6 +1084,7 @@ export async function loadSnapshot(
 				type,
 				title,
 				band,
+				level: typeof level === "string" ? level : "",
 				source,
 				prompt,
 				intro,
@@ -703,6 +1093,11 @@ export async function loadSnapshot(
 				cueTopic,
 				cuePoints,
 				audioName,
+				audioUrl: typeof audioUrl === "string" ? audioUrl : "",
+				hasAudio: Boolean(
+					audioKey?.trim() ||
+						(typeof audioUrl === "string" ? audioUrl.trim() : ""),
+				),
 				// Legacy rows predate image_url; defensive default matches the
 				// parseQuestions style for corrupted/missing values.
 				imageUrl: typeof imageUrl === "string" ? imageUrl : "",
@@ -710,6 +1105,7 @@ export async function loadSnapshot(
 				// Phase-02 FR7: legacy rows predate option_bank — parseOptionBank
 				// defaults corrupted/missing values to [].
 				optionBank: parseOptionBank(optionBank, id),
+				wordBank: parseWordBank(wordBank, id),
 				note,
 				status,
 				writing: writingPart
@@ -731,7 +1127,14 @@ export async function loadSnapshot(
 			title: row.title,
 			due: row.due,
 			dueAt: row.dueAt ? row.dueAt.toISOString() : null,
+			targetScope: row.targetScope === "selected" ? "selected" : "class",
+			hasGradableTask: hasGradableTask({
+				skill: row.promptSkill,
+				writingPart: row.promptWritingPart,
+			}),
 			note: row.note,
+			sessionDate: row.sessionDate ?? null,
+			inProgressCount: inProgressCountByAssignment.get(row.id) ?? 0,
 			createdAt: row.createdAt.toISOString(),
 			targets: targetsByAssignment.get(row.id) ?? [],
 		})),
@@ -748,14 +1151,24 @@ export async function loadSnapshot(
 			status: row.status,
 			parts: partsByTest.get(row.id) ?? [],
 		})),
+		vocabGroups: vocabGroupRows.map((row) => ({
+			id: row.id,
+			name: row.name,
+			createdAt: row.createdAt.toISOString(),
+			updatedAt: row.updatedAt.toISOString(),
+		})),
 		vocabDecks: vocabDeckRows.map((row) => ({
 			id: row.id,
 			classId: row.classId,
+			groupId: row.groupId ?? null,
 			title: row.title,
+			lessonNumber: row.lessonNumber ?? null,
+			topic: row.topic ?? null,
 			lang: row.lang,
-			wordCount: vocabWordDeckIds.filter((w) => w.deckId === row.id).length,
+			wordCount: vocabWordCountByDeck.get(row.id) ?? 0,
 			createdAt: row.createdAt.toISOString(),
 			sourceLibraryDeckId: row.sourceLibraryDeckId ?? null,
+			sourceDeckId: row.sourceDeckId ?? null,
 		})),
 		vocabSuggestions: vocabSuggestionRows.map((row) => ({
 			id: row.id,
@@ -783,9 +1196,65 @@ export async function loadSnapshot(
 			classId: row.classId,
 			date: row.date,
 		})),
+		absenceShifts: absenceShiftRows.map((row) => ({
+			id: row.id,
+			classId: row.classId,
+			enrollmentId: row.enrollmentId,
+			sourceLessonId: row.sourceLessonId,
+			makeupLessonId: row.makeupLessonId,
+			originalDate: row.originalDate,
+			makeupDate: row.makeupDate,
+		})),
 		viewer: {
 			role: viewerRole,
 			canAccessFinance: financeAllowed,
 		},
+		sessionMeetings: classSessionMeetingRows.map((row) => {
+			const isExpired =
+				row.recordingStatus === "expired" ||
+				Boolean(
+					row.recordingStorageKey &&
+						row.recordingExpiresAt &&
+						row.recordingExpiresAt.getTime() <= now.getTime(),
+				);
+			const hasRecordingVideo = Boolean(row.recordingStorageKey) && !isExpired;
+			const isPartialR2 = hasRecordingVideo && Boolean(row.recordingPartial);
+			const exposeZoomLink = !isExpired && (!hasRecordingVideo || isPartialR2);
+			const effectiveStatus = isExpired ? "expired" : row.recordingStatus;
+			const recordingSource: RecordingSource | null = hasRecordingVideo
+				? "r2"
+				: !isExpired && row.recordingUrl
+					? "external"
+					: null;
+			return {
+				id: row.id,
+				classId: row.classId,
+				date: row.date,
+				joinUrl: row.joinUrl,
+				zoomMeetingId: row.zoomMeetingId ?? null,
+				recordingPassword: exposeZoomLink
+					? (row.recordingPassword ?? null)
+					: null,
+				recordingUrl: exposeZoomLink ? row.recordingUrl : "",
+				recordingStatus: effectiveStatus,
+				recordingError: isExpired ? null : (row.recordingError ?? null),
+				recordingSyncedAt: row.recordingSyncedAt
+					? row.recordingSyncedAt.toISOString()
+					: null,
+				recordingSource,
+				hasRecordingVideo,
+				recordingSizeBytes: hasRecordingVideo
+					? (row.recordingSizeBytes ?? null)
+					: null,
+				recordingUploadedAt: row.recordingUploadedAt
+					? row.recordingUploadedAt.toISOString()
+					: null,
+				recordingExpiresAt: row.recordingExpiresAt
+					? row.recordingExpiresAt.toISOString()
+					: null,
+				recordingZoomTrashStatus: row.recordingZoomTrashStatus,
+				recordingPartial: isPartialR2,
+			};
+		}),
 	};
 }

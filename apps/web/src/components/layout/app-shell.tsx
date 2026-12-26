@@ -1,16 +1,20 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
 	Outlet,
 	redirect,
-	useNavigate,
 	useRouteContext,
 	useRouterState,
 } from "@tanstack/react-router";
+import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { AppShell as Shell } from "@teacher-os/ui/components/app-shell/app-shell";
 import type { ShellUser } from "@teacher-os/ui/components/app-shell/user-footer";
-import { GraduationCap, LogOut } from "lucide-react";
+import { BrandMark } from "@teacher-os/ui/components/brand-mark";
+import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
+import { LogOut } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Avatar } from "@/components/ui/avatar";
 import { authClient } from "@/lib/auth-client";
+import { cn } from "@/lib/cn";
 import { DataProvider, useData } from "@/lib/data-store";
 import { initialsFromName } from "@/lib/initials";
 import { readCollapsedPref, writeCollapsedPref } from "@/lib/sidebar-prefs";
@@ -38,6 +42,8 @@ const ROUTE_CRUMBS: Record<string, string[]> = {
 	"/_auth/leads/": ["Đăng ký mới"],
 	"/_auth/placement-test": ["Bài test đầu vào"],
 	"/_auth/placement-test/": ["Bài test đầu vào"],
+	"/_auth/courses": ["Khóa học"],
+	"/_auth/courses/": ["Khóa học"],
 	"/_auth/tuition/": ["Doanh thu"],
 	"/_auth/tuition/$invoiceId": ["Doanh thu"],
 	"/_auth/debts": ["Công nợ"],
@@ -46,22 +52,32 @@ const ROUTE_CRUMBS: Record<string, string[]> = {
 	"/_auth/assignments/$assignmentId": ["Bài tập"],
 	"/_auth/assignments/new": ["Bài tập", "Tạo bài tập"],
 	"/_auth/assignments/preview": ["Bài tập", "Xem trước bài tập"],
+	"/_auth/assignments/packs/": ["Bài tập", "Self Study Plan"],
+	"/_auth/assignments/packs/$packId": ["Bài tập", "Self Study Plan"],
 	"/_auth/grading": ["Chấm bài"],
 	"/_auth/grading/": ["Chấm bài"],
 	"/_auth/grading/$attemptId": ["Chấm bài"],
 	"/_auth/classes": ["Lớp học"],
 	"/_auth/classes/$classId": ["Lớp học"],
-	"/_auth/syllabus": ["Syllabus"],
-	"/_auth/syllabus/$syllabusId": ["Syllabus"],
+	"/_auth/vocab": ["Từ vựng"],
+	"/_auth/vocab/": ["Từ vựng"],
+	"/_auth/vocab/groups/$groupId": ["Từ vựng", "Nhóm bộ từ"],
+	"/_auth/analytics": ["Thống kê"],
+	"/_auth/analytics/": ["Thống kê"],
+	"/_auth/syllabus": ["Giáo trình"],
+	"/_auth/syllabus/$syllabusId": ["Giáo trình"],
+	"/_auth/templates": ["Mẫu tin nhắn"],
+	"/_auth/templates/": ["Mẫu tin nhắn"],
 	"/_auth/reports": ["Báo cáo phụ huynh"],
 	"/_auth/profile": ["Hồ sơ"],
+	"/_auth/changelog": ["Nhật ký cập nhật"],
 };
 
 const ORG_NAME = "Cô Mỹ Dạy Tiếng Anh";
 
 export function AppShell() {
+	const queryClient = useQueryClient();
 	const { session } = useRouteContext({ from: "/_auth" });
-	const navigate = useNavigate();
 	const pathname = useRouterState({ select: (s) => s.location.pathname });
 	const lastRouteId = useRouterState({
 		select: (s) => s.matches.at(-1)?.routeId,
@@ -73,9 +89,9 @@ export function AppShell() {
 	}, [collapsed]);
 
 	// Hard invariant: inside _auth a session must exist; a missing session means
-	// the guard chain is broken — fail loudly back to login instead of faking UI.
+	// the guard chain is broken — fail loudly back to root login instead of faking UI.
 	if (!session?.data?.user) {
-		throw redirect({ to: "/login" });
+		throw redirect({ href: "/login", reloadDocument: true });
 	}
 
 	const user = session.data.user;
@@ -103,7 +119,7 @@ export function AppShell() {
 		badge: plan ? (
 			<span
 				data-testid="sidebar-user-plan"
-				className="ml-1 shrink-0 font-mono text-[10px] text-muted-foreground uppercase tracking-[0.08em]"
+				className="ml-1 shrink-0 font-mono text-foreground text-xs uppercase tracking-wide"
 			>
 				{plan}
 			</span>
@@ -114,13 +130,24 @@ export function AppShell() {
 				aria-label="Đăng xuất"
 				title="Đăng xuất"
 				onClick={() => {
-					authClient.signOut({
-						fetchOptions: {
-							onSuccess: () => {
-								navigate({ to: "/login" });
+					let redirected = false;
+					const goToLogin = () => {
+						if (redirected) return;
+						redirected = true;
+						authClient.clearSessionCache?.();
+						queryClient.clear();
+						window.location.assign("/login");
+					};
+					void Promise.resolve(
+						authClient.signOut({
+							fetchOptions: {
+								onSuccess: goToLogin,
+								onError: goToLogin,
 							},
-						},
-					});
+						}),
+					)
+						.catch(() => undefined)
+						.finally(goToLogin);
 				}}
 				className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4"
 			>
@@ -130,7 +157,9 @@ export function AppShell() {
 	};
 
 	return (
-		<DataProvider>
+		<DataProvider
+			loadingFallback={<WorkspaceLoadingSkeleton collapsed={collapsed} />}
+		>
 			<AppShellFrame
 				activeKey={teacherActiveKey(pathname)}
 				crumbs={[ORG_NAME, ...(ROUTE_CRUMBS[lastRouteId ?? ""] ?? [])]}
@@ -140,6 +169,54 @@ export function AppShell() {
 				pathname={pathname}
 			/>
 		</DataProvider>
+	);
+}
+
+/**
+ * Neutral loading frame shown while the initial `GET /api/kernel` snapshot is
+ * still in flight (#960): renders zero finance nav labels and avoids shell
+ * nav/user-footer landmarks so auth & navigation tests remain unambiguous.
+ */
+function WorkspaceLoadingSkeleton({ collapsed }: { collapsed: boolean }) {
+	return (
+		<div
+			role="status"
+			aria-label="Đang tải không gian làm việc…"
+			data-testid="workspace-loading-skeleton"
+			className="flex min-h-svh w-full bg-background text-foreground"
+		>
+			<span className="sr-only">Đang tải không gian làm việc…</span>
+			<aside
+				aria-hidden="true"
+				className={cn(
+					"hidden shrink-0 flex-col gap-4 border-border border-r p-4 lg:flex",
+					collapsed ? "w-16" : "w-64",
+				)}
+			>
+				<div className="h-8 w-full animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+				<div className="space-y-2 pt-2">
+					<div className="h-7 w-full animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+					<div className="h-7 w-5/6 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+					<div className="h-7 w-4/5 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+					<div className="h-7 w-3/4 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+				</div>
+			</aside>
+			<div aria-hidden="true" className="flex min-w-0 flex-1 flex-col">
+				<div className="flex h-14 items-center justify-between border-border border-b px-4 lg:px-6">
+					<div className="h-5 w-40 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+					<div className="h-8 w-24 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+				</div>
+				<div className="mx-auto w-full max-w-6xl space-y-6 p-4 lg:p-6">
+					<div className="h-8 w-56 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+					<div className="grid gap-4 md:grid-cols-3">
+						<div className="h-28 animate-pulse rounded-xl bg-muted motion-reduce:animate-none" />
+						<div className="h-28 animate-pulse rounded-xl bg-muted motion-reduce:animate-none" />
+						<div className="h-28 animate-pulse rounded-xl bg-muted motion-reduce:animate-none" />
+					</div>
+					<div className="h-64 animate-pulse rounded-xl bg-muted motion-reduce:animate-none" />
+				</div>
+			</div>
+		</div>
 	);
 }
 
@@ -170,23 +247,17 @@ function AppShellFrame({
 			actions={<TopbarActions />}
 			linkComponent={TeacherShellLink}
 			navLabel="Điều hướng chính"
-			logo={
-				<span
-					aria-hidden="true"
-					className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground"
-				>
-					<GraduationCap className="size-4" />
-				</span>
-			}
-			footerSlot={
-				<div className="px-2 pt-1">
-					<VersionBadge />
+			logo={<BrandMark />}
+			footerSlot={({ closeDrawer }) => (
+				<div className={cn("px-2 pt-1", collapsed && "lg:hidden")}>
+					<VersionBadge onNavigate={closeDrawer} />
 				</div>
-			}
+			)}
 			collapsed={collapsed}
 			onToggleCollapse={onToggleCollapse}
 			dismissOnKeyChange={pathname}
 		>
+			<WrongRoleNotice storageKey={WRONG_ROLE_NOTICE_STORAGE_KEY} />
 			<Outlet />
 		</Shell>
 	);

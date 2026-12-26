@@ -1,11 +1,16 @@
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import {
 	orgIdForTeacherEmail,
-	signUpViaUi,
+	signUpViaApi,
 	verifyStudentEmailFromMailLog,
 } from "./helpers";
 import { seedQuizFixture } from "./helpers-quiz";
-import { API_ORIGIN, STUDENT_ORIGIN, WEB_ORIGIN } from "./origins";
+import {
+	API_ORIGIN,
+	LMS_ORIGIN,
+	STUDENT_BASE_URL,
+	TEACHER_BASE_URL,
+} from "./origins";
 
 /**
  * TOS-30 #478 — E2E AC-001 (US-006): nền tảng chấm nháp AI ẩn với học viên
@@ -39,12 +44,12 @@ let attemptId = "";
 
 /** Sign in portal student (fresh context mỗi lần — localStorage portal). */
 async function signIn(page: Page): Promise<void> {
-	await page.goto(`${STUDENT_ORIGIN}/login`);
+	await page.goto(`${LMS_ORIGIN}/login`);
 	await page.locator("#tab-signin").click();
 	await page.locator("#signin-email").fill(studentEmail);
 	await page.locator("#signin-password").fill(PASSWORD);
 	await page.locator("#panel-signin button[type='submit']").click();
-	await expect(page).toHaveURL(new RegExp(`${STUDENT_ORIGIN}/$`), {
+	await expect(page).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}/?$`), {
 		timeout: 30_000,
 	});
 	await expect(page.getByRole("heading", { name: "Bài tập" })).toBeVisible();
@@ -82,9 +87,9 @@ async function setBand(page: Page, label: string, band: string): Promise<void> {
 
 test.beforeAll(async ({ browser }) => {
 	test.setTimeout(120_000);
-	teacherContext = await browser.newContext({ baseURL: WEB_ORIGIN });
+	teacherContext = await browser.newContext({ baseURL: LMS_ORIGIN });
 	teacherPage = await teacherContext.newPage();
-	const teacherEmail = await signUpViaUi(teacherPage, {
+	const teacherEmail = await signUpViaApi(teacherPage, {
 		name: "Cô AI Chấm",
 	});
 	const orgId = await orgIdForTeacherEmail(teacherEmail);
@@ -112,17 +117,19 @@ test.beforeAll(async ({ browser }) => {
 	// Student thật: signup + verify qua mail-log (precedent grader spec).
 	const signupContext = await browser.newContext();
 	const page = await signupContext.newPage();
-	await page.goto(`${STUDENT_ORIGIN}/login`);
+	await page.goto(`${LMS_ORIGIN}/login`);
 	await page.locator("#tab-signup").click();
 	await page.locator("#signup-name").fill("Học Viên AI");
 	await page.locator("#signup-email").fill(studentEmail);
 	await page.locator("#signup-password").fill(PASSWORD);
+	await page.locator("#signup-confirm-password").fill(PASSWORD);
+	await page.locator("#signup-accept-terms").check();
 	await page.locator("#panel-signup button[type='submit']").click();
 	await expect(page.getByText("Email chưa được xác thực")).toBeVisible({
 		timeout: 15_000,
 	});
 	await verifyStudentEmailFromMailLog(page, studentEmail);
-	await expect(page).toHaveURL(new RegExp(`${STUDENT_ORIGIN}/$`), {
+	await expect(page).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}/?$`), {
 		timeout: 30_000,
 	});
 	await signupContext.close();
@@ -183,7 +190,7 @@ test("học viên nộp Writing → chỉ thấy Đã nộp — Đang chờ giá
 
 test("giáo viên thấy Gợi ý từ AI + badge AI đã chấm nháp, ví giảm 1 Credit", async () => {
 	test.setTimeout(60_000);
-	await teacherPage.goto(`${WEB_ORIGIN}/grading/${attemptId}`);
+	await teacherPage.goto(`${TEACHER_BASE_URL}/grading/${attemptId}`);
 
 	const panel = teacherPage.getByTestId("ai-draft-panel");
 	await expect(panel).toBeVisible();
@@ -193,12 +200,12 @@ test("giáo viên thấy Gợi ý từ AI + badge AI đã chấm nháp, ví gi�
 	await expect(panel.getByText("7.0")).toBeVisible();
 	await expect(panel.getByText("6.0")).toBeVisible();
 
-	// GradeForm điền sẵn từ điểm AI — nút chính là "Chốt trả bài".
+	// GradeForm điền sẵn từ điểm AI — nút chính là "Gửi điểm".
 	await expect(
-		teacherPage.getByRole("button", { name: "Chốt trả bài" }),
+		teacherPage.getByRole("button", { name: "Gửi điểm" }),
 	).toBeVisible();
 	await expect(
-		teacherPage.getByRole("button", { name: "Lưu bản nháp" }),
+		teacherPage.getByRole("button", { name: "Lưu nháp" }),
 	).toBeVisible();
 
 	// Ví org: 30 Credit dùng thử − 1 Writing = 29 (reserve → settle).
@@ -216,7 +223,7 @@ test("Lưu bản nháp → badge Đang rà soát; học viên vẫn không thấ
 	test.setTimeout(60_000);
 	await setBand(teacherPage, "Task Response", "6.5");
 	await setBand(teacherPage, "Lexical Resource", "6.5");
-	await teacherPage.getByRole("button", { name: "Lưu bản nháp" }).click();
+	await teacherPage.getByRole("button", { name: "Lưu nháp" }).click();
 	await expect(
 		teacherPage.getByTestId("ai-draft-panel").getByText("Đang rà soát"),
 	).toBeVisible();
@@ -225,7 +232,7 @@ test("Lưu bản nháp → badge Đang rà soát; học viên vẫn không thấ
 	const context = await browser.newContext();
 	const page = await context.newPage();
 	await signIn(page);
-	await page.goto(`${STUDENT_ORIGIN}/learn/quizzes/attempt/${attemptId}`);
+	await page.goto(`${STUDENT_BASE_URL}/learn/quizzes/attempt/${attemptId}`);
 	await expect(page.getByTestId("awaiting-grade")).toBeVisible();
 	const body = await page.locator("body").textContent();
 	expect(body).not.toContain("Gợi ý từ AI");
@@ -234,8 +241,9 @@ test("Lưu bản nháp → badge Đang rà soát; học viên vẫn không thấ
 
 test("Chốt trả bài → học viên thấy điểm cuối cùng", async ({ browser }) => {
 	test.setTimeout(60_000);
-	// Điểm đã điền sẵn (nháp rà 6.5/7.0/6.5/6.5) — Chốt trả bài trực tiếp.
-	await teacherPage.getByRole("button", { name: "Chốt trả bài" }).click();
+	// Điểm đã điền sẵn (nháp rà 6.5/7.0/6.5/6.5) — bấm Gửi điểm + xác nhận popup.
+	await teacherPage.getByRole("button", { name: "Gửi điểm" }).click();
+	await teacherPage.getByTestId("confirm-publish-grade").click();
 	await expect(teacherPage.getByTestId("grade-saved")).toBeVisible();
 	await expect(
 		teacherPage.getByTestId("ai-draft-panel").getByText("Đã trả kết quả"),
@@ -246,7 +254,7 @@ test("Chốt trả bài → học viên thấy điểm cuối cùng", async ({ b
 	const context = await browser.newContext();
 	const page = await context.newPage();
 	await signIn(page);
-	await page.goto(`${STUDENT_ORIGIN}/learn/quizzes/attempt/${attemptId}`);
+	await page.goto(`${STUDENT_BASE_URL}/learn/quizzes/attempt/${attemptId}`);
 	await expect(page.getByTestId("awaiting-grade")).toHaveCount(0);
 	await expect(page.getByText("6.5").first()).toBeVisible();
 	await context.close();

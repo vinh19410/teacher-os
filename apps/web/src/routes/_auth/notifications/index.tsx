@@ -30,6 +30,7 @@ import { Modal } from "@/components/ui/modal";
 import { PageHead } from "@/components/ui/page-head";
 import { isHttpError } from "@/lib/kernel-load-state";
 import { formatDeliveryError } from "@/lib/notification-error";
+import { getAppQueryClient } from "@/lib/query-client";
 import { reauth } from "@/lib/reauth";
 import {
 	NOTIFICATION_LOGS_PAGE_SIZE,
@@ -86,6 +87,26 @@ export function validateNotificationsSearch(input: {
 
 export const Route = createFileRoute("/_auth/notifications/")({
 	validateSearch: validateNotificationsSearch,
+	loaderDeps: ({ search }) => ({
+		q: search.q,
+		event: search.event,
+		status: search.status,
+		page: search.page,
+	}),
+	loader: ({ preload, deps }) => {
+		if (preload || typeof window === "undefined") return;
+		const queryParams: NotificationLogQuery = {
+			...(deps.q ? { q: deps.q } : {}),
+			...(deps.event ? { event: deps.event } : {}),
+			...(deps.status ? { status: deps.status } : {}),
+			...(typeof deps.page === "number" && deps.page >= 2
+				? { page: deps.page }
+				: {}),
+		};
+		void getAppQueryClient()
+			.prefetchQuery(notificationLogsQueryOptions(queryParams))
+			.catch(() => undefined);
+	},
 	component: NotificationsRoute,
 });
 
@@ -116,11 +137,16 @@ const STATUS_OPTIONS = NOTIFICATION_STATUS_FILTERS.map((f) => f.label);
 const EVENT_TYPE_LABELS: Record<NotificationEventType, string> = {
 	class_enrolled: "Mời vào lớp",
 	assignment_published: "Giao bài",
+	assignment_deadline_updated: "Đổi hạn nộp",
 	grade_returned: "Trả điểm",
+	placement_submitted: "Nộp bài đầu vào",
+	daily_deadline_reminder: "Nhắc bài hằng ngày",
 	invoice_issued: "Hóa đơn học phí",
 	tuition_reminder: "Nhắc học phí",
 	schedule_changed: "Đổi lịch",
 	holiday_created: "Nghỉ lễ",
+	class_opening_confirmed: "Thông báo khai giảng",
+	session_link_reminder: "Nhắc link buổi học",
 };
 
 const CHANNEL_LABELS: Record<string, string> = {

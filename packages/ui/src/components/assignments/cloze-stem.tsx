@@ -2,13 +2,22 @@ import {
 	QUIZ_ANSWER_VALUE_MAX,
 	type QuizVerdict,
 } from "@teacher-os/api/contracts";
+import { AnnotatableTextSurface } from "@teacher-os/ui/components/quiz/annotatable-text-surface";
+import { useStudyAnnotationContext } from "@teacher-os/ui/components/quiz/study-annotation-context";
 import {
 	countBlanks,
 	parseTableStem,
 	splitStemByMarker,
 	TABLECOMP_TYPE,
 } from "@teacher-os/ui/lib/cloze";
+import {
+	type ActiveEvidenceFocus,
+	type EvidenceHighlightTarget,
+	resolveEvidenceSpans,
+	splitPlainTextWithEvidence,
+} from "@teacher-os/ui/lib/evidence-highlights";
 import { cn } from "@teacher-os/ui/lib/utils";
+import { Fragment } from "react";
 
 /**
  * Shared student-facing stem renderer (phase-03 FR5). One implementation for
@@ -91,6 +100,39 @@ function blankInput({
 	);
 }
 
+export function renderHighlightedQuestionText(
+	text: string,
+	evidenceHighlights?: readonly EvidenceHighlightTarget[],
+	activeEvidence?: ActiveEvidenceFocus | null,
+) {
+	if (!text || !evidenceHighlights || evidenceHighlights.length === 0) {
+		return text;
+	}
+	const spans = resolveEvidenceSpans(text, evidenceHighlights);
+	if (spans.length === 0) return text;
+	const slices = splitPlainTextWithEvidence(text, spans);
+	return slices.map((slice) => {
+		if (slice.evidences.length === 0) {
+			return <Fragment key={`t-${slice.start}`}>{slice.text}</Fragment>;
+		}
+		const idsAttr = slice.evidences.map((ev) => ev.id).join(" ");
+		const isActive = Boolean(
+			activeEvidence &&
+				slice.evidences.some((ev) => ev.id === activeEvidence.id),
+		);
+		return (
+			<mark
+				key={`ev-${slice.start}`}
+				className="evidence-hl"
+				data-evidence-ids={idsAttr}
+				data-active={isActive ? "true" : undefined}
+			>
+				{slice.text}
+			</mark>
+		);
+	});
+}
+
 export function ClozeStemText({
 	stem,
 	answer,
@@ -99,6 +141,9 @@ export function ClozeStemText({
 	typeId,
 	number,
 	verdict,
+	evidenceHighlights,
+	activeEvidence,
+	surfaceIdPrefix,
 }: {
 	stem: string;
 	/** Auto-grading key — preview-mode input width only, never rendered. */
@@ -113,18 +158,54 @@ export function ClozeStemText({
 	number?: number;
 	/** Verdict chấm của câu — chỉ review truyền; tô viền dưới + chữ ô điền. */
 	verdict?: QuizVerdict;
+	/** Dẫn chứng cụm từ trong đề câu hỏi để highlight khi xem lại. */
+	evidenceHighlights?: readonly EvidenceHighlightTarget[];
+	/** Dẫn chứng đang được focus từ lời giải thích. */
+	activeEvidence?: ActiveEvidenceFocus | null;
+	/** Prefix cho surfaceId khi bọc text stem bằng AnnotatableTextSurface (LMS-FB-26). */
+	surfaceIdPrefix?: string;
 }) {
+	const studyCtx = useStudyAnnotationContext();
+	const renderSegment = (segText: string, suffix: string) => {
+		if (!segText) return null;
+		if (studyCtx && surfaceIdPrefix) {
+			return (
+				<AnnotatableTextSurface
+					variant="compact"
+					as="span"
+					surfaceId={`${surfaceIdPrefix}-${suffix}`}
+					text={segText}
+					evidenceHighlights={evidenceHighlights}
+					activeEvidence={activeEvidence}
+				/>
+			);
+		}
+		return renderHighlightedQuestionText(
+			segText,
+			evidenceHighlights,
+			activeEvidence,
+		);
+	};
 	const interactive = onChange !== undefined;
 	const widthCh = interactive
 		? Math.max(MIN_BLANK_WIDTH_CH, (value ?? "").length + 2)
 		: Math.max((answer ?? "").trim().length, 2) + 4;
-	if (typeId === TABLECOMP_TYPE) {
+	const isTableStemType =
+		typeId === TABLECOMP_TYPE ||
+		typeId === "summary" ||
+		typeId === "fill_blank";
+	if (isTableStemType) {
 		const ref = parseTableStem(stem);
 		if (ref) {
 			const titles =
-				ref.rowTitle || ref.colTitle
-					? ` ${ref.rowTitle} / ${ref.colTitle}`
-					: "";
+				ref.rowTitle || ref.colTitle ? (
+					<>
+						{" "}
+						{renderSegment(`${ref.rowTitle} / ${ref.colTitle}`, "table-title")}
+					</>
+				) : (
+					""
+				);
 			return (
 				<>
 					<span>
@@ -137,21 +218,23 @@ export function ClozeStemText({
 		// A hand-typed tablecomp stem: fall through to the marker layout.
 	}
 	if (countBlanks(stem) === 0) {
+		const highlighted = renderSegment(stem, "stem");
 		if (interactive) {
 			return (
 				<>
-					{stem} {blankInput({ widthCh, number, value, onChange, verdict })}
+					{highlighted}{" "}
+					{blankInput({ widthCh, number, value, onChange, verdict })}
 				</>
 			);
 		}
-		return <>{stem}</>;
+		return <>{highlighted}</>;
 	}
 	const [before, after] = splitStemByMarker(stem);
 	return (
 		<>
-			{before}
+			{renderSegment(before, "before")}
 			{blankInput({ widthCh, number, value, onChange, verdict })}
-			{after}
+			{renderSegment(after, "after")}
 		</>
 	);
 }

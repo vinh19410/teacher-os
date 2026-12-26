@@ -1,6 +1,6 @@
 {
 	"name": "teacher-os",
-	"version": "0.0.19",
+	"version": "0.0.41",
 	"private": true,
 	"workspaces": [
 		"apps/*",
@@ -11,6 +11,7 @@
 		"dev": "turbo run dev",
 		"build": "turbo run build",
 		"check-types": "turbo run check-types",
+		"dev:lms": "pnpm --filter lms run dev:bare",
 		"dev:web": "pnpm --filter web run dev:bare",
 		"dev:server": "turbo run dev -F server --",
 		"dev:landing": "pnpm --filter landing run dev:bare",
@@ -22,12 +23,14 @@
 		"destroy": "turbo run destroy -F @teacher-os/infra --",
 		"check": "biome check .",
 		"check:fix": "biome check --write .",
-		"test": "turbo run test --concurrency=1 && pnpm test:ci-workflow && pnpm test:topology-drift && pnpm test:devserver-watchdog && pnpm test:design-compare",
+		"test": "turbo run test --concurrency=1 && pnpm test:ci-workflow && pnpm test:topology-drift && pnpm test:devserver-watchdog && pnpm test:design-compare && pnpm test:discord-changelog",
 		"test:ci-workflow": "node --test scripts/ci-workflow.test.mjs",
 		"test:topology-drift": "node --test scripts/topology-drift.test.mjs",
 		"test:devserver-watchdog": "node --test scripts/devserver-watchdog.test.mjs",
 		"test:design-compare": "node --test scripts/design-compare.test.mjs",
+		"test:discord-changelog": "node --test scripts/notify-discord-changelog.test.mjs",
 		"test:e2e": "e2e run",
+		"validate:study-packs": "pnpm --filter @teacher-os/db validate:study-packs",
 		"design:compare": "node scripts/design-compare/capture.mjs"
 	},
 	"dependencies": {

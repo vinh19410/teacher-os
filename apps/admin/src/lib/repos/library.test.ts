@@ -1,16 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HttpError } from "@/lib/query-client";
 import {
+	adminLibraryExerciseAudioUrl,
+	adminLibraryExerciseDetailQueryKey,
+	adminLibraryExerciseDetailQueryOptions,
 	createLibraryTest,
+	deleteAdminLibraryExerciseAudio,
 	deleteLibraryAudio,
 	deleteLibraryPart,
 	deleteLibraryTest,
+	getAdminLibraryExercise,
 	getLibraryTest,
 	isLibraryHttpError,
 	libraryAudioUrl,
 	libraryIssuesOf,
+	libraryTestsPageQueryOptions,
 	listLibraryTests,
+	listLibraryTestsPage,
 	setLibraryTestStatus,
+	updateAdminLibraryExercise,
+	updateAdminLibraryPack,
 	updateLibraryTest,
+	uploadAdminLibraryExerciseAudio,
 	uploadLibraryAudio,
 	upsertLibraryPart,
 } from "./library";
@@ -101,6 +112,83 @@ describe("listLibraryTests", () => {
 			jsonResponse(200, { tests: [{ ...listItem, questionCount: "13" }] }),
 		);
 		await expect(listLibraryTests()).rejects.toThrow();
+	});
+});
+
+describe("listLibraryTestsPage", () => {
+	const pageResponse = {
+		tests: [listItem],
+		total: 25,
+		page: 2,
+		pageSize: 10 as const,
+		totalPages: 3,
+		counts: {
+			skill: { reading: 15, listening: 10 },
+			status: { draft: 12, ready: 13 },
+		},
+	};
+
+	it("gửi đủ query param page/pageSize và các bộ lọc khác khi có", async () => {
+		fetchMock.mockResolvedValue(jsonResponse(200, pageResponse));
+		const result = await listLibraryTestsPage({
+			skill: "reading",
+			status: "draft",
+			q: "  Cambridge 18  ",
+			page: 2,
+			pageSize: 10,
+		});
+		expect(result).toEqual(pageResponse);
+		const { url, init } = callOf(0);
+		const parsedUrl = new URL(url);
+		expect(parsedUrl.pathname).toBe("/api/admin/library/tests");
+		expect(parsedUrl.searchParams.get("page")).toBe("2");
+		expect(parsedUrl.searchParams.get("pageSize")).toBe("10");
+		expect(parsedUrl.searchParams.get("skill")).toBe("reading");
+		expect(parsedUrl.searchParams.get("status")).toBe("draft");
+		expect(parsedUrl.searchParams.get("q")).toBe("Cambridge 18");
+		expect(init.credentials).toBe("include");
+	});
+
+	it("bỏ qua skill/status/q khi không truyền hoặc q chỉ có khoảng trắng", async () => {
+		fetchMock.mockResolvedValue(
+			jsonResponse(200, { ...pageResponse, page: 1, pageSize: 20 }),
+		);
+		await listLibraryTestsPage({
+			page: 1,
+			pageSize: 20,
+			q: "   ",
+		});
+		const { url } = callOf(0);
+		const parsedUrl = new URL(url);
+		expect(parsedUrl.searchParams.get("page")).toBe("1");
+		expect(parsedUrl.searchParams.get("pageSize")).toBe("20");
+		expect(parsedUrl.searchParams.has("skill")).toBe(false);
+		expect(parsedUrl.searchParams.has("status")).toBe(false);
+		expect(parsedUrl.searchParams.has("q")).toBe(false);
+	});
+
+	it("response phân trang sai shape → zod báo lỗi", async () => {
+		fetchMock.mockResolvedValue(
+			jsonResponse(200, {
+				...pageResponse,
+				pageSize: 15,
+			}),
+		);
+		await expect(
+			listLibraryTestsPage({ page: 1, pageSize: 20 }),
+		).rejects.toThrow();
+	});
+
+	it("libraryTestsPageQueryOptions dùng prefix ['admin', 'library', 'tests'] và giữ placeholderData", () => {
+		const opts = libraryTestsPageQueryOptions({ page: 2, pageSize: 10 });
+		expect(opts.queryKey.slice(0, 4)).toEqual([
+			"admin",
+			"library",
+			"tests",
+			"page",
+		]);
+		expect(opts.queryKey[4]).toEqual({ page: 2, pageSize: 10 });
+		expect(opts.placeholderData).toBeTypeOf("function");
 	});
 });
 
@@ -487,5 +575,185 @@ describe("uploadLibraryAudio (XMLHttpRequest)", () => {
 		FakeXhr.instances[0]?.fail();
 		const error: unknown = await promise.catch((e) => e);
 		expect((error as { status?: number }).status).toBe(0);
+	});
+});
+
+describe("Self Study Pack & Exercise repo helpers", () => {
+	const exerciseDto = {
+		id: "ex-1",
+		skill: "listening",
+		part: "s1",
+		type: "mcq1",
+		title: "Listening Ex 1",
+		band: "5.5",
+		level: "foundation",
+		intro: "",
+		passage: "",
+		transcript: "Hello",
+		audioUrl: "",
+		hasAudio: true,
+		audioName: "lesson.mp3",
+		audioSource: "r2",
+		imageUrl: "",
+		questions: [
+			{
+				stem: "Q1?",
+				opts: ["A", "B", "C"],
+				answer: "A",
+				alts: "",
+				type: null,
+				pin: null,
+			},
+		],
+		optionBank: [],
+		note: "",
+		status: "ready",
+		createdAt: "2026-10-01T00:00:00.000Z",
+		updatedAt: "2026-10-02T00:00:00.000Z",
+	};
+
+	it("getAdminLibraryExercise & queryOptions lấy chi tiết theo id", async () => {
+		fetchMock.mockResolvedValue(jsonResponse(200, { exercise: exerciseDto }));
+		expect(adminLibraryExerciseDetailQueryKey("ex-1")).toEqual([
+			"admin",
+			"library",
+			"exercises",
+			"ex-1",
+		]);
+		expect(adminLibraryExerciseDetailQueryOptions("").enabled).toBe(false);
+		const opts = adminLibraryExerciseDetailQueryOptions("ex 1");
+		expect(opts.enabled).toBe(true);
+		const res = await getAdminLibraryExercise("ex 1");
+		expect(res.exercise.id).toBe("ex-1");
+		expect(callOf(0).url).toBe(`${BASE}/api/admin/library/exercises/ex%201`);
+	});
+
+	it("updateAdminLibraryExercise & updateAdminLibraryPack gọi PUT và trả DTO", async () => {
+		fetchMock
+			.mockResolvedValueOnce(
+				jsonResponse(200, { exercise: exerciseDto, propagatedCount: 2 }),
+			)
+			.mockResolvedValueOnce(
+				jsonResponse(200, {
+					pack: {
+						id: "pack-1",
+						title: "Pack 1",
+						description: "",
+						level: "foundation",
+						status: "ready",
+						createdAt: "2026-10-01T00:00:00.000Z",
+						updatedAt: "2026-10-02T00:00:00.000Z",
+						itemCount: 0,
+						totalDays: 0,
+						items: [],
+					},
+				}),
+			);
+
+		const exRes = await updateAdminLibraryExercise("ex-1", { title: "Mới" });
+		expect(exRes.propagatedCount).toBe(2);
+		expect(callOf(0).url).toBe(`${BASE}/api/admin/library/exercises/ex-1`);
+		expect(callOf(0).init.method).toBe("PUT");
+
+		const packRes = await updateAdminLibraryPack("pack-1", {
+			title: "Pack 1",
+		});
+		expect(packRes.pack.id).toBe("pack-1");
+		expect(callOf(1).url).toBe(`${BASE}/api/admin/library/packs/pack-1`);
+		expect(callOf(1).init.method).toBe("PUT");
+	});
+
+	it("adminLibraryExerciseAudioUrl & deleteAdminLibraryExerciseAudio xử lý cacheBust và lỗi 409 code", async () => {
+		expect(adminLibraryExerciseAudioUrl("ex-1")).toBe(
+			`${BASE}/api/admin/library/exercises/ex-1/audio`,
+		);
+		expect(adminLibraryExerciseAudioUrl("ex-1", 12345)).toBe(
+			`${BASE}/api/admin/library/exercises/ex-1/audio?v=12345`,
+		);
+
+		fetchMock.mockResolvedValue(
+			jsonResponse(409, {
+				error: "Locked when ready",
+				code: "EXERCISE_AUDIO_READY_LOCKED",
+			}),
+		);
+		const err = await deleteAdminLibraryExerciseAudio("ex-1").catch((e) => e);
+		expect(err).toBeInstanceOf(HttpError);
+		expect((err as HttpError).status).toBe(409);
+		expect((err as HttpError).code).toBe("EXERCISE_AUDIO_READY_LOCKED");
+		expect(callOf(0).init.method).toBe("DELETE");
+		expect(callOf(0).url).toBe(
+			`${BASE}/api/admin/library/exercises/ex-1/audio`,
+		);
+	});
+
+	describe("uploadAdminLibraryExerciseAudio (XMLHttpRequest)", () => {
+		beforeEach(() => {
+			FakeXhr.instances = [];
+			vi.stubGlobal("XMLHttpRequest", FakeXhr);
+		});
+
+		afterEach(() => {
+			vi.unstubAllGlobals();
+		});
+
+		const file = new File(["audio"], "bài nghe 1.mp3", { type: "audio/mpeg" });
+
+		it("PUT raw + headers encoded + progress % + trả { exercise, propagatedCount }", async () => {
+			const onProgress = vi.fn();
+			const promise = uploadAdminLibraryExerciseAudio("ex-1", file, {
+				onProgress,
+			});
+			const xhr = FakeXhr.instances[0];
+			expect(xhr.method).toBe("PUT");
+			expect(xhr.url).toBe(`${BASE}/api/admin/library/exercises/ex-1/audio`);
+			expect(xhr.withCredentials).toBe(true);
+			expect(xhr.headers["Content-Type"]).toBe("audio/mpeg");
+			expect(xhr.headers["X-File-Name"]).toBe("b%C3%A0i%20nghe%201.mp3");
+			xhr.respond(200, { exercise: exerciseDto, propagatedCount: 1 }, 0.45);
+			const res = await promise;
+			expect(onProgress).toHaveBeenCalledWith(45);
+			expect(res.propagatedCount).toBe(1);
+			expect(res.exercise.audioSource).toBe("r2");
+		});
+
+		it("từ chối client-side file sai định dạng / rỗng / >50MB trước khi mở XHR", async () => {
+			const badFile = new File(["txt"], "note.txt", { type: "text/plain" });
+			await expect(
+				uploadAdminLibraryExerciseAudio("ex-1", badFile),
+			).rejects.toMatchObject({ code: "UNSUPPORTED_AUDIO_TYPE" });
+
+			const emptyFile = new File([], "empty.mp3", { type: "audio/mpeg" });
+			await expect(
+				uploadAdminLibraryExerciseAudio("ex-1", emptyFile),
+			).rejects.toMatchObject({ code: "INVALID_AUDIO" });
+
+			const huge = new File(["x"], "huge.mp3", { type: "audio/mpeg" });
+			Object.defineProperty(huge, "size", { value: 51 * 1024 * 1024 });
+			await expect(
+				uploadAdminLibraryExerciseAudio("ex-1", huge),
+			).rejects.toMatchObject({ code: "AUDIO_TOO_LARGE" });
+
+			expect(FakeXhr.instances).toHaveLength(0);
+		});
+
+		it("hỗ trợ AbortSignal và parse HttpError code khi server trả 409 EXERCISE_CHANGED", async () => {
+			const ac = new AbortController();
+			const p1 = uploadAdminLibraryExerciseAudio("ex-1", file, {
+				signal: ac.signal,
+			});
+			ac.abort();
+			await expect(p1).rejects.toMatchObject({ name: "AbortError" });
+
+			const p2 = uploadAdminLibraryExerciseAudio("ex-1", file);
+			FakeXhr.instances[1]?.respond(409, {
+				error: "Changed elsewhere",
+				code: "EXERCISE_CHANGED",
+			});
+			const err = await p2.catch((e) => e);
+			expect(err).toBeInstanceOf(HttpError);
+			expect((err as HttpError).status).toBe(409);
+			expect((err as HttpError).code).toBe("EXERCISE_CHANGED");
+		});
 	});
 });

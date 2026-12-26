@@ -200,6 +200,86 @@ describe("questionChoiceRows — suy luận pills theo type + bank", () => {
 		]);
 	});
 
+	it("headings với optionBank rỗng → fallback i..viii (8 mục)", () => {
+		const result = rows({ opts: null }, "headings", []);
+		expect(result.map((row) => row.value)).toEqual([
+			"i",
+			"ii",
+			"iii",
+			"iv",
+			"v",
+			"vi",
+			"vii",
+			"viii",
+		]);
+	});
+
+	it("features và sentend với optionBank rỗng → fallback A..H (8 mục)", () => {
+		expect(
+			rows({ opts: null }, "features", []).map((row) => row.value),
+		).toEqual(["A", "B", "C", "D", "E", "F", "G", "H"]);
+		expect(rows({ opts: null }, "sentend", []).map((row) => row.value)).toEqual(
+			["A", "B", "C", "D", "E", "F", "G", "H"],
+		);
+	});
+
+	it("headings với bank 12 mục → vẫn giữ i..xii (12 mục cho library bank)", () => {
+		const bank = Array.from({ length: 12 }, (_, idx) => `Heading ${idx + 1}`);
+		const result = rows({ opts: null }, "headings", bank);
+		expect(result.map((row) => row.value)).toEqual([
+			"i",
+			"ii",
+			"iii",
+			"iv",
+			"v",
+			"vi",
+			"vii",
+			"viii",
+			"ix",
+			"x",
+			"xi",
+			"xii",
+		]);
+	});
+
+	it("headings với bank 20 mục → trả i..xx (20 mục)", () => {
+		const bank = Array.from({ length: 20 }, (_, idx) => `Heading ${idx + 1}`);
+		const result = rows({ opts: null }, "headings", bank);
+		expect(result.map((row) => row.value)).toEqual([
+			"i",
+			"ii",
+			"iii",
+			"iv",
+			"v",
+			"vi",
+			"vii",
+			"viii",
+			"ix",
+			"x",
+			"xi",
+			"xii",
+			"xiii",
+			"xiv",
+			"xv",
+			"xvi",
+			"xvii",
+			"xviii",
+			"xix",
+			"xx",
+		]);
+	});
+
+	it("mcq_many và mcq với opts > 8 → giữ nhãn mở rộng", () => {
+		const tenOpts = Array.from({ length: 10 }, (_, idx) => `Opt ${idx + 1}`);
+		expect(
+			rows({ opts: tenOpts }, "mcq_many", []).map((row) => row.value),
+		).toEqual(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]);
+		const nineOpts = Array.from({ length: 9 }, (_, idx) => `Opt ${idx + 1}`);
+		expect(rows({ opts: nineOpts }, "mcq", []).map((row) => row.value)).toEqual(
+			["A", "B", "C", "D", "5", "6", "7", "8", "9"],
+		);
+	});
+
 	it("type text (shortans/notes) → không pills (cloze input)", () => {
 		expect(rows({ opts: null }, "shortans", [])).toEqual([]);
 	});
@@ -911,6 +991,33 @@ describe("QuizPaper — hybrid auto skill + Writing section (#574)", () => {
 		expect(html).not.toContain('aria-readonly="true"');
 	});
 
+	it("phần Writing dạng Khác hiện nhãn Khác, không áp số từ tối thiểu", () => {
+		const html = renderToStaticMarkup(
+			<QuizPaper
+				detail={paperFields({
+					skill: "grammar",
+					type: "mcq",
+					intro: "",
+					passage: "",
+				})}
+				parts={buildQuizParts(questions, "mcq")}
+				answers={{}}
+				onAnswer={() => undefined}
+				currentQuestion={null}
+				writingSection={{
+					part: "writing_other",
+					type: "other",
+					prompt: "<p>Write a short email.</p>",
+				}}
+				essay=""
+				onEssayChange={() => undefined}
+			/>,
+		);
+		expect(html).toContain("Phần 2 · Writing (Khác)");
+		expect(html).not.toContain("Tối thiểu");
+		expect(html).not.toContain("writing_other");
+	});
+
 	it("locks QuizEssayInput with readOnly in review mode while keeping question 1 verdict", () => {
 		const review: Record<number, QuizReviewInfo> = {
 			0: {
@@ -947,5 +1054,215 @@ describe("QuizPaper — hybrid auto skill + Writing section (#574)", () => {
 		expect(html).toContain("Tối thiểu 150 từ");
 		expect(html).toContain("Submitted Task 1 essay");
 		expect(html).toContain('aria-readonly="true"');
+	});
+});
+
+describe("QuizPaper — listening audio player không hiển thị tên file bên dưới (#732)", () => {
+	const listeningQuestions: StudentQuizQuestion[] = [
+		{ stem: "Where is the speaker?", opts: ["A", "B"], pin: null },
+	];
+
+	it("ẩn dòng tên file .mp3 và icon loa bên dưới thẻ <audio> ở cả take và review khi có audioSrc", () => {
+		const detail = paperFields({
+			skill: "listening",
+			type: "mcq",
+			level: "IELTS Foundation",
+			band: "5.0",
+			audioName: "exercise.mp3",
+			hasAudio: true,
+			passage: "",
+		});
+		const takeHtml = renderToStaticMarkup(
+			<QuizPaper
+				detail={detail}
+				parts={buildQuizParts(listeningQuestions, "mcq")}
+				answers={{}}
+				onAnswer={() => undefined}
+				currentQuestion={null}
+				audioSrc="blob:http://localhost:8003/test-audio"
+			/>,
+		);
+		expect(takeHtml).toContain('data-testid="quiz-audio-player"');
+		expect(takeHtml).toContain('aria-label="Bài nghe"');
+		expect(takeHtml).toContain('src="blob:http://localhost:8003/test-audio"');
+		expect(takeHtml).not.toContain("exercise.mp3");
+		expect(takeHtml).not.toContain("🔊");
+
+		const reviewHtml = renderToStaticMarkup(
+			<QuizPaper
+				detail={detail}
+				parts={buildQuizParts(listeningQuestions, "mcq")}
+				answers={{ 0: "A" }}
+				onAnswer={() => undefined}
+				currentQuestion={null}
+				mode="review"
+				review={{
+					0: {
+						verdict: "correct",
+						key: "A",
+						alts: "",
+						answer: "A",
+						note: "",
+					},
+				}}
+				audioSrc="blob:http://localhost:8003/test-audio"
+				transcript="Sample transcript"
+			/>,
+		);
+		expect(reviewHtml).toContain('data-testid="quiz-audio-player"');
+		expect(reviewHtml).toContain('aria-label="Bài nghe"');
+		expect(reviewHtml).toContain('src="blob:http://localhost:8003/test-audio"');
+		expect(reviewHtml).toContain('data-testid="quiz-review-transcript"');
+		expect(reviewHtml).not.toContain("exercise.mp3");
+		expect(reviewHtml).not.toContain("🔊");
+	});
+
+	it("giữ nguyên dòng fallback '🔊 <audioName>' khi không có hasAudio và không có audioSrc", () => {
+		const html = renderToStaticMarkup(
+			<QuizPaper
+				detail={paperFields({
+					skill: "listening",
+					type: "mcq",
+					audioName: "section-1.mp3",
+					passage: "",
+				})}
+				parts={buildQuizParts(listeningQuestions, "mcq")}
+				answers={{}}
+				onAnswer={() => undefined}
+				currentQuestion={null}
+				audioSrc={null}
+				audioLoading={false}
+				audioError={false}
+			/>,
+		);
+		expect(html).toContain("🔊 section-1.mp3");
+		expect(html).not.toContain('data-testid="quiz-audio-player"');
+	});
+
+	it("hiển thị trạng thái đang tải (kể cả render đầu khi hasAudio=true) và lỗi tải audio mà không lộ tên file .mp3", () => {
+		const detail = paperFields({
+			skill: "listening",
+			type: "mcq",
+			audioName: "exercise.mp3",
+			hasAudio: true,
+			passage: "",
+		});
+		const initialHtml = renderToStaticMarkup(
+			<QuizPaper
+				detail={detail}
+				parts={buildQuizParts(listeningQuestions, "mcq")}
+				answers={{}}
+				onAnswer={() => undefined}
+				currentQuestion={null}
+				audioSrc={null}
+				audioLoading={false}
+				audioError={false}
+			/>,
+		);
+		expect(initialHtml).toContain("Đang tải file nghe…");
+		expect(initialHtml).not.toContain("exercise.mp3");
+		expect(initialHtml).not.toContain("🔊");
+
+		const loadingHtml = renderToStaticMarkup(
+			<QuizPaper
+				detail={detail}
+				parts={buildQuizParts(listeningQuestions, "mcq")}
+				answers={{}}
+				onAnswer={() => undefined}
+				currentQuestion={null}
+				audioSrc={null}
+				audioLoading={true}
+				audioError={false}
+			/>,
+		);
+		expect(loadingHtml).toContain("Đang tải file nghe…");
+		expect(loadingHtml).not.toContain("exercise.mp3");
+
+		const errorHtml = renderToStaticMarkup(
+			<QuizPaper
+				detail={detail}
+				parts={buildQuizParts(listeningQuestions, "mcq")}
+				answers={{}}
+				onAnswer={() => undefined}
+				currentQuestion={null}
+				audioSrc={null}
+				audioLoading={false}
+				audioError={true}
+			/>,
+		);
+		expect(errorHtml).toContain("Không tải được file nghe.");
+		expect(errorHtml).not.toContain("Đang tải file nghe…");
+		expect(errorHtml).not.toContain("exercise.mp3");
+	});
+
+	it("SSR node renderToStaticMarkup định dạng transcript plain/flat-HTML thành lượt + đoạn và fail-closed an toàn với rich HTML có script", () => {
+		const detail = paperFields({
+			skill: "listening",
+			type: "mcq",
+			audioName: "section-1.mp3",
+			hasAudio: true,
+			passage: "",
+		});
+		const review = {
+			0: {
+				verdict: "correct" as const,
+				key: "A",
+				alts: "",
+				answer: "A",
+				note: "",
+			},
+		};
+
+		const plainHtml = renderToStaticMarkup(
+			<QuizPaper
+				detail={detail}
+				parts={buildQuizParts(listeningQuestions, "mcq")}
+				answers={{ 0: "A" }}
+				onAnswer={() => undefined}
+				currentQuestion={null}
+				mode="review"
+				review={review}
+				transcript={
+					"Speaker 1: Agent: Good morning.\nSpeaker 2: Customer: Hello there."
+				}
+			/>,
+		);
+		expect(plainHtml).toContain('data-testid="transcript-body"');
+		expect(plainHtml).toContain('data-testid="transcript-speaker"');
+		expect(plainHtml).toContain("Agent:");
+		expect(plainHtml).toContain("Customer:");
+		expect(plainHtml).not.toContain("Speaker 1:");
+
+		const flatHtml = renderToStaticMarkup(
+			<QuizPaper
+				detail={detail}
+				parts={buildQuizParts(listeningQuestions, "mcq")}
+				answers={{ 0: "A" }}
+				onAnswer={() => undefined}
+				currentQuestion={null}
+				mode="review"
+				review={review}
+				transcript="<p>Speaker 1: Agent: Welcome.<br>Speaker 2: Customer: Hi.</p>"
+			/>,
+		);
+		expect(flatHtml).toContain('data-testid="transcript-body"');
+		expect(flatHtml).toContain("Agent:");
+		expect(flatHtml).toContain("Customer:");
+
+		// Node SSR has no document/DOMParser: rich HTML fails closed via RichTextBody escaped text (no unescaped <script>)
+		const richSsrHtml = renderToStaticMarkup(
+			<QuizPaper
+				detail={detail}
+				parts={buildQuizParts(listeningQuestions, "mcq")}
+				answers={{ 0: "A" }}
+				onAnswer={() => undefined}
+				currentQuestion={null}
+				mode="review"
+				review={review}
+				transcript="<p><strong>Agent:</strong> Hello</p><script>alert(1)</script>"
+			/>,
+		);
+		expect(richSsrHtml).toContain('data-testid="quiz-review-transcript"');
+		expect(richSsrHtml).not.toContain("<script>");
 	});
 });

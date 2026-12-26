@@ -2,6 +2,8 @@ import {
 	ACCOUNT_ERROR_CODES,
 	STUDENT_ERROR_CODES,
 } from "@teacher-os/api/contracts";
+import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
+import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
 import {
 	AlertCircle,
 	Check,
@@ -15,18 +17,21 @@ import {
 import { useState } from "react";
 import { NoticeInfo } from "@/components/auth/notices";
 import { authClient } from "@/lib/auth-client";
+import { syncActiveStudentUser } from "@/lib/student-org-storage";
 import { getTeacherPortalUrl } from "@/lib/teacher-portal-url";
 
 interface StudentErrorViewProps {
 	code?: string;
 	userEmail?: string;
 	teacherPortalUrl?: string;
+	showWrongRoleNotice?: boolean;
 }
 
 export function StudentErrorView({
 	code,
 	userEmail,
 	teacherPortalUrl: customTeacherPortalUrl,
+	showWrongRoleNotice = false,
 }: StudentErrorViewProps) {
 	const [resendStatus, setResendStatus] = useState<"idle" | "sending" | "sent">(
 		"idle",
@@ -41,6 +46,7 @@ export function StudentErrorView({
 		} catch {
 			// Best-effort sign-out
 		} finally {
+			syncActiveStudentUser(null);
 			window.location.assign("/login");
 		}
 	};
@@ -103,7 +109,7 @@ export function StudentErrorView({
 		teacherPortalUrl = customTeacherPortalUrl ?? getTeacherPortalUrl();
 	} else if (code === STUDENT_ERROR_CODES.NOT_LINKED) {
 		title = "Tài khoản chưa được liên kết";
-		description = `Email ${userEmail ? `(${userEmail})` : ""} hiện chưa tham gia lớp học nào. Nếu giáo viên đã gửi lời mời, vui lòng bấm vào biểu tượng Chuông thông báo ở góc trên để chấp nhận tham gia lớp.`;
+		description = `Email ${userEmail ? `(${userEmail}) ` : ""}hiện chưa được liên kết với hồ sơ học viên nào. Vui lòng kiểm tra lại email đăng nhập hoặc liên hệ giáo viên để được hỗ trợ.`;
 		icon = <AlertCircle className="size-8 text-primary" />;
 	} else if (isEmailUnverified) {
 		title = "Email chưa được xác thực";
@@ -116,10 +122,21 @@ export function StudentErrorView({
 		description =
 			"Hệ thống ghi nhận nhiều hơn một hồ sơ học viên trùng với email của bạn. Vui lòng liên hệ trung tâm để được chuẩn hóa danh tính.";
 		icon = <ShieldAlert className="size-8 text-destructive" />;
+	} else if (code === STUDENT_ERROR_CODES.ORG_MISMATCH) {
+		title = "Tổ chức học tập không còn hợp lệ";
+		description =
+			"Tổ chức bạn đang chọn không khớp với hồ sơ hiện tại. Vui lòng tải lại trang để chuyển sang tổ chức hợp lệ.";
+		icon = <AlertCircle className="size-8 text-primary" />;
 	}
 
 	return (
-		<div className="flex min-h-[70svh] items-center justify-center p-4">
+		<div className="flex min-h-[70svh] flex-col items-center justify-center p-4">
+			{showWrongRoleNotice ? (
+				<WrongRoleNotice
+					storageKey={WRONG_ROLE_NOTICE_STORAGE_KEY}
+					className="w-full max-w-[480px]"
+				/>
+			) : null}
 			<div className="w-full max-w-[480px] rounded-xl border bg-card p-6 text-center shadow-sm sm:p-8">
 				<div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-full bg-muted">
 					{icon}

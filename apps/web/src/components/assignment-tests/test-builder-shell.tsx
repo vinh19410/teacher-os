@@ -4,7 +4,7 @@ import {
 	type AssignmentBand,
 	type AssignmentSkill,
 	type AssignmentWritingSection,
-	isAssignmentImageUrl,
+	isExternalAssignmentImageUrl,
 	type KernelAssignmentTestRow,
 } from "@teacher-os/api/contracts";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
@@ -30,11 +30,14 @@ import {
 import {
 	applyComposerFieldChange,
 	clozeStemIssue,
-	hasAuthoringContent,
 	imagePinIssue,
+	invalidMcqChoiceIssue,
 	optionBankIssue,
 	structuralChangeKind,
+	structuralChangeLosesContent,
+	wordBankIssue,
 } from "@/components/assignments/composer-transitions";
+import { hasComposerListeningAudio } from "@/components/assignments/new-assignment-helpers";
 import {
 	type ComposerValue,
 	PromptComposer,
@@ -43,6 +46,7 @@ import { KernelSubmitNotice } from "@/components/modals/kernel-submit-notice";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { SectionLabel } from "@/components/ui/section-label";
 import {
 	ASSIGNMENT_TEST_DRAFT_SCHEMA_VERSION,
@@ -163,6 +167,7 @@ export function TestBuilderShell({
 						intro: normalizeLegacyRichText(slot.intro),
 						transcript: normalizeLegacyRichText(slot.transcript),
 						note: normalizeLegacyRichText(slot.note),
+						wordBank: Array.isArray(slot.wordBank) ? slot.wordBank : [],
 						items: normalizeDraftItems(slot.items),
 					}
 				: null;
@@ -175,6 +180,7 @@ export function TestBuilderShell({
 	const [answersOpen, setAnswersOpen] = useState(false);
 	const [answersKeyText, setAnswersKeyText] = useState("");
 	const [showComposerErrors, setShowComposerErrors] = useState(false);
+	const [composerAudioUploading, setComposerAudioUploading] = useState(false);
 	const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
 	const slots = useMemo(() => {
@@ -237,6 +243,8 @@ export function TestBuilderShell({
 					promptId: assigned[slot.part] as string,
 					qStart: slot.qStart,
 					kind: kindOf(slot.prompt?.type ?? slot.prompt?.genre ?? ""),
+					type: slot.prompt?.type ?? slot.prompt?.genre ?? "",
+					optionBank: slot.prompt?.optionBank ?? [],
 					questions: slot.prompt?.questions ?? [],
 				})),
 		[slotViews, assigned],
@@ -281,17 +289,13 @@ export function TestBuilderShell({
 		setHeader((current) => ({ ...current, ...patch }));
 	}
 
-	function handleSkillChange(skill: string) {
-		const hasWork =
-			Object.values(assigned).some(Boolean) ||
-			Object.values(slotDrafts).some(Boolean);
-		if (
-			hasWork &&
-			!window.confirm(
-				"Đổi kỹ năng sẽ xóa các part đã gán và bản nháp slot của kỹ năng cũ. Tiếp tục?",
-			)
-		)
-			return;
+	const [pendingConfirm, setPendingConfirm] = useState<
+		| { kind: "skill"; skill: string; message: string }
+		| { kind: "type"; message: string; patch: Partial<ComposerValue> }
+		| null
+	>(null);
+
+	function applySkillChange(skill: string) {
 		setHeader((current) => ({ ...current, skill }));
 		setAssigned({});
 		setOverrides({});
@@ -299,13 +303,48 @@ export function TestBuilderShell({
 		setComposer(null);
 	}
 
-	async function persistParts(nextAssigned: Record<string, string | null>) {
+	function handleSkillChange(skill: string) {
+		const hasWork =
+			Object.values(assigned).some(Boolean) ||
+			Object.values(slotDrafts).some(Boolean);
+		if (hasWork) {
+			setPendingConfirm({
+				kind: "skill",
+				skill,
+				message:
+					"Đổi kỹ năng sẽ xóa các part đã gán và bản nháp slot của kỹ năng cũ. Tiếp tục?",
+			});
+			return;
+		}
+		applySkillChange(skill);
+	}
+
+	async function persistParts(
+		nextAssigned: Record<string, string | null>,
+		rollback: {
+			part: string;
+			promptId: string | null;
+			override?: number | null;
+		},
+	) {
 		if (mode !== "edit" || !test) return;
-		await submit.run({
+		const result = await submit.run({
 			type: "set-assignment-test-parts",
 			testId: test.id,
 			parts: partsSetPayload(header.skill, nextAssigned, overrides),
 		});
+		if (result === null || result.kind === "definite-failure") {
+			setAssigned((current) => ({
+				...current,
+				[rollback.part]: rollback.promptId,
+			}));
+			if (rollback.override !== undefined) {
+				setOverrides((current) => ({
+					...current,
+					[rollback.part]: rollback.override ?? null,
+				}));
+			}
+		}
 	}
 
 	/** Phase-05 Apply: PATCH questions của 1 part (giữ stem/opts/pin, chỉ
@@ -322,20 +361,31 @@ export function TestBuilderShell({
 	function handleAssign(part: string, promptId: string) {
 		setPickerPart(null);
 		setSavedNotice(null);
+		const prevPromptId = assigned[part] ?? null;
 		const next = { ...assigned, [part]: promptId };
 		setAssigned(next);
 		// Part đã vào test từ ngân hàng — bản nháp slot (nếu có) hết tác dụng.
 		setSlotDrafts((current) => ({ ...current, [part]: null }));
-		if (mode === "edit") void persistParts(next);
+		if (mode === "edit") {
+			void persistParts(next, { part, promptId: prevPromptId });
+		}
 	}
 
 	function handleRemoveSlot(part: string) {
 		setSavedNotice(null);
 		// Chỉ gỡ khỏi test — prompt vẫn nằm nguyên trong ngân hàng.
+		const prevPromptId = assigned[part] ?? null;
+		const prevOverride = overrides[part] ?? null;
 		const next = { ...assigned, [part]: null };
 		setAssigned(next);
 		setOverrides((current) => ({ ...current, [part]: null }));
-		if (mode === "edit") void persistParts(next);
+		if (mode === "edit") {
+			void persistParts(next, {
+				part,
+				promptId: prevPromptId,
+				override: prevOverride,
+			});
+		}
 	}
 
 	function openComposeNew(part: string) {
@@ -389,6 +439,7 @@ export function TestBuilderShell({
 	function closeComposer() {
 		setComposer(null);
 		setShowComposerErrors(false);
+		setComposerAudioUploading(false);
 	}
 
 	function handleComposerFieldChange(patch: Partial<ComposerValue>) {
@@ -396,11 +447,17 @@ export function TestBuilderShell({
 		const change = structuralChangeKind(composer.value, patch);
 		// lockPart: skill/part không bao giờ đến từ UI; patch lạ bị bỏ.
 		if (change === "skill" || change === "part") return;
-		if (change === "type" && hasAuthoringContent(composer.value)) {
-			const ok = window.confirm(
-				"Đổi dạng đề sẽ xóa câu hỏi, đáp án và câu lệnh đã soạn của dạng hiện tại. Tiếp tục?",
-			);
-			if (!ok) return;
+		if (
+			change === "type" &&
+			structuralChangeLosesContent(composer.value, patch)
+		) {
+			setPendingConfirm({
+				kind: "type",
+				message:
+					"Đổi dạng đề sẽ xóa câu hỏi, đáp án và câu lệnh đã soạn của dạng hiện tại. Tiếp tục?",
+				patch,
+			});
+			return;
 		}
 		const value = applyComposerFieldChange(composer.value, patch);
 		setComposer({ ...composer, value });
@@ -420,7 +477,7 @@ export function TestBuilderShell({
 		: false;
 
 	async function handleComposerSave() {
-		if (!composer || !composerCanSave) {
+		if (!composer || !composerCanSave || composerAudioUploading) {
 			setShowComposerErrors(true);
 			return;
 		}
@@ -547,6 +604,10 @@ export function TestBuilderShell({
 						prompt: prompt?.prompt ?? slotDraft?.prompt ?? "",
 						audioName: prompt?.audioName ?? slotDraft?.audioName ?? "",
 						optionBank: prompt?.optionBank ?? slotDraft?.optionBank ?? [],
+						note: prompt?.note ?? slotDraft?.note ?? "",
+						wordBank: prompt?.wordBank ?? slotDraft?.wordBank ?? [],
+						cueTopic: prompt?.cueTopic ?? slotDraft?.cueTopic ?? "",
+						cuePoints: prompt?.cuePoints ?? slotDraft?.cuePoints ?? "",
 						items: prompt?.questions ?? slotDraft?.items ?? [],
 					};
 				}),
@@ -712,6 +773,7 @@ export function TestBuilderShell({
 							showErrors={showComposerErrors}
 							status={composer.status}
 							lockPart
+							onAudioUploadingChange={setComposerAudioUploading}
 							onFieldChange={handleComposerFieldChange}
 						/>
 						<div className="flex flex-wrap items-center justify-between gap-3 border-border border-t pt-3">
@@ -742,14 +804,18 @@ export function TestBuilderShell({
 								</Button>
 								<Button
 									type="button"
-									disabled={!composerCanSave || submit.saving}
+									disabled={
+										!composerCanSave || submit.saving || composerAudioUploading
+									}
 									onClick={() => void handleComposerSave()}
 								>
-									{submit.saving
-										? "Đang lưu…"
-										: composer.promptId
-											? "Cập nhật đề"
-											: "Lưu vào ngân hàng"}
+									{composerAudioUploading
+										? "Đang tải file nghe…"
+										: submit.saving
+											? "Đang lưu…"
+											: composer.promptId
+												? "Cập nhật đề"
+												: "Lưu vào ngân hàng"}
 								</Button>
 							</div>
 						</div>
@@ -816,6 +882,31 @@ export function TestBuilderShell({
 					onPick={(promptId) => handleAssign(pickerSlot.part, promptId)}
 				/>
 			)}
+			<ConfirmDialog
+				open={pendingConfirm !== null}
+				title="Đổi nội dung đã soạn?"
+				description={pendingConfirm?.message ?? ""}
+				confirmLabel="Tiếp tục"
+				onClose={() => setPendingConfirm(null)}
+				onConfirm={() => {
+					const pending = pendingConfirm;
+					setPendingConfirm(null);
+					if (!pending) return;
+					if (pending.kind === "skill") {
+						applySkillChange(pending.skill);
+						return;
+					}
+					if (!composer) return;
+					const value = applyComposerFieldChange(composer.value, pending.patch);
+					setComposer({ ...composer, value });
+					if (composer.promptId === null) {
+						setSlotDrafts((current) => ({
+							...current,
+							[composer.part]: value,
+						}));
+					}
+				}}
+			/>
 		</div>
 	);
 }
@@ -834,12 +925,12 @@ function composerFieldErrors(
 	if (
 		value.skill === "listening" &&
 		status === "ready" &&
-		!value.audioName.trim()
+		!hasComposerListeningAudio(value)
 	)
-		errors.audioName = "Đính file nghe (MP3 hoặc WAV).";
+		errors.audioName = "Đính file nghe (MP3, WAV, M4A…).";
 	const trimmedImageUrl = value.imageUrl.trim();
 	if (isImageBased(value.skill, value.type)) {
-		if (trimmedImageUrl && !isAssignmentImageUrl(trimmedImageUrl))
+		if (trimmedImageUrl && !isExternalAssignmentImageUrl(trimmedImageUrl))
 			errors.imageUrl = "Chỉ nhận link ảnh https (tối đa 500 ký tự).";
 		else if (status === "ready" && !trimmedImageUrl)
 			errors.imageUrl = "Dán link ảnh (https) trước khi lưu.";
@@ -852,10 +943,14 @@ function composerFieldErrors(
 		errors.cueTopic = "Nhập chủ đề cue card.";
 	const bankIssue = optionBankIssue(value, status);
 	if (bankIssue) errors.optionBank = bankIssue;
+	const wbIssue = wordBankIssue(value);
+	if (wbIssue) errors.wordBank = wbIssue;
 	const stemIssue = clozeStemIssue(value, status);
 	if (stemIssue) errors.questions = stemIssue;
 	const pinIssue = imagePinIssue(value, status);
 	if (pinIssue && !stemIssue) errors.questions = pinIssue;
+	const choiceIssue = invalidMcqChoiceIssue(value);
+	if (choiceIssue && !stemIssue && !pinIssue) errors.questions = choiceIssue;
 	return errors;
 }
 
@@ -899,9 +994,11 @@ interface ComposerPromptPayload {
 	cueTopic: string;
 	cuePoints: string;
 	audioName: string;
+	audioFileId?: string | null;
 	imageUrl: string;
 	questions: QuestionItem[];
 	optionBank: string[];
+	wordBank?: string[];
 	note: string;
 	status: "draft" | "ready";
 	writing: AssignmentWritingSection | null;
@@ -926,9 +1023,17 @@ function composerToPromptPayload(
 		cueTopic: value.cueTopic.trim(),
 		cuePoints: value.cuePoints,
 		audioName: value.audioName.trim(),
+		...(value.skill === "listening" &&
+		typeof value.audioFileId === "string" &&
+		value.audioFileId.length > 0
+			? { audioFileId: value.audioFileId }
+			: {}),
 		imageUrl: value.imageUrl.trim(),
 		questions: value.items,
 		optionBank: value.optionBank,
+		...(value.skill === "speaking" && value.wordBank.length > 0
+			? { wordBank: value.wordBank }
+			: {}),
 		note: value.note.trim(),
 		status,
 		writing: null as AssignmentWritingSection | null,
@@ -975,8 +1080,22 @@ function composerUpdatePromptPayload(
 		payload.cueTopic = full.cueTopic;
 	if (!sameText(value.cuePoints, baseline.cuePoints))
 		payload.cuePoints = full.cuePoints;
-	if (!sameText(value.audioName, baseline.audioName))
+	if (value.skill === "listening") {
+		if (typeof value.audioFileId === "string" && value.audioFileId.length > 0) {
+			payload.audioFileId = value.audioFileId;
+			payload.audioName = full.audioName;
+		} else if (
+			value.audioFileId === null &&
+			(baseline.hasSavedAudio || baseline.audioName.trim().length > 0)
+		) {
+			payload.audioFileId = null;
+			payload.audioName = "";
+		} else if (!sameText(value.audioName, baseline.audioName)) {
+			payload.audioName = full.audioName;
+		}
+	} else if (!sameText(value.audioName, baseline.audioName)) {
 		payload.audioName = full.audioName;
+	}
 	if (!sameText(value.imageUrl, baseline.imageUrl))
 		payload.imageUrl = full.imageUrl;
 	if (!sameText(value.note, baseline.note)) payload.note = full.note;
@@ -984,6 +1103,11 @@ function composerUpdatePromptPayload(
 		payload.questions = full.questions;
 	if (!sameJson(value.optionBank, baseline.optionBank))
 		payload.optionBank = full.optionBank;
+	if (
+		value.skill === "speaking" &&
+		!sameJson(value.wordBank, baseline.wordBank)
+	)
+		payload.wordBank = value.wordBank;
 
 	const curW = baseline.writing
 		? {

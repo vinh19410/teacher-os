@@ -1,4 +1,7 @@
-import { Link } from "@tanstack/react-router";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { CircleAlert, Loader2, MailCheck } from "lucide-react";
 import { useState } from "react";
 
@@ -78,7 +81,7 @@ export default function VerifyEmailView({
 				</p>
 				<div className="mt-6 flex justify-center">
 					<Button
-						onClick={() => window.location.assign("/")}
+						onClick={() => window.location.assign("/teacher")}
 						className="w-full"
 					>
 						Go to workspace
@@ -128,9 +131,12 @@ export default function VerifyEmailView({
 					</div>
 				)
 			) : !isPending && !canResend ? (
-				<p className="mt-6">
-					<Link to="/login">Back to sign in</Link>
-				</p>
+				<div className="mt-6">
+					<a href="/login" className={backButtonVariants()}>
+						<BackButtonIcon />
+						Back to sign in
+					</a>
+				</div>
 			) : null}
 		</div>
 	);

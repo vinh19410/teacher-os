@@ -13,7 +13,7 @@
  * constant — 12 weekly Mondays, 04/01 … 22/03/2027.
  */
 import { expect, test } from "@playwright/test";
-import { gotoWeek, seedStudent, signUpViaUi } from "./helpers";
+import { gotoWeek, seedStudent, signUpViaApi } from "./helpers";
 import { seedDatedClass } from "./helpers-dated-class";
 
 const START = "2027-01-04"; // Monday
@@ -27,7 +27,7 @@ test("lớp có lịch chưa có học viên → buổi dự kiến đúng tuầ
 	const CLASS_NAME = `E2E Projected ${Date.now()}`;
 	const STUDENT_NAME = "Trần Dự Kiến E2E";
 
-	const teacherEmail = await signUpViaUi(page);
+	const teacherEmail = await signUpViaApi(page);
 	await seedDatedClass(page, {
 		name: CLASS_NAME,
 		schedule: { days: [0], start: "19:00", end: "20:30" },
@@ -67,15 +67,19 @@ test("lớp có lịch chưa có học viên → buổi dự kiến đúng tuầ
 		expect(overflow, `Overflow at ${vp.width}x${vp.height}`).toBe(false);
 	}
 	await page.setViewportSize({ width: 1280, height: 720 });
+	// Danh sách dài chỉ mở sẵn vài buổi sắp tới; mở hết để kiểm đủ khóa.
+	await page.getByTestId("session-group-toggle-upcoming").click();
 	await expect(page.locator("[data-testid='session-row']")).toHaveCount(12);
 	const firstRow = page.locator("[data-testid='session-row']").first();
 	await expect(firstRow).toContainText("04/01");
 	await expect(
 		page.locator("[data-testid='session-row']").last(),
 	).toContainText("22/03");
-	await expect(page.getByText("Dự kiến", { exact: true })).toHaveCount(12);
+	await expect(page.getByTestId("session-detail")).toContainText("Dự kiến");
 	await expect(page.getByRole("button", { name: "Điểm danh" })).toHaveCount(0);
-	await expect(page.getByRole("button", { name: "Điều chỉnh" })).toHaveCount(0);
+	await expect(
+		page.getByRole("button", { name: "Dời, sửa hoặc hủy buổi" }),
+	).toHaveCount(0);
 
 	// /schedule: the session exists ONLY in the weeks that contain it.
 	await gotoWeek(page, WEEK_BEFORE);
@@ -129,8 +133,10 @@ test("lớp có lịch chưa có học viên → buổi dự kiến đúng tuầ
 	await page
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
+	// Danh sách dài chỉ mở sẵn vài buổi sắp tới; mở hết để kiểm đủ khóa.
+	await page.getByTestId("session-group-toggle-upcoming").click();
 	await expect(page.locator("[data-testid='session-row']")).toHaveCount(12);
-	await expect(page.getByText("Dự kiến", { exact: true })).toHaveCount(12);
+	await expect(page.getByTestId("session-detail")).toContainText("Dự kiến");
 
 	// Now activate the student via "Kích hoạt" on the roster tab
 	await page.getByRole("tab", { name: "Học viên", exact: true }).click();
@@ -147,12 +153,14 @@ test("lớp có lịch chưa có học viên → buổi dự kiến đúng tuầ
 	await page
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
+	// Danh sách dài chỉ mở sẵn vài buổi sắp tới; mở hết để kiểm đủ khóa.
+	await page.getByTestId("session-group-toggle-upcoming").click();
 	await expect(page.locator("[data-testid='session-row']")).toHaveCount(12);
 	await expect(page.getByText("Dự kiến", { exact: true })).toHaveCount(0);
 	await expect(
 		page.locator("[data-testid='session-row']").first(),
 	).toContainText("04/01");
 	await expect(
-		page.getByRole("button", { name: "Điều chỉnh" }).first(),
+		page.getByRole("button", { name: "Dời, sửa hoặc hủy buổi" }),
 	).toBeVisible();
 });

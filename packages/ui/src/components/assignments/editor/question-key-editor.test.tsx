@@ -1,9 +1,14 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { emptyItem } from "./assignment-presets";
 import { hasItemContent } from "./cloze-editor";
 import { BulkKeyPastePanel, QuestionKeyEditor } from "./question-key-editor";
+
+afterEach(cleanup);
 
 describe("QuestionKeyEditor (#218 v5)", () => {
 	it("renders TFNG mode with choices chips and key-scan", () => {
@@ -489,6 +494,363 @@ describe("ClozeEditor.hasItemContent — bảo vệ explanation (#571)", () => {
 				alts: "",
 				explanation: "<p>   </p>",
 			}),
+		).toBe(false);
+	});
+});
+
+describe("QuestionKeyEditor — Wave 2A (mcq_many & libraryReadingMode)", () => {
+	const base = {
+		skill: "reading",
+		partId: "p1",
+		intro: "",
+		showErrors: false,
+		status: "ready" as const,
+		onIntroChange: vi.fn(),
+		onItemsChange: vi.fn(),
+		onBankChange: vi.fn(),
+		imageUrl: "",
+		onImageUrlChange: vi.fn(),
+	};
+
+	it("renders McqManyEditor instead of AnswerKeyGrid/BulkKeyPastePanel for mcq_many", () => {
+		const html = renderToStaticMarkup(
+			<QuestionKeyEditor
+				{...base}
+				typeId="mcq_many"
+				items={[emptyItem("mcq_many")]}
+			/>,
+		);
+		expect(html).toContain("Câu 1–2 · Chọn 2 đáp án đúng");
+		expect(html).toContain('aria-label="Nội dung câu hỏi chung"');
+		expect(html).not.toContain("Lưới đáp án");
+		expect(html).not.toContain("Thêm key hàng loạt");
+		expect(html).not.toContain("Thêm câu");
+	});
+
+	it("libraryReadingMode summary: cloze/table toggle defaults by stem and word bank toggle manages optionBank", () => {
+		const tableHtml = renderToStaticMarkup(
+			<QuestionKeyEditor
+				{...base}
+				typeId="summary"
+				libraryReadingMode
+				maxBank={20}
+				items={[
+					{
+						stem: "[table] r1 c1: Period / Event",
+						answer: "A",
+						opts: null,
+						alts: "",
+					},
+				]}
+				optionBank={["word1", "word2"]}
+			/>,
+		);
+		expect(tableHtml).toContain("Đoạn văn (Cloze)");
+		expect(tableHtml).toContain("Bảng (Grid)");
+		expect(tableHtml).toContain("Soạn bảng");
+		expect(tableHtml).toContain("Dùng ngân hàng từ (Word Bank)");
+		expect(tableHtml).toContain("Ngân hàng từ (Word Bank)");
+		expect(tableHtml).toContain("2/20 mục");
+		// Summary with word bank shows choice chips A, B instead of text inputs
+		expect(tableHtml).toContain('aria-label="Câu 1: A"');
+		expect(tableHtml).not.toContain('aria-label="Đáp án chấm tự động"');
+
+		// Interactive toggling
+		const onBankChange = vi.fn();
+		const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+		const { getByRole, getByLabelText, container, rerender } = render(
+			<QuestionKeyEditor
+				{...base}
+				typeId="summary"
+				libraryReadingMode
+				maxBank={20}
+				items={[{ stem: "Text ____", answer: "alpha", opts: null, alts: "" }]}
+				optionBank={[]}
+				onBankChange={onBankChange}
+			/>,
+		);
+		expect(container.textContent).toContain("Soạn đoạn hoàn thành");
+		expect(container.textContent).not.toContain("Ngân hàng từ (Word Bank)");
+
+		// Toggle to Table mode
+		fireEvent.click(getByRole("button", { name: "Bảng (Grid)" }));
+		expect(container.textContent).toContain("Soạn bảng");
+
+		// Enable Word Bank checkbox
+		const checkbox = getByLabelText(
+			"Dùng ngân hàng từ (Word Bank)",
+		) as HTMLInputElement;
+		expect(checkbox.checked).toBe(false);
+		fireEvent.click(checkbox);
+		expect(checkbox.checked).toBe(true);
+		expect(container.textContent).toContain("Ngân hàng từ (Word Bank)");
+
+		// With non-empty optionBank, unchecking triggers confirm and clears to []
+		rerender(
+			<QuestionKeyEditor
+				{...base}
+				typeId="summary"
+				libraryReadingMode
+				maxBank={20}
+				items={[{ stem: "Text ____", answer: "A", opts: null, alts: "" }]}
+				optionBank={["word1", "word2"]}
+				onBankChange={onBankChange}
+			/>,
+		);
+		fireEvent.click(getByLabelText("Dùng ngân hàng từ (Word Bank)"));
+		expect(confirmSpy).toHaveBeenCalledTimes(1);
+		expect(onBankChange).toHaveBeenCalledWith([]);
+		confirmSpy.mockRestore();
+	});
+
+	it("libraryReadingMode fill_blank: supports cloze and table toggle", () => {
+		const { getByRole, container } = render(
+			<QuestionKeyEditor
+				{...base}
+				typeId="fill_blank"
+				libraryReadingMode
+				items={[{ stem: "Fill ____", answer: "sun", opts: null, alts: "" }]}
+			/>,
+		);
+		expect(container.textContent).toContain("Soạn đoạn hoàn thành");
+		fireEvent.click(getByRole("button", { name: "Bảng (Grid)" }));
+		expect(container.textContent).toContain("Soạn bảng");
+	});
+
+	it("libraryReadingMode diagram: shows ClozeEditor with PinEditor and does not require pin on reading", () => {
+		const html = renderToStaticMarkup(
+			<QuestionKeyEditor
+				{...base}
+				skill="reading"
+				typeId="diagram"
+				libraryReadingMode
+				showErrors
+				status="ready"
+				imageUrl="https://example.com/diagram.png"
+				items={[
+					{
+						stem: "The ____ valve opens",
+						answer: "intake",
+						opts: null,
+						alts: "",
+						pin: null,
+					},
+				]}
+			/>,
+		);
+		expect(html).toContain("Soạn đoạn hoàn thành");
+		expect(html).toContain("Bấm lên ảnh để đặt ghim");
+		expect(html).not.toContain("Đặt ghim trên ảnh cho câu này.");
+
+		// Library listening map also keeps pins optional (maps already carry printed letters A–J)
+		const libraryMapHtml = renderToStaticMarkup(
+			<QuestionKeyEditor
+				{...base}
+				skill="listening"
+				typeId="map"
+				libraryMode
+				showErrors
+				status="ready"
+				imageUrl="https://example.com/map.png"
+				items={[
+					{ stem: "Location 1", answer: "A", opts: null, alts: "", pin: null },
+				]}
+			/>,
+		);
+		expect(libraryMapHtml).not.toContain("Đặt ghim trên ảnh cho câu này.");
+
+		// Teacher bank (non-library) listening map still requires pin when ready
+		const webMapHtml = renderToStaticMarkup(
+			<QuestionKeyEditor
+				{...base}
+				skill="listening"
+				typeId="map"
+				showErrors
+				status="ready"
+				imageUrl="https://example.com/map.png"
+				items={[
+					{ stem: "Location 1", answer: "A", opts: null, alts: "", pin: null },
+				]}
+			/>,
+		);
+		expect(webMapHtml).toContain("Đặt ghim trên ảnh cho câu này.");
+	});
+
+	it("libraryReadingMode match_names/matching show OptionBankEditor with maxBank=20", () => {
+		for (const typeId of ["match_names", "matching"]) {
+			const html = renderToStaticMarkup(
+				<QuestionKeyEditor
+					{...base}
+					typeId={typeId}
+					libraryReadingMode
+					maxBank={20}
+					optionBank={["Smith", "Jones"]}
+					items={[{ stem: "Statement", answer: "A", opts: null, alts: "" }]}
+				/>,
+			);
+			expect(html).toContain("2/20 mục");
+			expect(html).toContain('aria-label="Câu 1: A"');
+		}
+	});
+
+	it("mcq: thêm câu mới kế thừa 3 lựa chọn khi câu cuối đang có 3 lựa chọn", () => {
+		const onItemsChange = vi.fn();
+		const { getByRole } = render(
+			<QuestionKeyEditor
+				{...base}
+				typeId="mcq"
+				items={[
+					{
+						stem: "Q1",
+						opts: ["A", "B", "C"],
+						answer: "A",
+						alts: "",
+					},
+				]}
+				onItemsChange={onItemsChange}
+			/>,
+		);
+		fireEvent.click(getByRole("button", { name: "Thêm câu" }));
+		expect(onItemsChange).toHaveBeenCalledWith([
+			{ stem: "Q1", opts: ["A", "B", "C"], answer: "A", alts: "" },
+			{ stem: "", opts: ["", "", ""], answer: "", alts: "", pin: null },
+		]);
+	});
+
+	it("allowedTypesOverride: giới hạn đúng dropdown dạng câu cho Reading p3 và Grammar g1 không rơi về Reading", () => {
+		const { getByRole, unmount } = render(
+			<QuestionKeyEditor
+				{...base}
+				skill="reading"
+				partId="p3"
+				typeId="mcq"
+				libraryMode
+				qStartOverride={1}
+				allowedTypesOverride={["mcq", "tfng", "sent"]}
+				items={[
+					{
+						stem: "Q1",
+						opts: ["A", "B", "C", "D"],
+						answer: "A",
+						alts: "",
+					},
+				]}
+			/>,
+		);
+		const readingTypeSelect = getByRole("combobox", {
+			name: "Dạng bài câu 1",
+		}) as HTMLSelectElement;
+		const readingValues = Array.from(readingTypeSelect.options).map(
+			(o) => o.value,
+		);
+		expect(readingValues).toEqual(["", "mcq", "tfng", "sent"]);
+		expect(readingValues).not.toContain("ynng");
+		unmount();
+
+		const grammarRender = render(
+			<QuestionKeyEditor
+				{...base}
+				skill="grammar"
+				partId="g1"
+				typeId="gap"
+				qStartOverride={1}
+				libraryMode={false}
+				allowedTypesOverride={["mcq", "gap", "transform"]}
+				items={[{ stem: "Fill ____", opts: null, answer: "is", alts: "" }]}
+			/>,
+		);
+		const grammarTypeSelect = grammarRender.getByRole("combobox", {
+			name: "Dạng bài câu 1",
+		}) as HTMLSelectElement;
+		const grammarValues = Array.from(grammarTypeSelect.options).map(
+			(o) => o.value,
+		);
+		expect(grammarValues).toEqual(["", "mcq", "gap", "transform"]);
+		expect(grammarValues).not.toContain("tfng");
+		grammarRender.unmount();
+
+		const fallbackRender = render(
+			<QuestionKeyEditor
+				{...base}
+				skill="reading"
+				partId="p1"
+				typeId="tfng"
+				allowedTypesOverride={[]}
+				items={[{ stem: "S1", opts: null, answer: "TRUE", alts: "" }]}
+			/>,
+		);
+		const fallbackSelect = fallbackRender.getByRole("combobox", {
+			name: "Dạng bài câu 1",
+		}) as HTMLSelectElement;
+		expect(fallbackSelect.options.length).toBeGreaterThan(1);
+	});
+
+	it("renders ClassifyBoardEditor instead of OptionBankEditor/AnswerKeyGrid when typeId is classify and honors view", () => {
+		const onItemsChange = vi.fn();
+		const onBankChange = vi.fn();
+		const { container, getByTestId, queryByText, rerender } = render(
+			<QuestionKeyEditor
+				{...base}
+				skill="listening"
+				partId="s1"
+				typeId="classify"
+				intro="<p>Listen to Track 1.1</p>"
+				optionBank={["/eɪ/\tplace", "/ɒ/\thot"]}
+				items={[
+					{ stem: "say", answer: "A", alts: "", opts: null, pin: null },
+					{ stem: "long", answer: "B", alts: "", opts: null, pin: null },
+				]}
+				onItemsChange={onItemsChange}
+				onBankChange={onBankChange}
+				view="all"
+			/>,
+		);
+
+		expect(getByTestId("classify-editor")).toBeTruthy();
+		expect(queryByText("Ngân hàng lựa chọn")).toBeNull();
+		expect(queryByText("Thêm key hàng loạt")).toBeNull();
+		expect(queryByText("Thêm câu")).toBeNull();
+		expect(container.textContent).toContain("Chèn câu lệnh chuẩn");
+
+		rerender(
+			<QuestionKeyEditor
+				{...base}
+				skill="listening"
+				partId="s1"
+				typeId="classify"
+				intro="<p>Listen to Track 1.1</p>"
+				optionBank={["/eɪ/\tplace", "/ɒ/\thot"]}
+				items={[
+					{ stem: "say", answer: "A", alts: "", opts: null, pin: null },
+					{ stem: "long", answer: "B", alts: "", opts: null, pin: null },
+				]}
+				onItemsChange={onItemsChange}
+				onBankChange={onBankChange}
+				view="intro"
+			/>,
+		);
+		const editorHiddenWrapper = getByTestId("classify-editor").parentElement;
+		expect(editorHiddenWrapper?.hasAttribute("hidden")).toBe(true);
+
+		rerender(
+			<QuestionKeyEditor
+				{...base}
+				skill="listening"
+				partId="s1"
+				typeId="classify"
+				intro="<p>Listen to Track 1.1</p>"
+				optionBank={["/eɪ/\tplace", "/ɒ/\thot"]}
+				items={[
+					{ stem: "say", answer: "A", alts: "", opts: null, pin: null },
+					{ stem: "long", answer: "B", alts: "", opts: null, pin: null },
+				]}
+				onItemsChange={onItemsChange}
+				onBankChange={onBankChange}
+				view="questions"
+			/>,
+		);
+		expect(
+			getByTestId("classify-editor").parentElement?.hasAttribute("hidden"),
 		).toBe(false);
 	});
 });

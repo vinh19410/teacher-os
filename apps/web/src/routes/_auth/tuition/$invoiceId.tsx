@@ -1,11 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { PaymentQrPanel } from "@teacher-os/ui/components/payments/payment-qr-panel";
+import { MessageSquareText } from "lucide-react";
+import { useState } from "react";
 import {
 	InvoicePaymentActions,
 	useInvoicePayment,
 	usePaidAmountWatch,
 } from "@/components/modals/invoice-payment-modal";
+import { TemplateComposerModal } from "@/components/templates/template-composer-modal";
 import { InvoiceStatusCell } from "@/components/tuition/invoice-status-cell";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -31,7 +38,7 @@ import { useFinanceRouteGuard } from "@/lib/use-finance-route-guard";
 import { todayISOVietnam } from "@/lib/week-grid";
 
 // #345 — kỳ doanh thu được giữ qua URL kể cả trên trang chi tiết để nút
-// "← Doanh thu" trả teacher về đúng kỳ đang xem (filter sống trong URL).
+// "Doanh thu" trả teacher về đúng kỳ đang xem (filter sống trong URL).
 export const Route = createFileRoute("/_auth/tuition/$invoiceId")({
 	validateSearch: (
 		search: Record<string, unknown>,
@@ -48,11 +55,9 @@ export const Route = createFileRoute("/_auth/tuition/$invoiceId")({
 			<p className="mt-2 text-muted-foreground text-sm">
 				Hóa đơn này không tồn tại hoặc dữ liệu đã được reset.
 			</p>
-			<Link
-				to="/tuition"
-				className="mt-4 inline-block text-muted-foreground text-sm transition-colors hover:text-foreground"
-			>
-				← Về Doanh thu
+			<Link to="/tuition" className={backButtonVariants({ className: "mt-4" })}>
+				<BackButtonIcon />
+				Về Doanh thu
 			</Link>
 		</Card>
 	),
@@ -90,7 +95,7 @@ function MetaRow({
 	);
 }
 
-export function InvoiceDetailRoute() {
+function InvoiceDetailRoute() {
 	const canAccessFinance = useFinanceRouteGuard();
 	if (!canAccessFinance) return null;
 	return <InvoiceDetailContent />;
@@ -138,16 +143,18 @@ function InvoiceDetailContent() {
 	const txRows = transactions.data ?? [];
 
 	const backSearch = { ky: ky ?? "month" };
+	const [templateModalOpen, setTemplateModalOpen] = useState(false);
 
 	return (
 		<div>
-			{/* Design InvoiceDetail: BackLink muted phía trên PageHead. */}
+			{/* Design InvoiceDetail: nút quay lại phía trên PageHead. */}
 			<Link
 				to="/tuition"
 				search={backSearch}
-				className="mb-1 -ml-1 inline-flex items-center text-muted-foreground text-sm transition-colors hover:text-foreground"
+				className={backButtonVariants({ className: "mb-4" })}
 			>
-				← Doanh thu
+				<BackButtonIcon />
+				Doanh thu
 			</Link>
 			<PageHead
 				kicker={
@@ -162,24 +169,35 @@ function InvoiceDetailContent() {
 					</span>
 				}
 				action={
-					inv.status !== "paid" ? (
+					<div className="flex flex-wrap items-center gap-2">
 						<Button
-							disabled={busy || isPending(inv.id)}
-							onClick={() =>
-								void run(
-									inv.id,
-									{
-										type: "mark-invoice-paid",
-										invoiceId: inv.id,
-										method: inv.method === "—" ? "CK" : inv.method,
-									},
-									"Đã ghi nhận thanh toán.",
-								)
-							}
+							type="button"
+							variant="outline"
+							onClick={() => setTemplateModalOpen(true)}
+							data-testid="invoice-open-template-btn"
 						>
-							{isPending(inv.id) ? "Đang lưu…" : "Đã nhận"}
+							<MessageSquareText aria-hidden="true" className="h-4 w-4" />
+							Soạn tin học phí
 						</Button>
-					) : undefined
+						{inv.status !== "paid" && (
+							<Button
+								disabled={busy || isPending(inv.id)}
+								onClick={() =>
+									void run(
+										inv.id,
+										{
+											type: "mark-invoice-paid",
+											invoiceId: inv.id,
+											method: inv.method === "—" ? "CK" : inv.method,
+										},
+										"Đã ghi nhận thanh toán.",
+									)
+								}
+							>
+								{isPending(inv.id) ? "Đang lưu…" : "Đã nhận"}
+							</Button>
+						)}
+					</div>
 				}
 			/>
 
@@ -354,6 +372,21 @@ function InvoiceDetailContent() {
 					)}
 				</div>
 			</Card>
+			{templateModalOpen && (
+				<TemplateComposerModal
+					key={inv.id}
+					open
+					onClose={() => setTemplateModalOpen(false)}
+					initialCategory="tuition"
+					lockedCategory="tuition"
+					lockedInvoice
+					initialStudentId={inv.sid}
+					initialClassId={cls?.id}
+					initialInvoiceId={inv.id}
+					prefetchedPayment={payment.data}
+					prefetchedPayLink={payLink}
+				/>
+			)}
 		</div>
 	);
 }

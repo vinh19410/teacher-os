@@ -1,8 +1,8 @@
-import { QueryCache, QueryClient } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { isHttpError } from "@/lib/kernel-load-state";
-import { reauth } from "@/lib/reauth";
+import * as reauthModule from "@/lib/reauth";
 import { isStudentRoleRejected } from "@/lib/repos/kernel";
-import { markRoleBlocked } from "@/lib/role-block";
+import { markRoleBlockedFromRead } from "@/lib/role-block";
 
 /**
  * Factory for the app's QueryClient — created once at module scope in
@@ -12,8 +12,42 @@ import { markRoleBlocked } from "@/lib/role-block";
  * background refetching — the `['kernel']` entry is refreshed only through
  * the command bus or an explicit retry.
  */
+let appQueryClient: QueryClient | null = null;
+const clientUnsubscribes = new WeakMap<QueryClient, () => void>();
+
+/** QueryClient sống suốt phiên tab giáo viên — `main.tsx` và prefetch kernel dùng chung. */
+export function getAppQueryClient(): QueryClient {
+	appQueryClient ??= createKernelQueryClient();
+	return appQueryClient;
+}
+
+export function resetAppQueryClientForTest(): void {
+	if (appQueryClient) {
+		clientUnsubscribes.get(appQueryClient)?.();
+		clientUnsubscribes.delete(appQueryClient);
+		appQueryClient.clear();
+		appQueryClient = null;
+	}
+}
+
+function handleQueryOrMutationError(error: unknown): void {
+	if (!isHttpError(error)) return;
+	// A dead session on either read or write paths re-authenticates through the
+	// same single-flight guard.
+	if (error.status === 401) {
+		reauthModule.reauth();
+		return;
+	}
+	// A student-role session (plan #260) triggers the blocked view
+	// through the same single-flight flag the write path (bus
+	// onRoleBlocked) uses; other 403s keep their own error surfaces.
+	if (isStudentRoleRejected(error)) {
+		markRoleBlockedFromRead(error.reason);
+	}
+}
+
 export function createKernelQueryClient(): QueryClient {
-	return new QueryClient({
+	const client = new QueryClient({
 		defaultOptions: {
 			queries: {
 				staleTime: Number.POSITIVE_INFINITY,
@@ -29,21 +63,32 @@ export function createKernelQueryClient(): QueryClient {
 			},
 		},
 		queryCache: new QueryCache({
-			onError: (error) => {
-				if (!isHttpError(error)) return;
-				// A dead session on the read path re-authenticates through the
-				// same single-flight guard the write path (bus onAuthLost) uses.
-				if (error.status === 401) {
-					reauth();
-					return;
-				}
-				// A student-role session (plan #260) triggers the blocked view
-				// through the same single-flight flag the write path (bus
-				// onRoleBlocked) uses; other 403s keep their own error surfaces.
-				if (isStudentRoleRejected(error)) {
-					markRoleBlocked(error.reason);
-				}
-			},
+			onError: handleQueryOrMutationError,
+		}),
+		mutationCache: new MutationCache({
+			onError: handleQueryOrMutationError,
 		}),
 	});
+	// Guarded Object.hasOwn lookup avoids Vitest's strict mock Proxy throw when
+	// tests mock `@/lib/reauth` with `{ reauth }` only.
+	const register = Object.hasOwn(reauthModule, "registerReauthCacheClearer")
+		? (
+				reauthModule as {
+					registerReauthCacheClearer?: (clear: () => void) => () => void;
+				}
+			).registerReauthCacheClearer
+		: undefined;
+	if (typeof register === "function") {
+		const clientRef = new WeakRef(client);
+		const unsubscribe = register(() => {
+			const target = clientRef.deref();
+			if (target) {
+				target.clear();
+			} else {
+				unsubscribe();
+			}
+		});
+		clientUnsubscribes.set(client, unsubscribe);
+	}
+	return client;
 }

@@ -72,6 +72,35 @@ describe("WritingReview (phase 11 #378)", () => {
 		expect(container.textContent).toContain("Work on accuracy.");
 	});
 
+	it("render điểm tổng XX/100 + tiêu chí Giao tiếp khi grade.scale='communication_100'", () => {
+		const commSummary: QuizAttemptSummary = {
+			...SUMMARY,
+			part: "task1",
+			grade: {
+				scale: "communication_100",
+				scores: { task: 80, coherence: 85, lexical: 80, grammar: 90 },
+				band: 84,
+				feedback: "Diễn đạt mạch lạc theo rubric FOU&FT.",
+				gradedAt: "2026-10-02T02:00:00.000Z",
+			},
+		};
+		vi.spyOn(quizRepos, "useAttemptSummary").mockReturnValue({
+			isLoading: false,
+			isError: false,
+			data: commSummary,
+		} as never);
+		const { container } = renderReview();
+		expect(screen.getByText("Giao tiếp · Thang điểm 100")).toBeTruthy();
+		expect(screen.getByText("Điểm tổng")).toBeTruthy();
+		expect(screen.getByText("84/100")).toBeTruthy();
+		expect(screen.getByText("Task Response")).toBeTruthy();
+		expect(screen.getAllByText("80/100").length).toBe(2);
+		expect(screen.getByText("85/100")).toBeTruthy();
+		expect(screen.getByText("90/100")).toBeTruthy();
+		expect(screen.queryByText("Band tổng")).toBeNull();
+		expect(container.textContent).toContain("Diễn đạt mạch lạc");
+	});
+
 	it("loading → Loader (spinner); lỗi → thông báo thử lại", () => {
 		vi.spyOn(quizRepos, "useAttemptSummary").mockReturnValue({
 			isLoading: true,
@@ -91,5 +120,81 @@ describe("WritingReview (phase 11 #378)", () => {
 				"Không tải được nhận xét của giáo viên. Vui lòng thử lại.",
 			),
 		).toBeTruthy();
+	});
+
+	it("hiển thị đúng tổ hợp (b) chỉ ghi âm (không dấu ngoặc kép rỗng), (c) cả 2 và (d) trống", () => {
+		const feedbackAudio = {
+			type: "audio/webm",
+			size: 18_432,
+			durationSec: 55,
+			uploadedAt: "2026-12-16T08:00:00.000Z",
+		};
+
+		// (b) Chỉ ghi âm -> tuyệt đối không hiện “”
+		vi.spyOn(quizRepos, "useAttemptSummary").mockReturnValue({
+			isLoading: false,
+			isError: false,
+			data: {
+				...SUMMARY,
+				grade: {
+					scores: SUMMARY.grade?.scores ?? {},
+					band: 6.0,
+					feedback: "   ",
+					gradedAt: "2026-10-02T02:00:00.000Z",
+					feedbackAudio,
+				},
+			},
+		} as never);
+		const audioOnly = renderReview();
+		expect(screen.getByTestId("student-audio-feedback-player")).toBeTruthy();
+		expect(screen.queryByTestId("grade-feedback")).toBeNull();
+		expect(audioOnly.container.textContent).not.toContain("“”");
+		cleanup();
+
+		// (c) Cả ghi âm và text -> hiển thị cả player lẫn nhãn + trích dẫn text
+		vi.spyOn(quizRepos, "useAttemptSummary").mockReturnValue({
+			isLoading: false,
+			isError: false,
+			data: {
+				...SUMMARY,
+				grade: {
+					scores: SUMMARY.grade?.scores ?? {},
+					band: 6.0,
+					feedback: SUMMARY.grade?.feedback ?? "",
+					gradedAt: "2026-10-02T02:00:00.000Z",
+					feedbackAudio,
+				},
+			},
+		} as never);
+		const both = renderReview();
+		const player = screen.getByTestId("student-audio-feedback-player");
+		const label = screen.getByTestId("student-text-feedback-label");
+		expect(label.textContent).toBe("Nhận xét văn bản");
+		expect(
+			Boolean(
+				player.compareDocumentPosition(label) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+			),
+		).toBe(true);
+		expect(both.container.textContent).toContain("Work on accuracy.");
+		cleanup();
+
+		// (d) Không có cả 2
+		vi.spyOn(quizRepos, "useAttemptSummary").mockReturnValue({
+			isLoading: false,
+			isError: false,
+			data: {
+				...SUMMARY,
+				grade: {
+					scores: SUMMARY.grade?.scores ?? {},
+					band: 6.0,
+					feedback: "",
+					gradedAt: "2026-10-02T02:00:00.000Z",
+				},
+			},
+		} as never);
+		renderReview();
+		expect(screen.queryByTestId("student-audio-feedback-player")).toBeNull();
+		expect(screen.queryByTestId("grade-feedback")).toBeNull();
 	});
 });

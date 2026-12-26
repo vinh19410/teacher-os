@@ -28,6 +28,9 @@ describe("Admin Auth Forms Layout Spacing (#568)", () => {
 	it("SignInForm renders with grid gap-4", () => {
 		const html = renderToStaticMarkup(<SignInForm hidden={false} />);
 		expect(html).toContain('id="panel-signin"');
+		expect(html).toContain('id="signin-remember-me"');
+		expect(html).toContain("Ghi nhớ đăng nhập");
+		expect(html).toMatch(/id="signin-remember-me"[^>]*checked=""/);
 		expect(html).toMatch(/<form[^>]*class="[^"]*\bgrid\b[^"]*"/);
 		expect(html).toMatch(/<form[^>]*class="[^"]*\bgap-4\b[^"]*"/);
 	});

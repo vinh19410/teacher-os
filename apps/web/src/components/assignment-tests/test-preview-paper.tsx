@@ -1,7 +1,17 @@
+import { isClassifyType } from "@teacher-os/api/lib/classify";
+import {
+	extractInlineWordBank,
+	parseSpeakingGuidance,
+} from "@teacher-os/api/lib/speaking-word-bank";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem";
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
+import {
+	SpeakingWordBankCard,
+	WordBankCard,
+} from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import { ClassifyPreviewBoard } from "@teacher-os/ui/components/quiz/classify-preview-board";
 import {
 	isBankableType,
 	kindOf,
@@ -29,6 +39,10 @@ function partHasContent(part: TestPreviewPartDraft): boolean {
 			!isEmptyRichText(part.intro) ||
 			!isEmptyRichText(part.passage) ||
 			!isEmptyRichText(part.prompt) ||
+			!isEmptyRichText(part.note ?? "") ||
+			part.cueTopic?.trim() ||
+			part.cuePoints?.trim() ||
+			(part.wordBank?.length ?? 0) > 0 ||
 			part.optionBank.length > 0 ||
 			part.items.length > 0,
 	);
@@ -100,6 +114,33 @@ export function TestPreviewPaper({ draft }: { draft: TestPreviewDraft }) {
 				const bankable = isBankableType(skill, part.type);
 				const bank = part.optionBank;
 				const bankKind = kindOf(part.type);
+				const speakingGuidance =
+					skill === "speaking"
+						? parseSpeakingGuidance({
+								intro: part.intro,
+								note: part.note ?? "",
+								wordBank: part.wordBank,
+								hideTeacherAnswerKey: true,
+							})
+						: null;
+				const passageWordBank =
+					skill === "grammar" || skill === "vocabulary"
+						? extractInlineWordBank(part.passage)
+						: null;
+				const visiblePassage = passageWordBank
+					? passageWordBank.visibleText
+					: part.passage;
+				const writingPromptWordBank =
+					skill === "writing" ? extractInlineWordBank(part.prompt) : null;
+				const visiblePrompt = writingPromptWordBank
+					? writingPromptWordBank.visibleText
+					: part.prompt;
+				const introWordBank =
+					part.items.length > 0 ? extractInlineWordBank(part.intro) : null;
+				const visibleIntro = introWordBank
+					? introWordBank.visibleText
+					: part.intro;
+				const isSpeakingCue = skill === "speaking" && part.part === "part2";
 				return (
 					<section
 						key={part.part}
@@ -114,10 +155,17 @@ export function TestPreviewPaper({ draft }: { draft: TestPreviewDraft }) {
 								{part.title.trim()}
 							</p>
 						)}
-						{!isEmptyRichText(part.passage) && (
+						{!isEmptyRichText(visiblePassage) && (
 							<RichTextBody
-								text={part.passage}
+								text={visiblePassage}
 								className="mt-3 text-sm leading-[1.55]"
+							/>
+						)}
+						{passageWordBank && passageWordBank.chunks.length > 0 && (
+							<WordBankCard
+								chunks={passageWordBank.chunks}
+								subtitle={passageWordBank.subtitle || undefined}
+								className="mt-3"
 							/>
 						)}
 						{part.audioName.trim() && (
@@ -125,11 +173,65 @@ export function TestPreviewPaper({ draft }: { draft: TestPreviewDraft }) {
 								🔊 {part.audioName.trim()}
 							</p>
 						)}
-						{!isEmptyRichText(part.prompt) && (
-							<RichTextBody
-								text={part.prompt}
-								className="mt-3 text-sm leading-[1.55]"
-							/>
+						{speakingGuidance &&
+							(!isEmptyRichText(speakingGuidance.visibleIntro) ||
+								!isEmptyRichText(speakingGuidance.visibleNote) ||
+								speakingGuidance.chunks.length > 0) && (
+								<div className="mt-3 flex flex-col gap-3">
+									{!isEmptyRichText(speakingGuidance.visibleIntro) && (
+										<RichTextBody
+											text={speakingGuidance.visibleIntro}
+											className="text-muted-foreground text-sm"
+										/>
+									)}
+									{!isEmptyRichText(speakingGuidance.visibleNote) && (
+										<RichTextBody
+											text={speakingGuidance.visibleNote}
+											className="text-muted-foreground text-sm"
+										/>
+									)}
+									{speakingGuidance.chunks.length > 0 && (
+										<SpeakingWordBankCard
+											chunks={speakingGuidance.chunks}
+											title={speakingGuidance.title}
+											subtitle={speakingGuidance.subtitle || undefined}
+										/>
+									)}
+								</div>
+							)}
+						{isSpeakingCue && (
+							<div className="mt-3 text-sm">
+								<p className="font-medium">
+									Describe {part.cueTopic?.trim() || "the topic"}.
+								</p>
+								<p className="mt-2 font-medium">You should say:</p>
+								<ul className="ml-5 list-disc">
+									{(part.cuePoints ?? "")
+										.split("\n")
+										.filter(Boolean)
+										.map((point, idx) => (
+											<li key={`${idx}-${point}`}>{point}</li>
+										))}
+								</ul>
+							</div>
+						)}
+						{!isSpeakingCue && (
+							<>
+								{!isEmptyRichText(visiblePrompt) && (
+									<RichTextBody
+										text={visiblePrompt}
+										className="mt-3 text-sm leading-[1.55]"
+									/>
+								)}
+								{writingPromptWordBank &&
+									writingPromptWordBank.chunks.length > 0 && (
+										<WordBankCard
+											chunks={writingPromptWordBank.chunks}
+											subtitle={writingPromptWordBank.subtitle || undefined}
+											className="mt-3"
+										/>
+									)}
+							</>
 						)}
 						{part.items.length > 0 && (
 							<div className="mt-4 flex flex-col gap-2">
@@ -137,36 +239,59 @@ export function TestPreviewPaper({ draft }: { draft: TestPreviewDraft }) {
 									Questions {qStart}
 									{count > 0 ? `–${qStart + count - 1}` : ""}
 								</p>
-								{!isEmptyRichText(part.intro) && (
+								{!isEmptyRichText(visibleIntro) && (
 									<RichTextBody
-										text={part.intro}
+										text={visibleIntro}
 										className="text-muted-foreground text-sm"
 									/>
 								)}
-								{bankable && <OptionBankList bank={bank} kind={bankKind} />}
-								{part.items.map((item, index) => (
-									<div key={index} className="text-sm">
-										<strong>{qStart + index}.</strong>{" "}
-										{item.stem.trim() ? (
-											<ClozeStemText
-												stem={item.stem}
-												answer={item.answer}
-												typeId={part.type}
-												number={qStart + index}
-											/>
-										) : (
-											"Câu hỏi sẽ hiện ở đây."
-										)}
-										{item.opts?.map((option, optionIndex) => (
-											<div
-												key={optionIndex}
-												className="ml-5 text-muted-foreground"
-											>
-												{String.fromCharCode(65 + optionIndex)} {option}
+								{introWordBank && introWordBank.chunks.length > 0 && (
+									<WordBankCard
+										chunks={introWordBank.chunks}
+										subtitle={introWordBank.subtitle || undefined}
+									/>
+								)}
+								{isClassifyType(part.type) ? (
+									<ClassifyPreviewBoard
+										optionBank={bank}
+										questions={part.items
+											.filter((item) => item.stem.trim().length > 0)
+											.map((item, idx) => ({
+												stem: item.stem,
+												q: qStart - 1 + idx,
+												number: qStart + idx,
+											}))}
+										shuffleSeed={`${draft.test.title || "test"}:${part.part}`}
+										showAnswers={false}
+									/>
+								) : (
+									<>
+										{bankable && <OptionBankList bank={bank} kind={bankKind} />}
+										{part.items.map((item, index) => (
+											<div key={index} className="text-sm">
+												<strong>{qStart + index}.</strong>{" "}
+												{item.stem.trim() ? (
+													<ClozeStemText
+														stem={item.stem}
+														answer={item.answer}
+														typeId={part.type}
+														number={qStart + index}
+													/>
+												) : (
+													"Câu hỏi sẽ hiện ở đây."
+												)}
+												{item.opts?.map((option, optionIndex) => (
+													<div
+														key={optionIndex}
+														className="ml-5 text-muted-foreground"
+													>
+														{String.fromCharCode(65 + optionIndex)} {option}
+													</div>
+												))}
 											</div>
 										))}
-									</div>
-								))}
+									</>
+								)}
 							</div>
 						)}
 					</section>

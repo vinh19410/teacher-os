@@ -33,12 +33,18 @@
 			"!**/test-results",
 			"!**/.mail-preview",
 			"!**/.cache/design-v2",
+			"!**/scripts/design-compare/.state",
 			"!**/apps/landing/public",
 			"!**/apps/profile/public/index.html",
+			"!**/apps/lms/public/games",
 			"!**/packages/api/src/srs/vectors",
 			"!assets/videos",
 			"!plans/reports/**/*.html",
-			"!.cursor/skills"
+			"!.cursor/skills",
+			"!.claude/skills",
+			"!_templates/**/*.html",
+			"!docs/**/preview.html",
+			"!docs/_shared/kg"
 		]
 	},
 	"formatter": {

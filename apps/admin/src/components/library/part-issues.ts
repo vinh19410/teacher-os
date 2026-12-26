@@ -13,6 +13,13 @@ import type {
 const MESSAGE_LABELS: ReadonlyArray<[RegExp, string]> = [
 	[/passage required/i, "Cần có đoạn văn (passage)."],
 	[/at least one question/i, "Cần ít nhất một câu hỏi có nội dung câu hỏi."],
+	[/question stem required/i, "Cần ít nhất một câu hỏi có nội dung."],
+	[/stem required when ready/i, "Câu hỏi chưa có nội dung."],
+	[/answer required when ready/i, "Thiếu đáp án cho câu hỏi."],
+	[
+		/gap question requires exactly one blank/i,
+		"Câu điền từ cần đúng một ô trống (____).",
+	],
 	[/audio required/i, "Chưa có file audio cho part này."],
 	[/https image required/i, "Ảnh diagram/map bắt buộc là URL https hợp lệ."],
 	[/pin required/i, "Câu này chưa đặt ghim trên ảnh."],
@@ -24,7 +31,24 @@ const MESSAGE_LABELS: ReadonlyArray<[RegExp, string]> = [
 	],
 	[
 		/bank must have 2/i,
-		"Ngân hàng đáp án cần 2–8 mục và phủ mọi câu trùng khớp.",
+		"Ngân hàng đáp án cần 2–20 mục và phủ các câu trùng khớp.",
+	],
+	[
+		/mcq_many requires at least 2 options/i,
+		"Câu chọn nhiều đáp án cần ít nhất 2 lựa chọn.",
+	],
+	[
+		/mcq_many answer must be a/i,
+		"Đáp án chọn nhiều phải trỏ tới một lựa chọn A–H có nội dung.",
+	],
+	[
+		/mcq_many requires answerSet/i,
+		"Các câu chọn nhiều đáp án cần thuộc một cụm đáp án chung (answerSet).",
+	],
+	[/mcq options must have/i, "Câu trắc nghiệm cần từ 2 đến 4 lựa chọn."],
+	[
+		/mcq answer must be within opts/i,
+		"Đáp án trắc nghiệm phải nằm trong số lựa chọn hiện có của câu.",
 	],
 	[
 		/answer must be a label/i,
@@ -64,6 +88,32 @@ const MESSAGE_LABELS: ReadonlyArray<[RegExp, string]> = [
 		"Các câu cùng khóa tập đáp án phải nằm trong một nhóm.",
 	],
 	[/missing part/i, "Thiếu part — chưa có nội dung ở slot này."],
+	[
+		/at least one part is required/i,
+		"Cần ít nhất 1 part có nội dung để xuất bản bộ đề.",
+	],
+	[/duplicate part/i, "Part bị trùng lặp trong bộ đề."],
+	[/classify supports at most/i, "Dạng phân loại cột hỗ trợ tối đa 8 cột."],
+	[
+		/column title is required before example/i,
+		"Tên cột không được để trống khi đã nhập ví dụ mẫu.",
+	],
+	[/column title required/i, "Tên cột không được để trống."],
+	[/column title must be at most/i, "Tên cột tối đa 120 ký tự."],
+	[/column example must be at most/i, "Ví dụ mẫu của cột tối đa 79 ký tự."],
+	[/duplicate classify column title/i, "Tên cột bị trùng nhau."],
+	[
+		/classify (parts|prompts|exercises) cannot mix/i,
+		"Dạng phân loại cột không thể trộn với dạng câu hỏi khác trong cùng một nhóm/phần.",
+	],
+	[
+		/classify questions require/i,
+		"Câu phân loại cột chỉ dùng trong nhóm/phần dạng Phân loại cột.",
+	],
+	[
+		/classify answer must be/i,
+		"Đáp án phân loại cột phải nằm trong danh sách cột A–H hiện có.",
+	],
 ];
 
 /** Dịch message thô của schema sang tiếng Việt; null khi không khớp rule nào. */
@@ -96,6 +146,9 @@ const FIELD_LABELS: Record<string, string> = {
 	title: "Tiêu đề",
 	part: "Part",
 	source: "Nguồn",
+	opts: "Lựa chọn",
+	answer: "Đáp án",
+	answerSet: "Cụm đáp án",
 };
 
 /**

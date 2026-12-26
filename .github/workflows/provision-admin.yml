@@ -1,0 +1,132 @@
+# Workflow audit, dry-run và bootstrap/promote tài khoản quản trị trên Cloudflare D1
+# mà không mở lại lỗ hổng tự đăng ký bằng mật khẩu (#908).
+#
+# Ràng buộc an toàn (test gate: scripts/ci-workflow.test.mjs):
+# - Chỉ chạy bằng manual workflow_dispatch; không trigger tự động.
+# - Mặc định ở chế độ audit (read-only trên staging).
+# - Chế độ apply lên production yêu cầu gõ xác nhận chính xác "prod" vào confirm_prod
+#   và chạy dưới GitHub Environment "production".
+# - Mật khẩu bootstrap CHỈ lấy từ GitHub Environment secret ADMIN_BOOTSTRAP_PASSWORD
+#   (tuyệt đối không nhận qua workflow input).
+# - Serialize với deploy qua cùng concurrency group deploy-staging / deploy-production.
+# - Quyền contents: read ở cấp top-level; không upload artifact chứa backup.
+# - Repo PUBLIC: luôn truyền --public-logs để che email/UUID nội bộ trên log.
+name: Provision Admin Account
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Môi trường đích: staging hoặc prod"
+        type: choice
+        options:
+          - staging
+          - prod
+        default: staging
+        required: true
+      mode:
+        description: "Chế độ: audit (chỉ đọc), dry-run (xem kế hoạch), apply (ghi D1 + thu hồi session cũ)"
+        type: choice
+        options:
+          - audit
+          - dry-run
+          - apply
+        default: audit
+        required: true
+      email:
+        description: "Email tài khoản admin cần kiểm tra hoặc cấp quyền (bắt buộc với dry-run/apply)"
+        type: string
+        required: false
+        default: ""
+      display_name:
+        description: "Tên hiển thị (để trống: giữ nguyên tên cũ nếu đã có tài khoản, hoặc mặc định 'Quản trị viên' khi tạo mới)"
+        type: string
+        required: false
+        default: ""
+      confirm_prod:
+        description: "Gõ đúng chữ 'prod' để xác nhận khi chạy stage=prod & mode=apply"
+        type: string
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy-${{ inputs.stage == 'staging' && 'staging' || 'production' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  provision-admin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.stage == 'staging' && 'staging' || 'production' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-workspace
+
+      - name: Validate inputs and safety gate
+        env:
+          STAGE: ${{ inputs.stage }}
+          PROVISION_MODE: ${{ inputs.mode }}
+          TARGET_EMAIL: ${{ inputs.email }}
+          CONFIRM_PROD: ${{ inputs.confirm_prod }}
+          ADMIN_EMAILS: ${{ vars.ADMIN_EMAILS }}
+          ADMIN_BOOTSTRAP_PASSWORD: ${{ secrets.ADMIN_BOOTSTRAP_PASSWORD }}
+        run: |
+          if [ "$STAGE" = "prod" ] && [ "$PROVISION_MODE" = "apply" ]; then
+            if [ "$CONFIRM_PROD" != "prod" ]; then
+              echo "::error::Mode 'apply' lên prod bắt buộc phải gõ đúng chữ 'prod' trong confirm_prod."
+              exit 1
+            fi
+          fi
+          if [ "$PROVISION_MODE" != "audit" ]; then
+            if [ -z "${TARGET_EMAIL// }" ]; then
+              echo "::error::Mode '$PROVISION_MODE' bắt buộc phải nhập email."
+              exit 1
+            fi
+            if [ -z "${ADMIN_EMAILS// }" ]; then
+              echo "::error::Thiếu biến ADMIN_EMAILS trong GitHub Environment '$STAGE'."
+              exit 1
+            fi
+          fi
+          if [ "$PROVISION_MODE" != "audit" ] && [ -n "$ADMIN_BOOTSTRAP_PASSWORD" ]; then
+            trimmed_pw="$(printf '%s' "$ADMIN_BOOTSTRAP_PASSWORD" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            if [ "${#trimmed_pw}" -lt 8 ]; then
+              echo "::error::Secret ADMIN_BOOTSTRAP_PASSWORD phải dài tối thiểu 8 ký tự."
+              exit 1
+            fi
+          fi
+
+      - name: Run admin account provisioning
+        working-directory: packages/auth
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ADMIN_BOOTSTRAP_PASSWORD: ${{ secrets.ADMIN_BOOTSTRAP_PASSWORD }}
+          ADMIN_EMAILS: ${{ vars.ADMIN_EMAILS }}
+          STAGE: ${{ inputs.stage }}
+          PROVISION_MODE: ${{ inputs.mode }}
+          TARGET_EMAIL: ${{ inputs.email }}
+          DISPLAY_NAME: ${{ inputs.display_name }}
+          CONFIRM_PROD: ${{ inputs.confirm_prod }}
+        run: |
+          set -euo pipefail
+          args=(
+            --d1
+            --stage "$STAGE"
+            --mode "$PROVISION_MODE"
+            --public-logs
+          )
+          if [ -n "${TARGET_EMAIL// }" ]; then
+            args+=(--email "$TARGET_EMAIL")
+          fi
+          if [ "$PROVISION_MODE" != "audit" ] && [ -n "${DISPLAY_NAME// }" ]; then
+            args+=(--name "$DISPLAY_NAME")
+          fi
+          if [ "$STAGE" = "prod" ] && [ "$PROVISION_MODE" = "apply" ]; then
+            args+=(--allow-prod --confirm-prod "$CONFIRM_PROD" --backup-dir /tmp/provision-admin-prod)
+          elif [ "$PROVISION_MODE" = "apply" ]; then
+            args+=(--backup-dir /tmp/provision-admin-staging)
+          fi
+          pnpm exec tsx scripts/provision-admin.ts "${args[@]}"

@@ -1,3 +1,4 @@
+import { placementCommentSuggestInputSchema } from "@teacher-os/api/contracts";
 import {
 	LEAD_PAGE_SIZE,
 	LEAD_STATUSES,
@@ -6,26 +7,74 @@ import {
 	leadPatchSchema,
 	leadQuerySchema,
 } from "@teacher-os/api/lead-contracts";
-import { canAccessFinance } from "@teacher-os/auth/role";
+import {
+	placementSubmissionDraftPatchSchema,
+	placementTeacherGradeSchema,
+} from "@teacher-os/api/placement-test-contracts";
+import type { Mailer } from "@teacher-os/auth/mail/mailer";
+import { canAccessFinance, canPublishGrade } from "@teacher-os/auth/role";
 import { lead } from "@teacher-os/db/schema/lead";
-import { and, count, desc, eq, sql } from "drizzle-orm";
+import { placementTestSubmission } from "@teacher-os/db/schema/placement-test";
+import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { Db, KernelCtx } from "../app";
+import {
+	type CommentSuggestionRateLimiter,
+	createCommentSuggestionRateLimiter,
+} from "../lib/comment-suggestion/rate-limit";
+import { suggestPlacementCommentResponse } from "../lib/comment-suggestion/service";
+import type { CommentSuggester } from "../lib/comment-suggestion/suggester";
+import type { MediaStore } from "../lib/media-store";
+import type { PlacementAiGrader } from "../lib/placement-ai/grader";
+import {
+	findLatestSubmissionForLead,
+	getPlacementSubmissionDetailResponse,
+	getPlacementSubmissionMediaResponse,
+	gradePlacementSubmissionResponse,
+	retryPlacementSubmissionAiResponse,
+	savePlacementSubmissionDraftResponse,
+} from "../lib/placement-submission-service";
 
 type Env = { Variables: { kernelCtx: KernelCtx } };
 type LeadContext = Context<Env>;
 
+export interface LeadRouteDeps {
+	getDb(): Db;
+	getMediaStore?(): MediaStore | undefined;
+	/** #730: grader nháp AI placement (vắng → retry trả 503). */
+	getPlacementAiGrader?(): PlacementAiGrader | undefined;
+	/** #1180: gợi ý nhận xét tổng quan AI on-demand (zero DB mutation). */
+	getCommentSuggester?(): CommentSuggester | undefined;
+	commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+	now?: () => Date;
+	runInBackground?(promise: Promise<unknown>): void;
+	/** #730: gửi link kết quả cho học viên khi chốt (vắng → `skipped`). */
+	mailer?: Mailer;
+	/** #730: origin profile đầu tiên dựng link kết quả tuyệt đối. */
+	leadOrigins?: string[];
+	/** Origin portal học viên cho link chi tiết trong email kết quả. */
+	studentOrigin?: string;
+}
+
 /**
- * API giáo viên cho lead (#506 phase 3, #524) — mount TRONG kernelRoutes
+ * API giáo viên cho lead (#506 phase 3, #524, #721) — mount TRONG kernelRoutes
  * (`kernel.route("/leads", …)`) để thừa hưởng Origin guard + session
- * bootstrap, và tự gắn role gate `canAccessFinance(ctx.role)` (chỉ
- * `teacher`/`owner`/`admin` được đọc/sửa PII của lead; `ta` và `class_teacher`
- * bị 403 `leads-forbidden`). Lead org khác ⇒ 404 (không lộ tồn tại).
- *
- * Response KHÔNG trả `ipHash` (vết chống spam là nội bộ).
+ * bootstrap, và tự gắn role gate `canAccessFinance(ctx.role)`. Lead org khác ⇒ 404.
+ * Response KHÔNG trả `ipHash` hay `uploadTokenHash`.
  */
-export function leadRoutes(deps: { getDb(): Db }) {
+export function leadRoutes(
+	deps: LeadRouteDeps,
+	options?: {
+		commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+	},
+) {
 	const routes = new Hono<Env>();
+	const commentSuggestionRateLimiter =
+		options?.commentSuggestionRateLimiter ??
+		deps.commentSuggestionRateLimiter ??
+		createCommentSuggestionRateLimiter({
+			now: deps.now ? () => deps.now?.().getTime() ?? Date.now() : undefined,
+		});
 
 	routes.use("*", async (c, next) => {
 		const ctx = c.get("kernelCtx");
@@ -35,8 +84,12 @@ export function leadRoutes(deps: { getDb(): Db }) {
 		}
 		return next();
 	});
+
 	/** Map row DB → LeadRow wire (timestamps ISO, bỏ ipHash). */
-	function toLeadRow(row: typeof lead.$inferSelect): LeadRow {
+	function toLeadRow(
+		row: typeof lead.$inferSelect,
+		subMeta?: { status: "pending_grading" | "graded" },
+	): LeadRow {
 		return {
 			id: row.id,
 			name: row.name,
@@ -53,12 +106,30 @@ export function leadRoutes(deps: { getDb(): Db }) {
 			source: row.source,
 			status: row.status,
 			submitCount: row.submitCount,
+			hasPlacementSubmission: subMeta !== undefined,
+			placementSubmissionStatus: subMeta ? subMeta.status : null,
 			createdAt: row.createdAt.toISOString(),
 			updatedAt: row.updatedAt.toISOString(),
 			statusChangedAt: row.statusChangedAt
 				? row.statusChangedAt.toISOString()
 				: null,
 		};
+	}
+
+	async function loadOwnedLeadAndLatestSubmission(
+		db: Db,
+		orgId: string,
+		leadId: string,
+	) {
+		const [leadRow] = await db
+			.select()
+			.from(lead)
+			.where(and(eq(lead.id, leadId), eq(lead.orgId, orgId)))
+			.limit(1);
+		if (!leadRow) return null;
+
+		const sub = await findLatestSubmissionForLead(db, orgId, leadRow.id);
+		return { leadRow, sub };
 	}
 
 	routes.get("/", async (c: LeadContext) => {
@@ -77,8 +148,6 @@ export function leadRoutes(deps: { getDb(): Db }) {
 		const db = deps.getDb();
 		const orgWhere = eq(lead.orgId, ctx.orgId);
 
-		// `q`: lower(name) LIKE hoặc phone LIKE — escape % _ \ (mẫu
-		// buildNotificationQFilter #454). Phone giữ nguyên case (số).
 		const trimmedQ = q?.trim() ?? "";
 		const pattern = `%${trimmedQ.toLowerCase().replace(/[\\%_]/g, "\\$&")}%`;
 		const qWhere =
@@ -89,15 +158,13 @@ export function leadRoutes(deps: { getDb(): Db }) {
 				)`
 				: undefined;
 
-		// counts (chip trạng thái): tính trên q, KHÔNG áp status — 1 query
-		// GROUP BY (tránh N+1), kèm tổng "all".
 		const countWhere = and(orgWhere, qWhere);
 		const rowWhere = and(
 			countWhere,
 			status ? eq(lead.status, status) : undefined,
 		);
 
-		const [rows, totalRows, statusGroups] = await Promise.all([
+		const [rows, totalRows, statusGroups] = await db.batch([
 			db
 				.select()
 				.from(lead)
@@ -112,6 +179,37 @@ export function leadRoutes(deps: { getDb(): Db }) {
 				.where(countWhere)
 				.groupBy(lead.status),
 		]);
+
+		const subMetaByLeadId = new Map<
+			string,
+			{ status: "pending_grading" | "graded" }
+		>();
+		if (rows.length > 0) {
+			const subRows = await db
+				.select({
+					leadId: placementTestSubmission.leadId,
+					status: placementTestSubmission.status,
+				})
+				.from(placementTestSubmission)
+				.where(
+					and(
+						eq(placementTestSubmission.orgId, ctx.orgId),
+						inArray(
+							placementTestSubmission.leadId,
+							rows.map((r) => r.id),
+						),
+					),
+				)
+				.orderBy(
+					desc(placementTestSubmission.submittedAt),
+					desc(placementTestSubmission.id),
+				);
+			for (const sr of subRows) {
+				if (sr.leadId && !subMetaByLeadId.has(sr.leadId)) {
+					subMetaByLeadId.set(sr.leadId, { status: sr.status });
+				}
+			}
+		}
 
 		const total = totalRows[0]?.total ?? 0;
 		const counts: Record<(typeof LEAD_STATUSES)[number] | "all", number> = {
@@ -131,7 +229,7 @@ export function leadRoutes(deps: { getDb(): Db }) {
 		counts.all = all;
 
 		const response: LeadListResponse = {
-			rows: rows.map(toLeadRow),
+			rows: rows.map((row) => toLeadRow(row, subMetaByLeadId.get(row.id))),
 			total,
 			page,
 			pageSize: LEAD_PAGE_SIZE,
@@ -155,15 +253,12 @@ export function leadRoutes(deps: { getDb(): Db }) {
 		if (!parsedBody.success) return c.json({ error: "invalid body" }, 400);
 
 		const db = deps.getDb();
-		// param() trả string | undefined trên Context generic — rỗng ⇒ không
-		// match ⇒ 404 (cùng semantics).
 		const leadId = c.req.param("id") ?? "";
 		const [existing] = await db
 			.select()
 			.from(lead)
 			.where(and(eq(lead.id, leadId), eq(lead.orgId, ctx.orgId)))
 			.limit(1);
-		// Org khác / không tồn tại — cùng 404, không lộ tồn tại (IDOR).
 		if (!existing) {
 			return c.json({ error: "LEAD_NOT_FOUND", code: "LEAD_NOT_FOUND" }, 404);
 		}
@@ -184,6 +279,242 @@ export function leadRoutes(deps: { getDb(): Db }) {
 			return c.json({ error: "LEAD_NOT_FOUND", code: "LEAD_NOT_FOUND" }, 404);
 		}
 		return c.json(toLeadRow(updated));
+	});
+
+	routes.get("/:id/placement-submission", async (c: LeadContext) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+
+		const leadId = c.req.param("id") ?? "";
+		const db = deps.getDb();
+		const loaded = await loadOwnedLeadAndLatestSubmission(
+			db,
+			ctx.orgId,
+			leadId,
+		);
+		if (!loaded) {
+			return c.json({ error: "LEAD_NOT_FOUND", code: "LEAD_NOT_FOUND" }, 404);
+		}
+		if (!loaded.sub) {
+			return c.json(
+				{
+					error: "PLACEMENT_SUBMISSION_NOT_FOUND",
+					code: "PLACEMENT_SUBMISSION_NOT_FOUND",
+				},
+				404,
+			);
+		}
+
+		return getPlacementSubmissionDetailResponse(
+			c,
+			deps,
+			{ kind: "lead", row: loaded.leadRow },
+			loaded.sub,
+		);
+	});
+
+	/**
+	 * #730: chấm (lại) nháp AI — khi `none|failed|drafted` và bài có việc để
+	 * chấm; CAS về `processing` rồi chạy nền. Đang chạy / không có gì để chấm
+	 * / kết quả đã chốt (không đổi thứ học viên đã nhận) → 409.
+	 */
+	routes.post("/:id/placement-submission/ai-retry", async (c: LeadContext) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+
+		const db = deps.getDb();
+		const loaded = await loadOwnedLeadAndLatestSubmission(
+			db,
+			ctx.orgId,
+			c.req.param("id") ?? "",
+		);
+		if (!loaded) {
+			return c.json({ error: "LEAD_NOT_FOUND", code: "LEAD_NOT_FOUND" }, 404);
+		}
+		if (!loaded.sub) {
+			return c.json(
+				{
+					error: "PLACEMENT_SUBMISSION_NOT_FOUND",
+					code: "PLACEMENT_SUBMISSION_NOT_FOUND",
+				},
+				404,
+			);
+		}
+
+		return retryPlacementSubmissionAiResponse(
+			c,
+			deps,
+			{ kind: "lead", row: loaded.leadRow },
+			loaded.sub,
+		);
+	});
+
+	/**
+	 * #1180: gợi ý nhận xét tổng quan AI on-demand cho bài Placement (zero DB mutation).
+	 */
+	routes.post(
+		"/:id/placement-submission/suggest-comment",
+		async (c: LeadContext) => {
+			const ctx = c.get("kernelCtx");
+			if (!ctx) return c.json({ error: "unauthorized" }, 401);
+			if (!canPublishGrade(ctx.role)) {
+				return c.json(
+					{ error: "placement-forbidden", code: "placement-forbidden" },
+					403,
+				);
+			}
+
+			let rawBody: unknown;
+			try {
+				rawBody = await c.req.raw.json();
+			} catch {
+				return c.json({ error: "invalid body" }, 400);
+			}
+			const parsedBody = placementCommentSuggestInputSchema.safeParse(rawBody);
+			if (!parsedBody.success) {
+				return c.json({ error: "invalid body" }, 400);
+			}
+
+			const loaded = await loadOwnedLeadAndLatestSubmission(
+				deps.getDb(),
+				ctx.orgId,
+				c.req.param("id") ?? "",
+			);
+			if (!loaded) {
+				return c.json({ error: "LEAD_NOT_FOUND", code: "LEAD_NOT_FOUND" }, 404);
+			}
+			if (!loaded.sub) {
+				return c.json(
+					{
+						error: "PLACEMENT_SUBMISSION_NOT_FOUND",
+						code: "PLACEMENT_SUBMISSION_NOT_FOUND",
+					},
+					404,
+				);
+			}
+
+			return suggestPlacementCommentResponse(
+				c,
+				{
+					getCommentSuggester: deps.getCommentSuggester,
+					commentSuggestionRateLimiter,
+				},
+				{
+					userId: ctx.userId,
+					sub: loaded.sub,
+					input: parsedBody.data,
+				},
+			);
+		},
+	);
+
+	routes.get("/:id/placement-submission/media", async (c: LeadContext) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+
+		const leadId = c.req.param("id") ?? "";
+		const loaded = await loadOwnedLeadAndLatestSubmission(
+			deps.getDb(),
+			ctx.orgId,
+			leadId,
+		);
+		if (!loaded) {
+			return c.json({ error: "LEAD_NOT_FOUND", code: "LEAD_NOT_FOUND" }, 404);
+		}
+		if (!loaded.sub) {
+			return c.json({ error: "not found" }, 404);
+		}
+
+		return getPlacementSubmissionMediaResponse(c, deps, loaded.sub);
+	});
+
+	routes.patch("/:id/placement-submission/draft", async (c: LeadContext) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+
+		let rawBody: unknown;
+		try {
+			rawBody = await c.req.raw.json();
+		} catch {
+			return c.json({ error: "invalid body" }, 400);
+		}
+		const parsedBody = placementSubmissionDraftPatchSchema.safeParse(rawBody);
+		if (!parsedBody.success) {
+			return c.json({ error: "invalid body" }, 400);
+		}
+
+		const db = deps.getDb();
+		const leadId = c.req.param("id") ?? "";
+		const loaded = await loadOwnedLeadAndLatestSubmission(
+			db,
+			ctx.orgId,
+			leadId,
+		);
+		if (!loaded) {
+			return c.json({ error: "LEAD_NOT_FOUND", code: "LEAD_NOT_FOUND" }, 404);
+		}
+		if (!loaded.sub) {
+			return c.json(
+				{
+					error: "PLACEMENT_SUBMISSION_NOT_FOUND",
+					code: "PLACEMENT_SUBMISSION_NOT_FOUND",
+				},
+				404,
+			);
+		}
+
+		return savePlacementSubmissionDraftResponse(
+			c,
+			deps,
+			ctx,
+			loaded.sub,
+			parsedBody.data,
+		);
+	});
+
+	routes.patch("/:id/placement-submission", async (c: LeadContext) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+
+		let rawBody: unknown;
+		try {
+			rawBody = await c.req.raw.json();
+		} catch {
+			return c.json({ error: "invalid body" }, 400);
+		}
+		const parsedBody = placementTeacherGradeSchema.safeParse(rawBody);
+		if (!parsedBody.success) {
+			return c.json({ error: "invalid body" }, 400);
+		}
+
+		const db = deps.getDb();
+		const leadId = c.req.param("id") ?? "";
+		const loaded = await loadOwnedLeadAndLatestSubmission(
+			db,
+			ctx.orgId,
+			leadId,
+		);
+		if (!loaded) {
+			return c.json({ error: "LEAD_NOT_FOUND", code: "LEAD_NOT_FOUND" }, 404);
+		}
+		if (!loaded.sub) {
+			return c.json(
+				{
+					error: "PLACEMENT_SUBMISSION_NOT_FOUND",
+					code: "PLACEMENT_SUBMISSION_NOT_FOUND",
+				},
+				404,
+			);
+		}
+
+		return gradePlacementSubmissionResponse(
+			c,
+			deps,
+			ctx,
+			{ kind: "lead", row: loaded.leadRow },
+			loaded.sub,
+			parsedBody.data,
+		);
 	});
 
 	return routes;

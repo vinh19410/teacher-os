@@ -4,12 +4,20 @@ import {
 	notFound,
 	useNavigate,
 } from "@tanstack/react-router";
+import { classTypeUsesBand } from "@teacher-os/api/contracts";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
+import { CopyPlus } from "lucide-react";
 import { type ChangeEvent, useRef, useState } from "react";
 import { AddLessonModal } from "@/components/modals/add-lesson-modal";
 import { AddModuleModal } from "@/components/modals/add-module-modal";
+import { DuplicateSyllabusModal } from "@/components/modals/duplicate-syllabus-modal";
 import { EditLessonModal } from "@/components/modals/edit-lesson-modal";
 import { EditModuleModal } from "@/components/modals/edit-module-modal";
 import { SyllabusImportPreview } from "@/components/syllabus/import-preview";
+import { LessonBankMaterialsBadge } from "@/components/syllabus/lesson-bank-materials-badge";
 import {
 	isTestSessionKind,
 	LessonKindBadge,
@@ -27,11 +35,13 @@ import { PageHead } from "@/components/ui/page-head";
 import { Progress } from "@/components/ui/progress";
 import { SectionLabel } from "@/components/ui/section-label";
 import { Tag } from "@/components/ui/tag";
+import { classSessionProgress } from "@/lib/class-card-stats";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
-import { CLASS_TYPE_LABELS, type Syllabus } from "@/lib/mock-data";
+import { CLASS_TYPE_LABELS, type SyllabusTemplate } from "@/lib/mock-data";
 import { useTemplates } from "@/lib/repos/use-syllabus";
 import {
+	downloadSyllabusSampleXlsx,
 	parseSyllabusFile,
 	type SyllabusImportResult,
 } from "@/lib/syllabus-import";
@@ -50,9 +60,10 @@ export const Route = createFileRoute("/_auth/syllabus/$syllabusId")({
 			</p>
 			<Link
 				to="/syllabus"
-				className="mt-4 inline-block font-medium text-primary text-sm hover:text-primary"
+				className={backButtonVariants({ className: "mt-4" })}
 			>
-				← Về danh sách syllabus
+				<BackButtonIcon />
+				Về danh sách syllabus
 			</Link>
 		</Card>
 	),
@@ -68,14 +79,14 @@ function SyllabusDetailRoute() {
 	if (!sy) {
 		throw notFound();
 	}
-	return <SyllabusDetail sy={sy} kernel={kernel} />;
+	return <SyllabusDetail key={sy.id} sy={sy} kernel={kernel} />;
 }
 
 function SyllabusDetail({
 	sy,
 	kernel,
 }: {
-	sy: Syllabus;
+	sy: SyllabusTemplate;
 	kernel: DirectKernelAction;
 }) {
 	const navigate = useNavigate();
@@ -97,6 +108,7 @@ function SyllabusDetail({
 	);
 	const [parsing, setParsing] = useState(false);
 	const [confirmOverwriteOpen, setConfirmOverwriteOpen] = useState(false);
+	const [duplicateOpen, setDuplicateOpen] = useState(false);
 	const mutations = useSyllabusMutations({
 		target: { kind: "template", syllabusId: sy.id },
 		syllabus: sy,
@@ -144,6 +156,13 @@ function SyllabusDetail({
 
 	return (
 		<div>
+			<Link
+				to="/syllabus"
+				className={backButtonVariants({ className: "mb-4" })}
+			>
+				<BackButtonIcon />
+				Giáo trình
+			</Link>
 			<PageHead
 				kicker={
 					<span className="flex flex-wrap items-center gap-1.5">
@@ -152,18 +171,25 @@ function SyllabusDetail({
 						) : (
 							<Tag>{CLASS_TYPE_LABELS[sy.type]}</Tag>
 						)}
-						<Tag>{sy.level}</Tag>
+						{classTypeUsesBand(sy.type) && sy.level.trim() !== "" && (
+							<Tag>{sy.level}</Tag>
+						)}
 					</span>
 				}
 				title={sy.name}
 				lead={`${sy.description} · Đang dùng ${assigned.length} lớp`}
 				action={
-					<Link
-						to="/syllabus"
-						className="inline-block text-muted-foreground text-sm underline-offset-4 hover:text-foreground hover:underline"
+					<Button
+						type="button"
+						variant="outline"
+						data-testid="syllabus-detail-duplicate-btn"
+						aria-label={`Nhân bản giáo trình ${sy.name}`}
+						disabled={busy || parsing}
+						onClick={() => setDuplicateOpen(true)}
 					>
-						← Giáo trình
-					</Link>
+						<CopyPlus aria-hidden="true" className="size-4" />
+						Nhân bản
+					</Button>
 				}
 			/>
 
@@ -172,15 +198,15 @@ function SyllabusDetail({
 				<StatCard num={String(sy.modules.length)} label="module" />
 			</div>
 
-			<div className="mb-3 flex items-center justify-between">
+			<div className="mb-3 flex flex-wrap items-center justify-between gap-2">
 				<SectionLabel>Nội dung giáo trình</SectionLabel>
-				<div className="flex items-center gap-2">
+				<div className="flex flex-wrap items-center gap-2">
 					{/* Trang này luôn là template (issue #394): import ghi đè luôn
 					    khả dụng — bản copy của lớp không vào được đây nữa. */}
 					<input
 						ref={fileInputRef}
 						type="file"
-						accept=".csv,.xlsx"
+						accept=".xlsx"
 						className="hidden"
 						onChange={onImportFileChange}
 					/>
@@ -188,10 +214,18 @@ function SyllabusDetail({
 						type="button"
 						variant="secondary"
 						size="sm"
+						onClick={downloadSyllabusSampleXlsx}
+					>
+						Tải file mẫu
+					</Button>
+					<Button
+						type="button"
+						variant="secondary"
+						size="sm"
 						disabled={parsing || busy}
 						onClick={() => fileInputRef.current?.click()}
 					>
-						Nhập từ Excel/CSV
+						Nhập từ Excel
 					</Button>
 					<Button
 						variant="secondary"
@@ -300,6 +334,9 @@ function SyllabusDetail({
 											</div>
 											<div className="mt-0.5 text-[11px] text-muted-foreground">
 												{l.materials}
+												<LessonBankMaterialsBadge
+													count={l.bankMaterials?.length ?? 0}
+												/>
 											</div>
 											<div className="mt-[3px] text-muted-foreground text-xs leading-[1.4]">
 												Mục tiêu: {l.objectives}
@@ -350,9 +387,10 @@ function SyllabusDetail({
 						<DataTable
 							headers={["Lớp", "Sĩ số", "Tiến độ", "Trạng thái"]}
 							rows={assigned.map((c) => {
+								const progress = classSessionProgress(c);
 								const cpct =
 									c.sessionsTotal > 0
-										? (c.sessionsDone / c.sessionsTotal) * 100
+										? (progress.elapsed / c.sessionsTotal) * 100
 										: 0;
 								return {
 									onClick: () =>
@@ -462,6 +500,18 @@ function SyllabusDetail({
 					</Button>
 				</div>
 			</Modal>
+			<DuplicateSyllabusModal
+				open={duplicateOpen}
+				source={sy}
+				inUse={assigned.length}
+				onClose={() => setDuplicateOpen(false)}
+				onDuplicated={(newId) =>
+					navigate({
+						to: "/syllabus/$syllabusId",
+						params: { syllabusId: newId },
+					})
+				}
+			/>
 			{mutations.confirmModal}
 		</div>
 	);

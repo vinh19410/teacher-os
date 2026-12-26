@@ -3,6 +3,9 @@ import {
 	type AttendanceStatus,
 	type DailyAttendanceResponse,
 	dailyAttendanceResponseSchema,
+	EXCUSED_SHIFT_QUOTA,
+	type OverdueAttendanceResponse,
+	overdueAttendanceResponseSchema,
 } from "@teacher-os/api/contracts";
 import {
 	isoToLessonWeekday,
@@ -10,15 +13,19 @@ import {
 } from "@teacher-os/api/skeleton";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import {
+	attendanceAbsenceShift,
 	classTable,
 	enrollment,
 	lesson,
 	student,
 } from "@teacher-os/db/schema/index";
-import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { Db, KernelCtx } from "../app";
 import {
+	D1_IN_ARRAY_CHUNK,
+	type OverdueAttendanceBucket,
+	queryOverdueAttendanceBuckets,
 	type ReminderScope,
 	resolveReminderScope,
 } from "./dashboard-reminders";
@@ -26,13 +33,18 @@ import {
 type Env = { Variables: { kernelCtx: KernelCtx } };
 type AttendanceContext = Context<Env>;
 
-/** Chia nhỏ inArray theo ngưỡng 50 để tránh trần bind parameter của Cloudflare D1 (#366 RT-F2). */
-const D1_IN_ARRAY_CHUNK = 50;
+export const DEFAULT_OVERDUE_LIMIT = 50;
+export const MAX_OVERDUE_LIMIT = 100;
+/** 25 cặp (classId, date) = 50 bind params mỗi truy vấn Bước 2 — an toàn dưới trần D1 và ăn trực tiếp `lesson_class_date_idx`. */
+const OVERDUE_BUCKET_BATCH = 25;
+const POSITIVE_INT_PATTERN = /^[1-9]\d*$/;
 
 export interface RawDailyAttendanceRow {
 	lessonId: string;
+	enrollmentId?: string;
 	classId: string;
 	className: string;
+	classStatus: string;
 	studentId: string;
 	studentName: string;
 	time: string;
@@ -41,6 +53,56 @@ export interface RawDailyAttendanceRow {
 	status: string;
 	attendance: string | null;
 	attendanceNote: string | null;
+}
+
+async function loadShiftStatsByEnrollment(
+	db: Db,
+	orgId: string,
+	enrollmentIds: readonly string[],
+): Promise<{
+	usedByEnrollment: Map<string, number>;
+	makeupDateBySourceLessonId: Map<string, string>;
+}> {
+	const unique = [...new Set(enrollmentIds.filter(Boolean))];
+	const usedByEnrollment = new Map<string, number>();
+	const makeupDateBySourceLessonId = new Map<string, string>();
+	if (unique.length === 0) {
+		return { usedByEnrollment, makeupDateBySourceLessonId };
+	}
+	for (let i = 0; i < unique.length; i += D1_IN_ARRAY_CHUNK) {
+		const slice = unique.slice(i, i + D1_IN_ARRAY_CHUNK);
+		const rows = await db
+			.select({
+				enrollmentId: attendanceAbsenceShift.enrollmentId,
+				sourceLessonId: attendanceAbsenceShift.sourceLessonId,
+				makeupDate: attendanceAbsenceShift.makeupDate,
+			})
+			.from(attendanceAbsenceShift)
+			.where(
+				and(
+					eq(attendanceAbsenceShift.orgId, orgId),
+					inArray(attendanceAbsenceShift.enrollmentId, slice),
+				),
+			);
+		for (const r of rows) {
+			usedByEnrollment.set(
+				r.enrollmentId,
+				(usedByEnrollment.get(r.enrollmentId) ?? 0) + 1,
+			);
+			makeupDateBySourceLessonId.set(r.sourceLessonId, r.makeupDate);
+		}
+	}
+	return { usedByEnrollment, makeupDateBySourceLessonId };
+}
+
+function serializeAttendanceForVersion(
+	attendance: AttendanceStatus | null,
+	includeV2: boolean,
+): AttendanceStatus | null {
+	if (!includeV2 && attendance === "excused_shift") {
+		return "excused";
+	}
+	return attendance;
 }
 
 /**
@@ -77,6 +139,24 @@ function coerceDisplayAttendance(
 	return null;
 }
 
+// Cloudflare D1 batch() returns object-keyed rows flattened via Object.keys,
+// so joined columns sharing SQL names (`id`, `name`, `status`) must use unique aliases.
+const DAILY_ATTENDANCE_SELECT_COLS = {
+	lessonId: sql<string>`${lesson.id}`.as("lesson_id"),
+	enrollmentId: lesson.enrollmentId,
+	classId: lesson.classId,
+	className: sql<string>`${classTable.name}`.as("class_name"),
+	classStatus: sql<string>`${classTable.status}`.as("class_status"),
+	studentId: sql<string>`${student.id}`.as("student_id"),
+	studentName: sql<string>`${student.name}`.as("student_name"),
+	time: lesson.time,
+	dur: lesson.dur,
+	date: lesson.date,
+	status: sql<string>`${lesson.status}`.as("lesson_status"),
+	attendance: lesson.attendance,
+	attendanceNote: lesson.attendanceNote,
+};
+
 async function queryDailyRows(
 	db: Db,
 	orgId: string,
@@ -88,24 +168,11 @@ async function queryDailyRows(
 	const legacyMatch = and(isNull(lesson.date), eq(lesson.day, weekday));
 
 	if (classIdsFilter !== undefined) {
-		if (classIdsFilter.length === 0) return [];
-		const chunks: RawDailyAttendanceRow[][] = [];
-		for (let i = 0; i < classIdsFilter.length; i += D1_IN_ARRAY_CHUNK) {
-			const slice = classIdsFilter.slice(i, i + D1_IN_ARRAY_CHUNK);
-			const rows = await db
-				.select({
-					lessonId: lesson.id,
-					classId: lesson.classId,
-					className: classTable.name,
-					studentId: student.id,
-					studentName: student.name,
-					time: lesson.time,
-					dur: lesson.dur,
-					date: lesson.date,
-					status: lesson.status,
-					attendance: lesson.attendance,
-					attendanceNote: lesson.attendanceNote,
-				})
+		const uniqueClassIds = [...new Set(classIdsFilter)];
+		if (uniqueClassIds.length === 0) return [];
+		const buildSliceQuery = (slice: readonly string[]) =>
+			db
+				.select(DAILY_ATTENDANCE_SELECT_COLS)
 				.from(lesson)
 				.innerJoin(
 					classTable,
@@ -131,25 +198,20 @@ async function queryDailyRows(
 						inArray(lesson.classId, [...slice]),
 					),
 				);
-			chunks.push(rows);
+		const queries: ReturnType<typeof buildSliceQuery>[] = [];
+		for (let i = 0; i < uniqueClassIds.length; i += D1_IN_ARRAY_CHUNK) {
+			queries.push(
+				buildSliceQuery(uniqueClassIds.slice(i, i + D1_IN_ARRAY_CHUNK)),
+			);
 		}
+		const [first, ...rest] = queries;
+		if (!first) return [];
+		const chunks = await db.batch([first, ...rest]);
 		return chunks.flat();
 	}
 
 	return db
-		.select({
-			lessonId: lesson.id,
-			classId: lesson.classId,
-			className: classTable.name,
-			studentId: student.id,
-			studentName: student.name,
-			time: lesson.time,
-			dur: lesson.dur,
-			date: lesson.date,
-			status: lesson.status,
-			attendance: lesson.attendance,
-			attendanceNote: lesson.attendanceNote,
-		})
+		.select(DAILY_ATTENDANCE_SELECT_COLS)
 		.from(lesson)
 		.innerJoin(
 			classTable,
@@ -171,6 +233,57 @@ async function queryDailyRows(
 		.where(and(eq(lesson.orgId, orgId), or(datedMatch, legacyMatch)));
 }
 
+async function queryRowsForBuckets(
+	db: Db,
+	orgId: string,
+	buckets: readonly OverdueAttendanceBucket[],
+): Promise<RawDailyAttendanceRow[]> {
+	if (buckets.length === 0) return [];
+	const buildChunkQuery = (batch: readonly OverdueAttendanceBucket[]) => {
+		const pairPredicates = batch.map((b) =>
+			and(eq(lesson.classId, b.classId), eq(lesson.date, b.date)),
+		);
+		return db
+			.select(DAILY_ATTENDANCE_SELECT_COLS)
+			.from(lesson)
+			.innerJoin(
+				classTable,
+				and(eq(classTable.id, lesson.classId), eq(classTable.orgId, orgId)),
+			)
+			.innerJoin(
+				enrollment,
+				and(
+					eq(enrollment.id, lesson.enrollmentId),
+					eq(enrollment.classId, lesson.classId),
+					eq(enrollment.orgId, orgId),
+					eq(enrollment.status, "active"),
+				),
+			)
+			.innerJoin(
+				student,
+				and(eq(student.id, enrollment.studentId), eq(student.orgId, orgId)),
+			)
+			.where(
+				and(
+					eq(lesson.orgId, orgId),
+					eq(classTable.status, "active"),
+					ne(lesson.status, "cancelled"),
+					ne(lesson.status, "holiday"),
+					or(...pairPredicates),
+				),
+			);
+	};
+
+	const queries: ReturnType<typeof buildChunkQuery>[] = [];
+	for (let i = 0; i < buckets.length; i += OVERDUE_BUCKET_BATCH) {
+		queries.push(buildChunkQuery(buckets.slice(i, i + OVERDUE_BUCKET_BATCH)));
+	}
+	const [first, ...rest] = queries;
+	if (!first) return [];
+	const chunks = await db.batch([first, ...rest]);
+	return chunks.flat();
+}
+
 /**
  * Danh sách ca học trong ngày `dateISO` — hàm thuần để test độc lập với HTTP.
  *
@@ -185,7 +298,9 @@ export async function computeDailyAttendance(
 	orgId: string,
 	scope: ReminderScope,
 	dateISO: string,
+	options?: { includeV2?: boolean },
 ): Promise<DailyAttendanceResponse> {
+	const includeV2 = options?.includeV2 ?? false;
 	const rawRows = await queryDailyRows(
 		db,
 		orgId,
@@ -193,6 +308,15 @@ export async function computeDailyAttendance(
 		scope.kind === "assigned" ? scope.classIds : undefined,
 	);
 	const teachingRows = excludeNonTeachingSessions(rawRows, { orgId, dateISO });
+	const shiftStats = includeV2
+		? await loadShiftStatsByEnrollment(
+				db,
+				orgId,
+				teachingRows
+					.map((r) => r.enrollmentId)
+					.filter((id): id is string => Boolean(id)),
+			)
+		: null;
 
 	const datedBuckets = new Map<string, RawDailyAttendanceRow[]>();
 	const legacyBuckets = new Map<string, RawDailyAttendanceRow[]>();
@@ -220,17 +344,38 @@ export async function computeDailyAttendance(
 		);
 		const first = sortedByTime[0];
 		if (!first) continue;
+		const isPaused = first.classStatus !== "active";
+		if (
+			isPaused &&
+			!rows.some((r) => r.status === "completed" || r.status === "absent")
+		) {
+			continue;
+		}
 
 		// Giữ toàn bộ dòng trong bucket (classId, date) để tập lessonId khớp 1-1
 		// với rosterRows của PUT /api/classes/:id/sessions/:date/attendance.
 		const students = [...rows]
-			.map((row) => ({
-				lessonId: row.lessonId,
-				studentId: row.studentId,
-				studentName: row.studentName,
-				attendance: coerceDisplayAttendance(row.status, row.attendance),
-				note: row.attendanceNote ?? "",
-			}))
+			.map((row) => {
+				const coerced = coerceDisplayAttendance(row.status, row.attendance);
+				const attendance = serializeAttendanceForVersion(coerced, includeV2);
+				return {
+					lessonId: row.lessonId,
+					studentId: row.studentId,
+					studentName: row.studentName,
+					attendance,
+					note: row.attendanceNote ?? "",
+					...(includeV2 && shiftStats
+						? {
+								excusedShiftUsed:
+									shiftStats.usedByEnrollment.get(row.enrollmentId ?? "") ?? 0,
+								excusedShiftLimit: EXCUSED_SHIFT_QUOTA,
+								makeupDate:
+									shiftStats.makeupDateBySourceLessonId.get(row.lessonId) ??
+									null,
+							}
+						: {}),
+				};
+			})
 			.sort(
 				(a, b) =>
 					a.studentName.localeCompare(b.studentName, "vi") ||
@@ -244,13 +389,14 @@ export async function computeDailyAttendance(
 			dur: first.dur,
 			mode: "dated",
 			recorded: !rows.some((r) => r.status === "upcoming"),
+			...(isPaused ? { classPaused: true } : {}),
 			students,
 		});
 	}
 
 	for (const rows of legacyBuckets.values()) {
 		const first = rows[0];
-		if (!first) continue;
+		if (first?.classStatus !== "active") continue;
 
 		const byStudent = new Map<string, RawDailyAttendanceRow>();
 		for (const row of rows) {
@@ -287,7 +433,7 @@ export async function computeDailyAttendance(
 	);
 
 	const completed = sessions.filter((s) => s.recorded).length;
-	const pending = sessions.length - completed;
+	const pending = sessions.filter((s) => !s.recorded && !s.classPaused).length;
 
 	return {
 		date: dateISO,
@@ -300,17 +446,147 @@ export async function computeDailyAttendance(
 	};
 }
 
-export function dailyAttendanceRoutes(deps: { getDb(): Db }) {
+/**
+ * Danh sách ca học quá hạn (`date < today` giờ VN) còn tối thiểu 1 dòng
+ * `upcoming` trên lớp `active` — truy vấn 2 bước (bucket từ helper dùng chung →
+ * nạp đủ roster teaching rows theo từng lô 25 cặp `(classId, date)`) kèm guard
+ * TOCTOU để loại bucket đã được chấm xong hoặc bị hủy/tạm dừng giữa 2 bước.
+ */
+export async function computeOverdueAttendance(
+	db: Db,
+	orgId: string,
+	scope: ReminderScope,
+	now: Date = new Date(),
+	limit: number = DEFAULT_OVERDUE_LIMIT,
+	options?: { includeV2?: boolean },
+): Promise<OverdueAttendanceResponse> {
+	const includeV2 = options?.includeV2 ?? false;
+	const safeLimit = Number.isFinite(limit)
+		? Math.min(MAX_OVERDUE_LIMIT, Math.max(1, Math.floor(limit)))
+		: DEFAULT_OVERDUE_LIMIT;
+	const today = vietnamTodayISO(now);
+
+	if (scope.kind === "assigned" && scope.classIds.length === 0) {
+		return { today, totalCount: 0, hasMore: false, sessions: [] };
+	}
+
+	const buckets = await queryOverdueAttendanceBuckets(db, orgId, scope, today);
+	const rawTotalCount = buckets.length;
+	const pageBuckets = buckets.slice(0, safeLimit);
+	if (pageBuckets.length === 0) {
+		return { today, totalCount: 0, hasMore: false, sessions: [] };
+	}
+
+	const rawRows = await queryRowsForBuckets(db, orgId, pageBuckets);
+	const teachingRows = excludeNonTeachingSessions(rawRows, {
+		orgId,
+		dateISO: today,
+	});
+	const shiftStats = includeV2
+		? await loadShiftStatsByEnrollment(
+				db,
+				orgId,
+				teachingRows
+					.map((r) => r.enrollmentId)
+					.filter((id): id is string => Boolean(id)),
+			)
+		: null;
+
+	const rowsByBucket = new Map<string, RawDailyAttendanceRow[]>();
+	for (const row of teachingRows) {
+		if (row.date === null) continue;
+		const key = `${row.classId}\u0000${row.date}`;
+		const list = rowsByBucket.get(key);
+		if (list) list.push(row);
+		else rowsByBucket.set(key, [row]);
+	}
+
+	const sessions: OverdueAttendanceResponse["sessions"] = [];
+	let dropped = 0;
+
+	for (const bucket of pageBuckets) {
+		const key = `${bucket.classId}\u0000${bucket.date}`;
+		const rows = rowsByBucket.get(key);
+		// Guard TOCTOU: giữa Bước 1 và Bước 2 ca có thể đã chấm xong, bị hủy hoặc
+		// lớp vừa bị tạm dừng — bỏ qua và điều chỉnh totalCount tương ứng.
+		if (
+			!rows ||
+			rows.length === 0 ||
+			!rows.some((r) => r.status === "upcoming")
+		) {
+			dropped += 1;
+			continue;
+		}
+		const sortedByTime = [...rows].sort(
+			(a, b) =>
+				a.time.localeCompare(b.time) || a.lessonId.localeCompare(b.lessonId),
+		);
+		const first = sortedByTime[0];
+		if (!first) {
+			dropped += 1;
+			continue;
+		}
+		const students = [...rows]
+			.map((row) => {
+				const coerced = coerceDisplayAttendance(row.status, row.attendance);
+				const attendance = serializeAttendanceForVersion(coerced, includeV2);
+				return {
+					lessonId: row.lessonId,
+					studentId: row.studentId,
+					studentName: row.studentName,
+					attendance,
+					note: row.attendanceNote ?? "",
+					...(includeV2 && shiftStats
+						? {
+								excusedShiftUsed:
+									shiftStats.usedByEnrollment.get(row.enrollmentId ?? "") ?? 0,
+								excusedShiftLimit: EXCUSED_SHIFT_QUOTA,
+								makeupDate:
+									shiftStats.makeupDateBySourceLessonId.get(row.lessonId) ??
+									null,
+							}
+						: {}),
+				};
+			})
+			.sort(
+				(a, b) =>
+					a.studentName.localeCompare(b.studentName, "vi") ||
+					a.lessonId.localeCompare(b.lessonId),
+			);
+
+		sessions.push({
+			date: bucket.date,
+			classId: bucket.classId,
+			className: first.className,
+			time: first.time,
+			dur: first.dur,
+			mode: "dated",
+			recorded: false,
+			students,
+		});
+	}
+
+	const totalCount = Math.max(sessions.length, rawTotalCount - dropped);
+	return {
+		today,
+		totalCount,
+		hasMore: totalCount > sessions.length,
+		sessions,
+	};
+}
+
+export function dailyAttendanceRoutes(deps: { getDb(): Db; now?: () => Date }) {
 	const routes = new Hono<Env>();
 
 	routes.get("/daily", async (c: AttendanceContext) => {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return c.json({ error: "unauthorized" }, 401);
 
+		const now = deps.now ? deps.now() : new Date();
 		const rawDate = c.req.query("date");
 		let dateISO: string;
 		if (rawDate === undefined || rawDate === "") {
-			dateISO = vietnamTodayISO();
+			dateISO = vietnamTodayISO(now);
 		} else {
 			const parsed = parseStartDateStrict(rawDate);
 			if (!parsed) {
@@ -319,13 +595,42 @@ export function dailyAttendanceRoutes(deps: { getDb(): Db }) {
 			dateISO = parsed;
 		}
 
+		const includeV2 = c.req.query("v") === "2";
 		const data = await computeDailyAttendance(
 			deps.getDb(),
 			ctx.orgId,
-			resolveReminderScope(),
+			resolveReminderScope(ctx.role),
 			dateISO,
+			{ includeV2 },
 		);
 		const response = dailyAttendanceResponseSchema.parse(data);
+		return c.json(response);
+	});
+
+	routes.get("/overdue", async (c: AttendanceContext) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+
+		const rawLimit = c.req.query("limit");
+		let limit = DEFAULT_OVERDUE_LIMIT;
+		if (rawLimit !== undefined && rawLimit !== "") {
+			if (!POSITIVE_INT_PATTERN.test(rawLimit)) {
+				return c.json({ error: "invalid limit", reason: "invalid-limit" }, 400);
+			}
+			limit = Math.min(Number(rawLimit), MAX_OVERDUE_LIMIT);
+		}
+
+		const now = deps.now ? deps.now() : new Date();
+		const includeV2 = c.req.query("v") === "2";
+		const data = await computeOverdueAttendance(
+			deps.getDb(),
+			ctx.orgId,
+			resolveReminderScope(ctx.role),
+			now,
+			limit,
+			{ includeV2 },
+		);
+		const response = overdueAttendanceResponseSchema.parse(data);
 		return c.json(response);
 	});
 

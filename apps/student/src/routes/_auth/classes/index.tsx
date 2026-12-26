@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { ACCOUNT_ERROR_CODES } from "@teacher-os/api/contracts";
 import { toast } from "sonner";
 import { StudentPageGate } from "@/components/layout/student-page-gate";
 import Loader from "@/components/loader";
@@ -7,6 +8,7 @@ import { OverviewEmptyState } from "@/components/overview/empty-state";
 import { StudentErrorView } from "@/components/overview/student-error-view";
 import { isHttpError } from "@/lib/query-client";
 import {
+	resolveAcceptEnrollmentErrorMessage,
 	useAcceptClassEnrollment,
 	useStudentOverview,
 } from "@/lib/repos/student";
@@ -27,7 +29,7 @@ function StudentClassesPage() {
 				toast.success("Đã tham gia lớp học thành công!");
 			},
 			onError: (err) => {
-				toast.error(err.message || "Không thể tham gia lớp học");
+				toast.error(resolveAcceptEnrollmentErrorMessage(err));
 			},
 		});
 	};
@@ -42,6 +44,9 @@ function StudentClassesPage() {
 				if (overviewQuery.error) {
 					const err = overviewQuery.error;
 					const code = isHttpError(err) ? err.code : undefined;
+					if (code === ACCOUNT_ERROR_CODES.TEACHER_ON_STUDENT_PORTAL) {
+						return <Loader />;
+					}
 					return (
 						<StudentErrorView
 							code={code}

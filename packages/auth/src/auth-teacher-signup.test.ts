@@ -1,7 +1,8 @@
+import { fileURLToPath } from "node:url";
 import { type Client, createClient } from "@libsql/client";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, type Mock, test, vi } from "vitest";
 import { type Auth, createAuth } from "./index";
 import type { Mailer } from "./mail/mailer";
@@ -10,10 +11,9 @@ import type { Mailer } from "./mail/mailer";
  * Single-org (#513): khi TEACHER_EMAILS khác rỗng, user.create.before chỉ cho
  * phép email trong allowlist tạo tài khoản role `teacher`. Rỗng = không giới hạn.
  */
-const MIGRATIONS_DIR = new URL(
-	"../../../packages/db/src/migrations",
-	import.meta.url,
-).pathname;
+const MIGRATIONS_DIR = fileURLToPath(
+	new URL("../../../packages/db/src/migrations", import.meta.url),
+);
 
 const API_ORIGIN = "http://api.test";
 const ADMIN_ORIGIN = "http://admin.test";
@@ -29,7 +29,7 @@ interface Ctx {
 async function setup(teacherEmails: string[]): Promise<Ctx> {
 	const raw = createClient({ url: "file::memory:" });
 	const libsql = drizzle(raw, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const send = vi.fn().mockResolvedValue(undefined);
 	const auth = createAuth({
 		db: libsql,

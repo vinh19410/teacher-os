@@ -1,5 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useCallback } from "react";
 import { authClient } from "@/lib/auth-client";
+import { HttpError } from "@/lib/kernel-load-state";
+
+export const LINKED_ACCOUNTS_STALE_TIME_MS = 60_000;
+export const linkedAccountsQueryKey = ["auth", "linked-accounts"] as const;
 
 export interface LinkedAccountsState {
 	/** true/false once loaded; null while nothing is known yet. */
@@ -12,33 +17,48 @@ export interface LinkedAccountsState {
 }
 
 export function useLinkedAccounts(): LinkedAccountsState {
-	const [googleLinked, setGoogleLinked] = useState<boolean | null>(null);
-	const [loading, setLoading] = useState(true);
-	const [error, setError] = useState<string | null>(null);
+	const query = useQuery({
+		queryKey: linkedAccountsQueryKey,
+		queryFn: async () => {
+			const { data, error } = await authClient.listAccounts();
+			if (error) {
+				const message =
+					error.message ||
+					error.statusText ||
+					"Không tải được trạng thái liên kết.";
+				const rawError = error as {
+					status?: unknown;
+					code?: unknown;
+					reason?: unknown;
+				};
+				if (typeof rawError.status === "number" && rawError.status > 0) {
+					const code =
+						typeof rawError.code === "string" ? rawError.code : undefined;
+					const reason =
+						typeof rawError.reason === "string" ? rawError.reason : code;
+					throw new HttpError(rawError.status, message, { code, reason });
+				}
+				throw new Error(message);
+			}
+			return (
+				Array.isArray(data) &&
+				data.some((account) => account.providerId === "google")
+			);
+		},
+		staleTime: LINKED_ACCOUNTS_STALE_TIME_MS,
+	});
 
 	const reload = useCallback(async () => {
-		setLoading(true);
-		setError(null);
-		const { data, error } = await authClient.listAccounts();
-		if (error) {
-			setError(
-				error.message ||
-					error.statusText ||
-					"Không tải được trạng thái liên kết.",
-			);
-			setLoading(false);
-			return;
-		}
-		setGoogleLinked(
-			Array.isArray(data) &&
-				data.some((account) => account.providerId === "google"),
-		);
-		setLoading(false);
-	}, []);
+		await query.refetch();
+	}, [query]);
 
-	useEffect(() => {
-		void reload();
-	}, [reload]);
+	const loading = query.isPending || (query.isFetching && query.isError);
+	const error = query.isError
+		? query.error instanceof Error
+			? query.error.message
+			: "Không tải được trạng thái liên kết."
+		: null;
+	const googleLinked = query.isError ? null : (query.data ?? null);
 
 	return { googleLinked, loading, error, reload };
 }

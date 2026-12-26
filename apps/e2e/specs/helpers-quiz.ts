@@ -10,6 +10,7 @@
  * one target row for the student — the minimum surface the student portal
  * overview and the quiz endpoints read.
  */
+import { fileURLToPath } from "node:url";
 import { type Client, createClient } from "@libsql/client";
 import { addDaysISO, vietnamTodayISO } from "./helpers";
 
@@ -21,6 +22,23 @@ export interface QuizSeedQuestion {
 	alts: string;
 	/** Dạng bài riêng của câu (đề trộn dạng) — fallback type prompt. */
 	type?: string;
+	/** Giải thích đáp án riêng của câu (rich text HTML). */
+	explanation?: string;
+	/** Nghĩa tiếng Việt từng câu cho dạng shadowing. */
+	translation?: string;
+}
+
+/** Mirror of `StudentQuizGroup` in contracts for multi-group prompts. */
+export interface QuizSeedGroup {
+	id: string;
+	type: string;
+	instruction: string;
+	startIndex: number;
+	count: number;
+	optionBank: string[];
+	answersInline?: boolean;
+	splitContent?: boolean;
+	dragDrop?: boolean;
 }
 
 export interface QuizSeedPrompt {
@@ -35,11 +53,38 @@ export interface QuizSeedPrompt {
 	/** Đề bài rich-text HTML (#304 — Writing prompt-only cần nội dung đề). */
 	prompt?: string;
 	intro?: string;
+	/** Transcript bài nghe — chỉ lộ ở màn xem lại sau khi nộp. */
+	transcript?: string;
 	/** Cue card Speaking Part 2 (#305) — mặc định "". */
 	cueTopic?: string;
 	/** Bullet cue card, mỗi dòng một ý — mặc định "". */
 	cuePoints?: string;
+	/** Ngân hàng lựa chọn cấp đề — mặc định []. */
+	optionBank?: string[];
+	/** Nhóm câu hỏi có cấu trúc (hướng dẫn và ngân hàng lựa chọn riêng từng nhóm) — mặc định []. */
+	groups?: QuizSeedGroup[];
+	/** Nguồn bài tập (vd `"Track 1.1 · Whole class · 2 min"`). */
+	source?: string;
+	/** Tên file audio hiển thị cho bài Listening. */
+	audioName?: string;
+	/** Object key R2 sau khi upload MP3 qua `PUT /api/assignments/audio`. */
+	audioKey?: string | null;
+	/** Ngày buổi học gắn bài tập (YYYY-MM-DD) — mặc định null. */
+	sessionDate?: string;
 	questions: QuizSeedQuestion[];
+}
+
+export interface QuizSeedStudyPackItem {
+	dayIndex: number;
+	prompt: QuizSeedPrompt;
+}
+
+export interface QuizSeedStudyPack {
+	title: string;
+	startDate?: string;
+	releaseTime?: string;
+	dueTime?: string;
+	items: QuizSeedStudyPackItem[];
 }
 
 export interface QuizSeedLesson {
@@ -57,13 +102,15 @@ export interface QuizFixture {
 	studentId: string;
 	/** Parallel to `prompts`: class_assignment ids, one per prompt. */
 	assignmentIds: string[];
+	/** Parallel to `studyPack.items`: class_assignment ids when studyPack is seeded. */
+	studyPackAssignmentIds?: string[];
 	/** Set when `invitedClassName` was passed. */
 	invitedClassId: string | null;
 }
 
 function openDb(): Client {
 	const c = createClient({
-		url: `file:${new URL("../local.db", import.meta.url).pathname}`,
+		url: `file:${fileURLToPath(new URL("../local.db", import.meta.url))}`,
 	});
 	return c;
 }
@@ -82,6 +129,16 @@ export async function seedQuizFixture(opts: {
 	lessons?: QuizSeedLesson[];
 	/** Second class in the same org with an 'invited' enrollment. */
 	invitedClassName?: string;
+	/** Optional study pack assigned to the seeded class. */
+	studyPack?: QuizSeedStudyPack;
+	/** Optional class metadata overrides; omitted fields keep SQLite schema defaults. */
+	classMeta?: {
+		type?: "ielts" | "communication";
+		level?: string;
+		mode?: string;
+		schedule?: string;
+		startDate?: string;
+	};
 }): Promise<QuizFixture> {
 	const db = openDb();
 	await db.execute("PRAGMA busy_timeout = 5000;");
@@ -98,16 +155,47 @@ export async function seedQuizFixture(opts: {
 				args: [orgId, opts.orgName, now],
 			});
 		}
+		const classCols = ["id", "org_id", "name", "created_at"];
+		const classArgs: (string | number)[] = [
+			classId,
+			orgId,
+			opts.className,
+			now,
+		];
+		const optionalMeta: readonly [string, string | undefined][] = [
+			["type", opts.classMeta?.type],
+			["level", opts.classMeta?.level],
+			["mode", opts.classMeta?.mode],
+			["schedule", opts.classMeta?.schedule],
+			["start_date", opts.classMeta?.startDate],
+		];
+		for (const [col, val] of optionalMeta) {
+			if (val !== undefined) {
+				classCols.push(col);
+				classArgs.push(val);
+			}
+		}
 		await db.execute({
-			sql: "INSERT INTO class (id, org_id, name, created_at) VALUES (?,?,?,?)",
-			args: [classId, orgId, opts.className, now],
+			sql: `INSERT INTO class (${classCols.join(", ")}) VALUES (${classCols.map(() => "?").join(",")})`,
+			args: classArgs,
 		});
 		// onboarding_completed_at is set so the verified student lands straight
 		// on the overview instead of the wizard (wizard is not under test).
+		// placement_prompt_dismissed_at is set too: once any spec publishes the
+		// placement test on the fallback lead org, the prompt modal would cover
+		// the overview for every seeded student (prompt is not under test here).
 		await db.execute({
-			sql: `INSERT INTO student (id, org_id, name, email, onboarding_completed_at, created_at)
-				VALUES (?,?,?,?,?,?)`,
-			args: [studentId, orgId, opts.studentName, opts.studentEmail, now, now],
+			sql: `INSERT INTO student (id, org_id, name, email, onboarding_completed_at, placement_prompt_dismissed_at, created_at)
+				VALUES (?,?,?,?,?,?,?)`,
+			args: [
+				studentId,
+				orgId,
+				opts.studentName,
+				opts.studentEmail,
+				now,
+				now,
+				now,
+			],
 		});
 		const enrollmentId = crypto.randomUUID();
 		await db.execute({
@@ -173,8 +261,8 @@ export async function seedQuizFixture(opts: {
 				sql: `INSERT INTO assignment_prompt (
 						id, org_id, task, genre, skill, part, type, title, band, source,
 						prompt, intro, passage, transcript, cue_topic, cue_points,
-						audio_name, image_url, questions, option_bank, note, status, created_at
-					) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'ready', ?)`,
+						audio_name, audio_key, image_url, questions, option_bank, groups, note, status, created_at
+					) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'ready', ?)`,
 				args: [
 					promptId,
 					orgId,
@@ -186,26 +274,37 @@ export async function seedQuizFixture(opts: {
 					prompt.type,
 					prompt.title,
 					"7.0",
-					"",
+					prompt.source ?? "",
 					// Đề bài (writing prompt-only #304) — mặc định "" như cũ.
 					prompt.prompt ?? "",
 					prompt.intro ?? "",
 					prompt.passage,
-					"",
+					prompt.transcript ?? "",
 					prompt.cueTopic ?? "",
 					prompt.cuePoints ?? "",
-					"",
+					prompt.audioName ?? "",
+					prompt.audioKey ?? null,
 					"",
 					JSON.stringify(prompt.questions),
-					"[]",
+					JSON.stringify(prompt.optionBank ?? []),
+					JSON.stringify(prompt.groups ?? []),
 					prompt.note,
 					now,
 				],
 			});
 			await db.execute({
-				sql: `INSERT INTO class_assignment (id, org_id, class_id, prompt_id, title, due, note, created_at)
-					VALUES (?,?,?,?,?,?, '', ?)`,
-				args: [assignmentId, orgId, classId, promptId, prompt.title, due, now],
+				sql: `INSERT INTO class_assignment (id, org_id, class_id, prompt_id, title, due, note, session_date, created_at)
+					VALUES (?,?,?,?,?,?, '', ?, ?)`,
+				args: [
+					assignmentId,
+					orgId,
+					classId,
+					promptId,
+					prompt.title,
+					due,
+					prompt.sessionDate ?? null,
+					now,
+				],
 			});
 			await db.execute({
 				sql: `INSERT INTO class_assignment_target (id, org_id, assignment_id, student_id, submitted_at)
@@ -215,7 +314,120 @@ export async function seedQuizFixture(opts: {
 			assignmentIds.push(assignmentId);
 		}
 
-		return { orgId, classId, studentId, assignmentIds, invitedClassId };
+		let studyPackAssignmentIds: string[] | undefined;
+		if (opts.studyPack) {
+			const sp = opts.studyPack;
+			const startDate = sp.startDate ?? vietnamTodayISO();
+			const releaseTime = sp.releaseTime ?? "06:00";
+			const dueTime = sp.dueTime ?? "17:00";
+			const packId = crypto.randomUUID();
+			const classPackId = crypto.randomUUID();
+
+			await db.execute({
+				sql: `INSERT INTO study_pack (id, org_id, title, description, level, status, created_at)
+					VALUES (?,?,?, '', '', 'ready', ?)`,
+				args: [packId, orgId, sp.title, now],
+			});
+			await db.execute({
+				sql: `INSERT INTO class_study_pack (id, org_id, class_id, pack_id, title, start_date, release_time, due_time, status, created_at)
+					VALUES (?,?,?,?,?,?,?,?,'active',?)`,
+				args: [
+					classPackId,
+					orgId,
+					classId,
+					packId,
+					sp.title,
+					startDate,
+					releaseTime,
+					dueTime,
+					now,
+				],
+			});
+
+			studyPackAssignmentIds = [];
+			const positionByDay = new Map<number, number>();
+			for (const entry of sp.items) {
+				const itemPos = positionByDay.get(entry.dayIndex) ?? 0;
+				positionByDay.set(entry.dayIndex, itemPos + 1);
+				const itemId = crypto.randomUUID();
+				const promptId = crypto.randomUUID();
+				const assignmentId = `ca_pk_${classPackId}_${itemId}`;
+				const itemDue = addDaysISO(startDate, entry.dayIndex - 1);
+				const availableAtMs = Date.parse(`${itemDue}T${releaseTime}:00+07:00`);
+				const dueAtMs = Date.parse(`${itemDue}T${dueTime}:00+07:00`);
+
+				await db.execute({
+					sql: `INSERT INTO study_pack_item (id, pack_id, day_index, position, source_kind, source_id, note)
+						VALUES (?,?,?,?,'org_prompt',?,'')`,
+					args: [itemId, packId, entry.dayIndex, itemPos, promptId],
+				});
+				await db.execute({
+					sql: `INSERT INTO assignment_prompt (
+							id, org_id, task, genre, skill, part, type, title, band, source,
+							prompt, intro, passage, transcript, cue_topic, cue_points,
+							audio_name, audio_key, image_url, questions, option_bank, groups, note, status, created_at
+						) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'ready', ?)`,
+					args: [
+						promptId,
+						orgId,
+						"task2",
+						"",
+						entry.prompt.skill,
+						entry.prompt.part,
+						entry.prompt.type,
+						entry.prompt.title,
+						"7.0",
+						entry.prompt.source ?? "",
+						entry.prompt.prompt ?? "",
+						entry.prompt.intro ?? "",
+						entry.prompt.passage,
+						entry.prompt.transcript ?? "",
+						entry.prompt.cueTopic ?? "",
+						entry.prompt.cuePoints ?? "",
+						entry.prompt.audioName ?? "",
+						entry.prompt.audioKey ?? null,
+						"",
+						JSON.stringify(entry.prompt.questions),
+						JSON.stringify(entry.prompt.optionBank ?? []),
+						JSON.stringify(entry.prompt.groups ?? []),
+						entry.prompt.note,
+						now,
+					],
+				});
+				await db.execute({
+					sql: `INSERT INTO class_assignment (
+							id, org_id, class_id, prompt_id, title, due, due_at, available_at, class_study_pack_id, note, created_at
+						) VALUES (?,?,?,?,?,?,?,?,?,'',?)`,
+					args: [
+						assignmentId,
+						orgId,
+						classId,
+						promptId,
+						entry.prompt.title,
+						itemDue,
+						Number.isFinite(dueAtMs) ? dueAtMs : null,
+						Number.isFinite(availableAtMs) ? availableAtMs : null,
+						classPackId,
+						now,
+					],
+				});
+				await db.execute({
+					sql: `INSERT INTO class_assignment_target (id, org_id, assignment_id, student_id, submitted_at)
+						VALUES (?,?,?,?, NULL)`,
+					args: [crypto.randomUUID(), orgId, assignmentId, studentId],
+				});
+				studyPackAssignmentIds.push(assignmentId);
+			}
+		}
+
+		return {
+			orgId,
+			classId,
+			studentId,
+			assignmentIds,
+			...(studyPackAssignmentIds ? { studyPackAssignmentIds } : {}),
+			invitedClassId,
+		};
 	} finally {
 		db.close();
 	}

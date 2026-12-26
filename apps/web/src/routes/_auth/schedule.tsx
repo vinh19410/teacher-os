@@ -53,7 +53,7 @@ const VIEW_LABELS: Record<ScheduleView, string> = {
 
 const VIEW_ORDER: ScheduleView[] = ["month", "week", "day"];
 
-export function ScheduleRoute() {
+function ScheduleRoute() {
 	const { data, refresh } = useData();
 	const search = Route.useSearch();
 	const navigate = useNavigate();
@@ -82,7 +82,13 @@ export function ScheduleRoute() {
 		[view, date],
 	);
 	const weekModel = useMemo(
-		() => (view === "week" ? buildWeekModel(data, week.dates) : null),
+		() =>
+			view === "week"
+				? buildWeekModel(
+						{ ...data, classSessions: data.classSessions ?? [] },
+						week.dates,
+					)
+				: null,
 		[view, data, week.dates],
 	);
 
@@ -123,6 +129,15 @@ export function ScheduleRoute() {
 		go(next, date);
 	};
 
+	const hasScheduleSource =
+		data.classes.some((c) => c.status === "active") ||
+		data.events.length > 0 ||
+		(data.holidays?.length ?? 0) > 0 ||
+		data.lessons.some(
+			(l) =>
+				l.date != null && (l.status === "completed" || l.status === "absent"),
+		);
+
 	return (
 		<div>
 			<PageHead
@@ -157,7 +172,7 @@ export function ScheduleRoute() {
 					</div>
 				}
 			/>
-			<div className="mb-4 flex items-center justify-between gap-2">
+			<div className="mb-4 flex flex-wrap items-center justify-between gap-2">
 				<Button
 					variant="outline"
 					onClick={() => step(-1)}
@@ -187,24 +202,27 @@ export function ScheduleRoute() {
 					→
 				</Button>
 			</div>
-			{data.classes.length === 0 && data.events.length === 0 ? (
+			{!hasScheduleSource && (
 				<Card
-					variant="white"
-					className="p-8 text-center"
+					className="mb-4 flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
 					data-testid="schedule-empty-state"
 				>
-					<h2 className="font-semibold text-lg">Chưa có lịch dạy nào</h2>
-					<p className="mx-auto mt-2 max-w-md text-muted-foreground text-sm">
-						Lịch dạy được tự động sắp xếp dựa trên các lớp học đang hoạt động.
-						Hãy tạo lớp học để bắt đầu theo dõi lịch dạy.
-					</p>
-					<div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-						<Button onClick={() => navigate({ to: "/classes" })}>
-							Quản lý lớp học
-						</Button>
+					<div className="min-w-0">
+						<h2 className="font-semibold text-base">Chưa có lịch dạy nào</h2>
+						<p className="mt-0.5 text-muted-foreground text-sm">
+							Lịch dạy được tự động sắp xếp dựa trên các lớp học đang hoạt động.
+							Hãy tạo lớp học để bắt đầu theo dõi lịch dạy.
+						</p>
 					</div>
+					<Button
+						className="shrink-0 self-start sm:self-center"
+						onClick={() => navigate({ to: "/classes" })}
+					>
+						Quản lý lớp học
+					</Button>
 				</Card>
-			) : view === "month" ? (
+			)}
+			{view === "month" ? (
 				<ScheduleMonthView
 					data={data}
 					anchor={date}
@@ -215,6 +233,7 @@ export function ScheduleRoute() {
 					data={data}
 					dateISO={date}
 					onOpenSession={setOpenSession}
+					showEmptyDayNotice={hasScheduleSource}
 				/>
 			) : (
 				weekModel && (
@@ -226,6 +245,7 @@ export function ScheduleRoute() {
 						onRefresh={() => {
 							void refresh();
 						}}
+						showEmptyWeekNotice={hasScheduleSource}
 					/>
 				)
 			)}
@@ -240,6 +260,9 @@ export function ScheduleRoute() {
 					.map((cls) => ({ id: cls.id, name: cls.name }))}
 				onClose={() => setHolidayModalOpen(false)}
 				onApplied={() => {
+					void refresh();
+				}}
+				onRefreshClasses={() => {
 					void refresh();
 				}}
 			/>

@@ -1,6 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import type { LibraryTestCreate } from "@teacher-os/api/library-contracts";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { buttonVariants } from "@teacher-os/ui/components/web-kit/button";
 import { Card } from "@teacher-os/ui/components/web-kit/card";
 import { useMemo, useState } from "react";
@@ -83,11 +87,12 @@ function NewTestRoute() {
 			<div>
 				<Link
 					to="/library/tests"
-					className="text-muted-foreground text-sm underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+					className={backButtonVariants({ className: "mb-3" })}
 				>
-					← Thư viện đề
+					<BackButtonIcon />
+					Thư viện đề
 				</Link>
-				<h1 className="mt-2 font-semibold text-xl">Tạo bộ đề mới</h1>
+				<h1 className="font-semibold text-xl">Tạo bộ đề mới</h1>
 			</div>
 			<Card className="p-5">
 				<TestHeaderForm

@@ -1,3 +1,4 @@
+import { hasClassifyQuestion } from "@teacher-os/api/lib/classify";
 import { QuizNavigator } from "@teacher-os/ui/components/quiz/quiz-navigator";
 import { QuizPaper } from "@teacher-os/ui/components/quiz/quiz-paper";
 import { scrollToQuestion } from "@teacher-os/ui/components/quiz/quiz-question-item";
@@ -6,6 +7,8 @@ import {
 	QuizReadingSplitLayout,
 } from "@teacher-os/ui/components/quiz/quiz-reading-layout";
 import { buttonVariants } from "@teacher-os/ui/components/web-kit/button";
+import type { ReadingAnnotation } from "@teacher-os/ui/lib/reading-annotations";
+import { shouldShowReadingIllustration } from "@teacher-os/ui/lib/study-pack-images";
 import { X } from "lucide-react";
 import {
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -61,6 +64,9 @@ export function TestPreviewOverlay({
 	const [answersByTab, setAnswersByTab] = useState<
 		Record<string, Record<number, string>>
 	>({});
+	const [readingAnnotationsByTab, setReadingAnnotationsByTab] = useState<
+		Record<string, ReadingAnnotation[]>
+	>({});
 	const closeRef = useRef<HTMLButtonElement>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	// Effect mount chỉ chạy 1 lần — onClose đọc qua ref để route re-render
@@ -72,6 +78,7 @@ export function TestPreviewOverlay({
 	useEffect(() => {
 		closeRef.current?.focus();
 		const onKeyDown = (event: globalThis.KeyboardEvent) => {
+			if (event.defaultPrevented) return;
 			if (event.key === "Escape") onCloseRef.current();
 		};
 		document.addEventListener("keydown", onKeyDown);
@@ -89,6 +96,13 @@ export function TestPreviewOverlay({
 	if (!tab) return null;
 	const view = tab.view;
 	const answers = answersByTab[tab.part] ?? {};
+	const hasClassify =
+		view !== null &&
+		hasClassifyQuestion(
+			view.parts.flatMap((part) => part.questions),
+			view.detail.type,
+		);
+	const shuffleSeed = `${testTitle}:${tab.part}`;
 	const splitPane =
 		view !== null && isReadingSplitPane(view.detail.skill, view.detail.passage);
 	const navigator =
@@ -280,9 +294,33 @@ export function TestPreviewOverlay({
 					</div>
 				) : splitPane && navigator ? (
 					<QuizReadingSplitLayout
+						key={tab.part}
 						passage={view.detail.passage}
+						illustrationUrl={
+							shouldShowReadingIllustration({
+								skill: view.detail.skill,
+								type: view.detail.type,
+								parts: view.parts,
+								questions: view.parts.flatMap((part) => part.questions),
+								imageUrl: view.detail.imageUrl,
+							})
+								? view.detail.imageUrl
+								: undefined
+						}
+						illustrationAlt={
+							tab.label ? `Hình minh hoạ ${tab.label}` : "Hình minh hoạ bài đọc"
+						}
 						navigator={navigator}
 						fillParent
+						annotations={{
+							mode: "edit",
+							items: readingAnnotationsByTab[tab.part] ?? [],
+							onChange: (next) =>
+								setReadingAnnotationsByTab((previous) => ({
+									...previous,
+									[tab.part]: next,
+								})),
+						}}
 					>
 						<div className="mx-auto w-full max-w-[720px]">
 							<QuizPaper
@@ -291,19 +329,23 @@ export function TestPreviewOverlay({
 								answers={answers}
 								onAnswer={handleAnswer}
 								currentQuestion={currentQuestion}
+								shuffleSeed={shuffleSeed}
 								hidePassage
 							/>
 						</div>
 					</QuizReadingSplitLayout>
 				) : (
 					<>
-						<main className="mx-auto w-full max-w-[720px] flex-1 px-4 py-6">
+						<main
+							className={`mx-auto w-full flex-1 px-4 py-6 ${hasClassify ? "max-w-[960px]" : "max-w-[720px]"}`}
+						>
 							<QuizPaper
 								detail={view.detail}
 								parts={view.parts}
 								answers={answers}
 								onAnswer={handleAnswer}
 								currentQuestion={currentQuestion}
+								shuffleSeed={shuffleSeed}
 							/>
 						</main>
 						{navigator}

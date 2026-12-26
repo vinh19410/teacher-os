@@ -6,6 +6,11 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
+import {
+	isStudentOrgMismatchError,
+	isTeacherOnStudentPortalError,
+	redirectToLoginForWrongRole,
+} from "@/lib/query-client";
 
 /** Debounce autosave PATCH (RT#7) — 600ms sau lần gõ cuối. */
 export const QUIZ_AUTOSAVE_DEBOUNCE_MS = 600;
@@ -27,7 +32,11 @@ export const quizAttemptEssayMirrorKey = (attemptId: string): string =>
 export type QuizSaveState = "saving" | "saved" | "error";
 
 /** Lý do dừng hàng đợi autosave — mỗi lý do có luồng xử lý riêng (RT#11). */
-export type QuizAttemptHaltReason = "auth" | "submitted" | "finalized";
+export type QuizAttemptHaltReason =
+	| "auth"
+	| "submitted"
+	| "org_mismatch"
+	| "finalized";
 
 export interface QuizAttemptSnapshot {
 	revision: number;
@@ -44,10 +53,22 @@ export type QuizAnswerSender = (
 
 type MirrorStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-interface MirrorPayload {
+interface MirrorPayloadV2 {
+	v: 2;
 	t: number;
 	answers: Record<string, string>;
+	base: Record<string, string>;
+	sent?: Record<string, string[]>;
 }
+
+interface ParsedMirror {
+	version: 1 | 2;
+	answers: Record<string, string>;
+	base: Record<string, string>;
+	sent: Record<string, string[]>;
+}
+
+const MAX_UNCONFIRMED_SENT_PER_KEY = 3;
 
 interface QuizAttemptStoreOptions {
 	attemptId: string;
@@ -58,6 +79,10 @@ interface QuizAttemptStoreOptions {
 	onAuthError?: () => void;
 	/** 409 `submitted` trên PATCH: redirect cứng sang attempt route. */
 	onAlreadySubmitted?: () => void;
+	/** 403 `STUDENT_ORG_MISMATCH` trên PATCH (#675): halt giữ nguyên mirror + báo reload, không tự gửi tiếp sang org mặc định. */
+	onOrgMismatch?: () => void;
+	/** 404 trên PATCH: attempt không còn trên server (bài bị thu hồi hoặc thay). */
+	onAttemptMissing?: () => void;
 	/** Cap ký tự setAnswer clamp trước khi queue PATCH — mặc định
 	 * `QUIZ_ANSWER_VALUE_MAX` (500); đề Writing dùng `QUIZ_ESSAY_MAX`
 	 * (#304). Bất biến theo attempt vì 1 attempt gắn 1 skill. */
@@ -82,7 +107,7 @@ function httpStatus(error: unknown): number | undefined {
 
 function parseQuestionIndex(key: string): number | null {
 	const q = Number(key);
-	return Number.isInteger(q) && q >= 0 ? q : null;
+	return String(q) === key && Number.isInteger(q) && q >= 0 ? q : null;
 }
 
 export interface QuizAttemptStore {
@@ -119,6 +144,8 @@ export function createQuizAttemptStore(
 		send,
 		onAuthError,
 		onAlreadySubmitted,
+		onOrgMismatch,
+		onAttemptMissing,
 		valueMax = QUIZ_ANSWER_VALUE_MAX,
 		debounceMs = QUIZ_AUTOSAVE_DEBOUNCE_MS,
 		storage = defaultStorage(),
@@ -127,6 +154,9 @@ export function createQuizAttemptStore(
 
 	const mirrorKey = options.mirrorKey ?? quizAttemptMirrorKey(attemptId);
 	const answers = new Map<number, string>();
+	const syncedAnswers = new Map<number, string>();
+	const dirtyBase = new Map<number, string>();
+	const unconfirmedSent = new Map<number, string[]>();
 	const pending = new Map<number, string>();
 	const inflight = new Set<Promise<void>>();
 	/** Key đang có PATCH bay — key này không dispatch lần nữa (giữ thứ tự). */
@@ -161,41 +191,83 @@ export function createQuizAttemptStore(
 		for (const listener of listeners) listener();
 	};
 
-	const readMirror = (): Record<string, string> => {
-		const raw = storage?.getItem(mirrorKey) ?? null;
-		if (!raw) return {};
-		mirrorRaw = raw;
-		try {
-			const parsed = JSON.parse(raw) as Partial<MirrorPayload> | null;
-			if (parsed === null || typeof parsed !== "object") return {};
-			return typeof parsed.answers === "object" && parsed.answers !== null
-				? (parsed.answers as Record<string, string>)
-				: {};
-		} catch {
-			return {};
+	const recordUnconfirmedSent = (q: number, value: string): void => {
+		if (dirtyBase.get(q) === value) return;
+		const existing = unconfirmedSent.get(q) ?? [];
+		const next = existing.filter((entry) => entry !== value);
+		next.push(value);
+		if (next.length > MAX_UNCONFIRMED_SENT_PER_KEY) {
+			next.splice(0, next.length - MAX_UNCONFIRMED_SENT_PER_KEY);
 		}
+		unconfirmedSent.set(q, next);
 	};
 
-	const writeMirror = (): void => {
-		if (!storage) return;
-		const payload: MirrorPayload = {
-			t: now(),
-			answers: Object.fromEntries(
-				Array.from(answers.entries(), ([q, value]) => [String(q), value]),
-			),
-		};
+	const removeUnconfirmedSent = (q: number, value: string): boolean => {
+		const existing = unconfirmedSent.get(q);
+		if (!existing) return false;
+		const next = existing.filter((entry) => entry !== value);
+		if (next.length === existing.length) return false;
+		if (next.length === 0) {
+			unconfirmedSent.delete(q);
+		} else {
+			unconfirmedSent.set(q, next);
+		}
+		return true;
+	};
+
+	const toStringRecord = (rawObj: unknown): Record<string, string> => {
+		if (rawObj === null || typeof rawObj !== "object") return {};
+		const out: Record<string, string> = {};
+		for (const [key, value] of Object.entries(
+			rawObj as Record<string, unknown>,
+		)) {
+			if (typeof value === "string") out[key] = value;
+		}
+		return out;
+	};
+
+	const readMirror = (): ParsedMirror | null => {
+		const raw = storage?.getItem(mirrorKey) ?? null;
+		if (!raw) return null;
+		mirrorRaw = raw;
 		try {
-			const nextRaw = JSON.stringify(payload);
-			storage.setItem(mirrorKey, nextRaw);
-			mirrorRaw = nextRaw;
+			const parsed = JSON.parse(raw) as Partial<MirrorPayloadV2> | null;
+			if (parsed === null || typeof parsed !== "object") {
+				return { version: 1, answers: {}, base: {}, sent: {} };
+			}
+			const mirrorAnswers = toStringRecord(parsed.answers);
+			if (
+				parsed.v === 2 &&
+				parsed.base !== null &&
+				typeof parsed.base === "object"
+			) {
+				const sent: Record<string, string[]> = {};
+				if (parsed.sent !== null && typeof parsed.sent === "object") {
+					for (const [key, entries] of Object.entries(parsed.sent)) {
+						if (!Array.isArray(entries)) continue;
+						const strings = entries
+							.filter((entry): entry is string => typeof entry === "string")
+							.slice(-MAX_UNCONFIRMED_SENT_PER_KEY);
+						if (strings.length > 0) sent[key] = strings;
+					}
+				}
+				return {
+					version: 2,
+					answers: mirrorAnswers,
+					base: toStringRecord(parsed.base),
+					sent,
+				};
+			}
+			return { version: 1, answers: mirrorAnswers, base: {}, sent: {} };
 		} catch {
-			// Quota/private-mode: mirror là best-effort, không break UI.
+			return { version: 1, answers: {}, base: {}, sent: {} };
 		}
 	};
 
 	const clearMirror = (): void => {
 		try {
 			storage?.removeItem(mirrorKey);
+			mirrorRaw = null;
 		} catch {
 			// Storage hỏng hiếm gặp — clear mirror là best-effort.
 		}
@@ -204,12 +276,53 @@ export function createQuizAttemptStore(
 	const clearMirrorIfOwned = (): void => {
 		try {
 			if (!storage) return;
-			if (mirrorRaw === null || storage.getItem(mirrorKey) === mirrorRaw) {
+			if (mirrorRaw !== null && storage.getItem(mirrorKey) === mirrorRaw) {
 				storage.removeItem(mirrorKey);
 				mirrorRaw = null;
 			}
 		} catch {
 			// Storage hỏng hiếm gặp — clear mirror là best-effort.
+		}
+	};
+
+	const writeMirror = (opts?: { onlyIfOwned?: boolean }): void => {
+		if (!storage) return;
+		if (dirtyBase.size === 0) {
+			clearMirrorIfOwned();
+			return;
+		}
+		if (
+			opts?.onlyIfOwned &&
+			(mirrorRaw === null || storage.getItem(mirrorKey) !== mirrorRaw)
+		) {
+			return;
+		}
+		const dirtyAnswers: Record<string, string> = {};
+		const baseObj: Record<string, string> = {};
+		const sentObj: Record<string, string[]> = {};
+		for (const [q, baseVal] of dirtyBase.entries()) {
+			const key = String(q);
+			const currentVal = answers.get(q) ?? "";
+			dirtyAnswers[key] = currentVal;
+			baseObj[key] = baseVal;
+			const sentList = (unconfirmedSent.get(q) ?? []).filter(
+				(entry) => entry !== baseVal && entry !== currentVal,
+			);
+			if (sentList.length > 0) sentObj[key] = sentList;
+		}
+		const payload: MirrorPayloadV2 = {
+			v: 2,
+			t: now(),
+			answers: dirtyAnswers,
+			base: baseObj,
+			...(Object.keys(sentObj).length > 0 ? { sent: sentObj } : {}),
+		};
+		try {
+			const nextRaw = JSON.stringify(payload);
+			storage.setItem(mirrorKey, nextRaw);
+			mirrorRaw = nextRaw;
+		} catch {
+			// Quota/private-mode: mirror là best-effort, không break UI.
 		}
 	};
 
@@ -240,20 +353,54 @@ export function createQuizAttemptStore(
 		if (batch.length === 0) return;
 		saveState = "saving";
 		for (const [q, value] of batch) {
+			recordUnconfirmedSent(q, value);
 			inflightQ.add(q);
 			const promise = (async () => {
 				try {
 					await send(q, value, opts);
+					syncedAnswers.set(q, value);
+					unconfirmedSent.delete(q);
+					if (answers.get(q) === value && !pending.has(q)) {
+						dirtyBase.delete(q);
+					} else if (dirtyBase.has(q)) {
+						dirtyBase.set(q, value);
+					}
+					if (dirtyBase.size === 0) {
+						clearMirrorIfOwned();
+					} else {
+						writeMirror({ onlyIfOwned: disposing });
+					}
 				} catch (error) {
 					const status = httpStatus(error);
 					if (status === 401) {
 						// Halt giữ nguyên pending + mirror: sau reauth + reload,
 						// reconciliation khôi phục đúng key chưa tới server.
+						const removed = removeUnconfirmedSent(q, value);
 						halted = "auth";
 						saveState = "error";
 						waveFailed = true;
 						cancelTimer();
+						if (answers.get(q) === value) pending.set(q, value);
+						if (removed && answers.get(q) !== value) {
+							writeMirror({ onlyIfOwned: disposing });
+						}
 						onAuthError?.();
+						return;
+					}
+					if (isTeacherOnStudentPortalError(error)) {
+						// Halt giữ nguyên pending + mirror để không mất bài làm;
+						// chuyển về /login không gọi signOut().
+						const removed = removeUnconfirmedSent(q, value);
+						halted = "auth";
+						saveState = "error";
+						waveFailed = true;
+						lastSendError = error;
+						cancelTimer();
+						if (answers.get(q) === value) pending.set(q, value);
+						if (removed && answers.get(q) !== value) {
+							writeMirror({ onlyIfOwned: disposing });
+						}
+						redirectToLoginForWrongRole();
 						return;
 					}
 					if (status === 409) {
@@ -264,8 +411,24 @@ export function createQuizAttemptStore(
 						cancelTimer();
 						pending.clear();
 						skippedQs.clear();
+						dirtyBase.clear();
+						unconfirmedSent.clear();
 						clearMirror();
 						onAlreadySubmitted?.();
+						return;
+					}
+					if (isStudentOrgMismatchError(error)) {
+						const removed = removeUnconfirmedSent(q, value);
+						halted = "org_mismatch";
+						saveState = "error";
+						waveFailed = true;
+						lastSendError = error;
+						cancelTimer();
+						if (answers.get(q) === value) pending.set(q, value);
+						if (removed && answers.get(q) !== value) {
+							writeMirror({ onlyIfOwned: disposing });
+						}
+						onOrgMismatch?.();
 						return;
 					}
 					waveFailed = true;
@@ -278,7 +441,13 @@ export function createQuizAttemptStore(
 						// KHÔNG debounce-retry nóng, nhưng GIỮ key trong pending:
 						// drain sẽ throw (không nộp bài thiếu câu một cách im lặng),
 						// mirror vẫn có value để reconcile sau reload.
+						const removed = removeUnconfirmedSent(q, value);
 						if (answers.get(q) === value) pending.set(q, value);
+						if (removed && answers.get(q) !== value) {
+							writeMirror({ onlyIfOwned: disposing });
+						}
+						// Đang rời trang thì không báo: học viên đã thôi làm bài này.
+						if (status === 404 && !disposing) onAttemptMissing?.();
 						return;
 					}
 					// Transient (mạng/5xx): re-queue chỉ khi value vẫn là mới
@@ -320,7 +489,7 @@ export function createQuizAttemptStore(
 						finalFlushDone = true;
 						flushPending({ keepalive: true });
 					} else {
-						if (pending.size === 0 && halted === null) {
+						if (pending.size === 0 && dirtyBase.size === 0 && halted === null) {
 							clearMirrorIfOwned();
 						}
 						if (halted === null) {
@@ -355,17 +524,22 @@ export function createQuizAttemptStore(
 	 */
 	const drain = async (): Promise<void> => {
 		cancelTimer();
+		if (halted === "org_mismatch") {
+			throw lastSendError ?? new Error("quiz attempt org mismatch");
+		}
 		if (halted !== null) return;
 		waveFailed = false;
 		for (let wave = 0; wave < QUIZ_DRAIN_MAX_WAVES; wave += 1) {
 			flushPending();
 			if (inflight.size === 0 && (pending.size === 0 || halted !== null)) {
+				if (halted === "org_mismatch") break;
 				return;
 			}
 			if (inflight.size > 0) {
 				// promise trong `inflight` không bao giờ reject (catch ở trong).
 				await Promise.all(Array.from(inflight));
 			}
+			if (halted === "org_mismatch") break;
 			if (halted !== null) return;
 			if (pending.size === 0) return;
 		}
@@ -376,24 +550,80 @@ export function createQuizAttemptStore(
 	};
 
 	/**
-	 * Resume reconciliation (RT#11/#14): merge mirror ĐÈ lên server answers —
-	 * mỗi key lệch giá trị là edit chưa tới server → re-queue PATCH delta.
-	 * Key trùng giá trị đã an toàn ở server, không gửi lại.
+	 * Resume reconciliation (RT#11/#14, #1065): chỉ khôi phục entry từ mirror
+	 * khi chứng minh được quan hệ nhân quả với server (`base`/`sent` trên v2)
+	 * hoặc không bị nghi là bản cũ cắt ngắn (legacy v1). Mirror lệch/cũ bị
+	 * loại bỏ và dọn khỏi localStorage, tuyệt đối không PATCH đè server.
 	 */
 	const reconcile = (server: Readonly<Record<string, string>>): void => {
 		for (const [key, value] of Object.entries(server)) {
 			const q = parseQuestionIndex(key);
-			if (q !== null) answers.set(q, value);
+			if (q !== null) {
+				answers.set(q, value);
+				syncedAnswers.set(q, value);
+			}
+		}
+		const mirror = readMirror();
+		if (mirror === null) {
+			if (answers.size > 0) emit();
+			return;
 		}
 		let requeued = 0;
-		for (const [key, value] of Object.entries(readMirror())) {
+		let pruned = false;
+		let rebased = false;
+		for (const [key, value] of Object.entries(mirror.answers)) {
 			const q = parseQuestionIndex(key);
-			if (q === null) continue;
-			answers.set(q, value);
-			if (server[key] !== value) {
-				pending.set(q, value);
-				requeued += 1;
+			if (q === null) {
+				pruned = true;
+				continue;
 			}
+			const serverVal = server[key] ?? "";
+			const capped = value.slice(0, valueMax);
+			if (capped !== value) pruned = true;
+			if (serverVal === capped) {
+				pruned = true;
+				continue;
+			}
+			if (mirror.version === 2) {
+				const hasBase = Object.hasOwn(mirror.base, key);
+				const baseMatches = hasBase && mirror.base[key] === serverVal;
+				const sentMatches =
+					!baseMatches && (mirror.sent[key] ?? []).includes(serverVal);
+				if (!baseMatches && !sentMatches) {
+					pruned = true;
+					continue;
+				}
+				if (sentMatches) {
+					rebased = true;
+				}
+			} else if (
+				serverVal.trim().length > 0 &&
+				capped.trim().length < serverVal.trim().length
+			) {
+				pruned = true;
+				continue;
+			}
+			if (mirror.version === 2) {
+				const rawSent = mirror.sent[key] ?? [];
+				const sentIndex = rawSent.indexOf(serverVal);
+				const slicedSent =
+					sentIndex >= 0 ? rawSent.slice(sentIndex + 1) : rawSent;
+				const remainingSent = slicedSent
+					.filter((entry) => entry !== serverVal && entry !== capped)
+					.slice(-MAX_UNCONFIRMED_SENT_PER_KEY);
+				if (remainingSent.length > 0) {
+					unconfirmedSent.set(q, remainingSent);
+				}
+			}
+			answers.set(q, capped);
+			pending.set(q, capped);
+			dirtyBase.set(q, serverVal);
+			requeued += 1;
+		}
+		if (requeued === 0) {
+			clearMirrorIfOwned();
+		} else if (pruned || rebased) {
+			writeMirror();
 		}
 		if (requeued > 0) {
 			saveState = "saving";
@@ -420,6 +650,9 @@ export function createQuizAttemptStore(
 			// tạo PATCH 400 cứ lặp mãi (code-review F2).
 			const capped = value.slice(0, valueMax);
 			if (answers.get(q) === capped) return;
+			if (!dirtyBase.has(q)) {
+				dirtyBase.set(q, syncedAnswers.get(q) ?? "");
+			}
 			answers.set(q, capped);
 			pending.set(q, capped);
 			writeMirror();
@@ -445,6 +678,8 @@ export function createQuizAttemptStore(
 			if (reason === "submitted" || reason === "finalized") {
 				pending.clear();
 				skippedQs.clear();
+				dirtyBase.clear();
+				unconfirmedSent.clear();
 				clearMirror();
 			}
 			emit();
@@ -454,6 +689,8 @@ export function createQuizAttemptStore(
 			cancelTimer();
 			pending.clear();
 			skippedQs.clear();
+			dirtyBase.clear();
+			unconfirmedSent.clear();
 			halted = "finalized";
 			clearMirror();
 			emit();
@@ -461,15 +698,17 @@ export function createQuizAttemptStore(
 		/** Unmount/org-switch: best-effort keepalive flush, giữ mirror nếu còn bay/lỗi. */
 		dispose() {
 			cancelTimer();
-			if (halted === "auth") return;
+			if (halted === "auth" || halted === "org_mismatch") return;
 			if (halted !== null) {
-				clearMirrorIfOwned();
+				if (dirtyBase.size === 0) clearMirrorIfOwned();
 				return;
 			}
 			disposing = true;
 			flushPending({ keepalive: true });
 			if (pending.size === 0 && inflight.size === 0) {
-				clearMirrorIfOwned();
+				if (dirtyBase.size === 0) {
+					clearMirrorIfOwned();
+				}
 				halted = "finalized";
 			}
 		},
@@ -485,6 +724,8 @@ export interface UseQuizAttemptStoreOptions {
 	send: QuizAnswerSender;
 	onAuthError?: () => void;
 	onAlreadySubmitted?: () => void;
+	onOrgMismatch?: () => void;
+	onAttemptMissing?: () => void;
 	/** Forward xuống store (#304) — đọc một lúc tạo store, bất biến theo
 	 * attemptId (deps chỉ `[attemptId]`). */
 	valueMax?: number;
@@ -514,9 +755,26 @@ export function useQuizAttemptStore(
 		const created = createQuizAttemptStore({
 			attemptId,
 			serverAnswers: current.serverAnswers,
-			send: (q, value, opts) => current.send(q, value, opts),
-			onAuthError: () => current.onAuthError?.(),
-			onAlreadySubmitted: () => current.onAlreadySubmitted?.(),
+			send: (q, value, opts) =>
+				(optionsRef.current.attemptId === attemptId
+					? optionsRef.current.send
+					: current.send)(q, value, opts),
+			onAuthError: () =>
+				(optionsRef.current.attemptId === attemptId
+					? optionsRef.current.onAuthError
+					: current.onAuthError)?.(),
+			onAlreadySubmitted: () =>
+				(optionsRef.current.attemptId === attemptId
+					? optionsRef.current.onAlreadySubmitted
+					: current.onAlreadySubmitted)?.(),
+			onOrgMismatch: () =>
+				(optionsRef.current.attemptId === attemptId
+					? optionsRef.current.onOrgMismatch
+					: current.onOrgMismatch)?.(),
+			onAttemptMissing: () =>
+				(optionsRef.current.attemptId === attemptId
+					? optionsRef.current.onAttemptMissing
+					: current.onAttemptMissing)?.(),
 			valueMax: current.valueMax,
 			mirrorKey: current.mirrorKey,
 		});

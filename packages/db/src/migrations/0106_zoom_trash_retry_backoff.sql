@@ -1,0 +1,3 @@
+ALTER TABLE `class_session_meeting` ADD `recording_zoom_trash_attempts` integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE `class_session_meeting` ADD `recording_zoom_trash_next_retry_at` integer;--> statement-breakpoint
+CREATE INDEX `class_session_meeting_trash_retry_idx` ON `class_session_meeting` (`recording_zoom_trash_status`,`recording_zoom_trash_next_retry_at`,`recording_zoom_trash_attempts`);

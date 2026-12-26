@@ -2,8 +2,9 @@ import { expect, test } from "@playwright/test";
 import {
 	fillRichEditor,
 	isoInDaysFromTodayVN,
+	openAssignedWork,
 	selectWritingTask2,
-	signUpViaUi,
+	signUpViaApi,
 } from "./helpers";
 
 /**
@@ -22,10 +23,10 @@ test("manual student creation + instant activation unlocks invoice & assignment,
 	const PROMPT_TITLE = "E2E 508 Writing Task 2 Ready";
 
 	// 1. Đăng ký giáo viên mới (org hoàn toàn rỗng, 0 học viên)
-	await signUpViaUi(page);
+	await signUpViaApi(page);
 
 	// 2. Tạo 1 đề Writing trạng thái ready trong ngân hàng đề
-	await page.goto("/assignments/new");
+	await page.goto("/teacher/assignments/new");
 	await selectWritingTask2(page);
 	await page.getByLabel("Tiêu đề").fill(PROMPT_TITLE);
 	await fillRichEditor(
@@ -39,7 +40,7 @@ test("manual student creation + instant activation unlocks invoice & assignment,
 	).toBeVisible();
 
 	// 3. Tạo 1 lớp học mới tại /classes
-	await page.goto("/classes");
+	await page.goto("/teacher/classes");
 	await page.getByRole("button", { name: "+ Tạo lớp" }).click();
 	const classDialog = page.getByRole("dialog");
 	await classDialog.getByLabel("Tên lớp *").fill(CLASS_NAME);
@@ -79,7 +80,7 @@ test("manual student creation + instant activation unlocks invoice & assignment,
 	await expect(page.getByText("Đang học")).toBeVisible();
 
 	// 6. Điều hướng tới /tuition → + Tạo hóa đơn (học viên đã được tự chọn nhờ enrollment active)
-	await page.goto("/tuition");
+	await page.goto("/teacher/tuition");
 	await page.getByTestId("create-invoice").click();
 	const invoiceDialog = page.getByRole("dialog");
 	await expect(invoiceDialog.getByLabel("Học viên *")).toContainText(
@@ -98,23 +99,28 @@ test("manual student creation + instant activation unlocks invoice & assignment,
 	);
 
 	// 7. Quay lại lớp → tab Buổi học & luyện tập → Giao bài tập cho học viên vừa kích hoạt
-	await page.goto("/classes");
+	await page.goto("/teacher/classes");
 	await page.getByText(CLASS_NAME).click();
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
+	await openAssignedWork(page);
+	await page.getByRole("button", { name: "Giao bài tập", exact: true }).click();
+	const assignDialog = page.getByRole("dialog", {
+		name: new RegExp(`Giao bài tập · ${CLASS_NAME}`),
+	});
+	await expect(assignDialog).toBeVisible();
+	await assignDialog
+		.getByRole("button", { name: new RegExp(PROMPT_TITLE) })
 		.click();
-	await page.getByRole("button", { name: "Giao bài tập" }).first().click();
-	await page.getByRole("button", { name: new RegExp(PROMPT_TITLE) }).click();
-	await expect(page.getByText("Giao cho 1 học viên")).toBeVisible();
-	await page.getByRole("button", { name: "Giao bài tập" }).last().click();
+	await expect(assignDialog.getByText("Giao cho 1 học viên")).toBeVisible();
+	await assignDialog
+		.getByRole("button", { name: "Giao bài tập", exact: true })
+		.click();
+	await expect(assignDialog).toBeHidden();
 	await expect(
-		page.getByRole("heading", { name: "Đã giao bài tập" }),
+		page.locator("#assigned-list").getByText(PROMPT_TITLE),
 	).toBeVisible();
-	await page.getByRole("button", { name: "Xem bài đã giao" }).click();
-	await expect(page.getByText(PROMPT_TITLE)).toBeVisible();
 
 	// 8. Điều hướng tới /grading → kiểm tra 3 viewport không tràn ngang → Tạo, chấm & xóa bài nộp mẫu
-	await page.goto("/grading");
+	await page.goto("/teacher/grading");
 	await expect(page.getByTestId("grading-empty-state")).toBeVisible();
 
 	for (const vp of [
@@ -140,10 +146,11 @@ test("manual student creation + instant activation unlocks invoice & assignment,
 	await page
 		.getByRole("link", { name: /Chấm bài của Nguyễn Minh Anh/ })
 		.click();
-	await page.getByRole("button", { name: "Chốt trả bài" }).click();
+	await page.getByRole("button", { name: "Gửi điểm" }).click();
+	await page.getByTestId("confirm-publish-grade").click();
 	await expect(page.getByTestId("grade-saved")).toBeVisible();
 
-	await page.getByRole("link", { name: "← Về hàng chờ chấm" }).click();
+	await page.getByRole("link", { name: "Về hàng chờ chấm" }).click();
 	await page.getByTestId("delete-demo-grading-sample").click();
 	await expect(page.getByTestId("grading-empty-state")).toBeVisible();
 });

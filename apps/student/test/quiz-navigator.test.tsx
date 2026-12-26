@@ -5,18 +5,43 @@ import { scrollToQuestion } from "@teacher-os/ui/components/quiz/quiz-question-i
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+	QuizExitGuardDialog,
 	QuizResumeDialog,
 	QuizStartDialog,
 	QuizSubmitGuardDialog,
 } from "@/components/quiz/quiz-lifecycle-dialogs";
 import { QuizRuntimeHeader } from "@/components/quiz/quiz-runtime-header";
+import {
+	resolveQuizExitTarget,
+	sanitizeReturnTo,
+} from "@/lib/quiz-exit-target";
 
-// QuizRuntimeHeader dùng TanStack Link (exit về overview) — stub thành <a>
-// để renderToStaticMarkup chạy không cần router context.
+// QuizRuntimeHeader dùng TanStack Link (exit về lớp/overview/practice) —
+// stub thành <a> có nội suy $param + query search để renderToStaticMarkup chạy không cần router context.
 vi.mock("@tanstack/react-router", () => ({
-	Link: (props: { to: string; children: React.ReactNode }) => (
-		<a href={props.to}>{props.children}</a>
-	),
+	Link: (props: {
+		to: string;
+		params?: Record<string, string>;
+		search?: Record<string, string | undefined>;
+		children: React.ReactNode;
+	}) => {
+		const path = props.params
+			? Object.entries(props.params).reduce(
+					(acc, [key, value]) => acc.replace(`$${key}`, value),
+					props.to,
+				)
+			: props.to;
+		const qs = props.search
+			? new URLSearchParams(
+					Object.entries(props.search).filter(
+						(entry): entry is [string, string] =>
+							typeof entry[1] === "string" && entry[1].length > 0,
+					),
+				).toString()
+			: "";
+		const href = qs ? `${path}?${qs}` : path;
+		return <a href={href}>{props.children}</a>;
+	},
 }));
 
 const fiveQuestions: StudentQuizQuestion[] = Array.from(
@@ -253,6 +278,211 @@ describe("QuizRuntimeHeader — save-state element (RT#7)", () => {
 		expect(html).toContain("Thoát");
 		expect(html).toContain("Nộp bài");
 	});
+
+	it("hỗ trợ exitTarget cho đề luyện tập (/practice/$skill và /practice) trong khi giữ mặc định href='/' (#883)", () => {
+		const defaultHtml = renderToStaticMarkup(
+			<QuizRuntimeHeader title="A" saveState={null} onSubmitClick={null} />,
+		);
+		expect(defaultHtml).toContain('href="/"');
+
+		const practiceSkillHtml = renderToStaticMarkup(
+			<QuizRuntimeHeader
+				title="Reading"
+				saveState={null}
+				onSubmitClick={null}
+				exitTarget={{ to: "/practice/$skill", params: { skill: "reading" } }}
+			/>,
+		);
+		expect(practiceSkillHtml).toContain('href="/practice/reading"');
+
+		const practiceFallbackHtml = renderToStaticMarkup(
+			<QuizRuntimeHeader
+				title="Practice"
+				saveState={null}
+				onSubmitClick={null}
+				exitTarget={{ to: "/practice" }}
+			/>,
+		);
+		expect(practiceFallbackHtml).toContain('href="/practice"');
+
+		const classExitHtml = renderToStaticMarkup(
+			<QuizRuntimeHeader
+				title="Unit 1 Homework"
+				saveState={null}
+				onSubmitClick={null}
+				exitTarget={{
+					to: "/classes/$classId",
+					params: { classId: "cls-1" },
+					search: { tab: "assignments" },
+				}}
+			/>,
+		);
+		expect(classExitHtml).toContain('href="/classes/cls-1?tab=assignments"');
+		expect(classExitHtml).toContain("Danh sách bài tập");
+
+		const returnToHtml = renderToStaticMarkup(
+			<QuizRuntimeHeader
+				title="Unit 1 Homework"
+				saveState={null}
+				onSubmitClick={null}
+				exitTarget={{
+					to: "returnTo",
+					href: "/classes/cls-2?tab=assignments",
+				}}
+			/>,
+		);
+		expect(returnToHtml).toContain('href="/classes/cls-2?tab=assignments"');
+		expect(returnToHtml).toContain("Danh sách bài tập");
+	});
+
+	it("resolveQuizExitTarget & sanitizeReturnTo: ưu tiên returnTo hợp lệ -> tab Assignments của lớp -> fallback '/' và chặn open redirect (LMS-FB-29)", () => {
+		// Bài của lớp không có returnTo → về /classes/$classId?tab=assignments
+		expect(
+			resolveQuizExitTarget({
+				sourceKind: "assignment",
+				classId: "cls-123",
+			}),
+		).toEqual({
+			to: "/classes/$classId",
+			params: { classId: "cls-123" },
+			search: { tab: "assignments" },
+		});
+
+		// Bài không có classId → fallback "/"
+		expect(
+			resolveQuizExitTarget({
+				sourceKind: "assignment",
+				classId: null,
+			}),
+		).toEqual({ to: "/" });
+
+		// returnTo nội bộ hợp lệ được ưu tiên cao nhất
+		expect(
+			resolveQuizExitTarget({
+				sourceKind: "assignment",
+				classId: "cls-123",
+				returnTo: "/classes/cls-999?tab=assignments",
+			}),
+		).toEqual({
+			to: "returnTo",
+			href: "/classes/cls-999?tab=assignments",
+		});
+
+		// Chuẩn hoá prefix /student/
+		expect(sanitizeReturnTo("/student/classes/cls-1?tab=assignments")).toBe(
+			"/classes/cls-1?tab=assignments",
+		);
+
+		// Chặn tuyệt đối open redirect
+		for (const evil of [
+			"https://evil.com",
+			"http://evil.com/phish",
+			"//evil.com",
+			"//evil.com/classes/1",
+			"/\\evil.com",
+			"javascript:alert(1)",
+			"/student//evil.com",
+		]) {
+			expect(sanitizeReturnTo(evil)).toBeNull();
+			expect(
+				resolveQuizExitTarget({
+					sourceKind: "assignment",
+					classId: "cls-safe",
+					returnTo: evil,
+				}),
+			).toEqual({
+				to: "/classes/$classId",
+				params: { classId: "cls-safe" },
+				search: { tab: "assignments" },
+			});
+		}
+	});
+
+	it("QuizExitGuardDialog: hiển thị nút primary Tiếp tục làm và secondary Lưu & Thoát / Thoát (LMS-FB-29)", () => {
+		const unsavedHtml = renderToStaticMarkup(
+			<QuizExitGuardDialog
+				open
+				hasUnsavedChanges
+				onContinue={() => undefined}
+				onExit={() => undefined}
+			/>,
+		);
+		expect(unsavedHtml).toContain("Rời khỏi bài làm?");
+		expect(unsavedHtml).toContain("Tiếp tục làm");
+		expect(unsavedHtml).toContain("Lưu &amp; Thoát");
+
+		const savedHtml = renderToStaticMarkup(
+			<QuizExitGuardDialog
+				open
+				hasUnsavedChanges={false}
+				onContinue={() => undefined}
+				onExit={() => undefined}
+			/>,
+		);
+		expect(savedHtml).toContain("Tiếp tục làm");
+		expect(savedHtml).toContain("Thoát");
+		expect(savedHtml).not.toContain("Lưu &amp; Thoát");
+	});
+
+	it("giữ h-14 shrink-0 và render children (đồng hồ đếm ngược) trước nút Nộp bài", () => {
+		const html = renderToStaticMarkup(
+			<QuizRuntimeHeader
+				title="Reading Practice"
+				saveState="saving"
+				onSubmitClick={() => undefined}
+			>
+				<span data-testid="slot-timer">240:00</span>
+			</QuizRuntimeHeader>,
+		);
+		expect(html).toContain("h-14");
+		expect(html).toContain("shrink-0");
+		expect(html).toContain('data-testid="slot-timer"');
+		expect(html.indexOf('data-testid="save-state"')).toBeLessThan(
+			html.indexOf('data-testid="slot-timer"'),
+		);
+		expect(html.indexOf('data-testid="slot-timer"')).toBeLessThan(
+			html.indexOf("Nộp bài"),
+		);
+	});
+
+	it("gắn aria-describedby tới sr-only reason khi nút Nộp bài bị khóa có lý do và không tạo nested button", () => {
+		const reason =
+			'Hãy chọn "Tiếp tục" trong hộp thoại để mở khóa nút nộp bài.';
+		const disabledHtml = renderToStaticMarkup(
+			<QuizRuntimeHeader
+				title="Reading Practice"
+				saveState={null}
+				onSubmitClick={() => undefined}
+				submitDisabled
+				submitDisabledReason={reason}
+			/>,
+		);
+		expect(disabledHtml).not.toContain("text-bg");
+		expect((disabledHtml.match(/<button\b/g) ?? []).length).toBe(1);
+		expect(disabledHtml).toContain('data-testid="submit-disabled-trigger"');
+		expect(disabledHtml).toContain("cursor-not-allowed");
+		const describedByMatch = disabledHtml.match(/aria-describedby="([^"]+)"/);
+		expect(describedByMatch?.[1]).toBeTruthy();
+		const reasonId = describedByMatch?.[1] ?? "";
+		expect(disabledHtml).toContain(`id="${reasonId}"`);
+		expect(disabledHtml).toContain(
+			"Hãy chọn &quot;Tiếp tục&quot; trong hộp thoại để mở khóa nút nộp bài.",
+		);
+
+		const enabledHtml = renderToStaticMarkup(
+			<QuizRuntimeHeader
+				title="Reading Practice"
+				saveState="saved"
+				onSubmitClick={() => undefined}
+				submitDisabled={false}
+				submitDisabledReason={reason}
+			/>,
+		);
+		expect((enabledHtml.match(/<button\b/g) ?? []).length).toBe(1);
+		expect(enabledHtml).not.toContain("aria-describedby=");
+		expect(enabledHtml).not.toContain("cursor-not-allowed");
+		expect(enabledHtml).not.toContain('data-testid="submit-disabled-trigger"');
+	});
 });
 
 describe("QuizLifecycleDialogs — copy vòng đời (Selfomy parity)", () => {
@@ -284,6 +514,13 @@ describe("QuizLifecycleDialogs — copy vòng đời (Selfomy parity)", () => {
 			"Bạn có bài làm chưa hoàn thành. Bạn có muốn tiếp tục không?",
 		);
 		expect(html).toContain("Tiếp tục");
+		expect(html).toContain('data-testid="quiz-dialog-helper"');
+		expect(html).toContain(
+			"Hãy chọn &quot;Tiếp tục&quot; để khôi phục bài làm và mở khóa nút &quot;Nộp bài&quot;.",
+		);
+		expect(html).toContain("z-[60]");
+		const describedByMatch = html.match(/aria-describedby="([^"]+)"/);
+		expect((describedByMatch?.[1] ?? "").trim().split(/\s+/)).toHaveLength(2);
 	});
 
 	it("submit guard đếm câu chưa làm", () => {
@@ -297,6 +534,33 @@ describe("QuizLifecycleDialogs — copy vòng đời (Selfomy parity)", () => {
 		);
 		expect(html).toContain("Bạn còn 3 câu hỏi chưa làm");
 		expect(html).toContain("Nộp bài");
+		expect(html).toContain("bg-destructive");
+	});
+
+	it("submit confirm tone='default' dùng nút chính, hỗ trợ confirmDisabled và styling DESIGN.md v2", () => {
+		const html = renderToStaticMarkup(
+			<QuizSubmitGuardDialog
+				open
+				unansweredCount={0}
+				title="Xác nhận nộp bài"
+				description="Bạn đã trả lời tất cả 2 câu hỏi."
+				tone="default"
+				confirmDisabled
+				onConfirm={() => undefined}
+				onCancel={() => undefined}
+			/>,
+		);
+		expect(html).toContain("Xác nhận nộp bài");
+		expect(html).toContain("Bạn đã trả lời tất cả 2 câu hỏi.");
+		expect(html).not.toContain("bg-destructive");
+		expect(html).toContain("bg-primary");
+		expect(html).toContain("disabled");
+		expect(html).toContain("bg-black/50");
+		expect(html).toContain("bg-card");
+		expect(html).toContain("z-[60]");
+		expect(html).not.toContain("bg-primary/40");
+		expect(html).not.toContain("outline-hot");
+		expect((html.match(/type="button"/g) ?? []).length).toBe(2);
 	});
 
 	it("đóng → không render gì", () => {

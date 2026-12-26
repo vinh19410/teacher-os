@@ -3,25 +3,35 @@ import {
 	type CurrentLevelOption,
 	DAILY_STUDY_HOUR_OPTIONS,
 	type DailyStudyHourOption,
+	ENTRY_SCORE_MAX_LENGTH,
 	EXAM_INTERESTS,
 	type ExamInterest,
-	IELTS_TARGET_BANDS,
+	getOnboardingTargetConstraint,
+	getTargetScoreOptions,
 	LEARNING_GOAL_OPTIONS,
 	type LearningGoalOption,
+	type OnboardingConsistencyIssue,
+	STORED_EXAM_INTERESTS,
+	type StoredExamInterest,
 	type StudentOnboardingPayload,
-	TOEIC_TARGET_SCORES,
 } from "@teacher-os/api/contracts";
+import { Input } from "@teacher-os/ui/components/input";
 import { Textarea } from "@teacher-os/ui/components/textarea";
-import { Check } from "lucide-react";
+import { AlertCircle, Check } from "lucide-react";
 import type * as React from "react";
 import { cn } from "@/lib/cn";
 
-export const EXAM_LABELS: Record<ExamInterest, string> = {
+export const EXAM_LABELS: Record<StoredExamInterest, string> = {
 	ielts: "IELTS",
 	toeic: "TOEIC",
+	communication: "Giao Tiếp",
+};
+const EXAM_DESCRIPTIONS: Record<ExamInterest, string> = {
+	ielts: "Academic & General Training",
+	communication: "Nghe nói tự tin theo khung CEFR",
 };
 export const CURRENT_LEVEL_LABELS: Record<
-	ExamInterest,
+	StoredExamInterest,
 	Record<CurrentLevelOption, { label: string; sub?: string }>
 > = {
 	ielts: {
@@ -40,18 +50,57 @@ export const CURRENT_LEVEL_LABELS: Record<
 		advanced: { label: "750 trở lên", sub: "Thành thạo trong công việc" },
 		unsure: { label: "Chưa rõ", sub: "Chưa từng thi hoặc tự đánh giá" },
 	},
+	communication: {
+		beginner: { label: "Mới bắt đầu", sub: "Chưa giao tiếp được tiếng Anh" },
+		basic: { label: "A1 – A2", sub: "Câu đơn giản, chủ đề quen thuộc" },
+		intermediate: { label: "B1", sub: "Trao đổi được tình huống hằng ngày" },
+		"upper-intermediate": {
+			label: "B2",
+			sub: "Trò chuyện trôi chảy, tự nhiên",
+		},
+		advanced: {
+			label: "C1 trở lên",
+			sub: "Linh hoạt trong học tập & công việc",
+		},
+		unsure: { label: "Chưa rõ", sub: "Chưa từng kiểm tra trình độ" },
+	},
 };
+
+/** Thang đo hiển thị ở thẻ thống kê dashboard theo hướng học. */
+export const EXAM_SCALE_LABELS: Record<StoredExamInterest, string> = {
+	ielts: "Band IELTS",
+	toeic: "Điểm TOEIC",
+	communication: "Trình độ CEFR",
+};
+
+export function toStoredExamInterest(
+	examInterest: string | null | undefined,
+): StoredExamInterest {
+	return (STORED_EXAM_INTERESTS as readonly string[]).includes(
+		examInterest ?? "",
+	)
+		? (examInterest as StoredExamInterest)
+		: "ielts";
+}
+
+/** Nhãn hiển thị targetScore: IELTS thêm tiền tố "Band", các hướng khác giữ nguyên. */
+export function formatTargetScore(
+	targetScore: string,
+	examInterest: string | null | undefined,
+): string {
+	return toStoredExamInterest(examInterest) === "ielts"
+		? `Band ${targetScore}`
+		: targetScore;
+}
 
 export function getCurrentLevelLabel(
 	level: string | null | undefined,
 	examInterest?: string | null,
 ): string {
 	if (!level) return "";
-	const examKey = (
-		examInterest === "toeic" ? "toeic" : "ielts"
-	) as ExamInterest;
 	const levelKey = level as CurrentLevelOption;
-	const item = CURRENT_LEVEL_LABELS[examKey]?.[levelKey];
+	const item =
+		CURRENT_LEVEL_LABELS[toStoredExamInterest(examInterest)]?.[levelKey];
 	return item ? item.label : level;
 }
 
@@ -131,10 +180,10 @@ export function ExamInterestStep({
 		<div className="space-y-4">
 			<div>
 				<h2 className="font-semibold text-foreground text-lg">
-					Bạn đang quan tâm chứng chỉ nào?
+					Bạn muốn học tiếng Anh theo hướng nào?
 				</h2>
 				<p className="mt-1 text-muted-foreground text-xs">
-					Chọn bài thi bạn muốn ôn luyện để xây dựng mục tiêu học tập rõ ràng.
+					Chọn hướng học để xây dựng mục tiêu học tập rõ ràng.
 				</p>
 			</div>
 			<div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2">
@@ -143,11 +192,7 @@ export function ExamInterestStep({
 						key={interest}
 						selected={value === interest}
 						label={EXAM_LABELS[interest]}
-						description={
-							interest === "ielts"
-								? "Academic & General Training"
-								: "Listening & Reading"
-						}
+						description={EXAM_DESCRIPTIONS[interest]}
 						onClick={() => onSelect(interest)}
 					/>
 				))}
@@ -159,12 +204,19 @@ export function CurrentLevelStep({
 	examInterest,
 	value,
 	onSelect,
+	entryScore,
+	onEntryScoreChange,
+	consistencyError,
 }: {
 	examInterest: ExamInterest;
 	value: CurrentLevelOption | null;
 	onSelect: (v: CurrentLevelOption) => void;
+	entryScore: string;
+	onEntryScoreChange: (v: string) => void;
+	consistencyError?: string | null;
 }) {
 	const labels = CURRENT_LEVEL_LABELS[examInterest];
+	const hasError = Boolean(consistencyError);
 
 	return (
 		<div className="space-y-4">
@@ -173,7 +225,7 @@ export function CurrentLevelStep({
 					Trình độ hiện tại của bạn?
 				</h2>
 				<p className="mt-1 text-muted-foreground text-xs">
-					Ước lượng trình độ của bạn trước khi bắt đầu luyện thi{" "}
+					Ước lượng trình độ của bạn trước khi bắt đầu luyện{" "}
 					{EXAM_LABELS[examInterest]}.
 				</p>
 			</div>
@@ -213,6 +265,41 @@ export function CurrentLevelStep({
 					);
 				})}
 			</div>
+			<div className="pt-2">
+				<label
+					htmlFor="entry-score"
+					className="mb-1.5 block font-mono text-[11px] text-muted-foreground uppercase tracking-[0.18em]"
+				>
+					Điểm đầu vào (tùy chọn)
+				</label>
+				<Input
+					id="entry-score"
+					value={entryScore}
+					onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+						onEntryScoreChange(e.target.value)
+					}
+					maxLength={ENTRY_SCORE_MAX_LENGTH}
+					placeholder="VD: 7.0 IELTS, 800 TOEIC, B2"
+					autoComplete="off"
+					aria-invalid={hasError}
+					aria-describedby={
+						hasError ? "entry-score-consistency-error" : undefined
+					}
+				/>
+				{hasError ? (
+					<div
+						id="entry-score-consistency-error"
+						role="alert"
+						className="mt-2 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive-soft p-3 text-foreground text-xs leading-relaxed"
+					>
+						<AlertCircle
+							className="mt-0.5 h-4 w-4 shrink-0 text-destructive"
+							aria-hidden="true"
+						/>
+						<span>{consistencyError}</span>
+					</div>
+				) : null}
+			</div>
 		</div>
 	);
 }
@@ -221,40 +308,83 @@ export function TargetScoreStep({
 	examInterest,
 	value,
 	onSelect,
+	currentLevel,
+	entryScore,
+	consistencyError,
 }: {
 	examInterest: ExamInterest;
 	value: string | null;
 	onSelect: (v: string) => void;
+	currentLevel?: CurrentLevelOption | null;
+	entryScore?: string;
+	consistencyError?: string | null;
 }) {
-	const options =
-		examInterest === "ielts" ? IELTS_TARGET_BANDS : TOEIC_TARGET_SCORES;
+	const options = getTargetScoreOptions(examInterest);
+	const isIelts = examInterest === "ielts";
+	const constraint = getOnboardingTargetConstraint({
+		examInterest,
+		currentLevel,
+		entryScore,
+	});
+	const hasError = Boolean(consistencyError);
+	const describedBy =
+		[
+			constraint.hintMessage ? "target-score-hint" : null,
+			hasError ? "target-score-consistency-error" : null,
+		]
+			.filter(Boolean)
+			.join(" ") || undefined;
 
 	return (
 		<div className="space-y-4">
 			<div>
 				<h2 className="font-semibold text-foreground text-lg">
-					Điểm mục tiêu của bạn?
+					{isIelts ? "Điểm mục tiêu của bạn?" : "Trình độ mục tiêu của bạn?"}
 				</h2>
 				<p className="mt-1 text-muted-foreground text-xs">
-					Mục tiêu điểm số bạn muốn đạt được trong kỳ thi{" "}
-					{EXAM_LABELS[examInterest]}.
+					{isIelts
+						? "Mục tiêu điểm số bạn muốn đạt được trong kỳ thi IELTS."
+						: "Trình độ giao tiếp theo khung CEFR bạn muốn đạt được."}
 				</p>
 			</div>
-			<div className="grid grid-cols-2 gap-2.5 pt-2 sm:grid-cols-3">
+			{constraint.hintMessage ? (
+				<p
+					id="target-score-hint"
+					className="rounded-lg border border-border bg-muted px-3 py-2 text-muted-foreground text-xs leading-relaxed"
+				>
+					{constraint.hintMessage}
+				</p>
+			) : null}
+			<fieldset
+				aria-label={
+					isIelts ? "Chọn điểm mục tiêu IELTS" : "Chọn trình độ mục tiêu CEFR"
+				}
+				aria-describedby={describedBy}
+				className="grid grid-cols-2 gap-2.5 pt-2 sm:grid-cols-3"
+			>
 				{options.map((opt) => {
-					const displayLabel = examInterest === "ielts" ? `Band ${opt}` : opt;
+					const displayLabel = formatTargetScore(opt, examInterest);
 					const selected = value === opt;
+					const allowed = constraint.isAllowed(opt);
+					const isDisabled = !allowed;
 					return (
 						<button
 							key={opt}
 							type="button"
-							aria-pressed={selected}
-							onClick={() => onSelect(opt)}
+							disabled={isDisabled}
+							aria-pressed={isDisabled && !selected ? undefined : selected}
+							onClick={() => {
+								if (allowed) onSelect(opt);
+							}}
 							className={cn(
 								"rounded-lg border p-3.5 text-center transition-[color,background-color,border-color,box-shadow] focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
-								selected
-									? "border-primary bg-primary font-semibold text-primary-foreground"
-									: "border-input bg-transparent text-foreground hover:bg-accent",
+								selected && isDisabled
+									? "cursor-not-allowed border-destructive bg-destructive-soft font-semibold text-foreground ring-1 ring-destructive"
+									: isDisabled
+										? "cursor-not-allowed border-border bg-muted text-muted-foreground"
+										: selected
+											? "border-primary bg-primary font-semibold text-primary-foreground"
+											: "border-input bg-transparent text-foreground hover:bg-accent",
 							)}
 						>
 							<div className="font-mono font-semibold text-base">
@@ -263,7 +393,20 @@ export function TargetScoreStep({
 						</button>
 					);
 				})}
-			</div>
+			</fieldset>
+			{hasError ? (
+				<div
+					id="target-score-consistency-error"
+					role="alert"
+					className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive-soft p-3 text-foreground text-xs leading-relaxed"
+				>
+					<AlertCircle
+						className="mt-0.5 h-4 w-4 shrink-0 text-destructive"
+						aria-hidden="true"
+					/>
+					<span>{consistencyError}</span>
+				</div>
+			) : null}
 		</div>
 	);
 }
@@ -379,13 +522,15 @@ export function StudyHoursStep({
 
 export function OnboardingSummary({
 	answers,
+	consistencyIssues,
 }: {
 	answers: StudentOnboardingPayload;
+	consistencyIssues?: readonly OnboardingConsistencyIssue[];
 }) {
-	const targetDisplay =
-		answers.examInterest === "ielts"
-			? `Band ${answers.targetScore}`
-			: answers.targetScore;
+	const targetDisplay = formatTargetScore(
+		answers.targetScore,
+		answers.examInterest,
+	);
 	const goalsDisplay = answers.learningGoals
 		.map((g) => GOAL_LABELS[g] ?? g)
 		.join(", ");
@@ -401,9 +546,25 @@ export function OnboardingSummary({
 					tiêu.
 				</p>
 			</div>
+			{consistencyIssues && consistencyIssues.length > 0 ? (
+				<div
+					role="alert"
+					className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive-soft p-3 text-foreground text-xs leading-relaxed"
+				>
+					<AlertCircle
+						className="mt-0.5 h-4 w-4 shrink-0 text-destructive"
+						aria-hidden="true"
+					/>
+					<ul className="space-y-1">
+						{consistencyIssues.map((issue) => (
+							<li key={issue.code}>{issue.message}</li>
+						))}
+					</ul>
+				</div>
+			) : null}
 			<div className="divide-y divide-line rounded-xl border bg-card text-sm shadow-sm">
 				<div className="flex items-center justify-between p-3.5">
-					<span className="text-muted-foreground">Chứng chỉ quan tâm</span>
+					<span className="text-muted-foreground">Hướng học</span>
 					<span className="font-medium text-foreground">
 						{EXAM_LABELS[answers.examInterest]}
 					</span>
@@ -414,8 +575,16 @@ export function OnboardingSummary({
 						{getCurrentLevelLabel(answers.currentLevel, answers.examInterest)}
 					</span>
 				</div>
+				{answers.entryScore ? (
+					<div className="flex items-center justify-between p-3.5">
+						<span className="text-muted-foreground">Điểm đầu vào</span>
+						<span className="font-medium text-foreground">
+							{answers.entryScore}
+						</span>
+					</div>
+				) : null}
 				<div className="flex items-center justify-between p-3.5">
-					<span className="text-muted-foreground">Điểm mục tiêu</span>
+					<span className="text-muted-foreground">Mục tiêu</span>
 					<span className="font-medium text-foreground">{targetDisplay}</span>
 				</div>
 				<div className="flex flex-col gap-1 p-3.5">

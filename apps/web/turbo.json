@@ -3,7 +3,11 @@
 	"extends": ["//"],
 	"tasks": {
 		"build": {
+			"inputs": ["$TURBO_DEFAULT$", ".env*", "../../CHANGELOG.md"],
 			"outputs": ["dist/**", "src/routeTree.gen.ts"]
+		},
+		"test": {
+			"inputs": ["$TURBO_DEFAULT$", ".env*", "../../CHANGELOG.md"]
 		},
 		"check-types": {
 			"dependsOn": ["$TURBO_EXTENDS$", "build"]

@@ -109,8 +109,12 @@ export function composerFromPrompt(prompt: AssignmentPrompt): ComposerValue {
 		cueTopic: prompt.cueTopic ?? "",
 		cuePoints: prompt.cuePoints ?? "",
 		audioName: prompt.audioName ?? "",
+		audioFileId: undefined,
+		hasSavedAudio: Boolean(prompt.hasAudio || prompt.audioUrl?.trim()),
+		savedPromptId: prompt.id,
 		imageUrl: prompt.imageUrl ?? "",
 		optionBank: prompt.optionBank ?? [],
+		wordBank: prompt.wordBank ?? [],
 		note: normalizeLegacyRichText(prompt.note ?? ""),
 		items: (prompt.questions ?? []).map((question) => ({
 			stem: question.stem,

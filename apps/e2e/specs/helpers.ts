@@ -1,33 +1,102 @@
 import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { type Client, createClient } from "@libsql/client";
-import { type APIRequestContext, expect, type Page } from "@playwright/test";
 import {
-	ADMIN_ORIGIN,
-	API_ORIGIN,
-	STUDENT_ORIGIN,
-	WEB_ORIGIN,
-} from "./origins";
-/** Sign up through the real UI; a fresh context lands on the default
- * "Create account" tab (apps/web/src/routes/login.tsx), and the first
- * authenticated GET /api/kernel bootstraps the org server-side.
- * Opts override the generated identity (profile.spec seeds deterministic
- * emails for DB lookups); defaults keep existing specs unchanged.
+	type APIRequestContext,
+	expect,
+	type Locator,
+	type Page,
+} from "@playwright/test";
+import { ADMIN_BASE_URL, API_ORIGIN, LMS_ORIGIN, WEB_ORIGIN } from "./origins";
+
+const MAIL_LOG_PATH = fileURLToPath(
+	new URL("../.mail-log.jsonl", import.meta.url).href,
+);
+const LOCAL_DB_PATH = fileURLToPath(
+	new URL("../local.db", import.meta.url).href,
+);
+/** Sign up through the unified `/login?tab=signup` UI (`apps/lms`).
+ * Under the unified LMS origin, public email/password sign-up creates `student`
+ * accounts landing under `/student`; emails in `ADMIN_EMAILS` / `TEACHER_EMAILS`
+ * are rejected on public sign-up (`403 ROLE_SIGNUP_FORBIDDEN`).
  * Returns the email used so specs can address the created user row. */
 export async function signUpViaUi(
+	page: Page,
+	opts: {
+		name?: string;
+		email?: string;
+		password?: string;
+		expectedUrl?: RegExp;
+	} = {},
+): Promise<string> {
+	const email =
+		opts.email ??
+		`e2e-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@test.local`;
+	await page.goto("/login?tab=signup");
+	const password = opts.password ?? "password-8chars";
+	await page.locator("#signup-name").fill(opts.name ?? "E2E User");
+	await page.locator("#signup-email").fill(email);
+	await page.locator("#signup-password").fill(password);
+	await page.locator("#signup-confirm-password").fill(password);
+	await page.locator("#signup-accept-terms").check();
+	await page.locator("#panel-signup button[type='submit']").click();
+	await expect(page).toHaveURL(
+		opts.expectedUrl ?? /\/(student|teacher|admin)/,
+		{
+			timeout: 30_000,
+		},
+	);
+	return email;
+}
+
+/** Sign up through the API, promote the row to verified `teacher` in `local.db`,
+ * and land on `/teacher/dashboard` with `/api/kernel` bootstrapped.
+ * `page.request` shares the context cookie jar, so the browser is already
+ * signed in when it navigates to `/teacher/dashboard`. */
+export async function signUpViaApi(
 	page: Page,
 	opts: { name?: string; email?: string; password?: string } = {},
 ): Promise<string> {
 	const email =
 		opts.email ??
 		`e2e-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@test.local`;
-	await page.goto("/login");
-	await page.locator("#su-name").fill(opts.name ?? "E2E Teacher");
-	await page.locator("#su-email").fill(email);
-	await page.locator("#su-password").fill(opts.password ?? "password-8chars");
-	await page.getByRole("button", { name: "Create account" }).click();
-	// Cold vite dev on CI can make the sign-up + bootstrap round-trip slow;
-	// the default 5s expect timeout is too tight for this flow-critical wait.
-	await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
+	const res = await page.request.post(`${API_ORIGIN}/api/auth/sign-up/email`, {
+		data: {
+			name: opts.name ?? "E2E Teacher",
+			email,
+			password: opts.password ?? "password-8chars",
+		},
+		headers: { "Content-Type": "application/json", Origin: LMS_ORIGIN },
+	});
+	if (res.status() !== 200) {
+		throw new Error(`sign-up failed (${res.status()}): ${await res.text()}`);
+	}
+	const client = createClient({
+		url: `file:${LOCAL_DB_PATH}`,
+	});
+	try {
+		await client.execute("PRAGMA busy_timeout = 5000;");
+		await withBusyRetry(async () => {
+			const rs = await client.execute({
+				sql: "UPDATE user SET role = 'teacher', email_verified = 1 WHERE lower(email) = lower(?)",
+				args: [email],
+			});
+			if (Number(rs.rowsAffected) < 1) {
+				throw new Error("teacher user row not found yet");
+			}
+		}, 20);
+	} finally {
+		client.close();
+	}
+	// Chờ phản hồi bootstrap /api/kernel: URL đổi sang /teacher/dashboard trước
+	// khi app nạp xong, và một goto kế tiếp của spec sẽ bị net::ERR_ABORTED cắt ngang.
+	const kernelLoaded = page.waitForResponse(
+		(r) => r.url().includes("/api/kernel") && r.ok(),
+		{ timeout: 30_000 },
+	);
+	await page.goto("/teacher/dashboard");
+	await kernelLoaded;
+	await expect(page).toHaveURL(/\/teacher\/dashboard/, { timeout: 30_000 });
 	return email;
 }
 
@@ -59,15 +128,16 @@ export interface VerificationEmailEntry {
 	failed?: boolean;
 	// #570: khóa chống gửi trùng của thư mời / gửi lại lời mời.
 	idempotencyKey?: string | null;
+	// #1193: text body để E2E kiểm tra nội dung email thông báo không rò PII.
+	text?: string;
 }
 
 export async function readVerificationEmails(): Promise<
 	VerificationEmailEntry[]
 > {
-	const logPath = new URL("../.mail-log.jsonl", import.meta.url).pathname;
 	return withBusyRetry(async () => {
-		if (!existsSync(logPath)) return [];
-		const content = readFileSync(logPath, "utf8");
+		if (!existsSync(MAIL_LOG_PATH)) return [];
+		const content = readFileSync(MAIL_LOG_PATH, "utf8");
 		const lines = content.split("\n").filter((l) => l.trim().length > 0);
 		return lines.map((l) => JSON.parse(l) as VerificationEmailEntry);
 	});
@@ -100,8 +170,8 @@ export async function verifyStudentEmailFromMailLog(
 	await expect(page.getByText("Email đã được xác thực")).toBeVisible();
 
 	await page.getByRole("button", { name: "Vào cổng học viên" }).click();
-	// Pin đúng origin student đích; gate tự quyết /onboarding hay portal.
-	await expect(page).toHaveURL(new RegExp(`^${STUDENT_ORIGIN}`), {
+	// Pin đúng origin + prefix student đích; gate tự quyết /onboarding hay portal.
+	await expect(page).toHaveURL(new RegExp(`^${LMS_ORIGIN}/student`), {
 		timeout: 20_000,
 	});
 }
@@ -111,7 +181,7 @@ export async function verifyStudentEmailFromMailLog(
  * xong thay vì throw ngay (flaky một lần query). */
 export async function orgIdForTeacherEmail(email: string): Promise<string> {
 	const client = createClient({
-		url: `file:${new URL("../local.db", import.meta.url).pathname}`,
+		url: `file:${LOCAL_DB_PATH}`,
 	});
 	await client.execute("PRAGMA busy_timeout = 5000;");
 	try {
@@ -156,9 +226,14 @@ export async function seedStudent(opts: {
 	phone?: string;
 	/** Đặt onboarding_completed_at để portal bỏ wizard onboarding (TOS-21). */
 	onboarded?: boolean;
+	/**
+	 * Đặt `placement_prompt_dismissed_at` để tránh modal Placement chặn luồng
+	 * test khi `e2e-lead-org` đã phát hành đề trong cùng phiên E2E.
+	 */
+	placementPromptDismissed?: boolean;
 }): Promise<{ id: string; name: string; email: string }> {
 	const client = createClient({
-		url: `file:${new URL("../local.db", import.meta.url).pathname}`,
+		url: `file:${LOCAL_DB_PATH}`,
 	});
 	await client.execute("PRAGMA busy_timeout = 5000;");
 	try {
@@ -181,8 +256,8 @@ export async function seedStudent(opts: {
 
 		await withBusyRetry(() =>
 			client.execute({
-				sql: `INSERT INTO student (id, org_id, name, phone, email, zalo, parent_name, parent_phone, onboarding_completed_at, created_at)
-					VALUES (?,?,?,?,?,?,?,?,?,?)`,
+				sql: `INSERT INTO student (id, org_id, name, phone, email, zalo, parent_name, parent_phone, onboarding_completed_at, placement_prompt_dismissed_at, created_at)
+					VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
 				args: [
 					id,
 					orgId,
@@ -193,6 +268,7 @@ export async function seedStudent(opts: {
 					"",
 					"",
 					...(opts.onboarded ? [now] : [null]),
+					opts.placementPromptDismissed === true ? now : null,
 					now,
 				],
 			}),
@@ -217,6 +293,27 @@ export async function openClassScheduleTab(page: Page, className: string) {
 	await page
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
+}
+
+/** Trong chi tiết lớp: mở danh sách toàn bộ bài đã giao, nơi có nút giao bài
+ * chung cho cả lớp và bộ lọc. */
+export async function openAssignedWork(page: Page) {
+	await page
+		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
+		.click();
+	await page.getByRole("button", { name: /^Tất cả bài giao/ }).click();
+}
+
+/** Chọn một buổi trong danh sách (mặc định buổi đầu) và trả về khung chi tiết,
+ * nơi có mọi thao tác của buổi đó. */
+export async function openSession(
+	page: Page,
+	row: Locator = page.getByTestId("session-row").first(),
+): Promise<Locator> {
+	await row.getByRole("button").click();
+	const detail = page.getByTestId("session-detail");
+	await expect(detail).toBeVisible();
+	return detail;
 }
 
 /** Navigate to a class's "Học viên" tab (#391) — "+ Thêm học viên vào lớp",
@@ -280,7 +377,7 @@ export async function gotoWeek(
 	page: Page,
 	weekStartISO: string,
 ): Promise<void> {
-	await page.goto(`/schedule?week=${weekStartISO}`);
+	await page.goto(`/teacher/schedule?week=${weekStartISO}`);
 }
 
 /** Fill a rich text editor (Tiptap contenteditable) by its Field label.
@@ -303,7 +400,7 @@ export async function selectWritingTask2(
 	page: Page,
 	genre = "Discuss both views",
 ): Promise<void> {
-	await page.getByRole("button", { name: "Task 2 · 250 từ" }).first().click();
+	await page.getByRole("button", { name: "Bài 2 · 250 từ" }).first().click();
 	await page.getByRole("button", { name: genre }).click();
 }
 
@@ -318,6 +415,57 @@ export async function expectReadySaveBlocked(page: Page): Promise<void> {
 		page.getByRole("heading", { name: "Đã thêm vào ngân hàng" }),
 	).toBeHidden();
 	await expect(page).toHaveURL(/\/assignments\/new$/);
+}
+
+/**
+ * Chụp trọn một phần tử cao hơn viewport nằm trong container cuộn (vd. panel
+ * trong modal `overflow-y-auto`): `locator.screenshot()` mặc định để phần ngoài
+ * scrollport bị clip thành trắng. Tạm nâng chiều cao viewport (giữ nguyên rộng
+ * để container query không đổi) tới chiều cao phần tử rồi trả về viewport cũ.
+ * Thanh sticky trong ảnh sẽ nằm ở vị trí tự nhiên cuối phần tử — muốn chứng minh
+ * thanh đang bám thì chụp riêng bằng `page.screenshot()` ở viewport thật.
+ */
+export async function captureFullElement(
+	page: Page,
+	locator: Locator,
+	path: string,
+): Promise<void> {
+	const box = await locator.boundingBox();
+	const viewport = page.viewportSize();
+	if (!box || !viewport) {
+		throw new Error("captureFullElement: element or viewport unavailable");
+	}
+	const fullHeight = Math.ceil(box.height) + 200;
+	if (fullHeight > 8000) {
+		throw new Error(`captureFullElement: element too tall (${fullHeight}px)`);
+	}
+	await page.setViewportSize({ width: viewport.width, height: fullHeight });
+	try {
+		await locator.scrollIntoViewIfNeeded();
+		await locator.screenshot({ path });
+	} finally {
+		await page.setViewportSize(viewport);
+	}
+}
+
+/**
+ * Không tràn ngang ở document. Khi modal đang mở, overlay (`fixed inset-0 … overflow-y-auto`)
+ * là scroll container nên tràn ngang bên trong modal không đẩy được `scrollWidth` của
+ * document — kiểm thêm dialog và overlay của nó.
+ */
+export async function expectNoHorizontalOverflow(page: Page, label: string) {
+	const overflow = await page.evaluate(() => {
+		const doc = document.documentElement;
+		if (doc.scrollWidth > doc.clientWidth) return true;
+		const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+		const overlay = dialog?.parentElement ?? null;
+		return (
+			dialog !== null &&
+			(dialog.scrollWidth > dialog.clientWidth ||
+				(overlay !== null && overlay.scrollWidth > overlay.clientWidth))
+		);
+	});
+	expect(overflow, `không tràn ngang ở ${label}`).toBe(false);
 }
 
 /** Kích hoạt enrollment qua API seam (/api/enrollments/:id/accept).
@@ -365,12 +513,6 @@ export async function acceptAllClassEnrollments(
 
 // --- Admin console (plan #413 phase 7) --------------------------------------
 
-function sleep(ms: number): Promise<void> {
-	const { promise, resolve } = Promise.withResolvers<void>();
-	setTimeout(resolve, ms);
-	return promise;
-}
-
 /** Email admin mặc định của e2e — khớp E2E_ADMIN_EMAILS trong boot.ts. */
 export const ADMIN_EMAIL =
 	(process.env.E2E_ADMIN_EMAILS ?? "admin@e2e.local").split(",")[0]?.trim() ??
@@ -378,53 +520,75 @@ export const ADMIN_EMAIL =
 export const ADMIN_PASSWORD = "password-8chars";
 
 /**
- * Đảm bảo có đúng MỘT tài khoản admin hợp lệ cho cả run: đăng ký qua API
- * thật với Origin admin (allowlist của boot chấp nhận ADMIN_EMAIL), sau đó
- * khóa DB đảm bảo `role='admin'` + `email_verified=1` (requireAdmin đòi cả
- * hai; đăng ký mới của better-auth để email chưa verify). Idempotent —
- * chạy lại khi account đã tồn tại chỉ còn nhánh UPDATE.
+ * Seed/upsert tài khoản có mật khẩu credential qua endpoint E2E-only
+ * `POST /__e2e/seed-user` (chỉ có trong `apps/e2e/src/boot.ts`, giữ parity
+ * tuyệt đối với production khi chặn `ADMIN_EMAILS` / `TEACHER_EMAILS` tự đăng
+ * ký qua `POST /api/auth/sign-up/email`).
+ */
+export async function seedUserViaE2e(
+	request: APIRequestContext,
+	opts: {
+		email: string;
+		password?: string;
+		name?: string;
+		role: "admin" | "teacher" | "student";
+		emailVerified?: boolean;
+	},
+): Promise<{
+	ok: true;
+	id: string;
+	email: string;
+	role: string;
+	emailVerified: boolean;
+}> {
+	const res = await request.post(`${API_ORIGIN}/__e2e/seed-user`, {
+		headers: { "Content-Type": "application/json" },
+		data: {
+			email: opts.email,
+			password: opts.password ?? "password-8chars",
+			name: opts.name ?? "E2E User",
+			role: opts.role,
+			emailVerified: opts.emailVerified ?? true,
+		},
+	});
+	if (res.status() !== 200) {
+		throw new Error(
+			`seedUserViaE2e failed (${res.status()}): ${await res.text()}`,
+		);
+	}
+	return (await res.json()) as {
+		ok: true;
+		id: string;
+		email: string;
+		role: string;
+		emailVerified: boolean;
+	};
+}
+
+/**
+ * Đảm bảo có đúng MỘT tài khoản admin hợp lệ (`role='admin'`,
+ * `email_verified=1`) cho cả run thông qua endpoint E2E-only
+ * `POST /__e2e/seed-user`. Idempotent.
  */
 export async function ensureAdminAccount(
 	request: APIRequestContext,
 ): Promise<void> {
-	const res = await request.post(`${API_ORIGIN}/api/auth/sign-up/email`, {
-		data: { name: "E2E Admin", email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
-		headers: { "Content-Type": "application/json", Origin: ADMIN_ORIGIN },
+	await seedUserViaE2e(request, {
+		email: ADMIN_EMAIL,
+		password: ADMIN_PASSWORD,
+		name: "E2E Admin",
+		role: "admin",
+		emailVerified: true,
 	});
-	if (res.status() !== 200) {
-		// Đã tồn tại (422/400) là đường lặp lại hợp lệ; từ chối khác → fail loud.
-		const body = await res.text();
-		if (!/already|exists|tồn tại|registered/i.test(body)) {
-			throw new Error(`admin sign-up failed (${res.status()}): ${body}`);
-		}
-	}
-	const client = createClient({
-		url: `file:${new URL("../local.db", import.meta.url).pathname}`,
-	});
-	try {
-		await client.execute("PRAGMA busy_timeout = 5000;");
-		for (let i = 0; ; i++) {
-			const rs = await client.execute({
-				sql: "UPDATE user SET role = 'admin', email_verified = 1 WHERE lower(email) = lower(?)",
-				args: [ADMIN_EMAIL],
-			});
-			if (Number(rs.rowsAffected) > 0) break;
-			if (i >= 30) throw new Error("admin user row chưa xuất hiện sau sign-up");
-			await sleep(100 * (i + 1));
-		}
-	} finally {
-		client.close();
-	}
 }
 
-/** Đăng nhập admin qua form thật của cổng 8004 → hạ cánh trang danh sách. */
+/** Đăng nhập admin qua form hợp nhất `/login` → tự redirect `/admin/library/tests`. */
 export async function adminSignInViaUi(page: Page): Promise<void> {
-	await page.goto(`${ADMIN_ORIGIN}/login`);
+	await page.goto(`${LMS_ORIGIN}/login`);
 	await page.locator("#signin-email").fill(ADMIN_EMAIL);
 	await page.locator("#signin-password").fill(ADMIN_PASSWORD);
 	await page.locator("#panel-signin button[type='submit']").click();
-	// Cold vite dev của app admin có thể chậm; flow-critical → 30s.
-	await expect(page).toHaveURL(/\/library\/tests/, { timeout: 30_000 });
+	await expect(page).toHaveURL(/\/admin\/library\/tests/, { timeout: 30_000 });
 	await expect(
 		page.getByRole("heading", { name: "Thư viện đề" }),
 	).toBeVisible();
@@ -434,7 +598,7 @@ export async function adminSignInViaUi(page: Page): Promise<void> {
  * khi list rỗng — đi thẳng URL cho ổn định). */
 export async function adminOpenNewTestPage(page: Page): Promise<void> {
 	await adminSignInViaUi(page);
-	await page.goto(`${ADMIN_ORIGIN}/library/tests/new`);
+	await page.goto(`${ADMIN_BASE_URL}/library/tests/new`);
 	await expect(
 		page.getByRole("heading", { name: "Tạo bộ đề mới" }),
 	).toBeVisible();
@@ -491,7 +655,7 @@ export async function seedOrgMember(
 	}
 
 	const client = createClient({
-		url: `file:${new URL("../local.db", import.meta.url).pathname}`,
+		url: `file:${LOCAL_DB_PATH}`,
 	});
 	await client.execute("PRAGMA busy_timeout = 5000;");
 	try {
@@ -507,6 +671,10 @@ export async function seedOrgMember(
 
 		const now = Date.now();
 		await withBusyRetry(async () => {
+			await client.execute({
+				sql: "UPDATE user SET role = 'teacher', email_verified = 1 WHERE id = ?",
+				args: [userId],
+			});
 			await client.execute({
 				sql: "DELETE FROM membership WHERE user_id = ?",
 				args: [userId],

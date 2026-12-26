@@ -1,26 +1,51 @@
-import type {
-	VocabLibraryCourse,
-	VocabLibraryDeck,
-} from "@teacher-os/api/contracts";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import type { VocabLibraryCourse } from "@teacher-os/api/contracts";
+import { BackButton } from "@teacher-os/ui/components/back-button";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
+import { Tabs } from "@/components/ui/tabs";
 import { useData } from "@/lib/data-store";
-import { getApiBaseUrl } from "@/lib/repos/api-base-url";
+import {
+	vocabLibraryCourseDecksQueryOptions,
+	vocabLibraryCoursesQueryOptions,
+} from "@/lib/repos/vocab-library";
+import {
+	isVocabDeckOversized,
+	MAX_VOCAB_CLONE_STATEMENTS_PER_BATCH,
+	splitVocabCloneBatches,
+} from "./vocab-clone-batches";
+import {
+	buildTargetVocabDeckProvenance,
+	isVocabDeckAlreadyInTarget,
+} from "./vocab-deck-folders";
+import { VocabTeacherDecksTab } from "./vocab-teacher-decks-tab";
 
-const MAX_CLONE_DECKS = 50;
-const MAX_CLONE_STATEMENTS = 500;
 const SEARCH_DEBOUNCE_MS = 300;
 
+type DialogTab = "library" | "teacher";
+
+interface CloneProgress {
+	doneDecks: number;
+	totalDecks: number;
+	currentBatch: number;
+	totalBatches: number;
+}
+
+const DIALOG_TABS: Array<{ id: DialogTab; label: string }> = [
+	{ id: "library", label: "Thư viện hệ thống" },
+	{ id: "teacher", label: "Bộ từ đã tạo" },
+];
+
 /**
- * Dialog 2 bước "Thêm từ thư viện" (#361):
- * - Bước 1 (`courses`): duyệt 20 khóa học có sẵn, tìm kiếm theo tên/mô tả.
- * - Bước 2 (`decks`): duyệt danh sách bài học trong khóa, tìm kiếm debounce 300ms,
- *   multi-select qua checkbox, hiển thị chip "Đã có trong lớp" khi trùng `sourceLibraryDeckId`,
- *   kiểm tra giới hạn `decks <= 50` và `decks + words <= 500` ở footer, rồi gọi command bus
- *   `clone-vocab-library-decks`.
+ * Dialog 2 tab "Thêm từ thư viện":
+ * - Tab 1 ("Thư viện hệ thống"): duyệt khóa học có sẵn, chọn bài học và clone qua
+ *   `clone-vocab-library-decks` với giới hạn 1 lượt (`decks <= 50`, `decks + words <= 500`).
+ * - Tab 2 ("Bộ từ đã tạo"): duyệt bộ từ do giáo viên tạo ở nguồn khác, lọc theo
+ *   nguồn/nhóm/tìm kiếm, chọn cộng dồn không giới hạn 500 từ và tự động chia lượt gửi
+ *   tuần tự qua `clone-vocab-teacher-decks`.
  */
 export function VocabLibraryDialog({
 	open,
@@ -31,7 +56,7 @@ export function VocabLibraryDialog({
 	classId?: string | null;
 	onClose: () => void;
 }) {
-	const { data, dispatch } = useData();
+	const { data, dispatch, refresh } = useData();
 	const targetClassId = classId ?? null;
 	const isHubMode = targetClassId === null;
 	const existingLibraryDeckIds = useMemo(() => {
@@ -47,13 +72,14 @@ export function VocabLibraryDialog({
 		return ids;
 	}, [data.vocabDecks, targetClassId]);
 
+	const [activeTab, setActiveTab] = useState<DialogTab>("library");
 	const [step, setStep] = useState<"courses" | "decks">("courses");
-	const [courses, setCourses] = useState<VocabLibraryCourse[]>([]);
 	const [selectedCourse, setSelectedCourse] =
 		useState<VocabLibraryCourse | null>(null);
-	const [decks, setDecks] = useState<VocabLibraryDeck[]>([]);
-	const [loading, setLoading] = useState(false);
-	const [loadError, setLoadError] = useState(false);
+	const [pendingAutoSelectCourseId, setPendingAutoSelectCourseId] = useState<
+		string | null
+	>(null);
+	const [groupByCourse, setGroupByCourse] = useState(true);
 
 	const [courseQuery, setCourseQuery] = useState("");
 	const [deckQueryInput, setDeckQueryInput] = useState("");
@@ -62,60 +88,154 @@ export function VocabLibraryDialog({
 	const [selectedDecks, setSelectedDecks] = useState<Map<string, number>>(
 		() => new Map(),
 	);
-	const [batchCapHint, setBatchCapHint] = useState<string | null>(null);
 	const [submitting, setSubmitting] = useState(false);
+	const [cloneProgress, setCloneProgress] = useState<CloneProgress | null>(
+		null,
+	);
 	const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-	const loadCourses = useCallback(async () => {
-		setLoading(true);
-		setLoadError(false);
-		try {
-			const res = await fetch(
-				`${getApiBaseUrl()}/api/kernel/vocab-library/courses`,
-				{ credentials: "include" },
-			);
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
-			const body = (await res.json()) as { courses: VocabLibraryCourse[] };
-			setCourses(body.courses ?? []);
-		} catch {
-			setLoadError(true);
-		} finally {
-			setLoading(false);
-		}
-	}, []);
+	const existingLibraryDeckIdsRef = useRef<ReadonlySet<string>>(
+		existingLibraryDeckIds,
+	);
+	existingLibraryDeckIdsRef.current = existingLibraryDeckIds;
 
-	const loadDecks = useCallback(async (courseId: string) => {
-		setLoading(true);
-		setLoadError(false);
-		try {
-			const res = await fetch(
-				`${getApiBaseUrl()}/api/kernel/vocab-library/courses/${courseId}/decks`,
-				{ credentials: "include" },
-			);
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
-			const body = (await res.json()) as { decks: VocabLibraryDeck[] };
-			setDecks(body.decks ?? []);
-		} catch {
-			setLoadError(true);
-		} finally {
-			setLoading(false);
+	const selectedCourseId = selectedCourse?.id ?? null;
+
+	const coursesQuery = useQuery({
+		...vocabLibraryCoursesQueryOptions(),
+		enabled: open,
+	});
+	const courses = useMemo(
+		() => coursesQuery.data?.courses ?? [],
+		[coursesQuery.data?.courses],
+	);
+	const coursesLoading =
+		coursesQuery.isPending || (coursesQuery.isFetching && coursesQuery.isError);
+	const coursesError = coursesQuery.isError;
+
+	const decksQuery = useQuery({
+		...vocabLibraryCourseDecksQueryOptions(selectedCourseId ?? ""),
+		enabled:
+			open &&
+			activeTab === "library" &&
+			step === "decks" &&
+			selectedCourseId !== null,
+	});
+	const decks = useMemo(
+		() => (step === "decks" ? (decksQuery.data?.decks ?? []) : []),
+		[step, decksQuery.data?.decks],
+	);
+	const decksLoading =
+		decksQuery.isPending || (decksQuery.isFetching && decksQuery.isError);
+	const decksError = decksQuery.isError;
+
+	useEffect(() => {
+		if (
+			!open ||
+			activeTab !== "library" ||
+			step !== "decks" ||
+			pendingAutoSelectCourseId === null ||
+			pendingAutoSelectCourseId !== selectedCourseId ||
+			!decksQuery.isSuccess ||
+			decksQuery.isFetching ||
+			decksQuery.data === undefined
+		) {
+			return;
 		}
-	}, []);
+		const loaded = decksQuery.data.decks ?? [];
+		const existingIds = existingLibraryDeckIdsRef.current;
+		const selectable = loaded.filter(
+			(d) => !existingIds.has(d.id) && !isVocabDeckOversized(d.wordCount),
+		);
+		setSelectedDecks(new Map(selectable.map((d) => [d.id, d.wordCount])));
+		if (loaded.length > 0 && selectable.length === 0) {
+			setStatusNotice(
+				isHubMode
+					? "Tất cả bài học trong khóa này đã có trong hub hoặc vượt giới hạn."
+					: "Tất cả bài học trong khóa này đã có trong lớp hoặc vượt giới hạn.",
+			);
+		}
+		setPendingAutoSelectCourseId(null);
+	}, [
+		open,
+		activeTab,
+		step,
+		pendingAutoSelectCourseId,
+		selectedCourseId,
+		decksQuery.isSuccess,
+		decksQuery.isFetching,
+		decksQuery.data,
+		isHubMode,
+	]);
+
+	const targetTeacherDecks = useMemo(
+		() =>
+			data.vocabDecks.filter(
+				(deck) => (deck.classId ?? null) === targetClassId,
+			),
+		[data.vocabDecks, targetClassId],
+	);
+	const teacherTargetProvenance = useMemo(
+		() => buildTargetVocabDeckProvenance(targetTeacherDecks),
+		[targetTeacherDecks],
+	);
+	const existingTeacherDeckIds = useMemo(() => {
+		const ids = new Set<string>();
+		for (const deck of data.vocabDecks) {
+			if ((deck.classId ?? null) === targetClassId) continue;
+			if (
+				isVocabDeckAlreadyInTarget(deck, targetClassId, teacherTargetProvenance)
+			) {
+				ids.add(deck.id);
+			}
+		}
+		return ids;
+	}, [data.vocabDecks, targetClassId, teacherTargetProvenance]);
 
 	useEffect(() => {
 		if (!open) return;
+		setActiveTab("library");
 		setStep("courses");
 		setSelectedCourse(null);
-		setDecks([]);
+		setPendingAutoSelectCourseId(null);
+		setGroupByCourse(true);
 		setCourseQuery("");
 		setDeckQueryInput("");
 		setDebouncedDeckQuery("");
 		setSelectedDecks(new Map());
-		setBatchCapHint(null);
 		setStatusNotice(null);
+		setCloneProgress(null);
 		setSubmitting(false);
-		void loadCourses();
-	}, [open, loadCourses]);
+	}, [open]);
+
+	// Automatically prune IDs that already arrived at destination after snapshot refresh
+	useEffect(() => {
+		if (!open || submitting) return;
+		const blockedIds =
+			activeTab === "library" ? existingLibraryDeckIds : existingTeacherDeckIds;
+		if (blockedIds.size === 0) return;
+		setSelectedDecks((prev) => {
+			let hasBlocked = false;
+			for (const id of prev.keys()) {
+				if (blockedIds.has(id)) {
+					hasBlocked = true;
+					break;
+				}
+			}
+			if (!hasBlocked) return prev;
+			const next = new Map(prev);
+			for (const id of next.keys()) {
+				if (blockedIds.has(id)) next.delete(id);
+			}
+			return next;
+		});
+	}, [
+		open,
+		submitting,
+		activeTab,
+		existingLibraryDeckIds,
+		existingTeacherDeckIds,
+	]);
 
 	useEffect(() => {
 		if (deckQueryInput.trim().length === 0) {
@@ -154,34 +274,85 @@ export function VocabLibraryDialog({
 		return sum;
 	}, [selectedDecks]);
 
-	const overCap =
-		selectedCount > MAX_CLONE_DECKS ||
-		selectedCount + totalWords > MAX_CLONE_STATEMENTS;
+	const batchPlan = useMemo(
+		() =>
+			splitVocabCloneBatches(
+				[...selectedDecks.entries()].map(([id, wordCount]) => ({
+					id,
+					wordCount,
+				})),
+			),
+		[selectedDecks],
+	);
 
-	const handleSelectCourse = (course: VocabLibraryCourse) => {
+	const overCap = batchPlan.oversizedDeckIds.length > 0;
+
+	const selectableFilteredLibraryDecks = useMemo(
+		() =>
+			filteredDecks.filter(
+				(d) =>
+					!existingLibraryDeckIds.has(d.id) &&
+					!isVocabDeckOversized(d.wordCount),
+			),
+		[filteredDecks, existingLibraryDeckIds],
+	);
+
+	const allFilteredLibrarySelected =
+		selectableFilteredLibraryDecks.length > 0 &&
+		selectableFilteredLibraryDecks.every((d) => selectedDecks.has(d.id));
+
+	const handleRequestClose = () => {
+		if (submitting) return;
+		onClose();
+	};
+
+	const handleTabChange = (nextTabId: string) => {
+		if (submitting) return;
+		if (nextTabId !== "library" && nextTabId !== "teacher") return;
+		if (nextTabId === activeTab) return;
+		setActiveTab(nextTabId);
+		setPendingAutoSelectCourseId(null);
+		setSelectedDecks(new Map());
+		setCloneProgress(null);
+		setStatusNotice(null);
+	};
+
+	const enterCourseStep = (
+		course: VocabLibraryCourse,
+		autoSelectAvailable: boolean,
+	) => {
+		if (submitting) return;
 		setSelectedCourse(course);
 		setStep("decks");
+		setPendingAutoSelectCourseId(autoSelectAvailable ? course.id : null);
+		setGroupByCourse(true);
 		setDeckQueryInput("");
 		setDebouncedDeckQuery("");
 		setSelectedDecks(new Map());
-		setBatchCapHint(null);
 		setStatusNotice(null);
-		void loadDecks(course.id);
+	};
+
+	const handleSelectCourse = (course: VocabLibraryCourse) => {
+		enterCourseStep(course, false);
+	};
+
+	const handleAssignWholeCourse = (course: VocabLibraryCourse) => {
+		enterCourseStep(course, true);
 	};
 
 	const handleBackToCourses = () => {
+		if (submitting) return;
 		setStep("courses");
 		setSelectedCourse(null);
-		setDecks([]);
+		setPendingAutoSelectCourseId(null);
 		setDeckQueryInput("");
 		setDebouncedDeckQuery("");
 		setSelectedDecks(new Map());
-		setBatchCapHint(null);
 		setStatusNotice(null);
 	};
 
-	const handleToggleDeck = (deck: VocabLibraryDeck) => {
-		setBatchCapHint(null);
+	const handleToggleDeck = (deck: { id: string; wordCount: number }) => {
+		if (submitting) return;
 		setStatusNotice(null);
 		setSelectedDecks((prev) => {
 			const next = new Map(prev);
@@ -194,77 +365,152 @@ export function VocabLibraryDialog({
 		});
 	};
 
-	const handleSelectBatchFromFiltered = () => {
+	const handleToggleFilteredSelection = (
+		items: ReadonlyArray<{ id: string; wordCount: number }>,
+	) => {
+		if (submitting || items.length === 0) return;
 		setStatusNotice(null);
-		const allFilteredSelected =
-			filteredDecks.length > 0 &&
-			filteredDecks.every((d) => selectedDecks.has(d.id));
-		if (allFilteredSelected) {
-			setSelectedDecks(new Map());
-			setBatchCapHint(null);
-			return;
-		}
-
-		const next = new Map<string, number>();
-		let runningWords = 0;
-		let skippedDueToCap = 0;
-
-		for (const deck of filteredDecks) {
-			const nextCount = next.size + 1;
-			const nextWords = runningWords + deck.wordCount;
-			if (
-				nextCount <= MAX_CLONE_DECKS &&
-				nextCount + nextWords <= MAX_CLONE_STATEMENTS
-			) {
-				next.set(deck.id, deck.wordCount);
-				runningWords = nextWords;
+		setSelectedDecks((prev) => {
+			const next = new Map(prev);
+			const allSelected = items.every((item) => next.has(item.id));
+			if (allSelected) {
+				for (const item of items) {
+					next.delete(item.id);
+				}
 			} else {
-				skippedDueToCap += 1;
+				for (const item of items) {
+					next.set(item.id, item.wordCount);
+				}
 			}
-		}
+			return next;
+		});
+	};
 
-		setSelectedDecks(next);
-		if (skippedDueToCap > 0) {
-			setBatchCapHint(
-				`Đã chọn tối đa ${next.size} bài cho 1 lượt — còn ${skippedDueToCap} bài, hãy thêm tiếp ở lượt sau.`,
+	const notifySuccessAndClose = (
+		addedCount: number,
+		dupCount: number,
+		dupUnitLabel: string,
+	) => {
+		if (dupCount > 0) {
+			toast.warning(
+				isHubMode
+					? `Đã thêm ${addedCount} bộ từ (${dupCount} ${dupUnitLabel} đã có trong hub từ trước).`
+					: `Đã thêm ${addedCount} bộ từ (${dupCount} ${dupUnitLabel} đã có trong lớp từ trước).`,
 			);
 		} else {
-			setBatchCapHint(null);
+			toast.success(
+				isHubMode
+					? `Đã thêm ${addedCount} bộ từ.`
+					: `Đã thêm ${addedCount} bộ từ vào lớp.`,
+			);
 		}
+		onClose();
 	};
 
 	const handleConfirmClone = async () => {
 		if (selectedCount === 0 || overCap || submitting) return;
+		const { batches } = batchPlan;
+		if (batches.length === 0) return;
+
 		setSubmitting(true);
 		setStatusNotice(null);
-		try {
-			const deckIds = [...selectedDecks.keys()];
-			const result = await dispatch({
-				type: "clone-vocab-library-decks",
-				payload: { classId: targetClassId, deckIds },
-			});
+		const isMultiBatch = batches.length > 1;
+		const totalTargetDecks = batches.reduce(
+			(sum, batch) => sum + batch.deckIds.length,
+			0,
+		);
+		let doneDecks = 0;
+		let totalAdded = 0;
+		let totalSkipped = 0;
+		const duplicateIds = new Set<string>();
+		const remaining = new Map(selectedDecks);
+		let hadUnknownOutcome = false;
+		let failureKind: "definite-failure" | "outcome-unknown" | null = null;
+		let failureReason: string | undefined;
 
-			if (result.kind === "refreshed") {
-				const addedCount = result.updated ?? deckIds.length;
-				const dupCount = result.duplicates?.length ?? 0;
-				if (dupCount > 0) {
-					toast.warning(
-						isHubMode
-							? `Đã thêm ${addedCount} bộ từ (${dupCount} bài đã có trong hub từ trước).`
-							: `Đã thêm ${addedCount} bộ từ (${dupCount} bài đã có trong lớp từ trước).`,
-					);
-				} else {
-					toast.success(
-						isHubMode
-							? `Đã thêm ${addedCount} bộ từ.`
-							: `Đã thêm ${addedCount} bộ từ vào lớp.`,
-					);
+		try {
+			for (let i = 0; i < batches.length; i++) {
+				const batch = batches[i];
+				if (!batch) continue;
+				if (isMultiBatch) {
+					setCloneProgress({
+						doneDecks,
+						totalDecks: totalTargetDecks,
+						currentBatch: i + 1,
+						totalBatches: batches.length,
+					});
 				}
-				onClose();
+
+				const res = await dispatch(
+					activeTab === "teacher"
+						? {
+								type: "clone-vocab-teacher-decks",
+								payload: {
+									classId: targetClassId,
+									deckIds: batch.deckIds,
+									skipDuplicates: true,
+								},
+							}
+						: {
+								type: "clone-vocab-library-decks",
+								payload: {
+									classId: targetClassId,
+									deckIds: batch.deckIds,
+									groupByCourse,
+									skipDuplicates: true,
+								},
+							},
+					{ skipRefresh: true },
+				);
+
+				if (res.kind === "committed" || res.kind === "refreshed") {
+					totalAdded += res.updated ?? batch.deckIds.length;
+					totalSkipped += res.skipped ?? 0;
+					for (const dup of res.duplicates ?? []) {
+						duplicateIds.add(dup);
+					}
+					for (const id of batch.deckIds) {
+						remaining.delete(id);
+					}
+					doneDecks += batch.deckIds.length;
+					setSelectedDecks(new Map(remaining));
+					continue;
+				}
+
+				failureKind = res.kind;
+				if (res.kind === "outcome-unknown") {
+					hadUnknownOutcome = true;
+				} else {
+					failureReason = res.reason;
+				}
+				break;
+			}
+
+			setCloneProgress(null);
+			const refreshed =
+				doneDecks > 0 || hadUnknownOutcome ? await refresh() : true;
+
+			if (failureKind) {
+				const msg =
+					doneDecks > 0
+						? failureKind === "outcome-unknown"
+							? `Đã thêm ${totalAdded}/${totalTargetDecks} bộ, nhưng không rõ kết quả mạng ở lượt tiếp theo (${remaining.size} bộ còn lại) — hãy kiểm tra danh sách bộ từ trước khi thử lại.`
+							: `Đã thêm ${totalAdded}/${totalTargetDecks} bộ — còn ${remaining.size} bộ chưa thêm được${
+									failureReason ? ` (${failureReason})` : ""
+								}. Hãy bấm thêm lại cho phần còn lại.`
+						: failureKind === "definite-failure"
+							? failureReason
+								? `Không thể thêm bộ từ (${failureReason}).`
+								: isHubMode
+									? "Không thể thêm bộ từ."
+									: "Không thể thêm bộ từ vào lớp."
+							: "Không rõ kết quả mạng — hãy kiểm tra danh sách bộ từ trước khi thử lại.";
+				toast.error(msg);
+				setStatusNotice(msg);
 				return;
 			}
 
-			if (result.kind === "committed") {
+			if (!refreshed) {
 				const msg =
 					"Đã lưu nhưng chưa xác nhận danh sách — vui lòng tải lại trang.";
 				toast.warning(msg);
@@ -272,34 +518,38 @@ export function VocabLibraryDialog({
 				return;
 			}
 
-			if (result.kind === "definite-failure") {
-				const msg = result.reason
-					? `Không thể thêm bộ từ (${result.reason}).`
-					: isHubMode
-						? "Không thể thêm bộ từ."
-						: "Không thể thêm bộ từ vào lớp.";
-				toast.error(msg);
-				setStatusNotice(msg);
+			if (totalAdded === 0 && totalSkipped > 0) {
+				toast.info(
+					isHubMode
+						? `Tất cả ${totalSkipped} bộ từ đã có trong hub.`
+						: `Tất cả ${totalSkipped} bộ từ đã có trong lớp.`,
+				);
+				onClose();
 				return;
 			}
 
-			const unknownMsg =
-				"Không rõ kết quả mạng — hãy kiểm tra danh sách bộ từ trước khi thử lại.";
-			toast.error(unknownMsg);
-			setStatusNotice(unknownMsg);
+			notifySuccessAndClose(
+				totalAdded,
+				Math.max(duplicateIds.size, totalSkipped),
+				activeTab === "library" ? "bài" : "bộ từ",
+			);
 		} finally {
+			setCloneProgress(null);
 			setSubmitting(false);
 		}
 	};
 
+	const showConfirmButton =
+		(activeTab === "library" && step === "decks") || activeTab === "teacher";
+
 	return (
 		<Modal
 			open={open}
-			onClose={onClose}
+			onClose={handleRequestClose}
 			title={
-				step === "courses"
-					? "Thêm từ thư viện"
-					: `Thêm từ thư viện · ${selectedCourse?.name ?? ""}`
+				activeTab === "library" && step === "decks"
+					? `Thêm từ thư viện · ${selectedCourse?.name ?? ""}`
+					: "Thêm từ thư viện"
 			}
 			footer={
 				<div className="flex w-full flex-col gap-2">
@@ -308,16 +558,19 @@ export function VocabLibraryDialog({
 							data-testid="vocab-library-cap-warning"
 							className="font-mono text-primary text-xs"
 						>
-							Vượt giới hạn 1 lượt (tối đa {MAX_CLONE_DECKS} bộ và tổng số bộ +
-							từ ≤ {MAX_CLONE_STATEMENTS}). Vui lòng bỏ chọn bớt bài.
+							Có bộ từ vượt giới hạn {MAX_VOCAB_CLONE_STATEMENTS_PER_BATCH - 1}{" "}
+							từ/bộ và không thể sao chép. Vui lòng bỏ chọn bộ từ đó.
 						</p>
 					) : null}
-					{batchCapHint ? (
+					{submitting && cloneProgress ? (
 						<p
-							data-testid="vocab-library-batch-hint"
-							className="font-mono text-primary text-xs"
+							data-testid="vocab-library-batch-progress"
+							aria-live="polite"
+							className="font-mono text-muted-foreground text-xs tabular-nums"
 						>
-							{batchCapHint}
+							Đang thêm {cloneProgress.doneDecks}/{cloneProgress.totalDecks} bộ
+							(lượt {cloneProgress.currentBatch}/{cloneProgress.totalBatches}
+							)...
 						</p>
 					) : null}
 					{statusNotice ? (
@@ -331,15 +584,24 @@ export function VocabLibraryDialog({
 					<div className="flex flex-wrap items-center justify-between gap-3">
 						<span
 							data-testid="vocab-library-selection-summary"
-							className="font-mono text-muted-foreground text-xs"
+							aria-live={submitting && cloneProgress ? "off" : "polite"}
+							className="font-mono text-muted-foreground text-xs tabular-nums"
 						>
 							Đã chọn {selectedCount} bộ · {totalWords} từ
+							{batchPlan.batches.length > 1
+								? ` (${batchPlan.batches.length} lượt gửi)`
+								: ""}
 						</span>
 						<div className="flex items-center gap-2">
-							<Button variant="secondary" type="button" onClick={onClose}>
+							<Button
+								variant="secondary"
+								type="button"
+								disabled={submitting}
+								onClick={handleRequestClose}
+							>
 								Hủy
 							</Button>
-							{step === "decks" ? (
+							{showConfirmButton ? (
 								<Button
 									type="button"
 									data-testid="vocab-library-confirm-btn"
@@ -358,187 +620,266 @@ export function VocabLibraryDialog({
 				</div>
 			}
 		>
-			{step === "courses" ? (
-				<div className="space-y-3" data-testid="vocab-library-courses-step">
-					<Input
-						data-testid="vocab-library-course-search"
-						value={courseQuery}
-						onChange={(e) => setCourseQuery(e.target.value)}
-						placeholder="Tìm khóa học từ vựng..."
-						aria-label="Tìm khóa học từ vựng"
-					/>
+			<div>
+				<Tabs
+					tabs={DIALOG_TABS}
+					active={activeTab}
+					onChange={handleTabChange}
+					className="mb-4 max-w-full [&>button]:px-2.5 [&>button]:text-xs sm:[&>button]:px-3 sm:[&>button]:text-sm"
+				/>
 
-					{loading ? (
-						<p className="py-6 text-center font-mono text-muted-foreground text-xs">
-							Đang tải danh mục khóa học...
-						</p>
-					) : loadError ? (
-						<div className="space-y-2 py-6 text-center">
-							<p className="text-primary text-sm">
-								Không tải được danh mục thư viện từ vựng.
+				{activeTab === "teacher" ? (
+					<VocabTeacherDecksTab
+						targetClassId={targetClassId}
+						vocabDecks={data.vocabDecks}
+						vocabGroups={data.vocabGroups}
+						classes={data.classes}
+						selectedDecks={selectedDecks}
+						disabled={submitting}
+						onToggleDeck={handleToggleDeck}
+						onToggleFilteredSelection={handleToggleFilteredSelection}
+					/>
+				) : step === "courses" ? (
+					<div className="space-y-3" data-testid="vocab-library-courses-step">
+						<Input
+							data-testid="vocab-library-course-search"
+							value={courseQuery}
+							onChange={(e) => setCourseQuery(e.target.value)}
+							placeholder="Tìm khóa học từ vựng..."
+							aria-label="Tìm khóa học từ vựng"
+						/>
+
+						{coursesLoading ? (
+							<p className="py-6 text-center font-mono text-muted-foreground text-xs">
+								Đang tải danh mục khóa học...
 							</p>
-							<Button
-								size="sm"
-								variant="secondary"
-								type="button"
-								onClick={() => void loadCourses()}
-							>
-								Thử lại
-							</Button>
-						</div>
-					) : filteredCourses.length === 0 ? (
-						<p className="py-6 text-center text-muted-foreground text-sm">
-							Không tìm thấy khóa học phù hợp.
-						</p>
-					) : (
-						<div className="max-h-[380px] divide-y divide-border overflow-y-auto rounded-md border border-border">
-							{filteredCourses.map((course) => (
-								<div
-									key={course.id}
-									data-testid={`vocab-library-course-${course.id}`}
-									className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/50"
+						) : coursesError ? (
+							<div className="space-y-2 py-6 text-center">
+								<p className="text-primary text-sm">
+									Không tải được danh mục thư viện từ vựng.
+								</p>
+								<Button
+									size="sm"
+									variant="secondary"
+									type="button"
+									onClick={() => void coursesQuery.refetch()}
 								>
-									<div className="min-w-0 flex-1">
-										<p className="truncate font-medium text-foreground text-sm">
-											{course.name}
-										</p>
-										{course.description || course.target ? (
-											<p className="mt-0.5 truncate text-muted-foreground text-xs">
-												{[course.description, course.target]
-													.filter(Boolean)
-													.join(" · ")}
-											</p>
-										) : null}
-									</div>
-									<div className="flex flex-none items-center gap-3">
-										<span className="font-mono text-[11px] text-muted-foreground">
-											{course.deckCount} bài
-										</span>
-										<Button
-											size="sm"
-											variant="secondary"
-											type="button"
-											data-testid={`vocab-library-select-course-${course.id}`}
-											onClick={() => handleSelectCourse(course)}
-										>
-											Chọn
-										</Button>
-									</div>
-								</div>
-							))}
-						</div>
-					)}
-				</div>
-			) : (
-				<div className="space-y-3" data-testid="vocab-library-decks-step">
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<Button
-							size="sm"
-							variant="ghost"
-							type="button"
-							data-testid="vocab-library-back-btn"
-							onClick={handleBackToCourses}
-						>
-							← Quay lại danh sách khóa
-						</Button>
-						{filteredDecks.length > 0 ? (
-							<Button
-								size="sm"
-								variant="secondary"
-								type="button"
-								data-testid="vocab-library-select-all"
-								onClick={handleSelectBatchFromFiltered}
-							>
-								Chọn theo lượt
-							</Button>
-						) : null}
-					</div>
-
-					<Input
-						data-testid="vocab-library-deck-search"
-						value={deckQueryInput}
-						onChange={(e) => setDeckQueryInput(e.target.value)}
-						placeholder="Tìm bài học theo tiêu đề..."
-						aria-label="Tìm bài học theo tiêu đề"
-					/>
-
-					{loading ? (
-						<p className="py-6 text-center font-mono text-muted-foreground text-xs">
-							Đang tải danh sách bài học...
-						</p>
-					) : loadError ? (
-						<div className="space-y-2 py-6 text-center">
-							<p className="text-primary text-sm">
-								Không tải được danh sách bài học của khóa này.
+									Thử lại
+								</Button>
+							</div>
+						) : filteredCourses.length === 0 ? (
+							<p className="py-6 text-center text-muted-foreground text-sm">
+								Không tìm thấy khóa học phù hợp.
 							</p>
-							<Button
-								size="sm"
-								variant="secondary"
-								type="button"
-								onClick={() =>
-									selectedCourse ? void loadDecks(selectedCourse.id) : undefined
-								}
-							>
-								Thử lại
-							</Button>
-						</div>
-					) : filteredDecks.length === 0 ? (
-						<p className="py-6 text-center text-muted-foreground text-sm">
-							Không có bài học nào khớp từ khóa.
-						</p>
-					) : (
-						<div className="max-h-[340px] divide-y divide-border overflow-y-auto rounded-md border border-border">
-							{filteredDecks.map((deck) => {
-								const checked = selectedDecks.has(deck.id);
-								const alreadyInClass = existingLibraryDeckIds.has(deck.id);
-								return (
-									<label
-										key={deck.id}
-										data-testid={`vocab-library-deck-${deck.id}`}
-										className={`flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition-colors duration-150 ${
-											checked ? "rounded-md bg-muted" : "hover:bg-muted/50"
-										}`}
+						) : (
+							<div className="max-h-[380px] divide-y divide-border overflow-y-auto rounded-md border border-border">
+								{filteredCourses.map((course) => (
+									<div
+										key={course.id}
+										data-testid={`vocab-library-course-${course.id}`}
+										className="flex flex-col gap-2.5 px-4 py-3 transition-colors hover:bg-muted/50 sm:flex-row sm:items-center sm:justify-between"
 									>
-										<div className="flex min-w-0 flex-1 items-center gap-3">
-											<input
-												type="checkbox"
-												data-testid={`vocab-library-deck-checkbox-${deck.id}`}
-												checked={checked}
-												onChange={() => handleToggleDeck(deck)}
-												className="size-4 accent-[var(--hot)] focus-visible:outline-2 focus-visible:outline-[var(--hot)] focus-visible:outline-offset-2"
-											/>
-											<div className="min-w-0 flex-1">
-												<div className="flex flex-wrap items-center gap-2">
-													<span
-														className={`truncate font-medium text-sm ${
-															checked ? "text-primary" : "text-foreground"
-														}`}
-													>
-														{deck.title}
-													</span>
-													{alreadyInClass ? (
+										<div className="min-w-0 flex-1">
+											<p className="truncate font-medium text-foreground text-sm">
+												{course.name}
+											</p>
+											{course.description || course.target ? (
+												<p className="mt-0.5 truncate text-muted-foreground text-xs">
+													{[course.description, course.target]
+														.filter(Boolean)
+														.join(" · ")}
+												</p>
+											) : null}
+										</div>
+										<div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+											<span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+												{course.deckCount} bài
+											</span>
+											<Button
+												size="sm"
+												variant="secondary"
+												type="button"
+												data-testid={`vocab-library-select-course-${course.id}`}
+												disabled={submitting || coursesLoading}
+												onClick={() => handleSelectCourse(course)}
+											>
+												Chọn
+											</Button>
+											<Button
+												size="sm"
+												variant="default"
+												type="button"
+												data-testid={`vocab-library-assign-course-${course.id}`}
+												disabled={
+													submitting || coursesLoading || course.deckCount === 0
+												}
+												onClick={() => handleAssignWholeCourse(course)}
+											>
+												Chọn cả khóa
+											</Button>
+										</div>
+									</div>
+								))}
+							</div>
+						)}
+					</div>
+				) : (
+					<div className="space-y-3" data-testid="vocab-library-decks-step">
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<BackButton
+								size="compact"
+								data-testid="vocab-library-back-btn"
+								onClick={handleBackToCourses}
+							>
+								Quay lại danh sách khóa
+							</BackButton>
+							{filteredDecks.length > 0 ? (
+								<Button
+									size="sm"
+									variant="secondary"
+									type="button"
+									data-testid="vocab-library-select-all"
+									disabled={
+										submitting ||
+										decksLoading ||
+										selectableFilteredLibraryDecks.length === 0
+									}
+									onClick={() =>
+										handleToggleFilteredSelection(
+											selectableFilteredLibraryDecks,
+										)
+									}
+								>
+									{allFilteredLibrarySelected
+										? "Bỏ chọn tất cả"
+										: "Chọn tất cả"}
+								</Button>
+							) : null}
+						</div>
+
+						{selectedCourse ? (
+							<label className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-foreground text-xs">
+								<input
+									type="checkbox"
+									data-testid="vocab-library-group-by-course"
+									checked={groupByCourse}
+									disabled={submitting}
+									onChange={(e) => setGroupByCourse(e.target.checked)}
+									className="size-4 accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+								/>
+								<span>Gom vào nhóm &ldquo;{selectedCourse.name}&rdquo;</span>
+							</label>
+						) : null}
+
+						<Input
+							data-testid="vocab-library-deck-search"
+							value={deckQueryInput}
+							onChange={(e) => setDeckQueryInput(e.target.value)}
+							placeholder="Tìm bài học theo tiêu đề..."
+							aria-label="Tìm bài học theo tiêu đề"
+						/>
+
+						{decksLoading ? (
+							<p className="py-6 text-center font-mono text-muted-foreground text-xs">
+								Đang tải danh sách bài học...
+							</p>
+						) : decksError ? (
+							<div className="space-y-2 py-6 text-center">
+								<p className="text-primary text-sm">
+									Không tải được danh sách bài học của khóa này.
+								</p>
+								<Button
+									size="sm"
+									variant="secondary"
+									type="button"
+									onClick={() =>
+										selectedCourse ? void decksQuery.refetch() : undefined
+									}
+								>
+									Thử lại
+								</Button>
+							</div>
+						) : filteredDecks.length === 0 ? (
+							<p className="py-6 text-center text-muted-foreground text-sm">
+								Không có bài học nào khớp từ khóa.
+							</p>
+						) : (
+							<div className="max-h-[340px] divide-y divide-border overflow-y-auto rounded-md border border-border">
+								{filteredDecks.map((deck) => {
+									const checked = selectedDecks.has(deck.id);
+									const alreadyInClass = existingLibraryDeckIds.has(deck.id);
+									const oversized = isVocabDeckOversized(deck.wordCount);
+									const rowDisabled = submitting || alreadyInClass || oversized;
+									return (
+										<label
+											key={deck.id}
+											data-testid={`vocab-library-deck-${deck.id}`}
+											className={`flex items-center justify-between gap-3 px-4 py-3 transition-colors duration-150 ${
+												rowDisabled
+													? "cursor-not-allowed bg-muted/30"
+													: checked
+														? "cursor-pointer rounded-md bg-muted"
+														: "cursor-pointer hover:bg-muted/50"
+											}`}
+										>
+											<div className="flex min-w-0 flex-1 items-center gap-3">
+												<input
+													type="checkbox"
+													data-testid={`vocab-library-deck-checkbox-${deck.id}`}
+													checked={checked}
+													disabled={rowDisabled}
+													onChange={() => {
+														if (rowDisabled) return;
+														handleToggleDeck(deck);
+													}}
+													className="size-4 accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+												/>
+												<div className="min-w-0 flex-1">
+													<div className="flex flex-wrap items-center gap-2">
 														<span
-															data-testid={`vocab-library-existing-chip-${deck.id}`}
-															className="rounded rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-primary uppercase tracking-widest"
+															className={`truncate font-medium text-sm ${
+																checked ? "text-primary" : "text-foreground"
+															}`}
 														>
-															{isHubMode
-																? "Đã có trong hub"
-																: "Đã có trong lớp"}
+															{deck.title}
 														</span>
-													) : null}
+														{alreadyInClass ? (
+															<span
+																data-testid={`vocab-library-existing-chip-${deck.id}`}
+																className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-primary uppercase tracking-widest"
+															>
+																{isHubMode
+																	? "Đã có trong hub"
+																	: "Đã có trong lớp"}
+															</span>
+														) : null}
+														{oversized ? (
+															<span
+																data-testid={`vocab-library-oversized-badge-${deck.id}`}
+																className="inline-flex items-center gap-1 rounded-md border border-border bg-muted px-1.5 py-0.5 text-muted-foreground text-xs"
+															>
+																<span
+																	aria-hidden="true"
+																	className="size-1.5 rounded-full bg-warn"
+																/>
+																Vượt {MAX_VOCAB_CLONE_STATEMENTS_PER_BATCH - 1}{" "}
+																từ/bộ
+															</span>
+														) : null}
+													</div>
 												</div>
 											</div>
-										</div>
-										<span className="flex-none font-mono text-[11px] text-muted-foreground">
-											{deck.wordCount} từ
-										</span>
-									</label>
-								);
-							})}
-						</div>
-					)}
-				</div>
-			)}
+											<span className="flex-none font-mono text-[11px] text-muted-foreground">
+												{deck.wordCount} từ
+											</span>
+										</label>
+									);
+								})}
+							</div>
+						)}
+					</div>
+				)}
+			</div>
 		</Modal>
 	);
 }

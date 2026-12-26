@@ -1,10 +1,20 @@
 // @vitest-environment jsdom
 
+import { useQuery } from "@tanstack/react-query";
+import type { KernelAssignmentPromptRow } from "@teacher-os/api/contracts";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { KernelAction } from "@/lib/data-actions";
 import { useData } from "@/lib/data-store";
 import {
+	dailyAttendanceBaseQueryKey,
+	overdueAttendanceBaseQueryKey,
+} from "@/lib/repos/daily-attendance";
+import { remindersBaseQueryKey } from "@/lib/repos/dashboard-reminders";
+import { sessionMaterialsQueryKey } from "@/lib/repos/materials";
+import { classStudyPacksQueryKey } from "@/lib/repos/study-pack";
+import {
+	classRow,
 	renderWithKernel,
 	snapshotFixture,
 	startKernelServer,
@@ -78,6 +88,46 @@ describe("DataProvider first load", () => {
 		expect(screen.queryByRole("list", { name: "students" })).toBeNull();
 		expect(await screen.findByText("Học viên Một")).toBeTruthy();
 		expect(server.credentials[0]).toBe("include");
+	});
+
+	it("renders custom loadingFallback while initial kernel snapshot is pending (#960)", async () => {
+		let release!: () => void;
+		const blocker = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const fetchSpy = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async () => {
+				await blocker;
+				return new Response(JSON.stringify(oneStudent()), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				});
+			});
+
+		try {
+			const { QueryClientProvider } = await import("@tanstack/react-query");
+			const { render } = await import("@testing-library/react");
+			const { DataProvider } = await import("./data-provider");
+			const { createKernelQueryClient } = await import("./query-client");
+			render(
+				<QueryClientProvider client={createKernelQueryClient()}>
+					<DataProvider
+						loadingFallback={<div data-testid="custom-fallback">Loading…</div>}
+					>
+						<Workspace />
+					</DataProvider>
+				</QueryClientProvider>,
+			);
+			expect(screen.getByTestId("custom-fallback")).toBeTruthy();
+			expect(screen.queryByRole("list", { name: "students" })).toBeNull();
+
+			release();
+			expect(await screen.findByText("Học viên Một")).toBeTruthy();
+			expect(screen.queryByTestId("custom-fallback")).toBeNull();
+		} finally {
+			fetchSpy.mockRestore();
+		}
 	});
 
 	it("shows an empty org as empty — no demo data", async () => {
@@ -198,5 +248,434 @@ describe("DataProvider writes", () => {
 		fireEvent.click(screen.getByRole("button", { name: "refresh" }));
 		await waitFor(() => expect(document.body.dataset.refreshed).toBe("true"));
 		expect(await screen.findByText("Tên mới")).toBeTruthy();
+	});
+
+	it("invalidates daily and overdue attendance queries when update-class-status succeeds", async () => {
+		let attendanceLoads = 0;
+		let overdueLoads = 0;
+		const server = startKernelServer(
+			snapshotFixture({
+				classes: [classRow({ id: "cl-1", status: "active" })],
+			}),
+			(_req, srv) => {
+				srv.snapshot.classes[0] = {
+					...srv.snapshot.classes[0],
+					status: "paused",
+				};
+				return undefined;
+			},
+		);
+
+		function StatusAndAttendanceProbe() {
+			const { dispatch } = useData();
+			const attendanceQuery = useQuery({
+				queryKey: [...dailyAttendanceBaseQueryKey, "2026-11-14"],
+				queryFn: async () => {
+					attendanceLoads += 1;
+					return { count: attendanceLoads };
+				},
+			});
+			const overdueQuery = useQuery({
+				queryKey: [...overdueAttendanceBaseQueryKey, "2026-11-26"],
+				queryFn: async () => {
+					overdueLoads += 1;
+					return { count: overdueLoads };
+				},
+			});
+			return (
+				<div>
+					<span data-testid="attendance-loads">
+						{attendanceQuery.data?.count ?? 0}
+					</span>
+					<span data-testid="overdue-loads">
+						{overdueQuery.data?.count ?? 0}
+					</span>
+					<button
+						type="button"
+						onClick={async () => {
+							await dispatch({
+								type: "update-class-status",
+								classId: "cl-1",
+								status: "paused",
+							});
+						}}
+					>
+						pause
+					</button>
+				</div>
+			);
+		}
+
+		renderWithKernel(<StatusAndAttendanceProbe />);
+		await waitFor(() =>
+			expect(screen.getByTestId("attendance-loads").textContent).toBe("1"),
+		);
+		await waitFor(() =>
+			expect(screen.getByTestId("overdue-loads").textContent).toBe("1"),
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "pause" }));
+		await waitFor(() =>
+			expect(screen.getByTestId("attendance-loads").textContent).toBe("2"),
+		);
+		await waitFor(() =>
+			expect(screen.getByTestId("overdue-loads").textContent).toBe("2"),
+		);
+		expect(server.writes).toEqual([
+			{
+				method: "POST",
+				path: "/api/classes/cl-1/status",
+				body: { status: "paused" },
+			},
+		]);
+	});
+
+	it("invalidates cached session materials queries when a kernel write succeeds", async () => {
+		let sessionMatLoads = 0;
+		startKernelServer(
+			snapshotFixture({
+				classes: [classRow({ id: "cl-1", status: "active" })],
+			}),
+			(_req, srv) => {
+				srv.snapshot.classes[0] = {
+					...srv.snapshot.classes[0],
+					notes: "updated",
+				};
+				return undefined;
+			},
+		);
+
+		function SessionMaterialsProbe() {
+			const { dispatch } = useData();
+			const q = useQuery({
+				queryKey: sessionMaterialsQueryKey("cl-1", "2026-12-13"),
+				queryFn: async () => {
+					sessionMatLoads += 1;
+					return { items: [], loads: sessionMatLoads };
+				},
+			});
+			return (
+				<div>
+					<span data-testid="session-mat-loads">{q.data?.loads ?? 0}</span>
+					<button
+						type="button"
+						onClick={async () => {
+							await dispatch(ACTION);
+						}}
+					>
+						write-session-mat
+					</button>
+				</div>
+			);
+		}
+
+		renderWithKernel(<SessionMaterialsProbe />);
+		await waitFor(() =>
+			expect(screen.getByTestId("session-mat-loads").textContent).toBe("1"),
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "write-session-mat" }));
+		await waitFor(() =>
+			expect(screen.getByTestId("session-mat-loads").textContent).toBe("2"),
+		);
+	});
+
+	it("patches cached snapshot in-place when server returns KernelWritePatch and skips side-query invalidation for exempt actions", async () => {
+		const initialPrompt: KernelAssignmentPromptRow = {
+			id: "prm-1",
+			task: "task2",
+			genre: "",
+			skill: "reading",
+			part: "p1",
+			type: "tfng",
+			title: "Original Prompt",
+			band: "7.0",
+			level: "",
+			source: "Cam 18",
+			prompt: "",
+			intro: "",
+			passage: "<p>Passage</p>",
+			transcript: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "",
+			audioUrl: "",
+			hasAudio: false,
+			imageUrl: "",
+			questions: [{ stem: "Q1", opts: null, answer: "TRUE", alts: "" }],
+			optionBank: [],
+			wordBank: [],
+			note: "",
+			status: "ready",
+			writing: null,
+			createdAt: "2026-12-17T00:00:00.000Z",
+		};
+		let attendanceLoads = 0;
+		let overdueLoads = 0;
+		let remindersLoads = 0;
+		let materialsLoads = 0;
+		let studyPackLoads = 0;
+		let returnMissingRowPatch = false;
+		let returnEmptyDeploySkew = false;
+
+		const server = startKernelServer(
+			snapshotFixture({
+				classes: [classRow({ id: "cl-1", status: "active" })],
+				assignmentPrompts: [initialPrompt],
+				vocabDecks: [
+					{
+						id: "deck-1",
+						classId: null,
+						groupId: null,
+						title: "Initial Deck",
+						lessonNumber: null,
+						topic: null,
+						lang: "en",
+						wordCount: 5,
+						createdAt: "2026-12-17T00:00:00.000Z",
+						sourceLibraryDeckId: null,
+					},
+				],
+			}),
+			(req, srv) => {
+				if (returnEmptyDeploySkew) {
+					srv.snapshot.assignmentPrompts[0] = {
+						...srv.snapshot.assignmentPrompts[0],
+						status: "ready",
+					};
+					return { status: 200, body: { id: "prm-1" } };
+				}
+				if (returnMissingRowPatch) {
+					srv.snapshot.assignmentPrompts.push({
+						...initialPrompt,
+						id: "prm-new",
+						title: "Fetched Prompt",
+					});
+					return {
+						status: 200,
+						body: {
+							id: "prm-new",
+							patch: { kind: "prompt-status", id: "prm-new", status: "draft" },
+						},
+					};
+				}
+				if (req.path === "/api/assignments/prompts/prm-1") {
+					return {
+						status: 200,
+						body: {
+							id: "prm-1",
+							patch: { kind: "prompt-status", id: "prm-1", status: "draft" },
+						},
+					};
+				}
+				if (req.path === "/api/kernel/vocab/decks/rename") {
+					return {
+						status: 200,
+						body: {
+							id: "deck-1",
+							patch: {
+								kind: "vocab-deck-meta",
+								id: "deck-1",
+								title: "Patched Deck",
+								groupId: null,
+								lessonNumber: 3,
+								topic: "Environment",
+								lang: "en",
+							},
+						},
+					};
+				}
+				return undefined;
+			},
+		);
+
+		function PatchAndSideQueryProbe() {
+			const { data, dispatch, refresh } = useData();
+			useQuery({
+				queryKey: [...dailyAttendanceBaseQueryKey, "2026-12-17"],
+				queryFn: async () => {
+					attendanceLoads += 1;
+					return attendanceLoads;
+				},
+			});
+			useQuery({
+				queryKey: [...overdueAttendanceBaseQueryKey, "2026-12-17"],
+				queryFn: async () => {
+					overdueLoads += 1;
+					return overdueLoads;
+				},
+			});
+			useQuery({
+				queryKey: [...remindersBaseQueryKey, 1, "teacher"],
+				queryFn: async () => {
+					remindersLoads += 1;
+					return remindersLoads;
+				},
+			});
+			useQuery({
+				queryKey: sessionMaterialsQueryKey("cl-1", "2026-12-17"),
+				queryFn: async () => {
+					materialsLoads += 1;
+					return materialsLoads;
+				},
+			});
+			useQuery({
+				queryKey: classStudyPacksQueryKey("cl-1"),
+				queryFn: async () => {
+					studyPackLoads += 1;
+					return studyPackLoads;
+				},
+			});
+			return (
+				<div>
+					<span data-testid="prompt-status">
+						{data.assignmentPrompts.find((p) => p.id === "prm-1")?.status ?? ""}
+					</span>
+					<span data-testid="prompt-count">
+						{data.assignmentPrompts.length}
+					</span>
+					<span data-testid="deck-title">
+						{data.vocabDecks.find((d) => d.id === "deck-1")?.title ?? ""}
+					</span>
+					<button
+						type="button"
+						onClick={async () => {
+							await dispatch({
+								type: "update-assignment-prompt",
+								promptId: "prm-1",
+								payload: { status: "draft" },
+							});
+						}}
+					>
+						patch-prompt
+					</button>
+					<button
+						type="button"
+						onClick={async () => {
+							await dispatch({
+								type: "rename-vocab-deck",
+								payload: { deckId: "deck-1", title: "Patched Deck" },
+							});
+						}}
+					>
+						patch-deck
+					</button>
+					<button
+						type="button"
+						onClick={async () => {
+							await dispatch({
+								type: "update-assignment-prompt",
+								promptId: "prm-new",
+								payload: { status: "draft" },
+							});
+						}}
+					>
+						patch-missing
+					</button>
+					<button
+						type="button"
+						onClick={async () => {
+							await dispatch({
+								type: "update-assignment-prompt",
+								promptId: "prm-1",
+								payload: { status: "ready" },
+							});
+						}}
+					>
+						skew-no-patch
+					</button>
+					<button
+						type="button"
+						onClick={async () => {
+							await dispatch(ACTION);
+						}}
+					>
+						update-notes
+					</button>
+					<button
+						type="button"
+						onClick={async () => {
+							await refresh();
+						}}
+					>
+						manual-refresh
+					</button>
+				</div>
+			);
+		}
+
+		renderWithKernel(<PatchAndSideQueryProbe />);
+		await waitFor(() =>
+			expect(screen.getByTestId("prompt-status").textContent).toBe("ready"),
+		);
+		await waitFor(() => {
+			expect(attendanceLoads).toBe(1);
+			expect(overdueLoads).toBe(1);
+			expect(remindersLoads).toBe(1);
+			expect(materialsLoads).toBe(1);
+			expect(studyPackLoads).toBe(1);
+		});
+		expect(server.snapshotLoads).toBe(1);
+
+		// 1. Exempt prompt-status patch updates UI in-place without GET /api/kernel or side-query invalidation
+		fireEvent.click(screen.getByRole("button", { name: "patch-prompt" }));
+		await waitFor(() =>
+			expect(screen.getByTestId("prompt-status").textContent).toBe("draft"),
+		);
+		expect(server.snapshotLoads).toBe(1);
+
+		// 2. Exempt vocab-deck-meta patch updates UI in-place without GET /api/kernel or side-query invalidation
+		fireEvent.click(screen.getByRole("button", { name: "patch-deck" }));
+		await waitFor(() =>
+			expect(screen.getByTestId("deck-title").textContent).toBe("Patched Deck"),
+		);
+		expect(server.snapshotLoads).toBe(1);
+		expect(attendanceLoads).toBe(1);
+		expect(overdueLoads).toBe(1);
+		expect(remindersLoads).toBe(1);
+		expect(materialsLoads).toBe(1);
+		expect(studyPackLoads).toBe(1);
+
+		// 3. Patch targeting missing row falls back to GET /api/kernel (still exempt from side-query invalidation)
+		returnMissingRowPatch = true;
+		fireEvent.click(screen.getByRole("button", { name: "patch-missing" }));
+		await waitFor(() =>
+			expect(screen.getByTestId("prompt-count").textContent).toBe("2"),
+		);
+		expect(server.snapshotLoads).toBe(2);
+		expect(attendanceLoads).toBe(1);
+		expect(remindersLoads).toBe(1);
+		returnMissingRowPatch = false;
+
+		// 4. Deploy skew (server omits patch) falls back to GET /api/kernel
+		returnEmptyDeploySkew = true;
+		fireEvent.click(screen.getByRole("button", { name: "skew-no-patch" }));
+		await waitFor(() =>
+			expect(screen.getByTestId("prompt-status").textContent).toBe("ready"),
+		);
+		expect(server.snapshotLoads).toBe(3);
+		returnEmptyDeploySkew = false;
+
+		// 5. Non-exempt action (update-class-notes) invalidates all side queries
+		fireEvent.click(screen.getByRole("button", { name: "update-notes" }));
+		await waitFor(() => {
+			expect(server.snapshotLoads).toBe(4);
+			expect(attendanceLoads).toBe(2);
+			expect(overdueLoads).toBe(2);
+			expect(remindersLoads).toBe(2);
+			expect(materialsLoads).toBe(2);
+			expect(studyPackLoads).toBe(2);
+		});
+
+		// 6. Manual refresh() invalidates all side queries
+		fireEvent.click(screen.getByRole("button", { name: "manual-refresh" }));
+		await waitFor(() => {
+			expect(server.snapshotLoads).toBe(5);
+			expect(attendanceLoads).toBe(3);
+			expect(overdueLoads).toBe(3);
+			expect(remindersLoads).toBe(3);
+			expect(materialsLoads).toBe(3);
+			expect(studyPackLoads).toBe(3);
+		});
 	});
 });

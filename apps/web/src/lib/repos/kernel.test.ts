@@ -3,24 +3,32 @@
  * Pure functions only — transport lives in the provider.
  */
 import {
+	classUpdateSchema,
+	importSyllabusSchema,
 	type KernelSnapshot,
 	reorderLessonsSchema,
 	reorderModulesSchema,
+	syncClassSessionsSchema,
+	syncCurriculumSchema,
 } from "@teacher-os/api/contracts";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { HttpError, MalformedSnapshotError } from "@/lib/kernel-load-state";
 import { createKernelQueryClient } from "@/lib/query-client";
 import { mapClasses } from "./classes";
 import {
+	applyKernelWritePatch,
 	classifyWriteFailure,
 	createKernelCommandBus,
 	fetchKernelSnapshot,
+	isSideQueryExemptAction,
+	isSnapshotShape,
 	type KernelWriteEnvelope,
 	kernelCommand,
 	kernelQueryKey,
 	kernelQueryOptions,
 	mapKernelSnapshot,
 	postKernelCommand,
+	SIDE_QUERY_EXEMPT_ACTION_TYPES,
 } from "./kernel";
 import { mapStudents } from "./students";
 import { mapSyllabi } from "./syllabus";
@@ -615,7 +623,7 @@ describe("kernelCommand", () => {
 		);
 	});
 
-	test("import-syllabus, remove-curriculum and update-class-notes target the class subpath", () => {
+	test("import-syllabus, sync-curriculum, remove-curriculum and update-class-notes target the class subpath", () => {
 		const imported = kernelCommand({
 			type: "import-curriculum",
 			classId: "c1",
@@ -623,6 +631,90 @@ describe("kernelCommand", () => {
 		});
 		expect(imported.path).toBe("/api/classes/c1/curriculum/import");
 		expect(imported.body).toEqual({ templateId: "tpl1" });
+		expect(importSyllabusSchema.safeParse(imported.body).success).toBe(true);
+
+		const overwriteImported = kernelCommand({
+			type: "import-curriculum",
+			classId: "cl/special",
+			templateId: "tpl1",
+			overwriteManualSessions: true,
+			overwriteHash: "hash-abc",
+		});
+		expect(overwriteImported.path).toBe(
+			"/api/classes/cl%2Fspecial/curriculum/import",
+		);
+		expect(overwriteImported.body).toEqual({
+			templateId: "tpl1",
+			overwriteManualSessions: true,
+			overwriteHash: "hash-abc",
+		});
+		expect(importSyllabusSchema.safeParse(overwriteImported.body).success).toBe(
+			true,
+		);
+		const syncedLinked = kernelCommand({
+			type: "sync-curriculum",
+			classId: "c1",
+		});
+		expect(syncedLinked.path).toBe("/api/classes/c1/curriculum/sync");
+		expect(syncedLinked.body).toEqual({});
+		expect(syncCurriculumSchema.safeParse(syncedLinked.body).success).toBe(
+			true,
+		);
+		const syncedReplacement = kernelCommand({
+			type: "sync-curriculum",
+			classId: "c1",
+			templateId: "tpl2",
+		});
+		expect(syncedReplacement.path).toBe("/api/classes/c1/curriculum/sync");
+		expect(syncedReplacement.body).toEqual({ templateId: "tpl2" });
+		expect(syncCurriculumSchema.safeParse(syncedReplacement.body).success).toBe(
+			true,
+		);
+		const hash64 = "a".repeat(64);
+		const syncedWithSessions = kernelCommand({
+			type: "sync-curriculum",
+			classId: "cl/1",
+			templateId: "tpl2",
+			syncSessions: true,
+			markPastCompleted: false,
+			syncHash: hash64,
+		});
+		expect(syncedWithSessions.path).toBe("/api/classes/cl%2F1/curriculum/sync");
+		expect(syncedWithSessions.body).toEqual({
+			templateId: "tpl2",
+			syncSessions: true,
+			markPastCompleted: false,
+			syncHash: hash64,
+		});
+		expect(
+			syncCurriculumSchema.safeParse(syncedWithSessions.body).success,
+		).toBe(true);
+		const syncedFalse = kernelCommand({
+			type: "sync-curriculum",
+			classId: "c1",
+			syncSessions: false,
+			markPastCompleted: true,
+			syncHash: hash64,
+		});
+		expect(syncedFalse.body).toEqual({});
+		const appliedClassSessions = kernelCommand({
+			type: "sync-class-sessions",
+			classId: "cl/special",
+			markPastCompleted: true,
+			syncHash: hash64,
+		});
+		expect(appliedClassSessions.path).toBe(
+			"/api/classes/cl%2Fspecial/curriculum/sync-sessions",
+		);
+		expect(appliedClassSessions.body).toEqual({
+			mode: "apply",
+			source: "class-copy",
+			markPastCompleted: true,
+			syncHash: hash64,
+		});
+		expect(
+			syncClassSessionsSchema.safeParse(appliedClassSessions.body).success,
+		).toBe(true);
 		const removed = kernelCommand({ type: "remove-curriculum", classId: "c1" });
 		expect(removed.path).toBe("/api/classes/c1/curriculum/remove");
 		expect(removed.body).toEqual({});
@@ -632,6 +724,60 @@ describe("kernelCommand", () => {
 		).toBe("/api/classes/c1/notes");
 	});
 
+	test("postKernelCommand preserves structured curriculum conflict metadata on HttpError", async () => {
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = vi.fn(async () => {
+			return new Response(
+				JSON.stringify({
+					error: "Lớp đã có buổi học thủ công trùng ngày.",
+					reason: "has-manual-sessions",
+					code: "MANUAL_SESSIONS_EXIST",
+					conflictingDates: ["2026-11-10", 42],
+					otherManualDates: ["2026-11-11"],
+					manualSessionCount: 2,
+					overwriteHash: "hash-xyz",
+					completedDates: ["2026-11-05"],
+					blockingDates: ["2027-01-12"],
+					protectedCount: 3,
+					targetLessonCount: 2,
+					settledCount: 2,
+					pastUnmarkedCount: 1,
+				}),
+				{
+					status: 409,
+					headers: { "content-type": "application/json" },
+				},
+			);
+		}) as typeof fetch;
+		try {
+			await expect(
+				postKernelCommand("http://localhost:8000", {
+					type: "import-curriculum",
+					classId: "c1",
+					templateId: "tpl1",
+				}),
+			).rejects.toSatisfy((err: unknown) => {
+				expect(err).toBeInstanceOf(HttpError);
+				const httpErr = err as HttpError;
+				expect(httpErr.status).toBe(409);
+				expect(httpErr.code).toBe("MANUAL_SESSIONS_EXIST");
+				expect(httpErr.conflictingDates).toEqual(["2026-11-10"]);
+				expect(httpErr.otherManualDates).toEqual(["2026-11-11"]);
+				expect(httpErr.manualSessionCount).toBe(2);
+				expect(httpErr.overwriteHash).toBe("hash-xyz");
+				expect(httpErr.completedDates).toEqual(["2026-11-05"]);
+				expect(httpErr.blockingDates).toEqual(["2027-01-12"]);
+				expect(httpErr.protectedCount).toBe(3);
+				expect(httpErr.targetLessonCount).toBe(2);
+				expect(httpErr.settledCount).toBe(2);
+				expect(httpErr.pastUnmarkedCount).toBe(1);
+				return true;
+			});
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
 	test("update-class-tuition-fee targets class subresource with single-field body", () => {
 		const cmd = kernelCommand({
 			type: "update-class-tuition-fee",
@@ -639,6 +785,68 @@ describe("kernelCommand", () => {
 		});
 		expect(cmd.path).toBe("/api/classes/c1/tuition-fee");
 		expect(cmd.body).toEqual({ tuitionFee: 6_000_000 });
+	});
+
+	test("update-class emits PATCH /api/classes/:id matching classUpdateSchema (#693)", async () => {
+		const cmd = kernelCommand({
+			type: "update-class",
+			classId: "cl/special",
+			payload: {
+				name: "IELTS 6.5",
+				type: "ielts",
+				level: "Band 6.5",
+				skills: ["Writing", "Speaking"],
+				mode: "Online",
+				tuitionFee: null,
+				schedule: { days: [0, 2], start: "19:00", end: "20:30" },
+				startDate: "2026-12-01",
+				sessionsTotal: 16,
+			},
+		});
+		expect(cmd.method).toBe("PATCH");
+		expect(cmd.path).toBe("/api/classes/cl%2Fspecial");
+		expect(classUpdateSchema.safeParse(cmd.body).success).toBe(true);
+
+		const realFetch = globalThis.fetch;
+		const calls: Array<{ url: string; method?: string; body?: string }> = [];
+		globalThis.fetch = vi.fn(async (input, init) => {
+			calls.push({
+				url: String(input),
+				method: init?.method,
+				body: typeof init?.body === "string" ? init.body : undefined,
+			});
+			return new Response(JSON.stringify({ ok: true }), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			});
+		}) as typeof fetch;
+		try {
+			await postKernelCommand("http://localhost:8000", {
+				type: "update-class",
+				classId: "c1",
+				payload: {
+					name: "Giao tiếp A2",
+					type: "communication",
+					level: "",
+					skills: [],
+					mode: "Offline",
+				},
+			});
+			expect(calls).toHaveLength(1);
+			expect(calls[0].url).toBe("http://localhost:8000/api/classes/c1");
+			expect(calls[0].method).toBe("PATCH");
+			const sent = JSON.parse(calls[0].body ?? "{}");
+			expect(sent).toEqual({
+				name: "Giao tiếp A2",
+				type: "communication",
+				level: "",
+				skills: [],
+				mode: "Offline",
+			});
+			expect(classUpdateSchema.safeParse(sent).success).toBe(true);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
 	});
 
 	test("check-in and cancel-lesson ride the bus with an exactly-empty body", () => {
@@ -704,6 +912,40 @@ describe("kernelCommand", () => {
 				text: "Nhận xét",
 				operationId: "11111111-1111-4111-8111-111111111111",
 			},
+		});
+	});
+
+	test("move-vocab-decks-group posts deckIds and nullable groupId to move-group endpoint", () => {
+		expect(
+			kernelCommand({
+				type: "move-vocab-decks-group",
+				payload: { deckIds: ["d-1", "d-2"], groupId: "grp-1" },
+			}),
+		).toEqual({
+			path: "/api/kernel/vocab/decks/move-group",
+			body: { deckIds: ["d-1", "d-2"], groupId: "grp-1" },
+		});
+
+		expect(
+			kernelCommand({
+				type: "move-vocab-decks-group",
+				payload: { deckIds: ["d-1"], groupId: null },
+			}),
+		).toEqual({
+			path: "/api/kernel/vocab/decks/move-group",
+			body: { deckIds: ["d-1"], groupId: null },
+		});
+	});
+
+	test("delete-vocab-decks-bulk posts deckIds to delete-bulk endpoint", () => {
+		expect(
+			kernelCommand({
+				type: "delete-vocab-decks-bulk",
+				payload: { deckIds: ["d-1", "d-2"] },
+			}),
+		).toEqual({
+			path: "/api/kernel/vocab/decks/delete-bulk",
+			body: { deckIds: ["d-1", "d-2"] },
 		});
 	});
 });
@@ -1266,6 +1508,26 @@ describe("bus 4-state through a real QueryClient", () => {
 		expect(result.kind).toBe("definite-failure");
 	});
 
+	test("POST 409 CLASS_PAUSED → definite-failure preserves error code (#694)", async () => {
+		mockApi(
+			() =>
+				jsonResponse(409, {
+					error: "Lớp học đang tạm dừng.",
+					code: "CLASS_PAUSED",
+				}),
+			() => jsonResponse(200, snapshot),
+		);
+		const { bus, queryClient } = makeBus();
+		await queryClient.prefetchQuery(kernelQueryOptions(baseUrl));
+		const result = await bus.run(action);
+		expect(result.kind).toBe("definite-failure");
+		if (result.kind === "definite-failure") {
+			expect(result.status).toBe(409);
+			expect(result.code).toBe("CLASS_PAUSED");
+			expect(result.reason).toBe("Lớp học đang tạm dừng.");
+		}
+	});
+
 	test("POST 5xx → outcome-unknown (a committed write may have lost its ack)", async () => {
 		mockApi(
 			() => jsonResponse(504, { error: "edge" }),
@@ -1304,5 +1566,438 @@ describe("bus 4-state through a real QueryClient", () => {
 		} finally {
 			onlineManager.setOnline(true);
 		}
+	});
+
+	test("kernelCommand maps recall-class-assignment to DELETE and parses deletedDraftCount", async () => {
+		expect(
+			kernelCommand({
+				type: "recall-class-assignment",
+				classId: "cl-1",
+				assignmentId: "ca-1",
+			}),
+		).toEqual({
+			path: "/api/classes/cl-1/assignments/ca-1",
+			method: "DELETE",
+			body: undefined,
+		});
+
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			if (
+				init?.method === "DELETE" &&
+				String(input).endsWith("/api/classes/cl-1/assignments/ca-1")
+			) {
+				return Promise.resolve(
+					jsonResponse(200, { id: "ca-1", deletedDraftCount: 2 }),
+				);
+			}
+			if (String(input).endsWith("/api/kernel")) {
+				return Promise.resolve(jsonResponse(200, snapshot));
+			}
+			return Promise.resolve(new Response(null, { status: 404 }));
+		}) as typeof fetch;
+		const { bus } = makeBus();
+		const res = await bus.run({
+			type: "recall-class-assignment",
+			classId: "cl-1",
+			assignmentId: "ca-1",
+		});
+		expect(res).toMatchObject({
+			kind: "refreshed",
+			id: "ca-1",
+			deletedDraftCount: 2,
+		});
+	});
+
+	test("kernelCommand maps update-class-assignment-deadline to PATCH and preserves due, dueAt, changed, notifiedStudentCount", async () => {
+		expect(
+			kernelCommand({
+				type: "update-class-assignment-deadline",
+				classId: "cl-1",
+				assignmentId: "ca-1",
+				due: "2026-12-20",
+				dueTime: "21:30",
+				notifyStudents: false,
+			}),
+		).toEqual({
+			path: "/api/classes/cl-1/assignments/ca-1",
+			method: "PATCH",
+			body: {
+				due: "2026-12-20",
+				dueTime: "21:30",
+				notifyStudents: false,
+			},
+		});
+
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			if (
+				init?.method === "PATCH" &&
+				String(input).endsWith("/api/classes/cl-1/assignments/ca-1")
+			) {
+				return Promise.resolve(
+					jsonResponse(200, {
+						id: "ca-1",
+						classId: "cl-1",
+						due: "2026-12-20",
+						dueAt: "2026-12-20T14:30:00.000Z",
+						previousDue: "2026-12-10",
+						previousDueAt: "2026-12-10T16:59:00.000Z",
+						changed: false,
+						notifiedStudentCount: 0,
+					}),
+				);
+			}
+			if (String(input).endsWith("/api/kernel")) {
+				return Promise.resolve(jsonResponse(200, snapshot));
+			}
+			return Promise.resolve(new Response(null, { status: 404 }));
+		}) as typeof fetch;
+
+		const { bus } = makeBus();
+		const res = await bus.run({
+			type: "update-class-assignment-deadline",
+			classId: "cl-1",
+			assignmentId: "ca-1",
+			due: "2026-12-20",
+			dueTime: "21:30",
+		});
+		expect(res).toMatchObject({
+			kind: "refreshed",
+			id: "ca-1",
+			due: "2026-12-20",
+			dueAt: "2026-12-20T14:30:00.000Z",
+			changed: false,
+			notifiedStudentCount: 0,
+		});
+	});
+});
+
+describe("applyKernelWritePatch & SIDE_QUERY_EXEMPT_ACTION_TYPES", () => {
+	const basePrompt = (
+		id = "p-1",
+		status: "draft" | "ready" = "ready",
+	): KernelSnapshot["assignmentPrompts"][number] => ({
+		id,
+		task: "task2",
+		genre: "",
+		skill: "reading",
+		part: "p1",
+		type: "tfng",
+		title: "Prompt 1",
+		band: "7.0",
+		level: "",
+		source: "Cam 18",
+		prompt: "",
+		intro: "",
+		passage: "<p>Passage</p>",
+		transcript: "",
+		cueTopic: "",
+		cuePoints: "",
+		audioName: "",
+		audioUrl: "",
+		hasAudio: false,
+		imageUrl: "",
+		questions: [{ stem: "Q1", opts: null, answer: "TRUE", alts: "" }],
+		optionBank: [],
+		wordBank: [],
+		note: "",
+		status,
+		writing: null,
+		createdAt: "2026-12-17T00:00:00.000Z",
+	});
+
+	const basePatchSnapshot = (): KernelSnapshot => ({
+		...snapshot,
+		assignmentPrompts: [basePrompt("p-1", "ready"), basePrompt("p-2", "draft")],
+		assignmentTests: [
+			{
+				id: "t-1",
+				title: "Test 1",
+				description: null,
+				skill: "reading",
+				timeLimitSeconds: 3600,
+				collection: null,
+				testGroup: null,
+				status: "draft",
+				parts: [
+					{
+						testId: "t-1",
+						promptId: "p-1",
+						part: "p1",
+						position: 0,
+						qStartOverride: null,
+					},
+				],
+			},
+		],
+		vocabGroups: [
+			{
+				id: "g-1",
+				name: "Group 1",
+				createdAt: "2026-12-17T00:00:00.000Z",
+				updatedAt: "2026-12-17T00:00:00.000Z",
+			},
+		],
+		vocabDecks: [
+			{
+				id: "d-1",
+				classId: null,
+				groupId: "g-1",
+				title: "Deck 1",
+				lessonNumber: 1,
+				topic: "Education",
+				lang: "en",
+				wordCount: 10,
+				createdAt: "2026-12-17T00:00:00.000Z",
+				sourceLibraryDeckId: null,
+			},
+			{
+				id: "d-2",
+				classId: null,
+				groupId: "g-1",
+				title: "Deck 2",
+				lessonNumber: null,
+				topic: null,
+				lang: "en",
+				wordCount: 5,
+				createdAt: "2026-12-17T00:00:00.000Z",
+				sourceLibraryDeckId: null,
+			},
+		],
+		vocabSuggestions: [
+			{
+				id: "sug-1",
+				deckId: "d-1",
+				studentId: "st-1",
+				note: null,
+				createdAt: "2026-12-17T00:00:00.000Z",
+			},
+			{
+				id: "sug-2",
+				deckId: "d-2",
+				studentId: "st-1",
+				note: null,
+				createdAt: "2026-12-17T00:00:00.000Z",
+			},
+		],
+	});
+
+	test("applies all 11 KernelWritePatch variants immutably and preserves isSnapshotShape", () => {
+		const base = basePatchSnapshot();
+
+		const s1 = applyKernelWritePatch(base, {
+			kind: "prompt-status",
+			id: "p-1",
+			status: "draft",
+		});
+		expect(s1).not.toBeNull();
+		expect(s1).not.toBe(base);
+		expect(isSnapshotShape(s1)).toBe(true);
+		expect(s1?.assignmentPrompts.find((p) => p.id === "p-1")?.status).toBe(
+			"draft",
+		);
+		expect(base.assignmentPrompts[0]?.status).toBe("ready");
+
+		const updatedPrompt = { ...basePrompt("p-1", "ready"), title: "New Title" };
+		const s2 = applyKernelWritePatch(base, {
+			kind: "prompt",
+			prompt: updatedPrompt,
+		});
+		expect(s2?.assignmentPrompts[0]?.title).toBe("New Title");
+
+		const s3 = applyKernelWritePatch(base, {
+			kind: "prompt-deleted",
+			id: "p-2",
+		});
+		expect(s3?.assignmentPrompts.map((p) => p.id)).toEqual(["p-1"]);
+
+		const s4 = applyKernelWritePatch(base, {
+			kind: "test-meta",
+			id: "t-1",
+			title: "Updated Test",
+			description: "Desc",
+			timeLimitSeconds: 1800,
+			collection: "Cam",
+			testGroup: "T1",
+			status: "ready",
+		});
+		expect(s4?.assignmentTests[0]).toMatchObject({
+			id: "t-1",
+			title: "Updated Test",
+			description: "Desc",
+			timeLimitSeconds: 1800,
+			status: "ready",
+			parts: base.assignmentTests[0]?.parts,
+		});
+
+		const s5 = applyKernelWritePatch(base, {
+			kind: "test-deleted",
+			id: "t-1",
+		});
+		expect(s5?.assignmentTests).toEqual([]);
+
+		const s6 = applyKernelWritePatch(base, {
+			kind: "vocab-group-renamed",
+			id: "g-1",
+			name: "Renamed Group",
+			updatedAt: "2026-12-17T05:00:00.000Z",
+		});
+		expect(s6?.vocabGroups?.[0]).toMatchObject({
+			name: "Renamed Group",
+			updatedAt: "2026-12-17T05:00:00.000Z",
+		});
+
+		const s7 = applyKernelWritePatch(base, {
+			kind: "vocab-group-deleted",
+			id: "g-1",
+		});
+		expect(s7?.vocabGroups).toEqual([]);
+		expect(s7?.vocabDecks.every((d) => d.groupId === null)).toBe(true);
+
+		const s8 = applyKernelWritePatch(base, {
+			kind: "vocab-deck-meta",
+			id: "d-1",
+			title: "Renamed Deck",
+			groupId: null,
+			lessonNumber: 2,
+			topic: "Work",
+			lang: "vi",
+		});
+		expect(s8?.vocabDecks[0]).toMatchObject({
+			title: "Renamed Deck",
+			groupId: null,
+			lessonNumber: 2,
+			topic: "Work",
+			lang: "vi",
+			wordCount: 10,
+		});
+
+		const s9 = applyKernelWritePatch(base, {
+			kind: "vocab-decks-group-moved",
+			deckIds: ["d-1", "d-2"],
+			groupId: "g-2",
+		});
+		expect(s9?.vocabDecks.map((d) => d.groupId)).toEqual(["g-2", "g-2"]);
+
+		const s10 = applyKernelWritePatch(base, {
+			kind: "vocab-decks-deleted",
+			deckIds: ["d-1"],
+		});
+		expect(s10?.vocabDecks.map((d) => d.id)).toEqual(["d-2"]);
+		expect(s10?.vocabSuggestions?.map((s) => s.id)).toEqual(["sug-2"]);
+
+		const s11 = applyKernelWritePatch(base, {
+			kind: "vocab-suggestion-revoked",
+			id: "sug-1",
+		});
+		expect(s11?.vocabSuggestions?.map((s) => s.id)).toEqual(["sug-2"]);
+	});
+
+	test("returns null (fail-closed) when target row is missing or vocabGroups absent", () => {
+		const base = basePatchSnapshot();
+		expect(
+			applyKernelWritePatch(base, {
+				kind: "prompt-status",
+				id: "missing",
+				status: "draft",
+			}),
+		).toBeNull();
+		expect(
+			applyKernelWritePatch(base, {
+				kind: "prompt",
+				prompt: basePrompt("missing"),
+			}),
+		).toBeNull();
+		expect(
+			applyKernelWritePatch(base, {
+				kind: "test-meta",
+				id: "missing",
+				title: "T",
+				description: null,
+				timeLimitSeconds: null,
+				collection: null,
+				testGroup: null,
+				status: "draft",
+			}),
+		).toBeNull();
+		expect(
+			applyKernelWritePatch(
+				{ ...base, vocabGroups: undefined },
+				{
+					kind: "vocab-group-renamed",
+					id: "g-1",
+					name: "X",
+					updatedAt: "2026-12-17T00:00:00.000Z",
+				},
+			),
+		).toBeNull();
+		expect(
+			applyKernelWritePatch(base, {
+				kind: "vocab-group-renamed",
+				id: "missing",
+				name: "X",
+				updatedAt: "2026-12-17T00:00:00.000Z",
+			}),
+		).toBeNull();
+		expect(
+			applyKernelWritePatch(base, {
+				kind: "vocab-deck-meta",
+				id: "missing",
+				title: "D",
+				groupId: null,
+				lessonNumber: null,
+				topic: null,
+				lang: "en",
+			}),
+		).toBeNull();
+		expect(
+			applyKernelWritePatch(base, {
+				kind: "vocab-decks-group-moved",
+				deckIds: ["d-1", "missing"],
+				groupId: null,
+			}),
+		).toBeNull();
+	});
+
+	test("SIDE_QUERY_EXEMPT_ACTION_TYPES covers the exact 24 bank actions and excludes class/lesson/assignment actions", () => {
+		expect(SIDE_QUERY_EXEMPT_ACTION_TYPES.size).toBe(24);
+		expect(isSideQueryExemptAction(undefined)).toBe(false);
+		expect(
+			isSideQueryExemptAction({
+				type: "update-assignment-prompt",
+				promptId: "p-1",
+				payload: { status: "draft" },
+			}),
+		).toBe(true);
+		expect(
+			isSideQueryExemptAction({
+				type: "rename-vocab-deck",
+				payload: { deckId: "d-1", title: "New" },
+			}),
+		).toBe(true);
+		expect(
+			isSideQueryExemptAction({
+				type: "update-class-notes",
+				classId: "cl-1",
+				notes: "x",
+			}),
+		).toBe(false);
+		expect(
+			isSideQueryExemptAction({
+				type: "update-class-status",
+				classId: "cl-1",
+				status: "paused",
+			}),
+		).toBe(false);
+		expect(
+			isSideQueryExemptAction({
+				type: "assign-class-prompt",
+				payload: {
+					classId: "cl-1",
+					promptId: "p-1",
+					due: "2026-12-20",
+					studentIds: ["st-1"],
+				},
+			}),
+		).toBe(false);
 	});
 });

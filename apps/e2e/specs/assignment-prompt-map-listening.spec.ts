@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { fillRichEditor, signUpViaApi } from "./helpers";
 
-import { fillRichEditor, signUpViaUi } from "./helpers";
+const SAMPLE_MP3 = readFileSync(
+	new URL("../fixtures/speaking-sample.mp3", import.meta.url),
+);
 
 /**
  * Phase-04 (image pins): the listening `map` pair is image-gated AND
@@ -22,8 +26,8 @@ test("create a ready listening map with bank, pins and audio; round-trip through
 		}),
 	);
 
-	await signUpViaUi(page);
-	await page.goto("/assignments/new");
+	await signUpViaApi(page);
+	await page.goto("/teacher/assignments/new");
 
 	await page.getByRole("button", { name: "Listening", exact: true }).click();
 	await page.getByRole("button", { name: "Section 2" }).click();
@@ -72,8 +76,11 @@ test("create a ready listening map with bank, pins and audio; round-trip through
 	await page.getByLabel("Đính file nghe / MP3 hoặc WAV").setInputFiles({
 		name: "section2.mp3",
 		mimeType: "audio/mpeg",
-		buffer: Buffer.from("fake-audio"),
+		buffer: SAMPLE_MP3,
 	});
+	await expect(page.getByTestId("composer-listening-audio-player")).toBeVisible(
+		{ timeout: 20_000 },
+	);
 	await page.getByRole("button", { name: "Lưu vào ngân hàng" }).first().click();
 	await expect(page.getByTestId("assignment-save-missing-alert")).toBeVisible();
 	await expect(
@@ -92,7 +99,7 @@ test("create a ready listening map with bank, pins and audio; round-trip through
 	).toBeVisible();
 
 	// Snapshot round-trip: the bank page aside draws the map pins + bank.
-	await page.goto("/assignments");
+	await page.goto("/teacher/assignments");
 	await page.getByRole("button", { name: "Listening", exact: true }).click();
 	await page.getByRole("button", { name: /QC-271 Listening Map/ }).click();
 	await expect(page.getByLabel("Điền đáp án câu 11")).toBeVisible();
@@ -103,11 +110,11 @@ test("create a ready listening map with bank, pins and audio; round-trip through
 test("writing task1 map is never image/pin-gated (skill-qualified)", async ({
 	page,
 }) => {
-	await signUpViaUi(page);
-	await page.goto("/assignments/new");
+	await signUpViaApi(page);
+	await page.goto("/teacher/assignments/new");
 
 	await page.getByRole("button", { name: "Writing", exact: true }).click();
-	await page.getByRole("button", { name: "Task 1 · 150 từ" }).click();
+	await page.getByRole("button", { name: "Bài 1 · 150 từ" }).click();
 	await page.getByRole("button", { name: "Bản đồ" }).click();
 
 	await page.getByLabel("Tiêu đề").fill("QC-271 Writing Map");

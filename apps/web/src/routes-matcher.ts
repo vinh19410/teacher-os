@@ -10,6 +10,7 @@ export const VALID_EXACT_ROUTES: Record<string, true> = {
 	"/dashboard": true,
 	"/attendance": true,
 	"/profile": true,
+	"/changelog": true,
 	"/reports": true,
 	"/schedule": true,
 	"/tuition": true,
@@ -29,8 +30,15 @@ export const VALID_EXACT_ROUTES: Record<string, true> = {
 	"/leads": true,
 	// Bài test đầu vào (#515) — màn sửa và phát hành đề /kiem-tra-dau-vao/.
 	"/placement-test": true,
+	// Danh mục khóa học master data 2 cấp cho bài chấm đầu vào.
+	"/courses": true,
 	"/syllabus": true,
 	"/vocab": true,
+	"/analytics": true,
+	// Ngân hàng tài liệu chung của trung tâm.
+	"/materials": true,
+	// Ngân hàng mẫu tin nhắn (Học phí, Feedback, Bài học daily).
+	"/templates": true,
 };
 
 /**
@@ -42,6 +50,8 @@ export const VALID_DYNAMIC_PREFIXES = [
 	// "/assignments/" chỉ nhận MỘT segment, "tests/<id>" có slash nên cần
 	// prefix riêng (exact /tests/new + /tests/preview đã có ở trên).
 	"/assignments/tests/",
+	// Study pack detail route /assignments/packs/$packId (#720) — hai segment sau /assignments/.
+	"/assignments/packs/",
 	"/classes/",
 	// Trang chấm bài Writing/Speaking (#319) — /grading/$attemptId.
 	"/grading/",
@@ -49,6 +59,8 @@ export const VALID_DYNAMIC_PREFIXES = [
 	"/syllabus/",
 	// Chi tiết hóa đơn (#345) — /tuition/$invoiceId dưới layout auth.
 	"/tuition/",
+	// Chi tiết nhóm bộ từ vựng — /vocab/groups/$groupId dưới layout auth.
+	"/vocab/groups/",
 	// Public pay page (#320) — outside the auth layout by design.
 	"/pay/",
 ];

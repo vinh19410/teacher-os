@@ -1,17 +1,23 @@
-import { createClient } from "@libsql/client";
+import { fileURLToPath } from "node:url";
+import { type Client, createClient } from "@libsql/client";
 import type {
 	AiGradingDraftView,
 	GradingQueueResponse,
+	GradingQueueV2Response,
+	TeacherAttemptReview,
+	TeacherAutoSubmission,
 	TeacherSubmission,
 } from "@teacher-os/api/contracts";
 import {
+	gradingQueueV2ResponseSchema,
 	studentOverviewSchema,
 	TRIAL_CREDITS,
 } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
+import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { buildApp, type Db, type MediaStore } from "../app";
 import { createFakeAiGrader } from "../lib/ai-grading/fake-grader";
@@ -20,16 +26,16 @@ import {
 	releaseCredits,
 	reserveCredits,
 } from "../lib/credits/wallet";
+import { parsePartialGradeScores } from "../lib/quiz-grade";
 import type { SessionUser } from "../session";
 import { loadGradingQueue } from "./grading";
 import { loadClassAssignmentItems } from "./student-class";
 
 const CORS_ORIGINS = ["http://localhost:8001", "http://localhost:8003"];
 const TEACHER_ORIGIN = "http://localhost:8001";
-const MIGRATIONS_DIR = new URL(
-	"../../../../packages/db/src/migrations",
-	import.meta.url,
-).pathname;
+const MIGRATIONS_DIR = fileURLToPath(
+	new URL("../../../../packages/db/src/migrations", import.meta.url).href,
+);
 const TEACHER = { "x-test-user": "teacher-1" };
 
 function createMemoryMediaStore() {
@@ -100,7 +106,7 @@ describe("teacher grading (/api/grading/:attemptId)", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values([
@@ -141,6 +147,13 @@ describe("teacher grading (/api/grading/:attemptId)", () => {
 			schedule: "T2 & T5 18:30–20:00",
 			sessionsDone: 0,
 			sessionsTotal: 20,
+			status: "active",
+		});
+		await libsql.insert(schema.enrollment).values({
+			id: "enr-1",
+			orgId: "org-1",
+			classId: "class-1",
+			studentId: "student-1",
 			status: "active",
 		});
 		await libsql.insert(schema.assignmentPrompt).values([
@@ -601,7 +614,7 @@ describe("essay annotations (/api/grading/:attemptId/annotations)", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values([
@@ -642,6 +655,13 @@ describe("essay annotations (/api/grading/:attemptId/annotations)", () => {
 			schedule: "T2 & T5 18:30–20:00",
 			sessionsDone: 0,
 			sessionsTotal: 20,
+			status: "active",
+		});
+		await libsql.insert(schema.enrollment).values({
+			id: "enr-1",
+			orgId: "org-1",
+			classId: "class-1",
+			studentId: "student-1",
 			status: "active",
 		});
 		await libsql.insert(schema.assignmentPrompt).values([
@@ -1139,7 +1159,7 @@ describe("GET /api/grading (queue #383)", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values([
@@ -1641,7 +1661,7 @@ describe("grade_returned notification (/api/grading/:attemptId/grade #454)", () 
 	beforeAll(async () => {
 		client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values({
@@ -1676,6 +1696,13 @@ describe("grade_returned notification (/api/grading/:attemptId/grade #454)", () 
 			schedule: "T2 & T5 18:30–20:00",
 			sessionsDone: 0,
 			sessionsTotal: 20,
+			status: "active",
+		});
+		await libsql.insert(schema.enrollment).values({
+			id: "enr-1",
+			orgId: "org-1",
+			classId: "class-1",
+			studentId: "student-1",
 			status: "active",
 		});
 		await libsql.insert(schema.assignmentPrompt).values({
@@ -1779,7 +1806,7 @@ describe("AI grading draft (TOS-30 #478)", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values({
@@ -1814,6 +1841,13 @@ describe("AI grading draft (TOS-30 #478)", () => {
 			schedule: "T2 & T5 18:30–20:00",
 			sessionsDone: 0,
 			sessionsTotal: 20,
+			status: "active",
+		});
+		await libsql.insert(schema.enrollment).values({
+			id: "enr-1",
+			orgId: "org-1",
+			classId: "class-1",
+			studentId: "student-1",
 			status: "active",
 		});
 		await libsql.insert(schema.assignmentPrompt).values({
@@ -2172,7 +2206,7 @@ describe("TOS-33 (#481) — vai TA, publish version, ai-retry", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values({
@@ -2208,6 +2242,13 @@ describe("TOS-33 (#481) — vai TA, publish version, ai-retry", () => {
 			schedule: "T2 & T5 18:30–20:00",
 			sessionsDone: 0,
 			sessionsTotal: 20,
+			status: "active",
+		});
+		await libsql.insert(schema.enrollment).values({
+			id: "enr-1",
+			orgId: "org-1",
+			classId: "class-1",
+			studentId: "student-1",
 			status: "active",
 		});
 		await libsql.insert(schema.assignmentPrompt).values({
@@ -2684,5 +2725,2842 @@ describe("TOS-33 (#481) — vai TA, publish version, ai-retry", () => {
 		expect(queueAfterRes.status).toBe(200);
 		const queueAfter = (await queueAfterRes.json()) as GradingQueueResponse;
 		expect(queueAfter.items.some((i) => i.attemptId === attemptId)).toBe(false);
+	});
+});
+
+describe("Snapshot objective score (#977)", () => {
+	let app: ReturnType<typeof buildApp>;
+	let libsql: Db;
+
+	const THREE_QUESTIONS = JSON.stringify([
+		{ stem: "Q1", opts: ["a", "b"], answer: "A", alts: "", pin: null },
+		{ stem: "Q2", opts: ["a", "b"], answer: "B", alts: "", pin: null },
+		{ stem: "Q3", opts: ["a", "b"], answer: "A", alts: "", pin: null },
+	]);
+	const TWO_QUESTIONS = JSON.stringify([
+		{ stem: "Q1", opts: ["a", "b"], answer: "A", alts: "", pin: null },
+		{ stem: "Q2", opts: ["a", "b"], answer: "B", alts: "", pin: null },
+	]);
+
+	beforeAll(async () => {
+		const client = createClient({ url: "file::memory:" });
+		const db = drizzle(client, { schema });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
+		libsql = db as unknown as Db;
+
+		await libsql.insert(schema.organization).values([
+			{ id: "org-obj", name: "Obj Academy" },
+			{ id: "org-obj-2", name: "Other Academy" },
+		]);
+		await libsql.insert(schema.user).values({
+			id: "t-1",
+			name: "Cô Lan",
+			email: "lan-obj@test.local",
+			role: "teacher",
+		});
+		await libsql.insert(schema.membership).values({
+			id: "mem-obj",
+			orgId: "org-obj",
+			userId: "t-1",
+			role: "teacher",
+		});
+		await libsql.insert(schema.student).values([
+			{
+				id: "st-obj-1",
+				orgId: "org-obj",
+				name: "Grok Test Student",
+				email: "grok@test.local",
+				phone: "0901000001",
+			},
+			{
+				id: "demo-student:org-obj",
+				orgId: "org-obj",
+				name: "Demo Student",
+				email: "demo@test.local",
+				phone: "0901000099",
+			},
+		]);
+		await libsql.insert(schema.classTable).values({
+			id: "cl-obj",
+			orgId: "org-obj",
+			name: "IELTS Foundation 5.5",
+			level: "IELTS 5.5",
+			mode: "Online",
+			schedule: "T2 19:00",
+			sessionsDone: 0,
+			sessionsTotal: 12,
+			status: "active",
+		});
+		await libsql.insert(schema.assignmentPrompt).values([
+			{
+				id: "pr-grammar",
+				orgId: "org-obj",
+				task: "g1",
+				genre: "",
+				skill: "grammar",
+				part: "g1",
+				type: "mcq",
+				title: "Grammar quick check",
+				prompt: "",
+				questions: THREE_QUESTIONS,
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "pr-reading",
+				orgId: "org-obj",
+				task: "p1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "mcq",
+				title: "Reading zero score",
+				prompt: "",
+				questions: THREE_QUESTIONS,
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "pr-writing",
+				orgId: "org-obj",
+				task: "task2",
+				genre: "essay",
+				skill: "writing",
+				part: "task2",
+				type: "opinion",
+				title: "Writing Task 2",
+				prompt: "<p>Write an essay.</p>",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "pr-hybrid",
+				orgId: "org-obj",
+				task: "g1",
+				genre: "",
+				skill: "grammar",
+				part: "g1",
+				type: "mcq",
+				title: "Hybrid Grammar + Writing",
+				prompt: "",
+				questions: TWO_QUESTIONS,
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+				writingPart: "task2",
+				writingType: "opinion",
+				writingPrompt: "<p>Discuss both views.</p>",
+			},
+			{
+				id: "pr-lib-writing",
+				orgId: "org-obj",
+				task: "task2",
+				genre: "essay",
+				skill: "writing",
+				part: "task2",
+				type: "opinion",
+				title: "Library Materialized Writing",
+				prompt: "<p>Library essay.</p>",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+				libraryRef: "lib-ref-1",
+			},
+		]);
+
+		const caSpecs: Array<{
+			id: string;
+			promptId: string;
+			title: string;
+			submittedAt: string | null;
+			includeDemo?: boolean;
+		}> = [
+			{
+				id: "ca-grammar-3",
+				promptId: "pr-grammar",
+				title: "Grammar 3/3",
+				submittedAt: "2026-11-26T08:29:00.000Z",
+				includeDemo: true,
+			},
+			{
+				id: "ca-reading-0",
+				promptId: "pr-reading",
+				title: "Reading 0/3",
+				submittedAt: "2026-11-26T08:30:00.000Z",
+			},
+			{
+				id: "ca-writing-0",
+				promptId: "pr-writing",
+				title: "Writing pure",
+				submittedAt: "2026-11-26T08:31:00.000Z",
+			},
+			{
+				id: "ca-writing-legacy-q",
+				promptId: "pr-writing",
+				title: "Writing with stale questions",
+				submittedAt: "2026-11-26T08:31:30.000Z",
+			},
+			{
+				id: "ca-hybrid",
+				promptId: "pr-hybrid",
+				title: "Hybrid Grammar + Writing",
+				submittedAt: "2026-11-26T08:32:00.000Z",
+			},
+			{
+				id: "ca-bad-json",
+				promptId: "pr-grammar",
+				title: "Corrupt JSON",
+				submittedAt: "2026-11-26T08:33:00.000Z",
+			},
+			{
+				id: "ca-object-json",
+				promptId: "pr-grammar",
+				title: "Non-array JSON",
+				submittedAt: "2026-11-26T08:34:00.000Z",
+			},
+			{
+				id: "ca-non-obj-array",
+				promptId: "pr-grammar",
+				title: "Array of non-objects",
+				submittedAt: "2026-11-26T08:35:00.000Z",
+			},
+			{
+				id: "ca-mixed-array",
+				promptId: "pr-grammar",
+				title: "Array with 1 valid object + null",
+				submittedAt: "2026-11-26T08:36:00.000Z",
+			},
+			{
+				id: "ca-overflow-count",
+				promptId: "pr-grammar",
+				title: "Correct > total",
+				submittedAt: "2026-11-26T08:37:00.000Z",
+			},
+			{
+				id: "ca-flip-first",
+				promptId: "pr-grammar",
+				title: "Flip-first quiz",
+				submittedAt: null,
+			},
+			{
+				id: "ca-lib-writing",
+				promptId: "pr-lib-writing",
+				title: "Library Writing",
+				submittedAt: "2026-11-26T08:38:00.000Z",
+			},
+		];
+
+		for (const item of caSpecs) {
+			await libsql.insert(schema.classAssignment).values({
+				id: item.id,
+				orgId: "org-obj",
+				classId: "cl-obj",
+				promptId: item.promptId,
+				title: item.title,
+				due: "2026-11-30",
+			});
+			await libsql.insert(schema.classAssignmentTarget).values({
+				id: `cat-${item.id}`,
+				orgId: "org-obj",
+				assignmentId: item.id,
+				studentId: "st-obj-1",
+				submittedAt: item.submittedAt,
+			});
+			if (item.includeDemo) {
+				await libsql.insert(schema.classAssignmentTarget).values({
+					id: `cat-${item.id}-demo`,
+					orgId: "org-obj",
+					assignmentId: item.id,
+					studentId: "demo-student:org-obj",
+					submittedAt: item.submittedAt,
+				});
+			}
+		}
+
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-grammar-3",
+				orgId: "org-obj",
+				assignmentId: "ca-grammar-3",
+				studentId: "st-obj-1",
+				status: "submitted",
+				questionsSnapshot: THREE_QUESTIONS,
+				correctCount: 3,
+				submittedAt: new Date("2026-11-26T08:29:00.000Z"),
+			},
+			{
+				id: "att-grammar-3-demo",
+				orgId: "org-obj",
+				assignmentId: "ca-grammar-3",
+				studentId: "demo-student:org-obj",
+				status: "submitted",
+				questionsSnapshot: THREE_QUESTIONS,
+				correctCount: 3,
+				submittedAt: new Date("2026-11-26T08:29:00.000Z"),
+			},
+			{
+				id: "att-reading-0",
+				orgId: "org-obj",
+				assignmentId: "ca-reading-0",
+				studentId: "st-obj-1",
+				status: "submitted",
+				questionsSnapshot: THREE_QUESTIONS,
+				correctCount: 0,
+				submittedAt: new Date("2026-11-26T08:30:00.000Z"),
+			},
+			{
+				id: "att-writing-0",
+				orgId: "org-obj",
+				assignmentId: "ca-writing-0",
+				studentId: "st-obj-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				correctCount: 0,
+				essay: "Essay body",
+				submittedAt: new Date("2026-11-26T08:31:00.000Z"),
+			},
+			{
+				id: "att-writing-legacy-q",
+				orgId: "org-obj",
+				assignmentId: "ca-writing-legacy-q",
+				studentId: "st-obj-1",
+				status: "submitted",
+				questionsSnapshot: THREE_QUESTIONS,
+				correctCount: 0,
+				essay: "Essay body",
+				submittedAt: new Date("2026-11-26T08:31:30.000Z"),
+			},
+			{
+				id: "att-hybrid",
+				orgId: "org-obj",
+				assignmentId: "ca-hybrid",
+				studentId: "st-obj-1",
+				status: "submitted",
+				questionsSnapshot: TWO_QUESTIONS,
+				correctCount: 1,
+				essay: "Hybrid essay body",
+				gradeScores: { task: 6, coherence: 6.5, lexical: 6, grammar: 6.5 },
+				gradedAt: new Date("2026-11-26T10:00:00.000Z"),
+				submittedAt: new Date("2026-11-26T08:32:00.000Z"),
+			},
+			{
+				id: "att-bad-json",
+				orgId: "org-obj",
+				assignmentId: "ca-bad-json",
+				studentId: "st-obj-1",
+				status: "submitted",
+				questionsSnapshot: "{bad-json",
+				correctCount: 1,
+				submittedAt: new Date("2026-11-26T08:33:00.000Z"),
+			},
+			{
+				id: "att-object-json",
+				orgId: "org-obj",
+				assignmentId: "ca-object-json",
+				studentId: "st-obj-1",
+				status: "submitted",
+				questionsSnapshot: '{"a":1}',
+				correctCount: 1,
+				submittedAt: new Date("2026-11-26T08:34:00.000Z"),
+			},
+			{
+				id: "att-non-obj-array",
+				orgId: "org-obj",
+				assignmentId: "ca-non-obj-array",
+				studentId: "st-obj-1",
+				status: "submitted",
+				questionsSnapshot: "[null, 123]",
+				correctCount: 0,
+				submittedAt: new Date("2026-11-26T08:35:00.000Z"),
+			},
+			{
+				id: "att-mixed-array",
+				orgId: "org-obj",
+				assignmentId: "ca-mixed-array",
+				studentId: "st-obj-1",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{ stem: "Q1", opts: ["a"], answer: "A", alts: "", pin: null },
+					null,
+				]),
+				correctCount: 1,
+				submittedAt: new Date("2026-11-26T08:36:00.000Z"),
+			},
+			{
+				id: "att-overflow-count",
+				orgId: "org-obj",
+				assignmentId: "ca-overflow-count",
+				studentId: "st-obj-1",
+				status: "submitted",
+				questionsSnapshot: THREE_QUESTIONS,
+				correctCount: 5,
+				submittedAt: new Date("2026-11-26T08:37:00.000Z"),
+			},
+			{
+				id: "att-flip-first",
+				orgId: "org-obj",
+				assignmentId: "ca-flip-first",
+				studentId: "st-obj-1",
+				status: "submitted",
+				questionsSnapshot: THREE_QUESTIONS,
+				correctCount: 2,
+				submittedAt: new Date("2026-11-26T09:15:00.000Z"),
+			},
+		]);
+
+		// Cross-tenant row in org-obj-2 to lock orgId isolation on prompt joins.
+		await libsql.insert(schema.student).values({
+			id: "st-obj-other",
+			orgId: "org-obj-2",
+			name: "Other Org Student",
+			email: "other@test.local",
+			phone: "0901000002",
+		});
+		await libsql.insert(schema.classTable).values({
+			id: "cl-obj-other",
+			orgId: "org-obj-2",
+			name: "Other Org Class",
+			level: "IELTS 6.0",
+			mode: "Online",
+			schedule: "T4 19:00",
+			sessionsDone: 0,
+			sessionsTotal: 12,
+			status: "active",
+		});
+		await libsql.insert(schema.assignmentPrompt).values({
+			id: "pr-grammar-other",
+			orgId: "org-obj-2",
+			task: "g1",
+			genre: "",
+			skill: "grammar",
+			part: "g1",
+			type: "mcq",
+			title: "Other Org Grammar",
+			prompt: "",
+			questions: THREE_QUESTIONS,
+			optionBank: "[]",
+			note: "",
+			status: "ready",
+		});
+		await libsql.insert(schema.classAssignment).values({
+			id: "ca-other-org",
+			orgId: "org-obj-2",
+			classId: "cl-obj-other",
+			promptId: "pr-grammar-other",
+			title: "Other Org Quiz",
+			due: "2026-11-30",
+		});
+		await libsql.insert(schema.classAssignmentTarget).values({
+			id: "cat-other-org",
+			orgId: "org-obj-2",
+			assignmentId: "ca-other-org",
+			studentId: "st-obj-other",
+			submittedAt: "2026-11-26T08:40:00.000Z",
+		});
+		await libsql.insert(schema.quizAttempt).values({
+			id: "att-other-org",
+			orgId: "org-obj-2",
+			assignmentId: "ca-other-org",
+			studentId: "st-obj-other",
+			status: "submitted",
+			questionsSnapshot: THREE_QUESTIONS,
+			correctCount: 3,
+			submittedAt: new Date("2026-11-26T08:40:00.000Z"),
+		});
+
+		app = buildApp({
+			getDb: () => libsql,
+			corsOrigin: CORS_ORIGINS,
+			getSessionUser: sessionFor,
+			authHandler: () => new Response("auth OK"),
+		});
+	});
+
+	test("projects validated objective scores, hasGradableTask (incl. libraryRef), submittedAt fallback, and filters demo-student", async () => {
+		const res = await app.request("/api/kernel", { headers: TEACHER });
+		expect(res.status).toBe(200);
+		const snapshot = (await res.json()) as {
+			assignmentPrompts: Array<{ id: string }>;
+			classAssignments: Array<{
+				id: string;
+				hasGradableTask?: boolean;
+				targets: Array<{
+					studentId: string;
+					submittedAt: string | null;
+					attemptId: string | null;
+					gradedAt: string | null;
+					band: number | null;
+					correctCount?: number | null;
+					totalQuestions?: number | null;
+				}>;
+			}>;
+		};
+
+		const byId = (id: string) =>
+			snapshot.classAssignments.find((ca) => ca.id === id);
+
+		// Pure MCQ 3/3 + demo-student filtered out
+		const grammar3 = byId("ca-grammar-3");
+		expect(grammar3?.hasGradableTask).toBe(false);
+		expect(grammar3?.targets).toHaveLength(1);
+		expect(grammar3?.targets[0]).toMatchObject({
+			studentId: "st-obj-1",
+			attemptId: "att-grammar-3",
+			band: null,
+			gradedAt: null,
+			correctCount: 3,
+			totalQuestions: 3,
+		});
+
+		// Pure MCQ 0/3 preserves zero score
+		expect(byId("ca-reading-0")?.targets[0]).toMatchObject({
+			correctCount: 0,
+			totalQuestions: 3,
+		});
+
+		// Pure Writing (0 + "[]" and stale questionsSnapshot) never emits 0/0 or fake quiz score
+		expect(byId("ca-writing-0")?.hasGradableTask).toBe(true);
+		expect(byId("ca-writing-0")?.targets[0]).toMatchObject({
+			correctCount: null,
+			totalQuestions: null,
+		});
+		expect(byId("ca-writing-legacy-q")?.targets[0]).toMatchObject({
+			correctCount: null,
+			totalQuestions: null,
+		});
+
+		// Hybrid Grammar + Writing returns both objective score and graded band
+		const hybrid = byId("ca-hybrid");
+		expect(hybrid?.hasGradableTask).toBe(true);
+		expect(hybrid?.targets[0]).toMatchObject({
+			correctCount: 1,
+			totalQuestions: 2,
+			band: 6.5,
+		});
+		expect(hybrid?.targets[0]?.gradedAt).toBeTruthy();
+
+		// Corrupt JSON, non-array JSON, non-object array, and correctCount > totalQuestions → null
+		for (const badId of [
+			"ca-bad-json",
+			"ca-object-json",
+			"ca-non-obj-array",
+			"ca-overflow-count",
+		]) {
+			expect(byId(badId)?.targets[0]).toMatchObject({
+				correctCount: null,
+				totalQuestions: null,
+			});
+		}
+
+		// Mixed array [validObj, null] counts only object elements (parity with parseQuizQuestions)
+		expect(byId("ca-mixed-array")?.targets[0]).toMatchObject({
+			correctCount: 1,
+			totalQuestions: 1,
+		});
+
+		// Flip-first falls back to quizAttempt.submittedAt ISO string
+		expect(byId("ca-flip-first")?.targets[0]).toMatchObject({
+			attemptId: "att-flip-first",
+			submittedAt: "2026-11-26T09:15:00.000Z",
+			correctCount: 2,
+			totalQuestions: 3,
+		});
+
+		// Library materialized prompt absent from snapshot.assignmentPrompts still carries hasGradableTask: true
+		expect(
+			snapshot.assignmentPrompts.some((p) => p.id === "pr-lib-writing"),
+		).toBe(false);
+		expect(byId("ca-lib-writing")?.hasGradableTask).toBe(true);
+
+		// Cross-tenant assignment from org-obj-2 must never leak into org-obj snapshot
+		expect(byId("ca-other-org")).toBeUndefined();
+	});
+});
+
+describe("teacher auto-graded submission review & v2 queue (/api/grading #978)", () => {
+	let app: ReturnType<typeof buildApp>;
+	let libsql: Db;
+	const audioStore = createMemoryMediaStore();
+
+	beforeAll(async () => {
+		const client = createClient({ url: "file::memory:" });
+		const db = drizzle(client, { schema });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
+		libsql = db as unknown as Db;
+
+		await libsql.insert(schema.organization).values([
+			{ id: "org-1", name: "Academy 1" },
+			{ id: "org-2", name: "Academy 2" },
+		]);
+		await libsql.insert(schema.user).values([
+			{
+				id: "t-1",
+				name: "Cô Lan",
+				email: "lan@test.local",
+				role: "teacher",
+			},
+			{
+				id: "t-2",
+				name: "Thầy Nam",
+				email: "nam@test.local",
+				role: "teacher",
+			},
+		]);
+		await libsql.insert(schema.membership).values([
+			{ id: "mem-1", orgId: "org-1", userId: "t-1", role: "teacher" },
+			{ id: "mem-2", orgId: "org-2", userId: "t-2", role: "teacher" },
+		]);
+		await libsql.insert(schema.student).values([
+			{
+				id: "student-1",
+				orgId: "org-1",
+				name: "Grok Test Student",
+				email: "grok@test.local",
+				phone: "0901234567",
+			},
+			{
+				id: "student-2",
+				orgId: "org-2",
+				name: "Other Student",
+				email: "other@test.local",
+				phone: "0909999999",
+			},
+		]);
+		await libsql.insert(schema.classTable).values([
+			{
+				id: "class-1",
+				orgId: "org-1",
+				name: "IELTS Foundation 5.5 (Test)",
+				level: "IELTS 5.5",
+				mode: "Online",
+				schedule: "T2 & T5 18:30–20:00",
+				sessionsDone: 0,
+				sessionsTotal: 20,
+				status: "active",
+			},
+			{
+				id: "class-2",
+				orgId: "org-2",
+				name: "Org 2 Class",
+				level: "IELTS 6.0",
+				mode: "Online",
+				schedule: "T3 19:00",
+				sessionsDone: 0,
+				sessionsTotal: 10,
+				status: "active",
+			},
+		]);
+
+		const grammarQuestions = [
+			{
+				stem: "She ___ coffee every morning.",
+				opts: ["drink", "drinks", "drinking", "drank"],
+				answer: "B",
+				alts: "",
+				type: "mcq",
+				pin: null,
+			},
+			{
+				stem: "They ___ the project yesterday.",
+				opts: ["finish", "finishes", "finished", "finishing"],
+				answer: "C",
+				alts: "",
+				type: "mcq",
+				pin: null,
+			},
+			{
+				stem: "We ___ here since 2020.",
+				opts: ["live", "lived", "have lived", "living"],
+				answer: "C",
+				alts: "",
+				type: "mcq",
+				pin: null,
+				explanation: "Present perfect with since.",
+			},
+		];
+
+		const readingGroups = [
+			{
+				id: "grp-1",
+				type: "tfng",
+				instruction: "Do the following statements agree?",
+				startIndex: 0,
+				count: 1,
+				optionBank: [],
+			},
+		];
+
+		await libsql.insert(schema.assignmentPrompt).values([
+			{
+				id: "p-grammar",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "grammar",
+				part: "tenses",
+				type: "mcq",
+				title: "[Integration test] Grammar quick check 26/11",
+				band: "5.5",
+				prompt: "<p>Choose the best option.</p>",
+				questions: JSON.stringify(grammarQuestions),
+				optionBank: "[]",
+				note: "<p>Xem lại thì hiện tại hoàn thành.</p>",
+				status: "ready",
+			},
+			{
+				id: "p-reading",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "Reading Passage 1",
+				band: "6.0",
+				prompt: "",
+				passage: "<p>Solar power is growing rapidly.</p>",
+				questions: JSON.stringify([
+					{
+						stem: "Solar power is declining.",
+						opts: null,
+						answer: "FALSE",
+						alts: "",
+						type: "tfng",
+						pin: null,
+						explanation: "The passage states solar power is growing rapidly.",
+					},
+				]),
+				groups: JSON.stringify(readingGroups),
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "p-listening",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "listening",
+				part: "s1",
+				type: "cloze",
+				title: "Listening Section 1",
+				band: "6.0",
+				prompt: "Complete the form.",
+				transcript: "Speaker: My name is Anna.",
+				audioName: "section1.mp3",
+				audioKey: "library-audio/org-1/s1.mp3",
+				questions: JSON.stringify([
+					{
+						stem: "Name: [___]",
+						opts: null,
+						answer: "Anna",
+						alts: "",
+						type: "cloze",
+						pin: null,
+					},
+				]),
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "p-writing-await",
+				orgId: "org-1",
+				task: "task2",
+				genre: "opinion",
+				skill: "writing",
+				part: "task2",
+				type: "opinion",
+				title: "Writing Task 2 Pending",
+				prompt: "<p>Discuss both views.</p>",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "p-hybrid",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "grammar",
+				part: "tenses",
+				type: "mcq",
+				title: "Hybrid Grammar + Writing",
+				prompt: "Choose A",
+				questions: JSON.stringify([
+					{
+						stem: "Q1",
+						opts: ["A", "B", "C", "D"],
+						answer: "A",
+						alts: "",
+						pin: null,
+					},
+				]),
+				optionBank: "[]",
+				note: "",
+				writingPart: "task2",
+				writingType: "opinion",
+				writingPrompt: "<p>Write a paragraph.</p>",
+				status: "ready",
+			},
+			{
+				id: "p-org2-grammar",
+				orgId: "org-2",
+				task: "task1",
+				genre: "",
+				skill: "grammar",
+				part: "tenses",
+				type: "mcq",
+				title: "Org 2 Grammar",
+				prompt: "Choose",
+				questions: JSON.stringify([
+					{
+						stem: "Q1",
+						opts: ["A", "B"],
+						answer: "A",
+						alts: "",
+						pin: null,
+					},
+				]),
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+		]);
+
+		// Seed 1 active study pack so we can verify classStudyPackId IS NOT NULL is excluded from /api/grading
+		await libsql.insert(schema.studyPack).values({
+			id: "sp-1",
+			orgId: "org-1",
+			title: "Pack 1",
+			status: "ready",
+		});
+		await libsql.insert(schema.classStudyPack).values({
+			id: "csp-1",
+			orgId: "org-1",
+			classId: "class-1",
+			packId: "sp-1",
+			title: "Pack 1",
+			startDate: "2026-11-20",
+			releaseTime: "06:00",
+			dueTime: "17:00",
+			status: "active",
+		});
+
+		await libsql.insert(schema.classAssignment).values([
+			{
+				id: "ca-grammar",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-grammar",
+				title: "[Integration test] Grammar quick check 26/11",
+				due: "2026-11-30",
+			},
+			{
+				id: "ca-reading",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-reading",
+				title: "Reading Passage 1",
+				due: "2026-11-30",
+			},
+			{
+				id: "ca-listening",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-listening",
+				title: "Listening Section 1",
+				due: "2026-11-30",
+			},
+			{
+				id: "ca-writing-await",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-writing-await",
+				title: "Writing Task 2 Pending",
+				due: "2026-11-30",
+			},
+			{
+				id: "ca-hybrid",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-hybrid",
+				title: "Hybrid Grammar + Writing",
+				due: "2026-11-30",
+			},
+			{
+				id: "ca-study-pack",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-grammar",
+				title: "Study Pack Grammar",
+				due: "2026-11-30",
+				classStudyPackId: "csp-1",
+			},
+			{
+				id: "ca-org2",
+				orgId: "org-2",
+				classId: "class-2",
+				promptId: "p-org2-grammar",
+				title: "Org 2 Grammar",
+				due: "2026-11-30",
+			},
+		]);
+
+		await libsql.insert(schema.assignmentTest).values([
+			{
+				id: "test-listen-prac",
+				orgId: "org-1",
+				title: "Listening Practice 1",
+				skill: "listening",
+				status: "ready",
+			},
+		]);
+		await libsql.insert(schema.assignmentTestPart).values([
+			{
+				id: "atp-listen-1",
+				testId: "test-listen-prac",
+				promptId: "p-listening",
+				part: "s1",
+				position: 0,
+			},
+		]);
+
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-grammar",
+				orgId: "org-1",
+				assignmentId: "ca-grammar",
+				studentId: "student-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify(
+					grammarQuestions.map(({ explanation: _e, ...q }) => q),
+				),
+				answers: JSON.stringify({ 0: "B", 1: "A" }), // Q1 correct (B), Q2 wrong (A vs C), Q3 skipped
+				correctCount: 1,
+				startedAt: new Date("2026-11-26T08:20:00.000Z"),
+				submittedAt: new Date("2026-11-26T08:29:00.000Z"),
+			},
+			{
+				id: "att-reading",
+				orgId: "org-1",
+				assignmentId: "ca-reading",
+				studentId: "student-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Solar power is declining.",
+						opts: null,
+						answer: "FALSE",
+						alts: "",
+						type: "tfng",
+						pin: null,
+					},
+				]),
+				answers: JSON.stringify({ 0: "FALSE" }),
+				correctCount: 1,
+				startedAt: new Date("2026-11-26T08:10:00.000Z"),
+				submittedAt: new Date("2026-11-26T08:25:00.000Z"),
+			},
+			{
+				id: "att-listening",
+				orgId: "org-1",
+				assignmentId: "ca-listening",
+				studentId: "student-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Name: [___]",
+						opts: null,
+						answer: "Anna",
+						alts: "",
+						type: "cloze",
+						pin: null,
+					},
+				]),
+				answers: JSON.stringify({ 0: "Anna" }),
+				correctCount: 1,
+				startedAt: new Date("2026-11-26T08:05:00.000Z"),
+				submittedAt: new Date("2026-11-26T08:20:00.000Z"),
+			},
+			{
+				id: "att-writing-await",
+				orgId: "org-1",
+				assignmentId: "ca-writing-await",
+				studentId: "student-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				essay: "An older awaiting writing essay.",
+				startedAt: new Date("2026-11-26T07:00:00.000Z"),
+				submittedAt: new Date("2026-11-26T07:10:00.000Z"),
+			},
+			{
+				id: "att-hybrid",
+				orgId: "org-1",
+				assignmentId: "ca-hybrid",
+				studentId: "student-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Q1",
+						opts: ["A", "B", "C", "D"],
+						answer: "A",
+						alts: "",
+						pin: null,
+					},
+				]),
+				answers: JSON.stringify({ 0: "A" }),
+				correctCount: 1,
+				essay: "Hybrid essay.",
+				startedAt: new Date("2026-11-26T06:00:00.000Z"),
+				submittedAt: new Date("2026-11-26T06:10:00.000Z"),
+			},
+			{
+				id: "att-study-pack",
+				orgId: "org-1",
+				assignmentId: "ca-study-pack",
+				studentId: "student-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify(grammarQuestions),
+				answers: JSON.stringify({ 0: "B" }),
+				correctCount: 1,
+				startedAt: new Date("2026-11-26T08:30:00.000Z"),
+				submittedAt: new Date("2026-11-26T08:40:00.000Z"),
+			},
+			{
+				id: "att-listen-prac",
+				orgId: "org-1",
+				assignmentId: null,
+				testId: "test-listen-prac",
+				studentId: "student-1",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Name: [___]",
+						opts: null,
+						answer: "Anna",
+						alts: "",
+						type: "cloze",
+						pin: null,
+					},
+				]),
+				answers: JSON.stringify({ 0: "Anna" }),
+				correctCount: 1,
+				startedAt: new Date("2026-11-26T08:15:00.000Z"),
+				submittedAt: new Date("2026-11-26T08:28:00.000Z"),
+			},
+			{
+				id: "att-org2",
+				orgId: "org-2",
+				assignmentId: "ca-org2",
+				studentId: "student-2",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Q1",
+						opts: ["A", "B"],
+						answer: "A",
+						alts: "",
+						pin: null,
+					},
+				]),
+				answers: JSON.stringify({ 0: "A" }),
+				correctCount: 1,
+				startedAt: new Date("2026-11-26T08:00:00.000Z"),
+				submittedAt: new Date("2026-11-26T08:10:00.000Z"),
+			},
+		]);
+
+		audioStore.objects.set("library-audio/org-1/s1.mp3", {
+			bytes: new Uint8Array([0x49, 0x44, 0x33, 0x03]),
+			contentType: "audio/mpeg",
+		});
+
+		app = buildApp({
+			getDb: () => libsql as unknown as Db,
+			corsOrigin: CORS_ORIGINS,
+			getSessionUser: sessionFor,
+			authHandler: () => new Response("auth OK"),
+			getLibraryAudioStore: () => audioStore.store,
+		});
+	});
+
+	test("v1 GET /api/grading remains writing/speaking only while ?includeAuto=1 includes auto-graded items, excludes study packs, and keeps awaiting manual items first", async () => {
+		const v1Res = await app.request("/api/grading", { headers: TEACHER });
+		expect(v1Res.status).toBe(200);
+		const v1Body = (await v1Res.json()) as GradingQueueResponse;
+		expect(v1Body.items.map((i) => i.attemptId)).toEqual([
+			"att-writing-await",
+			"att-hybrid",
+		]);
+
+		const v2Res = await app.request("/api/grading?includeAuto=1", {
+			headers: TEACHER,
+		});
+		expect(v2Res.status).toBe(200);
+		const v2Body = (await v2Res.json()) as GradingQueueV2Response;
+		const ids = v2Body.items.map((i) => i.attemptId);
+
+		// Awaiting manual items (att-writing-await, att-hybrid) MUST sort before newer auto-graded items
+		expect(ids.slice(0, 2)).toEqual(["att-writing-await", "att-hybrid"]);
+		expect(ids).toContain("att-grammar");
+		expect(ids).toContain("att-reading");
+		expect(ids).toContain("att-listening");
+		expect(ids).toContain("att-listen-prac");
+		expect(ids).not.toContain("att-study-pack");
+		expect(ids).not.toContain("att-org2");
+
+		const grammarItem = v2Body.items.find((i) => i.attemptId === "att-grammar");
+		expect(grammarItem?.skill).toBe("grammar");
+		expect(grammarItem?.autoScore).toEqual({ correctCount: 1, totalCount: 3 });
+
+		// branchLimit = 2 on loadGradingQueue(..., { includeAuto: true }) must still retain both older awaiting manual items
+		const limited = await loadGradingQueue(libsql, "org-1", 2, {
+			includeAuto: true,
+		});
+		const limitedAssignmentIds = limited
+			.filter((i) => i.mode === "assignment")
+			.map((i) => i.attemptId);
+		expect(limitedAssignmentIds).toEqual(["att-writing-await", "att-hybrid"]);
+	});
+
+	test("GET /api/grading/:attemptId?v=2 returns TeacherAutoSubmission with full review details and fallback explanations while preserving v1 400 and write-route guards", async () => {
+		const v1Grammar = await app.request("/api/grading/att-grammar", {
+			headers: TEACHER,
+		});
+		expect(v1Grammar.status).toBe(400);
+
+		const v2Grammar = await app.request("/api/grading/att-grammar?v=2", {
+			headers: TEACHER,
+		});
+		expect(v2Grammar.status).toBe(200);
+		const grammarData = (await v2Grammar.json()) as TeacherAutoSubmission;
+		expect(grammarData.kind).toBe("auto");
+		expect(grammarData.skill).toBe("grammar");
+		expect(grammarData.correctCount).toBe(1);
+		expect(grammarData.wrongCount).toBe(1);
+		expect(grammarData.skippedCount).toBe(1);
+		expect(grammarData.totalCount).toBe(3);
+		expect(grammarData.detail.note).toContain("hiện tại hoàn thành");
+		expect(grammarData.questions[0]?.verdict).toBe("correct");
+		expect(grammarData.questions[1]?.verdict).toBe("wrong");
+		expect(grammarData.questions[1]?.answer).toBe("A");
+		expect(grammarData.questions[1]?.key).toBe("C");
+		expect(grammarData.questions[2]?.verdict).toBe("skipped");
+		expect(grammarData.questions[2]?.answer).toBeNull();
+		// Fallback explanation from current assignment_prompt when snapshot omitted explanation
+		expect(grammarData.questions[2]?.explanation).toBe(
+			"Present perfect with since.",
+		);
+
+		const v2Reading = await app.request("/api/grading/att-reading?v=2", {
+			headers: TEACHER,
+		});
+		expect(v2Reading.status).toBe(200);
+		const readingData = (await v2Reading.json()) as TeacherAutoSubmission;
+		expect(readingData.detail.passage).toContain("Solar power");
+		expect(readingData.groups).toHaveLength(1);
+		expect("classType" in (readingData as Record<string, unknown>)).toBe(false);
+
+		const v2PracticeListen = await app.request(
+			"/api/grading/att-listen-prac?v=2",
+			{ headers: TEACHER },
+		);
+		expect(v2PracticeListen.status).toBe(200);
+		const practiceListenData =
+			(await v2PracticeListen.json()) as TeacherAutoSubmission;
+		expect(practiceListenData.practice).toBe(true);
+		expect(practiceListenData.detail.hasAudio).toBe(true);
+		expect(practiceListenData.transcript).toBe("Speaker: My name is Anna.");
+		expect(
+			"classType" in (practiceListenData as unknown as Record<string, unknown>),
+		).toBe(false);
+
+		// Hybrid still returns TeacherSubmission
+		const v2Hybrid = await app.request("/api/grading/att-hybrid?v=2", {
+			headers: TEACHER,
+		});
+		expect(v2Hybrid.status).toBe(200);
+		const hybridData = (await v2Hybrid.json()) as TeacherAttemptReview;
+		expect("kind" in hybridData).toBe(false);
+		expect((hybridData as TeacherSubmission).objective).toEqual({
+			correctCount: 1,
+			totalCount: 1,
+		});
+
+		// Cross-org IDOR -> 404
+		const crossOrg = await app.request("/api/grading/att-grammar?v=2", {
+			headers: { "x-test-user": "teacher-2" },
+		});
+		expect(crossOrg.status).toBe(404);
+
+		// Write route on pure auto-graded attempt stays blocked with 400 SKILL_NOT_GRADABLE
+		const writeRes = await app.request("/api/grading/att-grammar/grade", {
+			method: "POST",
+			headers: {
+				...TEACHER,
+				Origin: TEACHER_ORIGIN,
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({
+				scores: { task: 6, coherence: 6, lexical: 6, grammar: 6 },
+				feedback: "No",
+			}),
+		});
+		expect(writeRes.status).toBe(400);
+	});
+
+	test("GET /api/grading/:attemptId/audio streams assignment and practice listening audio with security headers and IDOR guard", async () => {
+		const res = await app.request("/api/grading/att-listening/audio", {
+			headers: TEACHER,
+		});
+		expect(res.status).toBe(200);
+		expect(res.headers.get("cross-origin-resource-policy")).toBe("same-site");
+		expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+		const bytes = new Uint8Array(await res.arrayBuffer());
+		expect([...bytes]).toEqual([0x49, 0x44, 0x33, 0x03]);
+
+		const pracRes = await app.request("/api/grading/att-listen-prac/audio", {
+			headers: TEACHER,
+		});
+		expect(pracRes.status).toBe(200);
+
+		const noAudio = await app.request("/api/grading/att-grammar/audio", {
+			headers: TEACHER,
+		});
+		expect(noAudio.status).toBe(404);
+
+		const crossOrgAudio = await app.request(
+			"/api/grading/att-listening/audio",
+			{ headers: { "x-test-user": "teacher-2" } },
+		);
+		expect(crossOrgAudio.status).toBe(404);
+
+		const studentAudio = await app.request("/api/grading/att-listening/audio", {
+			headers: { "x-test-user": "student-u" },
+		});
+		expect(studentAudio.status).toBe(403);
+	});
+
+	test("GET /api/grading/:attemptId?v=2 and /audio support Self Study Plan submissions (grammar, listening audio, shadowing) for teacher & TA with IDOR guard", async () => {
+		// Seed TA user + membership in org-1 for this test
+		await libsql
+			.insert(schema.user)
+			.values({
+				id: "ta-u",
+				name: "Anh Tuấn (TA)",
+				email: "ta-sp@test.local",
+				role: "teacher",
+			})
+			.onConflictDoNothing();
+		await libsql
+			.insert(schema.membership)
+			.values({
+				id: "mem-ta-sp",
+				orgId: "org-1",
+				userId: "ta-u",
+				role: "ta",
+			})
+			.onConflictDoNothing();
+
+		await libsql.insert(schema.assignmentPrompt).values({
+			id: "p-sp-shadow",
+			orgId: "org-1",
+			task: "task1",
+			genre: "",
+			skill: "listening",
+			part: "s1",
+			type: "shadowing",
+			title: "Study Pack Shadowing",
+			band: "6.0",
+			prompt: "",
+			transcript: "Hello world.",
+			audioName: "section1.mp3",
+			audioKey: "library-audio/org-1/s1.mp3",
+			questions: JSON.stringify([
+				{
+					stem: "Hello world.",
+					opts: null,
+					answer: "",
+					alts: "",
+					type: "shadowing",
+					pin: null,
+				},
+			]),
+			optionBank: "[]",
+			note: "",
+			status: "ready",
+		});
+
+		await libsql.insert(schema.classAssignment).values([
+			{
+				id: "ca-sp-listen",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-listening",
+				title: "Study Pack Listening",
+				due: "2026-11-30",
+				classStudyPackId: "csp-1",
+			},
+			{
+				id: "ca-sp-shadow",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-sp-shadow",
+				title: "Study Pack Shadowing",
+				due: "2026-11-30",
+				classStudyPackId: "csp-1",
+			},
+		]);
+
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-sp-listen",
+				orgId: "org-1",
+				assignmentId: "ca-sp-listen",
+				studentId: "student-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Name: [___]",
+						opts: null,
+						answer: "Anna",
+						alts: "",
+						type: "cloze",
+						pin: null,
+					},
+				]),
+				answers: JSON.stringify({ 0: "Anna" }),
+				correctCount: 1,
+				startedAt: new Date("2026-11-26T08:30:00.000Z"),
+				submittedAt: new Date("2026-11-26T08:41:00.000Z"),
+			},
+			{
+				id: "att-sp-shadow",
+				orgId: "org-1",
+				assignmentId: "ca-sp-shadow",
+				studentId: "student-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Hello world.",
+						opts: null,
+						answer: "",
+						alts: "",
+						type: "shadowing",
+						pin: null,
+					},
+				]),
+				answers: JSON.stringify({
+					0: '{"v":1,"s":"pass","b":95,"n":1,"l":{"m":"speech","p":true,"sc":95,"t":"hello world"}}',
+				}),
+				correctCount: 1,
+				startedAt: new Date("2026-11-26T08:35:00.000Z"),
+				submittedAt: new Date("2026-11-26T08:42:00.000Z"),
+			},
+		]);
+
+		// Grammar study pack attempt (seeded in beforeAll as att-study-pack)
+		const grammarRes = await app.request("/api/grading/att-study-pack?v=2", {
+			headers: TEACHER,
+		});
+		expect(grammarRes.status).toBe(200);
+		const grammarData = (await grammarRes.json()) as TeacherAutoSubmission;
+		expect(grammarData).toMatchObject({
+			kind: "auto",
+			attemptId: "att-study-pack",
+			classAssignmentId: "ca-study-pack",
+			classId: "class-1",
+			skill: "grammar",
+			correctCount: 1,
+			totalCount: 3,
+		});
+
+		// TA can also review study pack submission
+		const taRes = await app.request("/api/grading/att-study-pack?v=2", {
+			headers: { "x-test-user": "ta-1" },
+		});
+		expect(taRes.status).toBe(200);
+
+		// Cross-org blocked with 404
+		const crossOrg = await app.request("/api/grading/att-study-pack?v=2", {
+			headers: { "x-test-user": "teacher-2" },
+		});
+		expect(crossOrg.status).toBe(404);
+
+		// Study pack Listening v2 + audio stream
+		const listenRes = await app.request("/api/grading/att-sp-listen?v=2", {
+			headers: TEACHER,
+		});
+		expect(listenRes.status).toBe(200);
+		const listenData = (await listenRes.json()) as TeacherAutoSubmission;
+		expect(listenData.detail.hasAudio).toBe(true);
+
+		const audioRes = await app.request("/api/grading/att-sp-listen/audio", {
+			headers: TEACHER,
+		});
+		expect(audioRes.status).toBe(200);
+		expect(audioRes.headers.get("cross-origin-resource-policy")).toBe(
+			"same-site",
+		);
+
+		// Study pack Shadowing v2
+		const shadowRes = await app.request("/api/grading/att-sp-shadow?v=2", {
+			headers: TEACHER,
+		});
+		expect(shadowRes.status).toBe(200);
+		const shadowData = (await shadowRes.json()) as TeacherAutoSubmission;
+		expect(shadowData.questions[0]?.type).toBe("shadowing");
+		expect(shadowData.correctCount).toBe(1);
+	});
+
+	test("GET /api/grading/:attemptId exposes Speaking wordBank (when non-empty), conditional legacy intro, and preserves teacher Answer key note across assignment & practice", async () => {
+		await libsql.insert(schema.assignmentPrompt).values([
+			{
+				id: "p-spk-wb-grade",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "speaking",
+				part: "part1",
+				type: "hometown",
+				title: "Speaking WB Grading",
+				intro: "<p>Chunks gợi ý: fallback · shouldn't override</p>",
+				prompt: "<p>Do you enjoy cooking?</p>",
+				questions: "[]",
+				optionBank: "[]",
+				wordBank: JSON.stringify(["home-cooked meals", "once in a blue moon"]),
+				note: "<p>Answer key: Yes, I do because...</p>",
+				status: "ready",
+			},
+			{
+				id: "p-spk-legacy-grade",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "speaking",
+				part: "part1",
+				type: "hometown",
+				title: "Speaking Legacy Intro Grading",
+				intro:
+					"<p>Chunks gợi ý (Word Bank): catch up on sleep · recharge my batteries</p>",
+				prompt: "<p>What do you do on weekends?</p>",
+				questions: "[]",
+				optionBank: "[]",
+				wordBank: "[]",
+				note: "<p>Teacher's note: Check fluency.</p>",
+				status: "ready",
+			},
+			{
+				id: "p-spk-plain-intro-grade",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "speaking",
+				part: "part1",
+				type: "hometown",
+				title: "Speaking Plain Intro Grading",
+				intro: "<p>Just record 1 minute without pausing.</p>",
+				prompt: "<p>Describe your job.</p>",
+				questions: "[]",
+				optionBank: "[]",
+				wordBank: "[]",
+				note: "<p>Đáp án: Focus on daily tasks.</p>",
+				status: "ready",
+			},
+		]);
+		await libsql.insert(schema.classAssignment).values([
+			{
+				id: "ca-spk-wb-grade",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-spk-wb-grade",
+				title: "CA Speaking WB",
+				due: "2026-12-15",
+			},
+			{
+				id: "ca-spk-plain-grade",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-spk-plain-intro-grade",
+				title: "CA Speaking Plain",
+				due: "2026-12-16",
+			},
+		]);
+		await libsql.insert(schema.assignmentTest).values({
+			id: "test-spk-legacy-prac",
+			orgId: "org-1",
+			title: "Practice Speaking Legacy",
+			skill: "speaking",
+			status: "ready",
+		});
+		await libsql.insert(schema.assignmentTestPart).values({
+			id: "atp-spk-legacy-prac",
+			testId: "test-spk-legacy-prac",
+			promptId: "p-spk-legacy-grade",
+			part: "part1",
+			position: 0,
+		});
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-spk-wb-assign",
+				orgId: "org-1",
+				assignmentId: "ca-spk-wb-grade",
+				studentId: "student-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				startedAt: new Date("2026-11-26T09:00:00.000Z"),
+				submittedAt: new Date("2026-11-26T09:05:00.000Z"),
+			},
+			{
+				id: "att-spk-legacy-prac",
+				orgId: "org-1",
+				testId: "test-spk-legacy-prac",
+				studentId: "student-1",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				startedAt: new Date("2026-11-26T09:10:00.000Z"),
+				submittedAt: new Date("2026-11-26T09:15:00.000Z"),
+			},
+			{
+				id: "att-spk-plain-assign",
+				orgId: "org-1",
+				assignmentId: "ca-spk-plain-grade",
+				studentId: "student-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				startedAt: new Date("2026-11-26T09:20:00.000Z"),
+				submittedAt: new Date("2026-11-26T09:25:00.000Z"),
+			},
+		]);
+
+		// Structured wordBank present -> exposes wordBank, omits intro, keeps teacher Answer key note
+		const wbRes = await app.request("/api/grading/att-spk-wb-assign", {
+			headers: TEACHER,
+		});
+		expect(wbRes.status).toBe(200);
+		const wbData = (await wbRes.json()) as TeacherSubmission;
+		expect(wbData.prompt.wordBank).toEqual([
+			"home-cooked meals",
+			"once in a blue moon",
+		]);
+		expect("intro" in wbData.prompt).toBe(false);
+		expect(wbData.prompt.note).toContain("Answer key:");
+
+		// Legacy practice attempt without wordBank & legacy chunks in intro -> omits wordBank, includes intro
+		const legacyPracRes = await app.request(
+			"/api/grading/att-spk-legacy-prac",
+			{
+				headers: TEACHER,
+			},
+		);
+		expect(legacyPracRes.status).toBe(200);
+		const legacyData = (await legacyPracRes.json()) as TeacherSubmission;
+		expect("wordBank" in legacyData.prompt).toBe(false);
+		expect(legacyData.prompt.intro).toContain("catch up on sleep");
+		expect(legacyData.prompt.note).toContain("Teacher's note:");
+
+		// Plain Speaking intro without chunks & empty wordBank -> omits both wordBank and intro (strict skew safety)
+		const plainRes = await app.request("/api/grading/att-spk-plain-assign", {
+			headers: TEACHER,
+		});
+		expect(plainRes.status).toBe(200);
+		const plainData = (await plainRes.json()) as TeacherSubmission;
+		expect("wordBank" in plainData.prompt).toBe(false);
+		expect("intro" in plainData.prompt).toBe(false);
+		expect(plainData.prompt.note).toContain("Đáp án:");
+	});
+});
+
+describe("Manual grading draft (partial scores, student isolation, post-publish edit)", () => {
+	let app: ReturnType<typeof buildApp>;
+	let libsql: Db;
+
+	beforeAll(async () => {
+		const client = createClient({ url: "file::memory:" });
+		const db = drizzle(client, { schema });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
+		libsql = db as unknown as Db;
+
+		await libsql.insert(schema.organization).values({
+			id: "org-1",
+			name: "Academy 1",
+		});
+		await libsql.insert(schema.user).values([
+			{ id: "t-1", name: "Cô Lan", email: "lan@test.local", role: "teacher" },
+			{
+				id: "ta-u",
+				name: "Anh Tuấn",
+				email: "tuan@test.local",
+				role: "teacher",
+			},
+		]);
+		await libsql.insert(schema.membership).values([
+			{ id: "mem-1", orgId: "org-1", userId: "t-1", role: "teacher" },
+			{ id: "mem-2", orgId: "org-1", userId: "ta-u", role: "ta" },
+		]);
+		await libsql.insert(schema.student).values({
+			id: "student-1",
+			orgId: "org-1",
+			name: "Minh Tran",
+			email: "minh@gmail.com",
+			phone: "0901234567",
+		});
+		await libsql.insert(schema.classTable).values({
+			id: "class-1",
+			orgId: "org-1",
+			name: "IELTS Foundation",
+			level: "IELTS 5.0–6.0",
+			mode: "Online",
+			schedule: "T2 & T5 18:30–20:00",
+			sessionsDone: 0,
+			sessionsTotal: 20,
+			status: "active",
+		});
+		await libsql.insert(schema.enrollment).values({
+			id: "enr-1",
+			orgId: "org-1",
+			classId: "class-1",
+			studentId: "student-1",
+			status: "active",
+		});
+		await libsql.insert(schema.assignmentPrompt).values([
+			{
+				id: "prompt-mw",
+				orgId: "org-1",
+				task: "task2",
+				genre: "essay",
+				skill: "writing",
+				part: "task2",
+				type: "essay",
+				title: "Manual Draft Writing",
+				prompt: "<p>Discuss remote work.</p>",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "prompt-ms",
+				orgId: "org-1",
+				task: "part2",
+				genre: "",
+				skill: "speaking",
+				part: "part2",
+				type: "place",
+				title: "Manual Draft Speaking",
+				prompt: "Describe a place.",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+		]);
+		for (const [id, promptId] of [
+			["ca-mw-1", "prompt-mw"],
+			["ca-mw-2", "prompt-mw"],
+			["ca-mw-3", "prompt-mw"],
+			["ca-ms-1", "prompt-ms"],
+		] as const) {
+			await libsql.insert(schema.classAssignment).values({
+				id,
+				orgId: "org-1",
+				classId: "class-1",
+				promptId,
+				title: `Assignment ${id}`,
+				due: "2099-01-10",
+			});
+			await libsql.insert(schema.classAssignmentTarget).values({
+				id: `cat-${id}`,
+				orgId: "org-1",
+				assignmentId: id,
+				studentId: "student-1",
+				submittedAt: new Date("2026-10-05T01:00:00Z").toISOString(),
+			});
+		}
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-mw-1",
+				orgId: "org-1",
+				assignmentId: "ca-mw-1",
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				essay: "Remote work offers flexibility and saves commute time.",
+				submittedAt: new Date("2026-10-05T01:00:00Z"),
+			},
+			{
+				id: "att-mw-2",
+				orgId: "org-1",
+				assignmentId: "ca-mw-2",
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				essay: "Already graded directly without draft.",
+				gradeScores: { task: 7, coherence: 7, lexical: 7, grammar: 7 },
+				gradeFeedback: "Đã chấm thẳng.",
+				gradedAt: new Date("2026-10-05T02:00:00Z"),
+				submittedAt: new Date("2026-10-05T01:10:00Z"),
+			},
+			{
+				id: "att-mw-3",
+				orgId: "org-1",
+				assignmentId: "ca-mw-3",
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				essay: "Concurrency test essay.",
+				submittedAt: new Date("2026-10-05T01:20:00Z"),
+			},
+			{
+				id: "att-ms-1",
+				orgId: "org-1",
+				assignmentId: "ca-ms-1",
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				mediaKey: "quiz-media/org-1/att-ms-1/audio",
+				submittedAt: new Date("2026-10-05T01:30:00Z"),
+			},
+		]);
+		await libsql.insert(schema.quizAttemptAnnotation).values({
+			id: "ann-mw-1",
+			orgId: "org-1",
+			attemptId: "att-mw-1",
+			startOffset: 0,
+			endOffset: 6,
+			note: "Chú thích trong khi chấm nháp",
+		});
+
+		app = buildApp({
+			getDb: () => libsql as unknown as Db,
+			corsOrigin: CORS_ORIGINS,
+			getSessionUser: sessionFor,
+			authHandler: () => new Response("auth OK"),
+		});
+	});
+
+	const teacherHeaders = () => ({
+		...TEACHER,
+		origin: TEACHER_ORIGIN,
+		"content-type": "application/json",
+	});
+	const taHeaders = () => ({
+		"x-test-user": "ta-1",
+		origin: TEACHER_ORIGIN,
+		"content-type": "application/json",
+	});
+	const studentHeaders = () => ({
+		"x-test-user": "student-u",
+		"x-student-org-id": "org-1",
+		origin: "http://localhost:8003",
+	});
+
+	test("parsePartialGradeScores accepts 0..4 criteria, strips undefined keys, and rejects wrong skill or invalid step", () => {
+		expect(parsePartialGradeScores("writing", {})).toEqual({});
+		expect(
+			parsePartialGradeScores("writing", { task: 6.5, lexical: undefined }),
+		).toEqual({ task: 6.5 });
+		expect(
+			parsePartialGradeScores("speaking", { fluency: 7, pronunciation: 6.5 }),
+		).toEqual({ fluency: 7, pronunciation: 6.5 });
+		expect(parsePartialGradeScores("writing", { fluency: 6.5 })).toBeNull();
+		expect(parsePartialGradeScores("writing", { task: 6.3 })).toBeNull();
+		expect(parsePartialGradeScores("writing", { task: 9.5 })).toBeNull();
+	});
+
+	test("PATCH /draft creates manual draft with partial scores (version 2), isolates from student, exposes queue badge metadata, and allows post-publish edit", async () => {
+		// 1) Save partial draft (1 criterion + feedback) with version: 0 when no draft exists
+		const createRes = await app.request("/api/grading/att-mw-1/draft", {
+			method: "PATCH",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 6.5 },
+				feedback: "Mở bài tốt, đang chấm tiếp.",
+				version: 0,
+			}),
+		});
+		expect(createRes.status).toBe(200);
+		const created = (await createRes.json()) as AiGradingDraftView;
+		expect(created).toEqual({
+			status: "teacher_reviewing",
+			aiScores: null,
+			aiFeedback: "",
+			reviewedScores: { task: 6.5 },
+			reviewedFeedback: "Mở bài tốt, đang chấm tiếp.",
+			gradingMode: "manual",
+			version: 2,
+			errorCode: null,
+			publishedAt: null,
+		});
+
+		// 2) quiz_attempt remains ungraded & student APIs expose ZERO grade, feedback, annotations, or draft fields
+		const [attemptRow] = await libsql
+			.select()
+			.from(schema.quizAttempt)
+			.where(eq(schema.quizAttempt.id, "att-mw-1"));
+		expect(attemptRow?.gradeScores).toBeNull();
+		expect(attemptRow?.gradedAt).toBeNull();
+
+		const summaryRes = await app.request("/api/student/attempts/att-mw-1", {
+			headers: studentHeaders(),
+		});
+		expect(summaryRes.status).toBe(200);
+		const summaryText = await summaryRes.text();
+		expect(summaryText).not.toContain("Mở bài tốt");
+		expect(summaryText).not.toContain("Chú thích trong khi chấm nháp");
+		expect(summaryText).not.toContain("teacher_reviewing");
+		expect(JSON.parse(summaryText).grade).toBeUndefined();
+
+		const detailRes = await app.request(
+			"/api/student/attempts/att-mw-1/detail",
+			{ headers: studentHeaders() },
+		);
+		expect(detailRes.status).toBe(200);
+		const detailText = await detailRes.text();
+		expect(detailText).not.toContain("Mở bài tốt");
+		expect(detailText).not.toContain("teacher_reviewing");
+		expect(JSON.parse(detailText).grade).toBeUndefined();
+
+		const classItems = await loadClassAssignmentItems(
+			libsql,
+			"org-1",
+			"student-1",
+		);
+		const studentItem = classItems.find((i) => i.id === "ca-mw-1");
+		expect(studentItem?.gradedAt).toBeNull();
+		expect(studentItem?.scores).toBeNull();
+
+		// 3) Queue returns aiStatus: "teacher_reviewing", aiGradingMode: null, grade: null
+		const queueRes = await app.request("/api/grading?includeAuto=1", {
+			headers: { ...TEACHER, origin: TEACHER_ORIGIN },
+		});
+		expect(queueRes.status).toBe(200);
+		const queue = (await queueRes.json()) as GradingQueueV2Response;
+		const queueItem = queue.items.find((i) => i.attemptId === "att-mw-1");
+		expect(queueItem).toMatchObject({
+			grade: null,
+			aiStatus: "teacher_reviewing",
+			aiGradingMode: null,
+		});
+
+		// 4) Stale PATCH with version: 0 or omitted after draft v2 exists returns 409 E-011
+		const stalePatch = await app.request("/api/grading/att-mw-1/draft", {
+			method: "PATCH",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 7 },
+				feedback: "Ghi đè trễ.",
+				version: 0,
+			}),
+		});
+		expect(stalePatch.status).toBe(409);
+		expect(await stalePatch.json()).toMatchObject({
+			code: "E-selfomy-alignment-011",
+		});
+
+		// 5) Stale POST /grade omitting version (defaults to 1) against v2 manual draft returns 409 E-011
+		const stalePublish = await app.request("/api/grading/att-mw-1/grade", {
+			method: "POST",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 8, coherence: 8, lexical: 8, grammar: 8 },
+				feedback: "Tab cũ chưa reload.",
+			}),
+		});
+		expect(stalePublish.status).toBe(409);
+		expect(await stalePublish.json()).toMatchObject({
+			code: "E-selfomy-alignment-011",
+		});
+		const [stillUngraded] = await libsql
+			.select()
+			.from(schema.quizAttempt)
+			.where(eq(schema.quizAttempt.id, "att-mw-1"));
+		expect(stillUngraded?.gradeScores).toBeNull();
+
+		// 6) Update draft (version 2 -> 3) with 0 scores (feedback-only) works
+		const updateDraftRes = await app.request("/api/grading/att-mw-1/draft", {
+			method: "PATCH",
+			headers: taHeaders(),
+			body: JSON.stringify({
+				scores: {},
+				feedback: "TA chỉ ghi nhận xét trước.",
+				version: 2,
+			}),
+		});
+		expect(updateDraftRes.status).toBe(200);
+		expect(await updateDraftRes.json()).toMatchObject({
+			status: "teacher_reviewing",
+			reviewedScores: {},
+			reviewedFeedback: "TA chỉ ghi nhận xét trước.",
+			version: 3,
+		});
+
+		// 7) Publish with matching version 3 -> published (version 4) + 1 grade_returned notification
+		const publishRes = await app.request("/api/grading/att-mw-1/grade", {
+			method: "POST",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 6.5, coherence: 7, lexical: 6.5, grammar: 6.5 },
+				feedback: "Kết quả lần 1.",
+				version: 3,
+			}),
+		});
+		expect(publishRes.status).toBe(200);
+		expect(await publishRes.json()).toMatchObject({
+			band: 6.5,
+			feedback: "Kết quả lần 1.",
+		});
+		const getAfterPublish = await app.request("/api/grading/att-mw-1", {
+			headers: { ...TEACHER, origin: TEACHER_ORIGIN },
+		});
+		const subAfterPublish = (await getAfterPublish.json()) as TeacherSubmission;
+		expect(subAfterPublish.aiDraft).toMatchObject({
+			status: "published",
+			version: 4,
+			reviewedScores: { task: 6.5, coherence: 7, lexical: 6.5, grammar: 6.5 },
+			reviewedFeedback: "Kết quả lần 1.",
+		});
+
+		// 8) Post-publish edit with version 4 -> succeeds (version 5) and keeps single notification!
+		const editPublishedRes = await app.request("/api/grading/att-mw-1/grade", {
+			method: "POST",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 7.5, coherence: 7.5, lexical: 7.5, grammar: 7.5 },
+				feedback: "Đã điều chỉnh điểm.",
+				version: 4,
+			}),
+		});
+		expect(editPublishedRes.status).toBe(200);
+		expect(await editPublishedRes.json()).toMatchObject({
+			band: 7.5,
+			feedback: "Đã điều chỉnh điểm.",
+		});
+		const notifs = await libsql
+			.select()
+			.from(schema.notificationRecord)
+			.where(
+				eq(schema.notificationRecord.idempotencyKey, "grade_returned:att-mw-1"),
+			);
+		expect(notifs).toHaveLength(1);
+
+		// 9) Stale edit with old version 4 (after bump to 5) returns 409 E-011
+		const staleEdit = await app.request("/api/grading/att-mw-1/grade", {
+			method: "POST",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 5, coherence: 5, lexical: 5, grammar: 5 },
+				feedback: "Cũ.",
+				version: 4,
+			}),
+		});
+		expect(staleEdit.status).toBe(409);
+		expect(await staleEdit.json()).toMatchObject({
+			code: "E-selfomy-alignment-011",
+		});
+	});
+
+	test("PATCH /draft guards: already published no-draft -> 409 DRAFT_NOT_EDITABLE, version >= 1 no-draft -> 404, Speaking partial draft succeeds, and PATCH cannot overwrite ai_processing", async () => {
+		const publishedRes = await app.request("/api/grading/att-mw-2/draft", {
+			method: "PATCH",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 6 },
+				feedback: "Sửa nháp sau publish.",
+				version: 0,
+			}),
+		});
+		expect(publishedRes.status).toBe(409);
+		expect(await publishedRes.json()).toMatchObject({
+			code: "DRAFT_NOT_EDITABLE",
+		});
+
+		const missingVersionRes = await app.request("/api/grading/att-mw-3/draft", {
+			method: "PATCH",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 6 },
+				feedback: "Version không khớp.",
+				version: 1,
+			}),
+		});
+		expect(missingVersionRes.status).toBe(404);
+		expect(await missingVersionRes.json()).toMatchObject({
+			code: "DRAFT_NOT_FOUND",
+		});
+
+		// Speaking partial draft (omitted version)
+		const speakingRes = await app.request("/api/grading/att-ms-1/draft", {
+			method: "PATCH",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { fluency: 7, pronunciation: 6.5 },
+				feedback: "Phát âm rõ.",
+			}),
+		});
+		expect(speakingRes.status).toBe(200);
+		expect(await speakingRes.json()).toMatchObject({
+			status: "teacher_reviewing",
+			gradingMode: "manual",
+			version: 2,
+			reviewedScores: { fluency: 7, pronunciation: 6.5 },
+		});
+
+		// Draft in ai_processing cannot be overwritten via PATCH /draft
+		await libsql.insert(schema.aiGradingDraft).values({
+			attemptId: "att-mw-3",
+			orgId: "org-1",
+			skill: "writing",
+			status: "ai_processing",
+			creditCost: 1,
+			version: 1,
+		});
+		const processingPatch = await app.request("/api/grading/att-mw-3/draft", {
+			method: "PATCH",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 6 },
+				feedback: "Đè khi đang chấm AI.",
+				version: 1,
+			}),
+		});
+		expect(processingPatch.status).toBe(409);
+		expect(await processingPatch.json()).toMatchObject({
+			code: "DRAFT_NOT_EDITABLE",
+		});
+	});
+
+	test("concurrent PATCH /draft race on no-draft attempt allows only one insert (200 v2) and rejects the loser (409 E-011)", async () => {
+		const raceAttemptId = "att-mw-race";
+		const submittedAt = new Date("2026-10-05T01:30:00Z");
+		await libsql.insert(schema.classAssignment).values({
+			id: "ca-mw-race",
+			orgId: "org-1",
+			classId: "class-1",
+			promptId: "prompt-mw",
+			title: "Assignment ca-mw-race",
+			due: "2099-01-10",
+		});
+		await libsql.insert(schema.classAssignmentTarget).values({
+			id: "cat-ca-mw-race",
+			orgId: "org-1",
+			assignmentId: "ca-mw-race",
+			studentId: "student-1",
+			submittedAt: submittedAt.toISOString(),
+		});
+		await libsql.insert(schema.quizAttempt).values({
+			id: raceAttemptId,
+			orgId: "org-1",
+			assignmentId: "ca-mw-race",
+			studentId: "student-1",
+			status: "submitted",
+			questionsSnapshot: "[]",
+			essay: "Concurrent manual draft race.",
+			submittedAt,
+		});
+
+		const [res1, res2] = await Promise.all([
+			app.request(`/api/grading/${raceAttemptId}/draft`, {
+				method: "PATCH",
+				headers: teacherHeaders(),
+				body: JSON.stringify({
+					scores: { task: 6.5 },
+					feedback: "Tab 1",
+					version: 0,
+				}),
+			}),
+			app.request(`/api/grading/${raceAttemptId}/draft`, {
+				method: "PATCH",
+				headers: taHeaders(),
+				body: JSON.stringify({
+					scores: { task: 7 },
+					feedback: "Tab 2",
+					version: 0,
+				}),
+			}),
+		]);
+
+		const statuses = [res1.status, res2.status].sort((a, b) => a - b);
+		expect(statuses).toEqual([200, 409]);
+		const winnerBody =
+			res1.status === 200 ? await res1.json() : await res2.json();
+		const loserBody =
+			res1.status === 409 ? await res1.json() : await res2.json();
+		expect(winnerBody).toMatchObject({
+			status: "teacher_reviewing",
+			gradingMode: "manual",
+			version: 2,
+		});
+		expect(loserBody).toMatchObject({
+			code: "E-selfomy-alignment-011",
+		});
+	});
+
+	test("communication class uses communication_100 scale across grading queue, draft, publish, snapshot, and student APIs while keeping legacy IELTS hidden", async () => {
+		const submittedAt = new Date("2026-10-21T08:00:00Z");
+		await libsql.insert(schema.classTable).values({
+			id: "class-comm",
+			orgId: "org-1",
+			name: "Giao tiếp FOU",
+			type: "communication",
+			level: "",
+			mode: "Online",
+			schedule: "T3 & T6 19:00–20:30",
+			sessionsDone: 0,
+			sessionsTotal: 20,
+			status: "active",
+		});
+		await libsql.insert(schema.enrollment).values({
+			id: "enr-comm-1",
+			orgId: "org-1",
+			classId: "class-comm",
+			studentId: "student-1",
+			status: "active",
+		});
+		await libsql.insert(schema.classAssignment).values([
+			{
+				id: "ca-comm-sp",
+				orgId: "org-1",
+				classId: "class-comm",
+				promptId: "prompt-ms",
+				title: "Speaking Giao tiếp Unit 1",
+				due: "2099-02-01",
+			},
+			{
+				id: "ca-comm-legacy",
+				orgId: "org-1",
+				classId: "class-comm",
+				promptId: "prompt-mw",
+				title: "Writing Giao tiếp cũ (chấm IELTS)",
+				due: "2099-02-02",
+			},
+		]);
+		await libsql.insert(schema.classAssignmentTarget).values([
+			{
+				id: "cat-comm-sp",
+				orgId: "org-1",
+				assignmentId: "ca-comm-sp",
+				studentId: "student-1",
+				submittedAt: submittedAt.toISOString(),
+			},
+			{
+				id: "cat-comm-legacy",
+				orgId: "org-1",
+				assignmentId: "ca-comm-legacy",
+				studentId: "student-1",
+				submittedAt: submittedAt.toISOString(),
+			},
+		]);
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-comm-sp",
+				orgId: "org-1",
+				assignmentId: "ca-comm-sp",
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				submittedAt,
+			},
+			{
+				id: "att-comm-legacy",
+				orgId: "org-1",
+				assignmentId: "ca-comm-legacy",
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				essay: "Legacy essay",
+				gradeScores: { task: 6.5, coherence: 7, lexical: 6.5, grammar: 6 },
+				gradeScale: "ielts",
+				gradeFeedback: "Nhận xét cũ",
+				gradedAt: submittedAt,
+				submittedAt,
+			},
+		]);
+
+		// 1) GET /api/grading/:attemptId exposes classType & gradingScale
+		const getSubRes = await app.request("/api/grading/att-comm-sp", {
+			headers: teacherHeaders(),
+		});
+		expect(getSubRes.status).toBe(200);
+		const sub = (await getSubRes.json()) as TeacherSubmission;
+		expect(sub.classType).toBe("communication");
+		expect(sub.gradingScale).toBe("communication_100");
+
+		// 2) Rejects decimal / out-of-range scores on communication class
+		const badDraftRes = await app.request("/api/grading/att-comm-sp/draft", {
+			method: "PATCH",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { fluency: 80.5 },
+				feedback: "Bad decimal",
+				version: 0,
+			}),
+		});
+		expect(badDraftRes.status).toBe(400);
+
+		const badGradeRes = await app.request("/api/grading/att-comm-sp/grade", {
+			method: "POST",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: {
+					fluency: 101,
+					lexical: 80,
+					grammar: 80,
+					pronunciation: 80,
+				},
+				feedback: "Out of range",
+			}),
+		});
+		expect(badGradeRes.status).toBe(400);
+
+		// 3) Partial manual draft with integers 0..100 saves gradeScale='communication_100'
+		const draftRes = await app.request("/api/grading/att-comm-sp/draft", {
+			method: "PATCH",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { fluency: 80, lexical: 83 },
+				feedback: "Đang chấm Speaking giao tiếp",
+				version: 0,
+			}),
+		});
+		expect(draftRes.status).toBe(200);
+		const draftView = (await draftRes.json()) as AiGradingDraftView;
+		expect(draftView.gradeScale).toBe("communication_100");
+		expect(draftView.reviewedScores).toEqual({ fluency: 80, lexical: 83 });
+
+		// 4) Publish complete integer scores 0..100 (avg (80+83+78+85)/4 = 81.5 -> 82)
+		const publishRes = await app.request("/api/grading/att-comm-sp/grade", {
+			method: "POST",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: {
+					fluency: 80,
+					lexical: 83,
+					grammar: 78,
+					pronunciation: 85,
+				},
+				feedback: "Phản xạ tốt, phát âm rõ.",
+				version: 2,
+			}),
+		});
+		expect(publishRes.status).toBe(200);
+		const published = await publishRes.json();
+		expect(published).toMatchObject({
+			band: 82,
+			scale: "communication_100",
+			scores: { fluency: 80, lexical: 83, grammar: 78, pronunciation: 85 },
+			feedback: "Phản xạ tốt, phát âm rõ.",
+		});
+
+		// 5) Grading queue exposes classType='communication' and scale='communication_100'
+		const queueRes = await app.request("/api/grading?includeAuto=1", {
+			headers: teacherHeaders(),
+		});
+		expect(queueRes.status).toBe(200);
+		const queue = (await queueRes.json()) as GradingQueueV2Response;
+		const commItem = queue.items.find((i) => i.attemptId === "att-comm-sp");
+		expect(commItem?.classType).toBe("communication");
+		expect(commItem?.grade?.scale).toBe("communication_100");
+		expect(commItem?.grade?.band).toBe(82);
+
+		// 6) Kernel snapshot exposes gradeScale='communication_100' on target
+		const snapRes = await app.request("/api/kernel", {
+			headers: teacherHeaders(),
+		});
+		expect(snapRes.status).toBe(200);
+		const snap = (await snapRes.json()) as {
+			classAssignments: Array<{
+				id: string;
+				targets: Array<{
+					studentId: string;
+					band: number | null;
+					gradeScale?: string | null;
+				}>;
+			}>;
+		};
+		const commCa = snap.classAssignments.find((ca) => ca.id === "ca-comm-sp");
+		expect(commCa?.targets[0]?.band).toBe(82);
+		expect(commCa?.targets[0]?.gradeScale).toBe("communication_100");
+
+		// 7) Student class items expose communication_100 gradeScore/gradeCriteria, while legacy IELTS stays hidden
+		const studentItems = await loadClassAssignmentItems(
+			libsql,
+			"org-1",
+			"student-1",
+			"class-comm",
+		);
+		const gradedComm = studentItems.find((i) => i.id === "ca-comm-sp");
+		expect(gradedComm).toMatchObject({
+			classType: "communication",
+			gradeScale: "communication_100",
+			gradeScore: 82,
+			gradeCriteria: {
+				fluency: 80,
+				lexical: 83,
+				grammar: 78,
+				pronunciation: 85,
+			},
+			scores: null,
+		});
+		const legacyComm = studentItems.find((i) => i.id === "ca-comm-legacy");
+		expect(legacyComm?.classType).toBe("communication");
+		expect(legacyComm?.gradeScale).toBeUndefined();
+		expect(legacyComm?.gradeScore).toBeUndefined();
+		expect(legacyComm?.scores).toBeNull();
+
+		// 8) Student attempt summary/detail return scale='communication_100' and hide legacy IELTS Band in communication class
+		const summaryRes = await app.request("/api/student/attempts/att-comm-sp", {
+			headers: studentHeaders(),
+		});
+		expect(summaryRes.status).toBe(200);
+		const summaryBody = (await summaryRes.json()) as {
+			grade?: { band: number; scale?: string };
+		};
+		expect(summaryBody.grade?.band).toBe(82);
+		expect(summaryBody.grade?.scale).toBe("communication_100");
+
+		const detailRes = await app.request(
+			"/api/student/attempts/att-comm-sp/detail",
+			{ headers: studentHeaders() },
+		);
+		expect(detailRes.status).toBe(200);
+		const detailBody = (await detailRes.json()) as {
+			grade?: { band: number; scale?: string };
+		};
+		expect(detailBody.grade?.band).toBe(82);
+		expect(detailBody.grade?.scale).toBe("communication_100");
+
+		const legacySummaryRes = await app.request(
+			"/api/student/attempts/att-comm-legacy",
+			{ headers: studentHeaders() },
+		);
+		expect(legacySummaryRes.status).toBe(200);
+		const legacySummaryBody = (await legacySummaryRes.json()) as {
+			grade?: unknown;
+		};
+		expect(legacySummaryBody.grade).toBeUndefined();
+
+		const legacyDetailRes = await app.request(
+			"/api/student/attempts/att-comm-legacy/detail",
+			{ headers: studentHeaders() },
+		);
+		expect(legacyDetailRes.status).toBe(200);
+		const legacyDetailBody = (await legacyDetailRes.json()) as {
+			grade?: unknown;
+		};
+		expect(legacyDetailBody.grade).toBeUndefined();
+	});
+
+	test("LMS-FB-17 (#1179): returns all promptParts[] for multi-part practice test and preserves real imageUrl on hybrid writing", async () => {
+		const submittedAt = new Date("2026-10-22T09:00:00Z");
+		await libsql.insert(schema.assignmentPrompt).values([
+			{
+				id: "prompt-mp-w1",
+				orgId: "org-1",
+				task: "task1",
+				genre: "chart",
+				type: "essay",
+				title: "Writing Task 1 — Energy Chart",
+				skill: "writing",
+				part: "task1",
+				prompt: "<p>Summarise the main features of the energy chart.</p>",
+				imageUrl: "https://cdn.example.com/energy-chart.png",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "prompt-mp-w2",
+				orgId: "org-1",
+				task: "task2",
+				genre: "essay",
+				type: "essay",
+				title: "Writing Task 2 — Remote Work",
+				skill: "writing",
+				part: "task2",
+				prompt:
+					"<p>Discuss the advantages and disadvantages of remote work.</p>",
+				imageUrl: "",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "prompt-hybrid-img",
+				orgId: "org-1",
+				task: "reading",
+				genre: "",
+				type: "mcq",
+				title: "Hybrid Reading + Writing Task 1",
+				skill: "reading",
+				part: "p1",
+				prompt: "<p>Read the passage.</p>",
+				questions: JSON.stringify([
+					{ stem: "Q1?", opts: ["A", "B"], key: "A", type: "mcq" },
+				]),
+				optionBank: "[]",
+				note: "",
+				writingPart: "task1",
+				writingPrompt: "<p>Describe the chart below in at least 150 words.</p>",
+				imageUrl: "https://cdn.example.com/hybrid-task1.png",
+				status: "ready",
+			},
+		]);
+		await libsql.insert(schema.assignmentTest).values({
+			id: "test-mp-writing",
+			orgId: "org-1",
+			title: "Full Writing Practice Test",
+			skill: "writing",
+			status: "ready",
+		});
+		await libsql.insert(schema.assignmentTestPart).values([
+			{
+				id: "tp-mp-w1",
+				testId: "test-mp-writing",
+				promptId: "prompt-mp-w1",
+				part: "task1",
+				position: 0,
+			},
+			{
+				id: "tp-mp-w2",
+				testId: "test-mp-writing",
+				promptId: "prompt-mp-w2",
+				part: "task2",
+				position: 1,
+			},
+		]);
+		await libsql.insert(schema.classAssignment).values({
+			id: "ca-hybrid-img",
+			orgId: "org-1",
+			classId: "class-1",
+			promptId: "prompt-hybrid-img",
+			title: "Hybrid Task 1 Assignment",
+			due: "2099-03-01",
+		});
+		await libsql.insert(schema.classAssignmentTarget).values({
+			id: "cat-hybrid-img",
+			orgId: "org-1",
+			assignmentId: "ca-hybrid-img",
+			studentId: "student-1",
+			submittedAt: submittedAt.toISOString(),
+		});
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-mp-writing",
+				orgId: "org-1",
+				mode: "practice",
+				testId: "test-mp-writing",
+				assignmentId: null,
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				essay: "Task 1 and Task 2 response.",
+				submittedAt,
+			},
+			{
+				id: "att-hybrid-img",
+				orgId: "org-1",
+				mode: "assignment",
+				assignmentId: "ca-hybrid-img",
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{ stem: "Q1?", opts: ["A", "B"], key: "A", type: "mcq" },
+				]),
+				correctCount: 1,
+				essay: "The chart illustrates a steady increase.",
+				submittedAt,
+			},
+		]);
+
+		// 1) Multi-part practice test: keeps backward-compatible `prompt` (part 1) AND returns full `promptParts[]`
+		const mpRes = await app.request("/api/grading/att-mp-writing", {
+			headers: teacherHeaders(),
+		});
+		expect(mpRes.status).toBe(200);
+		const mpSub = (await mpRes.json()) as TeacherSubmission;
+		expect(mpSub.prompt.prompt).toContain("energy chart");
+		expect(mpSub.prompt.imageUrl).toBe(
+			"https://cdn.example.com/energy-chart.png",
+		);
+		expect(mpSub.promptParts).toHaveLength(2);
+		expect(mpSub.promptParts?.[0]).toMatchObject({
+			part: "task1",
+			title: "Writing Task 1 — Energy Chart",
+			prompt: "<p>Summarise the main features of the energy chart.</p>",
+			imageUrl: "https://cdn.example.com/energy-chart.png",
+		});
+		expect(mpSub.promptParts?.[1]).toMatchObject({
+			part: "task2",
+			title: "Writing Task 2 — Remote Work",
+			prompt: "<p>Discuss the advantages and disadvantages of remote work.</p>",
+			imageUrl: "",
+		});
+
+		// 2) Hybrid writing assignment (1 phần): preserves real imageUrl and omits
+		// `promptParts` so stale tabs using Zod `.strict()` never fail during deploys.
+		const hybridRes = await app.request("/api/grading/att-hybrid-img", {
+			headers: teacherHeaders(),
+		});
+		expect(hybridRes.status).toBe(200);
+		const hybridSub = (await hybridRes.json()) as TeacherSubmission;
+		expect(hybridSub.skill).toBe("writing");
+		expect(hybridSub.prompt.prompt).toContain("Describe the chart below");
+		expect(hybridSub.prompt.imageUrl).toBe(
+			"https://cdn.example.com/hybrid-task1.png",
+		);
+		expect(hybridSub.promptParts).toBeUndefined();
+		expect("promptParts" in hybridSub).toBe(false);
+	});
+});
+
+describe("loadGradingQueue on drizzle-orm/d1 batch adapter", () => {
+	function makeD1Shim(sqlite: Client): D1Database {
+		const makePrepared = (query: string, bound: unknown[] = []) => {
+			const execObj = async () => {
+				const rs = await sqlite.execute({
+					sql: query,
+					args: bound as Parameters<Client["execute"]>[0] extends {
+						args?: infer A;
+					}
+						? A
+						: never,
+				});
+				const results = rs.rows.map((row) => {
+					const obj: Record<string, unknown> = {};
+					for (let i = 0; i < rs.columns.length; i++) {
+						const col = rs.columns[i];
+						if (col !== undefined) obj[col] = row[i];
+					}
+					return obj;
+				});
+				return { results, success: true, meta: { changes: rs.rowsAffected } };
+			};
+			const execRaw = async (opts?: { columnNames?: boolean }) => {
+				const rs = await sqlite.execute({
+					sql: query,
+					args: bound as Parameters<Client["execute"]>[0] extends {
+						args?: infer A;
+					}
+						? A
+						: never,
+				});
+				const rows = rs.rows.map((row) => rs.columns.map((_, i) => row[i]));
+				return opts?.columnNames ? [rs.columns, ...rows] : rows;
+			};
+			return {
+				__query: query,
+				__bound: bound,
+				bind: (...params: unknown[]) => makePrepared(query, params),
+				all: execObj,
+				run: execObj,
+				raw: execRaw,
+				first: async (col?: string) => {
+					const res = await execObj();
+					const row = res.results[0];
+					if (!row) return null;
+					return col ? (row[col] ?? null) : row;
+				},
+			};
+		};
+		return {
+			prepare: (query: string) => makePrepared(query),
+			batch: async (stmts: Array<{ all: () => Promise<unknown> }>) => {
+				const out: unknown[] = [];
+				for (const stmt of stmts) {
+					out.push(await stmt.all());
+				}
+				return out;
+			},
+		} as unknown as D1Database;
+	}
+
+	test("preserves attemptId, className, and student fields across object-keyed D1 batch rows", async () => {
+		const client = createClient({ url: "file::memory:" });
+		await client.execute("PRAGMA foreign_keys = ON");
+		const libsql = drizzle(client, { schema });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
+
+		const d1Db = drizzleD1(makeD1Shim(client), { schema }) as unknown as Db;
+
+		await d1Db.insert(schema.organization).values({
+			id: "org-d1",
+			name: "D1 Academy",
+		});
+		await d1Db.insert(schema.user).values({
+			id: "t-d1",
+			name: "Cô Hoa",
+			email: "hoa-d1@test.local",
+			role: "teacher",
+		});
+		await d1Db.insert(schema.membership).values({
+			id: "mem-d1",
+			orgId: "org-d1",
+			userId: "t-d1",
+			role: "teacher",
+		});
+		await d1Db.insert(schema.student).values({
+			id: "student-d1",
+			orgId: "org-d1",
+			name: "Nguyễn Minh Anh",
+			email: "minhanh-d1@test.local",
+		});
+		await d1Db.insert(schema.classTable).values({
+			id: "cls-d1-comm",
+			orgId: "org-d1",
+			name: "Giao tiếp 1",
+			type: "communication",
+			status: "active",
+		});
+		await d1Db.insert(schema.enrollment).values({
+			id: "enr-d1",
+			orgId: "org-d1",
+			classId: "cls-d1-comm",
+			studentId: "student-d1",
+			status: "active",
+		});
+		await d1Db.insert(schema.assignmentPrompt).values([
+			{
+				id: "prompt-d1-writing",
+				orgId: "org-d1",
+				task: "task2",
+				genre: "opinion",
+				skill: "writing",
+				part: "task2",
+				type: "opinion",
+				title: "Comm Writing",
+				prompt: "<p>Write an email.</p>",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "prompt-d1-reading",
+				orgId: "org-d1",
+				task: "task1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "Comm Reading",
+				prompt: "Read.",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Q1", opts: null, answer: "TRUE", alts: "", pin: null },
+					{ stem: "Q2", opts: null, answer: "FALSE", alts: "", pin: null },
+					{ stem: "Q3", opts: null, answer: "NOT GIVEN", alts: "", pin: null },
+				]),
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+		]);
+		await d1Db.insert(schema.classAssignment).values([
+			{
+				id: "ca-d1-writing",
+				orgId: "org-d1",
+				classId: "cls-d1-comm",
+				promptId: "prompt-d1-writing",
+				title: "Bài viết giao tiếp 1",
+				due: "2099-01-10",
+			},
+			{
+				id: "ca-d1-reading",
+				orgId: "org-d1",
+				classId: "cls-d1-comm",
+				promptId: "prompt-d1-reading",
+				title: "Bài đọc hiểu 1",
+				due: "2099-01-12",
+			},
+		]);
+		await d1Db.insert(schema.classAssignmentTarget).values([
+			{
+				id: "cat-d1-writing",
+				orgId: "org-d1",
+				assignmentId: "ca-d1-writing",
+				studentId: "student-d1",
+				submittedAt: "2026-11-20T07:50:00.000Z",
+			},
+			{
+				id: "cat-d1-reading",
+				orgId: "org-d1",
+				assignmentId: "ca-d1-reading",
+				studentId: "student-d1",
+				submittedAt: "2026-11-20T07:52:00.000Z",
+			},
+		]);
+		await d1Db.insert(schema.assignmentTest).values({
+			id: "test-d1-practice",
+			orgId: "org-d1",
+			title: "[Mẫu dùng thử] IELTS Writing Task 2 — AI in Education",
+			skill: "writing",
+			status: "ready",
+		});
+		await d1Db.insert(schema.assignmentTestPart).values({
+			id: "atp-d1-practice",
+			testId: "test-d1-practice",
+			promptId: "prompt-d1-writing",
+			part: "task2",
+			position: 0,
+		});
+		await d1Db.insert(schema.quizAttempt).values([
+			{
+				id: "att-d1-writing",
+				orgId: "org-d1",
+				assignmentId: "ca-d1-writing",
+				studentId: "student-d1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				essay: "Dear manager, ...",
+				gradeScores: { task: 80, coherence: 85, lexical: 80, grammar: 75 },
+				gradeScale: "communication_100",
+				gradeFeedback: "Rõ ý, tự nhiên.",
+				gradedAt: new Date("2026-11-20T08:00:00.000Z"),
+				submittedAt: new Date("2026-11-20T07:50:00.000Z"),
+			},
+			{
+				id: "att-d1-reading",
+				orgId: "org-d1",
+				assignmentId: "ca-d1-reading",
+				studentId: "student-d1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{ stem: "Q1", opts: null, answer: "TRUE", alts: "", pin: null },
+					{ stem: "Q2", opts: null, answer: "FALSE", alts: "", pin: null },
+					{ stem: "Q3", opts: null, answer: "NOT GIVEN", alts: "", pin: null },
+				]),
+				answers: JSON.stringify({ 0: "TRUE", 1: "FALSE", 2: "TRUE" }),
+				correctCount: 2,
+				submittedAt: new Date("2026-11-20T07:52:00.000Z"),
+			},
+			{
+				id: "demo-attempt:org-d1",
+				orgId: "org-d1",
+				assignmentId: null,
+				testId: "test-d1-practice",
+				studentId: "student-d1",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				essay: "Sample practice essay.",
+				submittedAt: new Date("2026-11-20T07:56:46.360Z"),
+			},
+		]);
+		await d1Db.insert(schema.aiGradingDraft).values({
+			attemptId: "demo-attempt:org-d1",
+			orgId: "org-d1",
+			skill: "writing",
+			status: "ai_drafted",
+			gradingMode: "standard",
+			version: 1,
+		});
+
+		const items = await loadGradingQueue(d1Db, "org-d1", 500, {
+			includeAuto: true,
+		});
+		expect(items).toHaveLength(3);
+
+		const d1App = buildApp({
+			getDb: () => d1Db,
+			corsOrigin: CORS_ORIGINS,
+			getSessionUser: async (headers) =>
+				headers.get("x-test-user") === "t-d1"
+					? { userId: "t-d1", userName: "Cô Hoa", role: "teacher" }
+					: null,
+			authHandler: () => new Response("auth OK"),
+		});
+		const res = await d1App.request("/api/grading?includeAuto=1", {
+			headers: { "x-test-user": "t-d1" },
+		});
+		expect(res.status).toBe(200);
+		const parsed = gradingQueueV2ResponseSchema.parse(await res.json());
+
+		const writingItem = parsed.items.find(
+			(i) => i.attemptId === "att-d1-writing",
+		);
+		expect(writingItem).toMatchObject({
+			attemptId: "att-d1-writing",
+			mode: "assignment",
+			classId: "cls-d1-comm",
+			className: "Giao tiếp 1",
+			classType: "communication",
+			title: "Bài viết giao tiếp 1",
+			student: { id: "student-d1", name: "Nguyễn Minh Anh" },
+			skill: "writing",
+			part: "task2",
+			grade: {
+				scores: { task: 80, coherence: 85, lexical: 80, grammar: 75 },
+				band: 80,
+				feedback: "Rõ ý, tự nhiên.",
+				scale: "communication_100",
+			},
+		});
+
+		const readingItem = parsed.items.find(
+			(i) => i.attemptId === "att-d1-reading",
+		);
+		expect(readingItem).toMatchObject({
+			attemptId: "att-d1-reading",
+			mode: "assignment",
+			classId: "cls-d1-comm",
+			className: "Giao tiếp 1",
+			classType: "communication",
+			title: "Bài đọc hiểu 1",
+			student: { id: "student-d1", name: "Nguyễn Minh Anh" },
+			skill: "reading",
+			part: "p1",
+			grade: null,
+			autoScore: { correctCount: 2, totalCount: 3 },
+		});
+
+		const practiceItem = parsed.items.find(
+			(i) => i.attemptId === "demo-attempt:org-d1",
+		);
+		expect(practiceItem).toMatchObject({
+			attemptId: "demo-attempt:org-d1",
+			mode: "practice",
+			classId: "",
+			className: "Luyện tập",
+			title: "[Mẫu dùng thử] IELTS Writing Task 2 — AI in Education",
+			student: { id: "student-d1", name: "Nguyễn Minh Anh" },
+			skill: "writing",
+			part: "task2",
+			grade: null,
+			aiStatus: "ai_drafted",
+			aiGradingMode: "standard",
+		});
+
+		// GET /api/grading/:attemptId?v=2 emits classType='communication' ONLY for communication classes
+		const commV2Res = await d1App.request("/api/grading/att-d1-reading?v=2", {
+			headers: { "x-test-user": "t-d1" },
+		});
+		expect(commV2Res.status).toBe(200);
+		const commV2 = (await commV2Res.json()) as Record<string, unknown>;
+		expect(commV2.classType).toBe("communication");
 	});
 });

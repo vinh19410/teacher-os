@@ -1,8 +1,9 @@
 import type { KernelSnapshot } from "@teacher-os/api/contracts";
 import type { ClassAssignment } from "@/lib/mock-data";
 
-/** Field-for-field projection of class assignments (#208); targets embedded
- * server-side, `submittedAt` stays null until a write-path exists. */
+/** Field-for-field projection of class assignments (#208, #977): embedded
+ * targets carry derived submission timestamps, grading band, and auto-graded
+ * objective score counts from `/api/kernel`. */
 export function mapClassAssignments(
 	snapshot: KernelSnapshot,
 ): ClassAssignment[] {
@@ -13,6 +14,14 @@ export function mapClassAssignments(
 		title: row.title,
 		due: row.due,
 		dueAt: row.dueAt ?? null,
+		sessionDate: row.sessionDate ?? null,
+		...(row.targetScope ? { targetScope: row.targetScope } : {}),
+		...(typeof row.hasGradableTask === "boolean"
+			? { hasGradableTask: row.hasGradableTask }
+			: {}),
+		...(typeof row.inProgressCount === "number"
+			? { inProgressCount: row.inProgressCount }
+			: {}),
 		note: row.note,
 		createdAt: row.createdAt,
 		targets: row.targets.map((target) => ({
@@ -21,6 +30,9 @@ export function mapClassAssignments(
 			attemptId: target.attemptId ?? null,
 			gradedAt: target.gradedAt ?? null,
 			band: target.band ?? null,
+			...(target.gradeScale ? { gradeScale: target.gradeScale } : {}),
+			correctCount: target.correctCount ?? null,
+			totalQuestions: target.totalQuestions ?? null,
 		})),
 	}));
 }

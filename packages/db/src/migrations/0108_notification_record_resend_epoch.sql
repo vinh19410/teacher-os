@@ -1,0 +1,1 @@
+ALTER TABLE `notification_record` ADD `resend_epoch` integer DEFAULT 0 NOT NULL;

@@ -9,7 +9,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CreditCostBadge } from "@/components/exam-import/credit-cost-badge";
-import { ExamImportScreen } from "./import";
+import { ExamImportScreen } from "@/components/exam-import/exam-import-screen";
 
 // Repos giả: kiểm soát wallet/job/file mà không chạm mạng thật. Nhãn skill
 // giữ nguyên giá trị thật (bản map ổn định, mock tay để không importOriginal).

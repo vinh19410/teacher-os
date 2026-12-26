@@ -27,7 +27,7 @@ Chạy cho mọi PR đụng UI. Ghi kèm screenshot cho thay đổi hình ảnh.
 
 ## Tương tác & a11y
 
-- [ ] `focus-visible:shadow-[var(--focus-ring)]` trên mọi control; Tab đi qua được, Enter/Space hoạt động.
+- [ ] `focus-visible:shadow-[var(--focus-ring)]` trên mọi control (trừ ngoại lệ ghi ở mục Focus ring trong `DESIGN.md`); Tab đi qua được, Enter/Space hoạt động.
 - [ ] `aria-pressed`/`aria-expanded` đúng trạng thái; nhóm có `role="group"` + label.
 - [ ] Motion ≤ 300ms, chỉ transform/opacity/color; không chặn input.
 - [ ] Số đếm/kết quả có `aria-live="polite"` (một vùng duy nhất, không trùng lặp).
@@ -43,4 +43,4 @@ Chạy cho mọi PR đụng UI. Ghi kèm screenshot cho thay đổi hình ảnh.
 - [ ] PR đụng UI → chạy `pnpm design:compare` (exit 0) + kèm screenshot 3 viewport (1440×900,
       768×1024, 375×812) trong mô tả PR.
 - [ ] `pnpm --filter web test`, `pnpm check`, `pnpm run check-types`.
-- [ ] Ship `official` → full E2E pass (`pnpm --filter e2e e2e`, port 8100–8105; xem `AGENTS.md`). Luồng khác không bắt buộc.
+- [ ] Spec E2E liên quan (`pnpm --filter e2e e2e <spec>`, port 8100–8105; xem `AGENTS.md`) khi sửa E2E hoặc cần verify cục bộ; không chạy full E2E khi code feature/sửa bug — full E2E chỉ chạy trên GitHub Actions khi deploy production (`deploy.yml` gọi `e2e.yml`).

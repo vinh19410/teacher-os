@@ -9,8 +9,15 @@ import {
 } from "@teacher-os/api/skeleton";
 import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { classTable } from "@teacher-os/db/schema/class";
+import {
+	classAssignment,
+	classAssignmentTarget,
+} from "@teacher-os/db/schema/class-assignment";
+import { classSession } from "@teacher-os/db/schema/class-session";
+import { classSessionMeeting } from "@teacher-os/db/schema/class-session-meeting";
 import { enrollment } from "@teacher-os/db/schema/enrollment";
 import { lesson } from "@teacher-os/db/schema/lesson";
+import { lessonMaterial } from "@teacher-os/db/schema/material";
 import {
 	holidaySessionCancel,
 	holidaySessionShift,
@@ -18,10 +25,13 @@ import {
 	organizationHolidayClass,
 } from "@teacher-os/db/schema/organization-holiday";
 import { sessionPackage } from "@teacher-os/db/schema/session-package";
-import { and, eq, sql } from "drizzle-orm";
+import { syllabus } from "@teacher-os/db/schema/syllabus";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../app";
+import { isManualClass } from "../lib/class-mode";
 import { backfillStudyPackTargetsForStudent } from "../lib/study-pack-assign";
+import { findClassCurriculum } from "../lib/syllabus-curriculum";
 import { isRollbackableConstraintError } from "./holidays";
 
 type GeneratorRow = Omit<typeof lesson.$inferInsert, "id" | "createdAt">;
@@ -72,7 +82,7 @@ function applyShiftsToRows(
 /** Kỳ nghỉ có hiệu lực với một lớp: scope org của tổ chức + scope classes
  * có dòng organization_holiday_class trỏ tới lớp. Sắp createdAt ASC, id —
  * kỳ khai báo trước thắng khi chồng ngày (đồng bộ loader route, red-team I2). */
-async function loadClassHolidays(
+export async function loadClassHolidays(
 	db: Db,
 	orgId: string,
 	classId: string,
@@ -136,13 +146,14 @@ async function loadClassHolidays(
 		}));
 }
 
-async function loadClassShifts(
+export async function loadClassShifts(
 	db: Db,
 	orgId: string,
 	classId: string,
 ): Promise<
 	Array<{
 		id: string;
+		holidayId: string;
 		originalDate: string;
 		makeupDate: string;
 	}>
@@ -150,6 +161,7 @@ async function loadClassShifts(
 	return db
 		.select({
 			id: holidaySessionShift.id,
+			holidayId: holidaySessionShift.holidayId,
 			originalDate: holidaySessionShift.originalDate,
 			makeupDate: holidaySessionShift.makeupDate,
 		})
@@ -163,19 +175,21 @@ async function loadClassShifts(
 		.orderBy(holidaySessionShift.createdAt, holidaySessionShift.id);
 }
 
-async function loadClassCancels(
+export async function loadClassCancels(
 	db: Db,
 	orgId: string,
 	classId: string,
 ): Promise<
 	Array<{
 		id: string;
+		holidayId: string;
 		date: string;
 	}>
 > {
 	return db
 		.select({
 			id: holidaySessionCancel.id,
+			holidayId: holidaySessionCancel.holidayId,
 			date: holidaySessionCancel.date,
 		})
 		.from(holidaySessionCancel)
@@ -253,147 +267,172 @@ function formatDayMonth(date: Date): string {
 	}).format(date);
 }
 
+export type MaterializeScheduleResult =
+	| { ok: true }
+	| {
+			ok: false;
+			error: "class" | "class-paused" | "removed" | "enrollment-status-changed";
+	  };
+
 export type ActivateEnrollmentResult =
 	| { ok: true }
-	| { ok: false; error: "enrollment" | "class" };
+	| {
+			ok: false;
+			error:
+				| "enrollment"
+				| "class"
+				| "class-paused"
+				| "removed"
+				| "enrollment-status-changed";
+	  };
 
 /**
- * Kích hoạt enrollment: chuyển 'invited' -> 'active' và sinh sessionPackage +
- * lessons trong một atomic batch. Caller: nút "Kích hoạt" của teacher
- * (kernel.ts) và nút "Tham gia lớp" của student portal (student.ts) — caller
- * tự chịu trách nhiệm scoping (org của teacher / enrollment của chính student).
+ * Sinh hoặc bù lịch học + gói buổi cho một enrollment đang ở trạng thái `active`
+ * (dùng chung cho `activateEnrollment` và `backfillStuckEnrollments` khi lớp
+ * chuyển `manual -> auto` ở `curriculum/import`, issue #670).
  *
- * Idempotent qua CAS UPDATE:
- * - Nếu status đã là 'active', trả ok không tạo thêm package/lessons.
- * - Hai request song song: chỉ một request UPDATE thành công (rows affected = 1)
- *   và insert; request còn lại rows affected = 0 -> re-read thấy 'active' -> trả ok.
- * - Bắt unique-violation của session_package_enrollment_uq phòng ngừa race
- *   condition -> trả ok nếu active.
+ * - Đọc tươi `classTable`, `findClassCurriculum` và `isManualClass` bên trong
+ *   vòng retry `attempt = 1..3` để khóa kín cửa sổ TOCTOU sau CAS.
+ * - Statement 0 guard trên `enrollment.status` kiểm tra nguyên tử: enrollment
+ *   vẫn `active`, chưa có dòng `lesson` nào, và trạng thái lớp (`scheduling_mode`,
+ *   `sessions_total`, sự tồn tại bản sao `syllabus`, số dòng `class_session` nếu
+ *   manual) không thay đổi kể từ lúc đọc.
  */
-export async function activateEnrollment(
+export async function materializeScheduleForEnrollment(
 	db: Db,
-	orgId: string,
-	enrollmentId: string,
-): Promise<ActivateEnrollmentResult> {
-	// Re-read sau race: request đồng thời khác có thể đã kích hoạt enrollment.
-	async function isAlreadyActive(): Promise<boolean> {
-		const [row] = await db
-			.select({ status: enrollment.status })
-			.from(enrollment)
-			.where(and(eq(enrollment.id, enrollmentId), eq(enrollment.orgId, orgId)));
-		return row?.status === "active";
-	}
+	input: {
+		orgId: string;
+		enrollmentId: string;
+		studentId: string;
+		classId: string;
+		mode: "activate" | "backfill";
+	},
+): Promise<MaterializeScheduleResult> {
+	const { orgId, enrollmentId, studentId, classId } = input;
 
-	// Pre-read: kiểm tra tồn tại và org-scoping
-	const [existingEnrollment] = await db
-		.select({
-			id: enrollment.id,
-			classId: enrollment.classId,
-			studentId: enrollment.studentId,
-			status: enrollment.status,
-		})
-		.from(enrollment)
-		.where(and(eq(enrollment.id, enrollmentId), eq(enrollment.orgId, orgId)));
-	if (!existingEnrollment) {
-		return { ok: false, error: "enrollment" };
-	}
-	if (existingEnrollment.status === "active") {
-		await backfillStudyPackTargetsForStudent(
+	for (let attempt = 1; attempt <= 3; attempt += 1) {
+		const [cls] = await db
+			.select({
+				id: classTable.id,
+				name: classTable.name,
+				schedule: classTable.schedule,
+				sessionsTotal: classTable.sessionsTotal,
+				startDate: classTable.startDate,
+				mode: classTable.mode,
+				tuitionFee: classTable.tuitionFee,
+				syllabusId: classTable.syllabusId,
+				schedulingMode: classTable.schedulingMode,
+				status: classTable.status,
+			})
+			.from(classTable)
+			.where(and(eq(classTable.id, classId), eq(classTable.orgId, orgId)));
+		if (!cls) {
+			return { ok: false, error: "class" };
+		}
+		if (cls.status !== "active") {
+			return { ok: false, error: "class-paused" };
+		}
+
+		const hasCurriculum = Boolean(await findClassCurriculum(db, cls.id, orgId));
+		const isManual = await isManualClass(
 			db,
 			orgId,
-			existingEnrollment.classId,
-			existingEnrollment.studentId,
+			cls.id,
+			cls.syllabusId,
+			cls.schedulingMode,
 		);
-		return { ok: true };
-	}
 
-	const [cls] = await db
-		.select({
-			id: classTable.id,
-			name: classTable.name,
-			schedule: classTable.schedule,
-			sessionsTotal: classTable.sessionsTotal,
-			startDate: classTable.startDate,
-			mode: classTable.mode,
-			tuitionFee: classTable.tuitionFee,
-		})
-		.from(classTable)
-		.where(
-			and(
-				eq(classTable.id, existingEnrollment.classId),
-				eq(classTable.orgId, orgId),
-			),
-		);
-	if (!cls) {
-		return { ok: false, error: "class" };
-	}
-
-	// CAS update: chỉ flip nếu status vẫn là 'invited'. Không bọc try-catch
-	// nuốt lỗi: sau khi CAS commit, mọi lỗi batch là lỗi thật phải ném ra —
-	// `isAlreadyActive()` sẽ luôn true ở điểm này và không được dùng để trả
-	// `{ ok: true }` ảo khi package/lesson chưa được ghi.
-	const updated = await db
-		.update(enrollment)
-		.set({ status: "active" })
-		.where(
-			and(
-				eq(enrollment.id, enrollmentId),
-				eq(enrollment.orgId, orgId),
-				eq(enrollment.status, "invited"),
-			),
-		)
-		.returning({ id: enrollment.id });
-
-	if (updated.length === 0) {
-		// Đã bị kích hoạt bởi request đồng thời khác
-		if (await isAlreadyActive()) {
-			await backfillStudyPackTargetsForStudent(
-				db,
-				orgId,
-				existingEnrollment.classId,
-				existingEnrollment.studentId,
-			);
+		if (input.mode === "backfill" && (isManual || cls.sessionsTotal <= 0)) {
 			return { ok: true };
 		}
-		return { ok: false, error: "enrollment" };
-	}
 
-	const packageValues = {
-		orgId,
-		studentId: existingEnrollment.studentId,
-		total: cls.sessionsTotal,
-		price: cls.tuitionFee ?? 0,
-		mode: cls.mode,
-		start: formatDayMonth(new Date()),
-		expiry: "",
-		status: "active",
-		enrollmentId,
-	};
+		const classSessionRows = isManual
+			? await db
+					.select()
+					.from(classSession)
+					.where(
+						and(
+							eq(classSession.orgId, orgId),
+							eq(classSession.classId, cls.id),
+						),
+					)
+					.orderBy(classSession.date)
+			: [];
 
-	const generated = generateScheduleLessons({
-		schedule: cls.schedule,
-		startDate: cls.startDate,
-		sessionsTotal: cls.sessionsTotal,
-		orgId,
-		classId: cls.id,
-		enrollmentId,
-	});
-	const parsedSchedule = parseStoredSchedule(cls.schedule);
+		const packageValues = {
+			orgId,
+			studentId,
+			total: isManual ? classSessionRows.length : cls.sessionsTotal,
+			price: cls.tuitionFee ?? 0,
+			mode: cls.mode,
+			start: formatDayMonth(new Date()),
+			expiry: "",
+			status: "active",
+			enrollmentId,
+		};
 
-	// D6 (I2b/I3/I6): dựng batch từ state đã đọc (shifts + rows đã áp
-	// shift); mọi insert lesson mang guard CASE đếm `holiday_session_shift`
-	// — một apply commit giữa lúc đọc và ghi làm guard lệch → batch fail
-	// (NOT NULL) → đọc lại và dựng lại, tối đa 3 lần.
-	for (let attempt = 1; attempt <= 3; attempt += 1) {
-		const [shifts, cancels, existingClassLessons] = await Promise.all([
-			loadClassShifts(db, orgId, cls.id),
-			loadClassCancels(db, orgId, cls.id),
-			db
-				.select({ id: lesson.id })
-				.from(lesson)
-				.where(and(eq(lesson.orgId, orgId), eq(lesson.classId, cls.id)))
-				.limit(1),
-		]);
+		const generated: GeneratorRow[] = isManual
+			? classSessionRows.map((cs) => ({
+					orgId,
+					classId: cls.id,
+					enrollmentId,
+					day: isoToLessonWeekday(cs.date),
+					time: cs.time,
+					dur: cs.dur,
+					date: cs.date,
+					type: "1:1",
+					status: "upcoming" as const,
+					topic: cs.topic,
+					zoom: cs.zoom,
+				}))
+			: generateScheduleLessons({
+					schedule: cls.schedule,
+					startDate: cls.startDate,
+					sessionsTotal: cls.sessionsTotal,
+					orgId,
+					classId: cls.id,
+					enrollmentId,
+				});
+		const parsedSchedule = parseStoredSchedule(cls.schedule);
+		let scheduleShifted = false;
+
+		const [shifts, cancels, existingClassLessons, priorDateRows] =
+			await Promise.all([
+				loadClassShifts(db, orgId, cls.id),
+				loadClassCancels(db, orgId, cls.id),
+				db
+					.select({ id: lesson.id })
+					.from(lesson)
+					.innerJoin(
+						enrollment,
+						and(
+							eq(lesson.enrollmentId, enrollment.id),
+							eq(enrollment.status, "active"),
+						),
+					)
+					.where(and(eq(lesson.orgId, orgId), eq(lesson.classId, cls.id)))
+					.limit(1),
+				db
+					.selectDistinct({ date: lesson.date })
+					.from(lesson)
+					.innerJoin(
+						enrollment,
+						and(
+							eq(lesson.enrollmentId, enrollment.id),
+							eq(enrollment.orgId, orgId),
+							eq(enrollment.classId, cls.id),
+							eq(enrollment.studentId, studentId),
+							eq(enrollment.status, "removed"),
+						),
+					)
+					.where(
+						and(
+							eq(lesson.orgId, orgId),
+							eq(lesson.classId, cls.id),
+							isNotNull(lesson.date),
+						),
+					),
+			]);
 		let rows: GeneratorRow[] = generated.map((row) => ({ ...row }));
 		const newShifts: Array<{
 			holidayId: string;
@@ -405,6 +444,10 @@ export async function activateEnrollment(
 			date: string;
 		}> = [];
 
+		const priorDates = new Set(
+			priorDateRows.map((r) => r.date).filter((d): d is string => Boolean(d)),
+		);
+
 		if (parsedSchedule && rows.length > 0) {
 			const effective: EffectiveShift[] = shifts.map((shift) => ({
 				originalDate: shift.originalDate,
@@ -413,9 +456,8 @@ export async function activateEnrollment(
 				dur: scheduleDurationMinutes(parsedSchedule),
 			}));
 			rows = applyShiftsToRows(rows, effective);
+			scheduleShifted = true;
 
-			// TOS-13 D7: dòng sinh ra rơi vào ngày trong `holiday_session_cancel`
-			// của lớp → `cancelled` (không sinh buổi bù).
 			const cancelDates = new Set(cancels.map((c) => c.date));
 			for (const row of rows) {
 				if (
@@ -428,18 +470,22 @@ export async function activateEnrollment(
 				}
 			}
 
-			// I6 (+ TOS-13): lớp chưa có dòng shift/cancel nào nhưng có kỳ nghỉ
-			// hiệu lực (chưa từng có học viên lúc apply, hoặc lớp tạo sau) — chạy
-			// planner trên tập dòng vừa sinh và tự sinh shift/cancel trong batch.
-			if (
-				shifts.length === 0 &&
-				cancels.length === 0 &&
-				existingClassLessons.length === 0
-			) {
+			// Lọc các ngày học viên đã có/điểm danh ở lần ghi danh `removed` trước
+			// khi lên lịch kỳ nghỉ mới để tránh shift/cancel nhầm ngày đã học.
+			if (priorDates.size > 0) {
+				rows = rows.filter((row) => !row.date || !priorDates.has(row.date));
+			}
+
+			if (existingClassLessons.length === 0 && rows.length > 0) {
 				const holidays = await loadClassHolidays(db, orgId, cls.id);
-				if (holidays.length > 0) {
-					// date → tên kỳ nghỉ; `holidays` đã sắp createdAt ASC nên kỳ
-					// khai báo trước thắng khi chồng ngày (đồng bộ loader route).
+				const handledHolidayIds = new Set([
+					...shifts.map((s) => s.holidayId),
+					...cancels.map((c) => c.holidayId),
+				]);
+				const unhandledHolidays = holidays.filter(
+					(h) => !handledHolidayIds.has(h.id),
+				);
+				if (unhandledHolidays.length > 0) {
 					const datesByName = new Map<string, string>();
 					for (const holiday of holidays) {
 						for (
@@ -450,7 +496,7 @@ export async function activateEnrollment(
 							if (!datesByName.has(d)) datesByName.set(d, holiday.name);
 						}
 					}
-					for (const holiday of holidays) {
+					for (const holiday of unhandledHolidays) {
 						const planned = planHolidayShift({
 							range: {
 								fromDate: holiday.fromDate,
@@ -501,14 +547,135 @@ export async function activateEnrollment(
 					}
 				}
 			}
+		} else if (priorDates.size > 0) {
+			rows = rows.filter((row) => !row.date || !priorDates.has(row.date));
 		}
 
+		if (priorDates.size > 0) {
+			packageValues.total = rows.filter(
+				(row) =>
+					row.status !== "holiday" &&
+					!(
+						row.status === "absent" &&
+						(row as { attendance?: string | null }).attendance ===
+							"excused_shift"
+					),
+			).length;
+		}
+
+		const meetingRows = await db
+			.select({
+				date: classSessionMeeting.date,
+				joinUrl: classSessionMeeting.joinUrl,
+			})
+			.from(classSessionMeeting)
+			.where(
+				and(
+					eq(classSessionMeeting.orgId, orgId),
+					eq(classSessionMeeting.classId, cls.id),
+				),
+			);
+		const meetByDate = new Map(
+			meetingRows.filter((m) => m.joinUrl).map((m) => [m.date, m.joinUrl]),
+		);
+		for (const row of rows) {
+			if (
+				row.date &&
+				!row.zoom &&
+				row.status !== "holiday" &&
+				row.status !== "cancelled"
+			) {
+				row.zoom = meetByDate.get(row.date) ?? "";
+			}
+		}
+
+		const syllabusStateSql = hasCurriculum
+			? sql`EXISTS (SELECT 1 FROM ${syllabus} WHERE ${syllabus.classId} = ${cls.id} AND ${syllabus.orgId} = ${orgId})`
+			: sql`NOT EXISTS (SELECT 1 FROM ${syllabus} WHERE ${syllabus.classId} = ${cls.id} AND ${syllabus.orgId} = ${orgId})`;
+		const manualCountGuardSql = isManual
+			? sql` AND (SELECT count(*) FROM ${classSession} WHERE ${classSession.classId} = ${cls.id} AND ${classSession.orgId} = ${orgId}) = ${classSessionRows.length}`
+			: sql``;
+
+		// Statement 0: khóa nguyên tử trạng thái enrollment + 0 lesson + trạng thái lớp
+		// trước mọi câu INSERT/UPSERT tiếp theo trong cùng batch.
 		const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
-			db.insert(sessionPackage).values({
-				id: crypto.randomUUID(),
-				...packageValues,
-			}),
+			db
+				.update(enrollment)
+				.set({
+					status: sql`CASE WHEN ${enrollment.status} = 'active' AND NOT EXISTS (SELECT 1 FROM ${lesson} WHERE ${lesson.enrollmentId} = ${enrollmentId} AND ${lesson.orgId} = ${orgId}) AND EXISTS (SELECT 1 FROM ${classTable} WHERE ${classTable.id} = ${cls.id} AND ${classTable.orgId} = ${orgId} AND ${classTable.status} = 'active' AND ${classTable.schedulingMode} = ${cls.schedulingMode} AND ${classTable.sessionsTotal} = ${cls.sessionsTotal} AND ${classTable.schedule} = ${cls.schedule} AND ${classTable.startDate} = ${cls.startDate}) AND ${syllabusStateSql}${manualCountGuardSql} THEN 'active' ELSE NULL END`,
+				})
+				.where(
+					and(eq(enrollment.id, enrollmentId), eq(enrollment.orgId, orgId)),
+				),
+			input.mode === "backfill"
+				? db
+						.insert(sessionPackage)
+						.values({
+							id: crypto.randomUUID(),
+							...packageValues,
+						})
+						.onConflictDoUpdate({
+							target: sessionPackage.enrollmentId,
+							set: {
+								total: sql`CASE WHEN ${sessionPackage.orgId} = ${orgId} THEN ${packageValues.total} ELSE NULL END`,
+							},
+						})
+				: db.insert(sessionPackage).values({
+						id: crypto.randomUUID(),
+						...packageValues,
+					}),
 		];
+
+		const materialMoveStatements = (shift: {
+			originalDate: string;
+			makeupDate: string;
+		}): [BatchItem<"sqlite">, BatchItem<"sqlite">, BatchItem<"sqlite">] => [
+			db.delete(lessonMaterial).where(
+				and(
+					eq(lessonMaterial.orgId, orgId),
+					eq(lessonMaterial.classId, cls.id),
+					eq(lessonMaterial.date, shift.makeupDate),
+					inArray(
+						lessonMaterial.materialId,
+						db
+							.select({ mid: lessonMaterial.materialId })
+							.from(lessonMaterial)
+							.where(
+								and(
+									eq(lessonMaterial.orgId, orgId),
+									eq(lessonMaterial.classId, cls.id),
+									eq(lessonMaterial.date, shift.originalDate),
+								),
+							),
+					),
+				),
+			),
+			db
+				.update(lessonMaterial)
+				.set({ date: shift.makeupDate })
+				.where(
+					and(
+						eq(lessonMaterial.orgId, orgId),
+						eq(lessonMaterial.classId, cls.id),
+						eq(lessonMaterial.date, shift.originalDate),
+					),
+				),
+			db
+				.update(classAssignment)
+				.set({ sessionDate: shift.makeupDate })
+				.where(
+					and(
+						eq(classAssignment.orgId, orgId),
+						eq(classAssignment.classId, cls.id),
+						eq(classAssignment.sessionDate, shift.originalDate),
+					),
+				),
+		];
+		if (scheduleShifted) {
+			for (const shift of shifts) {
+				statements.push(...materialMoveStatements(shift));
+			}
+		}
 		for (const shift of newShifts) {
 			statements.push(
 				db.insert(holidaySessionShift).values({
@@ -518,6 +685,7 @@ export async function activateEnrollment(
 					...shift,
 				}),
 			);
+			statements.push(...materialMoveStatements(shift));
 		}
 		for (const cancel of newCancels) {
 			statements.push(
@@ -547,30 +715,334 @@ export async function activateEnrollment(
 				db.insert(lesson).values({
 					id: crypto.randomUUID(),
 					...row,
-					/**
-					 * Guard chống lệch đọc (I2b + TOS-13): count shift và cancel
-					 * trong DB phải vẫn bằng số đã đọc CỘNG với số batch này tự sinh,
-					 * và các kỳ nghỉ vừa tham chiếu vẫn còn tồn tại.
-					 */
-					status: sql`CASE WHEN (SELECT count(*) FROM ${holidaySessionShift} WHERE ${holidaySessionShift.classId} = ${cls.id}) = ${shifts.length + newShifts.length} AND (SELECT count(*) FROM ${holidaySessionCancel} WHERE ${holidaySessionCancel.classId} = ${cls.id}) = ${cancels.length + newCancels.length}${holidayExistsGuard} THEN ${row.status} ELSE NULL END`,
+					status: sql`CASE WHEN (SELECT count(*) FROM ${holidaySessionShift} WHERE ${holidaySessionShift.orgId} = ${orgId} AND ${holidaySessionShift.classId} = ${cls.id}) = ${shifts.length + newShifts.length} AND (SELECT count(*) FROM ${holidaySessionCancel} WHERE ${holidaySessionCancel.orgId} = ${orgId} AND ${holidaySessionCancel.classId} = ${cls.id}) = ${cancels.length + newCancels.length}${holidayExistsGuard} THEN ${row.status} ELSE NULL END`,
 				}),
 			);
 		}
 		try {
 			await db.batch(statements);
+			return { ok: true };
+		} catch (err: unknown) {
+			if (!isRollbackableConstraintError(err)) {
+				throw err;
+			}
+			const [enrAfter, existingLesson, existingPkg, clsAfter] =
+				await Promise.all([
+					db
+						.select({ status: enrollment.status })
+						.from(enrollment)
+						.where(
+							and(eq(enrollment.id, enrollmentId), eq(enrollment.orgId, orgId)),
+						),
+					db
+						.select({ id: lesson.id })
+						.from(lesson)
+						.where(
+							and(
+								eq(lesson.orgId, orgId),
+								eq(lesson.enrollmentId, enrollmentId),
+							),
+						)
+						.limit(1),
+					db
+						.select({ total: sessionPackage.total })
+						.from(sessionPackage)
+						.where(
+							and(
+								eq(sessionPackage.orgId, orgId),
+								eq(sessionPackage.enrollmentId, enrollmentId),
+							),
+						)
+						.limit(1),
+					db
+						.select({ id: classTable.id, status: classTable.status })
+						.from(classTable)
+						.where(and(eq(classTable.id, classId), eq(classTable.orgId, orgId)))
+						.limit(1),
+				]);
+			if (enrAfter[0]?.status !== "active") {
+				return {
+					ok: false,
+					error:
+						enrAfter[0]?.status === "removed"
+							? "removed"
+							: "enrollment-status-changed",
+				};
+			}
+			if (
+				existingLesson.length > 0 ||
+				(input.mode === "activate" && (existingPkg[0]?.total ?? 0) > 0)
+			) {
+				return { ok: true };
+			}
+			if (!clsAfter[0]) {
+				return { ok: false, error: "class" };
+			}
+			if (clsAfter[0].status !== "active") {
+				return { ok: false, error: "class-paused" };
+			}
+			if (attempt >= 3) {
+				throw err;
+			}
+		}
+	}
+	throw new Error("materializeScheduleForEnrollment: guard retry exhausted");
+}
+
+/**
+ * Backfill `class_assignment_target` rows for a student who activates their
+ * enrollment into an active class after regular class-wide assignments
+ * (`class_study_pack_id IS NULL`, `target_scope = 'class'`) were already
+ * published. Only open assignments (not past deadline relative to `now`) are
+ * assigned so late joiners never receive retroactively overdue homework.
+ */
+export async function backfillClassAssignmentTargetsForStudent(
+	db: Db,
+	orgId: string,
+	classId: string,
+	studentId: string,
+	now: Date = new Date(),
+): Promise<number> {
+	if (studentId.startsWith("demo-student:")) {
+		return 0;
+	}
+	const todayVN = vietnamTodayISO(now);
+	const nowMs = now.getTime();
+	const result = await db.run(
+		sql`INSERT OR IGNORE INTO ${classAssignmentTarget} (id, org_id, assignment_id, student_id, submitted_at)
+			SELECT 'cat_ca_' || ${classAssignment.id} || '_' || ${studentId}, ${orgId}, ${classAssignment.id}, ${studentId}, NULL
+			FROM ${classAssignment}
+			INNER JOIN ${classTable}
+				ON ${classTable.id} = ${classAssignment.classId}
+				AND ${classTable.orgId} = ${orgId}
+				AND ${classTable.status} = 'active'
+			INNER JOIN ${enrollment}
+				ON ${enrollment.orgId} = ${orgId}
+				AND ${enrollment.classId} = ${classAssignment.classId}
+				AND ${enrollment.studentId} = ${studentId}
+				AND ${enrollment.status} = 'active'
+			WHERE ${classAssignment.orgId} = ${orgId}
+				AND ${classAssignment.classId} = ${classId}
+				AND ${classAssignment.classStudyPackId} IS NULL
+				AND ${classAssignment.targetScope} = 'class'
+				AND (
+					(${classAssignment.dueAt} IS NOT NULL AND ${classAssignment.dueAt} > ${nowMs})
+					OR (
+						${classAssignment.dueAt} IS NULL
+						AND ${classAssignment.due} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+						AND ${classAssignment.due} >= ${todayVN}
+					)
+				)`,
+	);
+
+	return Number(
+		(result as { rowsAffected?: number; meta?: { changes?: number } })
+			?.rowsAffected ??
+			(result as { meta?: { changes?: number } })?.meta?.changes ??
+			0,
+	);
+}
+
+/**
+ * Kích hoạt enrollment: chuyển 'invited' -> 'active' và sinh sessionPackage +
+ * lessons trong một atomic batch. Caller: nút "Kích hoạt" của teacher
+ * (kernel.ts) và nút "Tham gia lớp" của student portal (student.ts) — caller
+ * tự chịu trách nhiệm scoping (org của teacher / enrollment của chính student).
+ *
+ * Idempotent qua CAS UPDATE:
+ * - Nếu status đã là 'active', trả ok không tạo thêm package/lessons.
+ * - Hai request song song: chỉ một request UPDATE thành công (rows affected = 1)
+ *   và insert; request còn lại rows affected = 0 -> re-read thấy 'active' -> trả ok.
+ * - Bắt unique-violation của session_package_enrollment_uq phòng ngừa race
+ *   condition -> trả ok nếu active.
+ */
+export async function activateEnrollment(
+	db: Db,
+	orgId: string,
+	enrollmentId: string,
+	now: Date = new Date(),
+): Promise<ActivateEnrollmentResult> {
+	// Pre-read: kiểm tra tồn tại và org-scoping
+	const [existingEnrollment] = await db
+		.select({
+			id: enrollment.id,
+			classId: enrollment.classId,
+			studentId: enrollment.studentId,
+			status: enrollment.status,
+		})
+		.from(enrollment)
+		.where(and(eq(enrollment.id, enrollmentId), eq(enrollment.orgId, orgId)));
+	if (!existingEnrollment) {
+		return { ok: false, error: "enrollment" };
+	}
+	if (existingEnrollment.status === "active") {
+		await backfillStudyPackTargetsForStudent(
+			db,
+			orgId,
+			existingEnrollment.classId,
+			existingEnrollment.studentId,
+			now,
+		);
+		return { ok: true };
+	}
+	if (existingEnrollment.status === "removed") {
+		return { ok: false, error: "removed" };
+	}
+
+	const [cls] = await db
+		.select({
+			id: classTable.id,
+			name: classTable.name,
+			schedule: classTable.schedule,
+			sessionsTotal: classTable.sessionsTotal,
+			startDate: classTable.startDate,
+			mode: classTable.mode,
+			tuitionFee: classTable.tuitionFee,
+			syllabusId: classTable.syllabusId,
+			schedulingMode: classTable.schedulingMode,
+			status: classTable.status,
+		})
+		.from(classTable)
+		.where(
+			and(
+				eq(classTable.id, existingEnrollment.classId),
+				eq(classTable.orgId, orgId),
+			),
+		);
+	if (!cls) {
+		return { ok: false, error: "class" };
+	}
+	if (cls.status !== "active") {
+		return { ok: false, error: "class-paused" };
+	}
+
+	// CAS update: chỉ flip nếu status vẫn là 'invited' VÀ lớp vẫn đang 'active'.
+	const updated = await db
+		.update(enrollment)
+		.set({ status: "active" })
+		.where(
+			and(
+				eq(enrollment.id, enrollmentId),
+				eq(enrollment.orgId, orgId),
+				eq(enrollment.status, "invited"),
+				sql`EXISTS (SELECT 1 FROM ${classTable} WHERE ${classTable.id} = ${existingEnrollment.classId} AND ${classTable.orgId} = ${orgId} AND ${classTable.status} = 'active')`,
+			),
+		)
+		.returning({ id: enrollment.id });
+
+	if (updated.length === 0) {
+		// Disambiguate race winner vs deletion vs pause according to D1 concurrency precedence
+		const [currentEnr, clsAfter, existingLesson] = await Promise.all([
+			db
+				.select({ status: enrollment.status })
+				.from(enrollment)
+				.where(
+					and(eq(enrollment.id, enrollmentId), eq(enrollment.orgId, orgId)),
+				)
+				.limit(1),
+			db
+				.select({ status: classTable.status })
+				.from(classTable)
+				.where(
+					and(
+						eq(classTable.id, existingEnrollment.classId),
+						eq(classTable.orgId, orgId),
+					),
+				)
+				.limit(1),
+			db
+				.select({ id: lesson.id })
+				.from(lesson)
+				.where(
+					and(eq(lesson.orgId, orgId), eq(lesson.enrollmentId, enrollmentId)),
+				)
+				.limit(1),
+		]);
+		if (!currentEnr[0]) {
+			return { ok: false, error: "enrollment" };
+		}
+		if (currentEnr[0].status === "removed") {
+			return { ok: false, error: "removed" };
+		}
+		if (!clsAfter[0]) {
+			return { ok: false, error: "class" };
+		}
+		if (
+			currentEnr[0].status === "active" &&
+			(clsAfter[0].status === "active" || existingLesson.length > 0)
+		) {
 			await backfillStudyPackTargetsForStudent(
 				db,
 				orgId,
 				existingEnrollment.classId,
 				existingEnrollment.studentId,
+				now,
 			);
-			return { ok: true };
-		} catch (err: unknown) {
-			if (attempt >= 3 || !isRollbackableConstraintError(err)) {
-				throw err;
+			if (clsAfter[0].status === "active") {
+				try {
+					await backfillClassAssignmentTargetsForStudent(
+						db,
+						orgId,
+						existingEnrollment.classId,
+						existingEnrollment.studentId,
+						now,
+					);
+				} catch (err) {
+					console.warn(
+						"[enrollment-activation] backfillClassAssignmentTargetsForStudent failed:",
+						err,
+					);
+				}
 			}
-			// Vòng sau đọc lại shifts/rows và dựng batch mới.
+			return { ok: true };
 		}
+		if (clsAfter[0].status !== "active") {
+			return { ok: false, error: "class-paused" };
+		}
+		return { ok: false, error: "enrollment" };
 	}
-	throw new Error("activateEnrollment: shift guard retry exhausted");
+
+	const materialized = await materializeScheduleForEnrollment(db, {
+		orgId,
+		enrollmentId,
+		studentId: existingEnrollment.studentId,
+		classId: existingEnrollment.classId,
+		mode: "activate",
+	});
+	if (!materialized.ok) {
+		await db
+			.update(enrollment)
+			.set({ status: "invited" })
+			.where(
+				and(
+					eq(enrollment.id, enrollmentId),
+					eq(enrollment.orgId, orgId),
+					eq(enrollment.status, "active"),
+					sql`NOT EXISTS (SELECT 1 FROM ${lesson} WHERE ${lesson.enrollmentId} = ${enrollmentId} AND ${lesson.orgId} = ${orgId})`,
+				),
+			);
+		return materialized;
+	}
+	await backfillStudyPackTargetsForStudent(
+		db,
+		orgId,
+		existingEnrollment.classId,
+		existingEnrollment.studentId,
+		now,
+	);
+	try {
+		await backfillClassAssignmentTargetsForStudent(
+			db,
+			orgId,
+			existingEnrollment.classId,
+			existingEnrollment.studentId,
+			now,
+		);
+	} catch (err) {
+		console.warn(
+			"[enrollment-activation] backfillClassAssignmentTargetsForStudent failed:",
+			err,
+		);
+	}
+	return { ok: true };
 }

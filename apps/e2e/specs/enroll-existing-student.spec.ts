@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { seedStudent, signUpViaUi } from "./helpers";
+import { seedStudent, signUpViaApi } from "./helpers";
+import { seedEmptySyllabusTemplate } from "./helpers-dated-class";
 
 const REVIEW_VIEWPORTS = [
 	{ width: 1440, height: 900 },
@@ -177,14 +178,20 @@ test("class detail → picker enroll học viên có sẵn → roster + KPI tăn
 	const STUDENT_NAME = "QC-122 E2E";
 
 	// 1. Sign-up teacher
-	const teacherEmail = await signUpViaUi(page);
+	const teacherEmail = await signUpViaApi(page);
 
-	// 2. Seed student in DB
+	// 2. Seed student in DB, plus an empty syllabus template: since #649 a
+	// template-less class is manual (0 buổi, no lesson series), so the class
+	// must pick a template to stay auto-scheduled with 12 buổi.
 	await seedStudent({ teacherEmail, name: STUDENT_NAME });
-	await page.goto("/students");
+	const templateLabel = await seedEmptySyllabusTemplate(
+		page,
+		"E2E 122 Template",
+	);
+	await page.goto("/teacher/students");
 	await expect(page.getByText(STUDENT_NAME)).toBeVisible();
 
-	// 3. Create a scheduled class (defaults: T2+T4, 12 buổi).
+	// 3. Create a scheduled class (T2+T4, empty template → auto, 12 buổi).
 	await page.getByText("Lớp học", { exact: true }).first().click();
 	await expect(page).toHaveURL(/\/classes$/);
 	await page.getByRole("button", { name: "+ Tạo lớp" }).click();
@@ -210,6 +217,10 @@ test("class detail → picker enroll học viên có sẵn → roster + KPI tăn
 		kind: "chip",
 		unselectedSelector: 'button[aria-pressed="false"]',
 	});
+	await classDialog
+		.getByLabel("Mẫu giáo trình")
+		.selectOption({ label: templateLabel });
+	await expect(classDialog.getByLabel("Tổng số buổi")).toHaveValue("12");
 	await classDialog
 		.getByRole("button", { name: "Tạo lớp", exact: true })
 		.click();
@@ -294,11 +305,11 @@ test("class detail → hủy lời mời → row biến mất khỏi roster, có
 	const CLASS_NAME = "E2E Lớp Hủy Lời Mời";
 	const STUDENT_NAME = "QC-Cancel E2E";
 
-	const teacherEmail = await signUpViaUi(page);
+	const teacherEmail = await signUpViaApi(page);
 
 	// 1. Tạo học viên trước bằng seed
 	await seedStudent({ teacherEmail, name: STUDENT_NAME });
-	await page.goto("/students");
+	await page.goto("/teacher/students");
 	await expect(page.getByText(STUDENT_NAME)).toBeVisible();
 
 	// 2. Tạo lớp học

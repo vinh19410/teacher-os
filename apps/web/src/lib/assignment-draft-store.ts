@@ -27,6 +27,8 @@ export interface StoredAssignmentDraft {
 	savedAt: number;
 	status: "draft" | "ready";
 	value: ComposerValue;
+	/** Giáo viên đã tự chọn band (không phải mặc định 7.0 chờ lớp). */
+	bandTouched?: boolean;
 }
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -66,9 +68,25 @@ function composerValueShape(value: unknown): value is ComposerValue {
 	// missing falls back to [] via the freshComposer spread in new.tsx, but a
 	// corrupted non-string-array value must be dropped, not crash the editor.
 	if (
+		v.audioFileId !== undefined &&
+		v.audioFileId !== null &&
+		typeof v.audioFileId !== "string"
+	)
+		return false;
+	if (v.hasSavedAudio !== undefined && typeof v.hasSavedAudio !== "boolean")
+		return false;
+	if (v.savedPromptId !== undefined && typeof v.savedPromptId !== "string")
+		return false;
+	if (
 		v.optionBank !== undefined &&
 		(!Array.isArray(v.optionBank) ||
 			v.optionBank.some((row) => typeof row !== "string"))
+	)
+		return false;
+	if (
+		v.wordBank !== undefined &&
+		(!Array.isArray(v.wordBank) ||
+			v.wordBank.some((row) => typeof row !== "string"))
 	)
 		return false;
 	if (v.writing !== undefined && v.writing !== null) {
@@ -123,6 +141,8 @@ function draftShape(value: unknown): value is StoredAssignmentDraft {
 	if (typeof v.savedAt !== "number" || !Number.isFinite(v.savedAt))
 		return false;
 	if (v.status !== "draft" && v.status !== "ready") return false;
+	if (v.bandTouched !== undefined && typeof v.bandTouched !== "boolean")
+		return false;
 	return composerValueShape(v.value);
 }
 
@@ -171,7 +191,15 @@ export function readAssignmentDraft(
 			store?.removeItem(ASSIGNMENT_DRAFT_KEY);
 			return null;
 		}
-		return value;
+		return {
+			...value,
+			value: {
+				...value.value,
+				wordBank: Array.isArray(value.value.wordBank)
+					? value.value.wordBank
+					: [],
+			},
+		};
 	} catch {
 		try {
 			store?.removeItem(ASSIGNMENT_DRAFT_KEY);
@@ -211,6 +239,7 @@ export function composerDraftHasContent(value: ComposerValue): boolean {
 		value.cueTopic.trim() ||
 		value.cuePoints.trim() ||
 		value.audioName.trim() ||
+		value.audioFileId ||
 		value.imageUrl.trim() ||
 		!isEmptyRichText(value.note)
 	)
@@ -218,6 +247,7 @@ export function composerDraftHasContent(value: ComposerValue): boolean {
 	if (value.writing && !isEmptyRichText(value.writing.prompt)) return true;
 	// `?? []`: pre-phase-02 drafts may legitimately lack the field at runtime.
 	if ((value.optionBank ?? []).some((row) => row.trim())) return true;
+	if ((value.wordBank ?? []).some((row) => row.trim())) return true;
 	const blank = emptyItem(value.type);
 	return value.items.some(
 		(item) =>

@@ -1,16 +1,31 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+	normalizeVocabGroupName,
+	VOCAB_DECK_BULK_DELETE_MAX,
+	VOCAB_DECK_BULK_GROUP_MAX,
 	VOCAB_DURATION_MAX_MS,
 	VOCAB_ERROR_CODES,
 	vocabAnswerSchema,
+	vocabDeckBulkDeleteResponseSchema,
+	vocabDeckBulkDeleteSchema,
+	vocabDeckBulkGroupResponseSchema,
+	vocabDeckBulkGroupSchema,
+	vocabDeckCloneSchema,
 	vocabDeckCreateSchema,
+	vocabDeckCsvImportSchema,
+	vocabDeckRenameSchema,
+	vocabDeckWordsImportSchema,
+	vocabGroupCreateSchema,
+	vocabGroupDeleteSchema,
+	vocabGroupRenameSchema,
 	vocabLearnCommitSchema,
 	vocabLibraryCloneSchema,
 	vocabLibraryCourseSchema,
 	vocabLibraryDeckSchema,
 	vocabLibraryWordsResponseSchema,
 	vocabOverviewSchema,
+	vocabProgressOverviewResponseSchema,
 	vocabRevokeSuggestionSchema,
 	vocabSessionCardSchema,
 	vocabSessionDataSchema,
@@ -20,6 +35,7 @@ import {
 	vocabSuggestDeckSchema,
 	vocabSuggestionItemSchema,
 	vocabTeacherWordSchema,
+	vocabWordImageGenerateSchema,
 	vocabWordUpsertSchema,
 } from "./contracts";
 
@@ -259,7 +275,48 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 			vocabLibraryCloneSchema.safeParse({
 				classId: "class-1",
 				deckIds: ["libdeck-1"],
+				groupByCourse: true,
+				skipDuplicates: true,
+			}).success,
+		).toBe(true);
+
+		expect(
+			vocabLibraryCloneSchema.safeParse({
+				classId: "class-1",
+				deckIds: ["libdeck-1"],
+				groupByCourse: "yes",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabLibraryCloneSchema.safeParse({
+				classId: "class-1",
+				deckIds: ["libdeck-1"],
 				extraField: true,
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckCloneSchema.safeParse({
+				classId: "class-1",
+				deckIds: ["deck-1"],
+				skipDuplicates: true,
+			}).success,
+		).toBe(true);
+
+		expect(
+			vocabDeckCloneSchema.safeParse({
+				classId: "class-1",
+				deckIds: ["deck-1"],
+				skipDuplicates: "true",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckCloneSchema.safeParse({
+				classId: "class-1",
+				deckIds: ["deck-1"],
+				groupByCourse: true,
 			}).success,
 		).toBe(false);
 	});
@@ -414,21 +471,51 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 		// New client schema parses old server payload using .catch() defaults
 		const parsedFromLegacy = vocabOverviewSchema.parse(legacyOverviewPayload);
 		expect(parsedFromLegacy.suggestions).toEqual([]);
+		expect(parsedFromLegacy.streakDays).toEqual([
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+		]);
 		expect(parsedFromLegacy.decks[0]?.source).toBe("class");
 		expect(parsedFromLegacy.decks[0]?.className).toBe("IELTS A1");
+		expect(parsedFromLegacy.decks[0]?.levelDistribution).toEqual([
+			0, 0, 0, 0, 0,
+		]);
+		expect(parsedFromLegacy.decks[0]?.groupId).toBeNull();
+		expect(parsedFromLegacy.decks[0]?.groupName).toBeNull();
+		expect(parsedFromLegacy.decks[0]?.courseId).toBeNull();
+
+		// Factory .catch(() => [...]) must return fresh tuple instances per parse
+		const parsedFromLegacy2 = vocabOverviewSchema.parse(legacyOverviewPayload);
+		expect(parsedFromLegacy2.streakDays).not.toBe(parsedFromLegacy.streakDays);
+		expect(parsedFromLegacy2.decks[0]?.levelDistribution).not.toBe(
+			parsedFromLegacy.decks[0]?.levelDistribution,
+		);
 
 		// New server payload with suggested deck (className: "") and suggestions[]
+		// Note on single-PR release train: serverWorker deploys before lmsWorker in
+		// packages/infra/alchemy.run.ts, so open legacy client bundles with .strict()
+		// reject streakDays / decks[].levelDistribution until reload (accepted for --ship --beta).
 		const newOverviewPayload = {
 			...legacyOverviewPayload,
+			streakDays: [false, true, false, true, true, false, true],
 			decks: [
 				{
 					deckId: "d-indep",
 					title: "TOEIC 600",
 					className: "",
 					source: "suggested" as const,
+					groupId: "grp-1",
+					groupName: "TOEIC Foundation",
+					courseId: null,
 					total: 15,
 					newCount: 15,
 					dueCount: 0,
+					levelDistribution: [1, 2, 0, 0, 0],
 				},
 			],
 			suggestions: [
@@ -437,15 +524,40 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 					deckId: "d-pending",
 					title: "Academic Collocations",
 					wordCount: 20,
+					groupName: "IELTS Speaking",
 					note: "Làm thử nhé",
 					createdAt: "2026-10-19T00:00:00.000Z",
 				},
 			],
 		};
 		const parsedNew = vocabOverviewSchema.parse(newOverviewPayload);
+		expect(parsedNew.streakDays).toEqual([
+			false,
+			true,
+			false,
+			true,
+			true,
+			false,
+			true,
+		]);
 		expect(parsedNew.decks[0]?.source).toBe("suggested");
 		expect(parsedNew.decks[0]?.className).toBe("");
+		expect(parsedNew.decks[0]?.groupId).toBe("grp-1");
+		expect(parsedNew.decks[0]?.groupName).toBe("TOEIC Foundation");
+		expect(parsedNew.decks[0]?.courseId).toBeNull();
+		expect(parsedNew.decks[0]?.levelDistribution).toEqual([1, 2, 0, 0, 0]);
 		expect(parsedNew.suggestions).toHaveLength(1);
+		expect(parsedNew.suggestions[0]?.groupName).toBe("IELTS Speaking");
+		expect(
+			vocabSuggestionItemSchema.parse({
+				id: "sug-legacy",
+				deckId: "d-legacy",
+				title: "Legacy Suggestion",
+				wordCount: 10,
+				note: null,
+				createdAt: "2026-10-19T00:00:00.000Z",
+			}).groupName,
+		).toBeNull();
 		expect(
 			vocabSuggestionItemSchema.parse(newOverviewPayload.suggestions[0])
 				.wordCount,
@@ -660,5 +772,785 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 			expect(progressParsed.data.decks[0]?.className).toBe("1000 Từ Cơ Bản");
 			expect(progressParsed.data.decks[0]?.source).toBe("library");
 		}
+	});
+
+	it("validates lessonNumber/topic on deck create, entryType/pos/example on word upsert, and strict CSV bulk import limits", () => {
+		expect(
+			vocabDeckCreateSchema.safeParse({
+				classId: null,
+				title: "Lesson 01 – Friends & Introductions",
+				lessonNumber: 1,
+				topic: "Friends & Introductions",
+			}).success,
+		).toBe(true);
+
+		const upsertedChunk = vocabWordUpsertSchema.safeParse({
+			deckId: "deck-1",
+			word: "hang out",
+			entryType: "chunk",
+			ipa: "/hæŋ ˈaʊt/",
+			pos: "phr. v.",
+			translation: "đi chơi, tụ tập",
+			example: "We hang out at a café on Sundays.",
+			sortOrder: 0,
+		});
+		expect(upsertedChunk.success).toBe(true);
+
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "bad",
+				entryType: "idiom",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckCsvImportSchema.safeParse({
+				classId: "cl-1",
+				decks: [
+					{
+						title: "Lesson 01 – Friends & Introductions",
+						lessonNumber: 1,
+						topic: "Friends & Introductions",
+						words: [
+							{
+								word: "introduce",
+								entryType: "word",
+								ipa: "/ˌɪntrəˈdjuːs/",
+								pos: "v.",
+								translation: "giới thiệu",
+								example: "Can I introduce my friend Nam?",
+							},
+						],
+					},
+				],
+			}).success,
+		).toBe(true);
+
+		expect(
+			vocabDeckWordsImportSchema.safeParse({
+				words: [
+					{
+						word: "make friends with sb",
+						entryType: "chunk",
+						translation: "kết bạn với ai",
+					},
+				],
+			}).success,
+		).toBe(true);
+
+		// Reject >500 total words across decks
+		const bigWords = Array.from({ length: 251 }, (_, i) => ({
+			word: `word${i}`,
+			translation: "nghĩa",
+		}));
+		expect(
+			vocabDeckCsvImportSchema.safeParse({
+				decks: [
+					{ title: "D1", words: bigWords },
+					{ title: "D2", words: bigWords },
+				],
+			}).success,
+		).toBe(false);
+	});
+
+	it("validates vocabDeckCloneSchema boundaries (1..50 deckIds), classId default, strictness, and deck clone error codes", () => {
+		const defaultClass = vocabDeckCloneSchema.safeParse({
+			deckIds: ["deck-1", "deck-2"],
+		});
+		expect(defaultClass.success).toBe(true);
+		if (defaultClass.success) {
+			expect(defaultClass.data.classId).toBeNull();
+			expect(defaultClass.data.deckIds).toEqual(["deck-1", "deck-2"]);
+		}
+
+		expect(
+			vocabDeckCloneSchema.safeParse({
+				classId: "class-1",
+				deckIds: ["deck-1"],
+			}).success,
+		).toBe(true);
+
+		expect(
+			vocabDeckCloneSchema.safeParse({
+				classId: null,
+				deckIds: ["deck-1"],
+			}).success,
+		).toBe(true);
+
+		expect(
+			vocabDeckCloneSchema.safeParse({
+				classId: "",
+				deckIds: ["deck-1"],
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckCloneSchema.safeParse({
+				classId: "class-1",
+				deckIds: [],
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckCloneSchema.safeParse({
+				classId: "class-1",
+				deckIds: [""],
+			}).success,
+		).toBe(false);
+
+		const fiftyDecks = Array.from(
+			{ length: 50 },
+			(_, idx) => `deck-${idx + 1}`,
+		);
+		expect(
+			vocabDeckCloneSchema.safeParse({
+				classId: "class-1",
+				deckIds: fiftyDecks,
+			}).success,
+		).toBe(true);
+
+		const fiftyOneDecks = Array.from(
+			{ length: 51 },
+			(_, idx) => `deck-${idx + 1}`,
+		);
+		expect(
+			vocabDeckCloneSchema.safeParse({
+				classId: "class-1",
+				deckIds: fiftyOneDecks,
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckCloneSchema.safeParse({
+				classId: "class-1",
+				deckIds: ["deck-1"],
+				extraField: true,
+			}).success,
+		).toBe(false);
+
+		expect(VOCAB_ERROR_CODES.DECK_CLONE_TOO_LARGE).toBe(
+			"VOCAB_DECK_CLONE_TOO_LARGE",
+		);
+		expect(VOCAB_ERROR_CODES.DECK_CLONE_DUPLICATE_DECK).toBe(
+			"VOCAB_DECK_CLONE_DUPLICATE_DECK",
+		);
+	});
+
+	it("validates vocab group schemas, strictness, normalizeVocabGroupName, and groupId on deck schemas", () => {
+		expect(VOCAB_ERROR_CODES.GROUP_NOT_FOUND).toBe("VOCAB_GROUP_NOT_FOUND");
+		expect(VOCAB_ERROR_CODES.GROUP_NAME_EXISTS).toBe("VOCAB_GROUP_NAME_EXISTS");
+
+		// normalizeVocabGroupName handles trimming, Vietnamese casing, and NFD/NFC equivalence
+		expect(normalizeVocabGroupName("  Giao Tiếp  ")).toBe("giao tiếp");
+		expect(normalizeVocabGroupName("GIAO TIẾP")).toBe(
+			normalizeVocabGroupName("giao tiếp"),
+		);
+		const nfdName = "Tiếng Việt".normalize("NFD");
+		const nfcName = "TIẾNG VIỆT".normalize("NFC");
+		expect(normalizeVocabGroupName(nfdName)).toBe(
+			normalizeVocabGroupName(nfcName),
+		);
+		expect(normalizeVocabGroupName("ĐẶC BIỆT")).toBe("đặc biệt");
+
+		// vocabGroupCreateSchema
+		const created = vocabGroupCreateSchema.safeParse({
+			name: "  IELTS Speaking  ",
+		});
+		expect(created.success).toBe(true);
+		if (created.success) {
+			expect(created.data.name).toBe("IELTS Speaking");
+		}
+		expect(
+			vocabGroupCreateSchema.safeParse({ id: "grp-1", name: "TOEIC" }).success,
+		).toBe(true);
+		expect(vocabGroupCreateSchema.safeParse({ name: "   " }).success).toBe(
+			false,
+		);
+		expect(
+			vocabGroupCreateSchema.safeParse({ name: "a".repeat(101) }).success,
+		).toBe(false);
+		expect(
+			vocabGroupCreateSchema.safeParse({ id: "", name: "TOEIC" }).success,
+		).toBe(false);
+		expect(
+			vocabGroupCreateSchema.safeParse({ id: "x".repeat(129), name: "TOEIC" })
+				.success,
+		).toBe(false);
+		expect(
+			vocabGroupCreateSchema.safeParse({ name: "TOEIC", extra: true }).success,
+		).toBe(false);
+
+		// vocabGroupRenameSchema
+		const renamed = vocabGroupRenameSchema.safeParse({
+			groupId: "grp-1",
+			name: "  Giao tiếp nâng cao  ",
+		});
+		expect(renamed.success).toBe(true);
+		if (renamed.success) {
+			expect(renamed.data.name).toBe("Giao tiếp nâng cao");
+		}
+		expect(
+			vocabGroupRenameSchema.safeParse({ groupId: "", name: "Valid" }).success,
+		).toBe(false);
+		expect(
+			vocabGroupRenameSchema.safeParse({ groupId: "grp-1", name: "   " })
+				.success,
+		).toBe(false);
+		expect(
+			vocabGroupRenameSchema.safeParse({
+				groupId: "grp-1",
+				name: "a".repeat(101),
+			}).success,
+		).toBe(false);
+		expect(
+			vocabGroupRenameSchema.safeParse({
+				groupId: "grp-1",
+				name: "Valid",
+				extra: 1,
+			}).success,
+		).toBe(false);
+
+		// vocabGroupDeleteSchema
+		expect(vocabGroupDeleteSchema.safeParse({ groupId: "grp-1" }).success).toBe(
+			true,
+		);
+		expect(vocabGroupDeleteSchema.safeParse({ groupId: "" }).success).toBe(
+			false,
+		);
+		expect(
+			vocabGroupDeleteSchema.safeParse({ groupId: "grp-1", extra: 1 }).success,
+		).toBe(false);
+
+		// groupId on vocabDeckCreateSchema
+		expect(
+			vocabDeckCreateSchema.safeParse({
+				title: "Deck A",
+				groupId: "grp-1",
+			}).success,
+		).toBe(true);
+		expect(
+			vocabDeckCreateSchema.safeParse({
+				title: "Deck A",
+				groupId: null,
+			}).success,
+		).toBe(true);
+		expect(
+			vocabDeckCreateSchema.safeParse({
+				title: "Deck A",
+				groupId: "",
+			}).success,
+		).toBe(false);
+
+		// groupId on vocabDeckRenameSchema
+		expect(
+			vocabDeckRenameSchema.safeParse({
+				deckId: "deck-1",
+				title: "Deck A",
+				groupId: "grp-1",
+			}).success,
+		).toBe(true);
+		expect(
+			vocabDeckRenameSchema.safeParse({
+				deckId: "deck-1",
+				title: "Deck A",
+				groupId: null,
+			}).success,
+		).toBe(true);
+		expect(
+			vocabDeckRenameSchema.safeParse({
+				deckId: "deck-1",
+				title: "Deck A",
+			}).success,
+		).toBe(true);
+		expect(
+			vocabDeckRenameSchema.safeParse({
+				deckId: "deck-1",
+				title: "Deck A",
+				groupId: "",
+			}).success,
+		).toBe(false);
+
+		// groupId on vocabDeckCsvImportSchema
+		expect(
+			vocabDeckCsvImportSchema.safeParse({
+				classId: null,
+				groupId: "grp-1",
+				decks: [
+					{
+						title: "Lesson 1",
+						words: [{ word: "hello", translation: "xin chào" }],
+					},
+				],
+			}).success,
+		).toBe(true);
+		expect(
+			vocabDeckCsvImportSchema.safeParse({
+				classId: null,
+				groupId: null,
+				decks: [
+					{
+						title: "Lesson 1",
+						words: [{ word: "hello", translation: "xin chào" }],
+					},
+				],
+			}).success,
+		).toBe(true);
+		expect(
+			vocabDeckCsvImportSchema.safeParse({
+				classId: null,
+				groupId: "",
+				decks: [
+					{
+						title: "Lesson 1",
+						words: [{ word: "hello", translation: "xin chào" }],
+					},
+				],
+			}).success,
+		).toBe(false);
+	});
+
+	it("validates vocabProgressOverviewResponseSchema strictness and 30-day activity length", () => {
+		const activity30Days = Array.from({ length: 30 }, (_, i) => ({
+			dateISO: `2026-11-${String(i + 1).padStart(2, "0")}`,
+			sessions: i % 3,
+			correct: i % 3,
+		}));
+		const validPayload = {
+			todayISO: "2026-12-01",
+			scope: "class" as const,
+			classId: "class-1",
+			students: [
+				{
+					studentId: "st-1",
+					name: "Nguyễn Minh Anh",
+					phone: "0912345678",
+					email: "anh@test.local",
+					streak: 5,
+					lastActivityAt: "2026-12-01T01:00:00.000Z",
+					decks: [
+						{
+							deckId: "d-1",
+							title: "IELTS Environment",
+							classId: "class-1",
+							className: "IELTS 6.5",
+							source: "class" as const,
+							total: 20,
+							byLevel: [2, 3, 1, 4, 2] as [
+								number,
+								number,
+								number,
+								number,
+								number,
+							],
+							dueToday: 3,
+							stateNew: 8,
+							stateReview: 12,
+							lastActivityAt: "2026-12-01T01:00:00.000Z",
+						},
+					],
+					activity30Days,
+				},
+			],
+		};
+
+		expect(
+			vocabProgressOverviewResponseSchema.safeParse(validPayload).success,
+		).toBe(true);
+		expect(
+			vocabProgressOverviewResponseSchema.safeParse({
+				...validPayload,
+				scope: "unassigned",
+				classId: null,
+			}).success,
+		).toBe(true);
+		expect(
+			vocabProgressOverviewResponseSchema.safeParse({
+				...validPayload,
+				extraField: true,
+			}).success,
+		).toBe(false);
+		expect(
+			vocabProgressOverviewResponseSchema.safeParse({
+				...validPayload,
+				students: [
+					{
+						...validPayload.students[0],
+						activity30Days: activity30Days.slice(0, 29),
+					},
+				],
+			}).success,
+		).toBe(false);
+		expect(
+			vocabProgressOverviewResponseSchema.safeParse({
+				...validPayload,
+				students: [
+					{
+						...validPayload.students[0],
+						streak: -1,
+					},
+				],
+			}).success,
+		).toBe(false);
+	});
+
+	it("rejects client imageKey/imageUrl on vocabWordUpsertSchema and validates synonyms limits (#1149)", () => {
+		const valid = vocabWordUpsertSchema.parse({
+			deckId: "deck-1",
+			word: "resilient",
+			translation: "kiên cường",
+			synonyms: ["  tough ", "TOUGH", "adaptable"],
+		});
+		expect(valid.synonyms).toEqual(["tough", "adaptable"]);
+
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "resilient",
+				translation: "kiên cường",
+				imageKey: "vocab-img/org/w/uuid",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "resilient",
+				translation: "kiên cường",
+				imageUrl: "https://evil.example/a.png",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "resilient",
+				translation: "kiên cường",
+				synonyms: Array.from({ length: 11 }, (_, i) => `syn-${i}`),
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "resilient",
+				translation: "kiên cường",
+				synonyms: ["a".repeat(101)],
+			}).success,
+		).toBe(false);
+
+		expect(VOCAB_ERROR_CODES.IMAGE_NOT_FOUND).toBe("VOCAB_IMAGE_NOT_FOUND");
+		expect(VOCAB_ERROR_CODES.INVALID_IMAGE).toBe("VOCAB_INVALID_IMAGE");
+	});
+
+	it("validates paraphrasePairs on vocabWordUpsertSchema, vocabSessionCardSchema, and vocabTeacherWordSchema (STORY-4.1a)", () => {
+		const valid = vocabWordUpsertSchema.parse({
+			deckId: "deck-1",
+			word: "surge",
+			translation: "tăng vọt",
+			paraphrasePairs: [
+				{
+					source: "  increase   sharply ",
+					target: " surge ",
+					note: "  Writing Task 1 ",
+				},
+				{ source: "INCREASE SHARPLY", target: "SURGE", note: "dup" },
+				{ source: "rise fast", target: "soar", note: "   " },
+			],
+		});
+		expect(valid.paraphrasePairs).toEqual([
+			{
+				source: "increase sharply",
+				target: "surge",
+				note: "Writing Task 1",
+			},
+			{ source: "rise fast", target: "soar" },
+		]);
+		expect("note" in (valid.paraphrasePairs[1] ?? {})).toBe(false);
+
+		// Rejects self-pair A ⇄ A (case-insensitive + whitespace-collapsed)
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "surge",
+				translation: "tăng vọt",
+				paraphrasePairs: [{ source: "big  change", target: "BIG CHANGE" }],
+			}).success,
+		).toBe(false);
+
+		// Rejects > 8 pairs
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "surge",
+				translation: "tăng vọt",
+				paraphrasePairs: Array.from({ length: 9 }, (_, i) => ({
+					source: `src ${i}`,
+					target: `tgt ${i}`,
+				})),
+			}).success,
+		).toBe(false);
+
+		// Rejects > 160 chars on source/target or > 120 chars on note
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "surge",
+				translation: "tăng vọt",
+				paraphrasePairs: [{ source: "a".repeat(161), target: "short" }],
+			}).success,
+		).toBe(false);
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "surge",
+				translation: "tăng vọt",
+				paraphrasePairs: [
+					{ source: "rise", target: "climb", note: "n".repeat(121) },
+				],
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabSessionCardSchema.safeParse({
+				id: "c1",
+				wordId: "w1",
+				word: "surge",
+				translation: "tăng vọt",
+				ipa: null,
+				audioKey: null,
+				paraphrasePairs: [
+					{ source: "increase sharply", target: "surge", note: "Task 1" },
+				],
+				level: 1,
+				isWarning: false,
+				state: "new",
+				intervalDays: 0,
+				dueAt: 1_700_000_000_000,
+				lapses: 0,
+			}).success,
+		).toBe(true);
+	});
+
+	it("validates vocabDeckBulkGroupSchema and vocabDeckBulkGroupResponseSchema", () => {
+		expect(VOCAB_DECK_BULK_GROUP_MAX).toBe(50);
+
+		const parsedMove = vocabDeckBulkGroupSchema.safeParse({
+			deckIds: [" deck-1 ", "deck-2"],
+			groupId: " grp-1 ",
+		});
+		expect(parsedMove.success).toBe(true);
+		if (parsedMove.success) {
+			expect(parsedMove.data).toEqual({
+				deckIds: ["deck-1", "deck-2"],
+				groupId: "grp-1",
+			});
+		}
+
+		expect(
+			vocabDeckBulkGroupSchema.safeParse({
+				deckIds: Array.from({ length: 50 }, (_, i) => `deck-${i}`),
+				groupId: null,
+			}).success,
+		).toBe(true);
+
+		expect(
+			vocabDeckBulkGroupSchema.safeParse({
+				deckIds: [],
+				groupId: "grp-1",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckBulkGroupSchema.safeParse({
+				deckIds: Array.from({ length: 51 }, (_, i) => `deck-${i}`),
+				groupId: "grp-1",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckBulkGroupSchema.safeParse({
+				deckIds: ["   "],
+				groupId: "grp-1",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckBulkGroupSchema.safeParse({
+				deckIds: ["a".repeat(129)],
+				groupId: "grp-1",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckBulkGroupSchema.safeParse({
+				deckIds: ["deck-1"],
+				groupId: "",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckBulkGroupSchema.safeParse({
+				deckIds: ["deck-1"],
+				groupId: "b".repeat(129),
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckBulkGroupSchema.safeParse({
+				deckIds: ["deck-1"],
+				groupId: null,
+				extra: true,
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckBulkGroupResponseSchema.safeParse({
+				updated: 3,
+				groupId: "grp-1",
+			}).success,
+		).toBe(true);
+		expect(
+			vocabDeckBulkGroupResponseSchema.safeParse({
+				updated: 3,
+				groupId: "grp-1",
+				patch: {
+					kind: "vocab-decks-group-moved",
+					deckIds: ["deck-1", "deck-2", "deck-3"],
+					groupId: "grp-1",
+				},
+			}).success,
+		).toBe(true);
+		expect(
+			vocabDeckBulkGroupResponseSchema.safeParse({
+				updated: 3,
+				groupId: "grp-1",
+				patch: {
+					kind: "vocab-decks-group-moved",
+					deckIds: [""],
+					groupId: "grp-1",
+				},
+			}).success,
+		).toBe(false);
+		expect(
+			vocabDeckBulkGroupResponseSchema.safeParse({
+				updated: -1,
+				groupId: null,
+			}).success,
+		).toBe(false);
+		expect(
+			vocabDeckBulkGroupResponseSchema.safeParse({
+				updated: 1,
+				groupId: null,
+				extra: 1,
+			}).success,
+		).toBe(false);
+	});
+
+	it("validates vocabWordImageGenerateSchema and new image generation error codes (#1171)", () => {
+		expect(vocabWordImageGenerateSchema.parse({})).toEqual({ force: false });
+		expect(vocabWordImageGenerateSchema.parse({ force: true })).toEqual({
+			force: true,
+		});
+		expect(
+			vocabWordImageGenerateSchema.safeParse({ force: "yes" }).success,
+		).toBe(false);
+		expect(
+			vocabWordImageGenerateSchema.safeParse({ force: false, extra: 1 })
+				.success,
+		).toBe(false);
+
+		expect(VOCAB_ERROR_CODES.IMAGE_GEN_DISABLED).toBe(
+			"VOCAB_IMAGE_GEN_DISABLED",
+		);
+		expect(VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED).toBe(
+			"VOCAB_IMAGE_GEN_RATE_LIMITED",
+		);
+		expect(VOCAB_ERROR_CODES.IMAGE_GEN_CONTENT_BLOCKED).toBe(
+			"VOCAB_IMAGE_GEN_CONTENT_BLOCKED",
+		);
+		expect(VOCAB_ERROR_CODES.IMAGE_GEN_FAILED).toBe("VOCAB_IMAGE_GEN_FAILED");
+		expect(VOCAB_ERROR_CODES.IMAGE_GEN_TIMEOUT).toBe("VOCAB_IMAGE_GEN_TIMEOUT");
+		expect(VOCAB_ERROR_CODES.IMAGE_ALREADY_EXISTS).toBe(
+			"VOCAB_IMAGE_ALREADY_EXISTS",
+		);
+	});
+
+	it("validates vocabDeckBulkDeleteSchema and vocabDeckBulkDeleteResponseSchema", () => {
+		expect(VOCAB_DECK_BULK_DELETE_MAX).toBe(50);
+
+		const parsed = vocabDeckBulkDeleteSchema.safeParse({
+			deckIds: [" deck-1 ", "deck-2"],
+		});
+		expect(parsed.success).toBe(true);
+		if (parsed.success) {
+			expect(parsed.data).toEqual({
+				deckIds: ["deck-1", "deck-2"],
+			});
+		}
+
+		expect(
+			vocabDeckBulkDeleteSchema.safeParse({
+				deckIds: Array.from({ length: 50 }, (_, i) => `deck-${i}`),
+			}).success,
+		).toBe(true);
+
+		expect(vocabDeckBulkDeleteSchema.safeParse({ deckIds: [] }).success).toBe(
+			false,
+		);
+		expect(
+			vocabDeckBulkDeleteSchema.safeParse({
+				deckIds: Array.from({ length: 51 }, (_, i) => `deck-${i}`),
+			}).success,
+		).toBe(false);
+		expect(
+			vocabDeckBulkDeleteSchema.safeParse({ deckIds: ["   "] }).success,
+		).toBe(false);
+		expect(
+			vocabDeckBulkDeleteSchema.safeParse({ deckIds: ["a".repeat(129)] })
+				.success,
+		).toBe(false);
+		expect(
+			vocabDeckBulkDeleteSchema.safeParse({
+				deckIds: ["deck-1"],
+				extra: true,
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckBulkDeleteResponseSchema.safeParse({ deleted: 0 }).success,
+		).toBe(true);
+		expect(
+			vocabDeckBulkDeleteResponseSchema.safeParse({
+				deleted: 2,
+				patch: {
+					kind: "vocab-decks-deleted",
+					deckIds: ["deck-1", "deck-2"],
+				},
+			}).success,
+		).toBe(true);
+		expect(
+			vocabDeckBulkDeleteResponseSchema.safeParse({
+				deleted: 1,
+				patch: {
+					kind: "vocab-decks-deleted",
+					deckIds: ["deck-1"],
+					extra: true,
+				},
+			}).success,
+		).toBe(false);
+		expect(
+			vocabDeckBulkDeleteResponseSchema.safeParse({ deleted: 50 }).success,
+		).toBe(true);
+		expect(
+			vocabDeckBulkDeleteResponseSchema.safeParse({ deleted: -1 }).success,
+		).toBe(false);
+		expect(
+			vocabDeckBulkDeleteResponseSchema.safeParse({ deleted: 1.5 }).success,
+		).toBe(false);
+		expect(
+			vocabDeckBulkDeleteResponseSchema.safeParse({ deleted: 1, extra: true })
+				.success,
+		).toBe(false);
 	});
 });

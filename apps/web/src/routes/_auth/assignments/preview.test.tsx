@@ -1,7 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { PreviewQuizSimulation } from "@/components/assignments/preview-quiz-simulation";
 import { PREVIEW_DRAFT_KEY } from "@/lib/assignment-preview-draft";
+import { buildQuizSim } from "@/lib/assignment-quiz-sim";
 import type { AssignmentPrompt } from "@/lib/mock-data";
 
 let mockSearch: { id?: string } = {};
@@ -46,7 +48,17 @@ vi.mock("@/lib/data-store", () => ({
 	useData: () => ({ data: { assignmentPrompts: bankPromptFixture } }),
 }));
 
-import { PreviewAssignmentRoute } from "./preview";
+import { Route as PreviewAssignmentRouteDef } from "./preview";
+
+const PreviewAssignmentRoute =
+	(
+		PreviewAssignmentRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(PreviewAssignmentRouteDef as unknown as { component: React.ComponentType })
+		.component;
 
 function stubStorageWith(json: string) {
 	const map = new Map<string, string>([[PREVIEW_DRAFT_KEY, json]]);
@@ -81,11 +93,14 @@ describe("PreviewAssignmentRoute (#213)", () => {
 		const html = renderToStaticMarkup(<PreviewAssignmentRoute />);
 		expect(html).toContain("Xem trước bài tập");
 		expect(html).toContain("QC Preview Essay");
-		expect(html).toContain("Academic · 250 từ · 40 phút · Band 7.0");
+		expect(html).toContain("Academic · 250 từ · 40 phút");
+		expect(html).not.toContain("Band 7.0");
 		expect(html).toContain("Bài làm của học viên (mô phỏng)");
 		expect(html).toContain("Học viên sẽ viết bài ở đây…");
 		expect(html).toContain("Bản xem trước — bài làm không được lưu.");
 		expect(html).toContain("Quay lại soạn đề");
+		expect(html).not.toContain("Cambridge 10, Test 2");
+		expect(html).not.toContain("Sẵn sàng giao");
 	});
 
 	it("shows the honest empty state without a snapshot", () => {
@@ -145,12 +160,41 @@ describe("PreviewAssignmentRoute (#213)", () => {
 		expect(html).not.toContain("Đáp án đúng");
 	});
 
-	it("never renders the diagram image for non-diagram types (#269)", () => {
+	it("never renders leftover diagram/map image for non-reading non-image types (#269)", () => {
+		stubStorageWith(
+			JSON.stringify({
+				task: "s1",
+				genre: "form",
+				title: "QC-269 Listening Form",
+				band: "7.0",
+				source: "",
+				prompt: "",
+				note: "",
+				status: "draft",
+				skill: "listening",
+				part: "s1",
+				type: "form",
+				passage: "",
+				transcript: "Audio transcript.",
+				intro: "",
+				imageUrl: "https://example.com/leftover.png",
+				items: [
+					{ stem: "Year of the flood.", answer: "1834", opts: null, alts: "" },
+				],
+			}),
+		);
+		const html = renderToStaticMarkup(<PreviewAssignmentRoute />);
+		// The URL was left over from a map/diagram type — non-reading non-image types must strip it.
+		expect(html).not.toContain("leftover.png");
+		expect(html).not.toContain("<img");
+	});
+
+	it("renders ReadingIllustrationFigure for normal reading types with https or /public/library-images/ URLs", () => {
 		stubStorageWith(
 			JSON.stringify({
 				task: "p2",
 				genre: "tablecomp",
-				title: "QC-269 Table paper",
+				title: "Reading With Uploaded Illustration",
 				band: "7.0",
 				source: "",
 				prompt: "",
@@ -161,7 +205,7 @@ describe("PreviewAssignmentRoute (#213)", () => {
 				type: "tablecomp",
 				passage: "Passage text.",
 				intro: "",
-				imageUrl: "https://example.com/leftover.png",
+				imageUrl: "/public/library-images/hw-preview-1.webp",
 				items: [
 					{ stem: "Year of the flood.", answer: "1834", opts: null, alts: "" },
 				],
@@ -169,10 +213,8 @@ describe("PreviewAssignmentRoute (#213)", () => {
 		);
 		const html = renderToStaticMarkup(<PreviewAssignmentRoute />);
 		expect(html).toContain("Passage text.");
-		// The URL was pasted before the type switch — the renderer must still
-		// gate the image to the diagram type.
-		expect(html).not.toContain("leftover.png");
-		expect(html).not.toContain("<img");
+		expect(html).toContain('data-testid="reading-passage-illustration"');
+		expect(html).toContain("hw-preview-1.webp");
 	});
 
 	it("does not render an unsafe image URL even for a diagram draft (#269)", () => {
@@ -214,6 +256,9 @@ describe("PreviewAssignmentRoute — bank mode ?id= (#282)", () => {
 		expect(html).toContain("Chỉnh sửa");
 		expect(html).not.toContain("Quay lại soạn đề");
 		expect(html).not.toContain("Chưa có bản nháp nào để xem trước.");
+		expect(html).not.toContain("Cambridge 12");
+		expect(html).not.toContain("Chấm tự động");
+		expect(html).not.toContain("Sẵn sàng giao");
 	});
 
 	it("renders Chỉnh sửa in breadcrumb when preview draft carries promptId (#614)", () => {
@@ -222,6 +267,8 @@ describe("PreviewAssignmentRoute — bank mode ?id= (#282)", () => {
 		expect(html).toContain("Chỉnh sửa");
 		expect(html).not.toContain("Tạo mới");
 		expect(html).toContain("Quay lại soạn đề");
+		expect(html).not.toContain("Cambridge 10, Test 2");
+		expect(html).not.toContain("Sẵn sàng giao");
 	});
 	it("?id= wins over a stale composer draft in sessionStorage", () => {
 		mockSearch = { id: "p-bank-1" };
@@ -285,5 +332,119 @@ describe("PreviewAssignmentRoute — segmented control cho đề auto-graded (#2
 		const html = renderToStaticMarkup(<PreviewAssignmentRoute />);
 		expect(html).not.toContain('role="tab"');
 		expect(html).toContain("Bài làm của học viên (mô phỏng)");
+	});
+
+	it("đề speaking part 2: truyền đủ cueTopic, cuePoints, wordBank và ẩn Answer key", () => {
+		stubStorageWith(
+			JSON.stringify({
+				...draft,
+				skill: "speaking",
+				part: "part2",
+				type: "place",
+				task: "part2",
+				genre: "place",
+				prompt: "",
+				intro: "<p>Speak for 1–2 minutes.</p>",
+				cueTopic: "a historic building you visited",
+				cuePoints: "where it is\nwhy it impressed you",
+				optionBank: [],
+				wordBank: ["architectural landmark", "rich cultural heritage"],
+				note: "<p>Answer key: Hidden model essay.</p>",
+				items: [],
+			}),
+		);
+		const html = renderToStaticMarkup(<PreviewAssignmentRoute />);
+		expect(html).toContain("Describe a historic building you visited.");
+		expect(html).toContain("why it impressed you");
+		expect(html).toContain('data-testid="speaking-word-bank"');
+		expect(html).toContain("architectural landmark");
+		expect(html).not.toContain("Answer key:");
+	});
+
+	it("đề reading/mcq có ảnh study pack (/study-pack-images/...) giữ ảnh minh hoạ ở preview draft", () => {
+		stubStorageWith(
+			JSON.stringify({
+				task: "p3",
+				genre: "mcq",
+				title: "Disney Theme Park",
+				band: "5.5",
+				source: "",
+				prompt: "",
+				note: "",
+				status: "ready",
+				skill: "reading",
+				part: "p3",
+				type: "mcq",
+				passage: "Disney will open on Yas Island.",
+				intro: "",
+				imageUrl:
+					"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
+				items: [
+					{
+						stem: "Where will the park open?",
+						opts: ["Yas Island", "Cairo"],
+						answer: "A",
+						alts: "",
+					},
+				],
+			}),
+		);
+		const html = renderToStaticMarkup(<PreviewAssignmentRoute />);
+		expect(html).toContain("<img");
+		expect(html).toContain('alt="Hình minh hoạ bài đọc"');
+	});
+
+	it("đề Vocabulary Gap-fill có Chunks: render WordBankCard 10 cụm ở cả tab Đề bài và Làm thử & Soi bài", () => {
+		const vocabDraft = {
+			task: "v1",
+			genre: "gap",
+			title: "Vocabulary Gap-fill Word Bank",
+			band: "6.0",
+			source: "",
+			prompt: "",
+			note: "",
+			status: "ready" as const,
+			skill: "vocabulary",
+			part: "v1",
+			type: "gap",
+			passage: "",
+			intro: [
+				"1.1 Complete each sentence with a suitable chunk from the Word Bank. Change the verb form if necessary.",
+				"Chunks: live in a large house / an apartment · share the rent and other expenses · be really close to my office · available facilities and services · be an ideal place to focus on my work · expand the dining area · a common space for family members to gather · be aesthetically pleasing · get in touch with the natural world · get a chance to do something",
+			].join("\n"),
+			items: [
+				{
+					stem: "My flatmate and I ____ every month — we pay half each.",
+					opts: null,
+					answer: "share the rent and other expenses",
+					alts: "",
+				},
+			],
+		};
+
+		stubStorageWith(JSON.stringify(vocabDraft));
+		const paperHtml = renderToStaticMarkup(<PreviewAssignmentRoute />);
+		expect(paperHtml).toContain('data-testid="word-bank-card"');
+		expect(paperHtml).toContain("10 cụm");
+		expect(paperHtml).toContain("live in a large house / an apartment");
+		expect(paperHtml).not.toContain("Chunks: live in a large house");
+
+		const sim = buildQuizSim(vocabDraft);
+		expect(sim).not.toBeNull();
+		if (!sim) throw new Error("expected quiz simulation");
+		const simHtml = renderToStaticMarkup(
+			<PreviewQuizSimulation
+				sim={sim}
+				answers={{}}
+				grade={null}
+				onAnswer={vi.fn()}
+				onSubmit={vi.fn()}
+				onReset={vi.fn()}
+			/>,
+		);
+		expect(simHtml).toContain('data-testid="word-bank-card"');
+		expect(simHtml).toContain("10 cụm");
+		expect(simHtml).toContain("live in a large house / an apartment");
+		expect(simHtml).not.toContain("Chunks: live in a large house");
 	});
 });

@@ -17,6 +17,17 @@ export interface HttpErrorOptions {
 	existingStudentId?: string;
 	existingStudentName?: string;
 	portalLinked?: boolean;
+	conflictingDates?: string[];
+	otherManualDates?: string[];
+	manualSessionCount?: number;
+	overwriteHash?: string;
+	completedDates?: string[];
+	blockingDates?: string[];
+	protectedCount?: number;
+	targetLessonCount?: number;
+	settledCount?: number;
+	pastUnmarkedCount?: number;
+	retryAfterSeconds?: number;
 }
 
 export class HttpError extends Error {
@@ -26,6 +37,17 @@ export class HttpError extends Error {
 	readonly existingStudentId?: string;
 	readonly existingStudentName?: string;
 	readonly portalLinked?: boolean;
+	readonly conflictingDates?: string[];
+	readonly otherManualDates?: string[];
+	readonly manualSessionCount?: number;
+	readonly overwriteHash?: string;
+	readonly completedDates?: string[];
+	readonly blockingDates?: string[];
+	readonly protectedCount?: number;
+	readonly targetLessonCount?: number;
+	readonly settledCount?: number;
+	readonly pastUnmarkedCount?: number;
+	readonly retryAfterSeconds?: number;
 
 	constructor(status: number, message: string, options?: HttpErrorOptions) {
 		super(message);
@@ -36,6 +58,17 @@ export class HttpError extends Error {
 		this.existingStudentId = options?.existingStudentId;
 		this.existingStudentName = options?.existingStudentName;
 		this.portalLinked = options?.portalLinked;
+		this.conflictingDates = options?.conflictingDates;
+		this.otherManualDates = options?.otherManualDates;
+		this.manualSessionCount = options?.manualSessionCount;
+		this.overwriteHash = options?.overwriteHash;
+		this.completedDates = options?.completedDates;
+		this.blockingDates = options?.blockingDates;
+		this.protectedCount = options?.protectedCount;
+		this.targetLessonCount = options?.targetLessonCount;
+		this.settledCount = options?.settledCount;
+		this.pastUnmarkedCount = options?.pastUnmarkedCount;
+		this.retryAfterSeconds = options?.retryAfterSeconds;
 	}
 }
 
@@ -146,7 +179,10 @@ export function shouldSettle(attemptSeq: number, latestSeq: number): boolean {
 	return attemptSeq === latestSeq;
 }
 
-export const DEFAULT_RETURN_URL = "/dashboard";
+export const DEFAULT_RETURN_URL = "/teacher/dashboard";
+
+const TEACHER_BASE_PATH = "/teacher";
+const TEACHER_PREFIX_RE = /^\/teacher(?:\/|\?|#|$)/;
 
 /**
  * C0–C1 control characters and DEL. Checked as code units rather than a regex
@@ -161,6 +197,29 @@ function hasControlCharacter(value: string): boolean {
 		}
 	}
 	return false;
+}
+
+/**
+ * Đảm bảo `returnUrl` gửi sang root `/login` mang prefix `/teacher` một lần
+ * duy nhất (vd. `"/grading"` → `"/teacher/grading"`, `"/teacher/grading?a=1"`
+ * → `"/teacher/grading?a=1"`, `"/"` → `"/teacher"`). Chặn open-redirect và ký
+ * tự điều khiển về `"/teacher"`.
+ */
+export function toTeacherReturnUrl(href: string): string {
+	const raw = href.trim();
+	if (!raw || raw === "/" || hasControlCharacter(raw)) {
+		return TEACHER_BASE_PATH;
+	}
+	if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) {
+		return TEACHER_BASE_PATH;
+	}
+	if (TEACHER_PREFIX_RE.test(raw)) {
+		return raw;
+	}
+	if (raw.startsWith("/?") || raw.startsWith("/#")) {
+		return `${TEACHER_BASE_PATH}${raw.slice(1)}`;
+	}
+	return `${TEACHER_BASE_PATH}${raw}`;
 }
 
 /**

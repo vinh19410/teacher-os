@@ -4,6 +4,7 @@ import {
 	useNavigate,
 	useSearch,
 } from "@tanstack/react-router";
+import type { KernelSnapshot } from "@teacher-os/api/contracts";
 import {
 	LEAD_COURSE_LABELS,
 	LEAD_STATUS_LABELS,
@@ -19,6 +20,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { fmtWhen } from "@/components/assignments/assignment-status";
 import { StatusTag } from "@/components/assignments/status-tag";
+import { PlacementSubmissionPanel } from "@/components/leads/placement-submission-panel";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
@@ -27,7 +29,9 @@ import { inputCls, Select } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { PageHead } from "@/components/ui/page-head";
 import { isHttpError } from "@/lib/kernel-load-state";
+import { getAppQueryClient } from "@/lib/query-client";
 import { reauth } from "@/lib/reauth";
+import { kernelQueryKey } from "@/lib/repos/kernel";
 import {
 	leadsAllQueryKey,
 	leadsQueryOptions,
@@ -78,6 +82,27 @@ export function validateLeadsSearch(input: {
 
 export const Route = createFileRoute("/_auth/leads/")({
 	validateSearch: validateLeadsSearch,
+	loaderDeps: ({ search }) => ({
+		q: search.q,
+		status: search.status,
+		page: search.page,
+	}),
+	loader: ({ preload, deps }) => {
+		if (preload || typeof window === "undefined") return;
+		const queryClient = getAppQueryClient();
+		const snapshot = queryClient.getQueryData<KernelSnapshot>(kernelQueryKey);
+		if (snapshot?.viewer?.canAccessFinance !== true) return;
+		const queryParams: LeadQuery = {
+			...(deps.q ? { q: deps.q } : {}),
+			...(deps.status ? { status: deps.status } : {}),
+			...(typeof deps.page === "number" && deps.page >= 2
+				? { page: deps.page }
+				: {}),
+		};
+		void queryClient
+			.prefetchQuery(leadsQueryOptions(queryParams))
+			.catch(() => undefined);
+	},
 	component: LeadsRoute,
 });
 
@@ -113,16 +138,34 @@ function filtersToSearch(
 	};
 }
 
+const MISSING_LEAD_VALUE = "Chưa cung cấp";
+
+function courseLabel(row: LeadRow): string {
+	const course = row.course.trim();
+	if (!course) return "";
+	return (
+		LEAD_COURSE_LABELS[course as keyof typeof LEAD_COURSE_LABELS] ?? course
+	);
+}
+
+function studyModeLabel(row: LeadRow): string {
+	const mode = row.studyMode.trim();
+	if (!mode) return "";
+	return (
+		LEAD_STUDY_MODE_LABELS[mode as keyof typeof LEAD_STUDY_MODE_LABELS] ?? mode
+	);
+}
+
 function scheduleLabel(row: LeadRow): string {
-	const day = row.studyDays
-		? (LEAD_STUDY_DAY_LABELS[
-				row.studyDays as keyof typeof LEAD_STUDY_DAY_LABELS
-			] ?? row.studyDays)
+	const rawDay = row.studyDays.trim();
+	const rawSlot = row.timeSlot.trim();
+	const day = rawDay
+		? (LEAD_STUDY_DAY_LABELS[rawDay as keyof typeof LEAD_STUDY_DAY_LABELS] ??
+			rawDay)
 		: "";
-	const slot = row.timeSlot
-		? (LEAD_TIME_SLOT_LABELS[
-				row.timeSlot as keyof typeof LEAD_TIME_SLOT_LABELS
-			] ?? row.timeSlot)
+	const slot = rawSlot
+		? (LEAD_TIME_SLOT_LABELS[rawSlot as keyof typeof LEAD_TIME_SLOT_LABELS] ??
+			rawSlot)
 		: "";
 	return [day, slot].filter(Boolean).join(" · ");
 }
@@ -240,6 +283,9 @@ function LeadsRoute() {
 	}, [query, statusFilter, navigate]);
 
 	const rows = data?.rows ?? [];
+	const showCourseColumn = rows.some((row) => courseLabel(row));
+	const showModeColumn = rows.some((row) => studyModeLabel(row));
+	const showScheduleColumn = rows.some((row) => scheduleLabel(row));
 	const total = data?.total ?? 0;
 	const pageCount = Math.max(1, Math.ceil(total / (data?.pageSize ?? 20)));
 
@@ -359,9 +405,9 @@ function LeadsRoute() {
 										"Thời gian gửi",
 										"Họ tên",
 										"SĐT Zalo",
-										"Khóa",
-										"Hình thức",
-										"Lịch mong muốn",
+										...(showCourseColumn ? ["Khóa"] : []),
+										...(showModeColumn ? ["Hình thức"] : []),
+										...(showScheduleColumn ? ["Lịch mong muốn"] : []),
 										"Trạng thái",
 									]}
 									emptyMessage="Chưa có đăng ký."
@@ -393,30 +439,56 @@ function LeadsRoute() {
 											>
 												{row.phone}
 											</a>,
-											<span key="course" className="whitespace-nowrap text-sm">
-												{row.course
-													? (LEAD_COURSE_LABELS[
-															row.course as keyof typeof LEAD_COURSE_LABELS
-														] ?? row.course)
-													: "—"}
-											</span>,
-											<span key="mode" className="whitespace-nowrap text-sm">
-												{row.studyMode
-													? (LEAD_STUDY_MODE_LABELS[
-															row.studyMode as keyof typeof LEAD_STUDY_MODE_LABELS
-														] ?? row.studyMode)
-													: "—"}
-											</span>,
-											<span
-												key="schedule"
-												className="whitespace-nowrap text-sm"
+											...(showCourseColumn
+												? [
+														<span
+															key="course"
+															className="whitespace-nowrap text-sm"
+														>
+															{courseLabel(row) || MISSING_LEAD_VALUE}
+														</span>,
+													]
+												: []),
+											...(showModeColumn
+												? [
+														<span
+															key="mode"
+															className="whitespace-nowrap text-sm"
+														>
+															{studyModeLabel(row) || MISSING_LEAD_VALUE}
+														</span>,
+													]
+												: []),
+											...(showScheduleColumn
+												? [
+														<span
+															key="schedule"
+															className="whitespace-nowrap text-sm"
+														>
+															{scheduleLabel(row) || MISSING_LEAD_VALUE}
+														</span>,
+													]
+												: []),
+											<div
+												key="status"
+												className="flex flex-wrap items-center gap-1.5 whitespace-nowrap"
 											>
-												{scheduleLabel(row) || "—"}
-											</span>,
-											<div key="status" className="whitespace-nowrap">
 												<StatusTag tone={STATUS_TONES[row.status]}>
 													{LEAD_STATUS_LABELS[row.status]}
 												</StatusTag>
+												{row.hasPlacementSubmission && (
+													<StatusTag
+														tone={
+															row.placementSubmissionStatus === "graded"
+																? "ok"
+																: "warn"
+														}
+													>
+														{row.placementSubmissionStatus === "graded"
+															? "Đã chấm bài test"
+															: "Chờ chấm W&S"}
+													</StatusTag>
+												)}
 											</div>,
 										],
 									}))}
@@ -500,9 +572,14 @@ function LeadDetailModal({
 	const [teacherNote, setTeacherNote] = useState(row.teacherNote);
 
 	return (
-		<Modal open onClose={onClose} title={row.name}>
+		<Modal
+			open
+			onClose={onClose}
+			title={row.name}
+			size={row.hasPlacementSubmission ? "xl" : "md"}
+		>
 			<div className="flex flex-col gap-4">
-				<div className="grid grid-cols-2 gap-4">
+				<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
 					<Field label="SĐT Zalo">
 						<a
 							href={`https://zalo.me/${row.phone}`}
@@ -517,7 +594,7 @@ function LeadDetailModal({
 						{row.email ? (
 							<a
 								href={`mailto:${row.email}`}
-								className="underline underline-offset-2"
+								className="break-all underline underline-offset-2"
 							>
 								{row.email}
 							</a>
@@ -527,20 +604,14 @@ function LeadDetailModal({
 					</Field>
 					<Field label="Ngày sinh">{row.birthDate || "—"}</Field>
 					<Field label="Khóa học">
-						{row.course
-							? (LEAD_COURSE_LABELS[
-									row.course as keyof typeof LEAD_COURSE_LABELS
-								] ?? row.course)
-							: "—"}
+						{courseLabel(row) || MISSING_LEAD_VALUE}
 					</Field>
 					<Field label="Hình thức lớp">
-						{row.studyMode
-							? (LEAD_STUDY_MODE_LABELS[
-									row.studyMode as keyof typeof LEAD_STUDY_MODE_LABELS
-								] ?? row.studyMode)
-							: "—"}
+						{studyModeLabel(row) || MISSING_LEAD_VALUE}
 					</Field>
-					<Field label="Lịch mong muốn">{scheduleLabel(row) || "—"}</Field>
+					<Field label="Lịch mong muốn">
+						{scheduleLabel(row) || MISSING_LEAD_VALUE}
+					</Field>
 					<Field label="Gửi lúc">{fmtWhen(row.createdAt)}</Field>
 					<Field label="Số lần gửi">
 						{row.submitCount > 1 ? `${row.submitCount} lần` : "1 lần"}
@@ -549,6 +620,10 @@ function LeadDetailModal({
 				{row.placement && <Field label="Kết quả test">{row.placement}</Field>}
 				{row.note && <Field label="Mục tiêu / ghi chú">{row.note}</Field>}
 				<Field label="Nguồn">{row.source}</Field>
+
+				{row.hasPlacementSubmission && (
+					<PlacementSubmissionPanel leadId={row.id} />
+				)}
 
 				<div className="flex flex-col gap-1.5">
 					<label

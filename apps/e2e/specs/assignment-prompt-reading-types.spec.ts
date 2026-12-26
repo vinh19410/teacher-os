@@ -1,6 +1,10 @@
 import { createClient } from "@libsql/client";
 import { expect, test } from "@playwright/test";
-import { expectReadySaveBlocked, fillRichEditor, signUpViaUi } from "./helpers";
+import {
+	expectReadySaveBlocked,
+	fillRichEditor,
+	signUpViaApi,
+} from "./helpers";
 
 /**
  * Issue #269 — the new reading question types compose end to end: summary
@@ -19,8 +23,8 @@ test("create a ready summary prompt and leak-check the preview", async ({
 	const ANSWER_ONE = "zephyr-9";
 	const ANSWER_TWO = "quartz-7";
 
-	await signUpViaUi(page);
-	await page.goto("/assignments/new");
+	await signUpViaApi(page);
+	await page.goto("/teacher/assignments/new");
 
 	await page.getByRole("button", { name: "Reading", exact: true }).click();
 	// Passage 2 → Summary completion (one of the 8 new types)
@@ -75,7 +79,7 @@ test("create a ready summary prompt and leak-check the preview", async ({
 	await expect(page.getByText("Tự động · 2/2 đáp án đã khóa")).toBeVisible();
 
 	// Bank lists it; the detail aside shows the intro option bank.
-	await page.goto("/assignments");
+	await page.goto("/teacher/assignments");
 	await page.getByRole("button", { name: "Reading", exact: true }).click();
 	await page.getByRole("button", { name: /QC-269 Summary/ }).click();
 	await expect(
@@ -99,8 +103,8 @@ test("create a ready diagram prompt with an https image URL", async ({
 			body: svgImage(200, 100),
 		}),
 	);
-	await signUpViaUi(page);
-	await page.goto("/assignments/new");
+	await signUpViaApi(page);
+	await page.goto("/teacher/assignments/new");
 
 	await page.getByRole("button", { name: "Reading", exact: true }).click();
 	await page
@@ -155,18 +159,32 @@ test("create a ready diagram prompt with an https image URL", async ({
 
 	// Switching type away wipes the URL (red-team #5): a diagram URL must
 	// never ride along into another type's prompt. Composed content resets
-	// with it (long-standing type-change semantics). Phase-01 FR5 adds a
-	// confirm for type changes with authored content — the teacher accepts.
+	// with it (long-standing type-change semantics). Phase-01 FR5 + #964 uses
+	// the app ConfirmDialog — the teacher accepts.
+	let nativeDialogs = 0;
 	page.on("dialog", (dialog) => {
-		// Accept only the type-change confirm — an unexpected dialog must
-		// dismiss loudly, not get swallowed into a false pass.
-		void (dialog.message().includes("Đổi dạng đề")
-			? dialog.accept()
-			: dialog.dismiss());
+		nativeDialogs += 1;
+		void dialog.dismiss();
 	});
 	await page.getByRole("button", { name: "Note completion" }).first().click();
+	const confirmDialog = page.getByRole("dialog", {
+		name: "Đổi nội dung đã soạn?",
+	});
+	await expect(confirmDialog).toBeVisible();
+	await expect(confirmDialog).toContainText("Đổi dạng đề");
+	await confirmDialog
+		.getByRole("button", { name: "Tiếp tục", exact: true })
+		.click();
+	await expect(confirmDialog).toBeHidden();
+	expect(nativeDialogs).toBe(0);
 	await expect(page.getByLabel("Ảnh biểu đồ (URL)")).toHaveCount(0);
 	await page.getByRole("button", { name: "Diagram label completion" }).click();
+	await expect(confirmDialog).toBeVisible();
+	await confirmDialog
+		.getByRole("button", { name: "Tiếp tục", exact: true })
+		.click();
+	await expect(confirmDialog).toBeHidden();
+	expect(nativeDialogs).toBe(0);
 	await expect(page.getByLabel("Ảnh biểu đồ (URL)")).toHaveValue("");
 
 	// Re-compose and save ready.
@@ -190,7 +208,7 @@ test("create a ready diagram prompt with an https image URL", async ({
 
 	// Bank detail: the pinned image survives the snapshot round-trip —
 	// the aside draws the numbered pin overlay (phase-04 FR5/FR7).
-	await page.goto("/assignments");
+	await page.goto("/teacher/assignments");
 	await page.getByRole("button", { name: "Reading", exact: true }).click();
 	await page.getByRole("button", { name: /QC-269 Diagram/ }).click();
 	await expect(page.getByLabel("Điền đáp án câu 1")).toBeVisible();
@@ -208,8 +226,8 @@ test("create a ready features prompt with a 5-item bank and round-trip it throug
 		"Audubon the illustrator",
 	];
 
-	await signUpViaUi(page);
-	await page.goto("/assignments/new");
+	await signUpViaApi(page);
+	await page.goto("/teacher/assignments/new");
 
 	await page.getByRole("button", { name: "Reading", exact: true }).click();
 	await page.getByRole("button", { name: "Passage 3" }).click();
@@ -272,7 +290,7 @@ test("create a ready features prompt with a 5-item bank and round-trip it throug
 
 	// Round trip through the SNAPSHOT read path: reload the bank page, open
 	// the prompt, and the labeled bank must render in the preview aside.
-	await page.goto("/assignments");
+	await page.goto("/teacher/assignments");
 	await page.getByRole("button", { name: "Reading", exact: true }).click();
 	await page.getByRole("button", { name: /QC-271 Features bank/ }).click();
 	await expect(
@@ -288,8 +306,8 @@ test("sentend blocks a second question from keying an already-used label", async
 }) => {
 	const TITLE = "QC-271 Sentend distinct";
 
-	await signUpViaUi(page);
-	await page.goto("/assignments/new");
+	await signUpViaApi(page);
+	await page.goto("/teacher/assignments/new");
 
 	await page.getByRole("button", { name: "Reading", exact: true }).click();
 	await page.getByRole("button", { name: "Passage 2" }).click();
@@ -341,8 +359,8 @@ test("deleting a middle bank row resets the keys at or after that position", asy
 }) => {
 	const TITLE = "QC-271 Bank row delete";
 
-	await signUpViaUi(page);
-	await page.goto("/assignments/new");
+	await signUpViaApi(page);
+	await page.goto("/teacher/assignments/new");
 
 	await page.getByRole("button", { name: "Reading", exact: true }).click();
 	await page.getByRole("button", { name: "Passage 3" }).click();
@@ -403,7 +421,7 @@ test("a legacy prompt without a bank previews with the intro fallback and a miss
 	page,
 }) => {
 	const TITLE = "QC-271 Legacy headings";
-	const email = await signUpViaUi(page);
+	const email = await signUpViaApi(page);
 
 	// Seed a pre-phase-02 row directly: no option_bank value → column default
 	// "[]", bank stored in the intro free text (the old authoring habit).
@@ -437,7 +455,7 @@ test("a legacy prompt without a bank previews with the intro fallback and a miss
 	});
 	client.close();
 
-	await page.goto("/assignments");
+	await page.goto("/teacher/assignments");
 	await page.getByRole("button", { name: "Reading", exact: true }).click();
 	await page.getByRole("button", { name: /QC-271 Legacy headings/ }).click();
 	// Old intro fallback still renders — and the silence is broken loudly.
@@ -458,8 +476,8 @@ test("summary composes via click-to-blank: 4 clicked words become 4 keyed questi
 	// the preview leak-check can rely on their absence.
 	const WORDS = ["raised", "dams", "store", "dry"];
 
-	await signUpViaUi(page);
-	await page.goto("/assignments/new");
+	await signUpViaApi(page);
+	await page.goto("/teacher/assignments/new");
 
 	await page.getByRole("button", { name: "Reading", exact: true }).click();
 	await page.getByRole("button", { name: "Passage 2" }).click();
@@ -531,8 +549,8 @@ test("tablecomp composes via the grid: 2×3 table with 2 blanks previews as labe
 }) => {
 	const TITLE = "QC-273 Table grid";
 
-	await signUpViaUi(page);
-	await page.goto("/assignments/new");
+	await signUpViaApi(page);
+	await page.goto("/teacher/assignments/new");
 
 	await page.getByRole("button", { name: "Reading", exact: true }).click();
 	await page.getByRole("button", { name: "Passage 2" }).click();
@@ -605,8 +623,8 @@ test("cloze apply is blocked above the caps: over 40 blanks and a 500-char segme
 }) => {
 	const TITLE = "QC-273 Cloze caps";
 
-	await signUpViaUi(page);
-	await page.goto("/assignments/new");
+	await signUpViaApi(page);
+	await page.goto("/teacher/assignments/new");
 
 	await page.getByRole("button", { name: "Reading", exact: true }).click();
 	await page.getByRole("button", { name: "Passage 2" }).click();

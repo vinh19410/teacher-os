@@ -5,6 +5,7 @@ import {
 	cleanup,
 	fireEvent,
 	render,
+	renderHook,
 	screen,
 	waitFor,
 } from "@testing-library/react";
@@ -15,7 +16,10 @@ vi.mock("@/lib/repos/api-base-url", () => ({
 }));
 
 import { POLL_INTERVAL_MS } from "@/lib/repos/payments";
-import { InvoicePaymentModal } from "./invoice-payment-modal";
+import {
+	InvoicePaymentModal,
+	usePaidAmountWatch,
+} from "./invoice-payment-modal";
 
 type PaymentFixture = {
 	payable: boolean;
@@ -25,6 +29,7 @@ type PaymentFixture = {
 	amountDue: number;
 	paidAmount: number;
 	status: string;
+	bank?: { brandName: string; accountNumber: string; holderName: string };
 	memo?: string;
 };
 
@@ -35,6 +40,11 @@ const PAYABLE: PaymentFixture = {
 	amountDue: 300000,
 	paidAmount: 200000,
 	status: "unpaid",
+	bank: {
+		brandName: "MBBank",
+		accountNumber: "0123456789",
+		holderName: "NGUYEN VAN A",
+	},
 	memo: "TOSABCD12",
 };
 
@@ -186,5 +196,52 @@ describe("InvoicePaymentModal (characterization before hook extraction #345)", (
 			await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
 		}
 		expect(fetchMock.mock.calls.length).toBeGreaterThan(countAtCap);
+	});
+
+	it("usePaidAmountWatch invalidates exact kernel and reminders without refetching teacher-notifications", async () => {
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const notifFetch = vi.fn(() => ({ items: [], unread: 0 }));
+		queryClient.setQueryData(["teacher-notifications"], {
+			items: [],
+			unread: 0,
+		});
+		const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+			if (
+				event.type === "updated" &&
+				event.action.type === "invalidate" &&
+				event.query.queryKey[0] === "teacher-notifications"
+			) {
+				notifFetch();
+			}
+		});
+		const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+		try {
+			const { rerender } = renderHook(
+				({ paid }: { paid: number }) => usePaidAmountWatch("inv-1", paid, 0),
+				{
+					initialProps: { paid: 0 },
+					wrapper: ({ children }: { children: React.ReactNode }) => (
+						<QueryClientProvider client={queryClient}>
+							{children}
+						</QueryClientProvider>
+					),
+				},
+			);
+			rerender({ paid: 200000 });
+			await waitFor(() =>
+				expect(invalidateSpy).toHaveBeenCalledWith({
+					queryKey: ["kernel"],
+					exact: true,
+				}),
+			);
+			expect(invalidateSpy).toHaveBeenCalledWith({
+				queryKey: ["kernel", "dashboard", "reminders"],
+			});
+			expect(notifFetch).not.toHaveBeenCalled();
+		} finally {
+			unsubscribe();
+		}
 	});
 });

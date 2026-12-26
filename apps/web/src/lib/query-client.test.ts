@@ -12,8 +12,11 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 
 import { createKernelQueryClient } from "@/lib/query-client";
+import { resetReauthForTests } from "@/lib/reauth";
 
 afterEach(() => {
+	resetReauthForTests();
+	signOutMock.mockClear();
 	vi.unstubAllGlobals();
 });
 
@@ -32,7 +35,7 @@ describe("createKernelQueryClient", () => {
 	test("QueryCache.onError re-authenticates exactly once for concurrent 401 reads", async () => {
 		const assign = vi.fn();
 		vi.stubGlobal("window", {
-			location: { assign, pathname: "/dash", search: "", hash: "" },
+			location: { assign, pathname: "/teacher/dash", search: "", hash: "" },
 		});
 		const client = createKernelQueryClient();
 		// Two distinct query keys → QueryCache.onError fires twice; the
@@ -52,7 +55,33 @@ describe("createKernelQueryClient", () => {
 		await Promise.all([first, second]);
 
 		expect(signOutMock).toHaveBeenCalledTimes(1);
-		expect(assign).toHaveBeenCalledTimes(1);
-		expect(assign).toHaveBeenCalledWith("/login?returnUrl=%2Fdash");
+		await vi.waitFor(() => {
+			expect(assign).toHaveBeenCalledTimes(1);
+		});
+		expect(assign).toHaveBeenCalledWith("/login?returnUrl=%2Fteacher%2Fdash");
+	});
+
+	test("MutationCache.onError triggers reauth on 401 and clears the QueryClient cache right before redirect", async () => {
+		const assign = vi.fn();
+		vi.stubGlobal("window", {
+			location: { assign, pathname: "/teacher/classes", search: "", hash: "" },
+		});
+		const client = createKernelQueryClient();
+		client.setQueryData(["study-packs"], [{ id: "pack-1" }]);
+
+		const mutation = client.getMutationCache().build(client, {
+			mutationFn: () =>
+				Promise.reject(new HttpError(401, "POST /api/study-packs failed: 401")),
+		});
+		await mutation.execute(undefined).catch(() => undefined);
+
+		expect(signOutMock).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => {
+			expect(assign).toHaveBeenCalledTimes(1);
+		});
+		expect(client.getQueryData(["study-packs"])).toBeUndefined();
+		expect(assign).toHaveBeenCalledWith(
+			"/login?returnUrl=%2Fteacher%2Fclasses",
+		);
 	});
 });

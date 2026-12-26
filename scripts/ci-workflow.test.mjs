@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ciPath = join(repoRoot, ".github/workflows/ci.yml");
 const qualityPath = join(repoRoot, ".github/workflows/quality.yml");
+const e2ePath = join(repoRoot, ".github/workflows/e2e.yml");
+const e2eSmokePath = join(repoRoot, ".github/workflows/e2e-smoke.yml");
 const setupActionPath = join(
 	repoRoot,
 	".github/actions/setup-workspace/action.yml",
@@ -411,6 +413,42 @@ test("reusable quality workflow defines the 4-job parallel quality gate without 
 		"apps/server/turbo.json must preserve $TURBO_DEFAULT$, .env*, and all 3 cross-package test input globs",
 	);
 
+	const dbTurboPath = join(repoRoot, "packages/db/turbo.json");
+	assert.equal(
+		existsSync(dbTurboPath),
+		true,
+		"missing packages/db/turbo.json for cross-package dataset test inputs",
+	);
+	const dbTurbo = JSON.parse(readFileSync(dbTurboPath, "utf8"));
+	assert.deepEqual(
+		dbTurbo.tasks?.test?.inputs,
+		[
+			"$TURBO_DEFAULT$",
+			".env*",
+			"../../docs/reading-ielts/reading-practice/**",
+			"../../docs/listening_ielts/**",
+		],
+		"packages/db/turbo.json must preserve $TURBO_DEFAULT$, .env*, and Reading/Listening dataset input globs",
+	);
+
+	const uiTurboPath = join(repoRoot, "packages/ui/turbo.json");
+	assert.equal(
+		existsSync(uiTurboPath),
+		true,
+		"missing packages/ui/turbo.json for cross-package listening/study-pack test inputs",
+	);
+	const uiTurbo = JSON.parse(readFileSync(uiTurboPath, "utf8"));
+	assert.deepEqual(
+		uiTurbo.tasks?.test?.inputs,
+		[
+			"$TURBO_DEFAULT$",
+			".env*",
+			"../../docs/listening_ielts/**",
+			"../../packages/db/seed-data/study-packs/**",
+		],
+		"packages/ui/turbo.json must preserve $TURBO_DEFAULT$, .env*, and Listening/Study-pack test input globs",
+	);
+
 	for (const app of ["web", "student", "admin"]) {
 		const appPkg = JSON.parse(
 			readFileSync(join(repoRoot, `apps/${app}/package.json`), "utf8"),
@@ -498,7 +536,7 @@ test("ci workflow triggers on main and develop and delegates to reusable quality
 	);
 });
 
-test("staging deploy workflow deploys only from staging and gates deploy on uncached quality", () => {
+test("staging deploy workflow deploys only from develop and gates deploy on uncached quality", () => {
 	assert.equal(
 		existsSync(stagingPath),
 		true,
@@ -509,13 +547,13 @@ test("staging deploy workflow deploys only from staging and gates deploy on unca
 
 	assert.match(
 		code,
-		/^\s*push:\s*\n\s*branches:\s*\[staging\]\s*$/m,
-		"push trigger must cover exactly the dedicated staging branch (QA environment)",
+		/^\s*push:\s*\n\s*branches:\s*\[develop\]\s*$/m,
+		"push trigger must cover exactly the develop branch (staging follows develop)",
 	);
 	assert.doesNotMatch(
 		code,
-		/branches:\s*\[[^\]]*\b(develop|main)\b/,
-		"must not deploy staging on develop/main pushes (develop auto-deploy disabled 2026-09-22)",
+		/branches:\s*\[[^\]]*\b(main|staging)\b/,
+		"staging deploy must not trigger on main (prod) or the retired staging branch",
 	);
 	assert.match(
 		code,
@@ -609,6 +647,14 @@ test("staging deploy workflow deploys only from staging and gates deploy on unca
 	const seedIdx = steps.findIndex((s) =>
 		/name:\s*Seed built-in vocab library \(staging only\)/.test(s),
 	);
+	const studyPackSeedIdx = steps.findIndex((s) =>
+		/name:\s*Seed built-in study packs \(staging only\)/.test(s),
+	);
+	const wiktionarySeedIdx = steps.findIndex((s) =>
+		/name:\s*Seed built-in Wiktionary EN-VI dictionary \(staging only\)/.test(
+			s,
+		),
+	);
 	const authIdx = steps.findIndex((s) =>
 		/name:\s*Smoke check auth \(sign-up/.test(s),
 	);
@@ -616,56 +662,402 @@ test("staging deploy workflow deploys only from staging and gates deploy on unca
 		deployIdx >= 0 &&
 			readyzIdx > deployIdx &&
 			seedIdx > readyzIdx &&
-			authIdx > seedIdx,
-		"staging vocab seed step must run after /readyz and before auth smoke",
+			studyPackSeedIdx > seedIdx &&
+			wiktionarySeedIdx > studyPackSeedIdx &&
+			authIdx > wiktionarySeedIdx,
+		"staging vocab, study-pack & wiktionary seed steps must run after /readyz and before auth smoke",
 	);
-	const seedStep = steps[seedIdx];
+	const wiktionaryStep = steps[wiktionarySeedIdx];
 	assert.match(
-		seedStep,
+		wiktionaryStep,
 		/timeout-minutes:\s*\d+/,
-		"staging vocab seed step must declare timeout-minutes",
+		"staging wiktionary seed step must declare timeout-minutes",
 	);
 	assert.match(
-		seedStep,
-		/pnpm --filter @teacher-os\/db exec tsx scripts\/seed-vocab-library\.ts --d1 --d1-stage staging --if-needed --verify/,
-		"staging vocab seed step must run locked tsx seed-vocab-library with --d1-stage staging --if-needed --verify",
+		wiktionaryStep,
+		/pnpm --filter @teacher-os\/db exec tsx scripts\/seed-wiktionary-vi\.ts --d1 --d1-stage staging --mode apply --if-needed --verify --public-logs/,
+		"staging wiktionary seed step must run locked tsx with --d1-stage staging --mode apply --if-needed --verify --public-logs",
 	);
 	assert.doesNotMatch(
-		seedStep,
+		wiktionaryStep,
 		/D1_DATABASE_ID/,
-		"staging vocab seed step must resolve staging DB fail-closed via --d1-stage staging without D1_DATABASE_ID",
+		"staging wiktionary seed step must resolve staging DB fail-closed via --d1-stage staging without D1_DATABASE_ID",
 	);
-	const seedEnvKeys = [...seedStep.matchAll(/^ {10}([A-Z0-9_]+):/gm)].map(
+	const wiktionaryEnvKeys = [
+		...wiktionaryStep.matchAll(/^ {10}([A-Z0-9_]+):/gm),
+	].map((m) => m[1]);
+	assert.deepEqual(
+		wiktionaryEnvKeys.sort(),
+		["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
+		"staging wiktionary seed step must follow least-privilege and receive only CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN",
+	);
+	for (const [label, step, scriptName] of [
+		["vocab", steps[seedIdx], "seed-vocab-library\\.ts"],
+		["study-pack", steps[studyPackSeedIdx], "seed-study-packs\\.ts"],
+	]) {
+		assert.match(
+			step,
+			/timeout-minutes:\s*\d+/,
+			`staging ${label} seed step must declare timeout-minutes`,
+		);
+		assert.match(
+			step,
+			new RegExp(
+				`pnpm --filter @teacher-os\\/db exec tsx scripts\\/${scriptName} --d1 --d1-stage staging --if-needed --verify`,
+			),
+			`staging ${label} seed step must run locked tsx with --d1-stage staging --if-needed --verify`,
+		);
+		assert.doesNotMatch(
+			step,
+			/D1_DATABASE_ID/,
+			`staging ${label} seed step must resolve staging DB fail-closed via --d1-stage staging without D1_DATABASE_ID`,
+		);
+		const seedEnvKeys = [...step.matchAll(/^ {10}([A-Z0-9_]+):/gm)].map(
+			(m) => m[1],
+		);
+		assert.deepEqual(
+			seedEnvKeys.sort(),
+			["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
+			`staging ${label} seed step must follow least-privilege and receive only CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN`,
+		);
+	}
+
+	const profileIdx = steps.findIndex((s) =>
+		/name:\s*Smoke check profile\b/.test(s),
+	);
+	const discordIdx = steps.findIndex((s) =>
+		/name:\s*Notify Discord release changelog\b/.test(s),
+	);
+	assert.ok(
+		profileIdx >= 0 &&
+			discordIdx > profileIdx &&
+			discordIdx === steps.length - 1,
+		"staging Discord notify step must run last in deploy job after Smoke check profile",
+	);
+	const discordStep = steps[discordIdx];
+	assert.match(
+		discordStep,
+		/timeout-minutes:\s*\d+/,
+		"staging Discord notify step must declare timeout-minutes",
+	);
+	assert.match(
+		discordStep,
+		/node scripts\/notify-discord-changelog\.mjs --stage staging\b/,
+		"staging Discord notify step must run notify-discord-changelog.mjs --stage staging",
+	);
+	const discordEnvKeys = [...discordStep.matchAll(/^ {10}([A-Z0-9_]+):/gm)].map(
 		(m) => m[1],
 	);
 	assert.deepEqual(
-		seedEnvKeys.sort(),
-		["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
-		"staging vocab seed step must follow least-privilege and receive only CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN",
+		discordEnvKeys,
+		["DISCORD_WEBHOOK_URL"],
+		"staging Discord notify step must follow least-privilege and receive only DISCORD_WEBHOOK_URL",
 	);
 });
 
-test("e2e does not run on GitHub Actions (it runs locally before ak-ship)", () => {
+test("reusable e2e workflow gates PRs to main and workflow_call with 6-shard fully-parallel Playwright without secrets", () => {
+	assert.equal(existsSync(e2ePath), true, "missing .github/workflows/e2e.yml");
+	const raw = readFileSync(e2ePath, "utf8");
+	const code = stripComments(raw);
+
+	assert.match(
+		code,
+		/pull_request:\s*\n\s*branches:\s*\[main\]/,
+		"e2e.yml pull_request must target [main]",
+	);
+	assert.doesNotMatch(
+		code,
+		/branches:\s*\[[^\]]*\b(develop|staging)\b/,
+		"e2e.yml must not trigger on develop or staging",
+	);
+	assert.doesNotMatch(
+		code,
+		/pull_request_target/,
+		"e2e.yml must never use pull_request_target (fork PR escalation)",
+	);
+	assert.doesNotMatch(
+		code,
+		/^\s*push:/m,
+		"e2e.yml must not declare a standalone push trigger (pushes to main run via deploy.yml)",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpaths(?:-ignore)?:/,
+		"e2e.yml must never filter paths",
+	);
+	assert.match(
+		code,
+		/^\s*workflow_call:/m,
+		"e2e.yml must support workflow_call so deploy.yml can reuse it",
+	);
+	assertReadOnlyWorkflowPermissions(code, "e2e.yml");
+	assert.match(
+		code,
+		/^concurrency:\s*\n\s*group:\s*e2e-\$\{\{\s*github\.workflow\s*\}\}-\$\{\{\s*github\.ref\s*\}\}\s*\n\s*cancel-in-progress:\s*\$\{\{\s*github\.event_name\s*==\s*'pull_request'\s*\}\}\s*$/m,
+		"e2e.yml concurrency must cancel only pull_request runs and never workflow_call deploys",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bsecrets\b/,
+		"e2e.yml must never reference or accept secrets",
+	);
+	assert.doesNotMatch(
+		code,
+		/continue-on-error/,
+		"e2e.yml must never use continue-on-error",
+	);
+
+	const e2eJob = extractJobBlock(code, "e2e");
+	assert.ok(e2eJob, "e2e.yml must declare an e2e job");
+	assert.doesNotMatch(
+		e2eJob,
+		/^ {4}if:/m,
+		"e2e job must never declare job-level if: (a skipped job satisfies needs)",
+	);
+	assert.match(
+		e2eJob,
+		/uses:\s*\.\/\.github\/actions\/setup-workspace/,
+		"e2e job must use setup-workspace composite action",
+	);
+	assert.match(
+		e2eJob,
+		/fail-fast:\s*false/,
+		"e2e shards must not cancel each other so every failure is visible",
+	);
+	const shardList = e2eJob.match(/shard:\s*\[([^\]]*)\]/);
+	assert.ok(shardList, "e2e job must declare a shard matrix");
+	assert.match(
+		e2eJob,
+		/shard:\s*\[1, 2, 3, 4, 5, 6\]/,
+		"e2e must be split into exactly 6 shards",
+	);
+	assert.match(
+		e2eJob,
+		/playwright install --with-deps chromium/,
+		"e2e job must install playwright chromium",
+	);
+	const e2eStep = splitJobSteps(e2eJob).find((s) =>
+		/e2e\s+--fully-parallel\s+--shard=/.test(s),
+	);
+	assert.ok(e2eStep, "e2e job must run e2e with --fully-parallel and --shard");
+	assert.doesNotMatch(
+		e2eStep,
+		/^\s*if:/m,
+		"e2e run step must never be conditional",
+	);
+	const shardTotal = e2eStep.match(
+		/e2e\s+--fully-parallel\s+--shard=\$\{\{\s*matrix\.shard\s*\}\}\/(\d+)/,
+	);
+	assert.ok(shardTotal, "e2e must run with --fully-parallel and --shard=<n>/6");
 	assert.equal(
-		existsSync(join(repoRoot, ".github/workflows/e2e.yml")),
-		false,
-		"e2e.yml must stay removed: the E2E suite runs locally, not in CI",
+		shardList[1].split(",").length,
+		Number(shardTotal[1]),
+		"shard matrix size must equal the --shard total",
 	);
+
+	for (const path of [
+		".github/workflows/ci.yml",
+		".github/workflows/quality.yml",
+		".github/workflows/deploy-staging.yml",
+	]) {
+		assert.doesNotMatch(
+			stripComments(readFileSync(join(repoRoot, path), "utf8")),
+			/playwright|--shard|apps\/e2e|filter e2e|e2e\.yml/i,
+			`${path} must not run the e2e suite (main PRs and production deploy only)`,
+		);
+	}
 });
 
-test("prod deploy is gated on uncached quality only (e2e runs locally before shipping)", () => {
+test("e2e-smoke workflow gates PRs to develop on 1 runner without secrets and every e2e:smoke spec exists", () => {
+	assert.equal(
+		existsSync(e2eSmokePath),
+		true,
+		"missing .github/workflows/e2e-smoke.yml",
+	);
+	const raw = readFileSync(e2eSmokePath, "utf8");
+	const code = stripComments(raw);
+
+	assert.match(
+		code,
+		/pull_request:\s*\n\s*branches:\s*\[develop\]\s*\n\s*paths-ignore:\s*\["plans\/\*\*\/\*\.md",\s*"plans\/reports\/\*\*\/\*\.html"\]/,
+		"e2e-smoke.yml pull_request must target [develop] and ignore only plans markdown/html reports",
+	);
+	assert.doesNotMatch(
+		code,
+		/branches:\s*\[[^\]]*\b(main|staging)\b/,
+		"e2e-smoke.yml must target only develop (never main or staging)",
+	);
+	assert.doesNotMatch(
+		code,
+		/paths-ignore:[^\n]*(?:\bdocs\/|["'\s]\*\*\/\*\.md|["'\s]\*\.md)/,
+		"e2e-smoke.yml paths-ignore must never ignore docs/** or generic *.md",
+	);
+	assert.doesNotMatch(
+		code,
+		/pull_request_target/,
+		"e2e-smoke.yml must never use pull_request_target (fork PR escalation)",
+	);
+	assert.doesNotMatch(
+		code,
+		/^\s*push:/m,
+		"e2e-smoke.yml must not declare a push trigger (keep deploy-staging.yml fast)",
+	);
+	assertReadOnlyWorkflowPermissions(code, "e2e-smoke.yml");
+	assert.match(
+		code,
+		/^concurrency:\s*\n\s*group:\s*e2e-smoke-\$\{\{\s*github\.workflow\s*\}\}-\$\{\{\s*github\.ref\s*\}\}\s*\n\s*cancel-in-progress:\s*true\s*$/m,
+		"e2e-smoke.yml concurrency must cancel superseded PR runs",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bsecrets\b/,
+		"e2e-smoke.yml must never reference or accept secrets",
+	);
+	assert.doesNotMatch(
+		code,
+		/continue-on-error/,
+		"e2e-smoke.yml must never use continue-on-error",
+	);
+
+	const smokeJob = extractJobBlock(code, "e2e-smoke");
+	assert.ok(smokeJob, "e2e-smoke.yml must declare an e2e-smoke job");
+	assert.doesNotMatch(
+		smokeJob,
+		/^ {4}if:/m,
+		"e2e-smoke job must never declare job-level if:",
+	);
+	assert.match(
+		smokeJob,
+		/^\s*runs-on:\s*ubuntu-latest\s*$/m,
+		"e2e-smoke job must run on ubuntu-latest",
+	);
+	assert.match(
+		smokeJob,
+		/^\s*timeout-minutes:\s*12\s*$/m,
+		"e2e-smoke job must enforce timeout-minutes: 12",
+	);
+	assert.doesNotMatch(
+		smokeJob,
+		/\bmatrix:|--shard\b/,
+		"e2e-smoke job must run on a single runner without sharding",
+	);
+	assert.match(
+		smokeJob,
+		/uses:\s*\.\/\.github\/actions\/setup-workspace/,
+		"e2e-smoke job must reuse setup-workspace composite action",
+	);
+
+	const fullE2eCacheKey = stripComments(readFileSync(e2ePath, "utf8")).match(
+		/^\s*key:\s*(playwright-\S+)\s*$/m,
+	)?.[1];
+	const smokeCacheKey = smokeJob.match(/^\s*key:\s*(playwright-\S+)\s*$/m)?.[1];
+	assert.ok(
+		fullE2eCacheKey,
+		"e2e.yml must declare a playwright browser cache key",
+	);
+	assert.equal(
+		smokeCacheKey,
+		fullE2eCacheKey,
+		"e2e-smoke.yml must share the exact ~/.cache/ms-playwright cache key with e2e.yml",
+	);
+	assert.match(
+		smokeJob,
+		/path:\s*~\/\.cache\/ms-playwright/,
+		"e2e-smoke.yml must cache ~/.cache/ms-playwright",
+	);
+	assert.match(
+		smokeJob,
+		/playwright install --with-deps chromium/,
+		"e2e-smoke job must install playwright chromium",
+	);
+
+	const steps = splitJobSteps(smokeJob);
+	const smokeRunStep = steps.find((s) =>
+		/pnpm --filter e2e (?:run )?e2e:smoke\b/.test(s),
+	);
+	assert.ok(
+		smokeRunStep,
+		"e2e-smoke job must invoke pnpm --filter e2e run e2e:smoke",
+	);
+	assert.doesNotMatch(
+		smokeRunStep,
+		/^\s*if:/m,
+		"e2e-smoke run step must never be conditional",
+	);
+
+	const uploadStep = steps.find((s) => /actions\/upload-artifact@v7\b/.test(s));
+	assert.ok(
+		uploadStep,
+		"e2e-smoke job must upload Playwright report artifacts on failure",
+	);
+	assert.match(
+		uploadStep,
+		/^\s*if:\s*failure\(\)\s*$/m,
+		"e2e-smoke upload-artifact step must run only on failure()",
+	);
+	assert.match(
+		uploadStep,
+		/^\s*retention-days:\s*7\s*$/m,
+		"e2e-smoke upload-artifact retention-days must be 7",
+	);
+
+	const e2ePkg = JSON.parse(
+		readFileSync(join(repoRoot, "apps/e2e/package.json"), "utf8"),
+	);
+	const smokeScript = String(e2ePkg.scripts?.["e2e:smoke"] ?? "");
+	assert.match(
+		smokeScript,
+		/^playwright test\s+/,
+		"apps/e2e/package.json must define single-source e2e:smoke script starting with 'playwright test '",
+	);
+	const specArgs = smokeScript
+		.replace(/^playwright test\s+/, "")
+		.trim()
+		.split(/\s+/)
+		.filter((token) => !token.startsWith("-"));
+	const expectedSmokeSpecs = [
+		"specs/login.smoke.spec.ts",
+		"specs/signup-ui-smoke.spec.ts",
+		"specs/no-service-worker.spec.ts",
+		"specs/student-portal-provisioning.spec.ts",
+		"specs/student-wrong-role-redirect.spec.ts",
+		"specs/student-auth-resilience.spec.ts",
+		"specs/vocab-srs.spec.ts",
+	];
+	assert.deepEqual(
+		specArgs,
+		expectedSmokeSpecs,
+		"apps/e2e/package.json e2e:smoke must list the exact 7 smoke specs",
+	);
+	for (const specRelPath of specArgs) {
+		assert.equal(
+			existsSync(join(repoRoot, "apps/e2e", specRelPath)),
+			true,
+			`e2e:smoke spec missing on disk: apps/e2e/${specRelPath}`,
+		);
+	}
+});
+
+test("prod deploy is gated on uncached quality and the reusable e2e workflow", () => {
 	const raw = readFileSync(deployPath, "utf8");
 	const code = stripComments(raw);
 
+	const e2eCaller = extractJobBlock(code, "e2e");
+	assert.ok(e2eCaller, "deploy.yml must declare an e2e caller job");
 	assert.doesNotMatch(
-		code,
-		/^ {2}e2e:/m,
-		"deploy.yml must not declare an e2e job (e2e runs locally before ak-ship)",
+		e2eCaller,
+		/^ {4}if:/m,
+		"deploy.yml e2e job must never declare job-level if: (a skipped job satisfies needs)",
+	);
+	assert.match(
+		e2eCaller,
+		/^\s*uses:\s*\.\/\.github\/workflows\/e2e\.yml\s*$/m,
+		"deploy.yml e2e job must reuse ./.github/workflows/e2e.yml",
 	);
 	assert.doesNotMatch(
-		code,
-		/workflows\/e2e\.yml/,
-		"deploy.yml must not call the reusable e2e workflow",
+		e2eCaller,
+		/^\s*secrets:/m,
+		"deploy.yml e2e job must never receive prod secrets",
 	);
 	assert.doesNotMatch(
 		code,
@@ -708,8 +1100,8 @@ test("prod deploy is gated on uncached quality only (e2e runs locally before shi
 	assert.ok(needs, "prod deploy job must declare needs");
 	assert.deepEqual(
 		needs[1].split(",").map((d) => d.trim()),
-		["quality"],
-		"prod deploy must need exactly quality",
+		["quality", "e2e"],
+		"prod deploy must need exactly quality and e2e",
 	);
 	assert.doesNotMatch(
 		deployJob,
@@ -728,8 +1120,61 @@ test("prod deploy is gated on uncached quality only (e2e runs locally before shi
 	);
 	assert.doesNotMatch(
 		code,
-		/seed-vocab-library|seedVocabLibrary|vocab_library/,
-		"deploy.yml must never seed built-in vocab library while production license gate is closed (#573)",
+		/seed-vocab-library|seedVocabLibrary|vocab_library|seed-study-packs|seedStudyPacks/,
+		"deploy.yml must never seed built-in vocab library or study packs while production license gate is closed (#573, #702)",
+	);
+	assert.match(
+		code,
+		/pnpm alchemy deploy --stage prod \$\{\{ inputs\.dry_run && '--dry-run' \|\| '--yes' \}\}/,
+		"a prod push has no dry_run input and must keep applying with --yes",
+	);
+	const postDeploySteps = code
+		.slice(code.indexOf("- name: Deploy to Cloudflare"))
+		.split(/^\s*- name: /m)
+		.slice(2);
+	assert.ok(
+		postDeploySteps.length > 0,
+		"expected steps after the deploy step in deploy.yml",
+	);
+	for (const step of postDeploySteps) {
+		assert.match(
+			step,
+			/^.*\n\s*if: \$\{\{ !inputs\.dry_run \}\}/,
+			`step after deploy must skip on dry-run in deploy.yml: ${step.split("\n")[0]}`,
+		);
+	}
+
+	const deploySteps = splitJobSteps(deployJob);
+	const profileIdx = deploySteps.findIndex((s) =>
+		/name:\s*Smoke check profile\b/.test(s),
+	);
+	const discordIdx = deploySteps.findIndex((s) =>
+		/name:\s*Notify Discord release changelog\b/.test(s),
+	);
+	assert.ok(
+		profileIdx >= 0 &&
+			discordIdx > profileIdx &&
+			discordIdx === deploySteps.length - 1,
+		"prod Discord notify step must run last in deploy job after Smoke check profile",
+	);
+	const discordStep = deploySteps[discordIdx];
+	assert.match(
+		discordStep,
+		/timeout-minutes:\s*\d+/,
+		"prod Discord notify step must declare timeout-minutes",
+	);
+	assert.match(
+		discordStep,
+		/node scripts\/notify-discord-changelog\.mjs --stage prod\b/,
+		"prod Discord notify step must run notify-discord-changelog.mjs --stage prod",
+	);
+	const discordEnvKeys = [...discordStep.matchAll(/^ {10}([A-Z0-9_]+):/gm)].map(
+		(m) => m[1],
+	);
+	assert.deepEqual(
+		discordEnvKeys,
+		["DISCORD_WEBHOOK_URL"],
+		"prod Discord notify step must follow least-privilege and receive only DISCORD_WEBHOOK_URL",
 	);
 
 	const alchemyRaw = readFileSync(alchemyPath, "utf8");
@@ -740,5 +1185,1057 @@ test("prod deploy is gated on uncached quality only (e2e runs locally before shi
 		alchemyCode,
 		/\bimportFiles\b/,
 		"packages/infra/alchemy.run.ts must not use D1 importFiles (would bypass production license gate)",
+	);
+});
+
+test("state-migrate.yml triggers only on manual workflow_dispatch with read permissions and serialized concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/state-migrate.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"state-migrate.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"state-migrate.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"state-migrate.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "state-migrate.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'prod'\s*&&\s*'production'\s*\|\|\s*'staging'\s*\}\}/,
+		"state-migrate.yml must share the exact deploy concurrency group for stage serialization",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"state-migrate.yml must never cancel in-progress migrations",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"state-migrate.yml must never upload state as an artifact (contains plaintext secrets in memory)",
+	);
+});
+
+test("audit-663.yml triggers only on manual workflow_dispatch, is read-only, and shares deploy serialization", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/audit-663.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"audit-663.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"audit-663.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"audit-663.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "audit-663.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'prod'\s*&&\s*'production'\s*\|\|\s*'staging'\s*\}\}/,
+		"audit-663.yml must share the exact deploy concurrency group for stage serialization",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"audit-663.yml must never cancel in-progress audit runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'prod'\s*&&\s*'production'\s*\|\|\s*'staging'\s*\}\}/,
+		"audit-663.yml must map stage to the matching GitHub Environment",
+	);
+	// Read-only tuyệt đối: không được xuất hiện cờ ghi của script audit ở bất
+	// kỳ đâu trong cấu hình thực thi (comments đã strip).
+	assert.doesNotMatch(
+		code,
+		/apply/,
+		"audit-663.yml must never pass the write flag or any write mode to the audit script",
+	);
+	// Pin exact command line (invariant chỉ dẫn, khớp style test lân cận):
+	// step chạy đúng script audit ở chế độ đọc, không thêm lệnh nào khác.
+	assert.match(
+		code,
+		/pnpm exec tsx scripts\/audit-663-orphan-materials\.ts --d1 --d1-stage "\$\{\{ inputs\.stage \}\}"/,
+		"audit-663.yml must run exactly the read-only audit command (no extra commands in the run step)",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"audit-663.yml must never upload audit output as an artifact",
+	);
+	// Chỉ đúng 2 secrets Cloudflare được tham chiếu — không secret nào khác.
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		"audit-663.yml may only reference the two Cloudflare environment secrets",
+	);
+});
+
+test("audit-1084.yml triggers only on manual workflow_dispatch, is read-only, masks org IDs, and shares deploy serialization", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/audit-1084.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"audit-1084.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"audit-1084.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"audit-1084.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "audit-1084.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'prod'\s*&&\s*'production'\s*\|\|\s*'staging'\s*\}\}/,
+		"audit-1084.yml must share the exact deploy concurrency group for stage serialization",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"audit-1084.yml must never cancel in-progress audit runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'prod'\s*&&\s*'production'\s*\|\|\s*'staging'\s*\}\}/,
+		"audit-1084.yml must map stage to the matching GitHub Environment",
+	);
+	assert.doesNotMatch(
+		code,
+		/apply/,
+		"audit-1084.yml must never pass or mention any write mode",
+	);
+	assert.match(
+		code,
+		/pnpm exec tsx scripts\/audit-1084-study-pack-prompts\.ts --d1 --d1-stage "\$\{\{ inputs\.stage \}\}" --public-logs/,
+		"audit-1084.yml must run exactly the read-only audit command with --public-logs",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"audit-1084.yml must never upload audit output as an artifact",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		"audit-1084.yml may only reference the two Cloudflare environment secrets",
+	);
+});
+
+test("cleanup-step-ielts.yml triggers only on manual workflow_dispatch, grants read permissions, and shares staging concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/cleanup-step-ielts.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"cleanup-step-ielts.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"cleanup-step-ielts.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"cleanup-step-ielts.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "cleanup-step-ielts.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-staging/,
+		"cleanup-step-ielts.yml must share deploy-staging concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"cleanup-step-ielts.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*staging/,
+		"cleanup-step-ielts.yml must target staging environment",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"cleanup-step-ielts.yml must never upload artifacts containing sensitive data",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		"cleanup-step-ielts.yml may only reference the two Cloudflare environment secrets",
+	);
+});
+
+test("promote-vocab-prod.yml triggers only on manual workflow_dispatch, enforces prod confirmation gate, and shares deploy concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/promote-vocab-prod.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"promote-vocab-prod.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"promote-vocab-prod.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"promote-vocab-prod.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "promote-vocab-prod.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.mode\s*==\s*'audit-staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"promote-vocab-prod.yml must share deploy-staging/deploy-production concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"promote-vocab-prod.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.mode\s*==\s*'audit-staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"promote-vocab-prod.yml must route audit-staging to staging env and dry-run/apply to production env",
+	);
+	assert.match(
+		code,
+		/--public-logs/,
+		"promote-vocab-prod.yml must always pass --public-logs on this public repo",
+	);
+	assert.match(
+		code,
+		/--allow-prod\s+--confirm-prod\s+"\$CONFIRM_PROD"/,
+		"promote-vocab-prod.yml must require explicit --allow-prod and --confirm-prod for apply mode",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"promote-vocab-prod.yml must never upload artifacts containing backup data",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		"promote-vocab-prod.yml may only reference the two Cloudflare environment secrets",
+	);
+});
+
+test("import-listening-staging.yml triggers only on manual workflow_dispatch, enforces staging gate, and shares staging concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/import-listening-staging.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"import-listening-staging.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"import-listening-staging.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"import-listening-staging.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "import-listening-staging.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-staging/,
+		"import-listening-staging.yml must share deploy-staging concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"import-listening-staging.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*staging/,
+		"import-listening-staging.yml must target staging environment only",
+	);
+	assert.match(
+		code,
+		/--public-logs/,
+		"import-listening-staging.yml must pass --public-logs",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"import-listening-staging.yml must never upload artifacts containing sensitive data",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		"import-listening-staging.yml may only reference the two Cloudflare environment secrets",
+	);
+});
+
+test("sync-study-pack-audio-staging.yml triggers only on manual workflow_dispatch, enforces staging gate, and shares staging concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/sync-study-pack-audio-staging.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"sync-study-pack-audio-staging.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"sync-study-pack-audio-staging.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"sync-study-pack-audio-staging.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "sync-study-pack-audio-staging.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-staging/,
+		"sync-study-pack-audio-staging.yml must share deploy-staging concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"sync-study-pack-audio-staging.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*staging/,
+		"sync-study-pack-audio-staging.yml must target staging environment only",
+	);
+	assert.match(
+		code,
+		/CONFIRM_STAGE/,
+		"sync-study-pack-audio-staging.yml must enforce confirm_stage gate for apply mode",
+	);
+	assert.doesNotMatch(
+		code,
+		/--allow-prod/,
+		"sync-study-pack-audio-staging.yml must never pass --allow-prod",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"sync-study-pack-audio-staging.yml must never upload artifacts containing sensitive data",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		"sync-study-pack-audio-staging.yml may only reference the two Cloudflare environment secrets",
+	);
+});
+
+test("import-vocab-prod.yml triggers only on manual workflow_dispatch, enforces prod confirmation gate, and shares deploy concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/import-vocab-prod.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"import-vocab-prod.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"import-vocab-prod.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"import-vocab-prod.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "import-vocab-prod.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"import-vocab-prod.yml must share deploy-staging/deploy-production concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"import-vocab-prod.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"import-vocab-prod.yml must route staging to staging env and prod to production env",
+	);
+	assert.match(
+		code,
+		/--public-logs/,
+		"import-vocab-prod.yml must always pass --public-logs on this public repo",
+	);
+	assert.match(
+		code,
+		/--allow-prod\s+--confirm-prod\s+"\$CONFIRM_PROD"/,
+		"import-vocab-prod.yml must require explicit --allow-prod and --confirm-prod for prod apply mode",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"import-vocab-prod.yml must never upload artifacts containing backup data",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		"import-vocab-prod.yml may only reference the two Cloudflare environment secrets",
+	);
+});
+
+test("dedup-vocab-group-prod.yml triggers only on manual workflow_dispatch, enforces prod confirmation gate, and shares deploy concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/dedup-vocab-group-prod.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"dedup-vocab-group-prod.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"dedup-vocab-group-prod.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"dedup-vocab-group-prod.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "dedup-vocab-group-prod.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"dedup-vocab-group-prod.yml must share deploy-staging/deploy-production concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"dedup-vocab-group-prod.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"dedup-vocab-group-prod.yml must route staging to staging env and prod to production env",
+	);
+	assert.match(
+		code,
+		/--public-logs/,
+		"dedup-vocab-group-prod.yml must always pass --public-logs on this public repo",
+	);
+	assert.match(
+		code,
+		/--allow-prod\s+--confirm-prod\s+"\$CONFIRM_PROD"/,
+		"dedup-vocab-group-prod.yml must require explicit --allow-prod and --confirm-prod for prod apply mode",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"dedup-vocab-group-prod.yml must never upload artifacts containing backup data",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		"dedup-vocab-group-prod.yml may only reference the two Cloudflare environment secrets",
+	);
+});
+
+test("promote-study-packs-prod.yml triggers only on manual workflow_dispatch, enforces prod confirmation gate, and shares deploy concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/promote-study-packs-prod.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"promote-study-packs-prod.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"promote-study-packs-prod.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"promote-study-packs-prod.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "promote-study-packs-prod.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.mode\s*==\s*'audit-staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"promote-study-packs-prod.yml must share deploy-staging/deploy-production concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"promote-study-packs-prod.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.mode\s*==\s*'audit-staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"promote-study-packs-prod.yml must route audit-staging to staging env and dry-run/apply to production env",
+	);
+	assert.match(
+		code,
+		/--public-logs/,
+		"promote-study-packs-prod.yml must always pass --public-logs on this public repo",
+	);
+	assert.match(
+		code,
+		/--allow-prod\s+--confirm-prod\s+"\$CONFIRM_PROD"/,
+		"promote-study-packs-prod.yml must require explicit --allow-prod and --confirm-prod for apply mode",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"promote-study-packs-prod.yml must never upload artifacts containing backup data",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		"promote-study-packs-prod.yml may only reference the two Cloudflare environment secrets",
+	);
+});
+
+test("restructure-class-syllabus-prod.yml triggers only on manual workflow_dispatch, enforces prod confirmation gate, and shares deploy concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/restructure-class-syllabus-prod.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"restructure-class-syllabus-prod.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"restructure-class-syllabus-prod.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"restructure-class-syllabus-prod.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(
+		code,
+		"restructure-class-syllabus-prod.yml",
+	);
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"restructure-class-syllabus-prod.yml must share deploy-staging/deploy-production concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"restructure-class-syllabus-prod.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"restructure-class-syllabus-prod.yml must route staging to staging env and prod to production env",
+	);
+	assert.match(
+		code,
+		/--public-logs/,
+		"restructure-class-syllabus-prod.yml must always pass --public-logs on this public repo",
+	);
+	assert.match(
+		code,
+		/--allow-prod\s+--confirm-prod\s+"\$CONFIRM_PROD"/,
+		"restructure-class-syllabus-prod.yml must require explicit --allow-prod and --confirm-prod for prod apply mode",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"restructure-class-syllabus-prod.yml must never upload artifacts containing backup data",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		"restructure-class-syllabus-prod.yml may only reference the two Cloudflare environment secrets",
+	);
+});
+
+test("backfill-vocab-images.yml triggers only on manual workflow_dispatch, enforces prod confirmation gate, and shares deploy concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/backfill-vocab-images.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"backfill-vocab-images.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"backfill-vocab-images.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"backfill-vocab-images.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "backfill-vocab-images.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"backfill-vocab-images.yml must share deploy-staging/deploy-production concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"backfill-vocab-images.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"backfill-vocab-images.yml must route staging to staging env and prod to production env",
+	);
+	assert.match(
+		code,
+		/--public-logs/,
+		"backfill-vocab-images.yml must always pass --public-logs on this public repo",
+	);
+	assert.match(
+		code,
+		/--allow-prod\s+--confirm-prod\s+"\$CONFIRM_PROD"/,
+		"backfill-vocab-images.yml must require explicit --allow-prod and --confirm-prod for prod apply mode",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"backfill-vocab-images.yml must never upload artifacts containing backup data",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		[
+			"secrets.CLOUDFLARE_ACCOUNT_ID",
+			"secrets.CLOUDFLARE_API_TOKEN",
+			"secrets.GLM_API_KEY",
+		],
+		"backfill-vocab-images.yml may only reference Cloudflare + GLM_API_KEY environment secrets",
+	);
+});
+
+test("backfill-vocab-audio.yml triggers only on manual workflow_dispatch, enforces prod confirmation gate, and shares deploy concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/backfill-vocab-audio.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"backfill-vocab-audio.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"backfill-vocab-audio.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"backfill-vocab-audio.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "backfill-vocab-audio.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"backfill-vocab-audio.yml must share deploy-staging/deploy-production concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"backfill-vocab-audio.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"backfill-vocab-audio.yml must route staging to staging env and prod to production env",
+	);
+	assert.match(
+		code,
+		/--public-logs/,
+		"backfill-vocab-audio.yml must always pass --public-logs on this public repo",
+	);
+	assert.match(
+		code,
+		/--allow-prod\s+--confirm-prod\s+"\$CONFIRM_PROD"/,
+		"backfill-vocab-audio.yml must require explicit --allow-prod and --confirm-prod for prod apply mode",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"backfill-vocab-audio.yml must never upload artifacts containing backup data",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		[
+			"secrets.CLOUDFLARE_ACCOUNT_ID",
+			"secrets.CLOUDFLARE_API_TOKEN",
+			"secrets.VIENEU_API_KEY",
+		],
+		"backfill-vocab-audio.yml may only reference Cloudflare + VIENEU_API_KEY environment secrets",
+	);
+});
+
+test("provision-admin.yml triggers only on manual workflow_dispatch, enforces prod & secret-only password gates, and shares deploy concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/provision-admin.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"provision-admin.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"provision-admin.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"provision-admin.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "provision-admin.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"provision-admin.yml must share deploy-staging/deploy-production concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"provision-admin.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"provision-admin.yml must route staging to staging env and prod to production env",
+	);
+	assert.match(
+		code,
+		/--public-logs/,
+		"provision-admin.yml must always pass --public-logs on this public repo",
+	);
+	assert.match(
+		code,
+		/--allow-prod\s+--confirm-prod\s+"\$CONFIRM_PROD"/,
+		"provision-admin.yml must require explicit --allow-prod and --confirm-prod for prod apply mode",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"provision-admin.yml must never upload artifacts containing backup data",
+	);
+	assert.doesNotMatch(
+		code,
+		/inputs\.[a-zA-Z0-9_-]*password/i,
+		"provision-admin.yml must never accept a password as a workflow input",
+	);
+	assert.doesNotMatch(
+		code,
+		/--password/,
+		"provision-admin.yml must never pass a --password CLI flag",
+	);
+	assert.match(
+		code,
+		/display_name:\s*\n(?:[^\n]*\n)*?\s*default:\s*""/,
+		"provision-admin.yml display_name must default to empty string so existing admin names are preserved",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		[
+			"secrets.ADMIN_BOOTSTRAP_PASSWORD",
+			"secrets.CLOUDFLARE_ACCOUNT_ID",
+			"secrets.CLOUDFLARE_API_TOKEN",
+		],
+		"provision-admin.yml may only reference Cloudflare + ADMIN_BOOTSTRAP_PASSWORD environment secrets",
+	);
+});
+
+test("seed-wiktionary-vi.yml triggers only on manual workflow_dispatch, enforces prod confirmation gate, and shares deploy concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/seed-wiktionary-vi.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"seed-wiktionary-vi.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"seed-wiktionary-vi.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"seed-wiktionary-vi.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "seed-wiktionary-vi.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"seed-wiktionary-vi.yml must share deploy-staging/deploy-production concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"seed-wiktionary-vi.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"seed-wiktionary-vi.yml must route staging to staging env and prod to production env",
+	);
+	assert.match(
+		code,
+		/mode:\s*\n(?:[^\n]*\n)*?\s*default:\s*dry-run/,
+		"seed-wiktionary-vi.yml must default to dry-run mode",
+	);
+	assert.match(
+		code,
+		/--public-logs/,
+		"seed-wiktionary-vi.yml must always pass --public-logs on this public repo",
+	);
+	assert.match(
+		code,
+		/--allow-prod\s+--confirm-prod\s+"\$CONFIRM_PROD"/,
+		"seed-wiktionary-vi.yml must require explicit --allow-prod and --confirm-prod for prod apply mode",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"seed-wiktionary-vi.yml must never upload artifacts",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		"seed-wiktionary-vi.yml may only reference the two Cloudflare environment secrets",
+	);
+});
+
+test("sync-class-sessions-prod.yml triggers only on manual workflow_dispatch, enforces prod confirmation gate, and shares deploy concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/sync-class-sessions-prod.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"sync-class-sessions-prod.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"sync-class-sessions-prod.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"sync-class-sessions-prod.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "sync-class-sessions-prod.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"sync-class-sessions-prod.yml must share deploy-staging/deploy-production concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"sync-class-sessions-prod.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"sync-class-sessions-prod.yml must route staging to staging env and prod to production env",
+	);
+	assert.match(
+		code,
+		/mode:\s*\n(?:[^\n]*\n)*?\s*default:\s*dry-run/,
+		"sync-class-sessions-prod.yml mode must default to dry-run",
+	);
+	assert.match(
+		code,
+		/mark_past_completed:\s*\n(?:[^\n]*\n)*?\s*default:\s*true/,
+		"sync-class-sessions-prod.yml mark_past_completed must default to true",
+	);
+	assert.match(
+		code,
+		/sync_syllabus_status:\s*\n(?:[^\n]*\n)*?\s*default:\s*true/,
+		"sync-class-sessions-prod.yml sync_syllabus_status must default to true",
+	);
+	assert.match(
+		code,
+		/--public-logs/,
+		"sync-class-sessions-prod.yml must always pass --public-logs on this public repo",
+	);
+	assert.match(
+		code,
+		/--allow-prod\s+--confirm-prod\s+"\$CONFIRM_PROD"/,
+		"sync-class-sessions-prod.yml must require explicit --allow-prod and --confirm-prod for prod apply mode",
+	);
+	assert.match(
+		code,
+		/pnpm exec tsx scripts\/sync-class-sessions-prod\.ts/,
+		"sync-class-sessions-prod.yml must execute scripts/sync-class-sessions-prod.ts",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"sync-class-sessions-prod.yml must never upload artifacts containing backup data",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		"sync-class-sessions-prod.yml may only reference the two Cloudflare environment secrets",
+	);
+});
+
+test("repair-missing-option-banks.yml is manual, defaults to a read-only audit, and gates prod writes", () => {
+	const name = "repair-missing-option-banks.yml";
+	const code = stripComments(
+		readFileSync(join(repoRoot, ".github/workflows", name), "utf8"),
+	);
+
+	assert.doesNotMatch(
+		code,
+		/\b(?:push|pull_request|schedule):/,
+		`${name} must never trigger automatically`,
+	);
+	assert.match(code, /\bworkflow_dispatch:/);
+	assertReadOnlyWorkflowPermissions(code, name);
+	assert.match(
+		code,
+		/\n {6}mode:\n(?: {8,}[^\n]*\n)*? {8}default: audit\n/,
+		`${name} mode must default to audit`,
+	);
+	assert.match(
+		code,
+		/\n {6}show_titles:\n(?: {8,}[^\n]*\n)*? {8}default: false\n/,
+		`${name} must hide prompt titles unless requested`,
+	);
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		`${name} must share the deploy concurrency group`,
+	);
+	assert.match(code, /cancel-in-progress:\s*false/);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		`${name} must use the matching GitHub Environment`,
+	);
+	assert.match(
+		code,
+		/if \[ "\$CONFIRM_PROD" != "prod" \]; then[\s\S]*?exit 1[\s\S]*?--allow-prod --confirm-prod "\$CONFIRM_PROD"/,
+		`${name} must stop unconfirmed prod writes before passing --allow-prod`,
+	);
+	assert.doesNotMatch(
+		code.slice(code.indexOf("run: |")),
+		/\$\{\{/,
+		`${name} must pass inputs through env, never inline in the script`,
+	);
+	assert.doesNotMatch(code, /actions\/upload-artifact/);
+	assert.deepEqual(
+		[...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])].sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		`${name} may only reference the two Cloudflare environment secrets`,
 	);
 });

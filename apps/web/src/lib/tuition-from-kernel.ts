@@ -207,6 +207,7 @@ export interface RosterEnrollmentRef {
 	id: string;
 	classId: string;
 	studentId: string;
+	status?: string;
 }
 
 /** Per-student tuition debt scoped to ONE class's enrollments. */
@@ -242,7 +243,9 @@ export function rosterDebtByStudent(
 ): Map<string, RosterDebt> {
 	const eidToSid = new Map<string, string>();
 	for (const e of enrollments) {
-		if (e.classId === classId) eidToSid.set(e.id, e.studentId);
+		if (e.classId === classId && e.status !== "removed") {
+			eidToSid.set(e.id, e.studentId);
+		}
 	}
 	const acc = new Map<string, RosterDebt>();
 	for (const inv of invoices) {
@@ -268,14 +271,77 @@ export function rosterDebtByStudent(
 	return acc;
 }
 
+/** Ngưỡng "sắp hết gói" — cùng mốc warn của bảng gói buổi (≤4). */
+export const PACKAGE_ENDING_SOON_REMAINING = 4;
+
+/**
+ * Học viên có gói đang chạy và còn ≤4 buổi. Không có gói thì không tính.
+ */
+export function isPackageEndingSoon(
+	student: Pick<Student, "hasPackage" | "pkg">,
+): boolean {
+	return (
+		student.hasPackage &&
+		student.pkg.total > 0 &&
+		student.pkg.remaining <= PACKAGE_ENDING_SOON_REMAINING
+	);
+}
+
 /**
  * Students whose remaining sessions put them in a "Sắp hết" badge row of the
  * packages table: the table badges danger at ≤2 and warn at ≤4 with the same
  * label, so the KPI counts ≤4 to never contradict the table below it.
  * Students without a package (`hasPackage === false`) are never ending soon.
  */
-export function packagesEndingSoon(students: Student[]): number {
-	return students.filter((s) => s.hasPackage && s.pkg.remaining <= 4).length;
+export function packagesEndingSoon(
+	students: readonly Pick<Student, "hasPackage" | "pkg">[],
+): number {
+	return students.filter(isPackageEndingSoon).length;
+}
+
+export interface StudentAttentionSummary {
+	debtCount: number;
+	endingSoonCount: number;
+	attentionCount: number;
+	debtStudentIds: ReadonlySet<string>;
+	/** Dòng phụ trang Học viên. Không nhắc "nợ học phí" khi công nợ bằng 0. */
+	lead: string;
+}
+
+/**
+ * Bộ đếm «cần chú ý» trên /students (#962). Nợ học phí chỉ khi còn phải thu > 0
+ * (khớp Công nợ / Doanh thu), tách khỏi sắp hết gói. «Cần kiểm tra» trên bảng
+ * điều khiển là điểm danh và bài trễ — không phải bộ đếm tài chính này.
+ */
+export function summarizeStudentAttention(
+	students: readonly Pick<Student, "id" | "hasPackage" | "pkg">[],
+	invoices: readonly Pick<
+		Invoice,
+		"sid" | "amount" | "paidAmount" | "status"
+	>[],
+): StudentAttentionSummary {
+	const debtStudentIds = new Set<string>();
+	for (const invoice of invoices) {
+		if (invoiceRemaining(invoice) > 0) debtStudentIds.add(invoice.sid);
+	}
+	let debtCount = 0;
+	let endingSoonCount = 0;
+	let attentionCount = 0;
+	for (const student of students) {
+		const debt = debtStudentIds.has(student.id);
+		const endingSoon = isPackageEndingSoon(student);
+		if (debt) debtCount += 1;
+		if (endingSoon) endingSoonCount += 1;
+		if (debt || endingSoon) attentionCount += 1;
+	}
+	const parts: string[] = [];
+	if (debtCount > 0) parts.push(`${debtCount} nợ học phí`);
+	if (endingSoonCount > 0) parts.push(`${endingSoonCount} sắp hết gói`);
+	const lead =
+		parts.length === 0
+			? "Không có học viên nợ học phí hoặc sắp hết gói"
+			: `${attentionCount} cần chú ý (${parts.join(", ")})`;
+	return { debtCount, endingSoonCount, attentionCount, debtStudentIds, lead };
 }
 
 /** Một dòng trong bảng học phí theo lớp của hồ sơ học viên (#347). */
@@ -331,30 +397,45 @@ export function studentTuitionSummary(
 	invoices: Pick<Invoice, "sid" | "eid" | "amount" | "paidAmount" | "status">[],
 ): StudentTuitionSummary {
 	const classById = new Map(classes.map((c) => [c.id, c]));
-	// Một enrollment duy nhất cho mỗi (classId, studentId) — unique index bên
-	// server — nên tra được theo cả eid lẫn classId; enrollment trỏ lớp không
-	// còn trong `classes` bị bỏ qua (không có tên lớp để hiện).
+	// Một học viên có thể có enrollment `removed` trước đó rồi re-enroll trong
+	// cùng lớp — key theo từng enrollment id (`eid`) để không đè nhau.
 	type EnrollRef = RosterEnrollmentRef & { status: string };
 	const enrollmentByEid = new Map<string, EnrollRef>();
-	const enrollmentByClass = new Map<string, EnrollRef>();
+	const enrollmentsByClass = new Map<string, EnrollRef[]>();
 	for (const e of enrollments) {
 		if (e.studentId !== studentId || !classById.has(e.classId)) continue;
 		enrollmentByEid.set(e.id, e);
-		enrollmentByClass.set(e.classId, e);
+		const list = enrollmentsByClass.get(e.classId) ?? [];
+		list.push(e);
+		enrollmentsByClass.set(e.classId, list);
 	}
-	const acc = new Map<string, number>();
+	const paidByEid = new Map<string, number>();
+	const invoicedCountByEid = new Map<string, number>();
+	const unpaidByEid = new Map<string, number>();
 	let unlinkedPaid = 0;
 	for (const inv of invoices) {
 		if (inv.sid !== studentId) continue;
 		const enrollment = enrollmentByEid.get(inv.eid);
+		const received = invoiceReceived(inv);
 		if (!enrollment) {
-			unlinkedPaid += invoiceReceived(inv);
+			unlinkedPaid += received;
 			continue;
 		}
-		acc.set(
-			enrollment.classId,
-			(acc.get(enrollment.classId) ?? 0) + invoiceReceived(inv),
+		paidByEid.set(
+			enrollment.id,
+			(paidByEid.get(enrollment.id) ?? 0) + received,
 		);
+		invoicedCountByEid.set(
+			enrollment.id,
+			(invoicedCountByEid.get(enrollment.id) ?? 0) + 1,
+		);
+		if (inv.status !== "paid") {
+			const unpaid = Math.max(0, inv.amount - received);
+			unpaidByEid.set(
+				enrollment.id,
+				(unpaidByEid.get(enrollment.id) ?? 0) + unpaid,
+			);
+		}
 	}
 	const classRows: StudentClassTuition[] = [];
 	let totalFee = 0;
@@ -362,28 +443,43 @@ export function studentTuitionSummary(
 	let totalRemaining = 0;
 	let countedClasses = 0;
 	for (const cls of classes) {
-		const enrollment = enrollmentByClass.get(cls.id);
-		if (!enrollment) continue;
-		const paid = acc.get(cls.id) ?? 0;
-		const fee = cls.tuitionFee;
-		const counted = enrollment.status === "active" && fee !== null;
-		const remaining = fee === null ? 0 : Math.max(0, fee - paid);
-		const overpaid = fee === null ? 0 : Math.max(0, paid - fee);
-		classRows.push({
-			classId: cls.id,
-			className: cls.name,
-			enrollmentStatus: enrollment.status,
-			fee,
-			paid,
-			remaining,
-			overpaid,
-			counted,
-		});
-		if (enrollment.status === "active" && fee !== null) {
-			countedClasses += 1;
-			totalFee += fee;
-			totalPaid += paid;
-			totalRemaining += remaining;
+		const classEnrollments = enrollmentsByClass.get(cls.id) ?? [];
+		for (const enrollment of classEnrollments) {
+			const paid = paidByEid.get(enrollment.id) ?? 0;
+			const fee = cls.tuitionFee;
+			if (enrollment.status === "removed") {
+				if ((invoicedCountByEid.get(enrollment.id) ?? 0) === 0) continue;
+				classRows.push({
+					classId: cls.id,
+					className: cls.name,
+					enrollmentStatus: "removed",
+					fee,
+					paid,
+					remaining: unpaidByEid.get(enrollment.id) ?? 0,
+					overpaid: 0,
+					counted: false,
+				});
+				continue;
+			}
+			const counted = enrollment.status === "active" && fee !== null;
+			const remaining = fee === null ? 0 : Math.max(0, fee - paid);
+			const overpaid = fee === null ? 0 : Math.max(0, paid - fee);
+			classRows.push({
+				classId: cls.id,
+				className: cls.name,
+				enrollmentStatus: enrollment.status,
+				fee,
+				paid,
+				remaining,
+				overpaid,
+				counted,
+			});
+			if (enrollment.status === "active" && fee !== null) {
+				countedClasses += 1;
+				totalFee += fee;
+				totalPaid += paid;
+				totalRemaining += remaining;
+			}
 		}
 	}
 	return {

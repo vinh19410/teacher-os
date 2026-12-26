@@ -50,6 +50,7 @@ describe("Student VocabSuggestionList & suggestion repo (#363)", () => {
 				deckId: "deck-indep-1",
 				title: "TOEIC 600 Essential",
 				wordCount: 25,
+				groupName: null,
 				note: "Ôn trước thứ 7 nhé",
 				createdAt: "2026-10-19T00:00:00.000Z",
 			},
@@ -58,6 +59,7 @@ describe("Student VocabSuggestionList & suggestion repo (#363)", () => {
 				deckId: "deck-indep-2",
 				title: "IELTS Collocations",
 				wordCount: 15,
+				groupName: null,
 				note: null,
 				createdAt: "2026-10-19T01:00:00.000Z",
 			},
@@ -127,5 +129,40 @@ describe("Student VocabSuggestionList & suggestion repo (#363)", () => {
 				body: "{}",
 			}),
 		);
+	});
+
+	it("renders teacher group pill when item.groupName is set and omits it when null/blank", () => {
+		render(
+			<VocabSuggestionList
+				suggestions={[
+					{
+						id: "sug-1",
+						deckId: "deck-indep-1",
+						title: "Environment",
+						wordCount: 15,
+						groupName: "Ngữ pháp Nâng Cao",
+						note: "Ôn trước thứ 6",
+						createdAt: "2026-10-19T00:00:00.000Z",
+					},
+					{
+						id: "sug-2",
+						deckId: "deck-indep-2",
+						title: "Academic Verbs",
+						wordCount: 20,
+						groupName: "   ",
+						note: null,
+						createdAt: "2026-10-18T00:00:00.000Z",
+					},
+				]}
+				busyId={null}
+				errorMsg={null}
+				onAccept={vi.fn()}
+				onDismiss={vi.fn()}
+			/>,
+		);
+
+		const groupPill = screen.getByTestId("vocab-suggestion-group-sug-1");
+		expect(groupPill.textContent).toContain("Ngữ pháp Nâng Cao");
+		expect(screen.queryByTestId("vocab-suggestion-group-sug-2")).toBeNull();
 	});
 });

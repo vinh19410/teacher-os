@@ -1,6 +1,6 @@
 import { countWords } from "@teacher-os/api/lib/word-count";
 import { cn } from "@teacher-os/ui/lib/utils";
-import { useMemo, useRef } from "react";
+import { useMemo } from "react";
 
 /**
  * Footer sticky của take screen Writing (#304) — cùng khung + testid với
@@ -47,8 +47,6 @@ export function QuizEssayFooter({
 		() => formatEssayWordMilestone(wordCount, minWords),
 		[wordCount, minWords],
 	);
-	const announceRef = useRef<string>("");
-	if (announce !== null) announceRef.current = announce;
 
 	return (
 		<footer className="sticky bottom-0 z-20 border-border border-t bg-background/95 backdrop-blur">
@@ -73,7 +71,7 @@ export function QuizEssayFooter({
 					{minWords !== null && ` · tối thiểu ${minWords}`}
 				</p>
 				<span role="status" className="sr-only">
-					{announceRef.current}
+					{announce ?? ""}
 				</span>
 			</div>
 		</footer>

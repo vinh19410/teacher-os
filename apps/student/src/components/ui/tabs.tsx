@@ -1,3 +1,7 @@
+import {
+	createTabsSignature,
+	useScrollActiveTab,
+} from "@teacher-os/ui/hooks/use-scroll-active-tab";
 import { cn } from "@/lib/cn";
 
 export interface TabsProps {
@@ -6,6 +10,7 @@ export interface TabsProps {
 	onChange: (id: string) => void;
 	ariaLabel?: string;
 	testIdPrefix?: string;
+	disabled?: boolean;
 	className?: string;
 }
 
@@ -19,10 +24,17 @@ export function Tabs({
 	onChange,
 	ariaLabel,
 	testIdPrefix,
+	disabled,
 	className,
 }: TabsProps) {
+	const { tablistRef, activeTabRef } = useScrollActiveTab(
+		active,
+		createTabsSignature(tabs),
+	);
+
 	return (
 		<div
+			ref={tablistRef}
 			role="tablist"
 			aria-label={ariaLabel}
 			className={cn(
@@ -35,11 +47,13 @@ export function Tabs({
 					type="button"
 					role="tab"
 					key={t.id}
+					ref={t.id === active ? activeTabRef : undefined}
 					aria-selected={t.id === active}
+					disabled={disabled}
 					data-testid={testIdPrefix ? `${testIdPrefix}-${t.id}` : undefined}
 					onClick={() => onChange(t.id)}
 					className={cn(
-						"inline-flex h-full items-center justify-center whitespace-nowrap rounded-md border border-transparent px-3 font-medium text-sm outline-none transition-[color,box-shadow] focus-visible:ring-[3px] focus-visible:ring-ring/50",
+						"inline-flex h-full shrink-0 items-center justify-center whitespace-nowrap rounded-md border border-transparent px-3 font-medium text-sm outline-none transition-shadow focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
 						t.id === active
 							? "bg-background text-foreground shadow-sm dark:border-input dark:bg-input/30"
 							: "hover:text-foreground",

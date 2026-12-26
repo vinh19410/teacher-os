@@ -5,18 +5,30 @@ import {
 	useChildMatches,
 } from "@tanstack/react-router";
 import { formatInterval } from "@teacher-os/api/srs/format";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { buttonVariants } from "@teacher-os/ui/components/button";
 import { StudentShell } from "@/components/layout/student-shell";
 import Loader from "@/components/loader";
+import { Badge } from "@/components/ui/badge";
+import { formatVocabExample } from "@/components/vocab/vocab-example";
+import { parseSafeVocabEntityId } from "@/components/vocab/vocab-overview-helpers";
+import { VocabParaphrasePairsList } from "@/components/vocab/vocab-paraphrase-pairs-list";
+import { VocabWordAudioControl } from "@/components/vocab/vocab-pronunciation-buttons";
+import { VocabSynonymsList } from "@/components/vocab/vocab-synonyms-list";
+import { VocabWordImage } from "@/components/vocab/vocab-word-image";
 import { useStudentMe } from "@/lib/repos/student";
 import { useVocabSessionData } from "@/lib/repos/vocab";
 
 export const Route = createFileRoute("/_auth/practice/vocabulary/$deckId")({
-	validateSearch: (input: { course?: string }): { course?: string } => ({
-		course:
-			typeof input.course === "string" && input.course.trim().length > 0
-				? input.course.trim()
-				: undefined,
+	validateSearch: (input: {
+		course?: unknown;
+		group?: unknown;
+	}): { course?: string; group?: string } => ({
+		course: parseSafeVocabEntityId(input.course),
+		group: parseSafeVocabEntityId(input.group),
 	}),
 	component: VocabDeckRouteView,
 });
@@ -27,9 +39,17 @@ function VocabDeckRouteView() {
 	return <VocabDeckDetailPage />;
 }
 
-function VocabDeckDetailPage() {
+function formatPos(pos?: string | null): string | null {
+	const trimmed = pos?.trim();
+	if (!trimmed) return null;
+	return trimmed.startsWith("(") && trimmed.endsWith(")")
+		? trimmed
+		: `(${trimmed})`;
+}
+
+export function VocabDeckDetailPage() {
 	const { deckId } = Route.useParams();
-	const { course } = Route.useSearch();
+	const { course, group } = Route.useSearch();
 	const meQuery = useStudentMe();
 	const sessionQuery = useVocabSessionData(deckId);
 
@@ -54,15 +74,29 @@ function VocabDeckDetailPage() {
 						<Link
 							to="/practice/vocabulary/courses/$courseId"
 							params={{ courseId: course }}
-							className={buttonVariants({ variant: "outline", size: "sm" })}
+							data-testid="vocab-deck-back-link"
+							className={backButtonVariants()}
 						>
+							<BackButtonIcon />
 							Quay lại bài học trong khóa
+						</Link>
+					) : group ? (
+						<Link
+							to="/practice/vocabulary/groups/$groupId"
+							params={{ groupId: group }}
+							data-testid="vocab-deck-back-link"
+							className={backButtonVariants()}
+						>
+							<BackButtonIcon />
+							Quay lại nhóm từ vựng
 						</Link>
 					) : (
 						<Link
 							to="/practice/vocabulary"
-							className={buttonVariants({ variant: "outline", size: "sm" })}
+							data-testid="vocab-deck-back-link"
+							className={backButtonVariants()}
 						>
+							<BackButtonIcon />
 							Quay lại danh sách bộ từ
 						</Link>
 					)}
@@ -89,7 +123,16 @@ function VocabDeckDetailPage() {
 			: null;
 
 	const sessionSearch = (mode: "learn" | "review") =>
-		course ? { course, mode } : { mode };
+		course ? { course, mode } : group ? { group, mode } : { mode };
+
+	const lessonLabel =
+		typeof data.deck.lessonNumber === "number"
+			? `Buổi ${String(data.deck.lessonNumber).padStart(2, "0")}`
+			: null;
+	const topicLabel = data.deck.topic?.trim() ? data.deck.topic.trim() : null;
+	const deckMetaLine = [lessonLabel, topicLabel]
+		.filter((part): part is string => Boolean(part))
+		.join(" · ");
 
 	return (
 		<StudentShell userName={me?.student.name} userEmail={me?.user.email}>
@@ -101,17 +144,29 @@ function VocabDeckDetailPage() {
 								to="/practice/vocabulary/courses/$courseId"
 								params={{ courseId: course }}
 								data-testid="vocab-deck-back-link"
-								className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.15em] hover:text-primary"
+								className={backButtonVariants({ className: "mb-3" })}
 							>
-								← Bài học trong khóa
+								<BackButtonIcon />
+								Bài học trong khóa
+							</Link>
+						) : group ? (
+							<Link
+								to="/practice/vocabulary/groups/$groupId"
+								params={{ groupId: group }}
+								data-testid="vocab-deck-back-link"
+								className={backButtonVariants({ className: "mb-3" })}
+							>
+								<BackButtonIcon />
+								Nhóm từ vựng
 							</Link>
 						) : (
 							<Link
 								to="/practice/vocabulary"
 								data-testid="vocab-deck-back-link"
-								className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.15em] hover:text-primary"
+								className={backButtonVariants({ className: "mb-3" })}
 							>
-								← Danh sách bộ từ
+								<BackButtonIcon />
+								Danh sách bộ từ
 							</Link>
 						)}
 						<h1
@@ -120,6 +175,14 @@ function VocabDeckDetailPage() {
 						>
 							{data.deck.title}
 						</h1>
+						{deckMetaLine ? (
+							<p
+								data-testid="vocab-deck-meta"
+								className="mt-2 font-mono text-muted-foreground text-xs"
+							>
+								{deckMetaLine}
+							</p>
+						) : null}
 						{nextReviewIntervalLabel ? (
 							<p
 								data-testid="vocab-next-review-hint"
@@ -190,31 +253,101 @@ function VocabDeckDetailPage() {
 							Bộ từ này chưa có từ vựng nào.
 						</p>
 					) : (
-						<div className="divide-y divide-line">
-							{data.cards.map((card) => (
-								<div
-									key={card.id}
-									data-testid="vocab-deck-word-row"
-									className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 text-sm"
-								>
-									<div>
-										<span className="font-semibold text-foreground">
-											{card.word}
+						<div className="divide-y divide-border">
+							{data.cards.map((card) => {
+								const formattedPos = formatPos(card.pos);
+								const displayExample = formatVocabExample(card.example);
+								return (
+									<div
+										key={card.id}
+										data-testid="vocab-deck-word-row"
+										className="flex flex-wrap items-start justify-between gap-3 px-5 py-3.5 text-sm"
+									>
+										<div className="flex min-w-0 flex-1 items-start gap-3">
+											{card.hasImage ? (
+												<VocabWordImage
+													wordId={card.wordId}
+													alt={card.word}
+													hasImage={card.hasImage}
+													size="thumb"
+													lazy
+													testId={`vocab-deck-word-image-${card.wordId}`}
+												/>
+											) : null}
+											<div className="min-w-0 flex-1">
+												<div className="flex flex-wrap items-center gap-2">
+													<span className="font-semibold text-foreground">
+														{card.word}
+													</span>
+													<VocabWordAudioControl
+														wordId={card.wordId}
+														word={card.word}
+														lang={data.deck.lang}
+														hasAudio={card.hasAudio === true}
+														testIdPrefix={`vocab-deck-word-audio-${card.wordId}`}
+														variant="compact"
+														autoFetch={false}
+													/>
+													{card.entryType === "chunk" ? (
+														<Badge
+															variant="secondary"
+															data-testid="vocab-card-entry-type"
+														>
+															Chunk
+														</Badge>
+													) : card.entryType === "word" ? (
+														<Badge
+															variant="outline"
+															data-testid="vocab-card-entry-type"
+														>
+															Word
+														</Badge>
+													) : null}
+													{formattedPos ? (
+														<span
+															data-testid="vocab-card-pos"
+															className="font-mono text-muted-foreground text-xs"
+														>
+															{formattedPos}
+														</span>
+													) : null}
+													{card.ipa ? (
+														<span className="font-mono text-muted-foreground text-xs">
+															{card.ipa}
+														</span>
+													) : null}
+												</div>
+												<p className="mt-0.5 text-muted-foreground">
+													{card.translation}
+												</p>
+												{displayExample ? (
+													<p
+														data-testid="vocab-card-example"
+														className="mt-1 text-muted-foreground text-xs italic"
+													>
+														{displayExample}
+													</p>
+												) : null}
+												<VocabSynonymsList
+													synonyms={card.synonyms}
+													align="left"
+													testId={`vocab-deck-word-synonyms-${card.wordId}`}
+													className="mt-1.5"
+												/>
+												<VocabParaphrasePairsList
+													paraphrasePairs={card.paraphrasePairs}
+													align="left"
+													testId={`vocab-deck-word-paraphrase-pairs-${card.wordId}`}
+													className="mt-1.5"
+												/>
+											</div>
+										</div>
+										<span className="shrink-0 rounded-full rounded-md bg-muted px-2.5 py-0.5 font-mono text-[10px] text-muted-foreground uppercase">
+											{card.state === "new" ? "Mới" : `Level ${card.level}`}
 										</span>
-										{card.ipa ? (
-											<span className="ml-2 font-mono text-muted-foreground text-xs">
-												{card.ipa}
-											</span>
-										) : null}
-										<p className="mt-0.5 text-muted-foreground">
-											{card.translation}
-										</p>
 									</div>
-									<span className="rounded-full rounded-md bg-muted px-2.5 py-0.5 font-mono text-[10px] text-muted-foreground uppercase">
-										{card.state === "new" ? "Mới" : `Level ${card.level}`}
-									</span>
-								</div>
-							))}
+								);
+							})}
 						</div>
 					)}
 				</section>

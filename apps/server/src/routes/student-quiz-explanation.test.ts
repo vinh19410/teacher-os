@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import type {
 	AssignmentQuestion,
@@ -16,10 +17,9 @@ import { fillExplanationsFromCurrent, parseQuizQuestions } from "./student";
 
 const CORS_ORIGINS = ["http://localhost:8003"];
 const STUDENT_ORIGIN = "http://localhost:8003";
-const MIGRATIONS_DIR = new URL(
-	"../../../../packages/db/src/migrations",
-	import.meta.url,
-).pathname;
+const MIGRATIONS_DIR = fileURLToPath(
+	new URL("../../../../packages/db/src/migrations", import.meta.url).href,
+);
 
 const OWNER = { "x-test-user": "student" };
 const writeHeaders = {
@@ -168,6 +168,13 @@ describe("student review detail — giải thích đáp án (#358)", () => {
 			schedule: "T2 & T5 18:30–20:00",
 			sessionsDone: 0,
 			sessionsTotal: 20,
+			status: "active",
+		});
+		await libsql.insert(schema.enrollment).values({
+			id: "enr-1",
+			orgId: "org-1",
+			classId: "class-1",
+			studentId: "student-1",
 			status: "active",
 		});
 

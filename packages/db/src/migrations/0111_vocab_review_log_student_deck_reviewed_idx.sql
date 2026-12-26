@@ -1,0 +1,1 @@
+CREATE INDEX `vocab_review_log_student_deck_reviewed_idx` ON `vocab_review_log` (`student_id`,`deck_id`,`reviewed_at`);

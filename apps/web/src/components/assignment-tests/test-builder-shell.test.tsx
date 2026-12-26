@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 
 import { assignmentPromptUpdateSchema } from "@teacher-os/api/contracts";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -15,16 +22,26 @@ const submitFixture = {
 	reset: vi.fn(),
 };
 
+const uploadAudioMock = vi.fn();
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => vi.fn(),
 }));
 vi.mock("@/lib/use-kernel-form-submit", () => ({
 	useKernelFormSubmit: () => submitFixture,
 }));
+vi.mock("@/lib/repos/assignment-audio", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/repos/assignment-audio")>();
+	return {
+		...actual,
+		uploadAssignmentAudio: (...args: unknown[]) => uploadAudioMock(...args),
+	};
+});
 
 afterEach(() => {
 	cleanup();
 	submitFixture.run.mockReset();
+	uploadAudioMock.mockReset();
 });
 
 const questions = (count: number) =>
@@ -78,11 +95,26 @@ const promptEdit = {
 		index === 0 ? { ...q, explanation: "<p>Giải thích gốc câu 1</p>" } : q,
 	),
 };
+const promptL1 = {
+	...promptP1,
+	id: "prompt-l1",
+	skill: "listening",
+	part: "s1",
+	task: "s1",
+	type: "form",
+	genre: "form",
+	title: "Section 1 — Booking",
+	passage: "",
+	audioName: "sec1.mp3",
+	audioUrl: "",
+	hasAudio: true,
+	questions: questions(2),
+};
 
 vi.mock("@/lib/data-store", () => ({
 	useData: () => ({
 		data: {
-			assignmentPrompts: [promptP1, promptP2, promptP3, promptEdit],
+			assignmentPrompts: [promptP1, promptP2, promptP3, promptEdit, promptL1],
 			assignmentTests: [
 				{
 					id: "at-x",
@@ -384,4 +416,228 @@ describe("TestBuilderShell — Chỉnh sửa & Cập nhật đề bảo toàn ex
 			true,
 		);
 	}, 20_000);
+
+	it("Cập nhật đề KHÔNG sửa gì khi câu hỏi chỉ lệch null/undefined (#632)", async () => {
+		submitFixture.run.mockResolvedValue({
+			kind: "refreshed",
+			id: "prompt-edit",
+		});
+		const smallEditTest: KernelAssignmentTestRow = {
+			...editTest,
+			parts: [
+				{
+					testId: "at-1",
+					promptId: "prompt-edit",
+					part: "p1",
+					position: 0,
+					qStartOverride: null,
+				},
+			],
+		};
+		render(<TestBuilderShell mode="edit" test={smallEditTest} />);
+
+		fireEvent.click(screen.getByRole("button", { name: "Chỉnh sửa" }));
+		fireEvent.click(screen.getByRole("button", { name: "Cập nhật đề" }));
+
+		expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		const action = submitFixture.run.mock.calls[0]?.[0] as {
+			type: string;
+			promptId: string;
+			payload: Record<string, unknown>;
+		};
+		expect("questions" in action.payload).toBe(false);
+	}, 20_000);
+});
+
+describe("TestBuilderShell — rollback state khi persistParts thất bại (#633)", () => {
+	it("gỡ part bị từ chối 409 definite-failure → slot hoàn nguyên về prompt cũ", async () => {
+		submitFixture.run.mockResolvedValue({
+			kind: "definite-failure",
+			status: 409,
+		});
+		render(<TestBuilderShell mode="edit" test={editTest} />);
+
+		expect(screen.getByText("Passage 1 — Stepwells")).toBeDefined();
+
+		const removeBtn = screen.getByRole("button", { name: "Gỡ khỏi test" });
+		fireEvent.click(removeBtn);
+
+		expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		await waitFor(() => {
+			// Do rollback, "Passage 1 — Stepwells" vẫn tồn tại trong outline
+			expect(screen.getByText("Passage 1 — Stepwells")).toBeDefined();
+		});
+	});
+
+	it("gán part bị từ chối 409 definite-failure → slot hoàn nguyên về trống", async () => {
+		submitFixture.run.mockResolvedValue({
+			kind: "definite-failure",
+			status: 409,
+		});
+		render(<TestBuilderShell mode="edit" test={editTest} />);
+
+		const pickButtons = screen.getAllByRole("button", {
+			name: "Chọn từ ngân hàng",
+		});
+		const firstPick = pickButtons[0];
+		if (!firstPick) throw new Error("pick button not found");
+		fireEvent.click(firstPick);
+		const promptOption = screen.getByText("Passage 2 — Glass");
+		fireEvent.click(promptOption);
+
+		expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		await waitFor(() => {
+			// Do rollback, Passage 2 vẫn là slot trống với nút Chọn từ ngân hàng
+			expect(
+				screen.getAllByRole("button", { name: "Chọn từ ngân hàng" }).length,
+			).toBe(2);
+		});
+	});
+
+	it("gỡ part trả outcome-unknown → KHÔNG rollback state (chờ reconcile)", async () => {
+		submitFixture.run.mockResolvedValue({
+			kind: "outcome-unknown",
+		});
+		render(<TestBuilderShell mode="edit" test={editTest} />);
+
+		const removeBtn = screen.getByRole("button", { name: "Gỡ khỏi test" });
+		fireEvent.click(removeBtn);
+
+		expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		await act(async () => {});
+		// Không rollback → slot 1 trở thành trống
+		expect(screen.queryByText("Passage 1 — Stepwells")).toBeNull();
+	});
+
+	it("tạo đề Speaking từ composer trong Full Test Builder: giữ wordBank qua slot, bỏ qua confirm khi chỉ có wordBank", () => {
+		render(<TestBuilderShell mode="create" />);
+		// Chuyển Preset của bộ đề sang Academic IELTS Speaking
+		fireEvent.change(screen.getByLabelText("Preset"), {
+			target: { value: "Academic IELTS Speaking" },
+		});
+		const createButtons = screen.getAllByRole("button", {
+			name: "Soạn mới",
+		});
+		const firstCreate = createButtons[0];
+		if (!firstCreate) throw new Error("create prompt button not found");
+		fireEvent.click(firstCreate);
+
+		const titleInput = document.getElementById(
+			"assignment-field-title",
+		) as HTMLInputElement;
+		fireEvent.change(titleInput, { target: { value: "Speaking Slot 1" } });
+
+		const wbInput = screen.getByLabelText(/Word Bank — Chunks gợi ý/);
+		fireEvent.change(wbInput, { target: { value: "born and raised in …" } });
+		fireEvent.keyDown(wbInput, { key: "Enter" });
+
+		// Đổi dạng trong cùng Part 1 khi chỉ mới nhập wordBank -> KHÔNG bật ConfirmDialog
+		fireEvent.click(screen.getByRole("button", { name: "Work & study" }));
+		expect(screen.queryByText(/Đổi dạng đề sẽ xóa/)).toBeNull();
+		expect(
+			screen.getByTestId("speaking-word-bank-editor-list").textContent,
+		).toContain("born and raised in");
+	});
+
+	it("tạo và sửa đề Listening trong TestBuilderShell gửi audioFileId và giữ hasSavedAudio", async () => {
+		const fileId = "323e4567-e89b-12d3-a456-426614174000.mp3";
+		uploadAudioMock.mockResolvedValueOnce({
+			audioFileId: fileId,
+			audioName: "slot1.mp3",
+			contentType: "audio/mpeg",
+			sizeBytes: 512,
+		});
+
+		// 1. Edit existing saved Listening prompt -> preserves hasSavedAudio + player, no warning
+		const { unmount } = render(
+			<TestBuilderShell
+				mode="edit"
+				test={{
+					id: "at-listen",
+					title: "IELTS Listening Mock",
+					description: null,
+					skill: "listening",
+					timeLimitSeconds: 1800,
+					collection: "Cambridge 18",
+					testGroup: "TEST 1",
+					status: "draft",
+					parts: [
+						{
+							testId: "at-listen",
+							promptId: "prompt-l1",
+							part: "s1",
+							position: 0,
+							qStartOverride: null,
+						},
+					],
+				}}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Chỉnh sửa" }));
+		expect(screen.getByTestId("composer-listening-audio-player")).toBeTruthy();
+		expect(screen.queryByTestId("composer-missing-audio-warning")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Cập nhật đề" }));
+		expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		const updateAction = submitFixture.run.mock.calls[0]?.[0] as {
+			type: string;
+			payload: Record<string, unknown>;
+		};
+		expect(updateAction.type).toBe("update-assignment-prompt");
+		expect("audioFileId" in updateAction.payload).toBe(false);
+		unmount();
+		submitFixture.run.mockReset();
+
+		// 2. Create new Listening prompt from slot -> upload MP3 -> Lưu vào ngân hàng sends audioFileId
+		render(
+			<TestBuilderShell
+				mode="edit"
+				test={{
+					id: "at-listen-empty",
+					title: "IELTS Listening Empty",
+					description: null,
+					skill: "listening",
+					timeLimitSeconds: 1800,
+					collection: "Cambridge 18",
+					testGroup: "TEST 1",
+					status: "draft",
+					parts: [],
+				}}
+			/>,
+		);
+		fireEvent.click(
+			screen.getAllByRole("button", { name: "Soạn mới" })[0] as HTMLElement,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /^Form completion$/ }));
+		fireEvent.change(
+			document.getElementById("assignment-field-title") as HTMLInputElement,
+			{ target: { value: "Listening Slot 1" } },
+		);
+		fireEvent.change(screen.getByLabelText("Nội dung câu hỏi phía học viên"), {
+			target: { value: "Code: ____" },
+		});
+		fireEvent.change(screen.getByLabelText("Đáp án chấm tự động"), {
+			target: { value: "XY99" },
+		});
+		const input = screen.getByTestId(
+			"composer-audio-input",
+		) as HTMLInputElement;
+		const file = new File(["ID3"], "slot1.mp3", { type: "audio/mpeg" });
+		fireEvent.change(input, { target: { files: [file] } });
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("composer-listening-audio-player"),
+			).toBeTruthy();
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Lưu vào ngân hàng" }));
+		await waitFor(() => {
+			expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		});
+		const createAction = submitFixture.run.mock.calls[0]?.[0] as {
+			type: string;
+			payload: Record<string, unknown>;
+		};
+		expect(createAction.type).toBe("create-assignment-prompt");
+		expect(createAction.payload.audioFileId).toBe(fileId);
+		expect(createAction.payload.audioName).toBe("slot1.mp3");
+	});
 });

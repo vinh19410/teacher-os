@@ -74,9 +74,28 @@ vi.mock("@/lib/data-store", () => ({
 	useData: () => dataFixture,
 }));
 
+const uploadAudioMock = vi.fn();
+vi.mock("@/lib/repos/assignment-audio", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/repos/assignment-audio")>();
+	return {
+		...actual,
+		uploadAssignmentAudio: (...args: unknown[]) => uploadAudioMock(...args),
+	};
+});
+
 import type { PreviewDraft } from "@/lib/assignment-preview-draft";
 import { kernelQueryKey } from "@/lib/repos/kernel";
-import { NewAssignmentRoute } from "./new";
+import { Route } from "./new";
+
+const NewAssignmentRoute =
+	(
+		Route as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(Route as unknown as { component: React.ComponentType }).component;
 
 // Module scope: reset chạy cho MỌI describe trong file — hook scoped trong
 // một describe không chạm các describe khác (số lần run tích chéo test).
@@ -84,6 +103,7 @@ beforeEach(() => {
 	reconcileClient = new QueryClient();
 	submitFixture.run.mockReset();
 	submitFixture.reconcile.mockReset();
+	uploadAudioMock.mockReset();
 	submitFixture.saving = false;
 	submitFixture.error = undefined;
 	submitFixture.notice = undefined;
@@ -204,6 +224,129 @@ describe("NewAssignmentRoute — Submit & Validation Feedback (#581)", () => {
 				}),
 			}),
 		);
+	});
+
+	it("shows success and drops the autosave draft when refresh only commits (#980)", async () => {
+		localStorage.setItem(
+			"assignment-draft",
+			JSON.stringify({
+				schemaVersion: 1,
+				savedAt: Date.now(),
+				status: "ready",
+				bandTouched: false,
+				value: {
+					skill: "grammar",
+					part: "g1",
+					type: "mcq",
+					title: "Bản nháp cũ",
+					band: "7.0",
+					source: "",
+					prompt: "",
+					passage: "",
+					intro: "",
+					transcript: "",
+					cueTopic: "",
+					cuePoints: "",
+					audioName: "",
+					imageUrl: "",
+					note: "",
+					optionBank: [],
+					items: [{ stem: "Q", answer: "", alts: "", opts: ["", "", "", ""] }],
+				},
+			}),
+		);
+		draftFixture.value = {
+			task: "task2",
+			genre: "discuss",
+			skill: "writing",
+			part: "task2",
+			type: "discuss",
+			title: "Cambridge 18 Essay",
+			band: "5.5",
+			source: "Cam 18",
+			prompt: "<p>Discuss both views and give your opinion.</p>",
+			passage: "",
+			intro: "",
+			transcript: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "",
+			imageUrl: "",
+			optionBank: [],
+			items: [],
+			note: "",
+			status: "ready",
+			writing: null,
+		};
+		submitFixture.run.mockImplementation(async () => {
+			submitFixture.notice = { kind: "committed" };
+			return { kind: "committed" };
+		});
+		submitFixture.reconcile.mockResolvedValue(true);
+		const { rerenderRoute } = renderRoute();
+		fireEvent.click(screen.getByRole("button", { name: "Lưu vào ngân hàng" }));
+		expect(
+			await screen.findByRole("heading", { name: "Đã thêm vào ngân hàng" }),
+		).toBeTruthy();
+		rerenderRoute();
+		expect(screen.getByText("5.5")).toBeTruthy();
+		expect(localStorage.getItem("assignment-draft")).toBeNull();
+		const reloadBtn = screen.getByRole("button", { name: "Tải lại" });
+		fireEvent.click(reloadBtn);
+		expect(submitFixture.reconcile).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps edit mode on the form when update only commits (#630)", async () => {
+		dataFixture.data.assignmentPrompts = [
+			{
+				id: "prompt-edit-committed",
+				skill: "writing",
+				part: "task2",
+				task: "task2",
+				type: "discuss",
+				genre: "discuss",
+				title: "Edit Committed",
+				band: "7.0",
+				source: "",
+				prompt: "<p>Original</p>",
+				passage: "",
+				intro: "",
+				transcript: "",
+				cueTopic: "",
+				cuePoints: "",
+				audioName: "",
+				imageUrl: "",
+				optionBank: [],
+				questions: [],
+				note: "",
+				status: "ready",
+				writing: null,
+				createdAt: "2026-11-01T00:00:00.000Z",
+			},
+		];
+		searchFixture.current = { promptId: "prompt-edit-committed" };
+		submitFixture.run.mockImplementation(async () => {
+			submitFixture.notice = { kind: "committed" };
+			return { kind: "committed" };
+		});
+		renderRoute();
+		fireEvent.click(screen.getByRole("button", { name: "Lưu thay đổi" }));
+		await waitFor(() => expect(submitFixture.run).toHaveBeenCalledTimes(1));
+		expect(screen.queryByText("Đã cập nhật bài tập")).toBeNull();
+	});
+
+	it("confirms cancel with the app dialog, not window.confirm (#964)", () => {
+		const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+		renderRoute();
+		fireEvent.change(screen.getByLabelText("Tiêu đề"), {
+			target: { value: "Bài đang soạn" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Hủy" }));
+		expect(confirmSpy).not.toHaveBeenCalled();
+		expect(
+			screen.getByRole("dialog", { name: "Hủy bài đang soạn?" }),
+		).toBeTruthy();
+		confirmSpy.mockRestore();
 	});
 
 	it("submits update-assignment-prompt with omitted writing when writing is unchanged in edit mode (#614)", async () => {
@@ -511,5 +654,341 @@ describe("NewAssignmentRoute — field-diff edit payload + honest reconcile (#63
 
 		expect(await screen.findByText("Đã cập nhật bài tập")).toBeTruthy();
 		expect(submitFixture.error).toBeUndefined();
+	});
+
+	it("reconcile passes when sent question payload omits type or pin but snapshot returns them as null (#632)", async () => {
+		openEditMode({
+			...editablePrompt,
+			questions: [
+				{
+					stem: "S1 legacy",
+					opts: null,
+					answer: "TRUE",
+					alts: "",
+				},
+			],
+		});
+		submitFixture.run.mockResolvedValue(undefined);
+		submitFixture.notice = { kind: "committed" };
+		submitFixture.reconcile.mockResolvedValue(true);
+
+		reconcileClient.setQueryData(kernelQueryKey, {
+			assignmentPrompts: [
+				{
+					...editablePrompt,
+					questions: [
+						{
+							stem: "S1 updated",
+							opts: null,
+							answer: "TRUE",
+							alts: "",
+							type: null,
+							pin: null,
+						},
+					],
+				},
+			],
+		});
+
+		renderRoute();
+		fireEvent.change(screen.getByLabelText("Nội dung câu hỏi phía học viên"), {
+			target: { value: "S1 updated" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Lưu thay đổi" }));
+		fireEvent.click(screen.getByRole("button", { name: "Tải lại" }));
+
+		expect(await screen.findByText("Đã cập nhật bài tập")).toBeTruthy();
+		expect(submitFixture.error).toBeUndefined();
+	});
+
+	it("reconcile fails and warns when sent questions truly differ from snapshot (#632)", async () => {
+		openEditMode({
+			...editablePrompt,
+			questions: [
+				{
+					stem: "S1 legacy",
+					opts: null,
+					answer: "TRUE",
+					alts: "",
+				},
+			],
+		});
+		submitFixture.run.mockResolvedValue(undefined);
+		submitFixture.notice = { kind: "committed" };
+		submitFixture.reconcile.mockResolvedValue(true);
+
+		reconcileClient.setQueryData(kernelQueryKey, {
+			assignmentPrompts: [
+				{
+					...editablePrompt,
+					questions: [
+						{
+							stem: "S1 different on server",
+							opts: null,
+							answer: "TRUE",
+							alts: "",
+							type: null,
+							pin: null,
+						},
+					],
+				},
+			],
+		});
+
+		const { rerenderRoute } = renderRoute();
+		fireEvent.change(screen.getByLabelText("Nội dung câu hỏi phía học viên"), {
+			target: { value: "S1 updated" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Lưu thay đổi" }));
+		fireEvent.click(screen.getByRole("button", { name: "Tải lại" }));
+
+		await waitFor(() =>
+			expect(submitFixture.error).toBe(
+				"Đã tải lại dữ liệu nhưng thay đổi của bạn chưa được lưu. Vui lòng lưu lại.",
+			),
+		);
+		rerenderRoute();
+
+		expect(screen.getByRole("alert")).toBeTruthy();
+		expect(screen.queryByText("Đã cập nhật bài tập")).toBeNull();
+	});
+
+	it("does not re-send questions when questions only differ by null or missing keys (#632)", () => {
+		openEditMode({
+			...editablePrompt,
+			questions: [
+				{
+					stem: "S1",
+					opts: null,
+					answer: "TRUE",
+					alts: "",
+				},
+			],
+		});
+		submitFixture.run.mockResolvedValue(undefined);
+
+		renderRoute();
+		fireEvent.change(screen.getByLabelText("Tiêu đề"), {
+			target: { value: "Clean Title Updated" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Lưu thay đổi" }));
+
+		expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		const action = submitFixture.run.mock.calls[0][0] as {
+			payload: Record<string, unknown>;
+		};
+		expect("questions" in action.payload).toBe(false);
+	});
+
+	it("omits wordBank on metadata-only Speaking edit (preserving lock) and sends wordBank when edited", () => {
+		openEditMode({
+			...editablePrompt,
+			id: "prompt-speaking-legacy",
+			skill: "speaking",
+			part: "part1",
+			type: "hometown",
+			task: "part1",
+			genre: "hometown",
+			title: "Legacy Speaking",
+			prompt: "<p>Where are you from?</p>",
+			passage: "",
+			questions: [],
+			optionBank: [],
+			wordBank: undefined,
+		});
+		submitFixture.run.mockResolvedValue(undefined);
+
+		renderRoute();
+		fireEvent.change(screen.getByLabelText("Tiêu đề"), {
+			target: { value: "Legacy Speaking Updated" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Lưu thay đổi" }));
+
+		expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		const metaAction = submitFixture.run.mock.calls[0][0] as {
+			payload: Record<string, unknown>;
+		};
+		expect("wordBank" in metaAction.payload).toBe(false);
+
+		cleanup();
+		submitFixture.run.mockClear();
+
+		openEditMode({
+			...editablePrompt,
+			id: "prompt-speaking-edit",
+			skill: "speaking",
+			part: "part1",
+			type: "hometown",
+			task: "part1",
+			genre: "hometown",
+			title: "Speaking WB Edit",
+			prompt: "<p>Where are you from?</p>",
+			passage: "",
+			questions: [],
+			optionBank: [],
+			wordBank: ["born and raised in …"],
+		});
+		submitFixture.run.mockResolvedValue(undefined);
+		renderRoute();
+		const wbInput = screen.getByLabelText(/Word Bank — Chunks gợi ý/);
+		fireEvent.change(wbInput, { target: { value: "vibrant metropolis" } });
+		fireEvent.keyDown(wbInput, { key: "Enter" });
+		fireEvent.click(screen.getByRole("button", { name: "Lưu thay đổi" }));
+
+		expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		const editedAction = submitFixture.run.mock.calls[0][0] as {
+			payload: Record<string, unknown>;
+		};
+		expect(editedAction.payload.wordBank).toEqual([
+			"born and raised in …",
+			"vibrant metropolis",
+		]);
+	});
+
+	it("uploads Listening audio and submits audioFileId + audioName on create", async () => {
+		const uploadedId = "123e4567-e89b-12d3-a456-426614174000.mp3";
+		uploadAudioMock.mockResolvedValueOnce({
+			audioFileId: uploadedId,
+			audioName: "sec1-upload.mp3",
+			contentType: "audio/mpeg",
+			sizeBytes: 512,
+		});
+
+		renderRoute();
+		fireEvent.click(screen.getByRole("button", { name: /^Listening$/ }));
+		fireEvent.click(screen.getByRole("button", { name: /^Form completion$/ }));
+		fireEvent.change(
+			document.getElementById("assignment-field-title") as HTMLInputElement,
+			{ target: { value: "Listening E2E Unit" } },
+		);
+		fireEvent.change(screen.getByLabelText("Nội dung câu hỏi phía học viên"), {
+			target: { value: "Phone: ____" },
+		});
+		fireEvent.change(screen.getByLabelText("Đáp án chấm tự động"), {
+			target: { value: "0901234" },
+		});
+
+		const audioInput = screen.getByTestId(
+			"composer-audio-input",
+		) as HTMLInputElement;
+		const file = new File(["ID3"], "sec1-upload.mp3", { type: "audio/mpeg" });
+		fireEvent.change(audioInput, { target: { files: [file] } });
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("composer-listening-audio-player"),
+			).toBeTruthy();
+		});
+
+		fireEvent.click(
+			screen.getAllByRole("button", {
+				name: "Lưu vào ngân hàng",
+			})[0] as HTMLElement,
+		);
+		expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		const action = submitFixture.run.mock.calls[0]?.[0] as {
+			type: string;
+			payload: Record<string, unknown>;
+		};
+		expect(action.type).toBe("create-assignment-prompt");
+		expect(action.payload.audioFileId).toBe(uploadedId);
+		expect(action.payload.audioName).toBe("sec1-upload.mp3");
+	});
+
+	it("repairs legacy missing-audio Listening prompt sending audioFileId and reconciles against hasAudio", async () => {
+		const repairFileId = "223e4567-e89b-12d3-a456-426614174000.mp3";
+		uploadAudioMock.mockResolvedValueOnce({
+			audioFileId: repairFileId,
+			audioName: "repaired.mp3",
+			contentType: "audio/mpeg",
+			sizeBytes: 640,
+		});
+		const legacyPrompt = {
+			id: "prompt-legacy-missing",
+			task: "s1",
+			genre: "form",
+			skill: "listening",
+			part: "s1",
+			type: "form",
+			title: "Legacy Listening",
+			band: "6.5",
+			source: "",
+			prompt: "",
+			passage: "",
+			intro: "",
+			transcript: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "old-broken.mp3",
+			audioUrl: "",
+			hasAudio: false,
+			imageUrl: "",
+			questions: [
+				{
+					stem: "Name: ____",
+					opts: null,
+					answer: "Alice",
+					alts: "",
+					type: "form",
+					pin: null,
+				},
+			],
+			optionBank: [],
+			wordBank: [],
+			writing: null,
+			note: "",
+			level: "6.5",
+			status: "ready",
+			createdAt: "2026-09-01T00:00:00Z",
+		};
+		dataFixture.data.assignmentPrompts = [legacyPrompt];
+		searchFixture.current = { promptId: "prompt-legacy-missing" };
+		submitFixture.run.mockResolvedValueOnce(undefined);
+		submitFixture.reconcile.mockResolvedValue(true);
+
+		const { rerenderRoute } = renderRoute();
+		expect(screen.getByTestId("composer-missing-audio-warning")).toBeTruthy();
+
+		const audioInput = screen.getByTestId(
+			"composer-audio-input",
+		) as HTMLInputElement;
+		const file = new File(["ID3"], "repaired.mp3", { type: "audio/mpeg" });
+		fireEvent.change(audioInput, { target: { files: [file] } });
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("composer-listening-audio-player"),
+			).toBeTruthy();
+		});
+
+		fireEvent.click(
+			screen.getAllByRole("button", { name: "Lưu thay đổi" })[0] as HTMLElement,
+		);
+		expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		const action = submitFixture.run.mock.calls[0]?.[0] as {
+			type: string;
+			payload: Record<string, unknown>;
+		};
+		expect(action.type).toBe("update-assignment-prompt");
+		expect(action.payload.audioFileId).toBe(repairFileId);
+		expect(action.payload.audioName).toBe("repaired.mp3");
+
+		// Simulate outcome-unknown reconcile check against kernel snapshot hasAudio
+		reconcileClient.setQueryData(kernelQueryKey, {
+			assignmentPrompts: [
+				{
+					...legacyPrompt,
+					audioName: "repaired.mp3",
+					hasAudio: true,
+				},
+			],
+		});
+		submitFixture.notice = { kind: "committed" };
+		rerenderRoute();
+		fireEvent.click(screen.getByRole("button", { name: "Tải lại" }));
+
+		expect(await screen.findByText("Đã cập nhật bài tập")).toBeTruthy();
+		expect(submitFixture.error).toBeUndefined();
+
+		searchFixture.current = {};
+		dataFixture.data.assignmentPrompts = [];
 	});
 });

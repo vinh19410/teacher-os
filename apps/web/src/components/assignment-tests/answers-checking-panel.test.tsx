@@ -176,4 +176,72 @@ describe("AnswersCheckingPanel — Apply (phase-05 Task 5.3)", () => {
 		expect(html).toContain("Key khớp toàn bộ — không có gì để ghi.");
 		expect(html).not.toContain("Áp dụng");
 	});
+
+	it("slot trộn dạng giữ đúng kind của từng câu khi hiển thị và compare", () => {
+		const slots: AnswersPanelSlot[] = [
+			{
+				part: "p1",
+				label: "Passage 1",
+				promptId: "prompt-p1",
+				qStart: 1,
+				kind: "tfng",
+				questions: [
+					{ stem: "Q1", opts: null, answer: "TRUE", alts: "", pin: null },
+					{
+						stem: "Q2",
+						type: "mcq",
+						opts: ["A", "B", "C"],
+						answer: "B",
+						alts: "",
+						pin: null,
+					},
+				],
+			},
+		];
+		const html = render("1. TRUE\n2. B", slots);
+		expect(html.match(/>TFNG</g)?.length).toBe(1);
+		expect(html.match(/>MCQ</g)?.length).toBe(1);
+		expect(html).toContain("Compare — 2 match, 0 mismatch");
+		expect(html).toContain("Key khớp toàn bộ — không có gì để ghi.");
+	});
+
+	it("renders clean stem and column labels for classify slots without raw tab or bare letter", () => {
+		const slots: AnswersPanelSlot[] = [
+			{
+				part: "s1",
+				label: "Section 1",
+				promptId: "prompt-s1",
+				qStart: 1,
+				kind: "letter",
+				type: "classify",
+				optionBank: ["/eɪ/\tplace", "/iː/\tsee", "/aɪ/\tmy"],
+				questions: [
+					{
+						stem: "say",
+						opts: null,
+						answer: "A",
+						alts: "",
+						type: "classify",
+						pin: null,
+					},
+					{
+						stem: "either",
+						opts: null,
+						answer: "B",
+						alts: "C",
+						type: "classify",
+						pin: null,
+					},
+				],
+			},
+		];
+		const html = render("1. A\n2. B", slots);
+		expect(html).toContain("say");
+		expect(html).toContain("/eɪ/");
+		expect(html).toContain("either");
+		expect(html).toContain("/iː/ / /aɪ/");
+		expect(html).not.toContain("\t");
+		expect(html).not.toMatch(/title="[^"]*place/);
+		expect(html).not.toMatch(/>[^<]*place</);
+	});
 });

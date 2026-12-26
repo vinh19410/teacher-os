@@ -194,4 +194,68 @@ describe("buildAnswersOverview", () => {
 		expect(rows.map((row) => row.groupIndex)).toEqual([0, 1]);
 		expect(rows).toHaveLength(2);
 	});
+
+	it("formats classify questions with clean stem and resolved column titles (without tab or raw letter)", () => {
+		const rows = buildAnswersOverview({
+			skill: "reading",
+			slots: [{ part: "p1", label: "Passage 1" }],
+			partsBySlot: new Map([
+				[
+					"p1",
+					dto(
+						"p1",
+						[
+							{
+								stem: "<p>say</p>",
+								opts: null,
+								answer: "A",
+								alts: "",
+								type: "classify",
+								pin: null,
+							},
+							{
+								stem: "either",
+								opts: null,
+								answer: "B",
+								alts: "C",
+								type: "classify",
+								pin: null,
+							},
+						],
+						[
+							{
+								id: "g-cls",
+								type: "classify",
+								instruction: "",
+								startIndex: 0,
+								count: 2,
+								optionBank: ["/eɪ/\tplace", "/iː/\tsee", "/aɪ/\tmy"],
+								answersInline: false,
+								splitContent: false,
+								dragDrop: true,
+							},
+						],
+					),
+				],
+			]),
+			drafts: new Map<string, PartDraft>(),
+		});
+		expect(rows).toHaveLength(2);
+		expect(rows[0]).toMatchObject({
+			number: 1,
+			stem: "say",
+			isClassify: true,
+			answer: "/eɪ/",
+			alts: [],
+			missing: false,
+		});
+		expect(rows[1]).toMatchObject({
+			number: 2,
+			stem: "either",
+			isClassify: true,
+			answer: "/iː/",
+			alts: ["/aɪ/"],
+			missing: false,
+		});
+	});
 });

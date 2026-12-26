@@ -432,14 +432,14 @@ describe("reducer", () => {
 		});
 	});
 
-	test("add-class communication row stores an empty skills array", () => {
+	test("add-class communication row stores empty skills and empty level", () => {
 		const before = cloneSeed();
 		const next = reducer(before, {
 			type: "add-class",
 			payload: {
 				name: "Giao tiếp mới",
 				type: "communication",
-				level: "",
+				level: "Band 6.5",
 				skills: [],
 				mode: "Online",
 				templateId: "",
@@ -450,8 +450,42 @@ describe("reducer", () => {
 		});
 		const added = next.classes[next.classes.length - 1];
 		expect(added.type).toBe("communication");
+		expect(added.level).toBe("");
 		expect(added.syllabusId).toBe("");
 		expect(added.skills).toEqual([]);
+	});
+
+	test("add-syllabus normalizes level to empty for communication and keeps trimmed level for ielts", () => {
+		const next = reducer(cloneSeed(), {
+			type: "add-syllabus",
+			payload: {
+				id: "sy-comm",
+				name: "Giao tiếp cơ bản",
+				level: "Band 7.0",
+				type: "communication",
+				skills: [],
+				description: "",
+				totalLessons: 8,
+			},
+		});
+		const created = next.syllabi.find((s) => s.id === "sy-comm");
+		expect(created?.level).toBe("");
+
+		const ieltsNext = reducer(next, {
+			type: "add-syllabus",
+			payload: {
+				id: "sy-ielts",
+				name: "IELTS",
+				level: "  Band 6.5  ",
+				type: "ielts",
+				skills: ["Writing"],
+				description: "",
+				totalLessons: 8,
+			},
+		});
+		expect(ieltsNext.syllabi.find((s) => s.id === "sy-ielts")?.level).toBe(
+			"Band 6.5",
+		);
 	});
 
 	test("update-class-notes changes only that class", () => {
@@ -465,6 +499,62 @@ describe("reducer", () => {
 		expect(next.classes.find((c) => c.id === "c2")?.notes).toBe(
 			before.classes.find((c) => c.id === "c2")?.notes,
 		);
+	});
+
+	test("update-class updates general info and serializes schedule, keeping omitted fields intact (#693)", () => {
+		const before = cloneSeed();
+		const originalC1 = before.classes.find((c) => c.id === "c1");
+		expect(originalC1).toBeDefined();
+		const next = reducer(before, {
+			type: "update-class",
+			classId: "c1",
+			payload: {
+				name: "IELTS Writing 7.5",
+				type: "ielts",
+				level: "Band 7.5+",
+				skills: ["Writing", "Reading"],
+				mode: "Offline",
+				tuitionFee: 4_500_000,
+				schedule: { days: [4, 1, 1], start: "18:30", end: "20:00" },
+				startDate: "2026-12-01",
+				sessionsTotal: 16,
+			},
+		});
+		const updated = next.classes.find((c) => c.id === "c1");
+		expect(updated).toMatchObject({
+			name: "IELTS Writing 7.5",
+			type: "ielts",
+			level: "Band 7.5+",
+			skills: ["Writing", "Reading"],
+			mode: "Offline",
+			tuitionFee: 4_500_000,
+			startDate: "2026-12-01",
+			sessionsTotal: 16,
+		});
+		expect(JSON.parse(updated?.schedule ?? "")).toEqual({
+			days: [1, 4],
+			start: "18:30",
+			end: "20:00",
+		});
+
+		const partial = reducer(next, {
+			type: "update-class",
+			classId: "c1",
+			payload: {
+				name: "Giao tiếp B1",
+				type: "communication",
+				level: "Band 6.0",
+				skills: ["Writing"],
+				mode: "Online",
+			},
+		});
+		const afterPartial = partial.classes.find((c) => c.id === "c1");
+		expect(afterPartial?.level).toBe("");
+		expect(afterPartial?.skills).toEqual([]);
+		expect(afterPartial?.tuitionFee).toBe(4_500_000);
+		expect(afterPartial?.schedule).toBe(updated?.schedule);
+		expect(afterPartial?.startDate).toBe("2026-12-01");
+		expect(afterPartial?.sessionsTotal).toBe(16);
 	});
 });
 
@@ -516,5 +606,25 @@ describe("enroll-student (issue #122 / #251 / #253)", () => {
 			studentId: "s1",
 		});
 		expect(next).toEqual(before);
+	});
+});
+
+describe("update-class-status (#694)", () => {
+	test("updates target class status between active and paused without mutating others", () => {
+		const before = cloneSeed();
+		const paused = reducer(before, {
+			type: "update-class-status",
+			classId: "c1",
+			status: "paused",
+		});
+		expect(paused.classes.find((c) => c.id === "c1")?.status).toBe("paused");
+		expect(paused.classes.find((c) => c.id === "c2")?.status).toBe("active");
+
+		const resumed = reducer(paused, {
+			type: "update-class-status",
+			classId: "c1",
+			status: "active",
+		});
+		expect(resumed.classes.find((c) => c.id === "c1")?.status).toBe("active");
 	});
 });

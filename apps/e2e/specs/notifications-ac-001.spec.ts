@@ -2,15 +2,21 @@ import { createClient } from "@libsql/client";
 import { expect, type Page, test } from "@playwright/test";
 import {
 	isoInDaysFromTodayVN,
+	openAssignedWork,
 	orgIdForTeacherEmail,
 	readVerificationEmails,
 	seedStudent,
 	selectWritingTask2,
-	signUpViaUi,
+	signUpViaApi,
 	type VerificationEmailEntry,
 	verifyStudentEmailFromMailLog,
 } from "./helpers";
-import { API_ORIGIN, STUDENT_ORIGIN, WEB_ORIGIN } from "./origins";
+import {
+	API_ORIGIN,
+	LMS_ORIGIN,
+	STUDENT_BASE_URL,
+	WEB_ORIGIN,
+} from "./origins";
 
 /**
  * AC-001 — plan TOS-21 (#454) phase 6: thông báo Email + In-app cho sự kiện
@@ -41,7 +47,7 @@ function logRows(page: Page) {
 }
 
 async function openNotifications(page: Page) {
-	await page.goto("/notifications");
+	await page.goto("/teacher/notifications");
 	await expect(
 		page.getByRole("heading", { name: /Nhật ký gửi thông báo/ }),
 	).toBeVisible();
@@ -147,7 +153,7 @@ async function setupClassWithTwoStudents(page: Page): Promise<string> {
 /** Tạo 1 đề ready trong ngân hàng đề rồi giao cho cả lớp qua UI
  * (pattern class-assign.spec). */
 async function assignPromptToClass(page: Page) {
-	await page.goto("/assignments/new");
+	await page.goto("/teacher/assignments/new");
 	await selectWritingTask2(page);
 	await page.getByLabel("Tiêu đề").fill(PROMPT_TITLE);
 	const editor = page.getByLabel("Nội dung đề", { exact: true });
@@ -161,16 +167,21 @@ async function assignPromptToClass(page: Page) {
 	await page.getByText("Lớp học", { exact: true }).first().click();
 	await expect(page).toHaveURL(/\/classes$/);
 	await page.getByText(CLASS_NAME).click();
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
+	await openAssignedWork(page);
+	await page.getByRole("button", { name: "Giao bài tập", exact: true }).click();
+	const assignDialog = page.getByRole("dialog", {
+		name: new RegExp(`Giao bài tập · ${CLASS_NAME}`),
+	});
+	await expect(assignDialog).toBeVisible();
+	await assignDialog
+		.getByRole("button", { name: new RegExp(PROMPT_TITLE) })
 		.click();
-	await page.getByRole("button", { name: "Giao bài tập" }).first().click();
-	await page.getByRole("button", { name: new RegExp(PROMPT_TITLE) }).click();
-	await expect(page.getByText("Giao cho 2 học viên")).toBeVisible();
-	await page.getByRole("button", { name: "Giao bài tập" }).last().click();
-	await expect(
-		page.getByRole("heading", { name: "Đã giao bài tập" }),
-	).toBeVisible();
+	await expect(assignDialog.getByText("Giao cho 2 học viên")).toBeVisible();
+	await assignDialog
+		.getByRole("button", { name: "Giao bài tập", exact: true })
+		.click();
+	await expect(assignDialog).toBeHidden();
+	await expect(page.getByText(PROMPT_TITLE).first()).toBeVisible();
 }
 
 /** Tạo hóa đơn cho STUDENT_1 qua modal /tuition (pattern create-invoice.spec). */
@@ -199,7 +210,7 @@ test("AC-001 thông báo email + in-app: hóa đơn, giao bài, đã xem, filter
 	// --- Org: GV thật (UI signup) + 2 học viên seed DB có email ---
 	const teacherContext = await browser.newContext();
 	const teacher = await teacherContext.newPage();
-	const teacherEmail = await signUpViaUi(teacher);
+	const teacherEmail = await signUpViaApi(teacher);
 	const student1Email = `tos21.s1.${Date.now()}@e2e.test`;
 	const student2Email = `tos21.s2.${Date.now()}@e2e.test`;
 	await seedStudent({
@@ -232,12 +243,12 @@ test("AC-001 thông báo email + in-app: hóa đơn, giao bài, đã xem, filter
 	await expect(invoiceRow.getByText("Đã gửi")).toBeVisible();
 
 	const invoiceMails = await pollMail((entries) =>
-		mailsTo(entries, student1Email).some(
-			(e) => e.subject === "Hóa đơn học phí",
+		mailsTo(entries, student1Email).some((e) =>
+			e.subject?.startsWith("Hóa đơn học phí"),
 		),
 	);
-	const invoiceMail = mailsTo(invoiceMails, student1Email).find(
-		(e) => e.subject === "Hóa đơn học phí",
+	const invoiceMail = mailsTo(invoiceMails, student1Email).find((e) =>
+		e.subject?.startsWith("Hóa đơn học phí"),
 	);
 	expect(invoiceMail?.fromName).toBe(`${orgName} qua Cô Mỹ Dạy Tiếng Anh`);
 	expect(invoiceMail?.replyTo).toBe(teacherEmail);
@@ -269,15 +280,17 @@ test("AC-001 thông báo email + in-app: hóa đơn, giao bài, đã xem, filter
 	// --- Bước 3: học viên đọc thông báo hóa đơn trong cổng ---
 	const studentContext = await browser.newContext();
 	const student = await studentContext.newPage();
-	await student.goto(`${STUDENT_ORIGIN}/login`);
+	await student.goto(`${LMS_ORIGIN}/login`);
 	await student.locator("#tab-signup").click();
 	await student.locator("#signup-name").fill(STUDENT_1);
 	await student.locator("#signup-email").fill(student1Email);
 	await student.locator("#signup-password").fill(PASSWORD);
+	await student.locator("#signup-confirm-password").fill(PASSWORD);
+	await student.locator("#signup-accept-terms").check();
 	await student.locator("#panel-signup button[type='submit']").click();
 	await expect(student.getByText("Email chưa được xác thực")).toBeVisible();
 	await verifyStudentEmailFromMailLog(student, student1Email);
-	await expect(student).toHaveURL(new RegExp(`${STUDENT_ORIGIN}/$`));
+	await expect(student).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}/?$`));
 
 	// Chuông có badge (lời mời/inbox chưa đọc; >=1 là đủ — không ghim số).
 	const badge = student.getByTestId("notification-badge");
@@ -290,9 +303,15 @@ test("AC-001 thông báo email + in-app: hóa đơn, giao bài, đã xem, filter
 		.filter({ hasText: "Hóa đơn học phí" });
 	await expect(invoiceItem).toHaveCount(1);
 	await invoiceItem.click();
-	// linkPath hóa đơn → trang học phí của cổng.
-	await expect(student).toHaveURL(new RegExp(`${STUDENT_ORIGIN}/tuition$`));
+	// linkPath hóa đơn → trang chi tiết hóa đơn của cổng.
+	await expect(student).toHaveURL(
+		new RegExp(`^${STUDENT_BASE_URL}/tuition/[^/]+$`),
+	);
 	await expect(student.getByText("500.000đ").first()).toBeVisible();
+	await expect(
+		student.getByText("Giáo viên chưa thiết lập nhận chuyển khoản"),
+	).toBeVisible();
+	await expect(student.getByText("Chuyển khoản theo QR dưới đây")).toBeHidden();
 
 	// Quay lại /notifications phía GV → dòng hóa đơn "Đã xem".
 	await openNotifications(teacher);

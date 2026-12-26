@@ -40,7 +40,16 @@ vi.mock("@/lib/repos/payments", async () => {
 	};
 });
 
-import { DebtsRoute } from "./index";
+import { Route as DebtsRouteDef } from "./index";
+
+const DebtsRoute =
+	(
+		DebtsRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(DebtsRouteDef as unknown as { component: React.ComponentType }).component;
 
 const Debts = DebtsRoute;
 

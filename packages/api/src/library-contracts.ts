@@ -2,15 +2,34 @@ import { z } from "zod";
 import {
 	ASSIGNMENT_ANSWER_CHOICES,
 	ASSIGNMENT_BANDS,
-	ASSIGNMENT_OPTION_BANK_MAX,
-	ASSIGNMENT_PART_TYPES,
+	ASSIGNMENT_OPTION_BANK_TYPES,
+	ASSIGNMENT_STANDARD_PART_TYPES,
 	ASSIGNMENT_TEST_PRESETS,
 	answerKindByType,
 	assignmentQuestionSchema,
-	isAssignmentImageUrl,
+	effectiveAnswerChoices,
+	extendedAnswerChoices,
+	isExternalAssignmentImageUrl,
 	isImageBasedType,
+	LIBRARY_GROUP_MAX,
+	LIBRARY_OPTION_BANK_MAX,
+	type LibraryQuestionGroup,
+	libraryQuestionGroupSchema,
+	mcqOptionsIssue,
+	optionBankItemSchema,
 	optionBankKindFor,
 } from "./contracts";
+import {
+	CLASSIFY_COLUMN_MAX,
+	CLASSIFY_COLUMN_MIN,
+	CLASSIFY_EXAMPLE_MAX,
+	CLASSIFY_TITLE_MAX,
+	CLASSIFY_TYPE,
+	hasLeadingEmptyClassifyTitle,
+	normalizeClassifyColumnTitle,
+	parseClassifyColumn,
+	validateClassifyAlts,
+} from "./lib/classify";
 import {
 	CLOZE_EDITOR_TYPES,
 	CLOZE_MARKER_SOURCE,
@@ -113,32 +132,277 @@ export function countClozeMarkers(stem: string): number {
 	return stem.split(new RegExp(CLOZE_MARKER_SOURCE)).length - 1;
 }
 
-/** Thư viện bỏ khóa dạng-bài-theo-slot: mọi dạng của skill dùng được ở mọi slot. */
-export function librarySkillTypes(skill: LibrarySkill): readonly string[] {
-	return [...new Set(Object.values(ASSIGNMENT_PART_TYPES[skill].types).flat())];
+/** 16 dạng bài IELTS Reading cho thư viện đề Admin (loại note/tablecomp/flowchart). */
+export const LIBRARY_READING_TYPES = [
+	"tfng",
+	"summary",
+	"info",
+	"mcq",
+	"ynng",
+	"headings",
+	"mcq_many",
+	"sent",
+	"match_names",
+	"features",
+	"sentend",
+	"fill_blank",
+	"shortans",
+	"diagram",
+	"matching",
+	CLASSIFY_TYPE,
+] as const;
+
+/** Dạng bài dùng được inline cloze trong thư viện (`CLOZE_EDITOR_TYPES` + `fill_blank`, `diagram`, `tablecomp`). */
+export const LIBRARY_CLOZE_TYPES: ReadonlySet<string> = new Set([
+	...CLOZE_EDITOR_TYPES,
+	"fill_blank",
+	"diagram",
+	"tablecomp",
+]);
+
+/** Dạng bài dùng ảnh trong thư viện (reading `diagram` + listening `map`/`diagram`). */
+export const LIBRARY_IMAGE_BASED_TYPES: Record<
+	LibrarySkill,
+	readonly string[]
+> = {
+	reading: ["diagram"],
+	listening: ["map", "diagram"],
+};
+
+export function isLibraryImageBasedType(skill: string, type: string): boolean {
+	return (
+		(LIBRARY_IMAGE_BASED_TYPES[skill as LibrarySkill] ?? []).includes(type) ||
+		isImageBasedType(skill, type)
+	);
 }
 
-/** Upsert một slot part. Câu hỏi/optionBank/imageUrl tái dùng schema của
- * ngân hàng assignment — không nhân bản rule. `audioName` do route set sau
- * khi upload R2 (client không tự khai key). */
-export const LIBRARY_GROUP_MAX = 20;
-export const libraryQuestionGroupSchema = z
-	.object({
-		id: z.string().trim().min(1).max(40),
-		type: z.string().trim().min(1).max(20),
-		instruction: richTextField(5000),
-		startIndex: z.number().int().min(0),
-		count: z.number().int().min(1).max(40),
-		optionBank: z
-			.array(z.string().trim().min(1).max(200))
-			.max(ASSIGNMENT_OPTION_BANK_MAX)
-			.default([]),
-		answersInline: z.boolean().default(false),
-		splitContent: z.boolean().default(false),
-		dragDrop: z.boolean().default(false),
-	})
-	.strict();
-export type LibraryQuestionGroup = z.infer<typeof libraryQuestionGroupSchema>;
+const READING_REQUIRED_BANK_KIND: Readonly<Record<string, "roman" | "letter">> =
+	{
+		headings: "roman",
+		info: "letter",
+		features: "letter",
+		match_names: "letter",
+		matching: "letter",
+		sentend: "letter",
+		[CLASSIFY_TYPE]: "letter",
+	};
+
+const LISTENING_REQUIRED_BANK_KIND: Readonly<Record<string, "letter">> = {
+	match2: "letter",
+	matching: "letter",
+	info: "letter",
+	match_names: "letter",
+	features: "letter",
+	map: "letter",
+	[CLASSIFY_TYPE]: "letter",
+};
+
+const REUSABLE_READING_BANK_TYPES: ReadonlySet<string> = new Set([
+	"info",
+	"features",
+	"match_names",
+	"matching",
+	"summary",
+	CLASSIFY_TYPE,
+]);
+
+const REUSABLE_LISTENING_BANK_TYPES: ReadonlySet<string> = new Set([
+	"match2",
+	"matching",
+	"info",
+	"match_names",
+	"features",
+	"map",
+	"summary",
+	"flow",
+	CLASSIFY_TYPE,
+]);
+
+/** Dạng bài hỗ trợ optionBank trong thư viện (reading gồm `summary` tuỳ chọn; listening gồm matching, map và `summary`/`flow` tuỳ chọn). */
+export const LIBRARY_OPTION_BANK_TYPES: Record<
+	LibrarySkill,
+	readonly string[]
+> = {
+	reading: [
+		"headings",
+		"info",
+		"features",
+		"match_names",
+		"matching",
+		"sentend",
+		"summary",
+		CLASSIFY_TYPE,
+	],
+	listening: [
+		...ASSIGNMENT_OPTION_BANK_TYPES.listening,
+		"matching",
+		"info",
+		"match_names",
+		"features",
+		"summary",
+		"flow",
+	],
+};
+
+export function isLibraryBankableType(skill: string, type: string): boolean {
+	return (LIBRARY_OPTION_BANK_TYPES[skill as LibrarySkill] ?? []).includes(
+		type,
+	);
+}
+
+/**
+ * Kind option bank cho thư viện:
+ * - `reading`: `summary` chỉ trả `"letter"` khi `optionBank.length > 0`; các dạng matching bắt buộc trả `"roman"`/`"letter"`.
+ * - `listening`: `summary` và `flow` hỗ trợ word bank tuỳ chọn (chỉ trả `"letter"` khi `optionBank.length > 0`); các dạng matching/map bắt buộc trả `"letter"`.
+ * - Các skill khác giữ nguyên `optionBankKindFor`.
+ */
+export function libraryOptionBankKindFor(
+	skill: string,
+	groupType: string,
+	questionTypes: readonly (string | null | undefined)[],
+	optionBank: readonly string[] = [],
+): keyof typeof ASSIGNMENT_ANSWER_CHOICES | undefined {
+	if (skill === "reading") {
+		const groupKind = READING_REQUIRED_BANK_KIND[groupType];
+		if (groupKind) return groupKind;
+
+		let hasSummary = groupType === "summary";
+		for (const type of questionTypes) {
+			const effective = type ?? groupType;
+			const kind = READING_REQUIRED_BANK_KIND[effective];
+			if (kind) return kind;
+			if (effective === "summary") hasSummary = true;
+		}
+		if (hasSummary && optionBank.length > 0) {
+			return "letter";
+		}
+		return undefined;
+	}
+	if (skill === "listening") {
+		const groupKind = LISTENING_REQUIRED_BANK_KIND[groupType];
+		if (groupKind) return groupKind;
+
+		let hasOptionalBankType = groupType === "summary" || groupType === "flow";
+		for (const type of questionTypes) {
+			const effective = type ?? groupType;
+			const kind = LISTENING_REQUIRED_BANK_KIND[effective];
+			if (kind) return kind;
+			if (effective === "summary" || effective === "flow") {
+				hasOptionalBankType = true;
+			}
+		}
+		if (hasOptionalBankType && optionBank.length > 0) {
+			return "letter";
+		}
+		return undefined;
+	}
+	return optionBankKindFor(skill, groupType, questionTypes);
+}
+
+/** Dạng bài IELTS Listening cho thư viện đề Admin (đầy đủ 21 dạng, bao gồm các dạng section gốc + mcq_many + các dạng bổ sung từ bộ đề IELTS Listening). */
+export const LIBRARY_LISTENING_TYPES = [
+	...new Set([
+		...Object.values(ASSIGNMENT_STANDARD_PART_TYPES.listening.types).flat(),
+		"mcq",
+		"mcq_many",
+		"tablecomp",
+		"summary",
+		"fill_blank",
+		"shortans",
+		"diagram",
+		"matching",
+		"info",
+		"match_names",
+		"features",
+		"tfng",
+	]),
+] as const;
+
+/** Thư viện bỏ khóa dạng-bài-theo-slot: mọi dạng của skill dùng được ở mọi slot. */
+export function librarySkillTypes(skill: LibrarySkill): readonly string[] {
+	return skill === "reading" ? LIBRARY_READING_TYPES : LIBRARY_LISTENING_TYPES;
+}
+
+/** Upsert một slot part. Câu hỏi/optionBank/imageUrl/groups tái dùng schema
+ * từ `contracts.ts` — một nguồn sự thật. `audioName` do route set sau khi
+ * upload R2 (client không tự khai key). */
+export {
+	LIBRARY_GROUP_MAX,
+	type LibraryQuestionGroup,
+	libraryQuestionGroupSchema,
+};
+
+/** Validate `opts` bounds and `answer` membership for single-choice MCQ (`mcq4`/`mcq3`). */
+function mcqQuestionIssues(
+	question: {
+		type?: string | null;
+		opts?: readonly string[] | null;
+		answer: string;
+	},
+	groupType: string,
+): Array<{ field: "opts" | "answer"; message: string }> {
+	const kind = answerKindByType[question.type ?? groupType];
+	if (kind !== "mcq4" && kind !== "mcq3") return [];
+	const out: Array<{ field: "opts" | "answer"; message: string }> = [];
+	const optsError = mcqOptionsIssue(kind, question.opts);
+	if (optsError) out.push({ field: "opts", message: optsError });
+	const trimmed = question.answer.trim();
+	if (
+		trimmed &&
+		!effectiveAnswerChoices(kind, question.opts).includes(trimmed)
+	) {
+		out.push({ field: "answer", message: "mcq answer must be within opts" });
+	}
+	return out;
+}
+
+function collectClassifyOptionBankIssues(
+	optionBank: readonly string[],
+	checkDuplicates: boolean,
+): Array<{ index?: number; message: string }> {
+	const found: Array<{ index?: number; message: string }> = [];
+	if (optionBank.length > CLASSIFY_COLUMN_MAX) {
+		found.push({
+			message: `classify supports at most ${CLASSIFY_COLUMN_MAX} columns`,
+		});
+	}
+	const seenTitles = new Set<string>();
+	for (const [index, raw] of optionBank.entries()) {
+		if (hasLeadingEmptyClassifyTitle(raw)) {
+			found.push({
+				index,
+				message: "column title is required before example",
+			});
+			continue;
+		}
+		const col = parseClassifyColumn(raw, index);
+		if (!col.title) {
+			found.push({ index, message: "column title required" });
+			continue;
+		}
+		if (col.title.length > CLASSIFY_TITLE_MAX) {
+			found.push({
+				index,
+				message: `column title must be at most ${CLASSIFY_TITLE_MAX} characters`,
+			});
+		}
+		if (col.example.length > CLASSIFY_EXAMPLE_MAX) {
+			found.push({
+				index,
+				message: `column example must be at most ${CLASSIFY_EXAMPLE_MAX} characters`,
+			});
+		}
+		if (checkDuplicates) {
+			const normalized = normalizeClassifyColumnTitle(col.title);
+			if (seenTitles.has(normalized)) {
+				found.push({ index, message: "duplicate classify column title" });
+			} else {
+				seenTitles.add(normalized);
+			}
+		}
+	}
+	return found;
+}
 
 export const libraryPartUpsertSchema = z
 	.object({
@@ -153,8 +417,8 @@ export const libraryPartUpsertSchema = z
 		imageUrl: z.string().trim().max(500).default(""),
 		questions: z.array(assignmentQuestionSchema).max(40),
 		optionBank: z
-			.array(z.string().trim().min(1).max(200))
-			.max(ASSIGNMENT_OPTION_BANK_MAX)
+			.array(optionBankItemSchema)
+			.max(LIBRARY_OPTION_BANK_MAX)
 			.default([]),
 		note: richTextField(2000),
 		audioName: z.string().trim().max(200).default(""),
@@ -214,7 +478,61 @@ export const libraryPartUpsertSchema = z
 			}
 		}
 
-		if (value.groups.length === 0) return; // nhóm ngầm — đề cũ, không kiểm tiếp.
+		// Single-choice MCQ (`mcq`/`mcq1`/`mcq3`): khóa `opts` (2–4 hoặc 2–3) và
+		// đáp án hợp lệ ngay cả khi lưu nháp.
+		for (const [index, question] of value.questions.entries()) {
+			const ownerGroup = value.groups.find(
+				(g) => index >= g.startIndex && index < g.startIndex + g.count,
+			);
+			for (const issue of mcqQuestionIssues(
+				question,
+				ownerGroup?.type ?? value.type,
+			)) {
+				addIssue(["questions", index, issue.field], issue.message);
+			}
+		}
+
+		if (value.groups.length === 0) {
+			for (const [index, question] of value.questions.entries()) {
+				if (value.type === CLASSIFY_TYPE) {
+					if (question.type && question.type !== CLASSIFY_TYPE) {
+						addIssue(
+							["questions", index, "type"],
+							"classify parts cannot mix with other question types",
+						);
+					}
+					const trimmed = question.answer.trim();
+					if (
+						trimmed &&
+						!ASSIGNMENT_ANSWER_CHOICES.letter.includes(trimmed as never)
+					) {
+						addIssue(
+							["questions", index, "answer"],
+							"classify answer must be A–H",
+						);
+					}
+				} else if (question.type === CLASSIFY_TYPE) {
+					addIssue(
+						["questions", index, "type"],
+						"classify questions require part type or group type classify",
+					);
+				}
+			}
+			if (value.type === CLASSIFY_TYPE) {
+				for (const issue of collectClassifyOptionBankIssues(
+					value.optionBank,
+					false,
+				)) {
+					addIssue(
+						issue.index !== undefined
+							? ["optionBank", issue.index]
+							: ["optionBank"],
+						issue.message,
+					);
+				}
+			}
+			return; // nhóm ngầm — đề cũ, không kiểm tiếp.
+		}
 
 		const firstGroup = value.groups[0];
 		if (!firstGroup) return;
@@ -249,6 +567,38 @@ export const libraryPartUpsertSchema = z
 		if (value.type !== firstGroup.type) {
 			addIssue(["type"], "part type must equal first group type");
 		}
+		for (const [gi, group] of value.groups.entries()) {
+			if (group.type !== CLASSIFY_TYPE) continue;
+			for (const issue of collectClassifyOptionBankIssues(
+				group.optionBank,
+				false,
+			)) {
+				addIssue(
+					issue.index !== undefined
+						? ["groups", gi, "optionBank", issue.index]
+						: ["groups", gi, "optionBank"],
+					issue.message,
+				);
+			}
+			const end = Math.min(
+				value.questions.length,
+				group.startIndex + group.count,
+			);
+			for (let index = Math.max(0, group.startIndex); index < end; index += 1) {
+				const question = value.questions[index];
+				if (!question) continue;
+				const trimmed = question.answer.trim();
+				if (
+					trimmed &&
+					!ASSIGNMENT_ANSWER_CHOICES.letter.includes(trimmed as never)
+				) {
+					addIssue(
+						["questions", index, "answer"],
+						"classify answer must be A–H",
+					);
+				}
+			}
+		}
 	});
 
 /** Input shape sau khi parse (questions có `alts` default đã bơm). */
@@ -269,7 +619,7 @@ function partIssues(
 	const add = (path: string, message: string) =>
 		issues.push({ path: prefix ? `${prefix}.${path}` : path, message });
 
-	const config = ASSIGNMENT_PART_TYPES[skill];
+	const config = ASSIGNMENT_STANDARD_PART_TYPES[skill];
 	if (!config.parts.includes(part.part)) {
 		add("part", "invalid part for skill");
 		return issues;
@@ -322,47 +672,97 @@ function partIssues(
 		);
 		const abs = (offset: number) => group.startIndex + offset;
 
-		// Image-based (reading `diagram` + listening `map`): ảnh cấp part,
-		// pin trên MỌI câu trong dải — câu không pin là mất chỗ trên hình.
-		if (isImageBasedType(skill, group.type)) {
-			if (!part.imageUrl.trim() || !isAssignmentImageUrl(part.imageUrl)) {
+		// Image-based (reading `diagram` + listening `map`/`diagram`): ảnh cấp part;
+		// trong thư viện đề, pin là tuỳ chọn (ảnh bản đồ/biểu đồ có sẵn nhãn chữ hoặc điền từ trực tiếp).
+		if (isLibraryImageBasedType(skill, group.type)) {
+			if (
+				!part.imageUrl.trim() ||
+				!isExternalAssignmentImageUrl(part.imageUrl)
+			) {
 				add("imageUrl", "https image required for image-based part");
-			}
-			for (const [offset, question] of questions.entries()) {
-				if (!question.pin) add(`questions.${abs(offset)}.pin`, "pin required");
 			}
 		}
 
-		// OptionBank khớp dạng bankable — cùng luật ready của assignment:
-		// đề không bankable thì bank phải rỗng; đề bankable thì bank ≥ 2,
-		// đủ phủ câu bankable và mọi answer là nhãn trong bank.
-		const bankKind = optionBankKindFor(
+		// OptionBank khớp dạng bankable thư viện (`libraryOptionBankKindFor`):
+		// các dạng matching tái dùng chữ (`info`, `features`, `match_names`, `matching`, `match2`, `map`,
+		// cùng `summary`/`flow` có word bank) chỉ cần ≥ 2 mục; `headings`/`sentend` cần đủ phủ số câu.
+		const bankKind = libraryOptionBankKindFor(
 			skill,
 			group.type,
 			questions.map((q) => q.type),
+			group.optionBank,
 		);
 		if (!bankKind) {
 			if (group.optionBank.length > 0) {
 				add(bankPath, "optionBank only applies to bankable matching types");
 			}
 		} else {
+			const isOptionalWordBank =
+				group.optionBank.length > 0 && bankKind === "letter";
 			const bankQuestions = questions
 				.map((question, offset) => ({ question, offset }))
-				.filter(
-					({ question }) =>
-						answerKindByType[question.type ?? group.type] === bankKind,
-				);
+				.filter(({ question }) => {
+					const effective = question.type ?? group.type;
+					return (
+						answerKindByType[effective] === bankKind ||
+						(isOptionalWordBank &&
+							(effective === "summary" ||
+								(skill === "listening" && effective === "flow")))
+					);
+				});
+			const allowsBankReuse =
+				(skill === "reading" &&
+					bankQuestions.every(({ question }) =>
+						REUSABLE_READING_BANK_TYPES.has(question.type ?? group.type),
+					)) ||
+				(skill === "listening" &&
+					bankQuestions.every(({ question }) =>
+						REUSABLE_LISTENING_BANK_TYPES.has(question.type ?? group.type),
+					));
+			const isClassifyGroup = group.type === CLASSIFY_TYPE;
+			const maxBank = isClassifyGroup
+				? CLASSIFY_COLUMN_MAX
+				: LIBRARY_OPTION_BANK_MAX;
+			if (isClassifyGroup) {
+				for (const issue of collectClassifyOptionBankIssues(
+					group.optionBank,
+					true,
+				)) {
+					add(
+						issue.index !== undefined ? `${bankPath}.${issue.index}` : bankPath,
+						issue.message,
+					);
+				}
+			}
 			if (
-				group.optionBank.length < 2 ||
-				group.optionBank.length < bankQuestions.length
+				group.optionBank.length < CLASSIFY_COLUMN_MIN ||
+				group.optionBank.length > maxBank ||
+				(!allowsBankReuse && group.optionBank.length < bankQuestions.length)
 			) {
 				add(
 					bankPath,
-					`bank must have 2–${ASSIGNMENT_OPTION_BANK_MAX} items and cover every bankable question`,
+					allowsBankReuse
+						? `bank must have ${CLASSIFY_COLUMN_MIN}–${maxBank} items`
+						: `bank must have ${CLASSIFY_COLUMN_MIN}–${maxBank} items and cover every bankable question`,
 				);
 			}
-			const labels = ASSIGNMENT_ANSWER_CHOICES[bankKind];
+			const labels = isClassifyGroup
+				? ASSIGNMENT_ANSWER_CHOICES.letter
+				: extendedAnswerChoices(bankKind);
 			bankQuestions.forEach(({ question, offset }) => {
+				const effectiveType = question.type ?? group.type;
+				if (effectiveType === CLASSIFY_TYPE) {
+					if (!question.stem.trim() || isEmptyRichText(question.stem)) {
+						add(`questions.${abs(offset)}.stem`, "stem required when ready");
+					}
+					if (!question.answer.trim()) {
+						add(
+							`questions.${abs(offset)}.answer`,
+							"answer required when ready",
+						);
+						return;
+					}
+				}
 				if (!question.answer.trim()) return;
 				const labelIndex = labels.indexOf(question.answer as never);
 				if (labelIndex < 0 || labelIndex >= group.optionBank.length) {
@@ -371,7 +771,56 @@ function partIssues(
 						`offset ${offset}: answer must be a label inside the option bank`,
 					);
 				}
+				if (effectiveType === CLASSIFY_TYPE && question.alts.trim()) {
+					const altsError = validateClassifyAlts(
+						question.answer,
+						question.alts,
+						group.optionBank.length,
+					);
+					if (altsError) {
+						add(`questions.${abs(offset)}.alts`, altsError);
+					}
+				}
 			});
+		}
+
+		// mcq_many: tối thiểu 2 lựa chọn không rỗng, đáp án A–H trong phạm vi opts, và bắt buộc answerSet.
+		for (const [offset, question] of questions.entries()) {
+			if ((question.type ?? group.type) !== "mcq_many") continue;
+			const opts = question.opts ?? [];
+			if (opts.filter((o) => o.trim().length > 0).length < 2) {
+				add(
+					`questions.${abs(offset)}.opts`,
+					"mcq_many requires at least 2 options",
+				);
+			}
+			const answerIndex = ASSIGNMENT_ANSWER_CHOICES.letter.indexOf(
+				question.answer.trim() as never,
+			);
+			if (
+				answerIndex < 0 ||
+				answerIndex >= opts.length ||
+				(opts[answerIndex] ?? "").trim().length === 0
+			) {
+				add(
+					`questions.${abs(offset)}.answer`,
+					"mcq_many answer must be a non-empty choice A–H within opts",
+				);
+			}
+			if (!question.answerSet) {
+				add(
+					`questions.${abs(offset)}.answerSet`,
+					"mcq_many requires answerSet",
+				);
+			}
+		}
+
+		// Single-choice MCQ (`mcq`/`mcq1`/`mcq3`): kiểm tra `opts` và `answer`
+		// khớp số lựa chọn thực tế (2–4 cho mcq, 2–3 cho mcq1/mcq3).
+		for (const [offset, question] of questions.entries()) {
+			for (const issue of mcqQuestionIssues(question, group.type)) {
+				add(`questions.${abs(offset)}.${issue.field}`, issue.message);
+			}
 		}
 
 		// Chỉ nhóm thật mới có các rule tầng nhóm.
@@ -387,7 +836,7 @@ function partIssues(
 				);
 			}
 		}
-		if (group.answersInline && !CLOZE_EDITOR_TYPES.has(group.type)) {
+		if (group.answersInline && !LIBRARY_CLOZE_TYPES.has(group.type)) {
 			add(
 				`${groupPath}.answersInline`,
 				"inline answers need a completion type",
@@ -452,25 +901,41 @@ export function validatePartForReady(
 }
 
 /**
- * Rule ready cho CẢ ĐỀ: đủ slot theo ASSIGNMENT_TEST_PRESETS[skill]
- * (reading 3, listening 4) và từng part đạt validatePartForReady.
+ * Rule ready cho CẢ ĐỀ: cần ít nhất 1 part thuộc `ASSIGNMENT_TEST_PRESETS[skill].slots`
+ * (không bắt buộc đủ mọi slot) và từng part hiện có đạt `validatePartForReady`,
+ * không trùng khóa `part`.
  */
 export function validateTestReady(
 	skill: LibrarySkill,
 	parts: LibraryPartInput[],
 ): LibraryPartIssue[] {
+	if (parts.length === 0) {
+		return [{ path: "parts", message: "at least one part is required" }];
+	}
+	const slotOrder = new Map(
+		ASSIGNMENT_TEST_PRESETS[skill].slots.map((slot, index) => [
+			slot.part,
+			index,
+		]),
+	);
+	const ordered = [...parts].sort(
+		(a, b) =>
+			(slotOrder.get(a.part) ?? Number.MAX_SAFE_INTEGER) -
+			(slotOrder.get(b.part) ?? Number.MAX_SAFE_INTEGER),
+	);
 	const issues: LibraryPartIssue[] = [];
-	const byPart = new Map(parts.map((part) => [part.part, part]));
-	for (const slot of ASSIGNMENT_TEST_PRESETS[skill].slots) {
-		const part = byPart.get(slot.part);
-		if (!part) {
+	const seen = new Set<string>();
+	const reportedDuplicates = new Set<string>();
+	for (const part of ordered) {
+		if (seen.has(part.part) && !reportedDuplicates.has(part.part)) {
+			reportedDuplicates.add(part.part);
 			issues.push({
-				path: `parts.${slot.part}`,
-				message: `missing part ${slot.part}`,
+				path: `parts.${part.part}`,
+				message: `duplicate part ${part.part}`,
 			});
-			continue;
 		}
-		issues.push(...partIssues(skill, part, `parts.${slot.part}`));
+		seen.add(part.part);
+		issues.push(...partIssues(skill, part, `parts.${part.part}`));
 	}
 	return issues;
 }
@@ -546,3 +1011,83 @@ export const libraryTestDetailSchema = libraryTestListItemSchema
 	.extend({ parts: z.array(libraryPartDtoSchema) })
 	.strict();
 export type LibraryTestDetail = z.infer<typeof libraryTestDetailSchema>;
+
+/** Allowed page sizes for the admin library test list. */
+export const LIBRARY_TEST_PAGE_SIZES = [10, 20, 50] as const;
+export type LibraryTestPageSize = (typeof LIBRARY_TEST_PAGE_SIZES)[number];
+
+export const DEFAULT_LIBRARY_TEST_PAGE_SIZE: LibraryTestPageSize = 20;
+
+/** Upper bound for page query parameter validation. */
+export const LIBRARY_TEST_MAX_PAGE = 100_000;
+
+export function isLibraryTestPageSize(
+	value: number,
+): value is LibraryTestPageSize {
+	return (LIBRARY_TEST_PAGE_SIZES as readonly number[]).includes(value);
+}
+
+/**
+ * Parse a `page` query parameter into a positive integer within
+ * `1..LIBRARY_TEST_MAX_PAGE`. Returns `null` when absent or malformed.
+ */
+export function parseLibraryTestPageParam(
+	raw: string | undefined,
+): number | null {
+	if (raw === undefined || !/^[1-9]\d*$/.test(raw)) {
+		return null;
+	}
+	const parsed = Number(raw);
+	if (!Number.isSafeInteger(parsed) || parsed > LIBRARY_TEST_MAX_PAGE) {
+		return null;
+	}
+	return parsed;
+}
+
+/**
+ * Parse a `pageSize` query parameter into an allowed `LibraryTestPageSize`.
+ * Rejects leading zeros and values outside `LIBRARY_TEST_PAGE_SIZES`.
+ */
+export function parseLibraryTestPageSizeParam(
+	raw: string | undefined,
+): LibraryTestPageSize | null {
+	if (raw === undefined || !/^[1-9]\d*$/.test(raw)) {
+		return null;
+	}
+	const parsed = Number(raw);
+	return isLibraryTestPageSize(parsed) ? parsed : null;
+}
+
+/** Facet counts for the admin library test list filters. */
+export const libraryTestListCountsSchema = z
+	.object({
+		skill: z
+			.object({
+				reading: z.number().int().min(0),
+				listening: z.number().int().min(0),
+			})
+			.strict(),
+		status: z
+			.object({
+				draft: z.number().int().min(0),
+				ready: z.number().int().min(0),
+			})
+			.strict(),
+	})
+	.strict();
+export type LibraryTestListCounts = z.infer<typeof libraryTestListCountsSchema>;
+
+/** Paginated response payload for the admin library test list endpoint. */
+export const libraryTestListPageResponseSchema = z
+	.object({
+		tests: z.array(libraryTestListItemSchema),
+		total: z.number().int().min(0),
+		page: z.number().int().min(1),
+		pageSize: z.union([z.literal(10), z.literal(20), z.literal(50)]),
+		totalPages: z.number().int().min(1),
+		counts: libraryTestListCountsSchema,
+	})
+	.strict();
+export type LibraryTestListPageResponse = z.infer<
+	typeof libraryTestListPageResponseSchema
+>;

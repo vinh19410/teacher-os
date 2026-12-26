@@ -11,9 +11,11 @@
 import { addMinutes } from "@/lib/format-schedule";
 import type {
 	ClassGroup,
+	ClassSessionItem,
 	Lesson,
 	LessonStatus,
 	LessonType,
+	Syllabus,
 } from "@/lib/mock-data";
 import type { HolidaySpanLike, ScheduleEventLike } from "@/lib/schedule-month";
 import {
@@ -27,6 +29,9 @@ import { isoDayNumber } from "@/lib/week-grid";
 export interface DaySourceData {
 	classes: ClassGroup[];
 	lessons: Lesson[];
+	/** Issue #649: buổi thủ công của lớp manual — optional (deploy skew). */
+	classSessions?: readonly ClassSessionItem[];
+	syllabi?: readonly Syllabus[];
 	/** Org events (TOS-14). Optional — snapshots without events still build. */
 	events?: readonly ScheduleEventLike[];
 	/** Org holidays (TOS-14b/#453). Optional — snapshots without holidays
@@ -42,6 +47,7 @@ export interface DayLessonItem {
 	time: string;
 	/** `time + rows[0].dur` minutes, wrapped past midnight. */
 	endTime: string;
+	dur: number;
 	status: LessonStatus;
 	topic: string;
 	type: LessonType;
@@ -50,6 +56,63 @@ export interface DayLessonItem {
 	students: number;
 	/** Live rows for the occurrence (modal/actions reuse). */
 	rows: Lesson[];
+}
+
+export type DayPeriod = "morning" | "afternoon" | "evening";
+
+export interface DayPeriodMeta {
+	id: DayPeriod;
+	label: string;
+	rangeLabel: string;
+	emptyText: string;
+}
+
+export const DAY_PERIOD_META: readonly DayPeriodMeta[] = [
+	{
+		id: "morning",
+		label: "Sáng",
+		rangeLabel: "Trước 12:00",
+		emptyText: "Không có ca buổi sáng.",
+	},
+	{
+		id: "afternoon",
+		label: "Trưa / Chiều",
+		rangeLabel: "12:00 – 17:59",
+		emptyText: "Không có ca buổi trưa / chiều.",
+	},
+	{
+		id: "evening",
+		label: "Tối",
+		rangeLabel: "Từ 18:00",
+		emptyText: "Không có ca buổi tối.",
+	},
+];
+
+export function dayPeriodForTime(time: string): DayPeriod {
+	const hour = Number.parseInt(time.split(":")[0] ?? "", 10);
+	if (Number.isNaN(hour) || hour < 12) return "morning";
+	if (hour < 18) return "afternoon";
+	return "evening";
+}
+
+export function groupDayAgendaByPeriod(items: readonly DayAgendaItem[]): {
+	holidays: DayHolidayItem[];
+	periods: Record<DayPeriod, Array<DayLessonItem | DayEventItem>>;
+} {
+	const holidays: DayHolidayItem[] = [];
+	const periods: Record<DayPeriod, Array<DayLessonItem | DayEventItem>> = {
+		morning: [],
+		afternoon: [],
+		evening: [],
+	};
+	for (const item of items) {
+		if (item.kind === "holiday") {
+			holidays.push(item);
+			continue;
+		}
+		periods[dayPeriodForTime(item.time)].push(item);
+	}
+	return { holidays, periods };
 }
 
 export interface DayEventItem {
@@ -99,29 +162,38 @@ export function buildDayAgenda(
 		dateISO,
 	);
 
-	const items: DayAgendaItem[] = entries.map((entry) => ({
-		kind: "lesson",
-		id: entry.key,
-		classId: entry.classId,
-		time: entry.time,
-		endTime: addMinutes(entry.time, entry.rows[0]?.dur ?? 0),
-		status: entry.status,
-		topic: entry.topic,
-		type: entry.type,
-		dateISO: entry.dateISO,
-		students: distinctStudentsBySid(entry.rows).length,
-		rows: entry.rows,
-	}));
+	const items: DayAgendaItem[] = entries.map((entry) => {
+		const dur = entry.rows[0]?.dur ?? 0;
+		return {
+			kind: "lesson",
+			id: entry.key,
+			classId: entry.classId,
+			time: entry.time,
+			endTime: addMinutes(entry.time, dur),
+			dur,
+			status: entry.status,
+			topic: entry.topic,
+			type: entry.type,
+			dateISO: entry.dateISO,
+			students: distinctStudentsBySid(entry.rows).length,
+			rows: entry.rows,
+		};
+	});
 
-	for (const block of selectProjectedWeekBlocks(data.classes, data.lessons, [
-		dateISO,
-	])) {
+	for (const block of selectProjectedWeekBlocks(
+		data.classes,
+		data.lessons,
+		[dateISO],
+		data.classSessions ?? [],
+		data.syllabi,
+	)) {
 		items.push({
 			kind: "lesson",
 			id: `p:${block.classId}:${block.dateISO}`,
 			classId: block.classId,
 			time: block.time,
 			endTime: block.time,
+			dur: 0,
 			status: "upcoming",
 			topic: "",
 			type: "1:1",

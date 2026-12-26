@@ -1,8 +1,13 @@
-import type {
-	StudentAssignment,
-	StudentAssignmentScores,
+import {
+	classTypeUsesBand,
+	type StudentAssignment,
+	type StudentAssignmentScores,
 } from "@teacher-os/api/contracts";
-import { hasGradableTask } from "@teacher-os/api/lib/ielts-band";
+import {
+	formatCommunicationScore,
+	hasGradableTask,
+	isCommunicationScore,
+} from "@teacher-os/api/lib/ielts-band";
 import {
 	evaluateAssignmentDeadline,
 	formatVietnamTimeHHMM,
@@ -22,6 +27,7 @@ export interface DerivedAssignmentStatus {
 	badgeClass: string;
 	dueText: string;
 	bandScore: number | null;
+	communicationScore: number | null;
 	sortOrder: number;
 	isLate?: boolean;
 }
@@ -120,9 +126,19 @@ export function deriveAssignmentStatus(
 	assignment: StudentAssignment,
 	todayISO?: string,
 	nowMs: number = Date.now(),
+	options?: { hideBandScore?: boolean },
 ): DerivedAssignmentStatus {
 	const resolvedTodayISO = todayISO ?? vietnamTodayISO(new Date(nowMs));
-	const bandScore = calculateIeltsBand(assignment.scores);
+	const hideBand =
+		options?.hideBandScore ?? !classTypeUsesBand(assignment.classType);
+	const rawBandScore = calculateIeltsBand(assignment.scores);
+	const bandScore = hideBand ? null : rawBandScore;
+	const communicationScore =
+		assignment.gradeScale === "communication_100" &&
+		assignment.gradeScore != null &&
+		isCommunicationScore(assignment.gradeScore)
+			? Math.round(assignment.gradeScore)
+			: null;
 	const deadline = evaluateAssignmentDeadline({
 		due: assignment.due,
 		dueAt: assignment.dueAt,
@@ -138,6 +154,23 @@ export function deriveAssignmentStatus(
 			: dueDateISO
 				? formatDayMonth(dueDateISO)
 				: "";
+	// Giao tiếp thang 100 ưu tiên hiển thị XX/100 (không trộn Band IELTS)
+	if (communicationScore != null) {
+		const scoreText = formatCommunicationScore(communicationScore);
+		return {
+			status: "graded",
+			statusLabel: isLate
+				? `Điểm: ${scoreText} · Nộp trễ`
+				: `Điểm: ${scoreText}`,
+			badgeClass: "bg-success-soft text-success",
+			dueText: dueLabelBase ? `Hạn: ${dueLabelBase}` : "",
+			bandScore: null,
+			communicationScore,
+			sortOrder: 4,
+			isLate,
+		};
+	}
+
 	// Graded takes precedence if scores exist
 	if (bandScore != null) {
 		return {
@@ -148,20 +181,22 @@ export function deriveAssignmentStatus(
 			badgeClass: "bg-success-soft text-success",
 			dueText: dueLabelBase ? `Hạn: ${dueLabelBase}` : "",
 			bandScore,
+			communicationScore: null,
 			sortOrder: 4,
 			isLate,
 		};
 	}
 
 	// TOS-30 #478: giáo viên đã "Chốt trả bài" (graded_at có, scores chưa
-	// đủ band) — tuyệt đối KHÔNG rơi vào nhãn chờ chấm nữa.
-	if (assignment.gradedAt) {
+	// đủ band) hoặc lớp không dùng thang Band (communication) — không rơi vào chờ chấm.
+	if (assignment.gradedAt || (hideBand && rawBandScore != null)) {
 		return {
 			status: "graded",
 			statusLabel: isLate ? "Đã chấm · Nộp trễ" : "Đã chấm",
 			badgeClass: "bg-success-soft text-success",
 			dueText: dueLabelBase ? `Hạn: ${dueLabelBase}` : "",
 			bandScore: null,
+			communicationScore: null,
 			sortOrder: 4,
 			isLate,
 		};
@@ -189,6 +224,7 @@ export function deriveAssignmentStatus(
 				: "bg-success-soft text-success",
 			dueText: dueLabelBase ? `Hạn: ${dueLabelBase}` : "",
 			bandScore: null,
+			communicationScore: null,
 			sortOrder: 3,
 			isLate,
 		};
@@ -206,6 +242,7 @@ export function deriveAssignmentStatus(
 				badgeClass: "bg-primary font-medium text-primary-foreground",
 				dueText: `Hạn: ${dueLabelBase} · ${suffix}`,
 				bandScore: null,
+				communicationScore: null,
 				sortOrder: 0,
 				isLate: false,
 			};
@@ -218,6 +255,7 @@ export function deriveAssignmentStatus(
 				badgeClass: "border border-dashed border-border text-muted-foreground",
 				dueText: `Hạn: ${dueLabelBase} · ${relativeMsg}`,
 				bandScore: null,
+				communicationScore: null,
 				sortOrder: 1,
 				isLate: false,
 			};
@@ -231,6 +269,7 @@ export function deriveAssignmentStatus(
 					? `Hạn: ${dueLabelBase} · còn ${diff} ngày`
 					: `Hạn: ${dueLabelBase}`,
 			bandScore: null,
+			communicationScore: null,
 			sortOrder: 2,
 			isLate: false,
 		};
@@ -244,6 +283,7 @@ export function deriveAssignmentStatus(
 			badgeClass: "bg-muted text-muted-foreground",
 			dueText: "Không có hạn",
 			bandScore: null,
+			communicationScore: null,
 			sortOrder: 2,
 		};
 	}
@@ -257,6 +297,7 @@ export function deriveAssignmentStatus(
 			badgeClass: "bg-muted text-muted-foreground",
 			dueText: assignment.due,
 			bandScore: null,
+			communicationScore: null,
 			sortOrder: 2,
 		};
 	}
@@ -271,6 +312,7 @@ export function deriveAssignmentStatus(
 			badgeClass: "bg-primary font-medium text-primary-foreground",
 			dueText: `Hạn: ${dueFormatted} · quá ${overdueDays} ngày`,
 			bandScore: null,
+			communicationScore: null,
 			sortOrder: 0, // Overdue first
 		};
 	}
@@ -283,6 +325,7 @@ export function deriveAssignmentStatus(
 			badgeClass: "border border-dashed border-border text-muted-foreground",
 			dueText: `Hạn: ${dueFormatted} · ${relativeMsg}`,
 			bandScore: null,
+			communicationScore: null,
 			sortOrder: 1,
 		};
 	}
@@ -293,6 +336,7 @@ export function deriveAssignmentStatus(
 		badgeClass: "bg-muted text-muted-foreground",
 		dueText: `Hạn: ${dueFormatted} · còn ${diff} ngày`,
 		bandScore: null,
+		communicationScore: null,
 		sortOrder: 2,
 	};
 }

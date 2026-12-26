@@ -36,13 +36,23 @@
  * (week-grid.ts convention) so results are deterministic on any machine.
  */
 
+import type {
+	AttendanceStatus,
+	KernelAbsenceShiftRow,
+} from "@teacher-os/api/contracts";
+import { isNonTeachingBucket } from "@teacher-os/api/curriculum-session-sync";
 import {
 	parseStartDateStrict,
 	parseStoredSchedule,
 	skeletonOf,
 } from "@teacher-os/api/skeleton";
 import { addMinutes, parseSchedule } from "@/lib/format-schedule";
-import type { ClassGroup, Lesson, Syllabus } from "@/lib/mock-data";
+import type {
+	ClassGroup,
+	ClassSessionItem,
+	Lesson,
+	Syllabus,
+} from "@/lib/mock-data";
 import { formatDayMonth } from "@/lib/week-grid";
 
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -53,7 +63,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export type ClassSessionLesson = Pick<
 	Lesson,
 	"id" | "sid" | "day" | "time" | "dur" | "topic" | "status" | "date" | "zoom"
->;
+> & {
+	enrollmentId?: string;
+	attendance?: AttendanceStatus | null;
+	attendanceNote?: string | null;
+};
 
 export interface ClassSession {
 	/** 1-based chronological position across the whole class. */
@@ -74,6 +88,10 @@ export interface ClassSession {
 	/** All lesson rows of this occurrence's bucket/slot, every enrollment. */
 	rows: ClassSessionLesson[];
 	/** Absent on legacy construction — set to "v2" by the dated read path. */
+	/** Manual topic authored for this occurrence (independent of syllabus). */
+	topic?: string;
+	/** Manual zoom link authored for this occurrence (independent of syllabus). */
+	zoom?: string;
 	mode?: "v2";
 }
 
@@ -188,7 +206,92 @@ export function buildClassSessions(input: {
 	startDate: string;
 	lessons: ClassSessionLesson[];
 	sessionsTotal?: number;
+	/**
+	 * Issue #649: explicit manual-scheduling gate — computed by the caller
+	 * (`cls.schedulingMode === "manual" || classSessions.length > 0`).
+	 * Never derived from `!syllabus` here: legacy auto classes can lack a
+	 * syllabus and must keep the #121 projection; an old server (deploy
+	 * skew) omits `schedulingMode` entirely and must not flip to manual.
+	 */
+	manual?: boolean;
+	classSessions?: ClassSessionItem[];
 }): ClassSession[] | null {
+	if (input.manual) {
+		const classSessionsList = input.classSessions ?? [];
+		if (classSessionsList.length === 0 && input.lessons.length === 0) {
+			return [];
+		}
+
+		if (classSessionsList.length > 0) {
+			const byDateLessons = new Map<string, ClassSessionLesson[]>();
+			for (const row of input.lessons) {
+				if (!row.date) continue;
+				const list = byDateLessons.get(row.date) ?? [];
+				list.push(row);
+				byDateLessons.set(row.date, list);
+			}
+
+			const existingDates = new Set(classSessionsList.map((cs) => cs.date));
+			const extraSessions: Array<{
+				date: string;
+				time: string;
+				dur: number;
+				topic: string;
+				zoom: string;
+			}> = [];
+			for (const [date, rows] of byDateLessons) {
+				if (existingDates.has(date)) continue;
+				const head = rows[0];
+				if (!head) continue;
+				extraSessions.push({
+					date,
+					time: head.time,
+					dur: head.dur,
+					topic: head.topic,
+					zoom: head.zoom,
+				});
+			}
+
+			const sorted = [...classSessionsList, ...extraSessions].sort((a, b) =>
+				a.date.localeCompare(b.date),
+			);
+			const weekdayOrdinal = new Map<number, number>();
+			let teachingIndex = 0;
+
+			return sorted.map((cs) => {
+				const day = lessonWeekdayFromISO(cs.date);
+				const slotIndex = (weekdayOrdinal.get(day) ?? 0) + 1;
+				weekdayOrdinal.set(day, slotIndex);
+				const rows = byDateLessons.get(cs.date) ?? [];
+				const nonTeaching = isNonTeachingBucket(rows);
+				if (!nonTeaching) teachingIndex += 1;
+				return {
+					index: nonTeaching ? 0 : teachingIndex,
+					slotIndex,
+					dateISO: cs.date,
+					day,
+					time: cs.time,
+					dur: cs.dur,
+					topic: cs.topic,
+					zoom: cs.zoom,
+					rows: rows.map((r) => ({
+						id: r.id,
+						sid: r.sid,
+						day: r.day,
+						time: r.time,
+						dur: r.dur,
+						topic: r.topic || cs.topic,
+						status: r.status,
+						attendance: r.attendance ?? null,
+						attendanceNote: r.attendanceNote ?? null,
+						date: r.date,
+						zoom: r.zoom || cs.zoom,
+					})),
+					mode: "v2" as const,
+				};
+			});
+		}
+	}
 	if (
 		input.lessons.length === 0 &&
 		typeof input.sessionsTotal === "number" &&
@@ -287,7 +390,8 @@ export function buildClassSessions(input: {
 	return sessions.length === total ? sessions : null;
 }
 
-function lessonWeekdayFromISO(dateISO: string): number {
+/** Monday-first 1-7 from a `yyyy-mm-dd` string (UTC-anchored). */
+export function lessonWeekdayFromISO(dateISO: string): number {
 	const weekday = new Date(`${dateISO}T00:00:00Z`).getUTCDay();
 	return weekday === 0 ? 7 : weekday;
 }
@@ -303,10 +407,12 @@ function lessonWeekdayFromISO(dateISO: string): number {
  * trình không bị trượt và buổi bù nhận bài kế tiếp. `sessionOrdinal` của
  * holiday preview dùng đúng định nghĩa này.
  */
-function isHolidayBucket(rows: ClassSessionLesson[]): boolean {
-	return rows.length > 0 && rows.every((row) => row.status === "holiday");
-}
-
+/**
+ * TOS-11 (I4) + #948: nhóm `holiday` ("Nghỉ lễ — Đã dời lịch") và buổi toàn bộ
+ * học viên đều `absent + excused_shift` (dời buổi cá nhân) KHÔNG tiêu thụ số
+ * buổi — `index` của nó là 0 và các nhóm sau vẫn đánh số liên tục, nên giáo trình
+ * không bị trượt và buổi bù cuối khóa nhận đúng bài giáo trình cuối.
+ */
 function buildClassSessionsV2(lessons: ClassSessionLesson[]): ClassSession[] {
 	const byDate = new Map<string, ClassSessionLesson[]>();
 	for (const row of lessons) {
@@ -326,10 +432,10 @@ function buildClassSessionsV2(lessons: ClassSessionLesson[]): ClassSession[] {
 		const slotIndex = (weekdayOrdinal.get(day) ?? 0) + 1;
 		weekdayOrdinal.set(day, slotIndex);
 		const head = bucket[0];
-		const holiday = isHolidayBucket(bucket);
-		if (!holiday) teachingIndex += 1;
+		const nonTeaching = isNonTeachingBucket(bucket);
+		if (!nonTeaching) teachingIndex += 1;
 		return {
-			index: holiday ? 0 : teachingIndex,
+			index: nonTeaching ? 0 : teachingIndex,
 			slotIndex,
 			dateISO,
 			day,
@@ -448,6 +554,7 @@ export function sessionTopic(
 	syLessons: ReadonlyArray<{ title: string }>,
 ): string | null {
 	if (session.mode === "v2") {
+		if (session.topic) return session.topic;
 		// Identity read (fixes the mis-fan that option 3 targets): the topic
 		// authored on THIS occurrence wins. Multi-authored buckets collapse
 		// to the id-min non-empty winner — a declared lossy pick (plan #98
@@ -507,6 +614,19 @@ export function sessionLessonInfo(
 		materials: mapped?.materials ?? null,
 		objectives: mapped?.objectives ?? null,
 	};
+}
+
+const NUMBERED_TITLE = /^(buổi|bài|lesson|session|unit)\s*\d+$/i;
+
+/** Tên hiển thị của buổi trong danh sách chọn. Bài giáo trình chỉ đặt tên kiểu
+ * "Buổi 21" đọc như số thứ tự buổi của lớp, nên nhường chỗ cho tên module. */
+export function sessionListTitle(
+	info: Pick<SessionLessonInfo, "title" | "moduleTitle">,
+): string {
+	if (!info.title) return "Chưa có chủ đề";
+	return NUMBERED_TITLE.test(info.title.trim()) && info.moduleTitle
+		? info.moduleTitle
+		: info.title;
 }
 
 /**
@@ -681,6 +801,10 @@ export type OccurrenceStatus = SessionStatus | "absent";
 export interface OccurrenceSidState {
 	sid: string;
 	status: OccurrenceStatus;
+	/** ID dòng lesson của buổi học (v2: kể cả đã điểm danh; legacy: giống targetLessonId). */
+	lessonId: string | null;
+	attendance: AttendanceStatus | null;
+	attendanceNote: string;
 	/**
 	 * The one row Điểm danh / Hủy / Sửa write to; null = no valid row (settled,
 	 * absent, or a legacy occurrence that is not this student's sequential head).
@@ -690,6 +814,8 @@ export interface OccurrenceSidState {
 	canCancelEdit: boolean;
 	/** Điểm danh needs a target AND an occurrence date that has arrived. */
 	canCheckIn: boolean;
+	/** #948: dòng v2 có ngày (không phải cancelled/holiday) và đã tới ngày học có thể mở picker 5 lựa chọn. */
+	canEditAttendance: boolean;
 }
 
 /**
@@ -707,10 +833,21 @@ export function occurrenceSidStates(
 	return sessionStudents(session).map((sid) => {
 		let status: OccurrenceStatus = "upcoming";
 		let targetLessonId: string | null = null;
+		let lessonId: string | null = null;
+		let attendance: AttendanceStatus | null = null;
+		let attendanceNote = "";
+		let canEditAttendance = false;
 		if (session.mode === "v2") {
 			const row = session.rows
 				.filter((r) => r.sid === sid)
 				.sort((a, b) => a.id.localeCompare(b.id))[0];
+			if (row) {
+				lessonId = row.id;
+				attendance = row.attendance ?? null;
+				attendanceNote = row.attendanceNote ?? "";
+				canEditAttendance =
+					row.status !== "cancelled" && row.status !== "holiday" && dateArrived;
+			}
 			if (
 				row?.status === "completed" ||
 				row?.status === "cancelled" ||
@@ -726,15 +863,20 @@ export function occurrenceSidStates(
 			status = stats ? sidStateAt(stats, session.slotIndex) : "upcoming";
 			if (status === "upcoming" && isSequentialHead(session, sid)) {
 				targetLessonId = firstUpcomingLessonId(session, sid);
+				lessonId = targetLessonId;
 			}
 		}
 		const canCancelEdit = targetLessonId !== null;
 		return {
 			sid,
 			status,
+			lessonId,
+			attendance,
+			attendanceNote,
 			targetLessonId,
 			canCancelEdit,
 			canCheckIn: canCancelEdit && dateArrived,
+			canEditAttendance,
 		};
 	});
 }
@@ -797,10 +939,33 @@ export function sessionAttendanceTally(
 	todayISO: string,
 ): SessionAttendanceTally {
 	const states = occurrenceSidStates(session, todayISO);
-	const marked = states.filter((s) => s.status === "completed").length;
-	const absent = states.filter((s) => s.status === "absent").length;
-	const cancelled = states.filter((s) => s.status === "cancelled").length;
-	const holiday = states.filter((s) => s.status === "holiday").length;
+	let marked = 0;
+	let absent = 0;
+	let cancelled = 0;
+	let holiday = 0;
+	for (const s of states) {
+		if (s.status === "cancelled") {
+			cancelled += 1;
+			continue;
+		}
+		if (s.status === "holiday") {
+			holiday += 1;
+			continue;
+		}
+		if (s.attendance === "present" || s.attendance === "late") {
+			marked += 1;
+		} else if (
+			s.attendance === "excused_shift" ||
+			s.attendance === "unexcused" ||
+			s.attendance === "excused"
+		) {
+			absent += 1;
+		} else if (s.status === "completed") {
+			marked += 1;
+		} else if (s.status === "absent") {
+			absent += 1;
+		}
+	}
 	return {
 		marked,
 		absent,
@@ -808,4 +973,124 @@ export function sessionAttendanceTally(
 		holiday,
 		unmarked: states.length - marked - absent - cancelled - holiday,
 	};
+}
+
+/** Buổi đã qua ngày mà chưa học viên nào được điểm danh. */
+export function isSessionMissingAttendance(
+	session: ClassSession,
+	todayISO: string,
+): boolean {
+	if (session.dateISO >= todayISO || sessionStatus(session) !== "upcoming") {
+		return false;
+	}
+	if (sessionStudents(session).length === 0) return false;
+	const { marked, absent } = sessionAttendanceTally(session, todayISO);
+	return marked + absent === 0;
+}
+
+/**
+ * Suy diễn danh sách buổi học dùng chung giữa `ClassSessionsSection` và
+ * `ClassSessionsManageModal` (#697) để hai bề mặt luôn đồng bộ `buổi N ↔ bài N`.
+ */
+export function resolveClassSessions(input: {
+	cls: Pick<
+		ClassGroup,
+		"schedule" | "startDate" | "sessionsTotal" | "schedulingMode"
+	>;
+	lessons: ClassSessionLesson[];
+	syllabus: Syllabus | null;
+	classSessions?: ClassSessionItem[];
+}): {
+	sessions: ClassSession[] | null;
+	isManual: boolean;
+	syllabusLessonCount: number;
+	effectiveSessionsTotal: number;
+} {
+	const isManual =
+		(input.classSessions?.length ?? 0) > 0 ||
+		(!input.syllabus && input.cls.schedulingMode === "manual");
+	const syllabusLessonCount = input.syllabus
+		? input.syllabus.modules.reduce((sum, m) => sum + m.lessons.length, 0)
+		: 0;
+	const effectiveSessionsTotal =
+		!isManual && input.cls.sessionsTotal === 0 && syllabusLessonCount > 0
+			? syllabusLessonCount
+			: input.cls.sessionsTotal;
+	const sessions = buildClassSessions({
+		schedule: input.cls.schedule,
+		startDate: input.cls.startDate,
+		lessons: input.lessons,
+		sessionsTotal: effectiveSessionsTotal,
+		manual: isManual,
+		classSessions: input.classSessions,
+	});
+	return {
+		sessions,
+		isManual,
+		syllabusLessonCount,
+		effectiveSessionsTotal,
+	};
+}
+
+/**
+ * Nhãn mốc lịch cho bài học thứ `ordinal` (1-based xuyên các module) trong
+ * modal "Quản lý buổi của lớp" (#697): khớp buổi N ↔ bài N với `session.index === ordinal`.
+ */
+export function formatCurriculumLessonSlot(
+	ordinal: number,
+	session: ClassSession | undefined,
+): string {
+	if (!session) {
+		return `Buổi ${ordinal} · Chưa có lịch`;
+	}
+	const base = `Buổi ${ordinal} · ${formatSessionDate(session.dateISO)} · ${sessionTimeRange(session)}`;
+	if (sessionStatus(session) === "cancelled") {
+		return `${base} · Đã hủy`;
+	}
+	return base;
+}
+
+/** Chỉ chấp nhận URL `https://` hợp lệ có hostname trước khi render link bản gốc Zoom. */
+export function isSafeHttpsUrl(raw: string): boolean {
+	const trimmed = raw.trim();
+	if (!trimmed) return false;
+	try {
+		const parsed = new URL(trimmed);
+		return parsed.protocol === "https:" && parsed.hostname.length > 0;
+	} catch {
+		return false;
+	}
+}
+
+export interface ClassAbsenceShiftSummary {
+	usedBySid: Map<string, number>;
+	makeupDateBySourceId: Map<string, string>;
+	makeupFromDateByMakeupId: Map<string, string>;
+}
+
+/** #948: gom số lượt `excused_shift` đã dùng theo `sid` + map buổi bù trong 1 lớp. */
+export function summarizeClassAbsenceShifts(input: {
+	classId: string;
+	absenceShifts?: readonly KernelAbsenceShiftRow[];
+	enrollments?: readonly { id: string; classId: string; studentId: string }[];
+}): ClassAbsenceShiftSummary {
+	const studentByEnrollment = new Map<string, string>();
+	for (const enr of input.enrollments ?? []) {
+		if (enr.classId === input.classId) {
+			studentByEnrollment.set(enr.id, enr.studentId);
+		}
+	}
+	const usedBySid = new Map<string, number>();
+	const makeupDateBySourceId = new Map<string, string>();
+	const makeupFromDateByMakeupId = new Map<string, string>();
+	for (const sh of input.absenceShifts ?? []) {
+		if (sh.classId !== input.classId) continue;
+		makeupDateBySourceId.set(sh.sourceLessonId, sh.makeupDate);
+		makeupFromDateByMakeupId.set(sh.makeupLessonId, sh.originalDate);
+		const sid = studentByEnrollment.get(sh.enrollmentId);
+		if (sid) {
+			usedBySid.set(sid, (usedBySid.get(sid) ?? 0) + 1);
+		}
+	}
+	return { usedBySid, makeupDateBySourceId, makeupFromDateByMakeupId };
 }

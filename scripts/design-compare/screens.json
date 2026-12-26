@@ -36,7 +36,7 @@
 			"phase": 5,
 			"auth": null,
 			"design": {
-				"hash": "#/pay/p7Hq2x",
+				"hash": "#/pay/zz3Kpr",
 				"steps": []
 			},
 			"app": "/pay/{seed.payToken}"
@@ -84,6 +84,9 @@
 				]
 			},
 			"appSteps": [
+				{
+					"clickFirst": "[data-testid='session-row']:has-text('Buổi 3/') button"
+				},
 				{
 					"clickFirst": "[data-testid='session-attendance-open-3']"
 				},

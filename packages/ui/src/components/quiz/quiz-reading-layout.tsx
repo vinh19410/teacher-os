@@ -1,7 +1,21 @@
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
+import {
+	AnnotatableReadingPassage,
+	type ReadingAnnotationConfig,
+} from "@teacher-os/ui/components/quiz/annotatable-reading-passage";
+import { AnnotatableTextSurface } from "@teacher-os/ui/components/quiz/annotatable-text-surface";
+import { EvidencePassageBody } from "@teacher-os/ui/components/quiz/evidence-passage-body";
+import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
+import { useStudyAnnotationContext } from "@teacher-os/ui/components/quiz/study-annotation-context";
+import type {
+	ActiveEvidenceFocus,
+	EvidenceHighlightTarget,
+} from "@teacher-os/ui/lib/evidence-highlights";
 import { cn } from "@teacher-os/ui/lib/utils";
 import type { ReactNode } from "react";
+
+export type { ReadingAnnotationConfig };
 
 /**
  * Layout reading split-pane (#286): bài đọc trái, bài làm phải — mỗi pane
@@ -23,6 +37,12 @@ export function QuizReadingSplitLayout({
 	children,
 	navigator,
 	fillParent = false,
+	annotations,
+	illustrationUrl,
+	illustrationAlt,
+	evidenceHighlights,
+	activeEvidence,
+	onSelectEvidenceQuestion,
 }: {
 	/** Rich-text HTML của đoạn đọc (đã kiểm tra không rỗng). */
 	passage: string;
@@ -32,7 +52,27 @@ export function QuizReadingSplitLayout({
 	navigator: ReactNode;
 	/** Chiếm đúng chiều cao parent thay vì calc từ viewport (#433 overlay). */
 	fillParent?: boolean;
+	/** Tuỳ chọn bật công cụ tô sáng & ghi chú IELTS CBT trên pane bài đọc. */
+	annotations?: ReadingAnnotationConfig;
+	/** Ảnh minh hoạ cho bài đọc thường (đặt ngoài vùng tô sáng để không lệch offset). */
+	illustrationUrl?: string;
+	/** Mô tả alt của ảnh minh hoạ bài đọc. */
+	illustrationAlt?: string;
+	/** Cụm từ dẫn chứng AI cho từng câu hỏi ở màn review. */
+	evidenceHighlights?: readonly EvidenceHighlightTarget[];
+	/** Dẫn chứng đang được chọn để highlight & cuộn tới. */
+	activeEvidence?: ActiveEvidenceFocus | null;
+	/** Bấm vào badge `Câu N` ở bài đọc để nhảy tới câu hỏi tương ứng. */
+	onSelectEvidenceQuestion?: (questionIndex: number) => void;
 }) {
+	const studyCtx = useStudyAnnotationContext();
+	const illustrationNode = illustrationUrl ? (
+		<ReadingIllustrationFigure
+			imageUrl={illustrationUrl}
+			alt={illustrationAlt}
+		/>
+	) : null;
+
 	return (
 		<div
 			className={cn(
@@ -46,13 +86,51 @@ export function QuizReadingSplitLayout({
 					data-testid="reading-passage-pane"
 					className="border-border border-b px-4 py-6 lg:min-h-0 lg:overflow-y-auto lg:border-r lg:border-b-0"
 				>
-					<p className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.08em]">
-						Bài đọc
-					</p>
-					<RichTextBody
-						text={passage}
-						className="mt-2 text-sm leading-[1.85]"
-					/>
+					{annotations ? (
+						<AnnotatableReadingPassage
+							passage={passage}
+							annotations={annotations}
+							beforeContent={illustrationNode}
+							evidenceHighlights={evidenceHighlights}
+							activeEvidence={activeEvidence}
+							onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+						/>
+					) : studyCtx ? (
+						<AnnotatableTextSurface
+							surfaceId="passage"
+							variant="full"
+							text={passage}
+							beforeContent={illustrationNode}
+							evidenceHighlights={evidenceHighlights}
+							activeEvidence={activeEvidence}
+							onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+							evidenceSource="passage"
+							showEvidenceBadges
+						/>
+					) : (
+						<>
+							<p className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.08em]">
+								Bài đọc
+							</p>
+							{illustrationNode}
+							{evidenceHighlights && evidenceHighlights.length > 0 ? (
+								<EvidencePassageBody
+									text={passage}
+									source="passage"
+									showToggle
+									evidenceHighlights={evidenceHighlights}
+									activeEvidence={activeEvidence}
+									onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+									className="mt-2 text-sm leading-[1.85]"
+								/>
+							) : (
+								<RichTextBody
+									text={passage}
+									className="mt-2 text-sm leading-[1.85]"
+								/>
+							)}
+						</>
+					)}
 				</section>
 				<section
 					aria-label="Bài làm"

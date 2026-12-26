@@ -23,12 +23,17 @@ import { student } from "./student";
  * luôn derive được từ snapshot + answers đã freeze. `essay` là bài viết
  * Writing (#304) — tách khỏi `answers` vì map đó gắn index câu hỏi (đề
  * Writing không có câu nào), cap 500 ký tự và đi vào gradeQuiz; cap riêng
- * 10.000 ký tự qua PATCH /attempts/:id/essay. `media_*` là file bài nói
- * Speaking học viên tải lên (#305): `mediaKey` trỏ vào object trong bucket
- * R2 `MEDIA`, null = chưa có file. Mỗi lần upload sinh key mới và ghi CAS
- * theo key cũ, nên DB không bao giờ trỏ vào object đang bị ghi đè.
+ * 10.000 ký tự qua PATCH /attempts/:id/essay. `media_*` là mirror tương thích ngược
+ * trỏ vào file bài nói đầu tiên (`ORDER BY position ASC, uploaded_at ASC, id ASC LIMIT 1`,
+ * hoặc `NULL` khi chưa có file) — nguồn chân lý đa tệp Speaking (1..10 file,
+ * tối đa 50 MB/file) nằm tại bảng con `quiz_attempt_media` và được cập nhật
+ * nguyên tử cùng `quiz_attempt.media_*` trong `db.batch`. Mỗi lần upload sinh
+ * object key mới trong bucket R2 `MEDIA` để DB không bao giờ trỏ vào object
+ * đang bị ghi đè.
  * `grade_*` là điểm + nhận xét giáo viên chấm bài Writing/Speaking; lưu là
- * ghi đè (học viên thấy ngay).
+ * ghi đè (học viên thấy ngay). `feedback_audio_*` là metadata bản ghi âm
+ * nhận xét đã công bố chính thức cho học viên (bản nháp/chờ cập nhật nằm
+ * riêng ở bảng `grading_feedback_audio_draft`).
  *
  * Phase 10 (#378) thêm tự luyện: `assignmentId` nullable vì attempt
  * `mode='practice'` KHÔNG gắn lượt giao — `testId` trỏ đề trong thư viện
@@ -61,6 +66,8 @@ export const quizAttempt = sqliteTable(
 		mode: text("mode").notNull().default("assignment"),
 		status: text("status").notNull().default("in_progress"), // "in_progress" | "submitted"
 		questionsSnapshot: text("questions_snapshot").notNull(),
+		/** Bản chụp đóng băng optionBank + groups tại lúc start attempt (JSON `QuizOptionBankSnapshot`); null cho attempt cũ hoặc đề không dùng optionBank. */
+		optionBankSnapshot: text("option_bank_snapshot"),
 		answers: text("answers").notNull().default("{}"),
 		essay: text("essay").notNull().default(""),
 		mediaKey: text("media_key"),
@@ -69,14 +76,27 @@ export const quizAttempt = sqliteTable(
 		mediaSize: integer("media_size"),
 		mediaUploadedAt: integer("media_uploaded_at", { mode: "timestamp_ms" }),
 		correctCount: integer("correct_count"),
-		/** Điểm giáo viên chấm Writing/Speaking: JSON `{criterion: band}`;
-		 * null = chưa chấm. Band tổng derive (ieltsOverallBand), không lưu. */
+		/** Tổng số câu hỏi tự chấm đã đóng băng từ questions_snapshot lúc tạo attempt.
+		 * Nullable để giữ an toàn deploy-skew và tương thích các test insert raw quiz_attempt;
+		 * các read-path SQL short-circuit sang cột này khi NOT NULL và fallback sang json_each khi NULL. */
+		totalQuestions: integer("total_questions"),
+		/** Điểm giáo viên chấm Writing/Speaking: JSON `{criterion: score}`;
+		 * null = chưa chấm. Thang điểm xác định bởi `gradeScale`. */
 		gradeScores: text("grade_scores", { mode: "json" }).$type<Record<
 			string,
 			number
 		> | null>(),
+		/** Phương thức/thang chấm đã lưu: "ielts" (mặc định, 0–9) | "communication_100" (0–100). */
+		gradeScale: text("grade_scale").notNull().default("ielts"),
 		gradeFeedback: text("grade_feedback").notNull().default(""),
 		gradedAt: integer("graded_at", { mode: "timestamp_ms" }),
+		feedbackAudioKey: text("feedback_audio_key"),
+		feedbackAudioType: text("feedback_audio_type"),
+		feedbackAudioSize: integer("feedback_audio_size"),
+		feedbackAudioDurationSec: integer("feedback_audio_duration_sec"),
+		feedbackAudioUploadedAt: integer("feedback_audio_uploaded_at", {
+			mode: "timestamp_ms",
+		}),
 		startedAt: integer("started_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -87,7 +107,21 @@ export const quizAttempt = sqliteTable(
 			table.assignmentId,
 			table.studentId,
 		),
+		// Mỗi học viên chỉ có tối đa 1 lượt tự luyện đang làm (in_progress) cho
+		// cùng một đề trong cùng org — chặn race double-click sinh bản ghi trùng
+		// làm hụt thời lượng sau tải lại, đồng thời vẫn cho phép làm lại sau khi nộp.
+		uniqueIndex("quiz_attempt_practice_in_progress_uq")
+			.on(table.orgId, table.studentId, table.testId)
+			.where(
+				sql`${table.mode} = 'practice' and ${table.status} = 'in_progress' and ${table.testId} is not null`,
+			),
 		index("quiz_attempt_org_idx").on(table.orgId),
+		// Snapshot kernel lọc submitted + assignment theo org (#960).
+		index("quiz_attempt_org_status_mode_idx").on(
+			table.orgId,
+			table.status,
+			table.mode,
+		),
 		// History phase 11: bài tự luyện của một học viên theo thời gian nộp.
 		index("quiz_attempt_student_mode_idx").on(
 			table.orgId,

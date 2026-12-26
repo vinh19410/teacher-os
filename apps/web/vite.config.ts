@@ -4,11 +4,21 @@ import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { type Connect, defineConfig, type Plugin } from "vite";
+import { changelogRawPlugin } from "./src/lib/changelog-plugin";
+import { resolvePreconnectOrigin } from "./src/lib/preconnect-origin";
 import {
 	isDotFilePath,
 	isStaticAssetPath,
 	isValidAppRoute,
 } from "./src/routes-matcher";
+
+function stripTeacherBase(pathname: string): string {
+	if (pathname === "/teacher") return "/";
+	if (pathname.startsWith("/teacher/")) {
+		return pathname.slice("/teacher".length);
+	}
+	return pathname;
+}
 
 function spa404Plugin(): Plugin {
 	const createMiddleware =
@@ -19,12 +29,13 @@ function spa404Plugin(): Plugin {
 		async (req, res, next) => {
 			const url = req.url ?? "/";
 			const pathname = new URL(url, "http://localhost").pathname;
+			const normalizedPathname = stripTeacherBase(pathname);
 
 			// 1. Vite dev internals pass through first
 			if (
-				pathname.startsWith("/@") ||
-				pathname.startsWith("/src/") ||
-				pathname.startsWith("/node_modules/")
+				normalizedPathname.startsWith("/@") ||
+				normalizedPathname.startsWith("/src/") ||
+				normalizedPathname.startsWith("/node_modules/")
 			) {
 				next();
 				return;
@@ -40,13 +51,13 @@ function spa404Plugin(): Plugin {
 			}
 
 			// 3. Static assets pass through
-			if (isStaticAssetPath(pathname)) {
+			if (isStaticAssetPath(normalizedPathname)) {
 				next();
 				return;
 			}
 
-			// 3. Valid SPA routes pass through to Vite SPA fallback (200 OK)
-			if (isValidAppRoute(pathname)) {
+			// 4. Valid SPA routes pass through to Vite SPA fallback (200 OK)
+			if (isValidAppRoute(normalizedPathname)) {
 				next();
 				return;
 			}
@@ -97,6 +108,35 @@ function spa404Plugin(): Plugin {
 		},
 	};
 }
+function apiPreconnectPlugin(): Plugin {
+	let apiOrigin: string | null = null;
+	return {
+		name: "api-preconnect-link",
+		configResolved(config) {
+			apiOrigin = resolvePreconnectOrigin(config, process.env);
+		},
+		transformIndexHtml() {
+			if (!apiOrigin) return [];
+			return [
+				{
+					tag: "link",
+					attrs: {
+						rel: "preconnect",
+						href: apiOrigin,
+						crossorigin: "use-credentials",
+					},
+					injectTo: "head-prepend",
+				},
+				{
+					tag: "link",
+					attrs: { rel: "dns-prefetch", href: apiOrigin },
+					injectTo: "head-prepend",
+				},
+			];
+		},
+	};
+}
+
 const rootPkg = JSON.parse(
 	await fs.readFile(
 		path.resolve(import.meta.dirname, "../../package.json"),
@@ -105,6 +145,7 @@ const rootPkg = JSON.parse(
 ) as { version?: string };
 
 export default defineConfig({
+	base: "/teacher/",
 	define: {
 		__APP_VERSION__: JSON.stringify(rootPkg.version ?? "0.0.0"),
 	},
@@ -116,10 +157,13 @@ export default defineConfig({
 		tsconfigPaths: true,
 	},
 	plugins: [
+		changelogRawPlugin(path.resolve(import.meta.dirname, "../../CHANGELOG.md")),
+		apiPreconnectPlugin(),
 		tailwindcss(),
 		tanstackRouter({
 			target: "react",
 			autoCodeSplitting: true,
+			routeFileIgnorePattern: "\\.test\\.tsx?$",
 		}),
 		react(),
 		spa404Plugin(),

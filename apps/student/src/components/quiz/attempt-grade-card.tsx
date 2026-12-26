@@ -1,11 +1,14 @@
 import type { QuizAttemptGrade } from "@teacher-os/api/contracts";
 import {
 	criteriaForSkill,
-	criterionLabel,
+	criterionLabelForScale,
 	formatBand,
+	formatCommunicationScore,
 	type GradableSkill,
+	gradeScaleOf,
 } from "@teacher-os/api/lib/ielts-band";
 import { useEffect, useState } from "react";
+import { FeedbackAudioPlayer } from "@/components/quiz/feedback-audio-player";
 import { formatVietnamSubmittedAt } from "@/lib/attempt-format";
 import { cn } from "@/lib/cn";
 
@@ -29,12 +32,16 @@ export function AttemptGradeCard({
 	grade,
 	skill,
 	part,
+	attemptId,
+	onAudioPlayStart,
 	scrollable = false,
 	className,
 }: {
 	grade: QuizAttemptGrade;
 	skill: GradableSkill;
 	part: string;
+	attemptId?: string;
+	onAudioPlayStart?: () => void;
 	/** #336: nhánh Writing chia khung — heading ngoài card + vùng cuộn. */
 	scrollable?: boolean;
 	className?: string;
@@ -55,23 +62,34 @@ export function AttemptGradeCard({
 		return () => mq.removeEventListener("change", onChange);
 	}, [scrollable]);
 
-	// Nhãn "Band tổng" mono uppercase + số band extrabold cam (design Results:
-	// "BAND" mono, số display 8xl — hạ còn 7xl/5xl cho vừa card học viên).
+	const scale = gradeScaleOf(grade);
+	const isComm = scale === "communication_100";
+
+	// Nhãn "Band tổng" / "Điểm tổng" mono uppercase + số extrabold cam.
 	const bandBlock = (bandSizeClass: string) => (
-		<p className="mt-2">
-			<span className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.2em]">
-				Band tổng
-			</span>
-			<span
-				className={cn(
-					"mt-1 block font-extrabold text-primary leading-none tracking-[-0.03em]",
-					bandSizeClass,
-				)}
-				data-testid="grade-band"
-			>
-				{formatBand(grade.band)}
-			</span>
-		</p>
+		<div className="mt-2">
+			{isComm && (
+				<p className="mb-2 inline-flex items-center rounded-md border border-border bg-muted/60 px-2 py-0.5 font-medium text-[11px] text-foreground">
+					Giao tiếp · Thang điểm 100
+				</p>
+			)}
+			<p>
+				<span className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.2em]">
+					{isComm ? "Điểm tổng" : "Band tổng"}
+				</span>
+				<span
+					className={cn(
+						"mt-1 block font-extrabold text-primary leading-none tracking-[-0.03em]",
+						bandSizeClass,
+					)}
+					data-testid="grade-band"
+				>
+					{isComm
+						? formatCommunicationScore(grade.band)
+						: formatBand(grade.band)}
+				</span>
+			</p>
+		</div>
 	);
 	// Tiêu chí dạng hàng `border-t` theo design `Results` — nhãn trái, điểm mono phải.
 	const criteriaBlock = (
@@ -83,26 +101,54 @@ export function AttemptGradeCard({
 						className="flex items-baseline justify-between gap-4 border-border border-t py-2 text-sm"
 					>
 						<dt className="text-muted-foreground">
-							{criterionLabel(skill, key, part)}
+							{criterionLabelForScale(skill, key, part, scale)}
 						</dt>
 						<dd className="font-medium font-mono text-foreground">
-							{formatBand(grade.scores[key])}
+							{isComm
+								? formatCommunicationScore(grade.scores[key])
+								: formatBand(grade.scores[key])}
 						</dd>
 					</div>
 				) : null,
 			)}
 		</dl>
 	);
+	const audio = attemptId ? (grade.feedbackAudio ?? null) : null;
+	const hasAudio = audio !== null;
+	const hasText = grade.feedback.trim() !== "";
 	const feedbackBlock =
-		grade.feedback.trim() !== "" ? (
+		hasAudio || hasText ? (
 			<>
 				<h3 className="mt-4 font-medium text-foreground text-sm">Nhận xét</h3>
-				<p
-					className="mt-1 whitespace-pre-wrap break-words text-[15px] italic leading-[1.7]"
-					data-testid="grade-feedback"
-				>
-					{grade.feedback}
-				</p>
+				<div className="mt-2 flex flex-col gap-3">
+					{hasAudio && attemptId && (
+						<FeedbackAudioPlayer
+							key={audio.uploadedAt}
+							attemptId={attemptId}
+							audio={audio}
+							compact={scrollable}
+							onPlayStart={onAudioPlayStart}
+						/>
+					)}
+					{hasText && (
+						<div className="flex flex-col gap-1">
+							{hasAudio && (
+								<span
+									data-testid="student-text-feedback-label"
+									className="font-medium text-muted-foreground text-xs"
+								>
+									Nhận xét văn bản
+								</span>
+							)}
+							<p
+								className="whitespace-pre-wrap break-words text-[15px] italic leading-[1.7]"
+								data-testid="grade-feedback"
+							>
+								{grade.feedback}
+							</p>
+						</div>
+					)}
+				</div>
 			</>
 		) : null;
 
@@ -126,7 +172,7 @@ export function AttemptGradeCard({
 					Chấm lúc {formatVietnamSubmittedAt(grade.gradedAt)}
 				</p>
 				<div
-					className="mt-2 app:min-h-0 app:flex-1 app:overflow-y-auto app:overscroll-contain rounded-lg rounded-xl border bg-card p-5 shadow-sm focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+					className="mt-2 app:min-h-0 min-w-0 app:flex-1 scroll-pb-4 app:overflow-y-auto app:overscroll-contain rounded-xl border bg-card p-5 pb-6 shadow-sm focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 					data-testid="attempt-grade-body"
 					tabIndex={isWide ? 0 : undefined}
 				>

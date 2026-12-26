@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import { ASSIGNMENT_PART_TYPES } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
@@ -15,10 +16,9 @@ import type { SessionUser } from "../../session";
 const CORS_ORIGINS = ["http://localhost:8001", "http://localhost:8003"];
 const TEACHER_ORIGIN = "http://localhost:8001";
 const STUDENT_ORIGIN = "http://localhost:8003";
-const MIGRATIONS_DIR = new URL(
-	"../../../../../packages/db/src/migrations",
-	import.meta.url,
-).pathname;
+const MIGRATIONS_DIR = fileURLToPath(
+	new URL("../../../../../packages/db/src/migrations", import.meta.url).href,
+);
 
 const TEACHER_1 = { "x-test-user": "teacher-1" };
 const STUDENT_1 = { "x-test-user": "student-1" };
@@ -576,6 +576,358 @@ describe("PATCH /api/assignments/prompts/:id — prompt content lock theo quiz_a
 		expect(res.status).toBe(409);
 		await expect(res.json()).resolves.toMatchObject({
 			code: "WRITING_SECTION_LOCKED",
+		});
+	});
+
+	test("PATCH metadata trên prompt thư viện Reading p2/tfng và Study Pack p1/note → 200; đề tự soạn p2/tfng vẫn → 400 (#884)", async () => {
+		await db.insert(schema.assignmentPrompt).values([
+			{
+				id: "ap-lib-p2-tfng",
+				orgId: "org-1",
+				task: "task2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "tfng",
+				title: "The Falkirk Wheel",
+				band: "7.0",
+				prompt: "",
+				passage: "<p>Falkirk passage</p>",
+				questions: JSON.stringify([
+					{ stem: "S1", opts: null, answer: "TRUE", alts: "", type: "tfng" },
+				]),
+				status: "ready",
+				libraryRef: "library_test_part:ltp-falkirk-p2",
+			},
+			{
+				id: "ap-pack-p1-note",
+				orgId: "org-1",
+				task: "task2",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "note",
+				title: "First Step Note Completion",
+				band: "7.0",
+				prompt: "",
+				passage: "<p>Study pack passage</p>",
+				questions: JSON.stringify([
+					{
+						stem: "Q1 ____",
+						opts: null,
+						answer: "water",
+						alts: "",
+						type: "note",
+					},
+				]),
+				status: "ready",
+				libraryRef: "library_exercise:sysex-first-step-note",
+			},
+			{
+				id: "ap-custom-p2-tfng",
+				orgId: "org-1",
+				task: "task2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "tfng",
+				title: "Custom P2 Invalid Type",
+				band: "7.0",
+				prompt: "",
+				passage: "<p>Custom passage</p>",
+				questions: JSON.stringify([
+					{ stem: "S1", opts: null, answer: "TRUE", alts: "", type: "tfng" },
+				]),
+				status: "ready",
+				libraryRef: null,
+			},
+			{
+				id: "ap-blank-ref-p2-tfng",
+				orgId: "org-1",
+				task: "task2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "tfng",
+				title: "Blank Ref P2 Invalid Type",
+				band: "7.0",
+				prompt: "",
+				passage: "<p>Blank ref passage</p>",
+				questions: JSON.stringify([
+					{ stem: "S1", opts: null, answer: "TRUE", alts: "", type: "tfng" },
+				]),
+				status: "ready",
+				libraryRef: "   ",
+			},
+		]);
+
+		const libRes = await teacherCall(
+			"/api/assignments/prompts/ap-lib-p2-tfng",
+			"PATCH",
+			{ title: "The Falkirk Wheel (Updated)" },
+		);
+		expect(libRes.status).toBe(200);
+		expect((await loadPromptRow("ap-lib-p2-tfng")).title).toBe(
+			"The Falkirk Wheel (Updated)",
+		);
+
+		const packRes = await teacherCall(
+			"/api/assignments/prompts/ap-pack-p1-note",
+			"PATCH",
+			{ title: "First Step Note (Updated)" },
+		);
+		expect(packRes.status).toBe(200);
+		expect((await loadPromptRow("ap-pack-p1-note")).title).toBe(
+			"First Step Note (Updated)",
+		);
+
+		const customRes = await teacherCall(
+			"/api/assignments/prompts/ap-custom-p2-tfng",
+			"PATCH",
+			{ title: "Should Be Rejected" },
+		);
+		expect(customRes.status).toBe(400);
+		await expect(customRes.json()).resolves.toMatchObject({
+			error: "invalid type",
+		});
+
+		const blankRefRes = await teacherCall(
+			"/api/assignments/prompts/ap-blank-ref-p2-tfng",
+			"PATCH",
+			{ title: "Should Also Be Rejected" },
+		);
+		expect(blankRefRes.status).toBe(400);
+		await expect(blankRefRes.json()).resolves.toMatchObject({
+			error: "invalid type",
+		});
+	});
+
+	test("locks Speaking wordBank with 409 PROMPT_CONTENT_LOCKED after student attempt and preserves it on metadata-only PATCH", async () => {
+		const createRes = await teacherCall("/api/assignments/prompts", "POST", {
+			skill: "speaking",
+			part: "part1",
+			type: "hometown",
+			title: "Speaking Lock Test",
+			band: "6.5",
+			source: "Unit 1",
+			prompt: "<p>Tell me about your hometown.</p>",
+			passage: "",
+			intro: "<p>Speak clearly</p>",
+			transcript: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "",
+			imageUrl: "",
+			questions: [],
+			optionBank: [],
+			wordBank: ["born and raised", "bustling city"],
+			note: "",
+			status: "ready",
+		});
+		expect(createRes.status).toBe(201);
+		const { id: speakingId } = (await createRes.json()) as { id: string };
+
+		await assignAndStartAttempt(speakingId);
+
+		// Metadata-only PATCH without wordBank succeeds and does NOT wipe wordBank
+		const metaRes = await teacherCall(
+			`/api/assignments/prompts/${speakingId}`,
+			"PATCH",
+			{ title: "Speaking Lock Test Renamed" },
+		);
+		expect(metaRes.status).toBe(200);
+		const [afterMeta] = await db
+			.select()
+			.from(schema.assignmentPrompt)
+			.where(eq(schema.assignmentPrompt.id, speakingId));
+		expect(afterMeta?.title).toBe("Speaking Lock Test Renamed");
+		expect(JSON.parse(afterMeta?.wordBank ?? "[]")).toEqual([
+			"born and raised",
+			"bustling city",
+		]);
+
+		// Idempotent save with identical wordBank succeeds
+		const sameRes = await teacherCall(
+			`/api/assignments/prompts/${speakingId}`,
+			"PATCH",
+			{ wordBank: ["born and raised", "bustling city"] },
+		);
+		expect(sameRes.status).toBe(200);
+
+		// Mutating wordBank after attempt fails with 409 PROMPT_CONTENT_LOCKED
+		const mutRes = await teacherCall(
+			`/api/assignments/prompts/${speakingId}`,
+			"PATCH",
+			{ wordBank: ["born and raised", "peaceful atmosphere"] },
+		);
+		expect(mutRes.status).toBe(409);
+		await expect(mutRes.json()).resolves.toMatchObject({
+			code: "PROMPT_CONTENT_LOCKED",
+		});
+	});
+
+	describe("bổ sung optionBank còn trống khi đã có lượt làm", () => {
+		const HEADINGS = ["Funding", "Meaning of the word", "Opening hours"];
+
+		/** Đề headings đã giao, có lượt làm, rồi mất bank như dữ liệu cũ. */
+		async function createBanklessHeadingsWithAttempt(
+			overrides: Partial<typeof schema.assignmentPrompt.$inferInsert> = {},
+		) {
+			const createRes = await teacherCall("/api/assignments/prompts", "POST", {
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Public Libraries (Matching Headings)",
+				band: "6.0",
+				source: "",
+				prompt: "",
+				passage: "<p>Paragraph A ... Paragraph B ...</p>",
+				intro: "<p>Choose the most suitable heading.</p>",
+				transcript: "",
+				cueTopic: "",
+				cuePoints: "",
+				audioName: "",
+				imageUrl: "",
+				questions: [
+					{ stem: "Paragraph A", opts: null, answer: "ii", alts: "" },
+					{ stem: "Paragraph B", opts: null, answer: "i", alts: "" },
+				],
+				optionBank: HEADINGS,
+				note: "",
+				status: "ready",
+			});
+			expect(createRes.status).toBe(201);
+			const { id: promptId } = (await createRes.json()) as { id: string };
+			const assignRes = await teacherCall(
+				"/api/classes/cls-1/assignments",
+				"POST",
+				{ promptId, due: "2099-12-15", note: "", studentIds: ["st-1"] },
+			);
+			expect(assignRes.status).toBe(201);
+			const { id: assignmentId } = (await assignRes.json()) as { id: string };
+			await db
+				.update(schema.assignmentPrompt)
+				.set({ optionBank: "[]", ...overrides })
+				.where(eq(schema.assignmentPrompt.id, promptId));
+			const startRes = await studentCall(
+				`/api/student/assignments/${assignmentId}/quiz/start`,
+				"POST",
+				{},
+			);
+			expect(startRes.status).toBe(201);
+			const { attemptId } = (await startRes.json()) as { attemptId: string };
+			await drainBackground();
+			return { promptId, assignmentId, attemptId };
+		}
+
+		const patch = (promptId: string, body: unknown) =>
+			teacherCall(`/api/assignments/prompts/${promptId}`, "PATCH", body);
+
+		async function loadAttempt(attemptId: string) {
+			const [attempt] = await db
+				.select()
+				.from(schema.quizAttempt)
+				.where(eq(schema.quizAttempt.id, attemptId));
+			return attempt;
+		}
+
+		test("bank hợp lệ → 200, học viên đang làm dở thấy danh sách, lượt làm giữ nguyên", async () => {
+			const { promptId, assignmentId, attemptId } =
+				await createBanklessHeadingsWithAttempt();
+			const before = await loadAttempt(attemptId);
+			expect(before?.optionBankSnapshot).toBeNull();
+
+			const res = await patch(promptId, {
+				title: "Public Libraries",
+				status: "ready",
+				optionBank: HEADINGS,
+			});
+			expect(res.status).toBe(200);
+
+			const row = await loadPromptRow(promptId);
+			expect(JSON.parse(row.optionBank)).toEqual(HEADINGS);
+			expect(row.title).toBe("Public Libraries");
+			expect(await loadAttempt(attemptId)).toEqual(before);
+
+			const quiz = await studentCall(
+				`/api/student/assignments/${assignmentId}/quiz`,
+			);
+			expect(quiz.status).toBe(200);
+			await expect(quiz.json()).resolves.toMatchObject({
+				optionBank: HEADINGS,
+			});
+		});
+
+		test("bank đã có nội dung thì vẫn khoá", async () => {
+			const { promptId } = await createBanklessHeadingsWithAttempt();
+			expect((await patch(promptId, { optionBank: HEADINGS })).status).toBe(
+				200,
+			);
+			const res = await patch(promptId, {
+				optionBank: ["Funding", "Khác", "Opening hours"],
+			});
+			expect(res.status).toBe(409);
+			await expect(res.json()).resolves.toMatchObject({
+				code: "PROMPT_CONTENT_LOCKED",
+			});
+			expect(JSON.parse((await loadPromptRow(promptId)).optionBank)).toEqual(
+				HEADINGS,
+			);
+		});
+
+		test("bank không phủ hết đáp án → 400, kể cả khi hạ đề về nháp", async () => {
+			const { promptId } = await createBanklessHeadingsWithAttempt({
+				questions: JSON.stringify([
+					{ stem: "Paragraph A", opts: null, answer: "iv", alts: "" },
+					{ stem: "Paragraph B", opts: null, answer: "i", alts: "" },
+				]),
+			});
+			for (const status of ["ready", "draft"]) {
+				const res = await patch(promptId, { status, optionBank: HEADINGS });
+				expect(res.status).toBe(400);
+			}
+			const row = await loadPromptRow(promptId);
+			expect(row.optionBank).toBe("[]");
+			expect(row.status).toBe("ready");
+		});
+
+		test.each([
+			["intro", { intro: "<p>Hướng dẫn khác.</p>" }],
+			[
+				"questions",
+				{
+					questions: [
+						{ stem: "Paragraph A", opts: null, answer: "iii", alts: "" },
+						{ stem: "Paragraph B", opts: null, answer: "i", alts: "" },
+					],
+				},
+			],
+		])("đổi kèm %s → 409, không ghi gì", async (_field, extra) => {
+			const { promptId } = await createBanklessHeadingsWithAttempt();
+			const before = await loadPromptRow(promptId);
+			const res = await patch(promptId, { optionBank: HEADINGS, ...extra });
+			expect(res.status).toBe(409);
+			expect(await loadPromptRow(promptId)).toEqual(before);
+		});
+
+		test("câu hỏi lưu sai schema → 409 vì không kiểm được đáp án", async () => {
+			const { promptId } = await createBanklessHeadingsWithAttempt({
+				questions: JSON.stringify([
+					{ stem: "Paragraph A", opts: null, answer: "v", alts: "", extra: [] },
+					{ stem: "x".repeat(20_000), opts: null, answer: "i", alts: "" },
+				]),
+			});
+			const res = await patch(promptId, { optionBank: HEADINGS });
+			expect(res.status).toBe(409);
+			expect((await loadPromptRow(promptId)).optionBank).toBe("[]");
+		});
+
+		test("bản sao thư viện → 409 vì nội dung thuộc về nguồn thư viện", async () => {
+			const { promptId } = await createBanklessHeadingsWithAttempt({
+				libraryRef: "library_exercise:missing-bank",
+			});
+			const res = await patch(promptId, { optionBank: HEADINGS });
+			expect(res.status).toBe(409);
 		});
 	});
 });

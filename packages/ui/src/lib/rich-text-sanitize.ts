@@ -6,27 +6,36 @@ import DOMPurify from "dompurify";
  * Only call this when a DOM exists (browser or jsdom) — with
  * `isSupported === false` DOMPurify returns its input untouched.
  */
+export const RICH_TEXT_ALLOWED_TAGS = [
+	"p",
+	"br",
+	"strong",
+	"em",
+	"u",
+	"s",
+	"ul",
+	"ol",
+	"li",
+	"a",
+	"code",
+	"pre",
+	"hr",
+	"blockquote",
+	"h2",
+	"h3",
+	"h4",
+	"table",
+	"thead",
+	"tbody",
+	"tfoot",
+	"tr",
+	"th",
+	"td",
+];
+
 const CONFIG = {
-	ALLOWED_TAGS: [
-		"p",
-		"br",
-		"strong",
-		"em",
-		"u",
-		"s",
-		"ul",
-		"ol",
-		"li",
-		"a",
-		"code",
-		"pre",
-		"hr",
-		"blockquote",
-		"h2",
-		"h3",
-		"h4",
-	],
-	ALLOWED_ATTR: ["href", "target"],
+	ALLOWED_TAGS: RICH_TEXT_ALLOWED_TAGS,
+	ALLOWED_ATTR: ["href", "target", "colspan", "rowspan"],
 	ALLOW_DATA_ATTR: false,
 };
 

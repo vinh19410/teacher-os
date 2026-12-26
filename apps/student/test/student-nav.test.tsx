@@ -20,6 +20,8 @@ vi.mock("@tanstack/react-router", () => ({
 
 import {
 	ACTIVE_KEY_BY_PREFIX,
+	PRACTICE_HISTORY_ITEMS,
+	PRACTICE_ROUTES_LIVE,
 	STUDENT_NAV,
 	STUDENT_PAGE_LABEL,
 	StudentShellLink,
@@ -35,14 +37,27 @@ describe("STUDENT_NAV v2", () => {
 			STUDENT_NAV[0].items.map((item) => [item.href, item]),
 		);
 		expect(ITEM_BY_HREF["/"]?.label).toBe("Tổng quan");
+		expect(ITEM_BY_HREF["/placement-test"]).toBeUndefined();
 		expect(ITEM_BY_HREF["/classes"]?.label).toBe("Lớp học");
 		expect(ITEM_BY_HREF["/schedule"]?.label).toBe("Lịch học");
 		expect(ITEM_BY_HREF["/assignments"]?.label).toBe("Bài tập");
 		expect(ITEM_BY_HREF["/vocab"]).toBeUndefined();
 		expect(ITEM_BY_HREF["/tuition"]?.label).toBe("Học phí");
 		// #584: "Lịch học" đã có route riêng /schedule gộp các buổi của mọi lớp.
-		expect(STUDENT_NAV[0].items).toHaveLength(7);
-		const practice = ITEM_BY_HREF["/practice"];
+		// #852 + #1054: Mặc định trên PROD (PRACTICE_ROUTES_LIVE=false) ẩn "Luyện tập"
+		// và "Lịch sử", đồng thời hiển thị mục cấp 1 "Từ vựng" (/practice/vocabulary).
+		expect(PRACTICE_ROUTES_LIVE).toBe(false);
+		expect(STUDENT_NAV[0].items).toHaveLength(6);
+		expect(ITEM_BY_HREF["/practice/vocabulary"]?.label).toBe("Từ vựng");
+		expect(ITEM_BY_HREF["/practice/vocabulary"]?.children).toBeUndefined();
+		expect(ITEM_BY_HREF["/practice"]).toBeUndefined();
+		expect(ITEM_BY_HREF["/history"]).toBeUndefined();
+
+		// Cấu trúc của PRACTICE_HISTORY_ITEMS vẫn được bảo toàn khi bật cờ
+		const PRACTICE_ITEM_BY_HREF: Record<string, NavItem> = Object.fromEntries(
+			PRACTICE_HISTORY_ITEMS.map((item) => [item.href, item]),
+		);
+		const practice = PRACTICE_ITEM_BY_HREF["/practice"];
 		expect(practice?.label).toBe("Luyện tập");
 		expect(practice?.children?.map((child) => child.href)).toEqual([
 			"/practice/reading",
@@ -56,9 +71,10 @@ describe("STUDENT_NAV v2", () => {
 				child.label.toLowerCase().includes("dictation"),
 			),
 		).toBe(false);
-		// Phase 10: "Luyện tập" đã bật (5 skill con, không Dictation);
-		// Phase 11: "Lịch sử" cũng đã bật cùng route /history.
-		expect(ITEM_BY_HREF["/history"]?.enabled).toBe(true);
+		// "Lịch sử" chỉ enabled khi PRACTICE_ROUTES_LIVE === true
+		expect(PRACTICE_ITEM_BY_HREF["/history"]?.enabled).toBe(
+			PRACTICE_ROUTES_LIVE,
+		);
 	});
 
 	it("renders links through the router, exact match only for '/'", () => {
@@ -77,6 +93,8 @@ describe("STUDENT_NAV v2", () => {
 			expect(STUDENT_PAGE_LABEL[item.key]).toBe(item.label);
 		}
 		expect(STUDENT_PAGE_LABEL.vocab).toBeUndefined();
+		expect(ACTIVE_KEY_BY_PREFIX["/placement-test"]).toBe("placement-test");
+		expect(STUDENT_PAGE_LABEL["placement-test"]).toBe("Kiểm tra đầu vào");
 		expect(ACTIVE_KEY_BY_PREFIX["/schedule"]).toBe("schedule");
 	});
 });

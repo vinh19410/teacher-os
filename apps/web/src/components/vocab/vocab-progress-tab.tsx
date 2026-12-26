@@ -1,151 +1,155 @@
-import {
-	type VocabStudentProgressDeck,
-	type VocabStudentProgressResponse,
-	vocabStudentProgressResponseSchema,
-} from "@teacher-os/api/contracts";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { AlertTriangle } from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
+import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input, Select } from "@/components/ui/field";
-import { SectionLabel } from "@/components/ui/section-label";
+import { Select } from "@/components/ui/field";
+import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
-import { getApiBaseUrl } from "@/lib/repos/api-base-url";
+import { initials } from "@/lib/mock-data";
+import { vocabProgressOverviewQueryOptions } from "@/lib/repos/vocab-progress";
+import { ProgressStatusBadge } from "./vocab-progress-charts";
+import { VocabProgressClassView } from "./vocab-progress-class-view";
+import {
+	computeStudentMetrics,
+	formatRelativeDayVN,
+	resolveDefaultScopeId,
+	UNASSIGNED_CLASS_SCOPE,
+	type VocabProgressFilter,
+	type VocabProgressMode,
+	type VocabProgressRange,
+	type VocabProgressSortDir,
+	type VocabProgressSortKey,
+	type VocabSearchParams,
+} from "./vocab-progress-helpers";
+import { VocabProgressSheet } from "./vocab-progress-sheet";
+import { VocabProgressStudentDetail } from "./vocab-progress-student-detail";
 
-function DeckProgressRow({
-	deck,
-	classNameLabel,
-}: {
-	deck: VocabStudentProgressDeck;
-	classNameLabel: string | null;
-}) {
-	const learnedTotal = deck.stateReview;
-	const maxLevelCount = Math.max(1, ...deck.byLevel);
-
+function ProgressSkeleton() {
 	return (
-		<div
-			data-testid={`vocab-progress-deck-${deck.deckId}`}
-			className="space-y-3 rounded-md border border-border p-4"
-		>
-			<div className="flex flex-wrap items-start justify-between gap-3">
-				<div className="min-w-0">
-					<div className="flex flex-wrap items-center gap-2">
-						<p className="font-medium text-foreground text-sm">{deck.title}</p>
-						<span
-							data-testid={`vocab-progress-deck-source-${deck.deckId}`}
-							className="rounded rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground uppercase tracking-widest"
-						>
-							{deck.source === "class"
-								? classNameLabel
-									? `Lớp ${classNameLabel}`
-									: "Lớp học"
-								: deck.source === "library"
-									? deck.className
-										? `Khóa ${deck.className}`
-										: "Thư viện"
-									: "Gợi ý"}
-						</span>
-					</div>
-					<p className="mt-1 font-mono text-[11px] text-muted-foreground">
-						Đang học {learnedTotal}/{deck.total} từ · Chưa học {deck.stateNew}{" "}
-						từ
-						{deck.lastActivityAt
-							? ` · Học gần nhất ${new Date(deck.lastActivityAt).toLocaleDateString("vi-VN")}`
-							: ""}
-					</p>
-				</div>
-
-				<div className="flex items-center gap-2">
-					<span
-						data-testid={`vocab-progress-deck-due-${deck.deckId}`}
-						className={`rounded px-2 py-1 font-mono text-xs ${
-							deck.dueToday > 0
-								? "rounded-md border border-input bg-transparent text-primary"
-								: "rounded-md bg-muted text-muted-foreground"
-						}`}
-					>
-						Đến hạn hôm nay: {deck.dueToday}
-					</span>
-				</div>
+		<div className="mt-6 space-y-4">
+			<div className="grid grid-cols-1 gap-3 lg:grid-cols-4 min-[360px]:grid-cols-2">
+				{["k1", "k2", "k3", "k4"].map((id) => (
+					<Card key={id} className="space-y-2.5 px-5 py-4">
+						<div className="h-3.5 w-3/5 animate-pulse rounded-md bg-muted" />
+						<div className="h-8 w-2/5 animate-pulse rounded-md bg-muted" />
+						<div className="h-3 w-4/6 animate-pulse rounded-md bg-muted" />
+					</Card>
+				))}
 			</div>
-
-			<fieldset
-				className="m-0 grid grid-cols-5 gap-2 border-0 p-0"
-				aria-label={`Phân bố cấp độ nhớ ${deck.title}`}
-			>
-				{deck.byLevel.map((count, idx) => {
-					const level = idx + 1;
-					const pct =
-						deck.total > 0
-							? Math.min(100, Math.round((count / maxLevelCount) * 100))
-							: 0;
-					return (
-						<div
-							key={level}
-							data-testid={`vocab-progress-deck-${deck.deckId}-level-${level}`}
-							className="rounded rounded-md bg-muted p-2"
-						>
-							<div className="flex items-center justify-between font-mono text-[11px]">
-								<span className="text-muted-foreground">Cấp {level}</span>
-								<span
-									className={
-										count > 0 ? "text-foreground" : "text-muted-foreground"
-									}
-								>
-									{count}
-								</span>
-							</div>
-							<div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-								<div
-									className={`h-full rounded-full ${
-										level === 5 ? "bg-primary" : "bg-foreground"
-									}`}
-									style={{ width: `${pct}%` }}
-								/>
-							</div>
-						</div>
-					);
-				})}
-			</fieldset>
+			<div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+				<Card className="min-w-0 space-y-3 p-4 sm:p-6">
+					<div className="h-4 w-1/3 animate-pulse rounded-md bg-muted" />
+					<div className="h-44 w-full animate-pulse rounded-md bg-muted" />
+				</Card>
+				<Card className="min-w-0 space-y-3 p-4 sm:p-6">
+					<div className="h-4 w-2/5 animate-pulse rounded-md bg-muted" />
+					<div className="h-11 w-full animate-pulse rounded-md bg-muted" />
+					<div className="h-11 w-full animate-pulse rounded-md bg-muted" />
+					<div className="h-11 w-full animate-pulse rounded-md bg-muted" />
+				</Card>
+			</div>
+			<Card className="min-w-0 space-y-3 p-4 sm:p-6">
+				<div className="h-4 w-1/4 animate-pulse rounded-md bg-muted" />
+				{["r1", "r2", "r3", "r4", "r5"].map((id) => (
+					<div
+						key={id}
+						className="h-12 w-full animate-pulse rounded-md bg-muted"
+					/>
+				))}
+			</Card>
+			<span className="sr-only">Đang tải tiến độ…</span>
 		</div>
 	);
 }
 
 /**
- * Tab "Tiến độ" trong trang Từ vựng hub (`/vocab`, #363):
- * Chọn học viên -> fetch `GET /api/kernel/vocab/progress?studentId=` (không đưa vào kernel snapshot, #343)
- * -> hiển thị tổng từ đang học, phân bố level 1–5, số từ đến hạn hôm nay, và hoạt động 7 ngày theo giờ VN.
+ * Tab "Tiến độ" trên `/teacher/vocab`:
+ * Tổng hợp tiến độ cả lớp + danh sách học viên cần chú ý + bảng lọc/sắp xếp + sheet chi tiết
+ * và chế độ xem từng học viên từ `GET /api/kernel/vocab/progress/overview`.
  */
-export function VocabProgressTab() {
+export function VocabProgressTab({
+	search: externalSearch,
+	onUpdateSearch,
+}: {
+	search?: VocabSearchParams;
+	onUpdateSearch?: (patch: Partial<VocabSearchParams>) => void;
+}) {
 	const { data } = useData();
-	const [studentFilter, setStudentFilter] = useState("");
-	const [selectedStudentId, setSelectedStudentId] = useState<string>(
-		() => data.students[0]?.id ?? "",
+	const [localSearch, setLocalSearch] = useState<VocabSearchParams>({
+		tab: "progress",
+	});
+	const search = externalSearch ?? localSearch;
+	const updateSearch = useCallback(
+		(patch: Partial<VocabSearchParams>) => {
+			if (onUpdateSearch) {
+				onUpdateSearch(patch);
+			} else {
+				setLocalSearch((prev) => ({ ...prev, ...patch }));
+			}
+		},
+		[onUpdateSearch],
 	);
-	const [progress, setProgress] = useState<VocabStudentProgressResponse | null>(
-		null,
+
+	const [sheetStudentId, setSheetStudentId] = useState<string | null>(null);
+
+	const mode: VocabProgressMode =
+		search.mode === "student" ? "student" : "class";
+	const range: VocabProgressRange = search.range === 30 ? 30 : 7;
+	const filter: VocabProgressFilter = search.filter ?? "all";
+	const query = search.q ?? "";
+	const sortKey: VocabProgressSortKey = search.sort ?? "status";
+	const sortDir: VocabProgressSortDir = search.dir ?? "asc";
+
+	const realStudents = useMemo(
+		() => data.students.filter((s) => !s.id.startsWith("demo-student:")),
+		[data.students],
 	);
-	const [loading, setLoading] = useState(false);
-	const [loadError, setLoadError] = useState(false);
 
-	const filteredStudents = useMemo(() => {
-		const q = studentFilter.trim().toLowerCase();
-		if (!q) return data.students;
-		return data.students.filter(
-			(s) =>
-				s.name.toLowerCase().includes(q) ||
-				s.phone.toLowerCase().includes(q) ||
-				s.email.toLowerCase().includes(q),
-		);
-	}, [data.students, studentFilter]);
-
-	useEffect(() => {
-		if (
-			filteredStudents.length > 0 &&
-			!filteredStudents.some((s) => s.id === selectedStudentId)
-		) {
-			setSelectedStudentId(filteredStudents[0]?.id ?? "");
+	const unassignedCount = useMemo(() => {
+		const activeEnrolled = new Set<string>();
+		for (const c of data.classes) {
+			for (const sid of c.studentIds) {
+				activeEnrolled.add(sid);
+			}
 		}
-	}, [filteredStudents, selectedStudentId]);
+		return realStudents.filter((s) => !activeEnrolled.has(s.id)).length;
+	}, [data.classes, realStudents]);
+
+	const scopeOptions = useMemo(() => {
+		const opts = data.classes.map((c) => ({
+			id: c.id,
+			label:
+				c.status === "active"
+					? `${c.name} (${c.studentIds.length} HV)`
+					: `${c.name} · Tạm dừng (${c.studentIds.length} HV)`,
+			shortName: c.name,
+		}));
+		if (unassignedCount > 0 || search.classId === UNASSIGNED_CLASS_SCOPE) {
+			opts.push({
+				id: UNASSIGNED_CLASS_SCOPE,
+				label: `Chưa xếp lớp (${unassignedCount} HV)`,
+				shortName: "Chưa xếp lớp",
+			});
+		}
+		return opts;
+	}, [data.classes, unassignedCount, search.classId]);
+
+	const activeScopeId = useMemo(() => {
+		if (
+			search.classId &&
+			scopeOptions.some((opt) => opt.id === search.classId)
+		) {
+			return search.classId;
+		}
+		return resolveDefaultScopeId(data.classes, unassignedCount);
+	}, [search.classId, scopeOptions, data.classes, unassignedCount]);
+
+	const activeScopeMeta = useMemo(
+		() => scopeOptions.find((o) => o.id === activeScopeId) ?? null,
+		[scopeOptions, activeScopeId],
+	);
 
 	const classNameById = useMemo(() => {
 		const map = new Map<string, string>();
@@ -155,65 +159,52 @@ export function VocabProgressTab() {
 		return map;
 	}, [data.classes]);
 
-	const loadProgress = useCallback(async (studentId: string) => {
-		if (!studentId) {
-			setProgress(null);
-			return;
-		}
-		setLoading(true);
-		setLoadError(false);
-		try {
-			const res = await fetch(
-				`${getApiBaseUrl()}/api/kernel/vocab/progress?studentId=${encodeURIComponent(studentId)}`,
-				{ credentials: "include" },
-			);
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
-			const body = vocabStudentProgressResponseSchema.parse(await res.json());
-			setProgress(body);
-		} catch {
-			setLoadError(true);
-		} finally {
-			setLoading(false);
-		}
-	}, []);
+	const hasAnyData = realStudents.length > 0 && scopeOptions.length > 0;
+	const overviewQuery = useQuery({
+		...vocabProgressOverviewQueryOptions(hasAnyData ? activeScopeId : ""),
+	});
 
-	useEffect(() => {
-		if (selectedStudentId) {
-			void loadProgress(selectedStudentId);
-		} else {
-			setProgress(null);
-		}
-	}, [selectedStudentId, loadProgress]);
+	const students = overviewQuery.data?.students ?? [];
+	const todayISO = overviewQuery.data?.todayISO ?? "";
 
-	const summary = useMemo(() => {
-		if (!progress) {
-			return {
-				totalLearning: 0,
-				totalDueToday: 0,
-				sessions7d: 0,
-				correct7d: 0,
-			};
+	const selectedStudent = useMemo(() => {
+		if (students.length === 0) return null;
+		if (search.studentId) {
+			const matched = students.find((s) => s.studentId === search.studentId);
+			if (matched) return matched;
 		}
-		let totalLearning = 0;
-		let totalDueToday = 0;
-		for (const d of progress.decks) {
-			totalLearning += d.stateReview;
-			totalDueToday += d.dueToday;
-		}
-		let sessions7d = 0;
-		let correct7d = 0;
-		for (const day of progress.activity7Days) {
-			sessions7d += day.sessions;
-			correct7d += day.correct;
-		}
-		return { totalLearning, totalDueToday, sessions7d, correct7d };
-	}, [progress]);
+		return students[0] ?? null;
+	}, [students, search.studentId]);
 
-	if (data.students.length === 0) {
+	const sheetStudent = useMemo(
+		() =>
+			sheetStudentId
+				? (students.find((s) => s.studentId === sheetStudentId) ?? null)
+				: null,
+		[students, sheetStudentId],
+	);
+
+	const handleSortChange = useCallback(
+		(nextKey: VocabProgressSortKey) => {
+			if (sortKey === nextKey) {
+				updateSearch({ dir: sortDir === "asc" ? "desc" : "asc" });
+			} else {
+				updateSearch({
+					sort: nextKey,
+					dir: nextKey === "due" || nextKey === "act" ? "desc" : "asc",
+				});
+			}
+		},
+		[sortKey, sortDir, updateSearch],
+	);
+
+	if (!hasAnyData) {
 		return (
-			<Card className="p-5">
-				<SectionLabel>Tiến độ học từ vựng</SectionLabel>
-				<p className="mt-4 text-muted-foreground text-sm">
+			<Card className="p-6" data-testid="vocab-progress-tab">
+				<h2 className="font-semibold text-base tracking-tight">
+					Tiến độ học từ vựng
+				</h2>
+				<p className="mt-2 text-muted-foreground text-sm">
 					Chưa có học viên nào trong trung tâm để theo dõi tiến độ.
 				</p>
 			</Card>
@@ -221,174 +212,249 @@ export function VocabProgressTab() {
 	}
 
 	return (
-		<div className="space-y-5" data-testid="vocab-progress-tab">
-			<Card className="p-5">
-				<div className="flex flex-wrap items-end justify-between gap-4">
-					<div className="min-w-[220px] flex-1">
-						<label
-							htmlFor="vocab-progress-student-search"
-							className="mb-1 block font-mono text-[11px] text-muted-foreground uppercase tracking-[0.15em]"
-						>
-							Tìm học viên
-						</label>
-						<Input
-							id="vocab-progress-student-search"
-							aria-label="Tìm học viên"
-							data-testid="vocab-progress-student-search"
-							value={studentFilter}
-							onChange={(e) => setStudentFilter(e.target.value)}
-							placeholder="Lọc theo tên, SĐT, email..."
-						/>
-					</div>
-					<div className="min-w-[240px] flex-1">
+		<div data-testid="vocab-progress-tab">
+			{/* Toolbar */}
+			<div className="flex flex-wrap items-end gap-4">
+				<div className="min-w-0 flex-1 basis-[240px]">
+					<label
+						htmlFor="vocab-progress-class-select"
+						className="mb-1.5 block font-medium text-muted-foreground text-xs"
+					>
+						Lớp
+					</label>
+					<Select
+						id="vocab-progress-class-select"
+						data-testid="vocab-progress-class-select"
+						value={activeScopeId}
+						onChange={(e) => {
+							setSheetStudentId(null);
+							updateSearch({
+								classId: e.target.value,
+								studentId: undefined,
+								filter: "all",
+								q: "",
+							});
+						}}
+						className="w-full min-w-0 max-w-full truncate"
+					>
+						{scopeOptions.map((opt) => (
+							<option key={opt.id} value={opt.id}>
+								{opt.label}
+							</option>
+						))}
+					</Select>
+				</div>
+
+				{mode === "student" ? (
+					<div className="min-w-0 flex-1 basis-[220px]">
 						<label
 							htmlFor="vocab-progress-student-select"
-							className="mb-1 block font-mono text-[11px] text-muted-foreground uppercase tracking-[0.15em]"
+							className="mb-1.5 block font-medium text-muted-foreground text-xs"
 						>
-							Học viên đang xem
+							Học viên
 						</label>
 						<Select
 							id="vocab-progress-student-select"
-							aria-label="Chọn học viên"
 							data-testid="vocab-progress-student-select"
-							value={selectedStudentId}
-							onChange={(e) => setSelectedStudentId(e.target.value)}
+							value={selectedStudent?.studentId ?? ""}
+							disabled={students.length === 0}
+							onChange={(e) => updateSearch({ studentId: e.target.value })}
+							className="w-full min-w-0 max-w-full truncate"
 						>
-							{filteredStudents.map((st) => (
-								<option key={st.id} value={st.id}>
+							{students.map((st) => (
+								<option key={st.studentId} value={st.studentId}>
 									{st.name}
 								</option>
 							))}
 						</Select>
 					</div>
-				</div>
+				) : null}
 
-				{loading ? (
-					<p className="mt-4 font-mono text-muted-foreground text-xs">
-						Đang tải tiến độ học viên...
-					</p>
-				) : loadError ? (
-					<div className="mt-4 flex items-center gap-3">
-						<p className="text-primary text-sm">
-							Không tải được tiến độ từ vựng của học viên này.
-						</p>
-						<Button
-							size="sm"
-							variant="secondary"
+				<fieldset className="m-0 min-w-0 max-w-full border-0 p-0">
+					<legend className="mb-1.5 block font-medium text-muted-foreground text-xs">
+						Chế độ xem
+					</legend>
+					<div className="inline-flex max-w-full gap-0.5 rounded-lg bg-muted p-[3px]">
+						<button
 							type="button"
-							onClick={() => void loadProgress(selectedStudentId)}
+							data-testid="vocab-progress-mode-class"
+							aria-pressed={mode === "class"}
+							onClick={() => {
+								setSheetStudentId(null);
+								updateSearch({ mode: "class" });
+							}}
+							className={cn(
+								"min-h-[34px] rounded-md px-3 font-medium text-sm transition-[color,background-color,box-shadow] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+								mode === "class"
+									? "bg-background text-foreground shadow-sm"
+									: "text-muted-foreground hover:text-foreground",
+							)}
 						>
-							Thử lại
-						</Button>
+							Cả lớp
+						</button>
+						<button
+							type="button"
+							data-testid="vocab-progress-mode-student"
+							aria-pressed={mode === "student"}
+							onClick={() => {
+								setSheetStudentId(null);
+								updateSearch({ mode: "student" });
+							}}
+							className={cn(
+								"min-h-[34px] rounded-md px-3 font-medium text-sm transition-[color,background-color,box-shadow] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+								mode === "student"
+									? "bg-background text-foreground shadow-sm"
+									: "text-muted-foreground hover:text-foreground",
+							)}
+						>
+							Từng học viên
+						</button>
 					</div>
-				) : progress ? (
-					<div className="mt-5 space-y-5">
-						<div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-							<div
-								data-testid="vocab-progress-stat-learning"
-								className="rounded-md rounded-md bg-muted p-3"
-							>
-								<p className="font-mono text-[10px] text-muted-foreground uppercase tracking-widest">
-									Từ đang học
-								</p>
-								<p className="mt-1 font-extrabold text-2xl text-foreground">
-									{summary.totalLearning}
-								</p>
-							</div>
-							<div
-								data-testid="vocab-progress-stat-due"
-								className="rounded-md rounded-md bg-muted p-3"
-							>
-								<p className="font-mono text-[10px] text-muted-foreground uppercase tracking-widest">
-									Đến hạn hôm nay
-								</p>
-								<p
-									className={`mt-1 font-extrabold text-2xl ${
-										summary.totalDueToday > 0
-											? "text-primary"
-											: "text-foreground"
-									}`}
-								>
-									{summary.totalDueToday}
-								</p>
-							</div>
-							<div
-								data-testid="vocab-progress-stat-activity7d"
-								className="rounded-md rounded-md bg-muted p-3"
-							>
-								<p className="font-mono text-[10px] text-muted-foreground uppercase tracking-widest">
-									Lượt ôn 7 ngày qua
-								</p>
-								<p className="mt-1 font-extrabold text-2xl text-foreground">
-									{summary.sessions7d}{" "}
-									<span className="font-mono font-normal text-muted-foreground text-xs">
-										({summary.correct7d} đúng)
-									</span>
-								</p>
-							</div>
-						</div>
+				</fieldset>
 
-						<div>
-							<SectionLabel>Hoạt động 7 ngày (giờ Việt Nam)</SectionLabel>
-							<div
-								data-testid="vocab-progress-activity-7d"
-								className="mt-2 grid grid-cols-7 gap-2"
+				<fieldset className="m-0 min-w-0 max-w-full border-0 p-0">
+					<legend className="mb-1.5 block font-medium text-muted-foreground text-xs">
+						Khoảng thời gian
+					</legend>
+					<div className="inline-flex max-w-full gap-0.5 rounded-lg bg-muted p-[3px]">
+						<button
+							type="button"
+							data-testid="vocab-progress-range-7"
+							aria-pressed={range === 7}
+							onClick={() => updateSearch({ range: 7 })}
+							className={cn(
+								"min-h-[34px] rounded-md px-3 font-medium text-sm transition-[color,background-color,box-shadow] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+								range === 7
+									? "bg-background text-foreground shadow-sm"
+									: "text-muted-foreground hover:text-foreground",
+							)}
+						>
+							7 ngày
+						</button>
+						<button
+							type="button"
+							data-testid="vocab-progress-range-30"
+							aria-pressed={range === 30}
+							onClick={() => updateSearch({ range: 30 })}
+							className={cn(
+								"min-h-[34px] rounded-md px-3 font-medium text-sm transition-[color,background-color,box-shadow] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+								range === 30
+									? "bg-background text-foreground shadow-sm"
+									: "text-muted-foreground hover:text-foreground",
+							)}
+						>
+							30 ngày
+						</button>
+					</div>
+				</fieldset>
+			</div>
+
+			{/* Content region */}
+			<div aria-busy={overviewQuery.isPending}>
+				{overviewQuery.isPending ? (
+					<ProgressSkeleton />
+				) : overviewQuery.isError ? (
+					<Card className="mt-6" role="alert">
+						<div className="grid justify-items-center gap-2 px-6 py-10 text-center">
+							<AlertTriangle
+								aria-hidden="true"
+								className="size-7 text-muted-foreground"
+							/>
+							<h3 className="mt-2 font-semibold text-base">
+								Không tải được tiến độ của lớp này
+							</h3>
+							<p className="max-w-[46ch] text-muted-foreground text-sm">
+								Kết nối tới máy chủ bị gián đoạn. Dữ liệu học của học viên vẫn
+								an toàn — bạn có thể thử lại.
+							</p>
+							<Button
+								type="button"
+								className="mt-3"
+								onClick={() => void overviewQuery.refetch()}
 							>
-								{progress.activity7Days.map((day) => (
-									<div
-										key={day.dateISO}
-										data-testid={`vocab-progress-activity-${day.dateISO}`}
-										className="rounded rounded-md bg-muted p-2 text-center"
-									>
-										<p className="font-mono text-[10px] text-muted-foreground">
-											{day.dateISO.slice(5)}
-										</p>
-										<p
-											className={`mt-1 font-mono font-semibold text-sm ${
-												day.sessions > 0
-													? "text-primary"
-													: "text-muted-foreground"
-											}`}
-										>
-											{day.sessions}
-										</p>
-										<p className="font-mono text-[10px] text-muted-foreground">
-											{day.correct} đúng
+								Thử lại
+							</Button>
+						</div>
+					</Card>
+				) : mode === "class" ? (
+					<VocabProgressClassView
+						key={activeScopeId}
+						students={students}
+						isUnassignedScope={activeScopeId === "unassigned"}
+						range={range}
+						todayISO={todayISO}
+						filter={filter}
+						query={query}
+						sort={{ key: sortKey, dir: sortDir }}
+						onFilterChange={(nextFilter) =>
+							updateSearch({ filter: nextFilter })
+						}
+						onQueryChange={(nextQ) => updateSearch({ q: nextQ })}
+						onResetFilters={() => updateSearch({ filter: "all", q: "" })}
+						onSortChange={handleSortChange}
+						onOpenStudent={(sid) => setSheetStudentId(sid)}
+					/>
+				) : !selectedStudent ? (
+					<VocabProgressClassView
+						key={activeScopeId}
+						students={[]}
+						isUnassignedScope={activeScopeId === "unassigned"}
+						range={range}
+						todayISO={todayISO}
+						filter={filter}
+						query={query}
+						sort={{ key: sortKey, dir: sortDir }}
+						onFilterChange={(nextFilter) =>
+							updateSearch({ filter: nextFilter })
+						}
+						onQueryChange={(nextQ) => updateSearch({ q: nextQ })}
+						onResetFilters={() => updateSearch({ filter: "all", q: "" })}
+						onSortChange={handleSortChange}
+						onOpenStudent={(sid) => setSheetStudentId(sid)}
+					/>
+				) : (
+					<Card className="mt-6 min-w-0 p-4 sm:p-6">
+						{(() => {
+							const stMetrics = computeStudentMetrics(
+								selectedStudent,
+								range,
+								todayISO,
+							);
+							return (
+								<div className="mb-5 flex flex-wrap items-center gap-4">
+									<Avatar text={initials(selectedStudent.name)} size="md" />
+									<div className="min-w-0 flex-1">
+										<h2 className="truncate font-semibold text-lg tracking-tight">
+											{selectedStudent.name}
+										</h2>
+										<p className="mt-0.5 text-muted-foreground text-xs">
+											{activeScopeMeta?.shortName ?? "Học viên"} · học gần nhất:{" "}
+											{formatRelativeDayVN(stMetrics.since).toLowerCase()}
 										</p>
 									</div>
-								))}
-							</div>
-						</div>
-
-						<div>
-							<SectionLabel>Bộ từ vựng của học viên</SectionLabel>
-							{progress.decks.length === 0 ? (
-								<p
-									data-testid="vocab-progress-empty"
-									className="mt-3 text-muted-foreground text-sm"
-								>
-									Học viên chưa có bộ từ vựng nào (chưa vào lớp có bộ từ hoặc
-									chưa nhận gợi ý).
-								</p>
-							) : (
-								<div className="mt-3 space-y-3">
-									{progress.decks.map((deck) => (
-										<DeckProgressRow
-											key={deck.deckId}
-											deck={deck}
-											classNameLabel={
-												deck.classId
-													? (classNameById.get(deck.classId) ?? deck.classId)
-													: null
-											}
-										/>
-									))}
+									<ProgressStatusBadge status={stMetrics.status} />
 								</div>
-							)}
-						</div>
-					</div>
-				) : null}
-			</Card>
+							);
+						})()}
+						<VocabProgressStudentDetail
+							student={selectedStudent}
+							range={range}
+							todayISO={todayISO}
+							classNameById={classNameById}
+							wide
+						/>
+					</Card>
+				)}
+			</div>
+
+			<VocabProgressSheet
+				student={sheetStudent}
+				scopeLabel={activeScopeMeta?.shortName ?? "Lớp học"}
+				range={range}
+				todayISO={todayISO}
+				classNameById={classNameById}
+				onClose={() => setSheetStudentId(null)}
+			/>
 		</div>
 	);
 }

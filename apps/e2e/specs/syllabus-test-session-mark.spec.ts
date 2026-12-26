@@ -1,11 +1,11 @@
 import { expect, type Page, test } from "@playwright/test";
-import { signUpViaUi } from "./helpers";
+import { signUpViaApi } from "./helpers";
 
 /** Tạo syllabus template rỗng (không import file) qua popup và chờ tới
  * trang detail. Trả về id template trên URL /syllabus/:id — không phải id
  * bản copy gắn class. */
 async function createSyllabusTemplate(page: Page, name: string) {
-	await page.goto("/syllabus");
+	await page.goto("/teacher/syllabus");
 	await page.getByRole("button", { name: "+ Tạo syllabus" }).click();
 	const dialog = page.getByRole("dialog");
 	await dialog.getByPlaceholder("VD: IELTS Writing 7.0").fill(name);
@@ -21,7 +21,7 @@ async function createSyllabusTemplate(page: Page, name: string) {
 test("đánh dấu buổi thi qua modal ở màn hình syllabus: badge + nền tint xám, đổi loại cập nhật nhãn", async ({
 	page,
 }) => {
-	await signUpViaUi(page);
+	await signUpViaApi(page);
 	await createSyllabusTemplate(page, "E2E Buổi Thi Mark");
 
 	// Thêm 1 buổi thường (không chọn loại) → không badge, không tint.
@@ -86,7 +86,7 @@ test("đánh dấu buổi thi qua modal ở màn hình syllabus: badge + nền t
 test("import v4 qua ghi đè ở detail: preview badge, sau ghi đè highlight hiện", async ({
 	page,
 }) => {
-	await signUpViaUi(page);
+	await signUpViaApi(page);
 	await createSyllabusTemplate(page, "E2E Buổi Thi Overwrite");
 
 	// Thêm cây thủ công rồi ghi đè bằng file v4.
@@ -98,10 +98,10 @@ test("import v4 qua ghi đè ở detail: preview badge, sau ghi đè highlight h
 	await moduleDialog.getByRole("button", { name: "Thêm module" }).click();
 	await expect(page.getByText("Module thủ công")).toBeVisible();
 
-	await page.getByRole("button", { name: "Nhập từ Excel/CSV" }).click();
+	await page.getByRole("button", { name: "Nhập từ Excel" }).click();
 	await page.setInputFiles(
 		"input[type=file]",
-		"fixtures/syllabus-import.v4.csv",
+		"fixtures/syllabus-import.v4.xlsx",
 	);
 	await expect(page.getByText("2 module · 5 buổi học")).toBeVisible();
 	await expect(page.getByRole("cell", { name: "Thi giữa kỳ" })).toBeVisible();
@@ -120,13 +120,13 @@ test("import v4 qua ghi đè ở detail: preview badge, sau ghi đè highlight h
 test("màn hình lớp không có select Loại; sửa buổi thi từ lớp giữ nguyên kind (guard #154)", async ({
 	page,
 }) => {
-	await signUpViaUi(page);
+	await signUpViaApi(page);
 	const templateId = await createSyllabusTemplate(page, "E2E Buổi Thi Guard");
 	// Template có 1 buổi thi: import v4 (Buổi 3 = Thi giữa kỳ).
-	await page.getByRole("button", { name: "Nhập từ Excel/CSV" }).click();
+	await page.getByRole("button", { name: "Nhập từ Excel" }).click();
 	await page.setInputFiles(
 		"input[type=file]",
-		"fixtures/syllabus-import.v4.csv",
+		"fixtures/syllabus-import.v4.xlsx",
 	);
 	await expect(page.getByText("2 module · 5 buổi học")).toBeVisible();
 	await page.getByRole("button", { name: "Ghi đè nội dung" }).click();
@@ -137,7 +137,7 @@ test("màn hình lớp không có select Loại; sửa buổi thi từ lớp gi�
 	await expect(page.getByText("Đã ghi đè nội dung giáo trình.")).toBeVisible();
 
 	// Tạo lớp chọn template này → server deep-copy thành bản copy của lớp.
-	await page.goto("/classes");
+	await page.goto("/teacher/classes");
 	await page.getByRole("button", { name: "+ Tạo lớp" }).click();
 	const classDialog = page.getByRole("dialog");
 	await classDialog
@@ -147,7 +147,7 @@ test("màn hình lớp không có select Loại; sửa buổi thi từ lớp gi�
 		.getByRole("button", { name: "Writing", exact: true })
 		.click();
 	await classDialog
-		.getByLabel("Template giáo trình")
+		.getByLabel("Mẫu giáo trình")
 		.selectOption({ value: templateId });
 	// TemplatePicker (issue #394): kỹ năng render dạng Tag trong vùng preview
 	// aria-live (nhãn "Kỹ năng giáo trình" cũ đã bỏ).
@@ -180,7 +180,7 @@ test("màn hình lớp không có select Loại; sửa buổi thi từ lớp gi�
 	// Màn hình Chi tiết lớp (#391): "Sắp xếp buổi" ở header, mở modal sửa buổi.
 	// buổi thi (Buổi 3) → KHÔNG có select "Loại buổi học"; đổi title rồi lưu.
 	// Locator scope lesson row (grid 20px_1fr_auto) của curriculum section.
-	await page.goto(`/classes/${copy.classId}`);
+	await page.goto(`/teacher/classes/${copy.classId}`);
 	await page
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
@@ -201,11 +201,11 @@ test("màn hình lớp không có select Loại; sửa buổi thi từ lớp gi�
 	// Issue #394: id bản copy không còn mở trang /syllabus/<copy> (chỉ
 	// template) — rơi vào 404 branded. Kind không bị reset đã được khoá ở
 	// các assert edit phía trên; title mới xem được trên lịch lớp.
-	await page.goto(`/syllabus/${copy.id}`);
+	await page.goto(`/teacher/syllabus/${copy.id}`);
 	await expect(
 		page.getByText("Không tìm thấy syllabus", { exact: true }),
 	).toBeVisible();
-	await page.goto(`/classes/${copy.classId}`);
+	await page.goto(`/teacher/classes/${copy.classId}`);
 	await page
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();

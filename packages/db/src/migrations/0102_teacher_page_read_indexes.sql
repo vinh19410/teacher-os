@@ -1,0 +1,2 @@
+CREATE INDEX `class_assignment_org_pack_idx` ON `class_assignment` (`org_id`,`class_study_pack_id`);--> statement-breakpoint
+CREATE INDEX `quiz_attempt_org_status_mode_idx` ON `quiz_attempt` (`org_id`,`status`,`mode`);

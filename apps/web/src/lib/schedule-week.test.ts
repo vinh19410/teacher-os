@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
-import type { ClassGroup, Lesson } from "@/lib/mock-data";
+import type { ClassGroup, Lesson, Syllabus } from "@/lib/mock-data";
 import {
+	buildWeekModel,
 	distinctStudentsBySid,
 	findSessionRows,
 	rollupSessionStatus,
@@ -360,6 +361,160 @@ describe("selectProjectedWeekBlocks (issue #121)", () => {
 			selectProjectedWeekBlocks([legacy], [], mondayWeek("2026-08-31")),
 		).toEqual([]);
 	});
+
+	test("manual class (#649): no skeleton projection — real block from classSessions on its own date", () => {
+		const manual: ClassGroup = {
+			...QC_CLASS,
+			id: "cls-manual",
+			schedulingMode: "manual",
+			sessionsTotal: 1,
+		};
+		// 2026-09-02 is a Wednesday — OFF the Mon-only schedule skeleton. A
+		// skeleton projection would mint a Monday block; the manual class must
+		// render its real class_session date instead.
+		const classSessions = [
+			{
+				id: "cs-1",
+				classId: "cls-manual",
+				date: "2026-09-02",
+				time: "19:00",
+				dur: 90,
+				topic: "Manual only",
+				zoom: "",
+			},
+		];
+		// Week of Mon 07/09 does NOT contain 02/09 → no manual block, and the
+		// skeleton never mints one for a manual class.
+		expect(
+			selectProjectedWeekBlocks(
+				[manual],
+				[],
+				mondayWeek("2026-09-07"),
+				classSessions,
+			),
+		).toEqual([]);
+		// Wednesday 02/09 (the real class_session date) → exactly that block.
+		expect(
+			selectProjectedWeekBlocks([manual], [], ["2026-09-02"], classSessions),
+		).toEqual([
+			{
+				classId: "cls-manual",
+				className: "QC-CTA-CLASS",
+				day: 3,
+				time: "19:00",
+				dateISO: "2026-09-02",
+			},
+		]);
+		// Without classSessions arg (deploy skew) → nothing at all, no skeleton mint.
+		expect(
+			selectProjectedWeekBlocks([manual], [], mondayWeek("2026-08-31")),
+		).toEqual([]);
+	});
+
+	test("class with attached curriculum in syllabi projects sessions even if schedulingMode='manual' and sessionsTotal=0 (#670)", () => {
+		const stuckClass: ClassGroup = {
+			...QC_CLASS,
+			id: "cls-stuck",
+			schedulingMode: "manual",
+			sessionsTotal: 0,
+			syllabusId: "sy-copy",
+		};
+		const syllabi: Syllabus[] = [
+			{
+				id: "sy-copy",
+				name: "Copy 3 bài",
+				level: "7.0",
+				type: "ielts",
+				classId: "cls-stuck",
+				sourceTemplateId: "sy-tpl",
+				skills: ["Writing"],
+				totalLessons: 3,
+				description: "",
+				modules: [
+					{
+						id: "m-1",
+						title: "M1",
+						lessons: [
+							{
+								id: "l-1",
+								title: "B1",
+								objectives: "—",
+								materials: "—",
+								kind: "lesson",
+								status: "upcoming",
+							},
+							{
+								id: "l-2",
+								title: "B2",
+								objectives: "—",
+								materials: "—",
+								kind: "lesson",
+								status: "upcoming",
+							},
+							{
+								id: "l-3",
+								title: "B3",
+								objectives: "—",
+								materials: "—",
+								kind: "lesson",
+								status: "upcoming",
+							},
+						],
+					},
+				],
+			},
+		];
+		expect(
+			selectProjectedWeekBlocks(
+				[stuckClass],
+				[],
+				mondayWeek("2026-08-31"),
+				[],
+				syllabi,
+			),
+		).toEqual([
+			{
+				classId: "cls-stuck",
+				className: "QC-CTA-CLASS",
+				day: 1,
+				time: "19:00",
+				dateISO: "2026-08-31",
+			},
+		]);
+	});
+
+	test("manual class with stale template pointer (classId: null in syllabi) stays manual and does not project (#670)", () => {
+		const manualWithStalePtr: ClassGroup = {
+			...QC_CLASS,
+			id: "cls-stale",
+			schedulingMode: "manual",
+			sessionsTotal: 12,
+			syllabusId: "sy-tpl",
+		};
+		const syllabi: Syllabus[] = [
+			{
+				id: "sy-tpl",
+				name: "Shared Template",
+				level: "7.0",
+				type: "ielts",
+				classId: null,
+				sourceTemplateId: null,
+				skills: ["Writing"],
+				totalLessons: 3,
+				description: "",
+				modules: [],
+			},
+		];
+		expect(
+			selectProjectedWeekBlocks(
+				[manualWithStalePtr],
+				[],
+				mondayWeek("2026-08-31"),
+				[],
+				syllabi,
+			),
+		).toEqual([]);
+	});
 });
 
 describe("weekSlotCount (AC8 — rendered-week distinct slots)", () => {
@@ -479,5 +634,126 @@ describe("distinctStudentsBySid (issue #204)", () => {
 			}),
 		];
 		expect(distinctStudentsBySid(rows)).toHaveLength(2);
+	});
+});
+
+describe("buildWeekModel — paused classes (#694)", () => {
+	test("drops paused projected blocks, legacy buckets, and unrecorded dated buckets; preserves mixed historical buckets with full headcount and non-upcoming status", () => {
+		const dates = mondayWeek("2026-10-12");
+		const pausedProjected: ClassGroup = {
+			...QC_CLASS,
+			id: "c-paused-proj",
+			name: "Paused Projected",
+			status: "paused",
+			startDate: "2026-10-01",
+			schedule: '{"days":[2],"start":"18:00","end":"19:30"}',
+		};
+		const activeProjected: ClassGroup = {
+			...QC_CLASS,
+			id: "c-active-proj",
+			name: "Active Projected",
+			status: "active",
+			startDate: "2026-10-01",
+			schedule: '{"days":[3],"start":"18:00","end":"19:30"}',
+		};
+		const pausedLegacy: ClassGroup = {
+			...QC_CLASS,
+			id: "c-paused-legacy",
+			name: "Paused Legacy",
+			status: "paused",
+			schedule: '{"days":[0],"start":"17:00","end":"18:30"}',
+		};
+		const pausedUnrecorded: ClassGroup = {
+			...QC_CLASS,
+			id: "c-paused-unrec",
+			name: "Paused Unrecorded",
+			status: "paused",
+			schedule: '{"days":[0],"start":"19:00","end":"20:30"}',
+		};
+		const pausedMixed: ClassGroup = {
+			...QC_CLASS,
+			id: "c-paused-mixed",
+			name: "Paused Mixed",
+			status: "paused",
+			schedule: '{"days":[0,1],"start":"20:45","end":"22:00"}',
+		};
+		const lessons: Lesson[] = [
+			lesson({
+				id: "l-leg",
+				classId: "c-paused-legacy",
+				sid: "s1",
+				day: 1,
+				time: "17:00",
+				date: null,
+				status: "completed",
+			}),
+			lesson({
+				id: "l-unrec",
+				classId: "c-paused-unrec",
+				sid: "s1",
+				day: 1,
+				time: "19:00",
+				date: "2026-10-12",
+				status: "upcoming",
+			}),
+			lesson({
+				id: "l-mix-1",
+				classId: "c-paused-mixed",
+				sid: "s1",
+				day: 1,
+				time: "20:45",
+				date: "2026-10-12",
+				status: "completed",
+			}),
+			lesson({
+				id: "l-mix-2",
+				classId: "c-paused-mixed",
+				sid: "s2",
+				day: 1,
+				time: "20:45",
+				date: "2026-10-12",
+				status: "upcoming",
+			}),
+			lesson({
+				id: "l-abs-1",
+				classId: "c-paused-mixed",
+				sid: "s1",
+				day: 2,
+				time: "20:45",
+				date: "2026-10-13",
+				status: "absent",
+			}),
+			lesson({
+				id: "l-abs-2",
+				classId: "c-paused-mixed",
+				sid: "s2",
+				day: 2,
+				time: "20:45",
+				date: "2026-10-13",
+				status: "upcoming",
+			}),
+		];
+
+		const model = buildWeekModel(
+			{
+				classes: [
+					pausedProjected,
+					activeProjected,
+					pausedLegacy,
+					pausedUnrecorded,
+					pausedMixed,
+				],
+				lessons,
+			},
+			dates,
+		);
+
+		expect(model.projected.map((b) => b.classId)).toEqual(["c-active-proj"]);
+		expect(model.columns[0].map((e) => e.classId)).toEqual(["c-paused-mixed"]);
+		expect(model.columns[0][0].rows).toHaveLength(2);
+		expect(model.columns[0][0].status).toBe("completed");
+		expect(model.columns[1].map((e) => e.classId)).toEqual(["c-paused-mixed"]);
+		expect(model.columns[1][0].rows).toHaveLength(2);
+		expect(model.columns[1][0].status).toBe("absent");
 	});
 });

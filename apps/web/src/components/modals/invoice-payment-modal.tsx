@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { SectionTitle } from "@/components/ui/section-label";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
+import { remindersBaseQueryKey } from "@/lib/repos/dashboard-reminders";
 import {
 	fetchUnmatchedTransactions,
 	ignoreTransaction,
@@ -92,7 +93,8 @@ export function usePaidAmountWatch(
 		void queryClient.invalidateQueries({
 			queryKey: invoiceTransactionsQueryKey(invoiceId),
 		});
-		void queryClient.invalidateQueries({ queryKey: ["kernel"] });
+		void queryClient.invalidateQueries({ queryKey: ["kernel"], exact: true });
+		void queryClient.invalidateQueries({ queryKey: remindersBaseQueryKey });
 	};
 	useEffect(() => {
 		if (invoiceId === null || paidAmount === undefined) return;
@@ -282,13 +284,15 @@ export function UnmatchedTransactions({
 		| { kind: "running" }
 		| { kind: "done"; matched: number; unmatched: number }
 		| { kind: "cooldown" }
+		| { kind: "error"; message: string }
 	>({ kind: "idle" });
 
 	const invalidate = () => {
 		void queryClient.invalidateQueries({
 			queryKey: unmatchedTransactionsQueryKey,
 		});
-		void queryClient.invalidateQueries({ queryKey: ["kernel"] });
+		void queryClient.invalidateQueries({ queryKey: ["kernel"], exact: true });
+		void queryClient.invalidateQueries({ queryKey: remindersBaseQueryKey });
 	};
 
 	const runReconcile = async () => {
@@ -301,11 +305,28 @@ export function UnmatchedTransactions({
 				unmatched: result.unmatched,
 			});
 		} catch (err) {
-			setReconcile(
-				err instanceof Error && err.message === "RECONCILE_COOLDOWN"
-					? { kind: "cooldown" }
-					: { kind: "done", matched: 0, unmatched: 0 },
-			);
+			const code = err instanceof Error ? err.message : "";
+			if (code === "RECONCILE_COOLDOWN") {
+				setReconcile({ kind: "cooldown" });
+			} else if (
+				code === "SEPAY_RECONCILE_DISABLED" ||
+				code === "SEPAY_DISABLED"
+			) {
+				setReconcile({
+					kind: "error",
+					message: "Chưa cấu hình SePay API Token để đối soát tự động.",
+				});
+			} else if (code === "SEPAY_RATE_LIMITED") {
+				setReconcile({
+					kind: "error",
+					message: "SePay đang giới hạn tốc độ, thử lại sau ít phút.",
+				});
+			} else {
+				setReconcile({
+					kind: "error",
+					message: "Không đối soát được với SePay, vui lòng thử lại.",
+				});
+			}
 		}
 		invalidate();
 	};
@@ -335,6 +356,11 @@ export function UnmatchedTransactions({
 			{reconcile.kind === "cooldown" && (
 				<p className="mb-3 text-warn text-xs" aria-live="polite">
 					Vừa đối soát, thử lại sau 1 phút.
+				</p>
+			)}
+			{reconcile.kind === "error" && (
+				<p className="mb-3 text-destructive text-xs" aria-live="polite">
+					{reconcile.message}
 				</p>
 			)}
 			{rows.length === 0 ? (

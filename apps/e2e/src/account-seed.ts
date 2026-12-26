@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 
 /** Same file the boot shim uses (apps/e2e/src/boot.ts) — tests run after
  * boot, sequential (workers: 1), so a second short-lived connection is safe. */
-const DB_PATH = new URL("../local.db", import.meta.url).pathname;
+const DB_PATH = fileURLToPath(new URL("../local.db", import.meta.url).href);
 
 /**
  * Seeds a Google account row for the given user email so /profile renders the
@@ -32,9 +33,15 @@ export async function seedGoogleAccount(email: string): Promise<void> {
 			args: [userId as string],
 		});
 		await client.execute({
-			sql: `INSERT INTO account (id, account_id, provider_id, user_id, created_at, updated_at)
-				VALUES (?, 'google-e2e-1', 'google', ?, ?, ?)`,
-			args: [randomUUID(), userId, Date.now(), Date.now()],
+			sql: `INSERT INTO account (id, account_id, provider_id, user_id, refresh_token, scope, created_at, updated_at)
+				VALUES (?, 'google-e2e-1', 'google', ?, NULL, ?, ?, ?)`,
+			args: [
+				randomUUID(),
+				userId,
+				"openid email profile",
+				Date.now(),
+				Date.now(),
+			],
 		});
 	} finally {
 		client.close();

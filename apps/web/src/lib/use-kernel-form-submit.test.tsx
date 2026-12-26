@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { ASSIGNMENT_PROMPT_ERROR_CODES } from "@teacher-os/api/contracts";
+import {
+	ASSIGNMENT_PROMPT_ERROR_CODES,
+	ASSIGNMENT_TEST_ERROR_CODES,
+	CLASS_ASSIGNMENT_ERROR_CODES,
+	CLASS_ERROR_CODES,
+	RECORDING_ERROR_CODES,
+} from "@teacher-os/api/contracts";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -26,6 +32,8 @@ const CONTENT_LOCKED_MESSAGE =
 	"Đề đã có học viên làm bài nên không sửa được nội dung. Bạn vẫn có thể đổi tiêu đề, band, nguồn và trạng thái. Muốn đổi nội dung, hãy tạo đề mới.";
 const WRITING_LOCKED_MESSAGE =
 	"Đề đã được giao hoặc đang dùng trong bộ đề nên không sửa được phần Writing. Hãy trả phần này về như cũ để lưu các thay đổi khác.";
+const TEST_PARTS_LOCKED_MESSAGE =
+	"Bộ đề đã có học viên làm bài nên không thể thay đổi hoặc gỡ part. Bạn vẫn có thể đổi tên, thời gian và trạng thái bộ đề. Muốn thay đổi đề, hãy tạo bộ đề mới.";
 
 const latest: { current: KernelFormSubmitState | null } = { current: null };
 
@@ -75,6 +83,28 @@ describe("useKernelFormSubmit — 409 lock messages (#630)", () => {
 		expect(latest.current?.failureError?.code).toBe("PROMPT_CONTENT_LOCKED");
 	});
 
+	it.each([
+		["REPLACEMENT_INVALID", /không còn dùng được/, 1],
+		["REPLACEMENT_LOCKED", /đã có bài làm của học viên/, 1],
+		["REPLACEMENT_CONFLICT", /cùng ngày của một Self Study Plan/, 0],
+		["REPLACEMENT_IN_PROGRESS", /xem lại số bản làm dở/, 0],
+	] as const)(
+		"explains %s when replacing a draft fails",
+		async (key, message, refreshes) => {
+			dataFixture.dispatch.mockResolvedValue({
+				kind: "definite-failure",
+				status: 409,
+				error: new HttpError(409, "conflict", {
+					code: ASSIGNMENT_PROMPT_ERROR_CODES[key],
+				}),
+			});
+			const { run } = renderHarness();
+			await run();
+			expect(screen.getByTestId("error").textContent).toMatch(message);
+			expect(dataFixture.refresh).toHaveBeenCalledTimes(refreshes);
+		},
+	);
+
 	it("shows the dedicated writing-lock message for WRITING_SECTION_LOCKED", async () => {
 		dataFixture.dispatch.mockResolvedValue({
 			kind: "definite-failure",
@@ -91,6 +121,46 @@ describe("useKernelFormSubmit — 409 lock messages (#630)", () => {
 			WRITING_LOCKED_MESSAGE,
 		);
 		expect(latest.current?.failureError?.code).toBe("WRITING_SECTION_LOCKED");
+	});
+
+	it("maps DELETE_REFERENCED (409) to Self Study Plan copy and refreshes kernel snapshot", async () => {
+		dataFixture.refresh.mockResolvedValue(true);
+		dataFixture.dispatch.mockResolvedValue({
+			kind: "definite-failure",
+			status: 409,
+			error: new HttpError(409, "referenced", {
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_REFERENCED,
+			}),
+		});
+		const { run } = renderHarness();
+
+		await run();
+
+		const expectedMessage =
+			"Bản nháp đang được dùng trong lớp học, bộ đề thi hoặc Self Study Plan nên không thể xóa. Dữ liệu đã được tải lại.";
+		expect(screen.getByTestId("error").textContent).toBe(expectedMessage);
+		expect(latest.current?.error).toBe(expectedMessage);
+		expect(latest.current?.failureError?.code).toBe("PROMPT_DELETE_REFERENCED");
+		expect(dataFixture.refresh).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows the dedicated test-parts-lock message for TEST_PARTS_LOCKED (#633)", async () => {
+		dataFixture.dispatch.mockResolvedValue({
+			kind: "definite-failure",
+			status: 409,
+			error: new HttpError(409, "locked", {
+				code: ASSIGNMENT_TEST_ERROR_CODES.PARTS_LOCKED,
+			}),
+		});
+		const { run } = renderHarness();
+
+		await run();
+
+		expect(screen.getByTestId("error").textContent).toBe(
+			TEST_PARTS_LOCKED_MESSAGE,
+		);
+		expect(latest.current?.error).toBe(TEST_PARTS_LOCKED_MESSAGE);
+		expect(latest.current?.failureError?.code).toBe("TEST_PARTS_LOCKED");
 	});
 
 	it("keeps the generic message for a non-Http definite failure", async () => {
@@ -140,5 +210,68 @@ describe("useKernelFormSubmit — 409 lock messages (#630)", () => {
 		expect(latest.current?.error).toBeUndefined();
 		expect(latest.current?.failureError).toBeUndefined();
 		expect(screen.getByTestId("error").textContent).toBe("");
+	});
+
+	it("maps CLASS_PAUSED (409) to Vietnamese copy and refreshes kernel snapshot (#694)", async () => {
+		dataFixture.refresh.mockResolvedValue(true);
+		dataFixture.dispatch.mockResolvedValue({
+			kind: "definite-failure",
+			status: 409,
+			error: new HttpError(409, "paused", {
+				code: CLASS_ERROR_CODES.CLASS_PAUSED,
+			}),
+		});
+		const { run } = renderHarness();
+
+		await run();
+
+		expect(latest.current?.failureError?.code).toBe(
+			CLASS_ERROR_CODES.CLASS_PAUSED,
+		);
+		expect(latest.current?.error).toContain("tạm dừng");
+		expect(dataFixture.refresh).toHaveBeenCalledTimes(1);
+	});
+
+	it("maps RECORDING_LOCKED (409) to Vietnamese copy and refreshes kernel snapshot", async () => {
+		dataFixture.refresh.mockResolvedValue(true);
+		dataFixture.dispatch.mockResolvedValue({
+			kind: "definite-failure",
+			status: 409,
+			error: new HttpError(409, "recording locked", {
+				code: RECORDING_ERROR_CODES.LOCKED,
+			}),
+		});
+		const { run } = renderHarness();
+
+		await run();
+
+		expect(latest.current?.failureError?.code).toBe(
+			RECORDING_ERROR_CODES.LOCKED,
+		);
+		expect(latest.current?.error).toContain("video recording");
+		expect(dataFixture.refresh).toHaveBeenCalledTimes(1);
+	});
+
+	it("maps PROMPT_OPTION_BANK_INVALID (400) to Vietnamese copy and refreshes kernel snapshot", async () => {
+		dataFixture.refresh.mockResolvedValue(true);
+		dataFixture.dispatch.mockResolvedValue({
+			kind: "definite-failure",
+			status: 400,
+			error: new HttpError(400, "prompt option bank incomplete", {
+				code: CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_OPTION_BANK_INVALID,
+			}),
+		});
+		const { run } = renderHarness();
+
+		await run();
+
+		const expectedMessage =
+			"Đề đang thiếu hoặc không đủ ngân hàng lựa chọn — hãy mở chỉnh sửa đề trước khi giao.";
+		expect(screen.getByTestId("error").textContent).toBe(expectedMessage);
+		expect(latest.current?.error).toBe(expectedMessage);
+		expect(latest.current?.failureError?.code).toBe(
+			CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_OPTION_BANK_INVALID,
+		);
+		expect(dataFixture.refresh).toHaveBeenCalledTimes(1);
 	});
 });

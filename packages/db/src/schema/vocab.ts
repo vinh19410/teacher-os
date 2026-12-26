@@ -12,6 +12,38 @@ import { organization } from "./organization";
 import { student } from "./student";
 
 /**
+ * Nhóm phân loại bộ từ vựng trong phạm vi org (ví dụ "IELTS Speaking", "Giao Tiếp").
+ * - Tên duy nhất trong org theo `normalizedName` (trim + NFC + lowercase vi) qua
+ *   unique index `(org_id, normalized_name)`.
+ * - Xoá nhóm ở server phải gỡ `vocab_deck.group_id = null` và xoá `vocab_group` tường minh
+ *   trong 1 `db.batch` (không dựa vào FK `ON DELETE SET NULL` do PRAGMA foreign_keys theo connection).
+ */
+export const vocabGroup = sqliteTable(
+	"vocab_group",
+	{
+		id: text("id").primaryKey(),
+		orgId: text("org_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		name: text("name").notNull(),
+		normalizedName: text("normalized_name").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		index("vocab_group_org_idx").on(table.orgId),
+		uniqueIndex("vocab_group_org_normalized_name_uq").on(
+			table.orgId,
+			table.normalizedName,
+		),
+	],
+);
+
+/**
  * Bộ từ vựng (deck) do giáo viên tạo cho một lớp học (#359) hoặc độc lập trong org (#363, `classId = null`).
  * Mỗi deck tương ứng một Course lesson trong mô hình Flinto: còn từ `state='new'`
  * thì học sinh vào vòng Learn (§3b), học xong toàn bộ từ mới thì sang vòng Review (§3).
@@ -29,13 +61,23 @@ export const vocabDeck = sqliteTable(
 		classId: text("class_id").references(() => classTable.id, {
 			onDelete: "cascade",
 		}),
+		groupId: text("group_id").references(() => vocabGroup.id, {
+			onDelete: "set null",
+		}),
 		title: text("title").notNull(),
+		lessonNumber: integer("lesson_number"),
+		topic: text("topic"),
 		lang: text("lang").notNull().default("en"),
 		/**
 		 * Con trỏ provenance tới `vocab_library_deck.id` khi bộ từ được clone từ thư viện (#361).
 		 * Chủ đích KHÔNG đặt FK để bộ từ của giáo viên sống sót kể cả khi thư viện được seed/prune lại.
 		 */
 		sourceLibraryDeckId: text("source_library_deck_id"),
+		/**
+		 * Con trỏ provenance tới `vocab_deck.id` khi bộ từ được clone từ một bộ từ khác trong org.
+		 * Chủ đích KHÔNG đặt FK để bản sao vẫn sống sót kể cả khi bộ từ gốc bị xoá.
+		 */
+		sourceDeckId: text("source_deck_id"),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -46,16 +88,25 @@ export const vocabDeck = sqliteTable(
 	(table) => [
 		index("vocab_deck_org_idx").on(table.orgId),
 		index("vocab_deck_class_idx").on(table.classId),
+		index("vocab_deck_group_idx").on(table.groupId),
 		index("vocab_deck_source_library_idx").on(table.sourceLibraryDeckId),
+		index("vocab_deck_source_deck_idx").on(table.sourceDeckId),
 	],
 );
 
 /**
- * Một mục từ vựng trong `vocab_deck` (#359, #361).
+ * Một mục từ vựng trong `vocab_deck` (#359, #361, #1149).
  * - `audioKey` do server sinh và gán sau khi giáo viên upload file âm thanh lên R2
  *   (`vocab/{orgId}/{wordId}/{uuid}`), client không bao giờ tự truyền key.
  * - `audioUrl` chỉ được ghi bởi luồng clone từ `vocab_library_word` (URL CDN được allowlist),
  *   KHÔNG bao giờ nhận trực tiếp từ input của giáo viên/client.
+ * - `imageKey` do server sinh và gán sau khi giáo viên upload ảnh minh họa lên R2
+ *   (`vocab-img/{orgId}/{wordId}/{uuid}`), client không bao giờ tự truyền key.
+ * - `imageUrl` chỉ được ghi bởi luồng clone từ `vocab_library_word.pictureUrl`
+ *   (URL CDN được allowlist), KHÔNG bao giờ nhận trực tiếp từ input của giáo viên/client.
+ * - `synonyms` lưu chuỗi JSON array các từ đồng nghĩa đã chuẩn hoá (hoặc null khi rỗng).
+ * - `paraphrasePairs` lưu chuỗi JSON array các cặp paraphrase `{ source, target, note? }[]`
+ *   đã chuẩn hoá (hoặc null khi rỗng).
  * - Khi cả `audioKey` và `audioUrl` đều null, minigame `listeningChoice` tự động không eligible.
  */
 export const vocabWord = sqliteTable(
@@ -66,10 +117,20 @@ export const vocabWord = sqliteTable(
 			.notNull()
 			.references(() => vocabDeck.id, { onDelete: "cascade" }),
 		word: text("word").notNull(),
+		entryType: text("entry_type")
+			.$type<"word" | "chunk">()
+			.notNull()
+			.default("word"),
 		ipa: text("ipa"),
+		pos: text("pos"),
 		translation: text("translation").notNull().default(""),
+		example: text("example"),
 		audioKey: text("audio_key"),
 		audioUrl: text("audio_url"),
+		imageKey: text("image_key"),
+		imageUrl: text("image_url"),
+		synonyms: text("synonyms"),
+		paraphrasePairs: text("paraphrase_pairs"),
 		sortOrder: integer("sort_order").notNull().default(0),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
@@ -151,6 +212,11 @@ export const vocabReviewLog = sqliteTable(
 	(table) => [
 		index("vocab_review_log_student_reviewed_idx").on(
 			table.studentId,
+			table.reviewedAt,
+		),
+		index("vocab_review_log_student_deck_reviewed_idx").on(
+			table.studentId,
+			table.deckId,
 			table.reviewedAt,
 		),
 	],

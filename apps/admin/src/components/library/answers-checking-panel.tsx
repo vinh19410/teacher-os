@@ -80,6 +80,9 @@ export function AnswersCheckingPanel({
 										>
 											{row.number}
 										</button>
+										{row.isClassify && row.stem ? (
+											<span className="font-sans text-sm">{row.stem}</span>
+										) : null}
 										{row.missing ? (
 											<span className="flex items-center gap-1.5 text-amber-600 text-xs">
 												<span
@@ -87,6 +90,11 @@ export function AnswersCheckingPanel({
 													className="inline-block size-2 rounded-full bg-amber-500"
 												/>
 												Thiếu đáp án
+											</span>
+										) : row.isClassify ? (
+											<span className="font-sans text-sm">
+												{row.stem ? "→ " : ""}
+												{[row.answer, ...row.alts].join(" / ")}
 											</span>
 										) : (
 											<span className="font-mono text-sm">

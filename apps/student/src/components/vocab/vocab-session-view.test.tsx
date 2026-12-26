@@ -12,12 +12,15 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "@/lib/query-client";
 import * as vocabRepo from "@/lib/repos/vocab";
+import { PromptSelfCheck } from "./prompt-self-check";
+import { VocabFeedbackPanel } from "./vocab-feedback-panel";
 import { VocabSessionView } from "./vocab-session-view";
 
 vi.mock("@/lib/repos/vocab", () => ({
 	postVocabAnswer: vi.fn(),
 	postVocabLearnCommit: vi.fn(),
 	fetchVocabAudioObjectUrl: vi.fn(async () => "blob:http://localhost/audio-1"),
+	fetchVocabImageObjectUrl: vi.fn(async () => "blob:http://localhost/image-1"),
 }));
 
 const NOW = 1_700_000_000_000;
@@ -555,5 +558,723 @@ describe("VocabSessionView mode prop (#372)", () => {
 			/>,
 		);
 		expect(screen.getByTestId("vocab-learn-intro")).toBeTruthy();
+	});
+});
+
+describe("Vocab metadata (entryType, pos, example) across session components", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	afterEach(() => {
+		cleanup();
+	});
+
+	it("LearnIntroCard renders Chunk badge, pos, and reveals example only when flipped", () => {
+		const chunkLearnData: VocabSessionData = {
+			deck: {
+				id: "deck-chunk",
+				title: "Friends & Introductions",
+				lessonNumber: 1,
+				topic: "Friends & Introductions",
+				lang: "en",
+			},
+			cards: [
+				{
+					id: "c-chunk-1",
+					wordId: "w-chunk-1",
+					word: "get along with",
+					entryType: "chunk",
+					translation: "hòa thuận với",
+					ipa: "/ɡet əˈlɒŋ wɪð/",
+					pos: "phr. v.",
+					example: "I get along with my new classmates very well.",
+					audioKey: null,
+					hasAudio: false,
+					level: 1,
+					isWarning: false,
+					state: "new",
+					intervalDays: 0,
+					dueAt: NOW,
+					lapses: 0,
+				},
+			],
+			pool: [
+				{
+					wordId: "w-chunk-1",
+					word: "get along with",
+					translation: "hòa thuận với",
+					lang: "en",
+					deckId: "deck-chunk",
+				},
+			],
+		};
+
+		render(
+			<VocabSessionView
+				sessionData={chunkLearnData}
+				rng={new SeededRandom(1)}
+				onExit={() => undefined}
+			/>,
+		);
+
+		expect(screen.getByTestId("vocab-intro-entry-type").textContent).toBe(
+			"Chunk",
+		);
+		expect(screen.getByTestId("vocab-intro-pos").textContent).toBe("(phr. v.)");
+		expect(screen.queryByTestId("vocab-intro-example")).toBeNull();
+
+		fireEvent.click(screen.getByTestId("vocab-intro-flip-btn"));
+
+		expect(screen.queryByText(/^Ví dụ:?$/i)).toBeNull();
+		expect(screen.getByTestId("vocab-intro-example").textContent).toBe(
+			"I get along with my new classmates very well.",
+		);
+	});
+
+	it("PromptSelfCheck hides example before reveal and shows example after reveal", () => {
+		const { rerender } = render(
+			<PromptSelfCheck
+				word="keep in touch"
+				ipa="/kiːp ɪn tʌtʃ/"
+				translation="giữ liên lạc"
+				entryType="chunk"
+				pos="phr."
+				example="Let's keep in touch after graduation."
+				isRevealed={false}
+				disabled={false}
+				onReveal={() => undefined}
+				onRemembered={() => undefined}
+				onForgot={() => undefined}
+			/>,
+		);
+
+		expect(screen.getByTestId("vocab-selfcheck-entry-type").textContent).toBe(
+			"Chunk",
+		);
+		expect(screen.getByTestId("vocab-selfcheck-pos").textContent).toBe(
+			"(phr.)",
+		);
+		expect(screen.queryByTestId("vocab-selfcheck-example")).toBeNull();
+
+		rerender(
+			<PromptSelfCheck
+				word="keep in touch"
+				ipa="/kiːp ɪn tʌtʃ/"
+				translation="giữ liên lạc"
+				entryType="chunk"
+				pos="phr."
+				example="Let's keep in touch after graduation."
+				isRevealed={true}
+				disabled={false}
+				onReveal={() => undefined}
+				onRemembered={() => undefined}
+				onForgot={() => undefined}
+			/>,
+		);
+
+		expect(screen.queryByText(/^Ví dụ:?$/i)).toBeNull();
+		expect(screen.getByTestId("vocab-selfcheck-example").textContent).toBe(
+			"Let's keep in touch after graduation.",
+		);
+	});
+
+	it("VocabFeedbackPanel shows Word/Chunk badge, pos, and example without Ví dụ label", () => {
+		const { rerender } = render(
+			<VocabFeedbackPanel
+				result="correct"
+				word="resilient"
+				ipa="/rɪˈzɪl.i.ənt/"
+				translation="kiên cường"
+				entryType="word"
+				pos="adj."
+				example="She is resilient enough to bounce back quickly."
+				persistStatus="idle"
+				onContinue={() => undefined}
+				onRetryPersist={() => undefined}
+				onDiscardPersist={() => undefined}
+			/>,
+		);
+
+		expect(screen.getByTestId("vocab-feedback-entry-type").textContent).toBe(
+			"Word",
+		);
+		expect(screen.getByTestId("vocab-feedback-pos").textContent).toBe("(adj.)");
+		expect(screen.queryByText(/^Ví dụ:?$/i)).toBeNull();
+		expect(screen.getByTestId("vocab-feedback-example").textContent).toBe(
+			"She is resilient enough to bounce back quickly.",
+		);
+
+		rerender(
+			<VocabFeedbackPanel
+				result="wrong"
+				word="hang out"
+				ipa="/hæŋ aʊt/"
+				translation="đi chơi"
+				entryType="chunk"
+				pos="phr. v."
+				example="We usually hang out at the park on Sundays."
+				persistStatus="idle"
+				onContinue={() => undefined}
+				onRetryPersist={() => undefined}
+				onDiscardPersist={() => undefined}
+			/>,
+		);
+
+		expect(screen.getByTestId("vocab-feedback-entry-type").textContent).toBe(
+			"Chunk",
+		);
+		expect(screen.getByTestId("vocab-feedback-pos").textContent).toBe(
+			"(phr. v.)",
+		);
+		expect(screen.getByTestId("vocab-feedback-example").textContent).toBe(
+			"We usually hang out at the park on Sundays.",
+		);
+	});
+
+	it("strips Paraphrase prefix and skill tags defensively across LearnIntroCard, PromptSelfCheck, and VocabFeedbackPanel", () => {
+		const paraphraseLearnData: VocabSessionData = {
+			deck: {
+				id: "deck-para",
+				title: "Week 01 - Paraphrase Pairs",
+				lang: "en",
+			},
+			cards: [
+				{
+					id: "c-para-1",
+					wordId: "w-para-1",
+					word: "detect a fire",
+					entryType: "chunk",
+					translation: "phát hiện đám cháy",
+					ipa: null,
+					pos: null,
+					example: "Paraphrase: see / hear a fire (Reading)",
+					audioKey: null,
+					hasAudio: false,
+					level: 1,
+					isWarning: false,
+					state: "new",
+					intervalDays: 0,
+					dueAt: NOW,
+					lapses: 0,
+				},
+			],
+			pool: [
+				{
+					wordId: "w-para-1",
+					word: "detect a fire",
+					translation: "phát hiện đám cháy",
+					lang: "en",
+					deckId: "deck-para",
+				},
+			],
+		};
+
+		const introView = render(
+			<VocabSessionView
+				sessionData={paraphraseLearnData}
+				rng={new SeededRandom(1)}
+				onExit={() => undefined}
+			/>,
+		);
+		fireEvent.click(screen.getByTestId("vocab-intro-flip-btn"));
+		expect(screen.getByTestId("vocab-intro-word").textContent).toBe(
+			"detect a fire",
+		);
+		expect(screen.getByTestId("vocab-intro-translation").textContent).toBe(
+			"phát hiện đám cháy",
+		);
+		expect(screen.getByTestId("vocab-intro-example").textContent).toBe(
+			"see / hear a fire",
+		);
+		expect(screen.queryByText(/Paraphrase:/i)).toBeNull();
+		expect(screen.queryByText(/\(Reading\)/i)).toBeNull();
+		expect(screen.queryByText(/^Ví dụ:?$/i)).toBeNull();
+		introView.unmount();
+
+		const selfCheckView = render(
+			<PromptSelfCheck
+				word="urged"
+				ipa={null}
+				translation="thúc giục"
+				entryType="word"
+				example="Paraphrase: encouraged (strongly) (Reading)"
+				isRevealed={true}
+				disabled={false}
+				onReveal={() => undefined}
+				onRemembered={() => undefined}
+				onForgot={() => undefined}
+			/>,
+		);
+		expect(screen.getByTestId("vocab-selfcheck-example").textContent).toBe(
+			"encouraged (strongly)",
+		);
+		expect(screen.queryByText(/Paraphrase:/i)).toBeNull();
+		selfCheckView.unmount();
+
+		const emptyAfterStripView = render(
+			<PromptSelfCheck
+				word="empty"
+				ipa={null}
+				translation="trống"
+				example="Paraphrase: (Reading)"
+				isRevealed={true}
+				disabled={false}
+				onReveal={() => undefined}
+				onRemembered={() => undefined}
+				onForgot={() => undefined}
+			/>,
+		);
+		expect(screen.queryByTestId("vocab-selfcheck-example")).toBeNull();
+		emptyAfterStripView.unmount();
+
+		render(
+			<VocabFeedbackPanel
+				result="correct"
+				word="detect a fire"
+				ipa={null}
+				translation="phát hiện đám cháy"
+				entryType="chunk"
+				example="Paraphrase: see / hear a fire (Reading)"
+				persistStatus="idle"
+				onContinue={() => undefined}
+				onRetryPersist={() => undefined}
+				onDiscardPersist={() => undefined}
+			/>,
+		);
+		expect(screen.getByTestId("vocab-feedback-example").textContent).toBe(
+			"see / hear a fire",
+		);
+	});
+
+	it("renders image on LearnIntroCard front, hides synonyms until flipped, and shows image + synonyms on PromptSelfCheck reveal & VocabFeedbackPanel (#1149)", async () => {
+		const fetchImageMock = vi.mocked(vocabRepo.fetchVocabImageObjectUrl);
+		fetchImageMock.mockClear();
+
+		const learnData: VocabSessionData = {
+			deck: { id: "deck-1", title: "Media Deck", lang: "en" },
+			cards: [
+				{
+					id: "c-1",
+					wordId: "w-1",
+					word: "resilient",
+					entryType: "word",
+					translation: "kiên cường",
+					ipa: "/rɪˈzɪl.i.ənt/",
+					pos: "adj.",
+					example: "She is resilient.",
+					audioKey: null,
+					hasAudio: false,
+					hasImage: true,
+					synonyms: ["tough", "adaptable"],
+					level: 1,
+					isWarning: false,
+					state: "new",
+					intervalDays: 0,
+					dueAt: NOW,
+					lapses: 0,
+				},
+			],
+			pool: [
+				{
+					wordId: "w-1",
+					word: "resilient",
+					translation: "kiên cường",
+					lang: "en",
+					deckId: "deck-1",
+				},
+				{
+					wordId: "w-2",
+					word: "fragile",
+					translation: "mỏng manh",
+					lang: "en",
+					deckId: "deck-1",
+				},
+			],
+		};
+
+		render(
+			<VocabSessionView
+				sessionData={learnData}
+				rng={new SeededRandom(1)}
+				onExit={() => undefined}
+			/>,
+		);
+
+		// Front of LearnIntroCard: image is shown, synonyms are hidden before flip
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-intro-image")).toBeTruthy();
+		});
+		expect(screen.queryByTestId("vocab-intro-synonyms")).toBeNull();
+
+		// Flip card -> synonyms appear
+		fireEvent.click(screen.getByTestId("vocab-intro-flip-btn"));
+		expect(screen.getByTestId("vocab-intro-synonyms").textContent).toContain(
+			"tough",
+		);
+		expect(screen.getByTestId("vocab-intro-synonyms").textContent).toContain(
+			"adaptable",
+		);
+
+		// PromptSelfCheck hides image + synonyms before reveal, shows after reveal
+		cleanup();
+		const { rerender } = render(
+			<PromptSelfCheck
+				wordId="w-1"
+				word="resilient"
+				ipa="/rɪˈzɪl.i.ənt/"
+				translation="kiên cường"
+				hasAudio={false}
+				hasImage={true}
+				synonyms={["tough"]}
+				isRevealed={false}
+				disabled={false}
+				onReveal={() => undefined}
+				onRemembered={() => undefined}
+				onForgot={() => undefined}
+			/>,
+		);
+		expect(screen.queryByTestId("vocab-selfcheck-image")).toBeNull();
+		expect(screen.queryByTestId("vocab-selfcheck-synonyms")).toBeNull();
+
+		rerender(
+			<PromptSelfCheck
+				wordId="w-1"
+				word="resilient"
+				ipa="/rɪˈzɪl.i.ənt/"
+				translation="kiên cường"
+				hasAudio={false}
+				hasImage={true}
+				synonyms={["tough"]}
+				isRevealed={true}
+				disabled={false}
+				onReveal={() => undefined}
+				onRemembered={() => undefined}
+				onForgot={() => undefined}
+			/>,
+		);
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-selfcheck-image")).toBeTruthy();
+		});
+		expect(
+			screen.getByTestId("vocab-selfcheck-synonyms").textContent,
+		).toContain("tough");
+
+		// VocabFeedbackPanel shows image + synonyms
+		cleanup();
+		render(
+			<VocabFeedbackPanel
+				result="correct"
+				wordId="w-1"
+				word="resilient"
+				ipa="/rɪˈzɪl.i.ənt/"
+				translation="kiên cường"
+				hasAudio={false}
+				hasImage={true}
+				synonyms={["tough", "adaptable"]}
+				persistStatus="idle"
+				onContinue={() => undefined}
+				onRetryPersist={() => undefined}
+				onDiscardPersist={() => undefined}
+			/>,
+		);
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-feedback-image")).toBeTruthy();
+		});
+		expect(screen.getByTestId("vocab-feedback-synonyms").textContent).toContain(
+			"adaptable",
+		);
+	});
+
+	it("shows loading state, disables exit controls, ignores double-clicks, and recovers on async exit failure", async () => {
+		const data = makeReviewSessionData(3);
+		let rejectExit!: (err: Error) => void;
+		const onExit = vi.fn(
+			() =>
+				new Promise<void>((_resolve, reject) => {
+					rejectExit = reject;
+				}),
+		);
+
+		render(
+			<VocabSessionView
+				sessionData={data}
+				rng={new SeededRandom(7)}
+				onExit={onExit}
+			/>,
+		);
+
+		fireEvent.click(screen.getByTestId("vocab-session-exit-btn"));
+		expect(screen.getByTestId("vocab-exit-confirm-dialog")).toBeTruthy();
+
+		const confirmBtn = screen.getByTestId(
+			"vocab-confirm-exit-btn",
+		) as HTMLButtonElement;
+		const cancelBtn = screen.getByTestId(
+			"vocab-cancel-exit-btn",
+		) as HTMLButtonElement;
+		expect(confirmBtn.disabled).toBe(false);
+		expect(cancelBtn.disabled).toBe(false);
+
+		fireEvent.click(confirmBtn);
+		fireEvent.click(confirmBtn);
+
+		expect(onExit).toHaveBeenCalledTimes(1);
+		expect(confirmBtn.disabled).toBe(true);
+		expect(cancelBtn.disabled).toBe(true);
+		expect(confirmBtn.getAttribute("aria-busy")).toBe("true");
+		expect(confirmBtn.textContent).toContain("Đang thoát…");
+
+		rejectExit(new Error("navigation failed"));
+
+		await waitFor(() => {
+			expect(confirmBtn.disabled).toBe(false);
+		});
+		expect(cancelBtn.disabled).toBe(false);
+		expect(confirmBtn.getAttribute("aria-busy")).toBeNull();
+		expect(confirmBtn.textContent).toContain("Thoát phiên");
+	});
+
+	it("invokes onCardUpdated with server-returned card after answer and learn-commit", async () => {
+		const reviewData = makeReviewSessionData(2);
+		const firstReviewCard = reviewData.cards[0];
+		if (!firstReviewCard) throw new Error("expected review card");
+		const updatedReviewCard = {
+			...firstReviewCard,
+			level: 2,
+			intervalDays: 3,
+		};
+		vi.mocked(vocabRepo.postVocabAnswer).mockResolvedValueOnce({
+			card: updatedReviewCard,
+		});
+		const onCardUpdated = vi.fn();
+
+		const view1 = render(
+			<VocabSessionView
+				sessionData={reviewData}
+				rng={new SeededRandom(3)}
+				onExit={() => undefined}
+				onCardUpdated={onCardUpdated}
+			/>,
+		);
+
+		fireEvent.click(screen.getByTestId("vocab-forgot-btn"));
+		await waitFor(() => {
+			expect(onCardUpdated).toHaveBeenCalledWith(updatedReviewCard);
+		});
+		view1.unmount();
+
+		const learnData: VocabSessionData = {
+			deck: { id: "deck-learn-upd", title: "Learn Update", lang: "en" },
+			cards: [
+				{
+					id: "c-u1",
+					wordId: "w-u1",
+					word: "resilient",
+					translation: "kiên cường",
+					ipa: null,
+					audioKey: null,
+					hasAudio: false,
+					level: 1,
+					isWarning: false,
+					state: "new",
+					intervalDays: 0,
+					dueAt: NOW,
+					lapses: 0,
+				},
+			],
+			pool: [
+				{
+					wordId: "w-u1",
+					word: "resilient",
+					translation: "kiên cường",
+					lang: "en",
+					deckId: "deck-learn-upd",
+				},
+			],
+		};
+		const firstLearnCard = learnData.cards[0];
+		if (!firstLearnCard) throw new Error("expected learn card");
+		const updatedLearnCard = {
+			...firstLearnCard,
+			state: "review" as const,
+			level: 1,
+			intervalDays: 1,
+		};
+		vi.mocked(vocabRepo.postVocabLearnCommit).mockResolvedValueOnce({
+			card: updatedLearnCard,
+		});
+		const onLearnCardUpdated = vi.fn();
+
+		render(
+			<VocabSessionView
+				sessionData={learnData}
+				rng={new SeededRandom(4)}
+				onExit={() => undefined}
+				onCardUpdated={onLearnCardUpdated}
+			/>,
+		);
+
+		fireEvent.click(screen.getByTestId("vocab-intro-flip-btn"));
+		fireEvent.click(screen.getByTestId("vocab-intro-continue-btn"));
+		fireEvent.change(screen.getByTestId("vocab-typing-input"), {
+			target: { value: "resilient" },
+		});
+		fireEvent.click(screen.getByTestId("vocab-typing-submit"));
+		fireEvent.click(screen.getByTestId("vocab-continue-btn"));
+
+		await waitFor(() => {
+			expect(onLearnCardUpdated).toHaveBeenCalledWith(updatedLearnCard);
+		});
+	});
+
+	it("hides paraphrasePairs before card reveal on LearnIntroCard & PromptSelfCheck, shows after reveal & on VocabFeedbackPanel, and omits when empty (STORY-4.1c)", () => {
+		const samplePairs = [
+			{
+				source: "increase sharply",
+				target: "surge",
+				note: "Writing Task 1",
+			},
+			{
+				source: "rise fast",
+				target: "soar",
+			},
+		];
+
+		const learnData: VocabSessionData = {
+			deck: { id: "deck-para", title: "IELTS Paraphrase", lang: "en" },
+			cards: [
+				{
+					id: "c-p1",
+					wordId: "w-p1",
+					word: "surge",
+					entryType: "word",
+					translation: "tăng vọt",
+					ipa: "/sɜːdʒ/",
+					pos: "v.",
+					example: "Sales surged.",
+					audioKey: null,
+					hasAudio: false,
+					hasImage: false,
+					synonyms: ["soar"],
+					paraphrasePairs: samplePairs,
+					level: 1,
+					isWarning: false,
+					state: "new",
+					intervalDays: 0,
+					dueAt: NOW,
+					lapses: 0,
+				},
+			],
+			pool: [
+				{
+					wordId: "w-p1",
+					word: "surge",
+					translation: "tăng vọt",
+					lang: "en",
+					deckId: "deck-para",
+				},
+			],
+		};
+
+		render(
+			<VocabSessionView
+				sessionData={learnData}
+				rng={new SeededRandom(1)}
+				onExit={() => undefined}
+			/>,
+		);
+
+		// Front of LearnIntroCard must NEVER reveal paraphrase pairs
+		expect(screen.queryByTestId("vocab-intro-paraphrase-pairs")).toBeNull();
+
+		// Flip -> paraphrase pairs appear with accessible label and note
+		fireEvent.click(screen.getByTestId("vocab-intro-flip-btn"));
+		const introPara = screen.getByTestId("vocab-intro-paraphrase-pairs");
+		expect(introPara.textContent).toContain("Paraphrase:");
+		expect(introPara.textContent).toContain("increase sharply");
+		expect(introPara.textContent).toContain("surge");
+		expect(introPara.textContent).toContain("Writing Task 1");
+		expect(
+			screen.getByLabelText("increase sharply tương đương surge"),
+		).toBeTruthy();
+
+		// PromptSelfCheck: hidden before reveal, shown after reveal
+		cleanup();
+		const { rerender } = render(
+			<PromptSelfCheck
+				wordId="w-p1"
+				word="surge"
+				ipa="/sɜːdʒ/"
+				translation="tăng vọt"
+				hasAudio={false}
+				paraphrasePairs={samplePairs}
+				isRevealed={false}
+				disabled={false}
+				onReveal={() => undefined}
+				onRemembered={() => undefined}
+				onForgot={() => undefined}
+			/>,
+		);
+		expect(screen.queryByTestId("vocab-selfcheck-paraphrase-pairs")).toBeNull();
+
+		rerender(
+			<PromptSelfCheck
+				wordId="w-p1"
+				word="surge"
+				ipa="/sɜːdʒ/"
+				translation="tăng vọt"
+				hasAudio={false}
+				paraphrasePairs={samplePairs}
+				isRevealed={true}
+				disabled={false}
+				onReveal={() => undefined}
+				onRemembered={() => undefined}
+				onForgot={() => undefined}
+			/>,
+		);
+		expect(
+			screen.getByTestId("vocab-selfcheck-paraphrase-pairs").textContent,
+		).toContain("increase sharply");
+
+		// Empty paraphrasePairs renders null even when revealed
+		rerender(
+			<PromptSelfCheck
+				wordId="w-p1"
+				word="surge"
+				ipa="/sɜːdʒ/"
+				translation="tăng vọt"
+				hasAudio={false}
+				paraphrasePairs={[]}
+				isRevealed={true}
+				disabled={false}
+				onReveal={() => undefined}
+				onRemembered={() => undefined}
+				onForgot={() => undefined}
+			/>,
+		);
+		expect(screen.queryByTestId("vocab-selfcheck-paraphrase-pairs")).toBeNull();
+
+		// VocabFeedbackPanel shows paraphrase pairs
+		cleanup();
+		render(
+			<VocabFeedbackPanel
+				result="correct"
+				wordId="w-p1"
+				word="surge"
+				ipa="/sɜːdʒ/"
+				translation="tăng vọt"
+				hasAudio={false}
+				paraphrasePairs={samplePairs}
+				persistStatus="idle"
+				onContinue={() => undefined}
+				onRetryPersist={() => undefined}
+				onDiscardPersist={() => undefined}
+			/>,
+		);
+		expect(
+			screen.getByTestId("vocab-feedback-paraphrase-pairs").textContent,
+		).toContain("rise fast");
+		expect(screen.getByLabelText("rise fast tương đương soar")).toBeTruthy();
 	});
 });

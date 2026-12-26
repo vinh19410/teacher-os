@@ -1,10 +1,67 @@
 import { z } from "zod";
 import type { KernelEventRow } from "./event-contracts";
-import { isBandStep } from "./lib/ielts-band";
+import {
+	CLASSIFY_COLUMN_MAX,
+	CLASSIFY_COLUMN_MIN,
+	CLASSIFY_EXAMPLE_MAX,
+	CLASSIFY_TITLE_MAX,
+	CLASSIFY_TYPE,
+	hasLeadingEmptyClassifyTitle,
+	normalizeClassifyColumnTitle,
+	parseClassifyColumn,
+	validateClassifyAlts,
+} from "./lib/classify";
+import { GRADING_FEEDBACK_AUDIO_MAX_DURATION_SEC } from "./lib/feedback-audio";
+import {
+	AUTO_GRADABLE_SKILLS,
+	GRADING_SCALES,
+	type GradingScale,
+	isBandStep,
+	isCommunicationScore,
+} from "./lib/ielts-band";
 import { CLOZE_MARKER_SOURCE } from "./lib/infer-question-types";
+import {
+	ASSIGNMENT_WORD_BANK_ITEM_MAX,
+	ASSIGNMENT_WORD_BANK_MAX,
+} from "./lib/speaking-word-bank";
+import {
+	cleanVocabParaphraseText,
+	normalizeVocabParaphrasePairs,
+	VOCAB_PARAPHRASE_NOTE_MAX_LENGTH,
+	VOCAB_PARAPHRASE_PAIRS_MAX_COUNT,
+	VOCAB_PARAPHRASE_SIDE_MAX_LENGTH,
+} from "./lib/vocab-paraphrase-pairs";
+import {
+	normalizeVocabSynonyms,
+	VOCAB_SYNONYM_MAX_LENGTH,
+	VOCAB_SYNONYMS_MAX_COUNT,
+} from "./lib/vocab-synonyms";
+import type {
+	StudentLessonMaterialView,
+	SyllabusBankMaterialRef,
+} from "./material-contracts";
+import {
+	CEFR_TARGET_LEVELS,
+	IELTS_TARGET_BANDS,
+	validateOnboardingConsistency,
+} from "./onboarding-consistency";
 import { isEmptyRichText, richTextField } from "./rich-text";
 
 export * from "./event-contracts";
+export * from "./feedback-contracts";
+export {
+	GRADING_FEEDBACK_AUDIO_MAX_BYTES,
+	GRADING_FEEDBACK_AUDIO_MAX_DURATION_SEC,
+	GRADING_FEEDBACK_AUDIO_MIN_DURATION_SEC,
+} from "./lib/feedback-audio";
+export { GRADING_SCALES, type GradingScale } from "./lib/ielts-band";
+export {
+	ASSIGNMENT_WORD_BANK_ITEM_MAX,
+	ASSIGNMENT_WORD_BANK_MAX,
+} from "./lib/speaking-word-bank";
+export * from "./lib/vocab-paraphrase-pairs";
+export * from "./lib/vocab-synonyms";
+export * from "./onboarding-consistency";
 
 /**
  * Kernel API contracts — Wave 0.
@@ -18,6 +75,17 @@ export * from "./event-contracts";
  * Client only sends studentId.
  */
 export const PHONE_DIGITS_REGEX = /^[0-9]{1,20}$/;
+
+/** Điểm đầu vào — text tự do (vd "7.0 IELTS", "800 TOEIC", "B2"); rỗng/vắng = chưa có. */
+export const ENTRY_SCORE_MAX_LENGTH = 50;
+export const entryScoreSchema = z
+	.string()
+	.trim()
+	.max(
+		ENTRY_SCORE_MAX_LENGTH,
+		`Điểm đầu vào tối đa ${ENTRY_SCORE_MAX_LENGTH} ký tự`,
+	)
+	.optional();
 
 export const studentCreateSchema = z
 	.object({
@@ -49,6 +117,7 @@ export const studentCreateSchema = z
 				message: "Số điện thoại phụ huynh chỉ gồm chữ số (tối đa 20 số)",
 			})
 			.default(""),
+		entryScore: entryScoreSchema,
 		classId: z.string().trim().optional(),
 		activateNow: z.boolean().default(true),
 	})
@@ -72,6 +141,63 @@ export type EnrollStudent = z.infer<typeof enrollStudentSchema>;
 export const CLASS_TYPES = ["ielts", "communication"] as const;
 export type ClassType = (typeof CLASS_TYPES)[number];
 
+/** Trả về true nếu loại lớp/giáo trình dùng thang Band IELTS (lớp Giao tiếp không dùng Band). */
+export function classTypeUsesBand(
+	type: ClassType | string | null | undefined,
+): boolean {
+	return type !== "communication";
+}
+
+/** Chuẩn hóa level theo loại lớp/giáo trình: lớp Giao tiếp luôn lưu rỗng "". */
+export function normalizeClassLevel(
+	type: ClassType,
+	level: string | null | undefined,
+): string {
+	return classTypeUsesBand(type) ? (level ?? "").trim() : "";
+}
+
+/**
+ * Lọc nhãn `level` bài tập khi trả xuống Student mode (LMS-FB-28):
+ * lớp không dùng Band (Giao tiếp) ẩn hoàn toàn nhãn cấp độ kiểu IELTS (vd "IELTS First Step")
+ * để không hiển thị sai trên ShadowingLessonWorkspace và QuizPaper.
+ */
+export function resolveStudentQuizLevel(
+	level: string | null | undefined,
+	classType: ClassType | string | null | undefined,
+): string | undefined {
+	if (!classTypeUsesBand(classType)) return undefined;
+	const trimmed = level?.trim() ?? "";
+	return trimmed.length > 0 ? trimmed : undefined;
+}
+
+const INTERNAL_PACK_ID_PREFIX_RE =
+	/^(?:syspackitem|syspack|sysex)-[a-z0-9_-]+(?:\s*[-–—:|]\s*|\s+)?/i;
+const SHARED_IELTS_PACK_PREFIX_RE =
+	/^(?:(?:course|homework)\s+)?(?:ielts\s+)?(?:first\s+step(?:\/gt2)?|foun\/gt1|ielts\s+foundation|ielts\s+bridge)\s*[-–—:|]\s*/i;
+
+/**
+ * Chuẩn hoá tiêu đề bài tập / study pack khi hiển thị ở Student mode (LMS-FB-28):
+ * - Luôn ẩn mã gói nội bộ thô (`syspackitem-*`, `syspack-*`, `sysex-*`).
+ * - Với lớp không dùng Band (Giao tiếp), bỏ tiền tố gói dùng chung IELTS như
+ *   `"First Step/GT2 — "` hoặc `"Course Foun/GT1 — "` mà không sửa tên gốc trong Teacher library.
+ */
+export function sanitizeStudentDisplayTitle(
+	rawTitle: string,
+	classType: ClassType | string | null | undefined,
+): string {
+	const original = rawTitle.trim();
+	if (original.length === 0) return "";
+	let cleaned = original.replace(INTERNAL_PACK_ID_PREFIX_RE, "").trim();
+	if (!classTypeUsesBand(classType)) {
+		cleaned = cleaned.replace(SHARED_IELTS_PACK_PREFIX_RE, "").trim();
+	}
+	if (cleaned.length > 0) return cleaned;
+	if (INTERNAL_PACK_ID_PREFIX_RE.test(original)) {
+		return "Self Study Plan";
+	}
+	return original;
+}
+
 export const IELTS_SKILLS = [
 	"Writing",
 	"Speaking",
@@ -79,8 +205,62 @@ export const IELTS_SKILLS = [
 	"Listening",
 ] as const;
 
+export const classTypeSchema = z.enum(CLASS_TYPES);
+
+export const syllabusSkillsSchema = z
+	.array(z.enum(IELTS_SKILLS))
+	.max(IELTS_SKILLS.length)
+	.refine((skills) => new Set(skills).size === skills.length, {
+		message: "Kỹ năng không được trùng lặp",
+	});
+
 /** Strict HH:MM (00:00–23:59) — shared by the contract and web parsing. */
 export const TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export const classScheduleInputSchema = z.object({
+	/** 0 = Monday … 6 = Sunday (dayNames index convention). */
+	days: z
+		.array(z.number().int().min(0).max(6))
+		.min(1)
+		.max(7)
+		.refine((days) => new Set(days).size === days.length),
+	start: z.string().regex(TIME_REGEX),
+	end: z.string().regex(TIME_REGEX),
+});
+
+function refineClassFields(
+	input: {
+		type: ClassType;
+		skills: readonly string[];
+		schedule?: { start: string; end: string };
+	},
+	ctx: z.RefinementCtx,
+) {
+	// Issue #105: creation/update rejects end <= start. Legacy stored rows with
+	// end < start still parse (parseStoredSchedule guards only start ===
+	// end) — the cross-midnight duration math stays for display only.
+	if (input.schedule && input.schedule.end <= input.schedule.start) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["schedule", "end"],
+			message: "Giờ kết thúc phải sau giờ bắt đầu",
+		});
+	}
+	if (input.type === "ielts" && input.skills.length === 0) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["skills"],
+			message: "Lớp IELTS cần ít nhất một kỹ năng",
+		});
+	}
+	if (input.type === "communication" && input.skills.length > 0) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["skills"],
+			message: "Lớp Giao tiếp không chọn kỹ năng",
+		});
+	}
+}
 
 export const classCreateSchema = z
 	.object({
@@ -95,55 +275,84 @@ export const classCreateSchema = z
 		mode: z.string().default("Online"),
 		/** Template to import a per-class curriculum copy from; "" = empty class. */
 		templateId: z.string().default(""),
-		schedule: z.object({
-			/** 0 = Monday … 6 = Sunday (dayNames index convention). */
-			days: z
-				.array(z.number().int().min(0).max(6))
-				.min(1)
-				.max(7)
-				.refine((days) => new Set(days).size === days.length),
-			start: z.string().regex(TIME_REGEX),
-			end: z.string().regex(TIME_REGEX),
-		}),
-		/** Capped: each enrollment generates this many lesson rows in one D1 batch — an uncapped value could brick the class (no class-edit endpoint exists). */
+		schedule: classScheduleInputSchema,
+		/** Capped: each enrollment generates this many lesson rows in one D1 batch; editable via PATCH /classes/:id only before real sessions exist. */
 		sessionsTotal: z.number().int().min(1).max(52).default(12),
 		/** Học phí mỗi học viên (VND) cho toàn khóa; null/undefined = chưa thiết lập, sửa được sau khi tạo. */
 		tuitionFee: z.number().int().min(1).nullish(),
 		startDate: z.string().default(""),
+		schedulingMode: z.enum(["auto", "manual"]).default("auto"),
 	})
-	.superRefine((input, ctx) => {
-		// Issue #105: creation rejects end <= start. Legacy stored rows with
-		// end < start still parse (parseStoredSchedule guards only start ===
-		// end) — the cross-midnight duration math stays for display only.
-		if (input.schedule.end <= input.schedule.start) {
-			ctx.addIssue({
-				code: "custom",
-				path: ["schedule", "end"],
-				message: "Giờ kết thúc phải sau giờ bắt đầu",
-			});
-		}
-		if (input.type === "ielts" && input.skills.length === 0) {
-			ctx.addIssue({
-				code: "custom",
-				path: ["skills"],
-				message: "Lớp IELTS cần ít nhất một kỹ năng",
-			});
-		}
-		if (input.type === "communication" && input.skills.length > 0) {
-			ctx.addIssue({
-				code: "custom",
-				path: ["skills"],
-				message: "Lớp Giao tiếp không chọn kỹ năng",
-			});
-		}
-	});
+	.superRefine(refineClassFields);
 export type ClassCreate = z.infer<typeof classCreateSchema>;
 
+/**
+ * Mã lỗi trả về từ POST /api/classes/:id/curriculum/import để server và web
+ * dùng chung một nguồn chân lý.
+ */
+export const CURRICULUM_IMPORT_ERROR_CODES = {
+	MANUAL_SESSIONS_EXIST: "MANUAL_SESSIONS_EXIST",
+	MANUAL_SESSIONS_COMPLETED: "MANUAL_SESSIONS_COMPLETED",
+	CURRICULUM_EMPTY_TEMPLATE: "CURRICULUM_EMPTY_TEMPLATE",
+	CURRICULUM_TOO_MANY_LESSONS: "CURRICULUM_TOO_MANY_LESSONS",
+	CURRICULUM_TEMPLATE_TOO_LARGE: "CURRICULUM_TEMPLATE_TOO_LARGE",
+	CURRICULUM_ALREADY_EXISTS: "CURRICULUM_ALREADY_EXISTS",
+	CURRICULUM_MATERIAL_NOT_FOUND: "CURRICULUM_MATERIAL_NOT_FOUND",
+	CURRICULUM_INVALID_CLASS_SCHEDULE: "CURRICULUM_INVALID_CLASS_SCHEDULE",
+	CURRICULUM_HOLIDAY_SCAN_CAP: "CURRICULUM_HOLIDAY_SCAN_CAP",
+	CLASS_STATE_CHANGED: "CLASS_STATE_CHANGED",
+} as const;
+export type CurriculumImportErrorCode =
+	(typeof CURRICULUM_IMPORT_ERROR_CODES)[keyof typeof CURRICULUM_IMPORT_ERROR_CODES];
+
 /** Import a deep copy of a syllabus template into a class (issue #79). */
-export const importSyllabusSchema = z.object({
-	templateId: z.string().min(1),
-});
+export const importSyllabusSchema = z
+	.object({
+		templateId: z.string().min(1),
+		overwriteManualSessions: z.boolean().optional(),
+		overwriteHash: z.string().min(1).max(128).optional(),
+	})
+	.strict();
 export type ImportSyllabus = z.infer<typeof importSyllabusSchema>;
+
+/** Sync a class's curriculum copy from its linked template (or a replacement template when source was deleted). Extended for optional atomic session sync while staying 100% backward-compatible with #700 when syncSessions is omitted or false. */
+const SYNC_HASH_REGEX = /^[a-f0-9]{64}$/;
+
+export const syncCurriculumSchema = z
+	.object({
+		templateId: z.string().min(1).optional(),
+		syncSessions: z.boolean().optional(),
+		markPastCompleted: z.boolean().optional(),
+		syncHash: z.string().regex(SYNC_HASH_REGEX).optional(),
+	})
+	.strict()
+	.superRefine((input, ctx) => {
+		if (input.syncSessions === true) {
+			if (!input.syncHash) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["syncHash"],
+					message: "Thiếu syncHash xác nhận xem trước khi bật syncSessions.",
+				});
+			}
+		} else {
+			if (input.syncHash !== undefined) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["syncHash"],
+					message: "Không gửi syncHash khi syncSessions chưa bật.",
+				});
+			}
+			if (input.markPastCompleted !== undefined) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["markPastCompleted"],
+					message: "markPastCompleted chỉ dùng khi syncSessions = true.",
+				});
+			}
+		}
+	});
+export type SyncCurriculum = z.infer<typeof syncCurriculumSchema>;
 
 /** Remove a class curriculum: deletes the imported copy tree, nulls the pointer. */
 export const removeCurriculumSchema = z.object({}).strict();
@@ -162,6 +371,329 @@ export const classTuitionFeeUpdateSchema = z
 	.object({ tuitionFee: z.number().int().min(1).nullable() })
 	.strict();
 export type ClassTuitionFeeUpdate = z.infer<typeof classTuitionFeeUpdateSchema>;
+
+/**
+ * Mã 409 khóa lịch học của PATCH /classes/:id (#693). Server trả
+ * kèm `code` trong body lỗi; web tra ánh xạ thông báo theo mã này.
+ */
+export const CLASS_STATUSES = ["active", "paused"] as const;
+export type ClassStatus = (typeof CLASS_STATUSES)[number];
+
+export const classStatusUpdateSchema = z
+	.object({
+		status: z.enum(CLASS_STATUSES),
+	})
+	.strict();
+export type ClassStatusUpdateInput = z.infer<typeof classStatusUpdateSchema>;
+
+export const classStatusResponseSchema = z
+	.object({
+		ok: z.literal(true),
+		status: z.enum(CLASS_STATUSES),
+	})
+	.strict();
+export type ClassStatusResponse = z.infer<typeof classStatusResponseSchema>;
+
+export const CLASS_ERROR_CODES = {
+	/** Lớp đã đến ngày khai giảng thực tế, đã bắt đầu học, hoặc không thể sửa số buổi — không được đổi lịch học hoặc tổng số buổi. */
+	SCHEDULE_LOCKED: "CLASS_SCHEDULE_LOCKED",
+	/** Lớp đã bắt đầu học hoặc lịch không thể tự động tính lại — không được đổi ngày khai giảng. */
+	START_DATE_LOCKED: "CLASS_START_DATE_LOCKED",
+	/** Lớp đang tạm dừng — chặn tuyển sinh mới và thao tác ghi giảng dạy (#694). */
+	CLASS_PAUSED: "CLASS_PAUSED",
+	/** Phiên bản thông báo khai giảng đã thay đổi bởi thao tác đồng thời khác. */
+	OPENING_VERSION_CONFLICT: "CLASS_OPENING_VERSION_CONFLICT",
+} as const;
+export type ClassErrorCode =
+	(typeof CLASS_ERROR_CODES)[keyof typeof CLASS_ERROR_CODES];
+
+export const CURRICULUM_SESSION_SYNC_ERROR_CODES = {
+	...CURRICULUM_IMPORT_ERROR_CODES,
+	CURRICULUM_NOT_FOUND: "CURRICULUM_NOT_FOUND",
+	CURRICULUM_SOURCE_TEMPLATE_MISSING: "CURRICULUM_SOURCE_TEMPLATE_MISSING",
+	CLASS_PAUSED: CLASS_ERROR_CODES.CLASS_PAUSED,
+	FORBIDDEN: "FORBIDDEN",
+	MANUAL_CLASS_NOT_SUPPORTED: "MANUAL_CLASS_NOT_SUPPORTED",
+	LEGACY_UNDATED_CLASS: "LEGACY_UNDATED_CLASS",
+	SYLLABUS_FEWER_THAN_PROTECTED_SESSIONS:
+		"SYLLABUS_FEWER_THAN_PROTECTED_SESSIONS",
+	TRIM_DATES_HAVE_ASSIGNMENTS: "TRIM_DATES_HAVE_ASSIGNMENTS",
+	TRIM_DATES_HAVE_MATERIALS: "TRIM_DATES_HAVE_MATERIALS",
+	TRIM_DATES_HAVE_ABSENCE_SHIFT: "TRIM_DATES_HAVE_ABSENCE_SHIFT",
+	SYNC_HASH_MISMATCH: "SYNC_HASH_MISMATCH",
+} as const;
+export type CurriculumSessionSyncErrorCode =
+	(typeof CURRICULUM_SESSION_SYNC_ERROR_CODES)[keyof typeof CURRICULUM_SESSION_SYNC_ERROR_CODES];
+
+/**
+ * Endpoint mới: POST /api/classes/:id/curriculum/sync-sessions
+ * - mode: "preview" hỗ trợ cả source "class-copy" (Luồng 1) và "template" (Luồng 2 dry-run).
+ * - mode: "apply" chỉ cho source "class-copy" (Luồng 2 apply đi qua POST /curriculum/sync).
+ */
+export const syncClassSessionsSchema = z
+	.object({
+		mode: z.enum(["preview", "apply"]),
+		source: z.enum(["class-copy", "template"]).default("class-copy"),
+		templateId: z.string().min(1).optional(),
+		markPastCompleted: z.boolean().default(true),
+		syncHash: z.string().regex(SYNC_HASH_REGEX).optional(),
+	})
+	.strict()
+	.superRefine((input, ctx) => {
+		if (input.mode === "apply") {
+			if (input.source !== "class-copy") {
+				ctx.addIssue({
+					code: "custom",
+					path: ["source"],
+					message:
+						"Chế độ apply tại endpoint sync-sessions chỉ hỗ trợ giáo trình hiện tại của lớp.",
+				});
+			}
+			if (!input.syncHash) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["syncHash"],
+					message: "Thiếu syncHash xác nhận xem trước.",
+				});
+			}
+		} else if (input.syncHash !== undefined) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["syncHash"],
+				message: "Không gửi syncHash trong chế độ preview.",
+			});
+		}
+		if (input.source === "class-copy" && input.templateId !== undefined) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["templateId"],
+				message: "Không truyền templateId khi đồng bộ từ bản copy của lớp.",
+			});
+		}
+	});
+export type SyncClassSessionsInput = z.infer<typeof syncClassSessionsSchema>;
+
+export const syncClassSessionsSummarySchema = z
+	.object({
+		source: z.enum(["class-copy", "template"]),
+		targetSyllabusId: z.string(),
+		targetSyllabusName: z.string(),
+		isZeroLessonClass: z.boolean(),
+		direction: z.enum(["grow", "shrink", "same"]),
+		beforeSessionsTotal: z.number().int().min(0),
+		afterSessionsTotal: z.number().int().min(1).max(52),
+		beforeTeachingCount: z.number().int().min(0),
+		afterTeachingCount: z.number().int().min(1).max(52),
+		nonTeachingCount: z.number().int().min(0),
+		protectedTeachingCount: z.number().int().min(0),
+		syllabusProgress: z
+			.object({
+				doneBefore: z.number().int().min(0),
+				doneAfter: z.number().int().min(0),
+				currentBefore: z.number().int().min(0),
+				currentAfter: z.number().int().min(0),
+				upcomingBefore: z.number().int().min(0),
+				upcomingAfter: z.number().int().min(0),
+			})
+			.strict(),
+		packageImpact: z
+			.object({
+				affectedEnrollmentCount: z.number().int().min(0),
+				beforeMin: z.number().int().min(0).nullable(),
+				beforeMax: z.number().int().min(0).nullable(),
+				afterMin: z.number().int().min(0).nullable(),
+				afterMax: z.number().int().min(0).nullable(),
+			})
+			.strict(),
+		addedSessions: z.array(
+			z
+				.object({
+					date: z.string(),
+					time: z.string(),
+					dur: z.number().int().positive(),
+					status: z.enum(["upcoming", "holiday", "cancelled"]),
+				})
+				.strict(),
+		),
+		trimmedTeachingDates: z.array(z.string()),
+		trimmedTrailingHolidayDates: z.array(z.string()),
+		pastUpcomingSessions: z.array(
+			z
+				.object({
+					date: z.string(),
+					time: z.string(),
+					dur: z.number().int().positive(),
+					unmarkedActiveCount: z.number().int().min(0),
+					willMarkCompleted: z.boolean(),
+				})
+				.strict(),
+		),
+		protectedSessions: z.array(
+			z
+				.object({
+					date: z.string(),
+					reason: z.enum([
+						"settled",
+						"past-ended",
+						"in-progress",
+						"cancelled-manual",
+						"invalid-time",
+					]),
+				})
+				.strict(),
+		),
+		preservedRecordingDates: z.array(z.string()),
+		zoomDeletedDates: z.array(z.string()),
+		zoomUpdatedCount: z.number().int().min(0),
+		surplusProjectedDates: z.array(z.string()),
+		isNoOp: z.boolean(),
+	})
+	.strict();
+export type SyncClassSessionsSummary = z.infer<
+	typeof syncClassSessionsSummarySchema
+>;
+
+export const syncClassSessionsPreviewResponseSchema = z
+	.object({
+		ok: z.literal(true),
+		mode: z.literal("preview"),
+		markPastCompleted: z.boolean(),
+		todayVN: z.string(),
+		cutoffAtISO: z.string(),
+		syncHash: z.string().regex(SYNC_HASH_REGEX),
+		preview: syncClassSessionsSummarySchema,
+	})
+	.strict();
+export type SyncClassSessionsPreviewResponse = z.infer<
+	typeof syncClassSessionsPreviewResponseSchema
+>;
+
+export const syncClassSessionsApplyResponseSchema = z
+	.object({
+		ok: z.literal(true),
+		mode: z.literal("apply"),
+		applied: z.boolean(),
+		sessionsTotal: z.number().int().min(1).max(52),
+		markedCompletedLessonCount: z.number().int().min(0),
+		addedTeachingCount: z.number().int().min(0),
+		trimmedTeachingCount: z.number().int().min(0),
+		preservedRecordingDates: z.array(z.string()),
+		updatedPackageCount: z.number().int().min(0),
+	})
+	.strict();
+export type SyncClassSessionsApplyResponse = z.infer<
+	typeof syncClassSessionsApplyResponseSchema
+>;
+
+export const syncCurriculumResponseSchema = z
+	.object({
+		ok: z.literal(true),
+		id: z.string().min(1),
+		sessionSync: syncClassSessionsApplyResponseSchema
+			.omit({ ok: true, mode: true })
+			.optional(),
+	})
+	.strict();
+export type SyncCurriculumResponse = z.infer<
+	typeof syncCurriculumResponseSchema
+>;
+
+const ISO_CALENDAR_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidIsoCalendarDate(value: string): boolean {
+	if (!ISO_CALENDAR_DATE_REGEX.test(value)) return false;
+	const year = Number.parseInt(value.slice(0, 4), 10);
+	if (year < 2000 || year > 2100) return false;
+	const check = new Date(`${value}T00:00:00Z`);
+	return (
+		!Number.isNaN(check.getTime()) && check.toISOString().slice(0, 10) === value
+	);
+}
+
+/** Cập nhật thông tin lớp học (#693); `sessionsTotal` chỉ đổi khi 0 buổi thực tế; `schedule` và `startDate` tuân theo điều kiện chỉnh sửa trước khi lớp bắt đầu/khai giảng. */
+export const classUpdateSchema = z
+	.object({
+		name: z
+			.string()
+			.trim()
+			.min(1, "Vui lòng nhập tên lớp")
+			.max(120, "Tên lớp tối đa 120 ký tự"),
+		type: z.enum(CLASS_TYPES),
+		level: z.string().trim().max(120).default(""),
+		skills: z
+			.array(z.enum(IELTS_SKILLS))
+			.max(IELTS_SKILLS.length)
+			.refine((skills) => new Set(skills).size === skills.length)
+			.default([]),
+		mode: z.string().trim().min(1, "Vui lòng chọn hình thức").max(60),
+		tuitionFee: z.number().int().min(1).nullable().optional(),
+		schedule: classScheduleInputSchema.optional(),
+		startDate: z
+			.string()
+			.trim()
+			.refine(
+				(v) => v === "" || isValidIsoCalendarDate(v),
+				"Ngày khai giảng không hợp lệ",
+			)
+			.optional(),
+		sessionsTotal: z.number().int().min(1).max(52).optional(),
+	})
+	.strict()
+	.superRefine(refineClassFields);
+export type ClassUpdate = z.infer<typeof classUpdateSchema>;
+
+export const CLASS_OPENING_SEND_MODES = ["initial", "new_only", "all"] as const;
+export type ClassOpeningSendMode = (typeof CLASS_OPENING_SEND_MODES)[number];
+
+export const CLASS_OPENING_NOTE_MAX_LENGTH = 1000;
+
+export const classConfirmOpeningSchema = z
+	.object({
+		mode: z.enum(CLASS_OPENING_SEND_MODES),
+		startDate: z
+			.string()
+			.trim()
+			.refine((v) => isValidIsoCalendarDate(v), "Ngày khai giảng không hợp lệ")
+			.optional(),
+		note: z
+			.string()
+			.trim()
+			.max(CLASS_OPENING_NOTE_MAX_LENGTH, "Lời nhắn tối đa 1.000 ký tự")
+			.optional(),
+		expectedVersion: z.number().int().min(0),
+	})
+	.strict();
+export type ClassConfirmOpeningInput = z.infer<
+	typeof classConfirmOpeningSchema
+>;
+
+export const classConfirmOpeningSkippedStudentSchema = z
+	.object({
+		studentId: z.string(),
+		studentName: z.string(),
+	})
+	.strict();
+export type ClassConfirmOpeningSkippedStudent = z.infer<
+	typeof classConfirmOpeningSkippedStudentSchema
+>;
+
+export const classConfirmOpeningResponseSchema = z
+	.object({
+		ok: z.literal(true),
+		openingConfirmedAt: z.string(),
+		openingAnnouncementVersion: z.number().int().min(1),
+		startDate: z.string(),
+		openingNote: z.string(),
+		queuedEmailCount: z.number().int().min(0),
+		inAppOnlyCount: z.number().int().min(0),
+		skippedNoEmail: z.array(classConfirmOpeningSkippedStudentSchema),
+		skippedAlreadySentCount: z.number().int().min(0),
+		notifiedStudentIds: z.array(z.string()),
+	})
+	.strict();
+export type ClassConfirmOpeningResponse = z.infer<
+	typeof classConfirmOpeningResponseSchema
+>;
 
 /**
  * Bulk content cho syllabus create (Excel/CSV import).
@@ -190,13 +722,9 @@ export type SyllabusModuleContent = z.infer<typeof syllabusModuleContentSchema>;
 export const syllabusCreateSchema = z
 	.object({
 		name: z.string().min(1),
-		type: z.enum(CLASS_TYPES).default("ielts"),
+		type: classTypeSchema.default("ielts"),
 		level: z.string().default(""),
-		skills: z
-			.array(z.enum(IELTS_SKILLS))
-			.max(IELTS_SKILLS.length)
-			.refine((skills) => new Set(skills).size === skills.length)
-			.default([]),
+		skills: syllabusSkillsSchema.default([]),
 		description: z.string().default(""),
 		totalLessons: z.number().int().min(0).default(0),
 		modules: z.array(syllabusModuleContentSchema).optional(),
@@ -231,11 +759,119 @@ export const syllabusCreateSchema = z
 	});
 export type SyllabusCreate = z.infer<typeof syllabusCreateSchema>;
 
+export const SYLLABUS_NAME_MAX_LENGTH = 500;
+export const SYLLABUS_LEVEL_MAX_LENGTH = 120;
+export const SYLLABUS_DESCRIPTION_MAX_LENGTH = 10_000;
+export const SYLLABUS_DUPLICATE_SUFFIX = " (Bản sao)";
+
+/**
+ * Tạo tên gợi ý `${sourceName} (Bản sao)` cắt an toàn trong giới hạn 500 ký tự UTF-16,
+ * không cắt đôi cặp surrogate (emoji) và không để đuôi khoảng trắng thừa.
+ */
+export function buildDuplicateSyllabusName(sourceName: string): string {
+	const base = sourceName.trim();
+	if (base.length === 0) {
+		return `Giáo trình${SYLLABUS_DUPLICATE_SUFFIX}`;
+	}
+	const maxBaseLength =
+		SYLLABUS_NAME_MAX_LENGTH - SYLLABUS_DUPLICATE_SUFFIX.length;
+	if (base.length <= maxBaseLength) {
+		return `${base}${SYLLABUS_DUPLICATE_SUFFIX}`;
+	}
+	let acc = "";
+	for (const ch of base) {
+		if (acc.length + ch.length > maxBaseLength) {
+			break;
+		}
+		acc += ch;
+	}
+	const prefix = acc.trimEnd();
+	if (prefix.length === 0) {
+		return `Giáo trình${SYLLABUS_DUPLICATE_SUFFIX}`;
+	}
+	return `${prefix}${SYLLABUS_DUPLICATE_SUFFIX}`;
+}
+
+/**
+ * Nhân bản một syllabus template thành template độc lập mới (Gap-3).
+ * `name` bắt buộc; `type`, `level`, `skills`, `description` là tùy chọn
+ * (vắng mặt = kế thừa từ template gốc, có mặt = ghi đè trên bản sao).
+ */
+export const duplicateSyllabusSchema = z
+	.object({
+		name: z
+			.string()
+			.trim()
+			.min(1, "Vui lòng nhập tên syllabus")
+			.max(
+				SYLLABUS_NAME_MAX_LENGTH,
+				`Tên syllabus tối đa ${SYLLABUS_NAME_MAX_LENGTH} ký tự`,
+			),
+		type: classTypeSchema.optional(),
+		level: z
+			.string()
+			.trim()
+			.max(
+				SYLLABUS_LEVEL_MAX_LENGTH,
+				`Trình độ tối đa ${SYLLABUS_LEVEL_MAX_LENGTH} ký tự`,
+			)
+			.optional(),
+		skills: syllabusSkillsSchema.optional(),
+		description: z
+			.string()
+			.trim()
+			.max(
+				SYLLABUS_DESCRIPTION_MAX_LENGTH,
+				`Mô tả tối đa ${SYLLABUS_DESCRIPTION_MAX_LENGTH} ký tự`,
+			)
+			.optional(),
+	})
+	.strict()
+	.superRefine((input, ctx) => {
+		if (
+			input.type === "ielts" &&
+			input.skills !== undefined &&
+			input.skills.length === 0
+		) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["skills"],
+				message: "Syllabus IELTS cần ít nhất một kỹ năng",
+			});
+		}
+		if (
+			input.type === "communication" &&
+			input.skills !== undefined &&
+			input.skills.length > 0
+		) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["skills"],
+				message: "Syllabus Giao tiếp không chọn kỹ năng",
+			});
+		}
+	});
+export type DuplicateSyllabusInput = z.infer<typeof duplicateSyllabusSchema>;
+
+export const duplicateSyllabusResponseSchema = z
+	.object({
+		ok: z.literal(true),
+		id: z.string().min(1),
+	})
+	.strict();
+export type DuplicateSyllabusResponse = z.infer<
+	typeof duplicateSyllabusResponseSchema
+>;
+
 export const moduleUpsertSchema = z.object({
 	title: z.string().min(1),
 	description: z.string().default(""),
 });
 export type ModuleUpsert = z.infer<typeof moduleUpsertSchema>;
+
+/** Trần số tài liệu ngân hàng gắn trên một bài học/buổi khi tạo (#655) —
+ * server (2 schema) và picker web dùng chung một nguồn. */
+export const MATERIAL_LINKS_MAX = 20;
 
 export const lessonUpsertSchema = z.object({
 	title: z.string().min(1),
@@ -248,6 +884,9 @@ export const lessonUpsertSchema = z.object({
 	// Optional: form thêm/sửa buổi học mở từ màn hình syllabus không gửi status.
 	// Route edit preserve giá trị existing; route add default "upcoming" khi vắng.
 	status: z.enum(["done", "current", "upcoming"]).optional(),
+	// Issue #655: tài liệu ngân hàng gắn trên bài học — optional, vắng mặt
+	// = giữ nguyên links hiện có (route edit) / rỗng (route add).
+	materialIds: z.array(z.string().min(1)).max(MATERIAL_LINKS_MAX).optional(),
 });
 export type LessonUpsert = z.infer<typeof lessonUpsertSchema>;
 
@@ -331,10 +970,17 @@ export const PRACTICE_SKILLS = [
 ] as const;
 export type PracticeSkill = (typeof PRACTICE_SKILLS)[number];
 
-export const ASSIGNMENT_PART_TYPES: Record<
+type AssignmentPartTypes = Record<
 	AssignmentSkill,
 	{ parts: readonly string[]; types: Record<string, readonly string[]> }
-> = {
+>;
+
+/**
+ * Danh mục phần/dạng chuẩn, không có lựa chọn "Khác" — dùng cho thư viện
+ * admin và bước nhận dạng của import đề. Đề do giáo viên soạn dùng
+ * `ASSIGNMENT_PART_TYPES`.
+ */
+export const ASSIGNMENT_STANDARD_PART_TYPES: AssignmentPartTypes = {
 	writing: {
 		parts: ["task1", "task2"],
 		types: {
@@ -345,18 +991,18 @@ export const ASSIGNMENT_PART_TYPES: Record<
 	reading: {
 		parts: ["p1", "p2", "p3"],
 		types: {
-			p1: ["tfng", "sent", "note", "shortans", "diagram"],
-			p2: ["headings", "info", "summary", "sentend", "tablecomp"],
-			p3: ["ynng", "mcq", "features", "flowchart"],
+			p1: ["tfng", "sent", "note", "shortans", "diagram", "classify"],
+			p2: ["headings", "info", "summary", "sentend", "tablecomp", "classify"],
+			p3: ["ynng", "mcq", "features", "flowchart", "classify"],
 		},
 	},
 	listening: {
 		parts: ["s1", "s2", "s3", "s4"],
 		types: {
-			s1: ["form", "mcq1"],
-			s2: ["map", "match2"],
-			s3: ["mcq3", "flow"],
-			s4: ["notes", "sent4"],
+			s1: ["form", "mcq1", "classify"],
+			s2: ["map", "match2", "classify"],
+			s3: ["mcq3", "flow", "classify"],
+			s4: ["notes", "sent4", "classify"],
 		},
 	},
 	speaking: {
@@ -370,16 +1016,103 @@ export const ASSIGNMENT_PART_TYPES: Record<
 	grammar: {
 		parts: ["g1"],
 		types: {
-			g1: ["mcq", "gap", "transform"],
+			g1: ["mcq", "gap", "transform", "classify"],
 		},
 	},
 	vocabulary: {
 		parts: ["v1"],
 		types: {
-			v1: ["mcq", "match", "gap"],
+			v1: ["mcq", "match", "gap", "classify"],
 		},
 	},
 };
+
+/** Dạng đề/câu hỏi "Khác": đáp án chữ tự do, trùng nhóm "Dạng khác" của thống kê. */
+export const ASSIGNMENT_OTHER_TYPE = "other";
+export const ASSIGNMENT_OTHER_LABEL = "Khác";
+
+/**
+ * Phần thi/dạng bài "Khác" của một kỹ năng. Id gắn theo kỹ năng vì bộ lọc
+ * ngân hàng đề suy ra kỹ năng từ id phần.
+ */
+export function otherPartOf(skill: AssignmentSkill): string {
+	return `${skill}_other`;
+}
+
+export function isOtherPart(part: string): boolean {
+	return ASSIGNMENT_SKILLS.some((skill) => otherPartOf(skill) === part);
+}
+
+function withOtherOption(
+	skill: AssignmentSkill,
+): AssignmentPartTypes[AssignmentSkill] {
+	const { parts, types } = ASSIGNMENT_STANDARD_PART_TYPES[skill];
+	// `mcq3` trùng nhãn và cách chấm với `mcq1`, nên phần gộp chỉ giữ một.
+	const allTypes = [...new Set(parts.flatMap((part) => types[part] ?? []))];
+	const otherPartTypes = allTypes.filter((type) => type !== "mcq3");
+	return {
+		parts: [...parts, otherPartOf(skill)],
+		types: {
+			...Object.fromEntries(
+				parts.map((part) => [
+					part,
+					[...(types[part] ?? []), ASSIGNMENT_OTHER_TYPE],
+				]),
+			),
+			[otherPartOf(skill)]: [...otherPartTypes, ASSIGNMENT_OTHER_TYPE],
+		},
+	};
+}
+
+/**
+ * Danh mục cho đề giáo viên soạn: danh mục chuẩn, thêm dạng "Khác" ở mọi phần
+ * và phần "Khác" nhận mọi dạng của kỹ năng.
+ */
+export const ASSIGNMENT_PART_TYPES: AssignmentPartTypes = {
+	writing: withOtherOption("writing"),
+	reading: withOtherOption("reading"),
+	listening: withOtherOption("listening"),
+	speaking: withOtherOption("speaking"),
+	grammar: withOtherOption("grammar"),
+	vocabulary: withOtherOption("vocabulary"),
+};
+
+/**
+ * Dạng "Khác" chấm theo chữ tự do và màn làm bài không vẽ lựa chọn A–D, nên
+ * câu kèm `opts` sẽ mất lựa chọn. Câu trắc nghiệm phải dùng dạng trắc nghiệm.
+ */
+export function otherTypeOptionsIssue(
+	type: string,
+	opts?: readonly string[] | null,
+): string | null {
+	return type === ASSIGNMENT_OTHER_TYPE && opts?.length
+		? "type 'other' is free-text and cannot have options"
+		: null;
+}
+
+/**
+ * Phần "Khác" gộp mọi dạng, nhưng ảnh và ghim chỉ soạn được khi cả đề là dạng
+ * ảnh; một câu lẻ dạng ảnh sẽ đến tay học viên mà không có ảnh.
+ */
+export function otherPartImageIssue(prompt: {
+	skill: string;
+	part: string;
+	type: string;
+	questionType?: string | null;
+}): string | null {
+	return isOtherPart(prompt.part) &&
+		prompt.questionType &&
+		isImageBasedType(prompt.skill, prompt.questionType) &&
+		!isImageBasedType(prompt.skill, prompt.type)
+		? "image-based questions require an image-based prompt type"
+		: null;
+}
+
+/** Nhãn phần Writing trong đề gộp: "Task 1", "Task 2" hoặc "Khác". */
+export function writingPartLabel(part: string): string {
+	if (isOtherPart(part)) return ASSIGNMENT_OTHER_LABEL;
+	return part === "task1" ? "Task 1" : "Task 2";
+}
 
 /**
  * Full-test builder: slot layout per skill — mỗi slot là MỘT prompt ngân hàng
@@ -435,6 +1168,64 @@ export const ASSIGNMENT_ANSWER_CHOICES = {
 	letter: ["A", "B", "C", "D", "E", "F", "G", "H"],
 } as const;
 
+export const LIBRARY_OPTION_BANK_MAX = 20;
+export const LIBRARY_ANSWER_CHOICES = {
+	roman: [
+		"i",
+		"ii",
+		"iii",
+		"iv",
+		"v",
+		"vi",
+		"vii",
+		"viii",
+		"ix",
+		"x",
+		"xi",
+		"xii",
+		"xiii",
+		"xiv",
+		"xv",
+		"xvi",
+		"xvii",
+		"xviii",
+		"xix",
+		"xx",
+	],
+	letter: [
+		"A",
+		"B",
+		"C",
+		"D",
+		"E",
+		"F",
+		"G",
+		"H",
+		"I",
+		"J",
+		"K",
+		"L",
+		"M",
+		"N",
+		"O",
+		"P",
+		"Q",
+		"R",
+		"S",
+		"T",
+	],
+} as const;
+
+/** Extended answer choices for library option banks (up to 20 A–T / i–xx). */
+export function extendedAnswerChoices(
+	kind: keyof typeof ASSIGNMENT_ANSWER_CHOICES,
+): readonly string[] {
+	if (kind === "letter" || kind === "roman") {
+		return LIBRARY_ANSWER_CHOICES[kind];
+	}
+	return ASSIGNMENT_ANSWER_CHOICES[kind];
+}
+
 /**
  * Exported so the web catalog can sync its KIND map against this one —
  * without the export, a drifted web kind map ships silently (#269).
@@ -448,14 +1239,49 @@ export const answerKindByType: Record<
 	info: "letter",
 	ynng: "ynng",
 	mcq: "mcq4",
+	mcq_many: "letter",
 	mcq1: "mcq3",
 	map: "letter",
 	match2: "letter",
+	match_names: "letter",
+	matching: "letter",
 	mcq3: "mcq3",
 	features: "letter",
 	sentend: "letter",
 	match: "letter",
+	classify: "letter",
 };
+
+/**
+ * Resolve valid answer choices for a question. For single-choice MCQ (`mcq4` /
+ * `mcq3`), slice the choice labels to `opts.length` when options are provided
+ * (supporting 2–4 choices on `mcq`), keeping legacy fallback when `opts` is
+ * null/empty.
+ */
+export function effectiveAnswerChoices(
+	kind: keyof typeof ASSIGNMENT_ANSWER_CHOICES,
+	opts?: readonly string[] | null,
+): readonly string[] {
+	const base = ASSIGNMENT_ANSWER_CHOICES[kind];
+	if ((kind !== "mcq4" && kind !== "mcq3") || !opts?.length) {
+		return base;
+	}
+	return base.slice(0, Math.min(opts.length, base.length));
+}
+
+/** Validate `opts` length bounds for `mcq4`/`mcq3` when `opts` is provided. */
+export function mcqOptionsIssue(
+	kind: keyof typeof ASSIGNMENT_ANSWER_CHOICES,
+	opts?: readonly string[] | null,
+): string | null {
+	if ((kind !== "mcq4" && kind !== "mcq3") || !opts?.length) {
+		return null;
+	}
+	const max = ASSIGNMENT_ANSWER_CHOICES[kind].length;
+	return opts.length < 2 || opts.length > max
+		? `mcq options must have 2–${max} items`
+		: null;
+}
 
 /**
  * Structured option bank (phase-02 FR2) — the (skill, type) pairs whose
@@ -471,12 +1297,32 @@ export const ASSIGNMENT_OPTION_BANK_TYPES: Record<
 	readonly string[]
 > = {
 	writing: [],
-	reading: ["headings", "info", "sentend", "features"],
-	listening: ["match2", "map"],
+	reading: ["headings", "info", "sentend", "features", "classify"],
+	listening: ["match2", "map", "classify"],
 	speaking: [],
-	grammar: [],
-	vocabulary: ["match"],
+	grammar: ["classify"],
+	vocabulary: ["match", "classify"],
 };
+
+export const REUSABLE_ASSIGNMENT_BANK_TYPES: ReadonlySet<string> = new Set([
+	CLASSIFY_TYPE,
+]);
+
+export function allowsOptionBankReuse(type: string): boolean {
+	return REUSABLE_ASSIGNMENT_BANK_TYPES.has(type);
+}
+
+/**
+ * Option-bank item schema: guards against leading empty title before `\t`
+ * (e.g. `"\tplace"`) BEFORE Zod `.trim()` strips leading whitespace/tabs.
+ */
+export const optionBankItemSchema = z
+	.string()
+	.refine((raw) => !hasLeadingEmptyClassifyTitle(raw), {
+		message: "column title is required before example",
+	})
+	.transform((raw) => raw.trim())
+	.pipe(z.string().min(1).max(200));
 export function isOptionBankable(skill: string, type: string): boolean {
 	return (
 		ASSIGNMENT_OPTION_BANK_TYPES[skill as AssignmentSkill] ?? []
@@ -526,8 +1372,12 @@ export const QUIZ_TYPE_DISPLAY: Record<
 			"Do the following statements agree with the views of the writer? Write YES / NO / NOT GIVEN.",
 	},
 	mcq: {
-		label: "Multiple choice",
+		label: "Multiple choice (One answer)",
 		instruction: "Choose the correct letter A, B, C or D.",
+	},
+	mcq_many: {
+		label: "Multiple choice (Multiple answers)",
+		instruction: "Choose the correct letters from the list.",
 	},
 	mcq1: {
 		label: "Multiple choice",
@@ -552,6 +1402,14 @@ export const QUIZ_TYPE_DISPLAY: Record<
 		instruction:
 			"Match each statement with the correct person/place. Choose from the option bank.",
 	},
+	match_names: {
+		label: "Matching names",
+		instruction: "Match each statement with the correct person from the list.",
+	},
+	matching: {
+		label: "Matching",
+		instruction: "Match each item with the correct option from the list.",
+	},
 	sentend: {
 		label: "Matching sentence endings",
 		instruction: "Complete each sentence with the correct ending A–H.",
@@ -560,6 +1418,11 @@ export const QUIZ_TYPE_DISPLAY: Record<
 		label: "Sentence completion",
 		instruction:
 			"Complete the sentences below. Choose NO MORE THAN THREE WORDS from the passage for each answer.",
+	},
+	fill_blank: {
+		label: "Fill in the blank",
+		instruction:
+			"Complete the text below. Choose NO MORE THAN THREE WORDS AND/OR A NUMBER from the passage for each answer.",
 	},
 	sent4: {
 		label: "Sentence completion",
@@ -582,9 +1445,9 @@ export const QUIZ_TYPE_DISPLAY: Record<
 			"Answer the questions below. Choose NO MORE THAN THREE WORDS AND/OR A NUMBER from the passage.",
 	},
 	diagram: {
-		label: "Diagram label completion",
+		label: "Map / Diagram labelling",
 		instruction:
-			"Label the diagram below. Choose NO MORE THAN TWO WORDS from the passage for each answer.",
+			"Label the map or diagram below. Choose NO MORE THAN TWO WORDS from the passage for each answer.",
 	},
 	summary: {
 		label: "Summary completion",
@@ -633,6 +1496,19 @@ export const QUIZ_TYPE_DISPLAY: Record<
 		instruction:
 			"Rewrite each sentence using the word given so that it has a similar meaning.",
 	},
+	shadowing: {
+		label: "Shadowing",
+		instruction:
+			"Listen carefully to each sentence and shadow aloud clearly. Nghe kỹ từng câu và đọc nhại lại theo nhịp điệu tự nhiên.",
+	},
+	classify: {
+		label: "Classify into columns",
+		instruction: "Drag and drop each word into the correct column.",
+	},
+	[ASSIGNMENT_OTHER_TYPE]: {
+		label: ASSIGNMENT_OTHER_LABEL,
+		instruction: "Answer the questions below.",
+	},
 };
 
 /** Entry hiển thị cho type bất kỳ — type lạ giữ nguyên id làm label. */
@@ -640,7 +1516,11 @@ export function quizTypeDisplay(type: string): {
 	label: string;
 	instruction: string;
 } {
-	return QUIZ_TYPE_DISPLAY[type] ?? { label: type, instruction: "" };
+	return (
+		(Object.hasOwn(QUIZ_TYPE_DISPLAY, type)
+			? QUIZ_TYPE_DISPLAY[type]
+			: undefined) ?? { label: type, instruction: "" }
+	);
 }
 
 /**
@@ -675,16 +1555,80 @@ export function isImageBasedType(skill: string, type: string): boolean {
  * pattern — single source for the scheme policy (#269).
  */
 export const ASSIGNMENT_IMAGE_SRC_PATTERN = /^https:\/\/\S+$/;
+export const STUDY_PACK_IMAGE_PATH_PATTERN =
+	/^\/study-pack-images\/[a-z0-9-]+\/[a-z0-9-]+\.(?:webp|png|jpe?g)$/;
+export const PUBLIC_LIBRARY_IMAGE_PATH_PATTERN =
+	/^\/public\/library-images\/[a-zA-Z0-9_-]{1,128}\.(?:webp|png|jpe?g)$/;
 export const ASSIGNMENT_IMAGE_URL_MAX_LENGTH = 500;
+export const ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
+export const ASSIGNMENT_IMAGE_UPLOAD_MIME: Readonly<
+	Record<string, "png" | "jpg" | "webp">
+> = {
+	"image/png": "png",
+	"image/jpeg": "jpg",
+	"image/webp": "webp",
+};
 
-/** Full URL policy (scheme + length) shared by the schema field and the web
- * validation blocks, so client `canSave` never disagrees with a 400 (#269). */
-export function isAssignmentImageUrl(value: string): boolean {
+export const ASSIGNMENT_AUDIO_R2_PREFIX = "assignment-audio/";
+export const ASSIGNMENT_AUDIO_FILE_ID_RE =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(mp3|m4a|aac|wav|webm|ogg)$/i;
+
+export function isValidAssignmentAudioFileId(id: string): boolean {
+	return ASSIGNMENT_AUDIO_FILE_ID_RE.test(id);
+}
+
+export const assignmentAudioFileIdSchema = z
+	.string()
+	.trim()
+	.regex(ASSIGNMENT_AUDIO_FILE_ID_RE, "invalid audioFileId");
+
+export function buildAssignmentAudioKey(orgId: string, fileId: string): string {
+	return `${ASSIGNMENT_AUDIO_R2_PREFIX}${orgId}/${fileId}`;
+}
+
+export function isManagedAssignmentAudioKey(
+	key: string | null | undefined,
+): boolean {
+	const trimmed = key?.trim() ?? "";
+	return (
+		trimmed.startsWith(ASSIGNMENT_AUDIO_R2_PREFIX) && !trimmed.includes("..")
+	);
+}
+
+export function isExternalAssignmentImageUrl(value: string): boolean {
 	const trimmed = value.trim();
 	return (
 		trimmed.length > 0 &&
 		trimmed.length <= ASSIGNMENT_IMAGE_URL_MAX_LENGTH &&
 		ASSIGNMENT_IMAGE_SRC_PATTERN.test(trimmed)
+	);
+}
+
+export function isStudyPackImagePath(value: string): boolean {
+	const trimmed = value.trim();
+	return (
+		trimmed.length > 0 &&
+		trimmed.length <= ASSIGNMENT_IMAGE_URL_MAX_LENGTH &&
+		STUDY_PACK_IMAGE_PATH_PATTERN.test(trimmed)
+	);
+}
+
+export function isPublicLibraryImagePath(value: string): boolean {
+	const trimmed = value.trim();
+	return (
+		trimmed.length > 0 &&
+		trimmed.length <= ASSIGNMENT_IMAGE_URL_MAX_LENGTH &&
+		PUBLIC_LIBRARY_IMAGE_PATH_PATTERN.test(trimmed)
+	);
+}
+
+/** Full URL/asset-path policy shared by schema fields and client validation
+ * blocks, so client `canSave` never disagrees with a 400 (#269). */
+export function isAssignmentImageUrl(value: string): boolean {
+	return (
+		isExternalAssignmentImageUrl(value) ||
+		isStudyPackImagePath(value) ||
+		isPublicLibraryImagePath(value)
 	);
 }
 
@@ -701,7 +1645,7 @@ function countPromptBlanks(stem: string): number {
 export const assignmentQuestionSchema = z
 	.object({
 		stem: z.string().trim().max(500),
-		opts: z.array(z.string().max(500)).max(6).nullish(),
+		opts: z.array(z.string().max(500)).max(8).nullish(),
 		answer: z.string().trim().max(200),
 		alts: z.string().max(500).default(""),
 		/**
@@ -737,6 +1681,10 @@ export const assignmentQuestionSchema = z
 		 * này được chấp nhận ở câu kia. Null/absent = chấm theo vị trí.
 		 */
 		answerSet: z.string().trim().min(1).max(20).nullish(),
+		/**
+		 * Nghĩa tiếng Việt tham khảo cho từng câu shadowing (tùy chọn).
+		 */
+		translation: z.string().trim().max(500).optional(),
 	})
 	.strict();
 
@@ -814,6 +1762,7 @@ const assignmentPromptBaseSchema = z
 		type: z.string().trim().max(20),
 		title: z.string().trim().min(1).max(200),
 		band: z.enum(ASSIGNMENT_BANDS),
+		level: z.string().trim().max(100).optional(),
 		source: z.string().trim().max(200),
 		// Rich text (HTML string) — the meaningful cap is measured on the
 		// plain text without markup; raw cap guards transport. intro/transcript/
@@ -826,6 +1775,8 @@ const assignmentPromptBaseSchema = z
 		// cuePoints stays PLAIN text (one idea per line) — do not convert.
 		cuePoints: z.string().max(2000),
 		audioName: z.string().trim().max(200),
+		audioUrl: z.string().trim().max(500).optional(),
+		audioFileId: assignmentAudioFileIdSchema.nullable().optional(),
 		imageUrl: z.string().trim().max(500).default(""),
 		questions: z.array(assignmentQuestionSchema).max(40),
 		/**
@@ -836,9 +1787,18 @@ const assignmentPromptBaseSchema = z
 		 * see the superRefine below.
 		 */
 		optionBank: z
-			.array(z.string().trim().min(1).max(200))
+			.array(optionBankItemSchema)
 			.max(ASSIGNMENT_OPTION_BANK_MAX)
 			.default([]),
+		/**
+		 * Ngân hàng cụm từ gợi ý (Word Bank) chỉ dành cho đề Speaking (tối đa 40
+		 * mục, 1–200 ký tự). Optional (không `.default([])`) để PATCH không tự
+		 * điền `[]` và giữ tương thích cho caller tạo đề không truyền key này.
+		 */
+		wordBank: z
+			.array(z.string().trim().min(1).max(ASSIGNMENT_WORD_BANK_ITEM_MAX))
+			.max(ASSIGNMENT_WORD_BANK_MAX)
+			.optional(),
 		note: richTextField(2000),
 		status: z.enum(["draft", "ready"]),
 		/** #574: phần Writing tuỳ chọn cho đề tự chấm — optional (không default)
@@ -848,8 +1808,113 @@ const assignmentPromptBaseSchema = z
 	})
 	.strict();
 
-export const assignmentPromptCreateSchema =
-	assignmentPromptBaseSchema.superRefine((value, ctx) => {
+function validateClassifyOptionBankItems(
+	ctx: z.RefinementCtx,
+	optionBank: readonly string[],
+	pathPrefix: readonly (string | number)[],
+	checkDuplicates: boolean,
+) {
+	if (optionBank.length > CLASSIFY_COLUMN_MAX) {
+		ctx.addIssue({
+			code: "custom",
+			path: [...pathPrefix],
+			message: `classify supports at most ${CLASSIFY_COLUMN_MAX} columns`,
+		});
+	}
+	const seenTitles = new Map<string, number>();
+	for (const [index, raw] of optionBank.entries()) {
+		if (hasLeadingEmptyClassifyTitle(raw)) {
+			ctx.addIssue({
+				code: "custom",
+				path: [...pathPrefix, index],
+				message: "column title is required before example",
+			});
+			continue;
+		}
+		const col = parseClassifyColumn(raw, index);
+		if (!col.title) {
+			ctx.addIssue({
+				code: "custom",
+				path: [...pathPrefix, index],
+				message: "column title required",
+			});
+			continue;
+		}
+		if (col.title.length > CLASSIFY_TITLE_MAX) {
+			ctx.addIssue({
+				code: "custom",
+				path: [...pathPrefix, index],
+				message: `column title must be at most ${CLASSIFY_TITLE_MAX} characters`,
+			});
+		}
+		if (col.example.length > CLASSIFY_EXAMPLE_MAX) {
+			ctx.addIssue({
+				code: "custom",
+				path: [...pathPrefix, index],
+				message: `column example must be at most ${CLASSIFY_EXAMPLE_MAX} characters`,
+			});
+		}
+		if (checkDuplicates) {
+			const normalized = normalizeClassifyColumnTitle(col.title);
+			if (seenTitles.has(normalized)) {
+				ctx.addIssue({
+					code: "custom",
+					path: [...pathPrefix, index],
+					message: "duplicate classify column title",
+				});
+			} else {
+				seenTitles.set(normalized, index);
+			}
+		}
+	}
+}
+
+function validateQuestionChoices(
+	ctx: z.RefinementCtx,
+	questions: ReadonlyArray<{
+		type?: string | null;
+		opts?: readonly string[] | null;
+		answer: string;
+	}>,
+	fallbackType: string,
+	allowExtendedBankChoices = false,
+) {
+	for (const [index, question] of questions.entries()) {
+		const effectiveType = question.type ?? fallbackType;
+		const kind = answerKindByType[effectiveType] ?? null;
+		if (!kind) continue;
+		const optsError = mcqOptionsIssue(kind, question.opts);
+		if (optsError) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["questions", index, "opts"],
+				message: optsError,
+			});
+		}
+		const allowed =
+			allowExtendedBankChoices && effectiveType !== CLASSIFY_TYPE
+				? extendedAnswerChoices(kind)
+				: effectiveAnswerChoices(kind, question.opts);
+		const validChoices =
+			kind === "mcq4" || kind === "mcq3"
+				? effectiveAnswerChoices(kind, question.opts)
+				: allowed;
+		if (question.answer && !validChoices.includes(question.answer)) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["questions", index, "answer"],
+				message: "invalid answer choice",
+			});
+		}
+	}
+}
+
+export const assignmentPromptCreateSchema = assignmentPromptBaseSchema
+	.extend({
+		copyAudioFromPromptId: z.string().trim().min(1).max(128).optional(),
+	})
+	.strict()
+	.superRefine((value, ctx) => {
 		const config = ASSIGNMENT_PART_TYPES[value.skill];
 		if (!config.parts.includes(value.part)) {
 			ctx.addIssue({ code: "custom", path: ["part"], message: "invalid part" });
@@ -875,7 +1940,8 @@ export const assignmentPromptCreateSchema =
 		} else if (!value.type || !partTypes.includes(value.type)) {
 			ctx.addIssue({ code: "custom", path: ["type"], message: "invalid type" });
 		}
-		// Đề trộn dạng: type riêng của câu phải thuộc catalog type của part.
+		// Đề trộn dạng: type riêng của câu phải thuộc catalog type của part,
+		// đồng thời cô lập hoàn toàn `classify` khỏi các dạng bài khác (AC-8).
 		for (const [index, question] of value.questions.entries()) {
 			if (question.type && !partTypes.includes(question.type)) {
 				ctx.addIssue({
@@ -884,6 +1950,53 @@ export const assignmentPromptCreateSchema =
 					message: "invalid type",
 				});
 			}
+			const optionsIssue = otherTypeOptionsIssue(
+				question.type ?? value.type,
+				question.opts,
+			);
+			if (optionsIssue) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "opts"],
+					message: optionsIssue,
+				});
+			}
+			const imageIssue = otherPartImageIssue({
+				skill: value.skill,
+				part: value.part,
+				type: value.type,
+				questionType: question.type,
+			});
+			if (imageIssue) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "type"],
+					message: imageIssue,
+				});
+			}
+			if (value.type === CLASSIFY_TYPE) {
+				if (question.type && question.type !== CLASSIFY_TYPE) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["questions", index, "type"],
+						message: "classify prompts cannot mix with other question types",
+					});
+				}
+			} else if (question.type === CLASSIFY_TYPE) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "type"],
+					message: "classify questions require prompt type classify",
+				});
+			}
+		}
+		if (value.type === CLASSIFY_TYPE) {
+			validateClassifyOptionBankItems(
+				ctx,
+				value.optionBank,
+				["optionBank"],
+				value.status === "ready",
+			);
 		}
 		const auto =
 			value.skill === "reading" ||
@@ -935,7 +2048,12 @@ export const assignmentPromptCreateSchema =
 					path: ["questions"],
 					message: "question stem required",
 				});
-			if (value.status === "ready" && !value.audioName.trim())
+			const hasRealAudio = Boolean(
+				value.audioFileId ||
+					(value.audioUrl ?? "").trim() ||
+					value.copyAudioFromPromptId,
+			);
+			if (value.status === "ready" && !hasRealAudio)
 				ctx.addIssue({
 					code: "custom",
 					path: ["audioName"],
@@ -982,15 +2100,47 @@ export const assignmentPromptCreateSchema =
 				path: ["imageUrl"],
 				message: "imageUrl must be an https URL",
 			});
+		if (value.audioUrl?.trim()) {
+			if (value.skill !== "listening") {
+				ctx.addIssue({
+					code: "custom",
+					path: ["audioUrl"],
+					message: "audioUrl only applies to listening prompts",
+				});
+			} else if (!isAllowedStudyPackAudioUrl(value.audioUrl)) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["audioUrl"],
+					message: "invalid listening audioUrl",
+				});
+			}
+		}
+		if (value.audioFileId != null && value.skill !== "listening") {
+			ctx.addIssue({
+				code: "custom",
+				path: ["audioFileId"],
+				message: "audioFileId only applies to listening prompts",
+			});
+		}
+		if (value.copyAudioFromPromptId && value.skill !== "listening") {
+			ctx.addIssue({
+				code: "custom",
+				path: ["copyAudioFromPromptId"],
+				message: "copyAudioFromPromptId only applies to listening prompts",
+			});
+		}
 		if (auto && value.status === "ready") {
 			for (const [index, question] of value.questions.entries()) {
-				if (!question.stem.trim())
+				const effectiveType = question.type ?? value.type;
+				if (
+					!question.stem.trim() ||
+					(effectiveType === CLASSIFY_TYPE && isEmptyRichText(question.stem))
+				)
 					ctx.addIssue({
 						code: "custom",
 						path: ["questions", index, "stem"],
 						message: "stem required when ready",
 					});
-				const effectiveType = question.type ?? value.type;
 				if (
 					effectiveType === "gap" &&
 					question.stem.trim() &&
@@ -1023,19 +2173,21 @@ export const assignmentPromptCreateSchema =
 					message: "prompt required",
 				});
 		}
+		if ((value.wordBank?.length ?? 0) > 0 && value.skill !== "speaking") {
+			ctx.addIssue({
+				code: "custom",
+				path: ["wordBank"],
+				message: "wordBank only applies to speaking prompts",
+			});
+		}
 		// Answer-choice validation theo type HIỆU DỤNG của từng câu (type câu
 		// ?? type prompt) — đề trộn dạng chấm khớp kind của câu chứa nó.
-		for (const [index, question] of value.questions.entries()) {
-			const kind = answerKindByType[question.type ?? value.type];
-			if (!kind) continue;
-			const choices = ASSIGNMENT_ANSWER_CHOICES[kind];
-			if (question.answer && !choices.includes(question.answer as never))
-				ctx.addIssue({
-					code: "custom",
-					path: ["questions", index, "answer"],
-					message: "invalid answer choice",
-				});
-		}
+		validateQuestionChoices(
+			ctx,
+			value.questions,
+			value.type,
+			value.optionBank.length > 0,
+		);
 		// Phase-02 FR2 — option bank rules. Bankable is (skill, type)-qualified
 		// (red-team #1): writing task1 shares the `map` type id but is NOT
 		// bankable, so a bank arriving there is rejected outright. The 2..8 /
@@ -1064,13 +2216,26 @@ export const assignmentPromptCreateSchema =
 					({ question }) =>
 						answerKindByType[question.type ?? value.type] === bankKind,
 				);
-			if (optionBank.length < 2 || optionBank.length < bankQuestions.length)
+			const isClassifyPrompt = value.type === CLASSIFY_TYPE;
+			const reuseAllowed =
+				isClassifyPrompt ||
+				(bankQuestions.length > 0 &&
+					bankQuestions.every(({ question }) =>
+						allowsOptionBankReuse(question.type ?? value.type),
+					));
+			if (
+				optionBank.length < CLASSIFY_COLUMN_MIN ||
+				optionBank.length > ASSIGNMENT_OPTION_BANK_MAX ||
+				(!reuseAllowed && optionBank.length < bankQuestions.length)
+			)
 				ctx.addIssue({
 					code: "custom",
 					path: ["optionBank"],
-					message: `bank must have 2–${ASSIGNMENT_OPTION_BANK_MAX} items and cover every bankable question`,
+					message: reuseAllowed
+						? `bank must have ${CLASSIFY_COLUMN_MIN}–${ASSIGNMENT_OPTION_BANK_MAX} items`
+						: `bank must have ${CLASSIFY_COLUMN_MIN}–${ASSIGNMENT_OPTION_BANK_MAX} items and cover every bankable question`,
 				});
-			if (bankQuestions.length > ASSIGNMENT_OPTION_BANK_MAX)
+			if (!reuseAllowed && bankQuestions.length > ASSIGNMENT_OPTION_BANK_MAX)
 				ctx.addIssue({
 					code: "custom",
 					path: ["questions"],
@@ -1087,7 +2252,22 @@ export const assignmentPromptCreateSchema =
 						path: ["questions", index, "answer"],
 						message: "answer must be a label inside the option bank",
 					});
-				if ((question.type ?? value.type) === "sentend") {
+				const effectiveType = question.type ?? value.type;
+				if (effectiveType === CLASSIFY_TYPE && question.alts.trim()) {
+					const altsError = validateClassifyAlts(
+						question.answer,
+						question.alts,
+						optionBank.length,
+					);
+					if (altsError) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", index, "alts"],
+							message: altsError,
+						});
+					}
+				}
+				if (effectiveType === "sentend") {
 					// Formal-format rule: sentend uses each option exactly once;
 					// features and the other matching kinds may reuse labels.
 					if (used.has(question.answer))
@@ -1115,6 +2295,10 @@ export type AssignmentPromptCreate = z.infer<
  */
 export const assignmentPromptUpdateSchema = assignmentPromptBaseSchema
 	.omit({ skill: true, part: true })
+	.extend({
+		imageUrl: z.string().trim().max(500),
+		optionBank: z.array(optionBankItemSchema).max(ASSIGNMENT_OPTION_BANK_MAX),
+	})
 	.partial()
 	.strict()
 	.superRefine((value, ctx) => {
@@ -1127,19 +2311,42 @@ export const assignmentPromptUpdateSchema = assignmentPromptBaseSchema
 		// Answer-choice theo type HIỆU DỤNG từng câu (mirror create — #286):
 		// ép kind của type prompt lên mọi câu sẽ false-reject đề trộn dạng
 		// (prompt tfng + câu note answer tự do) ngay tại schema, mù field.
+		if (value.audioUrl?.trim() && !isAllowedStudyPackAudioUrl(value.audioUrl))
+			ctx.addIssue({
+				code: "custom",
+				path: ["audioUrl"],
+				message: "invalid listening audioUrl",
+			});
 		if (value.questions) {
-			for (const [index, question] of value.questions.entries()) {
-				const kind =
-					answerKindByType[question.type ?? value.type ?? ""] ?? null;
-				if (!kind) continue;
-				const choices = ASSIGNMENT_ANSWER_CHOICES[kind];
-				if (question.answer && !choices.includes(question.answer as never))
-					ctx.addIssue({
-						code: "custom",
-						path: ["questions", index, "answer"],
-						message: "invalid answer choice",
-					});
+			if (value.type !== undefined) {
+				for (const [index, question] of value.questions.entries()) {
+					if (value.type === CLASSIFY_TYPE) {
+						if (question.type && question.type !== CLASSIFY_TYPE) {
+							ctx.addIssue({
+								code: "custom",
+								path: ["questions", index, "type"],
+								message:
+									"classify prompts cannot mix with other question types",
+							});
+						}
+					} else if (question.type === CLASSIFY_TYPE) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", index, "type"],
+							message: "classify questions require prompt type classify",
+						});
+					}
+				}
 			}
+			validateQuestionChoices(ctx, value.questions, value.type ?? "");
+		}
+		if (value.type === CLASSIFY_TYPE && value.optionBank !== undefined) {
+			validateClassifyOptionBankItems(
+				ctx,
+				value.optionBank,
+				["optionBank"],
+				value.status === "ready",
+			);
 		}
 	});
 export type AssignmentPromptUpdate = z.infer<
@@ -1155,9 +2362,88 @@ export const ASSIGNMENT_PROMPT_ERROR_CODES = {
 	CONTENT_LOCKED: "PROMPT_CONTENT_LOCKED",
 	/** Phần Writing bị khóa vì đề đã giao / nằm trong bộ đề, study pack. */
 	WRITING_SECTION_LOCKED: "WRITING_SECTION_LOCKED",
+	/** Chỉ cho phép xóa bản nháp; đề ready không được xóa. */
+	DELETE_NOT_DRAFT: "PROMPT_DELETE_NOT_DRAFT",
+	/** Đề đang được tham chiếu ở lớp học, bộ đề thi hoặc bộ đề tự học. */
+	DELETE_REFERENCED: "PROMPT_DELETE_REFERENCED",
+	/** Bài thay thế không dùng được ở mọi nơi đang gắn bản nháp. */
+	REPLACEMENT_INVALID: "PROMPT_REPLACEMENT_INVALID",
+	/** Mọi nơi đang dùng bản nháp đều đã có bài làm nên phải giữ đề cũ. */
+	REPLACEMENT_LOCKED: "PROMPT_REPLACEMENT_LOCKED",
+	/** Bài thay thế đã có sẵn trong cùng ngày của một Self Study Plan. */
+	REPLACEMENT_CONFLICT: "PROMPT_REPLACEMENT_CONFLICT",
+	/** Số bản làm dở sẽ bị xóa nhiều hơn số giáo viên đã được cảnh báo. */
+	REPLACEMENT_IN_PROGRESS: "PROMPT_REPLACEMENT_IN_PROGRESS",
+	/** File nghe upload không hợp lệ hoặc không còn tồn tại trong kho lưu trữ. */
+	INVALID_AUDIO_FILE: "INVALID_AUDIO_FILE",
+	/** Kho lưu trữ file nghe tạm thời chưa sẵn sàng. */
+	AUDIO_STORAGE_UNAVAILABLE: "AUDIO_STORAGE_UNAVAILABLE",
 } as const;
 export type AssignmentPromptErrorCode =
 	(typeof ASSIGNMENT_PROMPT_ERROR_CODES)[keyof typeof ASSIGNMENT_PROMPT_ERROR_CODES];
+
+/** POST /assignments/prompts/:id/replace — thay bản nháp đang dùng rồi xóa nó. */
+export const assignmentPromptReplaceSchema = z
+	.object({
+		replacementId: z.string().trim().min(1).max(200),
+		/** Số bản làm dở giáo viên đã được cảnh báo là sẽ bị xóa. */
+		confirmedInProgressCount: z.number().int().min(0),
+	})
+	.strict();
+export type AssignmentPromptReplace = z.infer<
+	typeof assignmentPromptReplaceSchema
+>;
+
+/** GET /assignments/prompts/:id/usage — những nơi đang gắn một đề. */
+export interface AssignmentPromptUsage {
+	classAssignments: {
+		id: string;
+		classId: string;
+		className: string;
+		sessionDate: string | null;
+		due: string;
+		/** Tên Self Study Plan khi lượt giao sinh ra từ bộ đó. */
+		studyPackTitle: string | null;
+		/** Đã có học viên nộp bài — giữ đề cũ. */
+		locked: boolean;
+		inProgressCount: number;
+	}[];
+	tests: {
+		id: string;
+		title: string;
+		part: string;
+		/** Đã có lượt làm bộ đề — giữ đề cũ. */
+		locked: boolean;
+	}[];
+	studyPacks: {
+		id: string;
+		/** null khi bộ thuộc trung tâm khác. */
+		title: string | null;
+		dayIndex: number;
+	}[];
+}
+
+export interface AssignmentPromptReplaceResponse {
+	id: string;
+	/** Số nơi đã chuyển sang bài thay thế. */
+	updated: number;
+	/** Số nơi vẫn giữ bản nháp cũ. */
+	skipped: number;
+	/** 1 khi bản nháp đã bị xóa, 0 khi còn nơi giữ nó. */
+	deleted: number;
+	deletedDraftCount: number;
+}
+
+/**
+ * Mã 409 khóa parts của PUT /assignments/tests/:id/parts (#633). Server trả
+ * kèm `code` trong body lỗi; web tra ánh xạ thông báo theo mã này.
+ */
+export const ASSIGNMENT_TEST_ERROR_CODES = {
+	/** Bộ đề đã có học viên làm bài (quiz_attempt) — không được thay đổi hoặc gỡ part. */
+	PARTS_LOCKED: "TEST_PARTS_LOCKED",
+} as const;
+export type AssignmentTestErrorCode =
+	(typeof ASSIGNMENT_TEST_ERROR_CODES)[keyof typeof ASSIGNMENT_TEST_ERROR_CODES];
 
 /**
  * Full test CRUD (design "IELTS Full Test Builder"). `timeLimitSeconds`
@@ -1237,6 +2523,46 @@ export type AssignmentTestPartsSet = z.infer<
 	typeof assignmentTestPartsSetSchema
 >;
 
+export const CLASS_ASSIGNMENT_TARGET_SCOPES = ["class", "selected"] as const;
+export type ClassAssignmentTargetScope =
+	(typeof CLASS_ASSIGNMENT_TARGET_SCOPES)[number];
+
+/** Số đề tối đa có thể chọn giao trong một lần qua POST /classes/:id/assignments/bulk. */
+export const CLASS_ASSIGNMENT_BULK_MAX_PROMPTS = 20;
+
+export const CLASS_ASSIGNMENT_ERROR_CODES = {
+	ASSIGNMENT_LIMIT_REACHED: "ASSIGNMENT_LIMIT_REACHED",
+	PROMPT_NOT_READY: "PROMPT_NOT_READY",
+	PROMPT_NOT_FOUND: "PROMPT_NOT_FOUND",
+	PROMPT_OPTION_BANK_INVALID: "PROMPT_OPTION_BANK_INVALID",
+	DUPLICATE_PROMPTS: "DUPLICATE_PROMPTS",
+	INVALID_SESSION: "INVALID_SESSION",
+	/** Ngày hạn nộp không hợp lệ lịch, sai định dạng hoặc ở quá khứ theo giờ VN. */
+	INVALID_DATE: "INVALID_DATE",
+	/** Giờ hạn nộp trong ngày hôm nay đã trôi qua so với thời điểm hiện tại (trừ 23:59). */
+	PAST_TIME: "PAST_TIME",
+	/** Lượt giao đã có ít nhất một học viên nộp bài nên không thể thu hồi. */
+	HAS_SUBMISSIONS: "ASSIGNMENT_HAS_SUBMISSIONS",
+	/** Lượt giao không tồn tại hoặc không thuộc lớp/tổ chức. */
+	NOT_FOUND: "ASSIGNMENT_NOT_FOUND",
+} as const;
+export type ClassAssignmentErrorCode =
+	(typeof CLASS_ASSIGNMENT_ERROR_CODES)[keyof typeof CLASS_ASSIGNMENT_ERROR_CODES];
+
+const classAssignmentBaseFields = {
+	due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+	dueTime: z.string().regex(TIME_REGEX).optional(),
+	note: z.string().trim().max(2000).default(""),
+	studentIds: z.array(z.string().trim().min(1)).min(1).max(100),
+	/** Ngày buổi học (yyyy-mm-dd) nếu gắn bài tập vào buổi cụ thể; null/vắng = bài tập chung của lớp. */
+	sessionDate: z
+		.string()
+		.regex(/^\d{4}-\d{2}-\d{2}$/)
+		.nullable()
+		.optional(),
+	targetScope: z.enum(CLASS_ASSIGNMENT_TARGET_SCOPES).optional(),
+};
+
 /**
  * Giao đề ngân hàng cho lớp (#208, #572). `due` là ISO yyyy-mm-dd; `dueTime`
  * tùy chọn là giờ 24h `HH:MM` theo múi giờ Việt Nam (mặc định `"23:59"` khi
@@ -1246,13 +2572,85 @@ export type AssignmentTestPartsSet = z.infer<
 export const classAssignmentCreateSchema = z
 	.object({
 		promptId: z.string().trim().min(1).max(100),
-		due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-		dueTime: z.string().regex(TIME_REGEX).optional(),
-		note: z.string().trim().max(2000).default(""),
-		studentIds: z.array(z.string().trim().min(1)).min(1).max(100),
+		...classAssignmentBaseFields,
 	})
 	.strict();
 export type ClassAssignmentCreate = z.infer<typeof classAssignmentCreateSchema>;
+
+/**
+ * Giao nhiều đề ngân hàng cho lớp trong một lần (tối đa 20 đề/lượt).
+ */
+export const classAssignmentBulkCreateSchema = z
+	.object({
+		promptIds: z
+			.array(z.string().trim().min(1).max(100))
+			.min(1)
+			.max(CLASS_ASSIGNMENT_BULK_MAX_PROMPTS),
+		...classAssignmentBaseFields,
+	})
+	.strict();
+export type ClassAssignmentBulkCreate = z.infer<
+	typeof classAssignmentBulkCreateSchema
+>;
+
+export const classAssignmentBulkCreatedResponseSchema = z
+	.object({
+		ids: z.array(z.string().min(1)).min(1),
+		count: z.number().int().min(1),
+	})
+	.strict();
+export type ClassAssignmentBulkCreatedResponse = z.infer<
+	typeof classAssignmentBulkCreatedResponseSchema
+>;
+
+/** Bổ sung học viên đang học vào một lượt giao đề thường đã tồn tại (tối đa 100 HV/lần). */
+export const classAssignmentAddTargetsSchema = z
+	.object({
+		studentIds: z.array(z.string().trim().min(1)).min(1).max(100),
+	})
+	.strict();
+export type ClassAssignmentAddTargets = z.infer<
+	typeof classAssignmentAddTargetsSchema
+>;
+
+export interface ClassAssignmentRecallResponse {
+	id: string;
+	deletedDraftCount: number;
+}
+
+/**
+ * Cập nhật hạn nộp (ngày + giờ VN) cho lượt giao bài tập thường (`class_study_pack_id IS NULL`).
+ * - `due`: ISO `yyyy-mm-dd` bắt buộc; kiểm tra ngày lịch thực & >= todayVN ở service.
+ * - `dueTime`: giờ 24h `HH:MM` theo múi giờ Việt Nam (tùy chọn, mặc định `"23:59"`).
+ * - `notifyStudents`: tùy chọn, mặc định `true` — gửi thông báo `assignment_deadline_updated`
+ *   cho học viên đang học chưa nộp bài khi có thay đổi thực sự.
+ */
+export const classAssignmentDeadlineUpdateSchema = z
+	.object({
+		due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+		dueTime: z.string().regex(TIME_REGEX).optional(),
+		notifyStudents: z.boolean().optional(),
+	})
+	.strict();
+export type ClassAssignmentDeadlineUpdate = z.infer<
+	typeof classAssignmentDeadlineUpdateSchema
+>;
+
+export const classAssignmentDeadlineUpdateResponseSchema = z
+	.object({
+		id: z.string().min(1),
+		classId: z.string().min(1),
+		due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+		dueAt: z.string().datetime(),
+		previousDue: z.string(),
+		previousDueAt: z.string().datetime().nullable(),
+		changed: z.boolean(),
+		notifiedStudentCount: z.number().int().min(0),
+	})
+	.strict();
+export type ClassAssignmentDeadlineUpdateResponse = z.infer<
+	typeof classAssignmentDeadlineUpdateResponseSchema
+>;
 
 /** Feedback is teacher-authored and may contain sensitive education data. */
 export const commentBankCreateSchema = z
@@ -1300,30 +2698,52 @@ export type LessonAction = z.infer<typeof lessonActionSchema>;
  */
 export const UNEXCUSED_CONSUMES_SESSION = true;
 
+/** #948 — Hạn mức tối đa số buổi "Vắng dời buổi" (`excused_shift`) cho mỗi enrollment. */
+export const EXCUSED_SHIFT_QUOTA = 3;
+
 export const ATTENDANCE_STATUSES = [
 	"present",
 	"late",
-	"excused",
+	"excused_shift",
 	"unexcused",
+	"excused",
 ] as const;
 export type AttendanceStatus = (typeof ATTENDANCE_STATUSES)[number];
 export const attendanceStatusSchema = z.enum(ATTENDANCE_STATUSES);
 
 /**
  * Ánh xạ D2 — trạng thái điểm danh quyết `lesson.status`, tức quyết số
- * buổi đã học của gói (invariant 6): present/late trừ buổi, excused không
- * trừ, unexcused trừ khi `UNEXCUSED_CONSUMES_SESSION`. Hàm thuần duy nhất
- * để server và test dùng chung, không viết chuỗi rời.
+ * buổi đã học của gói (invariant 6):
+ * - present / late / unexcused (`Vắng không bù`) → `completed` (trừ buổi gói)
+ * - excused_shift (`Vắng dời buổi`, ≤ 3 buổi/enrollment) → `absent` (không trừ buổi, sinh buổi bù cuối khóa)
+ * - excused (`Bảo lưu buổi`) → `absent` (không trừ buổi, không tính hạn mức 3, không sinh buổi bù)
+ * Hàm thuần duy nhất để server và test dùng chung, không viết chuỗi rời.
  */
 export function lessonStatusForAttendance(
 	attendance: AttendanceStatus,
 ): "completed" | "absent" {
-	if (attendance === "excused") return "absent";
+	if (attendance === "excused" || attendance === "excused_shift") {
+		return "absent";
+	}
 	if (attendance === "unexcused" && !UNEXCUSED_CONSUMES_SESSION) {
 		return "absent";
 	}
 	return "completed";
 }
+
+/**
+ * Body của PUT /api/lessons/:id/attendance — lưu/cập nhật điểm danh cho 1
+ * học viên ở 1 buổi học có ngày (dùng cho modal lớp học và popup /schedule).
+ */
+export const singleLessonAttendanceSaveSchema = z
+	.object({
+		attendance: attendanceStatusSchema,
+		note: z.string().trim().max(255).optional(),
+	})
+	.strict();
+export type SingleLessonAttendanceSave = z.infer<
+	typeof singleLessonAttendanceSaveSchema
+>;
 
 /**
  * Body của PUT /api/classes/:id/sessions/:date/attendance — lưu điểm danh
@@ -1334,11 +2754,13 @@ export const sessionAttendanceSaveSchema = z
 	.object({
 		entries: z
 			.array(
-				z.object({
-					lessonId: z.string().min(1),
-					attendance: attendanceStatusSchema,
-					note: z.string().trim().max(255).default(""),
-				}),
+				z
+					.object({
+						lessonId: z.string().min(1),
+						attendance: attendanceStatusSchema,
+						note: z.string().trim().max(255).default(""),
+					})
+					.strict(),
 			)
 			.min(1),
 	})
@@ -1369,6 +2791,8 @@ export const dailyAttendanceResponseSchema = z
 					dur: z.number().int().min(1),
 					mode: z.enum(["dated", "legacy"]),
 					recorded: z.boolean(),
+					/** #694: lớp đang tạm dừng — UI hiển thị badge Tạm dừng và khóa chỉ-xem. */
+					classPaused: z.boolean().optional(),
 					students: z.array(
 						z.object({
 							lessonId: z.string().min(1).nullable(),
@@ -1376,6 +2800,14 @@ export const dailyAttendanceResponseSchema = z
 							studentName: z.string(),
 							attendance: attendanceStatusSchema.nullable(),
 							note: z.string(),
+							/** #948 (chỉ emit khi `?v=2`): số buổi Vắng dời buổi đã dùng / hạn mức 3 và ngày buổi bù (nếu có). */
+							excusedShiftUsed: z.number().int().min(0).optional(),
+							excusedShiftLimit: z.number().int().min(1).optional(),
+							makeupDate: z
+								.string()
+								.regex(/^\d{4}-\d{2}-\d{2}$/)
+								.nullable()
+								.optional(),
 						}),
 					),
 				})
@@ -1392,6 +2824,61 @@ export const dailyAttendanceResponseSchema = z
 	.strict();
 export type DailyAttendanceResponse = z.infer<
 	typeof dailyAttendanceResponseSchema
+>;
+
+/**
+ * Một ca học quá hạn (`date < today` giờ VN) còn tối thiểu 1 dòng `upcoming`
+ * trên lớp `active` với ghi danh `active` (issue #959). Nạp đủ toàn bộ roster
+ * teaching rows (kể cả học viên đã `completed`/`absent` trong ca chấm dở dang)
+ * để `PUT /api/classes/:id/sessions/:date/attendance` không lỗi 422.
+ */
+export const overdueAttendanceSessionSchema = z
+	.object({
+		date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+		classId: z.string().min(1),
+		className: z.string(),
+		time: z.string(),
+		dur: z.number().int().min(1),
+		mode: z.literal("dated"),
+		recorded: z.literal(false),
+		students: z
+			.array(
+				z
+					.object({
+						lessonId: z.string().min(1),
+						studentId: z.string().min(1),
+						studentName: z.string(),
+						attendance: attendanceStatusSchema.nullable(),
+						note: z.string(),
+						/** #948 (chỉ emit khi `?v=2` để không vỡ client `.strict()` cũ trong cửa sổ rolling deploy). */
+						excusedShiftUsed: z.number().int().min(0).optional(),
+						excusedShiftLimit: z.number().int().min(1).optional(),
+						makeupDate: z
+							.string()
+							.regex(/^\d{4}-\d{2}-\d{2}$/)
+							.nullable()
+							.optional(),
+					})
+					.strict(),
+			)
+			.min(1),
+	})
+	.strict();
+export type OverdueAttendanceSession = z.infer<
+	typeof overdueAttendanceSessionSchema
+>;
+
+/** Response của GET /api/attendance/overdue — danh sách ca quá hạn chưa điểm danh. */
+export const overdueAttendanceResponseSchema = z
+	.object({
+		today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+		totalCount: z.number().int().min(0),
+		hasMore: z.boolean(),
+		sessions: z.array(overdueAttendanceSessionSchema),
+	})
+	.strict();
+export type OverdueAttendanceResponse = z.infer<
+	typeof overdueAttendanceResponseSchema
 >;
 
 /**
@@ -1550,6 +3037,8 @@ export interface KernelStudentRow {
 	zalo: string;
 	parentName: string;
 	parentPhone: string;
+	/** Điểm đầu vào tự do ("" khi chưa có). Optional để chịu deploy skew. */
+	entryScore?: string;
 	/** #570: true khi học viên đã hoàn tất onboarding trên cổng học viên; false khi chưa xác nhận tham gia. */
 	portalLinked?: boolean;
 }
@@ -1570,21 +3059,42 @@ export interface KernelClassRow {
 	 * derives from completed lessons (invariant 7). Do not trust it.
 	 */
 	sessionsDone: number;
-	status: string;
+	status: ClassStatus;
 	startDate: string;
 	/** Học phí mỗi học viên (VND) cho toàn khóa; null = chưa thiết lập. */
 	tuitionFee: number | null;
 	notes: string;
+	schedulingMode?: "auto" | "manual" | string;
+	openingConfirmedAt?: string | null;
+	openingNote?: string;
+	openingAnnouncementVersion?: number;
+	openingNotifiedStudentIds?: string[];
 }
 
 export const ENROLLMENT_STATUSES = ["invited", "active"] as const;
 export type EnrollmentStatus = (typeof ENROLLMENT_STATUSES)[number];
 
+export const KERNEL_ENROLLMENT_STATUSES = [
+	"invited",
+	"active",
+	"removed",
+] as const;
+export type KernelEnrollmentStatus =
+	(typeof KERNEL_ENROLLMENT_STATUSES)[number];
+
+export const ENROLLMENT_ERROR_CODES = {
+	ALREADY_REMOVED: "ENROLLMENT_ALREADY_REMOVED",
+	STATUS_CHANGED: "ENROLLMENT_STATUS_CHANGED",
+} as const;
+export type EnrollmentErrorCode =
+	(typeof ENROLLMENT_ERROR_CODES)[keyof typeof ENROLLMENT_ERROR_CODES];
+
 export interface KernelEnrollmentRow {
 	id: string;
 	classId: string;
 	studentId: string;
-	status: EnrollmentStatus | string;
+	status: KernelEnrollmentStatus | string;
+	removedAt?: string | null;
 	createdAt: string;
 }
 
@@ -1613,6 +3123,8 @@ export interface KernelSyllabusLessonRow {
 	title: string;
 	objectives: string;
 	materials: string;
+	/** Tài liệu ngân hàng gắn trên bài (#655) — vắng mặt với snapshot cũ. */
+	bankMaterials?: SyllabusBankMaterialRef[];
 	/** Loại buổi (issue #154): "lesson" | "midterm" | "final"; `| string` cho forward-compat. */
 	kind: "lesson" | "midterm" | "final" | string;
 	status: "done" | "current" | "upcoming" | string;
@@ -1698,6 +3210,38 @@ export interface KernelLessonRow {
 	zoom: string;
 }
 
+export interface KernelClassSessionRow {
+	id: string;
+	classId: string;
+	date: string;
+	time: string;
+	dur: number;
+	topic: string;
+	zoom: string;
+}
+
+export const addManualSessionSchema = z
+	.object({
+		date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format"),
+		time: z
+			.string()
+			.regex(TIME_REGEX, "Giờ học phải theo định dạng HH:mm (00:00–23:59)"),
+		dur: z.number().int().min(15).max(360).default(90),
+		topic: z.string().min(1, "Chủ đề không được để trống").max(500),
+		zoom: z
+			.string()
+			.max(2000)
+			.default("")
+			.refine((val) => val === "" || val.startsWith("https://"), {
+				message: "Link Zoom phải là URL https:// hoặc để trống",
+			}),
+		// Issue #655: tài liệu ngân hàng gắn ngay lúc tạo buổi manual — server
+		// validate org + tồn tại rồi insert `lesson_material` cùng batch.
+		materialIds: z.array(z.string().min(1)).max(MATERIAL_LINKS_MAX).default([]),
+	})
+	.strict();
+export type AddManualSessionInput = z.infer<typeof addManualSessionSchema>;
+
 export interface KernelInvoiceRow {
 	id: string;
 	studentId: string;
@@ -1744,6 +3288,8 @@ export interface AssignmentQuestion {
 	explanation?: string;
 	/** Khóa tập đáp án không thứ tự (IELTS "Choose TWO") — mirror schema. */
 	answerSet?: string | null;
+	/** Nghĩa tiếng Việt tham khảo cho từng câu shadowing (tùy chọn). */
+	translation?: string;
 }
 
 export interface KernelAssignmentPromptRow {
@@ -1755,6 +3301,7 @@ export interface KernelAssignmentPromptRow {
 	type: string;
 	title: string;
 	band: string;
+	level?: string;
 	source: string;
 	prompt: string;
 	intro: string;
@@ -1763,10 +3310,14 @@ export interface KernelAssignmentPromptRow {
 	cueTopic: string;
 	cuePoints: string;
 	audioName: string;
+	audioUrl?: string;
+	hasAudio?: boolean;
 	imageUrl: string;
 	questions: AssignmentQuestion[];
 	/** Phase-02 FR7 — structured option bank (labeled choice list). */
 	optionBank: string[];
+	/** Speaking-only suggested chunks (Word Bank). */
+	wordBank?: string[];
 	note: string;
 	status: "draft" | "ready" | string;
 	/** #574: phần Writing đính kèm cho đề gộp (null = đề đơn kỹ năng). */
@@ -1785,17 +3336,32 @@ export interface KernelClassAssignmentRow {
 	due: string;
 	/** ISO datetime hạn nộp (UTC, tính từ giờ VN lúc giao); null trên dữ liệu cũ trước #572. */
 	dueAt?: string | null;
+	/** Phạm vi giao bài: cả lớp (tự bù học viên mới kích hoạt trước hạn) hay chỉ học viên đã chọn. */
+	targetScope?: ClassAssignmentTargetScope;
+	/** Server-derived: đề có phần Writing/Speaking cần giáo viên chấm (an toàn cả với prompt libraryRef != null). */
+	hasGradableTask?: boolean;
 	note: string;
+	/** Ngày buổi học (yyyy-mm-dd) gắn với lượt giao bài; null nếu giao chung cho lớp. */
+	sessionDate?: string | null;
+	/** Số học viên đang làm dở (quiz_attempt status='in_progress', loại trừ demo-student) để cảnh báo trước khi thu hồi. */
+	inProgressCount?: number;
 	createdAt: string;
 	targets: Array<{
 		studentId: string;
+		/** ISO datetime nộp bài — fallback sang `quizAttempt.submittedAt` trong cửa sổ flip-first; null = chưa nộp. */
 		submittedAt: string | null;
 		/** Attempt đã nộp (status submitted) — null khi chưa nộp/chưa có attempt. */
 		attemptId: string | null;
 		/** ISO datetime lần chấm gần nhất — null khi chưa chấm. */
 		gradedAt: string | null;
-		/** Band tổng (ieltsOverallBand) — null khi chưa chấm. */
+		/** Band tổng (ieltsOverallBand) hoặc điểm tổng Giao tiếp (0–100) — null khi chưa chấm. */
 		band: number | null;
+		/** Phương thức chấm của lần chấm hiện tại ("ielts" | "communication_100"); optional cho tương thích ngược. */
+		gradeScale?: GradingScale | null;
+		/** Số câu đúng tự chấm — null khi chưa nộp hoặc đề không có câu trắc nghiệm. */
+		correctCount?: number | null;
+		/** Tổng số câu trong questionsSnapshot lúc làm bài — null khi chưa nộp hoặc đề không có câu trắc nghiệm. */
+		totalQuestions?: number | null;
 	}>;
 }
 
@@ -1857,6 +3423,16 @@ export interface KernelViewer {
 	canAccessFinance: boolean;
 }
 
+export interface KernelAbsenceShiftRow {
+	id: string;
+	classId: string;
+	enrollmentId: string;
+	sourceLessonId: string;
+	makeupLessonId: string;
+	originalDate: string;
+	makeupDate: string;
+}
+
 export interface KernelSnapshot {
 	students: KernelStudentRow[];
 	classes: KernelClassRow[];
@@ -1864,6 +3440,7 @@ export interface KernelSnapshot {
 	enrollments: KernelEnrollmentRow[];
 	packages: KernelPackageRow[];
 	lessons: KernelLessonRow[];
+	classSessions?: KernelClassSessionRow[];
 	/** TOS-14 (#447): optional như vocabSuggestions — server cũ trong lúc deploy
 	 * skew không gửi events, web dùng `?? []` vẫn chạy. */
 	events?: KernelEventRow[];
@@ -1875,6 +3452,7 @@ export interface KernelSnapshot {
 	commentBank: KernelCommentBankRow[];
 	classAssignments: KernelClassAssignmentRow[];
 	assignmentTests: KernelAssignmentTestRow[];
+	vocabGroups?: KernelVocabGroupRow[];
 	vocabDecks: KernelVocabDeckRow[];
 	vocabSuggestions?: KernelVocabSuggestionRow[];
 	/** TOS-11: lịch tuần vẽ nhãn kỳ nghỉ + "Đã dời sang dd/MM" không cần gọi thêm endpoint. Optional — fixtures cũ không gửi. */
@@ -1882,13 +3460,80 @@ export interface KernelSnapshot {
 	holidayShifts?: KernelHolidayShiftRow[];
 	/** TOS-13: các buổi bị kỳ nghỉ mode "cancel" hủy (nhãn "Đã hủy — «kỳ nghỉ»"). */
 	holidayCancels?: KernelHolidayCancelRow[];
+	/** #948: các cặp buổi gốc `excused_shift` → buổi bù cuối khóa. Optional — server/fixture cũ không gửi. */
+	absenceShifts?: KernelAbsenceShiftRow[];
 	/** TOS-17 (#451): quyền tài chính của thành viên đang xem. Optional để
 	 * tương thích ngược với snapshot fixture cũ trong test. */
 	viewer?: KernelViewer;
+	/** Metadata Zoom & recording theo buổi (classId, date). Optional để
+	 * tương thích ngược với snapshot fixture cũ trong test. */
+	sessionMeetings?: KernelSessionMeetingRow[];
 }
+
+export type KernelWritePatch =
+	| {
+			kind: "prompt-status";
+			id: string;
+			status: "draft" | "ready";
+	  }
+	| {
+			kind: "prompt";
+			prompt: KernelAssignmentPromptRow;
+	  }
+	| {
+			kind: "prompt-deleted";
+			id: string;
+	  }
+	| {
+			kind: "test-meta";
+			id: string;
+			title: string;
+			description: string | null;
+			timeLimitSeconds: number | null;
+			collection: string | null;
+			testGroup: string | null;
+			status: "draft" | "ready" | string;
+	  }
+	| {
+			kind: "test-deleted";
+			id: string;
+	  }
+	| {
+			kind: "vocab-group-renamed";
+			id: string;
+			name: string;
+			updatedAt: string;
+	  }
+	| {
+			kind: "vocab-group-deleted";
+			id: string;
+	  }
+	| {
+			kind: "vocab-deck-meta";
+			id: string;
+			title: string;
+			groupId: string | null;
+			lessonNumber: number | null;
+			topic: string | null;
+			lang: string;
+	  }
+	| {
+			kind: "vocab-decks-group-moved";
+			deckIds: string[];
+			groupId: string | null;
+	  }
+	| {
+			kind: "vocab-decks-deleted";
+			deckIds: string[];
+	  }
+	| {
+			kind: "vocab-suggestion-revoked";
+			id: string;
+	  };
 
 export interface CreatedResponse {
 	id: string;
+	patch?: KernelWritePatch;
 }
 
 /**
@@ -1900,6 +3545,10 @@ export const STUDENT_ERROR_CODES = {
 	NOT_LINKED: "STUDENT_NOT_LINKED",
 	AMBIGUOUS: "STUDENT_AMBIGUOUS",
 	EMAIL_UNVERIFIED: "STUDENT_EMAIL_UNVERIFIED",
+	/** 403 khi x-student-org-id hoặc ?org= (trên GET/HEAD) khác rỗng nhưng không khớp hồ sơ nào của phiên (#675). */
+	ORG_MISMATCH: "STUDENT_ORG_MISMATCH",
+	/** 400 khi câu trả lời onboarding mâu thuẫn giữa trình độ hiện tại, điểm đầu vào và mục tiêu (#898). */
+	ONBOARDING_CONTRADICTION: "STUDENT_ONBOARDING_CONTRADICTION",
 } as const;
 export type StudentErrorCode =
 	(typeof STUDENT_ERROR_CODES)[keyof typeof STUDENT_ERROR_CODES];
@@ -1929,18 +3578,17 @@ export const ACCOUNT_ERROR_CODES = {
 export type AccountErrorCode =
 	(typeof ACCOUNT_ERROR_CODES)[keyof typeof ACCOUNT_ERROR_CODES];
 
-export const EXAM_INTERESTS = ["ielts", "toeic"] as const;
+/** Hướng học học viên được chọn ở wizard onboarding (TOEIC đã ngừng nhận mới). */
+export const EXAM_INTERESTS = ["ielts", "communication"] as const;
 export type ExamInterest = (typeof EXAM_INTERESTS)[number];
-
-export const IELTS_TARGET_BANDS = [
-	"5.0",
-	"5.5",
-	"6.0",
-	"6.5",
-	"7.0",
-	"7.5",
-	"8.0+",
+/** Mọi giá trị có thể nằm trong DB — gồm "toeic" của học viên onboarding trước đây. */
+export const STORED_EXAM_INTERESTS = [
+	"ielts",
+	"toeic",
+	"communication",
 ] as const;
+export type StoredExamInterest = (typeof STORED_EXAM_INTERESTS)[number];
+
 export const TOEIC_TARGET_SCORES = [
 	"450",
 	"550",
@@ -1949,6 +3597,21 @@ export const TOEIC_TARGET_SCORES = [
 	"850",
 	"990",
 ] as const;
+
+const TARGET_SCORE_OPTIONS: Record<StoredExamInterest, readonly string[]> = {
+	ielts: IELTS_TARGET_BANDS,
+	toeic: TOEIC_TARGET_SCORES,
+	communication: CEFR_TARGET_LEVELS,
+};
+
+/** Các giá trị targetScore hợp lệ theo hướng học (IELTS khi không xác định). */
+export function getTargetScoreOptions(
+	examInterest: string | null | undefined,
+): readonly string[] {
+	return examInterest && Object.hasOwn(TARGET_SCORE_OPTIONS, examInterest)
+		? TARGET_SCORE_OPTIONS[examInterest as StoredExamInterest]
+		: IELTS_TARGET_BANDS;
+}
 
 export const LEARNING_GOAL_OPTIONS = [
 	"study-abroad",
@@ -1990,20 +3653,29 @@ const onboardingPayloadBase = z.object({
 		.refine((goals) => new Set(goals).size === goals.length),
 	learningGoalsNote: z.string().trim().max(200).optional(),
 	dailyStudyHours: z.enum(DAILY_STUDY_HOUR_OPTIONS),
+	entryScore: entryScoreSchema,
 });
-export const studentOnboardingPayloadSchema = onboardingPayloadBase.superRefine(
-	(value, ctx) => {
-		const allowed =
-			value.examInterest === "ielts" ? IELTS_TARGET_BANDS : TOEIC_TARGET_SCORES;
-		if (!(allowed as readonly string[]).includes(value.targetScore)) {
+export const studentOnboardingStructureSchema =
+	onboardingPayloadBase.superRefine((value, ctx) => {
+		const allowed = getTargetScoreOptions(value.examInterest);
+		if (!allowed.includes(value.targetScore)) {
 			ctx.addIssue({
 				code: "custom",
 				path: ["targetScore"],
 				message: `targetScore must be one of ${allowed.join(", ")}`,
 			});
 		}
-	},
-);
+	});
+export const studentOnboardingPayloadSchema =
+	studentOnboardingStructureSchema.superRefine((value, ctx) => {
+		for (const issue of validateOnboardingConsistency(value)) {
+			ctx.addIssue({
+				code: "custom",
+				path: [issue.field],
+				message: issue.message,
+			});
+		}
+	});
 export type StudentOnboardingPayload = z.infer<
 	typeof studentOnboardingPayloadSchema
 >;
@@ -2021,6 +3693,7 @@ export const studentMeSchema = z.object({
 		examInterest: z.string().nullable().catch(null),
 		currentLevel: z.string().nullable().catch(null),
 		targetScore: z.string().nullable().catch(null),
+		entryScore: z.string().nullable().catch(null),
 		learningGoals: z
 			.array(z.enum(LEARNING_GOAL_OPTIONS))
 			.nullable()
@@ -2036,14 +3709,18 @@ export type StudentMe = z.infer<typeof studentMeSchema>;
 export const studentNextSessionSchema = z.object({
 	date: z.string(),
 	time: z.string(),
+	dur: z.number().int().positive().optional(),
 	topic: z.string(),
+	hasZoom: z.boolean().optional(),
+	joinUrl: z.string().nullable().optional(),
 });
 export type StudentNextSession = z.infer<typeof studentNextSessionSchema>;
 
 /** Giáo viên phụ trách lớp = giáo viên sở hữu org (membership role 'teacher' sớm nhất). */
 export const studentTeacherSchema = z.object({
 	name: z.string(),
-	email: z.string(),
+	/** Không trả email đăng nhập cá nhân của giáo viên; `.catch("")` giữ tương thích ngược khi payload lược bớt hoặc truyền null. */
+	email: z.string().catch(""),
 	image: z.string().nullable().catch(null),
 });
 export type StudentTeacher = z.infer<typeof studentTeacherSchema>;
@@ -2051,12 +3728,13 @@ export type StudentTeacher = z.infer<typeof studentTeacherSchema>;
 export const studentClassSchema = z.object({
 	id: z.string(),
 	name: z.string(),
+	type: z.enum(CLASS_TYPES).catch("ielts"),
 	level: z.string(),
 	mode: z.string(),
 	schedule: z.string(),
 	sessionsDone: z.number().int(),
 	sessionsTotal: z.number().int(),
-	status: z.string(),
+	status: z.enum(CLASS_STATUSES).catch("active"),
 	nextSession: studentNextSessionSchema.nullable(),
 	/**
 	 * Enrollment của học viên trong lớp này. 'invited' = giáo viên đã thêm vào
@@ -2101,6 +3779,28 @@ export const studentAssignmentSchema = z.object({
 	dueAt: z.string().nullable().optional(),
 	/** #574: đề tự chấm có kèm phần Writing chờ giáo viên chấm. */
 	hasWriting: z.boolean().optional(),
+	/** Ngày buổi học (yyyy-mm-dd) gắn với bài tập nếu giáo viên chọn buổi; null/vắng = bài tập cấp lớp. */
+	sessionDate: z.string().nullable().optional(),
+	/** ID lượt gán bộ đề tự học (`class_study_pack.id`); null/vắng = bài tập homework giao tay. */
+	classStudyPackId: z.string().nullable().optional(),
+	/** Tiêu đề bộ đề tự học gắn với bài tập này. */
+	studyPackTitle: z.string().nullable().optional(),
+	/** Trạng thái bộ đề tự học (`active` | `cancelled`). */
+	studyPackStatus: z.enum(["active", "cancelled"]).nullable().optional(),
+	/** ISO datetime mở bài dự kiến (`class_assignment.available_at`). */
+	availableAt: z.string().nullable().optional(),
+	/** Thứ tự ngày (1-based) trong bộ đề tự học. */
+	studyPackDayIndex: z.number().int().positive().nullable().optional(),
+	/** Thứ tự bài trong cùng ngày của bộ đề tự học (0-based). */
+	studyPackPosition: z.number().int().min(0).nullable().optional(),
+	/** Loại lớp chứa bài tập ("ielts" | "communication"); optional cho tương thích ngược. */
+	classType: z.enum(CLASS_TYPES).optional(),
+	/** Thang chấm của bài tập ("ielts" | "communication_100"); optional cho tương thích ngược. */
+	gradeScale: z.enum(GRADING_SCALES).optional(),
+	/** Điểm tổng Giao tiếp (0–100) khi lớp Giao tiếp chấm theo thang 100. */
+	gradeScore: z.number().nullable().optional(),
+	/** Điểm từng tiêu chí thang 100 khi lớp Giao tiếp chấm theo thang 100. */
+	gradeCriteria: z.record(z.string(), z.number()).nullable().optional(),
 });
 export type StudentAssignment = z.infer<typeof studentAssignmentSchema>;
 
@@ -2114,6 +3814,36 @@ export const studentOverviewSchema = z.object({
 });
 export type StudentOverview = z.infer<typeof studentOverviewSchema>;
 
+export const RECORDING_RETENTION_DAYS = 90;
+
+export const RECORDING_STATUSES = [
+	"none",
+	"pending",
+	"ready",
+	"failed",
+	"expired",
+] as const;
+export type RecordingStatus = (typeof RECORDING_STATUSES)[number];
+
+export const RECORDING_SOURCES = ["r2", "external"] as const;
+export type RecordingSource = (typeof RECORDING_SOURCES)[number];
+
+export const RECORDING_ZOOM_TRASH_STATUSES = [
+	"none",
+	"pending",
+	"trashed",
+	"failed",
+] as const;
+export type RecordingZoomTrashStatus =
+	(typeof RECORDING_ZOOM_TRASH_STATUSES)[number];
+
+export const RECORDING_ERROR_CODES = {
+	DISABLED: "RECORDINGS_DISABLED",
+	EXPIRED: "RECORDING_EXPIRED",
+	NOT_FOUND: "RECORDING_NOT_FOUND",
+	LOCKED: "RECORDING_LOCKED",
+} as const;
+
 /** Buổi học của chính học viên trong lớp (GET /api/student/classes/:classId). */
 export const studentClassLessonSchema = z.object({
 	id: z.string(),
@@ -2124,7 +3854,38 @@ export const studentClassLessonSchema = z.object({
 	time: z.string(),
 	dur: z.number().int(),
 	status: z.string(),
+	/** #948: chi tiết điểm danh & buổi bù cho Student Portal (KHÔNG bao giờ chứa `attendanceNote`). */
+	attendance: attendanceStatusSchema.nullable().optional(),
+	absenceShiftedToDate: z
+		.string()
+		.regex(/^\d{4}-\d{2}-\d{2}$/)
+		.nullable()
+		.optional(),
+	makeupFromDate: z
+		.string()
+		.regex(/^\d{4}-\d{2}-\d{2}$/)
+		.nullable()
+		.optional(),
 	topic: z.string(),
+	hasZoom: z.boolean().optional(),
+	joinUrl: z.string().nullable().optional(),
+	recordingUrl: z.string().nullable().optional(),
+	recordingPassword: z.string().nullable().optional(),
+	recordingStatus: z.enum(RECORDING_STATUSES).optional(),
+	recordingSource: z.enum(RECORDING_SOURCES).optional(),
+	recordingExpiresAt: z.string().nullable().optional(),
+	hasRecordingVideo: z.boolean().optional(),
+	/** Metadata giáo trình ánh xạ theo buổi N ↔ bài N (optional cho tương thích ngược). */
+	moduleId: z.string().nullable().optional(),
+	moduleTitle: z.string().nullable().optional(),
+	syllabusTitle: z.string().nullable().optional(),
+	objectives: z.string().nullable().optional(),
+	lessonKind: z.string().nullable().optional(),
+	lectureCount: z.number().int().min(0).optional(),
+	/** Số tài liệu mở rộng của buổi (`lesson_material.category = "homework"`, giữ tên trường cũ để tương thích ngược). */
+	homeworkCount: z.number().int().min(0).optional(),
+	/** Số bài tập tương tác được giao gắn buổi (`class_assignment.sessionDate`). */
+	assignmentCount: z.number().int().min(0).optional(),
 });
 export type StudentClassLesson = z.infer<typeof studentClassLessonSchema>;
 
@@ -2142,12 +3903,91 @@ export type StudentScheduleResponse = z.infer<
 	typeof studentScheduleResponseSchema
 >;
 
+export const studentClassSyllabusModuleSchema = z.object({
+	id: z.string(),
+	title: z.string(),
+	description: z.string(),
+});
+export type StudentClassSyllabusModule = z.infer<
+	typeof studentClassSyllabusModuleSchema
+>;
+
+export const studentClassSyllabusSummarySchema = z.object({
+	name: z.string(),
+	description: z.string(),
+	modules: z.array(studentClassSyllabusModuleSchema),
+});
+export type StudentClassSyllabusSummary = z.infer<
+	typeof studentClassSyllabusSummarySchema
+>;
+
 export const studentClassDetailSchema = z.object({
 	class: studentClassSchema.extend({ startDate: z.string() }),
 	lessons: z.array(studentClassLessonSchema),
 	assignments: z.array(studentAssignmentSchema),
+	/** Cấu trúc giáo trình gắn với lớp (null = lớp chưa gắn giáo trình; optional cho tương thích server cũ). */
+	syllabus: studentClassSyllabusSummarySchema.nullable().optional(),
 });
 export type StudentClassDetail = z.infer<typeof studentClassDetailSchema>;
+
+/** Whitelist trường giáo trình an toàn cho học viên (không có ghi chú nội bộ hay trạng thái giáo viên). */
+export const studentSessionCurriculumSchema = z.object({
+	syllabusName: z.string(),
+	moduleId: z.string(),
+	moduleTitle: z.string(),
+	title: z.string(),
+	objectives: z.string(),
+	kind: z.string(),
+});
+export type StudentSessionCurriculum = z.infer<
+	typeof studentSessionCurriculumSchema
+>;
+
+/** Shape runtime của tài liệu buổi trong response chi tiết buổi (khớp `StudentLessonMaterialView`, không tạo vòng import runtime với `material-contracts.ts`). */
+const studentSessionMaterialItemSchema: z.ZodType<StudentLessonMaterialView> =
+	z.object({
+		id: z.string(),
+		title: z.string(),
+		description: z.string(),
+		kind: z.enum(["file", "link", "media"]),
+		url: z.string().nullable(),
+		mimeType: z.string().nullable(),
+		sizeBytes: z.number().nullable(),
+		originalName: z.string().nullable(),
+		position: z.number().int(),
+		category: z.enum(["lecture", "homework"]).optional(),
+		sourceTitle: z.string().nullable().optional(),
+		sourcePageStart: z.number().int().nullable().optional(),
+		sourcePageEnd: z.number().int().nullable().optional(),
+	});
+
+/** Chi tiết một buổi học của học viên (GET /api/student/classes/:classId/sessions/:date). */
+export const studentSessionDetailResponseSchema = z.object({
+	class: z.object({
+		id: z.string(),
+		name: z.string(),
+		type: z.enum(CLASS_TYPES).catch("ielts"),
+		level: z.string(),
+		mode: z.string(),
+		status: z.enum(CLASS_STATUSES).catch("active"),
+		teacher: studentTeacherSchema.nullable().catch(null),
+	}),
+	session: studentClassLessonSchema.extend({
+		sessionNumber: z.number().int().min(1).nullable(),
+		totalTeachingSessions: z.number().int().min(0),
+	}),
+	curriculum: studentSessionCurriculumSchema.nullable(),
+	lectures: z.array(studentSessionMaterialItemSchema),
+	/** Tài liệu mở rộng của buổi (`lesson_material.category = "homework"`, giữ tên trường cũ để tương thích ngược). */
+	homeworkMaterials: z.array(studentSessionMaterialItemSchema),
+	/** Danh sách bài tập tương tác được giáo viên giao gắn buổi (`class_assignment.sessionDate`). */
+	assignments: z.array(studentAssignmentSchema),
+	prevSessionDate: z.string().nullable(),
+	nextSessionDate: z.string().nullable(),
+});
+export type StudentSessionDetailResponse = z.infer<
+	typeof studentSessionDetailResponseSchema
+>;
 
 /** Roster "Bạn cùng lớp" — CHỈ tên + chữ tắt, không bao giờ trả
  * email/band/học phí/điểm (quy ước quyền riêng lớp học #378). */
@@ -2166,6 +4006,28 @@ export type ClassmatesResponse = z.infer<typeof classmatesResponseSchema>;
 
 /** Số đề mỗi trang catalog (design-v2 SkillCatalog PER=12). */
 export const PRACTICE_CATALOG_PAGE_SIZE = 12;
+
+/** Trần độ dài mỗi tham số filter/query của catalog tự luyện. */
+export const PRACTICE_FILTER_MAX_LENGTH = 200;
+
+/** Trần số trang hợp lệ cho catalog tự luyện — chặn tràn int64 OFFSET. */
+export const PRACTICE_CATALOG_MAX_PAGE = 100_000;
+
+/**
+ * Parse tham số `page` của catalog tự luyện thành số nguyên dương trong
+ * `1..PRACTICE_CATALOG_MAX_PAGE`. Trả về `null` khi vắng, sai định dạng,
+ * có số 0 ở đầu, hoặc vượt ngưỡng an toàn.
+ */
+export function parsePracticePageParam(raw: string | undefined): number | null {
+	if (raw === undefined || !/^[1-9]\d*$/.test(raw)) {
+		return null;
+	}
+	const parsed = Number(raw);
+	if (!Number.isSafeInteger(parsed) || parsed > PRACTICE_CATALOG_MAX_PAGE) {
+		return null;
+	}
+	return parsed;
+}
 
 /** Kết quả gần nhất của CHÍNH học viên này với một đề luyện tập. `score`
  * là chuỗi hiển thị sẵn ("8/13" tự chấm, "Band 6.5" đã chấm Writing/
@@ -2202,13 +4064,25 @@ export const practiceCatalogItemSchema = z
 	.strict();
 export type PracticeCatalogItem = z.infer<typeof practiceCatalogItemSchema>;
 
-/** GET /api/student/practice?skill=&collection=&q=&page= — phân trang 12. */
+/** Bộ facet toàn catalog (độc lập trang và bộ lọc đang chọn) — opt-in qua `?facets=1`. */
+export const practiceCatalogFacetsSchema = z
+	.object({
+		collections: z.array(z.string()),
+		types: z.array(z.string()),
+		parts: z.array(z.string()),
+		bands: z.array(z.string()),
+	})
+	.strict();
+export type PracticeCatalogFacets = z.infer<typeof practiceCatalogFacetsSchema>;
+
+/** GET /api/student/practice?skill=&collection=&part=&type=&band=&q=&page=&facets=1 — phân trang 12. */
 export const practiceCatalogResponseSchema = z
 	.object({
 		items: z.array(practiceCatalogItemSchema),
 		page: z.number().int().min(1),
 		pages: z.number().int().min(1),
 		total: z.number().int().min(0),
+		facets: practiceCatalogFacetsSchema.optional(),
 	})
 	.strict();
 export type PracticeCatalogResponse = z.infer<
@@ -2353,6 +4227,27 @@ export type QuizEssayPatch = z.infer<typeof quizEssayPatchSchema>;
 export const QUIZ_MEDIA_MAX_BYTES = 50 * 1024 * 1024;
 export const QUIZ_MEDIA_NAME_MAX = 200;
 
+/** Tổng số file bài nói Speaking tối đa cho mỗi attempt. */
+export const SPEAKING_MEDIA_MAX_FILES = 10;
+/** Trần file audio Speaking (đầu vào client, sau tách video, và upload POST/PUT /media — 50 MB). */
+export const SPEAKING_AUDIO_MAX_BYTES = 50 * 1024 * 1024;
+/** Trần cứng OpenAI Audio Transcriptions (/v1/audio/transcriptions) & guard RAM Workers (25 MB). */
+export const SPEAKING_STT_MAX_BYTES = 25 * 1024 * 1024;
+/** Trần file video Speaking đầu vào trên trình duyệt học viên (200 MB). */
+export const SPEAKING_VIDEO_INPUT_MAX_BYTES = 200 * 1024 * 1024;
+/** Trần file video cho nhánh fallback Web Audio decode trên trình duyệt (100 MB). */
+export const SPEAKING_VIDEO_WEBAUDIO_FALLBACK_MAX_BYTES = 100 * 1024 * 1024;
+
+/** Mã lỗi chuẩn cho luồng upload/xoá/nộp bài nói Speaking của học viên. */
+export const STUDENT_MEDIA_ERROR_CODES = {
+	ATTEMPT_SUBMITTED: "ATTEMPT_SUBMITTED",
+	MEDIA_CONFLICT: "MEDIA_CONFLICT",
+	MEDIA_LIMIT_EXCEEDED: "MEDIA_LIMIT_EXCEEDED",
+	MEDIA_REQUIRED: "MEDIA_REQUIRED",
+} as const;
+export type StudentMediaErrorCode =
+	(typeof STUDENT_MEDIA_ERROR_CODES)[keyof typeof STUDENT_MEDIA_ERROR_CODES];
+
 /** Allowlist MIME bài nói → nhãn định dạng hiển thị. Server chỉ nhận
  * Content-Type trong map này; client chuẩn hoá theo đuôi file trước khi gửi
  * (`resolveQuizMediaType`). */
@@ -2383,12 +4278,57 @@ export const quizAttemptMediaSchema = z
 	.strict();
 export type QuizAttemptMedia = z.infer<typeof quizAttemptMediaSchema>;
 
+/** Phần tử bài nói Speaking có định danh & thứ tự ổn định (multi-upload). */
+export const quizAttemptMediaItemSchema = z
+	.object({
+		id: z.string(),
+		position: z.number().int().min(1),
+		name: z.string(),
+		type: z.string(),
+		size: z.number().int().min(0),
+		/** ISO datetime. */
+		uploadedAt: z.string(),
+	})
+	.strict();
+export type QuizAttemptMediaItem = z.infer<typeof quizAttemptMediaItemSchema>;
+
+/** Response 201 của POST /api/student/attempts/:attemptId/media. */
+export const quizMediaItemUploadResponseSchema = z
+	.object({
+		item: quizAttemptMediaItemSchema,
+		/** Mirror file đầu tiên (giữ đồng bộ cache/legacy consumers). */
+		media: quizAttemptMediaSchema,
+		count: z.number().int().min(1).max(SPEAKING_MEDIA_MAX_FILES),
+	})
+	.strict();
+export type QuizMediaItemUploadResponse = z.infer<
+	typeof quizMediaItemUploadResponseSchema
+>;
+
+/** Response 200 của DELETE /api/student/attempts/:attemptId/media/:mediaId. */
+export const quizMediaItemDeleteResponseSchema = z
+	.object({
+		ok: z.literal(true),
+		/** Mirror file đầu tiên còn lại, hoặc null nếu đã xoá hết. */
+		media: quizAttemptMediaSchema.nullable(),
+		count: z.number().int().min(0).max(SPEAKING_MEDIA_MAX_FILES),
+	})
+	.strict();
+export type QuizMediaItemDeleteResponse = z.infer<
+	typeof quizMediaItemDeleteResponseSchema
+>;
+
 /** Nhận xét giáo viên cho bài Writing/Speaking — plain text. */
 export const QUIZ_FEEDBACK_MAX = 5000;
+export const gradingScaleSchema = z.enum(GRADING_SCALES);
 /** Điểm một tiêu chí IELTS: 0–9, bước 0.5. */
 export const bandScoreSchema = z
 	.number()
 	.refine(isBandStep, "band step 0.5 in 0..9");
+/** Điểm một tiêu chí Giao tiếp: số nguyên 0–100. */
+export const communicationScoreSchema = z
+	.number()
+	.refine(isCommunicationScore, "communication score integer 0..100");
 
 /**
  * Chấm nháp AI Writing/Speaking (TOS-30 #478). Trạng thái của bảng
@@ -2436,6 +4376,8 @@ export const aiGradingDraftViewSchema = z
 		errorCode: z.string().nullable(),
 		/** ISO datetime "Chốt trả bài"; null khi chưa publish. */
 		publishedAt: z.string().nullable(),
+		/** Thang chấm của draft ("ielts" | "communication_100"); optional khi là IELTS để giữ nguyên payload cũ. */
+		gradeScale: gradingScaleSchema.optional(),
 	})
 	.strict();
 export type AiGradingDraftView = z.infer<typeof aiGradingDraftViewSchema>;
@@ -2447,7 +4389,7 @@ export const aiDraftPatchSchema = z
 	.object({
 		scores: z.record(z.string(), z.number()),
 		feedback: z.string().max(QUIZ_FEEDBACK_MAX),
-		version: z.number().int().min(1),
+		version: z.number().int().min(0).optional(),
 	})
 	.strict();
 export type AiDraftPatch = z.infer<typeof aiDraftPatchSchema>;
@@ -2468,6 +4410,77 @@ export const speakingGradeScoresSchema = z
 		pronunciation: bandScoreSchema,
 	})
 	.strict();
+export const writingCommunicationScoresSchema = z
+	.object({
+		task: communicationScoreSchema,
+		coherence: communicationScoreSchema,
+		lexical: communicationScoreSchema,
+		grammar: communicationScoreSchema,
+	})
+	.strict();
+export const speakingCommunicationScoresSchema = z
+	.object({
+		fluency: communicationScoreSchema,
+		lexical: communicationScoreSchema,
+		grammar: communicationScoreSchema,
+		pronunciation: communicationScoreSchema,
+	})
+	.strict();
+export const GRADING_FEEDBACK_AUDIO_ERROR_CODES = {
+	MEDIA_STORAGE_UNAVAILABLE: "MEDIA_STORAGE_UNAVAILABLE",
+	AUDIO_TOO_LARGE: "AUDIO_TOO_LARGE",
+	AUDIO_TOO_SHORT: "AUDIO_TOO_SHORT",
+	AUDIO_TOO_LONG: "AUDIO_TOO_LONG",
+	INVALID_AUDIO_DURATION: "INVALID_AUDIO_DURATION",
+	UNSUPPORTED_AUDIO_TYPE: "UNSUPPORTED_AUDIO_TYPE",
+	SIZE_MISMATCH: "SIZE_MISMATCH",
+	FEEDBACK_AUDIO_CONFLICT: "FEEDBACK_AUDIO_CONFLICT",
+	FEEDBACK_AUDIO_LOCKED_PUBLISHED: "FEEDBACK_AUDIO_LOCKED_PUBLISHED",
+	FEEDBACK_AUDIO_DRAFT_NOT_FOUND: "FEEDBACK_AUDIO_DRAFT_NOT_FOUND",
+} as const;
+export type GradingFeedbackAudioErrorCode =
+	(typeof GRADING_FEEDBACK_AUDIO_ERROR_CODES)[keyof typeof GRADING_FEEDBACK_AUDIO_ERROR_CODES];
+
+export const gradingFeedbackAudioSchema = z
+	.object({
+		type: z.string(),
+		size: z.number().int().min(0),
+		durationSec: z
+			.number()
+			.int()
+			.min(0)
+			.max(GRADING_FEEDBACK_AUDIO_MAX_DURATION_SEC)
+			.nullable(),
+		/** ISO datetime lần tải bản ghi lên server. */
+		uploadedAt: z.string(),
+	})
+	.strict();
+export type GradingFeedbackAudio = z.infer<typeof gradingFeedbackAudioSchema>;
+
+export const gradingFeedbackAudioDraftViewSchema = z
+	.object({
+		action: z.enum(["replace", "delete"]),
+		audio: gradingFeedbackAudioSchema.nullable(),
+		version: z.number().int().min(1),
+		updatedAt: z.string(),
+	})
+	.strict();
+export type GradingFeedbackAudioDraftView = z.infer<
+	typeof gradingFeedbackAudioDraftViewSchema
+>;
+
+export const gradingFeedbackAudioUploadResponseSchema = z
+	.object({
+		draft: gradingFeedbackAudioDraftViewSchema,
+	})
+	.strict();
+
+export const gradingFeedbackAudioDeleteResponseSchema = z
+	.object({
+		draft: gradingFeedbackAudioDraftViewSchema.nullable(),
+	})
+	.strict();
+
 /** POST /api/grading/:attemptId/grade — scores validate theo skill ở server. */
 export const quizGradeInputSchema = z
 	.object({
@@ -2477,6 +4490,8 @@ export const quizGradeInputSchema = z
 		 * có draft AI (thiếu → 409 E-011); bài chấm tay cũ không draft thì bỏ
 		 * qua. Đặt ở đây thay vì schema riêng để giữ shape POST /grade. */
 		version: z.number().int().min(1).optional(),
+		feedbackAudioAction: z.enum(["keep", "commit_draft", "delete"]).optional(),
+		feedbackAudioVersion: z.number().int().min(1).nullable().optional(),
 	})
 	.strict();
 export type QuizGradeInput = z.infer<typeof quizGradeInputSchema>;
@@ -2488,15 +4503,411 @@ export const quizAttemptGradeSchema = z
 		feedback: z.string(),
 		/** ISO datetime lần lưu gần nhất. */
 		gradedAt: z.string(),
+		/** Thang chấm ("ielts" | "communication_100"); optional khi là IELTS để giữ nguyên wire cũ. */
+		scale: gradingScaleSchema.optional(),
+		/** Bản ghi âm nhận xét giáo viên đã công bố; optional để giữ tương thích ngược wire cũ. */
+		feedbackAudio: gradingFeedbackAudioSchema.optional(),
 	})
 	.strict();
 export type QuizAttemptGrade = z.infer<typeof quizAttemptGradeSchema>;
+
+/**
+ * Gợi ý nhận xét tổng quan bằng AI (LMS-FB-18 / #1180 — Human-in-the-Loop).
+ * Dùng chung cho cả bài Placement (max 2000 ký tự) và bài Grading Writing/Speaking
+ * (thang IELTS & Giao tiếp 100, max 5000 ký tự). Endpoint tuyệt đối không mutate DB.
+ */
+export const COMMENT_SUGGESTION_TONES = [
+	"concise",
+	"detailed",
+	"encouraging",
+] as const;
+export type CommentSuggestionTone = (typeof COMMENT_SUGGESTION_TONES)[number];
+export const commentSuggestionToneSchema = z.enum(COMMENT_SUGGESTION_TONES);
+
+export const COMMENT_SUGGESTION_LANGUAGES = ["vi", "bilingual"] as const;
+export type CommentSuggestionLanguage =
+	(typeof COMMENT_SUGGESTION_LANGUAGES)[number];
+export const commentSuggestionLanguageSchema = z.enum(
+	COMMENT_SUGGESTION_LANGUAGES,
+);
+
+export const COMMENT_SUGGESTION_ERROR_CODES = {
+	DISABLED: "AI_COMMENT_DISABLED",
+	TIMEOUT: "AI_COMMENT_TIMEOUT",
+	FAILED: "AI_COMMENT_FAILED",
+	RATE_LIMITED: "AI_COMMENT_RATE_LIMITED",
+} as const;
+export type CommentSuggestionErrorCode =
+	(typeof COMMENT_SUGGESTION_ERROR_CODES)[keyof typeof COMMENT_SUGGESTION_ERROR_CODES];
+
+const PLACEMENT_SUGGEST_RUBRIC_SCORE = z
+	.number()
+	.finite()
+	.min(0)
+	.max(9)
+	.nullable()
+	.optional();
+
+const PLACEMENT_SUGGEST_CRITERION_COMMENT = z.string().max(1000).optional();
+
+export const placementCommentSuggestInputSchema = z
+	.object({
+		tone: commentSuggestionToneSchema.default("concise"),
+		language: commentSuggestionLanguageSchema.default("vi"),
+		writingRubric: z
+			.object({
+				task: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				coherence: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				lexical: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				grammar: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+			})
+			.strict()
+			.optional(),
+		writingScore: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+		writingCriterionComments: z
+			.object({
+				task: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				coherence: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				lexical: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				grammar: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+			})
+			.strict()
+			.optional(),
+		includeSpeaking: z.boolean().optional(),
+		speakingRubric: z
+			.object({
+				fluency: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				lexical: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				grammar: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				pronunciation: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+			})
+			.strict()
+			.nullable()
+			.optional(),
+		speakingScore: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+		speakingCriterionComments: z
+			.object({
+				fluency: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				lexical: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				grammar: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				pronunciation: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+			})
+			.strict()
+			.nullable()
+			.optional(),
+		recommendedCourse: z.string().max(200).nullable().optional(),
+		existingFeedback: z.string().max(2000).optional(),
+	})
+	.strict();
+export type PlacementCommentSuggestInput = z.input<
+	typeof placementCommentSuggestInputSchema
+>;
+export type PlacementCommentSuggestRequest = z.output<
+	typeof placementCommentSuggestInputSchema
+>;
+
+export const gradingCommentSuggestInputSchema = z
+	.object({
+		tone: commentSuggestionToneSchema.default("concise"),
+		language: commentSuggestionLanguageSchema.default("vi"),
+		scores: z
+			.record(z.string(), z.number().finite().min(0).max(100).nullable())
+			.optional(),
+		existingFeedback: z.string().max(QUIZ_FEEDBACK_MAX).optional(),
+	})
+	.strict();
+export type GradingCommentSuggestInput = z.input<
+	typeof gradingCommentSuggestInputSchema
+>;
+export type GradingCommentSuggestRequest = z.output<
+	typeof gradingCommentSuggestInputSchema
+>;
+
+export const commentSuggestionResponseSchema = z
+	.object({
+		comment: z.string().min(1),
+		tone: commentSuggestionToneSchema,
+		language: commentSuggestionLanguageSchema,
+		model: z.string().min(1).optional(),
+		truncated: z.boolean().optional(),
+	})
+	.strict();
+export type CommentSuggestionResponse = z.infer<
+	typeof commentSuggestionResponseSchema
+>;
+
+/**
+ * Chuẩn hóa nhận xét AI trả về: bỏ ký tự điều khiển (giữ `\n`), gộp dòng trống
+ * thừa và cắt an toàn trong giới hạn `maxLength` tại ranh giới câu/từ hợp lý.
+ */
+export function normalizeSuggestedComment(
+	raw: string,
+	maxLength: number,
+): { comment: string; truncated: boolean } {
+	let cleaned = "";
+	const normalizedNewlines = raw.replace(/\r\n?/g, "\n");
+	for (let i = 0; i < normalizedNewlines.length; i += 1) {
+		const code = normalizedNewlines.charCodeAt(i);
+		if (code === 0x0a || code === 0x09 || (code >= 0x20 && code !== 0x7f)) {
+			cleaned += normalizedNewlines[i];
+		}
+	}
+	cleaned = cleaned
+		.replace(/[ \t]+\n/g, "\n")
+		.replace(/\n{3,}/g, "\n\n")
+		.trim();
+
+	if (maxLength <= 0) {
+		return { comment: "", truncated: cleaned.length > 0 };
+	}
+	if (cleaned.length <= maxLength) {
+		return { comment: cleaned, truncated: false };
+	}
+	if (maxLength === 1) {
+		return { comment: "…", truncated: true };
+	}
+	const budget = maxLength - 1;
+	let slice = cleaned.slice(0, budget).trimEnd();
+	const lastSentenceEnd = Math.max(
+		slice.lastIndexOf(". "),
+		slice.lastIndexOf("! "),
+		slice.lastIndexOf("? "),
+		slice.lastIndexOf("\n"),
+	);
+	if (lastSentenceEnd >= Math.floor(budget * 0.6)) {
+		slice = slice.slice(0, lastSentenceEnd + 1).trimEnd();
+	} else {
+		const lastSpace = slice.lastIndexOf(" ");
+		if (lastSpace >= Math.floor(budget * 0.7)) {
+			slice = slice.slice(0, lastSpace).trimEnd();
+		}
+	}
+	const result = `${slice}…`;
+	return {
+		comment: result.length <= maxLength ? result : cleaned.slice(0, maxLength),
+		truncated: true,
+	};
+}
 
 /** Highlight + ghi chú giáo viên trên essay Writing (#332). Offset là index
  * UTF-16 (String.slice) trên essay đã nộp — essay đóng băng sau nộp. */
 export const QUIZ_ANNOTATION_NOTE_MAX = 1000;
 export const QUIZ_ANNOTATIONS_MAX = 200;
 export const QUIZ_ANNOTATION_SPAN_MAX = 1000;
+
+// ─── Speaking Transcript, Grammar Highlights & Idea Expansion ───────────────
+
+export const SPEAKING_ANALYSIS_STATUSES = [
+	"processing",
+	"transcribed",
+	"ready",
+	"failed",
+] as const;
+export type SpeakingAnalysisStatus =
+	(typeof SPEAKING_ANALYSIS_STATUSES)[number];
+
+export const SPEAKING_ANALYSIS_ERROR_CODES = {
+	DISABLED: "SPEAKING_ANALYSIS_DISABLED",
+	MEDIA_MISSING: "SPEAKING_ANALYSIS_MEDIA_MISSING",
+	MEDIA_TOO_LARGE: "SPEAKING_ANALYSIS_MEDIA_TOO_LARGE",
+	UNSUPPORTED_MEDIA: "SPEAKING_ANALYSIS_UNSUPPORTED_MEDIA",
+	NO_AUDIO_TRACK: "SPEAKING_ANALYSIS_NO_AUDIO_TRACK",
+	AUDIO_EXTRACT_FAILED: "SPEAKING_ANALYSIS_AUDIO_EXTRACT_FAILED",
+	AUDIO_TOO_LARGE: "SPEAKING_ANALYSIS_AUDIO_TOO_LARGE",
+	NO_TRANSCRIPT: "SPEAKING_ANALYSIS_NO_TRANSCRIPT",
+	TIMEOUT: "SPEAKING_ANALYSIS_TIMEOUT",
+	FAILED: "SPEAKING_ANALYSIS_FAILED",
+	RATE_LIMITED: "SPEAKING_ANALYSIS_RATE_LIMITED",
+	LOCKED: "SPEAKING_ANALYSIS_LOCKED",
+} as const;
+export type SpeakingAnalysisErrorCode =
+	(typeof SPEAKING_ANALYSIS_ERROR_CODES)[keyof typeof SPEAKING_ANALYSIS_ERROR_CODES];
+
+const SPEAKING_ANALYSIS_RETRYABLE_ERROR_CODES = new Set<string>([
+	SPEAKING_ANALYSIS_ERROR_CODES.MEDIA_MISSING,
+	SPEAKING_ANALYSIS_ERROR_CODES.NO_TRANSCRIPT,
+	SPEAKING_ANALYSIS_ERROR_CODES.TIMEOUT,
+	SPEAKING_ANALYSIS_ERROR_CODES.FAILED,
+	SPEAKING_ANALYSIS_ERROR_CODES.RATE_LIMITED,
+]);
+
+export function isSpeakingAnalysisRetryableError(
+	code: string | null | undefined,
+): boolean {
+	return (
+		typeof code === "string" &&
+		SPEAKING_ANALYSIS_RETRYABLE_ERROR_CODES.has(code)
+	);
+}
+
+export const SPEAKING_GRAMMAR_CATEGORIES = [
+	"grammar",
+	"lexical",
+	"fluency",
+	"pronunciation",
+] as const;
+export type SpeakingGrammarCategory =
+	(typeof SPEAKING_GRAMMAR_CATEGORIES)[number];
+
+export const SPEAKING_IDEA_CATEGORIES = [
+	"expand",
+	"example",
+	"follow_up",
+	"vocabulary",
+	"structure",
+] as const;
+export type SpeakingIdeaCategory = (typeof SPEAKING_IDEA_CATEGORIES)[number];
+
+export const SPEAKING_ITEM_SOURCES = ["ai", "teacher"] as const;
+export type SpeakingItemSource = (typeof SPEAKING_ITEM_SOURCES)[number];
+
+export const SPEAKING_TRANSCRIPT_MAX = 40_000;
+export const SPEAKING_ANALYSIS_MIN_WORDS_FOR_AI = 15;
+export const SPEAKING_GRAMMAR_ISSUES_AI_MAX = 20;
+export const SPEAKING_GRAMMAR_ISSUES_MAX = 60;
+export const SPEAKING_IDEA_SUGGESTIONS_AI_MAX = 8;
+export const SPEAKING_IDEA_SUGGESTIONS_MAX = 20;
+export const SPEAKING_QUOTE_MAX = 300;
+export const SPEAKING_CORRECTION_MAX = 300;
+export const SPEAKING_EXPLANATION_MAX = 600;
+export const SPEAKING_IDEA_TITLE_MAX = 160;
+export const SPEAKING_IDEA_GAP_MAX = 400;
+export const SPEAKING_IDEA_SUGGESTION_MAX = 800;
+export const SPEAKING_IDEA_SAMPLE_MAX = 400;
+
+export const speakingGrammarIssueSchema = z
+	.object({
+		id: z.string().trim().min(1).max(64),
+		category: z.enum(SPEAKING_GRAMMAR_CATEGORIES).default("grammar"),
+		quote: z.string().trim().min(1).max(SPEAKING_QUOTE_MAX),
+		start: z.number().int().min(0).nullable().default(null),
+		end: z.number().int().min(1).nullable().default(null),
+		correction: z.string().max(SPEAKING_CORRECTION_MAX).default(""),
+		explanation: z.string().max(SPEAKING_EXPLANATION_MAX).default(""),
+		source: z.enum(SPEAKING_ITEM_SOURCES).default("ai"),
+	})
+	.strict()
+	.refine(
+		(v) =>
+			(v.start === null && v.end === null) ||
+			(v.start !== null && v.end !== null && v.end > v.start),
+		"start and end must both be null or form a valid non-empty span",
+	);
+export type SpeakingGrammarIssue = z.infer<typeof speakingGrammarIssueSchema>;
+
+export const speakingIdeaSuggestionSchema = z
+	.object({
+		id: z.string().trim().min(1).max(64),
+		category: z.enum(SPEAKING_IDEA_CATEGORIES).default("expand"),
+		title: z.string().trim().min(1).max(SPEAKING_IDEA_TITLE_MAX),
+		currentGap: z.string().max(SPEAKING_IDEA_GAP_MAX).default(""),
+		suggestion: z.string().trim().min(1).max(SPEAKING_IDEA_SUGGESTION_MAX),
+		samplePhrase: z.string().max(SPEAKING_IDEA_SAMPLE_MAX).default(""),
+		targetQuote: z
+			.string()
+			.trim()
+			.min(1)
+			.max(SPEAKING_QUOTE_MAX)
+			.nullable()
+			.default(null),
+		start: z.number().int().min(0).nullable().default(null),
+		end: z.number().int().min(1).nullable().default(null),
+		source: z.enum(SPEAKING_ITEM_SOURCES).default("ai"),
+	})
+	.strict()
+	.refine(
+		(v) =>
+			(v.start === null && v.end === null) ||
+			(v.start !== null && v.end !== null && v.end > v.start),
+		"start and end must both be null or form a valid non-empty span",
+	)
+	.refine(
+		(v) => v.targetQuote !== null || (v.start === null && v.end === null),
+		"start and end must be null when targetQuote is null",
+	);
+export type SpeakingIdeaSuggestion = z.infer<
+	typeof speakingIdeaSuggestionSchema
+>;
+
+export const SPEAKING_ANALYSIS_SKIPPED_REASONS = [
+	"media_too_large",
+	"unsupported_media",
+	"no_audio_track",
+	"audio_extract_failed",
+	"no_transcript",
+	"failed",
+] as const;
+export type SpeakingAnalysisSkippedReason =
+	(typeof SPEAKING_ANALYSIS_SKIPPED_REASONS)[number];
+
+export const speakingAnalysisSkippedFileSchema = z
+	.object({
+		mediaId: z.string(),
+		position: z.number().int().min(1),
+		ordinal: z.number().int().min(1),
+		name: z.string(),
+		size: z.number().int().min(0),
+		reason: z.enum(SPEAKING_ANALYSIS_SKIPPED_REASONS),
+	})
+	.strict();
+export type SpeakingAnalysisSkippedFile = z.infer<
+	typeof speakingAnalysisSkippedFileSchema
+>;
+
+export const speakingTranscriptAnalysisViewSchema = z
+	.object({
+		status: z.enum(SPEAKING_ANALYSIS_STATUSES),
+		transcript: z.string(),
+		wordCount: z.number().int().min(0),
+		grammarIssues: z.array(speakingGrammarIssueSchema),
+		ideaSuggestions: z.array(speakingIdeaSuggestionSchema),
+		errorCode: z.string().nullable(),
+		transcribeModel: z.string().nullable().optional(),
+		analysisModel: z.string().nullable().optional(),
+		startedAt: z.string(),
+		completedAt: z.string().nullable(),
+		updatedAt: z.string(),
+		skippedFiles: z.array(speakingAnalysisSkippedFileSchema).optional(),
+	})
+	.strict();
+export type SpeakingTranscriptAnalysisView = z.infer<
+	typeof speakingTranscriptAnalysisViewSchema
+>;
+
+export const speakingAnalysisTriggerInputSchema = z
+	.object({
+		mode: z.enum(["reanalyze", "full"]).default("reanalyze"),
+	})
+	.strict();
+export type SpeakingAnalysisTriggerInput = z.input<
+	typeof speakingAnalysisTriggerInputSchema
+>;
+
+export const speakingAnalysisPatchInputSchema = z
+	.object({
+		grammarIssues: z
+			.array(
+				speakingGrammarIssueSchema.refine(
+					(v) =>
+						v.correction.trim().length > 0 || v.explanation.trim().length > 0,
+					"grammar issue requires correction or explanation",
+				),
+			)
+			.max(SPEAKING_GRAMMAR_ISSUES_MAX)
+			.optional(),
+		ideaSuggestions: z
+			.array(speakingIdeaSuggestionSchema)
+			.max(SPEAKING_IDEA_SUGGESTIONS_MAX)
+			.optional(),
+	})
+	.strict()
+	.refine(
+		(v) => v.grammarIssues !== undefined || v.ideaSuggestions !== undefined,
+		"at least one field must be provided",
+	);
+export type SpeakingAnalysisPatchInput = z.infer<
+	typeof speakingAnalysisPatchInputSchema
+>;
 export const essayAnnotationSchema = z
 	.object({
 		id: z.string(),
@@ -2522,6 +4933,24 @@ export const essayAnnotationPatchSchema = z
 	.strict();
 export type EssayAnnotationPatch = z.infer<typeof essayAnnotationPatchSchema>;
 
+/** Một phần đề trong bài nộp Writing/Speaking nhiều phần (LMS-FB-17 / #1179). */
+export const teacherSubmissionPromptPartSchema = z
+	.object({
+		part: z.string(),
+		title: z.string().optional(),
+		prompt: z.string(),
+		imageUrl: z.string(),
+		cueTopic: z.string(),
+		cuePoints: z.string(),
+		note: z.string(),
+		intro: z.string().optional(),
+		wordBank: z.array(z.string()).optional(),
+	})
+	.strict();
+export type TeacherSubmissionPromptPart = z.infer<
+	typeof teacherSubmissionPromptPartSchema
+>;
+
 /** GET /api/grading/:attemptId — bài nộp Writing/Speaking cho giáo viên chấm. */
 export const teacherSubmissionSchema = z
 	.object({
@@ -2541,12 +4970,21 @@ export const teacherSubmissionSchema = z
 				cueTopic: z.string(),
 				cuePoints: z.string(),
 				note: z.string(),
+				intro: z.string().optional(),
+				wordBank: z.array(z.string()).optional(),
 			})
 			.strict(),
+		/** Danh sách đầy đủ các phần đề (không bị cắt bởi `.limit(1)` trên đề nhiều phần);
+		 * optional để tương thích ngược với payload cũ. */
+		promptParts: z.array(teacherSubmissionPromptPartSchema).optional(),
 		startedAt: z.string(),
 		submittedAt: z.string(),
 		essay: z.string().nullable(),
 		media: quizAttemptMediaSchema.nullable(),
+		mediaItems: z
+			.array(quizAttemptMediaItemSchema)
+			.max(SPEAKING_MEDIA_MAX_FILES)
+			.optional(),
 		grade: quizAttemptGradeSchema.nullable(),
 		/** Highlight + ghi chú trên essay (#332) — server luôn gửi; optional
 		 * để bundle mới + server cũ không throw. Speaking luôn `[]`. */
@@ -2567,6 +5005,16 @@ export const teacherSubmissionSchema = z
 			})
 			.strict()
 			.optional(),
+		/** Loại lớp ("communication" khi thuộc lớp Giao tiếp); optional để giữ nguyên payload IELTS. */
+		classType: z.enum(CLASS_TYPES).optional(),
+		/** Phương thức chấm của bài này ("communication_100" khi thuộc lớp Giao tiếp). */
+		gradingScale: gradingScaleSchema.optional(),
+		/** Transcript & phân tích Speaking cho giáo viên (chỉ serialize khi skill === "speaking"). */
+		speakingAnalysis: speakingTranscriptAnalysisViewSchema
+			.nullable()
+			.optional(),
+		/** Bản ghi âm nhận xét đang ở staging/nháp; chỉ serialize khi bài chưa publish và có dòng staging. */
+		feedbackAudioDraft: gradingFeedbackAudioDraftViewSchema.optional(),
 	})
 	.strict();
 export type TeacherSubmission = z.infer<typeof teacherSubmissionSchema>;
@@ -2592,6 +5040,8 @@ export const gradingQueueItemSchema = z
 		aiStatus: z.enum(AI_GRADING_STATUSES).nullable().optional(),
 		/** TOS-32: chế độ chấm nháp AI ("standard" | "quick"); `null` khi bài không có draft. */
 		aiGradingMode: z.enum(AI_GRADING_MODES).nullable().optional(),
+		/** Loại lớp ("communication" khi thuộc lớp Giao tiếp); optional để giữ nguyên payload IELTS. */
+		classType: z.enum(CLASS_TYPES).optional(),
 	})
 	.strict();
 export type GradingQueueItem = z.infer<typeof gradingQueueItemSchema>;
@@ -2604,27 +5054,65 @@ export const gradingQueueResponseSchema = z
 	.strict();
 export type GradingQueueResponse = z.infer<typeof gradingQueueResponseSchema>;
 
-/** Một ca học chưa điểm danh — nhóm (classId, time) của lesson hôm nay. */
+export const gradingQueueAutoScoreSchema = z
+	.object({
+		correctCount: z.number().int().min(0),
+		totalCount: z.number().int().min(0),
+	})
+	.strict();
+export type GradingQueueAutoScore = z.infer<typeof gradingQueueAutoScoreSchema>;
+
+/**
+ * GET /api/grading?includeAuto=1 — dòng hàng chờ mở rộng gồm cả 6 kỹ năng (#978).
+ * Giữ `gradingQueueItemSchema` v1 nguyên vẹn để tránh vỡ deploy skew `.strict()`.
+ */
+export const gradingQueueItemV2Schema = gradingQueueItemSchema
+	.omit({ skill: true })
+	.extend({
+		skill: z.enum(["writing", "speaking", ...AUTO_GRADABLE_SKILLS]),
+		autoScore: gradingQueueAutoScoreSchema.nullable().optional(),
+	})
+	.strict();
+export type GradingQueueItemV2 = z.infer<typeof gradingQueueItemV2Schema>;
+
+export const gradingQueueV2ResponseSchema = z
+	.object({
+		items: z.array(gradingQueueItemV2Schema),
+	})
+	.strict();
+export type GradingQueueV2Response = z.infer<
+	typeof gradingQueueV2ResponseSchema
+>;
+
+/** Một ca học chưa điểm danh — lớp dated có `date` (yyyy-mm-dd), lớp legacy bỏ qua `date`. */
 export const dashboardReminderItemSchema = z
 	.object({
 		classId: z.string(),
 		className: z.string(),
 		time: z.string(),
 		dur: z.number(),
+		date: z
+			.string()
+			.regex(/^\d{4}-\d{2}-\d{2}$/)
+			.optional(),
 	})
 	.strict();
 export type DashboardReminderItem = z.infer<typeof dashboardReminderItemSchema>;
 
 /** GET /api/dashboard/reminders — bộ đếm 3 thẻ "Việc cần làm hôm nay" (TOS-6,
- * issue #439). `tuition` vắng mặt khi scope không có quyền tài chính (TA),
- * không trả `null` hay số 0. `date` là yyyy-mm-dd giờ Việt Nam dùng cho link
- * `/attendance?date=`. */
+ * issue #439; mở rộng nợ quá hạn ở #959). `tuition` vắng mặt khi scope không
+ * có quyền tài chính (TA), không trả `null` hay số 0. `date` là yyyy-mm-dd giờ
+ * Việt Nam dùng cho link `/attendance?date=`. `today`, `overdue` và
+ * `items[].date` là optional để an toàn deploy skew 2 chiều với client `.strict()`
+ * (client mới opt-in qua `?v=2`). */
 export const dashboardRemindersResponseSchema = z
 	.object({
 		date: z.string(),
 		attendance: z
 			.object({
 				pending: z.number(),
+				today: z.number().int().min(0).optional(),
+				overdue: z.number().int().min(0).optional(),
 				items: z.array(dashboardReminderItemSchema),
 			})
 			.strict(),
@@ -2681,9 +5169,29 @@ export const studentQuizQuestionSchema = z
 		 * detail.type` (fallback kép). */
 		type: z.string().optional(),
 		pin: z.object({ x: z.number(), y: z.number() }).nullish(),
+		/** Khóa tập đáp án không thứ tự cho `mcq_many` — optional để tương thích ngược. */
+		answerSet: z.string().trim().min(1).max(20).nullish(),
+		/** Nghĩa tiếng Việt tham khảo cho từng câu shadowing — optional trên wire. */
+		translation: z.string().optional(),
 	})
 	.strict();
 export type StudentQuizQuestion = z.infer<typeof studentQuizQuestionSchema>;
+
+/** Nhóm câu hỏi gửi xuống màn làm bài học viên (giữ nguyên hướng dẫn + optionBank riêng từng nhóm). */
+export const studentQuizGroupSchema = z
+	.object({
+		id: z.string(),
+		type: z.string(),
+		instruction: z.string(),
+		startIndex: z.number().int().min(0),
+		count: z.number().int().min(1).max(40),
+		optionBank: z.array(z.string()).default([]),
+		answersInline: z.boolean().optional(),
+		splitContent: z.boolean().optional(),
+		dragDrop: z.boolean().optional(),
+	})
+	.strict();
+export type StudentQuizGroup = z.infer<typeof studentQuizGroupSchema>;
 
 /**
  * GET /api/student/assignments/:assignmentId/quiz — đề sạch cho take screen.
@@ -2695,27 +5203,45 @@ export type StudentQuizQuestion = z.infer<typeof studentQuizQuestionSchema>;
 export const studentQuizDetailSchema = z
 	.object({
 		assignmentId: z.string(),
+		/** ID lớp của lượt giao bài (null/undefined với đề tự luyện hoặc dữ liệu cũ — LMS-FB-29). */
+		classId: z.string().nullable().optional(),
 		title: z.string(),
 		due: z.string(),
 		/** ISO datetime hạn nộp (UTC, tính từ giờ VN lúc giao); null/undefined trên dữ liệu cũ hoặc bài tự luyện (#572, #587). */
 		dueAt: z.string().nullable().optional(),
+		/** Thời lượng làm bài (giây) của đề tự luyện; null = không giới hạn, undefined = không gửi (assignment/bundle cũ) (#880, #883). */
+		timeLimitSeconds: z.number().int().positive().nullable().optional(),
+		/** Số phần (slot) ghép trong đề tự luyện (#883). */
+		partsCount: z.number().int().min(1).optional(),
+		/** Bộ sưu tập nguồn của đề tự luyện (#883). */
+		collection: z.string().nullable().optional(),
+		/** Nhóm đề trong bộ sưu tập (#883). */
+		testGroup: z.string().nullable().optional(),
+		/** Mô tả đề tự luyện (rich-text HTML từ thư viện/giáo viên) (#883). */
+		description: z.string().nullable().optional(),
 		skill: z.string(),
 		part: z.string(),
 		type: z.string(),
 		band: z.string(),
+		level: z.string().optional(),
 		intro: z.string(),
 		prompt: z.string(),
 		passage: z.string(),
 		cueTopic: z.string(),
 		cuePoints: z.string(),
 		audioName: z.string(),
+		hasAudio: z.boolean().optional(),
 		imageUrl: z.string(),
 		optionBank: z.array(z.string()),
+		/** Ngân hàng cụm từ gợi ý (Word Bank) của đề Speaking — chỉ gửi khi khác rỗng. */
+		wordBank: z.array(z.string()).optional(),
 		/** "Hướng dẫn thêm" của giáo viên — CHỈ có với đề Speaking (#305):
 		 * đề Speaking không có answer key nên note là hướng dẫn cho học viên;
 		 * đề tự chấm vẫn giữ kín note tới sau khi nộp (RT#6). */
 		note: z.string().optional(),
 		questions: z.array(studentQuizQuestionSchema),
+		/** Nhóm câu hỏi có cấu trúc từ thư viện đề — giữ optionBank + instruction riêng từng nhóm. */
+		groups: z.array(studentQuizGroupSchema).optional(),
 		/** #574: đề phần Writing đính kèm của bài gộp (chỉ gửi khi có). */
 		writing: studentWritingSectionSchema.optional(),
 		attempt: z
@@ -2729,6 +5255,13 @@ export const studentQuizDetailSchema = z
 				/** File bài nói Speaking đã tải lên (#305) — optional cùng lý
 				 * do với `essay`. */
 				media: quizAttemptMediaSchema.nullable().optional(),
+				/** Danh sách file bài nói Speaking theo thứ tự (opt-in qua `?mediaV=2` hoặc khi `>= 2` file). */
+				mediaItems: z
+					.array(quizAttemptMediaItemSchema)
+					.max(SPEAKING_MEDIA_MAX_FILES)
+					.optional(),
+				/** ISO datetime thời điểm bắt đầu lượt làm bài (server-authored) để neo đồng hồ đếm ngược. */
+				startedAt: z.string().optional(),
 			})
 			.nullable(),
 	})
@@ -2752,6 +5285,10 @@ export const quizAttemptItemSchema = z
 		verdict: z.enum(QUIZ_VERDICTS),
 		key: z.string(),
 		answer: z.string().nullable(),
+		/** Câu hỏi dạng plain text lấy từ snapshot. Summary của học viên gửi cho mọi
+		 * dạng câu; payload chấm của giáo viên chỉ gửi cho câu `classify`. Vắng mặt
+		 * khi stem rỗng hoặc server cũ. */
+		stem: z.string().optional(),
 	})
 	.strict();
 export type QuizAttemptItem = z.infer<typeof quizAttemptItemSchema>;
@@ -2764,6 +5301,8 @@ export const quizAttemptSummarySchema = z
 	.object({
 		id: z.string(),
 		assignmentId: z.string(),
+		/** ID lớp của lượt giao bài để nút Thoát trên màn kết quả quay đúng lớp (LMS-FB-29). */
+		classId: z.string().nullable().optional(),
 		title: z.string(),
 		status: z.enum(QUIZ_ATTEMPT_STATUSES),
 		correctCount: z.number().int().min(0),
@@ -2789,6 +5328,11 @@ export const quizAttemptSummarySchema = z
 		/** File bài nói đã nộp — null khi đề không phải Speaking hoặc bài
 		 * Speaking cũ nộp trước #305. */
 		media: quizAttemptMediaSchema.nullable().optional(),
+		/** Danh sách file bài nói Speaking đã nộp theo thứ tự (opt-in qua `?mediaV=2` hoặc khi `>= 2` file). */
+		mediaItems: z
+			.array(quizAttemptMediaItemSchema)
+			.max(SPEAKING_MEDIA_MAX_FILES)
+			.optional(),
 		/** Điểm giáo viên chấm (Writing/Speaking). Server CHỈ gửi key khi đã
 		 * chấm — bundle cũ (strict) chỉ lỗi parse ở attempt đã chấm. */
 		grade: quizAttemptGradeSchema.nullable().optional(),
@@ -2802,9 +5346,41 @@ export const quizAttemptSummarySchema = z
 		 * `testId` là đề thư viện nguồn để client dựng URL take/review. */
 		practice: z.literal(true).optional(),
 		testId: z.string().optional(),
+		/** Dạng bài cấp snapshot (vd `"shadowing"`) — server CHỈ gửi khi là bài
+		 * shadowing theo snapshot đã đóng băng để an toàn trước `.strict()` ở
+		 * bundle cũ hơn cho mọi attempt thường. */
+		type: z.string().optional(),
+		/** Loại lớp (vd `"communication"`) — server CHỈ gửi khi là lớp Giao tiếp
+		 * để ẩn Band IELTS ước tính mà vẫn an toàn với `.strict()` ở lớp IELTS/tự luyện. */
+		classType: z.enum(CLASS_TYPES).optional(),
 	})
 	.strict();
 export type QuizAttemptSummary = z.infer<typeof quizAttemptSummarySchema>;
+
+export const QUIZ_EXPLANATION_STATUSES = [
+	"generating",
+	"ready",
+	"unavailable",
+] as const;
+export type QuizExplanationStatus = (typeof QUIZ_EXPLANATION_STATUSES)[number];
+
+export const QUIZ_EXPLANATION_REF_SOURCES = [
+	"passage",
+	"transcript",
+	"question",
+] as const;
+export type QuizExplanationRefSource =
+	(typeof QUIZ_EXPLANATION_REF_SOURCES)[number];
+export const QUIZ_EXPLANATION_REF_QUOTE_MAX = 240;
+export const QUIZ_EXPLANATION_REFS_MAX = 3;
+
+export const quizExplanationRefSchema = z
+	.object({
+		quote: z.string().trim().min(1).max(QUIZ_EXPLANATION_REF_QUOTE_MAX),
+		source: z.enum(QUIZ_EXPLANATION_REF_SOURCES),
+	})
+	.strict();
+export type QuizExplanationRef = z.infer<typeof quizExplanationRefSchema>;
 
 /**
  * GET /api/student/attempts/:attemptId/detail — review đầy đủ: paper render
@@ -2816,7 +5392,13 @@ export const quizAttemptDetailSchema = quizAttemptSummarySchema
 	.omit({ items: true })
 	.extend({
 		note: z.string(),
+		transcript: z.string().optional(),
+		hasAudio: z.boolean().optional(),
 		writing: studentWritingSectionSchema.optional(),
+		/** Đóng băng cột phân loại (`classify`) — CHỈ phát khi attempt có câu `classify` để bảo toàn `.strict()`. */
+		optionBank: z.array(z.string()).optional(),
+		groups: z.array(studentQuizGroupSchema).optional(),
+		explanationStatus: z.enum(QUIZ_EXPLANATION_STATUSES).optional(),
 		questions: z.array(
 			studentQuizQuestionSchema
 				.extend({
@@ -2830,12 +5412,97 @@ export const quizAttemptDetailSchema = quizAttemptSummarySchema
 					 * bao giờ có field này. Server chỉ gửi key khi câu có giải
 					 * thích — optional để bundle cũ/payload cũ không vỡ. */
 					explanation: z.string().optional(),
+					/** Cụm từ tiếng Anh dẫn chứng đã được server kiểm chứng (chỉ phát khi `?includeRefs=1`). */
+					explanationRefs: z
+						.array(quizExplanationRefSchema)
+						.max(QUIZ_EXPLANATION_REFS_MAX)
+						.optional(),
 				})
 				.strict(),
 		),
 	})
 	.strict();
 export type QuizAttemptDetail = z.infer<typeof quizAttemptDetailSchema>;
+
+/** Câu hỏi trong payload xem bài tự chấm phía giáo viên (`GET /api/grading/:attemptId?v=2`, #978). */
+export const teacherAutoSubmissionQuestionSchema = studentQuizQuestionSchema
+	.extend({
+		key: z.string(),
+		alts: z.string(),
+		verdict: z.enum(QUIZ_VERDICTS),
+		answer: z.string().nullable(),
+		explanation: z.string().optional(),
+		explanationRefs: z
+			.array(quizExplanationRefSchema)
+			.max(QUIZ_EXPLANATION_REFS_MAX)
+			.optional(),
+	})
+	.strict();
+export type TeacherAutoSubmissionQuestion = z.infer<
+	typeof teacherAutoSubmissionQuestionSchema
+>;
+
+/** Paper chrome dựng `QuizPaper mode="review"` cho bài tự chấm phía giáo viên (#978). */
+export const teacherAutoSubmissionDetailSchema = z
+	.object({
+		skill: z.enum(AUTO_GRADABLE_SKILLS),
+		type: z.string(),
+		band: z.string(),
+		level: z.string().optional(),
+		intro: z.string(),
+		prompt: z.string(),
+		passage: z.string(),
+		cueTopic: z.string(),
+		cuePoints: z.string(),
+		audioName: z.string(),
+		hasAudio: z.boolean().optional(),
+		imageUrl: z.string(),
+		optionBank: z.array(z.string()),
+		note: z.string(),
+	})
+	.strict();
+export type TeacherAutoSubmissionDetail = z.infer<
+	typeof teacherAutoSubmissionDetailSchema
+>;
+
+/** GET /api/grading/:attemptId?v=2 — bài nộp tự chấm (Reading/Listening/Grammar/Vocab) cho giáo viên xem lại (#978). */
+export const teacherAutoSubmissionSchema = z
+	.object({
+		kind: z.literal("auto"),
+		attemptId: z.string(),
+		classAssignmentId: z.string(),
+		classId: z.string(),
+		className: z.string(),
+		title: z.string(),
+		due: z.string(),
+		student: z.object({ id: z.string(), name: z.string() }).strict(),
+		skill: z.enum(AUTO_GRADABLE_SKILLS),
+		part: z.string(),
+		startedAt: z.string(),
+		submittedAt: z.string(),
+		practice: z.literal(true).optional(),
+		correctCount: z.number().int().min(0),
+		wrongCount: z.number().int().min(0),
+		skippedCount: z.number().int().min(0),
+		totalCount: z.number().int().min(0),
+		items: z.array(quizAttemptItemSchema),
+		detail: teacherAutoSubmissionDetailSchema,
+		groups: z.array(studentQuizGroupSchema).optional(),
+		transcript: z.string().optional(),
+		questions: z.array(teacherAutoSubmissionQuestionSchema),
+		explanationStatus: z.enum(QUIZ_EXPLANATION_STATUSES).optional(),
+		/** Loại lớp (vd `"communication"`) — server CHỈ gửi khi là lớp Giao tiếp
+		 * để ẩn Band IELTS ước tính mà vẫn an toàn với `.strict()` ở lớp IELTS/tự luyện. */
+		classType: z.enum(CLASS_TYPES).optional(),
+	})
+	.strict();
+export type TeacherAutoSubmission = z.infer<typeof teacherAutoSubmissionSchema>;
+
+export const teacherAttemptReviewSchema = z.union([
+	teacherSubmissionSchema,
+	teacherAutoSubmissionSchema,
+]);
+export type TeacherAttemptReview = z.infer<typeof teacherAttemptReviewSchema>;
 
 /**
  * Student Invitation & Multi-Org Contracts (Phase 2).
@@ -2857,9 +5524,11 @@ export const studentInviteSchema = z.object({
 });
 export type StudentInviteInput = z.infer<typeof studentInviteSchema>;
 
-export const resendStudentInviteSchema = z.object({
-	enrollmentId: z.string().trim().min(1).optional(),
-});
+export const resendStudentInviteSchema = z
+	.object({
+		enrollmentId: z.string().trim().min(1).optional(),
+	})
+	.strict();
 export type ResendStudentInviteInput = z.infer<
 	typeof resendStudentInviteSchema
 >;
@@ -2887,40 +5556,72 @@ export interface StudentOrgItem {
 	isCurrent: boolean;
 }
 
-// --- Bank Hub account linking (issue #320) ---
+// --- SePay bank account configuration (#320) ---
 
 export const BANK_LINK_ERROR_CODES = {
-	BANKHUB_DISABLED: "BANKHUB_DISABLED",
-	ALREADY_LINKED: "BANK_LINK_ALREADY_LINKED",
+	SEPAY_DISABLED: "SEPAY_DISABLED",
+	SEPAY_RECONCILE_DISABLED: "SEPAY_RECONCILE_DISABLED",
+	SEPAY_UPSTREAM: "SEPAY_UPSTREAM",
+	SEPAY_RATE_LIMITED: "SEPAY_RATE_LIMITED",
+	ACCOUNT_ALREADY_IN_USE: "BANK_LINK_ACCOUNT_ALREADY_IN_USE",
 	NO_LINKED_ACCOUNT: "BANK_LINK_NO_LINKED_ACCOUNT",
-	BAD_HOSTED_LINK_ORIGIN: "BANK_LINK_BAD_HOSTED_LINK_ORIGIN",
-	COMPANY_SETTLING: "BANK_LINK_COMPANY_SETTLING",
-	BANKHUB_UPSTREAM: "BANKHUB_UPSTREAM",
-	BANKHUB_RATE_LIMITED: "BANKHUB_RATE_LIMITED",
+	INVALID_BANK: "BANK_LINK_INVALID_BANK",
 } as const;
 export type BankLinkErrorCode =
 	(typeof BANK_LINK_ERROR_CODES)[keyof typeof BANK_LINK_ERROR_CODES];
 
 export const bankLinkStatusSchema = z.object({
 	enabled: z.boolean(),
+	reconcileEnabled: z.boolean().default(false),
 	status: z.enum(["none", "linked", "inactive", "unlinked"]),
 	brandName: z.string(),
+	bankBin: z.string().default(""),
+	bankCode: z.string().default(""),
+	accountNumber: z.string().default(""),
 	accountNumberMasked: z.string(),
+	vaCode: z.string().default(""),
 	holderName: z.string(),
 	linkedAt: z.string().nullable(),
 });
 export type BankLinkStatus = z.infer<typeof bankLinkStatusSchema>;
 
-export const bankLinkTokenRequestSchema = z
-	.object({ purpose: z.enum(["link", "unlink", "reactivate"]) })
+export const bankLinkUpsertSchema = z
+	.object({
+		bankBin: z
+			.string()
+			.trim()
+			.regex(/^\d{6}$/),
+		accountNumber: z
+			.string()
+			.trim()
+			.transform((v) => v.replace(/[\s-]+/g, ""))
+			.pipe(
+				z
+					.string()
+					.min(4)
+					.max(30)
+					.regex(/^[A-Za-z0-9]+$/),
+			),
+		vaCode: z
+			.string()
+			.trim()
+			.transform((v) => v.replace(/[\s-]+/g, "").toUpperCase())
+			.pipe(
+				z.union([
+					z.literal(""),
+					z
+						.string()
+						.min(2)
+						.max(20)
+						.regex(/^[A-Z0-9]+$/),
+				]),
+			)
+			.optional()
+			.default(""),
+		holderName: z.string().trim().min(2).max(100),
+	})
 	.strict();
-export type BankLinkTokenRequest = z.infer<typeof bankLinkTokenRequestSchema>;
-
-export const bankLinkTokenResponseSchema = z.object({
-	hostedLinkUrl: z.string().min(1),
-	expiresAt: z.string(),
-});
-export type BankLinkTokenResponse = z.infer<typeof bankLinkTokenResponseSchema>;
+export type BankLinkUpsertInput = z.input<typeof bankLinkUpsertSchema>;
 
 // --- Invoice payment instructions (#320) ---
 
@@ -3037,24 +5738,62 @@ export const VOCAB_ERROR_CODES = {
 	CARD_NOT_DUE: "VOCAB_CARD_NOT_DUE",
 	AUDIO_NOT_FOUND: "VOCAB_AUDIO_NOT_FOUND",
 	INVALID_AUDIO: "VOCAB_INVALID_AUDIO",
+	IMAGE_NOT_FOUND: "VOCAB_IMAGE_NOT_FOUND",
+	INVALID_IMAGE: "VOCAB_INVALID_IMAGE",
+	IMAGE_GEN_DISABLED: "VOCAB_IMAGE_GEN_DISABLED",
+	IMAGE_GEN_RATE_LIMITED: "VOCAB_IMAGE_GEN_RATE_LIMITED",
+	IMAGE_GEN_CONTENT_BLOCKED: "VOCAB_IMAGE_GEN_CONTENT_BLOCKED",
+	IMAGE_GEN_FAILED: "VOCAB_IMAGE_GEN_FAILED",
+	IMAGE_GEN_TIMEOUT: "VOCAB_IMAGE_GEN_TIMEOUT",
+	IMAGE_ALREADY_EXISTS: "VOCAB_IMAGE_ALREADY_EXISTS",
+	AUDIO_GEN_DISABLED: "VOCAB_AUDIO_GEN_DISABLED",
+	AUDIO_GEN_RATE_LIMITED: "VOCAB_AUDIO_GEN_RATE_LIMITED",
+	AUDIO_GEN_QUOTA_EXCEEDED: "VOCAB_AUDIO_GEN_QUOTA_EXCEEDED",
+	AUDIO_GEN_INVALID_INPUT: "VOCAB_AUDIO_GEN_INVALID_INPUT",
+	AUDIO_GEN_FAILED: "VOCAB_AUDIO_GEN_FAILED",
+	AUDIO_GEN_TIMEOUT: "VOCAB_AUDIO_GEN_TIMEOUT",
+	AUDIO_ALREADY_EXISTS: "VOCAB_AUDIO_ALREADY_EXISTS",
 	LIBRARY_COURSE_NOT_FOUND: "LIBRARY_COURSE_NOT_FOUND",
 	LIBRARY_DECK_NOT_FOUND: "LIBRARY_DECK_NOT_FOUND",
 	LIBRARY_CLONE_TOO_LARGE: "LIBRARY_CLONE_TOO_LARGE",
 	LIBRARY_CLONE_DUPLICATE_DECK: "LIBRARY_CLONE_DUPLICATE_DECK",
+	DECK_CLONE_TOO_LARGE: "VOCAB_DECK_CLONE_TOO_LARGE",
+	DECK_CLONE_DUPLICATE_DECK: "VOCAB_DECK_CLONE_DUPLICATE_DECK",
 	SUGGESTION_NOT_FOUND: "VOCAB_SUGGESTION_NOT_FOUND",
 	SUGGESTION_ALREADY_ACCEPTED: "VOCAB_SUGGESTION_ALREADY_ACCEPTED",
+	GROUP_NOT_FOUND: "VOCAB_GROUP_NOT_FOUND",
+	GROUP_NAME_EXISTS: "VOCAB_GROUP_NAME_EXISTS",
 } as const;
 export type VocabErrorCode =
 	(typeof VOCAB_ERROR_CODES)[keyof typeof VOCAB_ERROR_CODES];
 
+/** Chuẩn hoá tên nhóm bộ từ để kiểm tra trùng không phân biệt hoa/thường và tổ hợp dấu tiếng Việt. */
+export function normalizeVocabGroupName(name: string): string {
+	return name.trim().normalize("NFC").toLocaleLowerCase("vi");
+}
+
+export const vocabEntryTypeSchema = z.enum(["word", "chunk"]);
+export type VocabEntryType = z.infer<typeof vocabEntryTypeSchema>;
+
+export interface KernelVocabGroupRow {
+	id: string;
+	name: string;
+	createdAt: string;
+	updatedAt: string;
+}
+
 export interface KernelVocabDeckRow {
 	id: string;
 	classId: string | null;
+	groupId?: string | null;
 	title: string;
+	lessonNumber?: number | null;
+	topic?: string | null;
 	lang: string;
 	wordCount: number;
 	createdAt: string;
 	sourceLibraryDeckId: string | null;
+	sourceDeckId?: string | null;
 }
 export interface KernelVocabSuggestionRow {
 	id: string;
@@ -3063,6 +5802,29 @@ export interface KernelVocabSuggestionRow {
 	note: string | null;
 	createdAt: string;
 }
+
+export const vocabGroupCreateSchema = z
+	.object({
+		id: z.string().min(1).max(128).optional(),
+		name: z.string().trim().min(1).max(100),
+	})
+	.strict();
+export type VocabGroupCreateInput = z.infer<typeof vocabGroupCreateSchema>;
+
+export const vocabGroupRenameSchema = z
+	.object({
+		groupId: z.string().min(1),
+		name: z.string().trim().min(1).max(100),
+	})
+	.strict();
+export type VocabGroupRenameInput = z.infer<typeof vocabGroupRenameSchema>;
+
+export const vocabGroupDeleteSchema = z
+	.object({
+		groupId: z.string().min(1),
+	})
+	.strict();
+export type VocabGroupDeleteInput = z.infer<typeof vocabGroupDeleteSchema>;
 
 export const RESERVED_LIBRARY_ID_PREFIX_REGEX =
 	/^(libcourse|libdeck|libword)-/i;
@@ -3079,7 +5841,10 @@ export const vocabDeckCreateSchema = z
 			)
 			.optional(),
 		classId: z.string().min(1).nullable().optional().default(null),
+		groupId: z.string().min(1).nullable().optional(),
 		title: z.string().trim().min(1).max(200),
+		lessonNumber: z.number().int().min(1).max(9999).nullable().optional(),
+		topic: z.string().trim().max(200).nullable().optional(),
 		lang: z.string().trim().min(1).max(16).default("en"),
 	})
 	.strict();
@@ -3089,7 +5854,10 @@ export const vocabDeckRenameSchema = z
 	.object({
 		deckId: z.string().min(1),
 		title: z.string().trim().min(1).max(200),
+		lessonNumber: z.number().int().min(1).max(9999).nullable().optional(),
+		topic: z.string().trim().max(200).nullable().optional(),
 		lang: z.string().trim().min(1).max(16).optional(),
+		groupId: z.string().min(1).nullable().optional(),
 	})
 	.strict();
 export type VocabDeckRenameInput = z.infer<typeof vocabDeckRenameSchema>;
@@ -3101,10 +5869,124 @@ export const vocabDeckDeleteSchema = z
 	.strict();
 export type VocabDeckDeleteInput = z.infer<typeof vocabDeckDeleteSchema>;
 
+export const VOCAB_DECK_BULK_GROUP_MAX = 50;
+
+export const vocabDeckBulkGroupSchema = z
+	.object({
+		deckIds: z
+			.array(z.string().trim().min(1).max(128))
+			.min(1)
+			.max(VOCAB_DECK_BULK_GROUP_MAX),
+		groupId: z.string().trim().min(1).max(128).nullable(),
+	})
+	.strict();
+export type VocabDeckBulkGroupInput = z.infer<typeof vocabDeckBulkGroupSchema>;
+
+export const vocabDecksGroupMovedPatchSchema = z
+	.object({
+		kind: z.literal("vocab-decks-group-moved"),
+		deckIds: z.array(z.string().min(1)),
+		groupId: z.string().min(1).nullable(),
+	})
+	.strict();
+
+export const vocabDeckBulkGroupResponseSchema = z
+	.object({
+		updated: z.number().int().min(0),
+		groupId: z.string().min(1).nullable(),
+		patch: vocabDecksGroupMovedPatchSchema.optional(),
+	})
+	.strict();
+export type VocabDeckBulkGroupResponse = z.infer<
+	typeof vocabDeckBulkGroupResponseSchema
+>;
+
+export const VOCAB_DECK_BULK_DELETE_MAX = 50;
+
+export const vocabDeckBulkDeleteSchema = z
+	.object({
+		deckIds: z
+			.array(z.string().trim().min(1).max(128))
+			.min(1)
+			.max(VOCAB_DECK_BULK_DELETE_MAX),
+	})
+	.strict();
+export type VocabDeckBulkDeleteInput = z.infer<
+	typeof vocabDeckBulkDeleteSchema
+>;
+
+export const vocabDecksDeletedPatchSchema = z
+	.object({
+		kind: z.literal("vocab-decks-deleted"),
+		deckIds: z.array(z.string().min(1)),
+	})
+	.strict();
+
+export const vocabDeckBulkDeleteResponseSchema = z
+	.object({
+		deleted: z.number().int().min(0),
+		patch: vocabDecksDeletedPatchSchema.optional(),
+	})
+	.strict();
+export type VocabDeckBulkDeleteResponse = z.infer<
+	typeof vocabDeckBulkDeleteResponseSchema
+>;
+
+export const vocabSynonymsInputSchema = z
+	.array(z.string().trim().min(1).max(VOCAB_SYNONYM_MAX_LENGTH))
+	.max(VOCAB_SYNONYMS_MAX_COUNT)
+	.transform((items) => normalizeVocabSynonyms(items));
+
+export const vocabParaphrasePairSchema = z
+	.object({
+		source: z.string().min(1).max(VOCAB_PARAPHRASE_SIDE_MAX_LENGTH),
+		target: z.string().min(1).max(VOCAB_PARAPHRASE_SIDE_MAX_LENGTH),
+		note: z.string().min(1).max(VOCAB_PARAPHRASE_NOTE_MAX_LENGTH).optional(),
+	})
+	.strict();
+
+export const vocabParaphrasePairInputSchema = z
+	.object({
+		source: z
+			.string()
+			.transform(cleanVocabParaphraseText)
+			.pipe(z.string().min(1).max(VOCAB_PARAPHRASE_SIDE_MAX_LENGTH)),
+		target: z
+			.string()
+			.transform(cleanVocabParaphraseText)
+			.pipe(z.string().min(1).max(VOCAB_PARAPHRASE_SIDE_MAX_LENGTH)),
+		note: z
+			.string()
+			.transform(cleanVocabParaphraseText)
+			.pipe(z.string().max(VOCAB_PARAPHRASE_NOTE_MAX_LENGTH))
+			.nullable()
+			.optional(),
+	})
+	.strict()
+	.refine(
+		(pair) =>
+			pair.source.toLocaleLowerCase("en") !==
+			pair.target.toLocaleLowerCase("en"),
+		{
+			message: "Cặp paraphrase không được có vế nguồn và vế đích giống nhau",
+		},
+	)
+	.transform((pair) => {
+		if (pair.note && pair.note.length > 0) {
+			return { source: pair.source, target: pair.target, note: pair.note };
+		}
+		return { source: pair.source, target: pair.target };
+	});
+
+export const vocabParaphrasePairsInputSchema = z
+	.array(vocabParaphrasePairInputSchema)
+	.max(VOCAB_PARAPHRASE_PAIRS_MAX_COUNT)
+	.transform((items) => normalizeVocabParaphrasePairs(items));
+
 /**
- * Teacher word upsert contract. Note: `audioKey` is intentionally omitted here
- * (red-team F3) — audio keys are generated and set exclusively by the server
- * after a verified upload to `PUT /api/kernel/vocab/words/:wordId/audio`.
+ * Teacher word upsert contract. Note: `audioKey` and `imageKey` are intentionally
+ * omitted here (red-team F3) — media keys are generated and set exclusively by the
+ * server after verified uploads to `/words/:wordId/audio` and `/words/:wordId/image`.
  */
 export const vocabWordUpsertSchema = z
 	.object({
@@ -3119,8 +6001,13 @@ export const vocabWordUpsertSchema = z
 			.optional(),
 		deckId: z.string().min(1),
 		word: z.string().trim().min(1).max(200),
+		entryType: vocabEntryTypeSchema.default("word"),
 		ipa: z.string().trim().max(200).nullable().optional(),
+		pos: z.string().trim().max(100).nullable().optional(),
 		translation: z.string().trim().max(500).default(""),
+		example: z.string().trim().max(1000).nullable().optional(),
+		synonyms: vocabSynonymsInputSchema.optional().default([]),
+		paraphrasePairs: vocabParaphrasePairsInputSchema.optional().default([]),
 		sortOrder: z.number().int().min(0).default(0),
 	})
 	.strict();
@@ -3133,19 +6020,139 @@ export const vocabWordRemoveSchema = z
 	.strict();
 export type VocabWordRemoveInput = z.infer<typeof vocabWordRemoveSchema>;
 
+export const vocabWordImageGenerateSchema = z
+	.object({
+		force: z.boolean().optional().default(false),
+	})
+	.strict();
+export type VocabWordImageGenerateInput = z.infer<
+	typeof vocabWordImageGenerateSchema
+>;
+
+export interface VocabWordImageGenerateResponse {
+	id: string;
+	imageKey: string;
+}
+
+export const vocabWordAudioGenerateSchema = z
+	.object({
+		force: z.boolean().optional().default(false),
+	})
+	.strict();
+export type VocabWordAudioGenerateInput = z.infer<
+	typeof vocabWordAudioGenerateSchema
+>;
+
+export interface VocabWordAudioGenerateResponse {
+	id: string;
+	audioKey: string;
+	reused?: boolean;
+}
+
 export const vocabTeacherWordSchema = z
 	.object({
 		id: z.string().min(1),
 		deckId: z.string().min(1),
 		word: z.string(),
+		entryType: vocabEntryTypeSchema.optional(),
 		ipa: z.string().nullable(),
+		pos: z.string().nullable().optional(),
 		translation: z.string(),
+		example: z.string().nullable().optional(),
 		audioKey: z.string().nullable(),
 		audioUrl: z.string().nullable(),
+		imageKey: z.string().nullable().optional(),
+		imageUrl: z.string().nullable().optional(),
+		synonyms: z.array(z.string()).optional(),
+		paraphrasePairs: z.array(vocabParaphrasePairSchema).optional(),
 		sortOrder: z.number().int(),
 	})
 	.strict();
 export type VocabTeacherWord = z.infer<typeof vocabTeacherWordSchema>;
+
+export const VOCAB_CSV_IMPORT_MAX_DECKS = 50;
+export const VOCAB_CSV_IMPORT_MAX_WORDS_PER_REQUEST = 500;
+
+export const vocabWordImportItemSchema = z
+	.object({
+		word: z.string().trim().min(1).max(200),
+		entryType: vocabEntryTypeSchema.default("word"),
+		ipa: z.string().trim().max(200).nullable().optional().default(null),
+		pos: z.string().trim().max(100).nullable().optional().default(null),
+		translation: z.string().trim().max(500).default(""),
+		example: z.string().trim().max(1000).nullable().optional().default(null),
+		synonyms: vocabSynonymsInputSchema.optional().default([]),
+		paraphrasePairs: vocabParaphrasePairsInputSchema.optional().default([]),
+	})
+	.strict();
+export type VocabWordImportItem = z.infer<typeof vocabWordImportItemSchema>;
+
+export const vocabDeckCsvImportItemSchema = z
+	.object({
+		title: z.string().trim().min(1).max(200),
+		lessonNumber: z
+			.number()
+			.int()
+			.min(1)
+			.max(9999)
+			.nullable()
+			.optional()
+			.default(null),
+		topic: z.string().trim().max(200).nullable().optional().default(null),
+		lang: z.string().trim().min(1).max(16).default("en"),
+		words: z
+			.array(vocabWordImportItemSchema)
+			.min(1)
+			.max(VOCAB_CSV_IMPORT_MAX_WORDS_PER_REQUEST),
+	})
+	.strict();
+export type VocabDeckCsvImportItem = z.infer<
+	typeof vocabDeckCsvImportItemSchema
+>;
+
+export const vocabDeckCsvImportSchema = z
+	.object({
+		classId: z.string().min(1).nullable().optional().default(null),
+		groupId: z.string().min(1).nullable().optional(),
+		decks: z
+			.array(vocabDeckCsvImportItemSchema)
+			.min(1)
+			.max(VOCAB_CSV_IMPORT_MAX_DECKS),
+	})
+	.strict()
+	.refine(
+		(data) =>
+			data.decks.reduce((sum, d) => sum + d.words.length, 0) <=
+			VOCAB_CSV_IMPORT_MAX_WORDS_PER_REQUEST,
+		{
+			message: `Total imported words must not exceed ${VOCAB_CSV_IMPORT_MAX_WORDS_PER_REQUEST}`,
+		},
+	);
+export type VocabDeckCsvImportInput = z.infer<typeof vocabDeckCsvImportSchema>;
+
+export const vocabDeckWordsImportSchema = z
+	.object({
+		words: z
+			.array(vocabWordImportItemSchema)
+			.min(1)
+			.max(VOCAB_CSV_IMPORT_MAX_WORDS_PER_REQUEST),
+	})
+	.strict();
+export type VocabDeckWordsImportInput = z.infer<
+	typeof vocabDeckWordsImportSchema
+>;
+
+export const vocabCsvImportResponseSchema = z
+	.object({
+		id: z.string().min(1),
+		deckIds: z.array(z.string().min(1)),
+		importedDecks: z.number().int().min(0),
+		importedWords: z.number().int().min(0),
+	})
+	.strict();
+export type VocabCsvImportResponse = z.infer<
+	typeof vocabCsvImportResponseSchema
+>;
 
 export const vocabTeacherWordsResponseSchema = z
 	.object({
@@ -3210,6 +6217,7 @@ export const vocabLibraryWordSchema = z
 		sentenceEn: z.string().nullable(),
 		pictureUrl: z.string().nullable(),
 		audioUrl: z.string().nullable(),
+		paraphrasePairs: z.array(vocabParaphrasePairSchema).optional(),
 		sortOrder: z.number().int(),
 	})
 	.strict();
@@ -3234,9 +6242,20 @@ export const vocabLibraryCloneSchema = z
 	.object({
 		classId: z.string().min(1).nullable().optional().default(null),
 		deckIds: z.array(z.string().min(1)).min(1).max(50),
+		groupByCourse: z.boolean().optional(),
+		skipDuplicates: z.boolean().optional(),
 	})
 	.strict();
 export type VocabLibraryCloneInput = z.infer<typeof vocabLibraryCloneSchema>;
+
+export const vocabDeckCloneSchema = z
+	.object({
+		classId: z.string().min(1).nullable().optional().default(null),
+		deckIds: z.array(z.string().min(1)).min(1).max(50),
+		skipDuplicates: z.boolean().optional(),
+	})
+	.strict();
+export type VocabDeckCloneInput = z.infer<typeof vocabDeckCloneSchema>;
 
 export const vocabStudentLibraryCourseSchema = z
 	.object({
@@ -3396,12 +6415,41 @@ export type VocabStudentProgressResponse = z.infer<
 	typeof vocabStudentProgressResponseSchema
 >;
 
+export const vocabProgressOverviewStudentSchema = z
+	.object({
+		studentId: z.string().min(1),
+		name: z.string(),
+		phone: z.string(),
+		email: z.string(),
+		streak: z.number().int().min(0),
+		lastActivityAt: z.string().nullable(),
+		decks: z.array(vocabStudentProgressDeckSchema),
+		activity30Days: z.array(vocabStudentProgressActivityDaySchema).length(30),
+	})
+	.strict();
+export type VocabProgressOverviewStudent = z.infer<
+	typeof vocabProgressOverviewStudentSchema
+>;
+
+export const vocabProgressOverviewResponseSchema = z
+	.object({
+		todayISO: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+		scope: z.enum(["class", "unassigned", "student"]),
+		classId: z.string().nullable(),
+		students: z.array(vocabProgressOverviewStudentSchema),
+	})
+	.strict();
+export type VocabProgressOverviewResponse = z.infer<
+	typeof vocabProgressOverviewResponseSchema
+>;
+
 export const vocabSuggestionItemSchema = z
 	.object({
 		id: z.string().min(1),
 		deckId: z.string().min(1),
 		title: z.string(),
 		wordCount: z.number().int().min(0),
+		groupName: z.string().min(1).nullable().catch(null),
 		note: z.string().nullable().catch(null),
 		createdAt: z.string(),
 	})
@@ -3424,11 +6472,24 @@ export const vocabOverviewDeckSchema = z
 	.object({
 		deckId: z.string().min(1),
 		title: z.string(),
+		lessonNumber: z.number().int().nullable().optional().catch(null),
 		className: z.string().catch(""),
 		source: z.enum(["class", "suggested", "library"]).catch("class"),
+		groupId: z.string().min(1).nullable().catch(null),
+		groupName: z.string().min(1).nullable().catch(null),
+		courseId: z.string().min(1).nullable().catch(null),
 		total: z.number().int().min(0),
 		newCount: z.number().int().min(0),
 		dueCount: z.number().int().min(0),
+		levelDistribution: z
+			.tuple([
+				z.number().int().min(0),
+				z.number().int().min(0),
+				z.number().int().min(0),
+				z.number().int().min(0),
+				z.number().int().min(0),
+			])
+			.catch(() => [0, 0, 0, 0, 0] as [number, number, number, number, number]),
 	})
 	.strict();
 export type VocabOverviewDeck = z.infer<typeof vocabOverviewDeckSchema>;
@@ -3448,6 +6509,28 @@ export const vocabOverviewSchema = z
 			z.number().int().min(0),
 		]),
 		streak: z.number().int().min(0),
+		streakDays: z
+			.tuple([
+				z.boolean(),
+				z.boolean(),
+				z.boolean(),
+				z.boolean(),
+				z.boolean(),
+				z.boolean(),
+				z.boolean(),
+			])
+			.catch(
+				() =>
+					[false, false, false, false, false, false, false] as [
+						boolean,
+						boolean,
+						boolean,
+						boolean,
+						boolean,
+						boolean,
+						boolean,
+					],
+			),
 		retention: z.number().int().min(0).max(100).nullable(),
 		forecast: z.tuple([
 			z.number().int().min(0),
@@ -3468,6 +6551,8 @@ export const vocabSessionDeckSchema = z
 	.object({
 		id: z.string().min(1),
 		title: z.string(),
+		lessonNumber: z.number().int().nullable().optional(),
+		topic: z.string().nullable().optional(),
 		lang: z.string(),
 	})
 	.strict();
@@ -3478,10 +6563,16 @@ export const vocabSessionCardSchema = z
 		id: z.string().min(1),
 		wordId: z.string().min(1),
 		word: z.string(),
+		entryType: vocabEntryTypeSchema.optional(),
 		translation: z.string(),
 		ipa: z.string().nullable(),
+		pos: z.string().nullable().optional(),
+		example: z.string().nullable().optional(),
 		audioKey: z.string().nullable(),
 		hasAudio: z.boolean().default(false),
+		hasImage: z.boolean().optional(),
+		synonyms: z.array(z.string()).optional(),
+		paraphrasePairs: z.array(vocabParaphrasePairSchema).optional(),
 		level: z.number().int().min(1).max(5),
 		isWarning: z.boolean(),
 		state: z.enum(["new", "review"]),
@@ -3816,7 +6907,7 @@ export interface KernelHolidayCancelRow {
 export const LESSON_STATUS_LABEL: Record<string, string> = {
 	upcoming: "Chưa diễn ra",
 	completed: "Đã hoàn thành",
-	absent: "Nghỉ không phép",
+	absent: "Vắng mặt",
 	cancelled: "Đã hủy",
 	holiday: "Nghỉ lễ — Đã dời lịch",
 };
@@ -3824,11 +6915,16 @@ export const LESSON_STATUS_LABEL: Record<string, string> = {
 export const NOTIFICATION_EVENT_TYPES = [
 	"class_enrolled",
 	"assignment_published",
+	"assignment_deadline_updated",
 	"grade_returned",
+	"placement_submitted",
+	"daily_deadline_reminder",
 	"invoice_issued",
 	"tuition_reminder",
 	"schedule_changed",
 	"holiday_created",
+	"class_opening_confirmed",
+	"session_link_reminder",
 ] as const;
 
 /** #454 — 4 nhóm chip lọc màn notification log (plan TOS-21 D2). */
@@ -3849,11 +6945,16 @@ export const NOTIFICATION_EVENT_GROUP_BY_TYPE: Record<
 > = {
 	class_enrolled: "class_invite",
 	assignment_published: "assignment",
+	assignment_deadline_updated: "assignment",
 	grade_returned: "assignment",
+	placement_submitted: "assignment",
+	daily_deadline_reminder: "assignment",
 	invoice_issued: "tuition",
 	tuition_reminder: "tuition",
 	schedule_changed: "schedule",
 	holiday_created: "schedule",
+	class_opening_confirmed: "schedule",
+	session_link_reminder: "schedule",
 };
 
 export const NOTIFICATION_STATUSES = [
@@ -3960,6 +7061,57 @@ export const studentInboxResponseSchema = z.object({
 	unread: z.number().int(),
 });
 export type StudentInboxResponse = z.infer<typeof studentInboxResponseSchema>;
+
+export const TEACHER_NOTIFICATION_EVENT_TYPES = [
+	"assignment_submitted",
+	"study_pack_submitted",
+	"student_placement_submitted",
+	"public_placement_submitted",
+] as const;
+
+export type TeacherNotificationEventType =
+	(typeof TEACHER_NOTIFICATION_EVENT_TYPES)[number];
+
+/** Mục inbox in-app ở teacher mode (GET /api/teacher-notifications). */
+export const teacherNotificationItemSchema = z.object({
+	id: z.string(),
+	eventType: z.enum(TEACHER_NOTIFICATION_EVENT_TYPES),
+	title: z.string(),
+	body: z.string(),
+	linkPath: z.string(),
+	refType: z.string(),
+	refId: z.string(),
+	studentId: z.string().nullable(),
+	dot: z.enum(["accent", "danger", "warn"]),
+	readAt: z.string().nullable(),
+	createdAt: z.string(),
+});
+export type TeacherNotificationItem = z.infer<
+	typeof teacherNotificationItemSchema
+>;
+
+export const teacherNotificationInboxResponseSchema = z.object({
+	items: z.array(teacherNotificationItemSchema),
+	unread: z.number().int().min(0),
+});
+export type TeacherNotificationInboxResponse = z.infer<
+	typeof teacherNotificationInboxResponseSchema
+>;
+
+export const teacherNotificationReadResponseSchema = z.object({
+	ok: z.literal(true),
+});
+export type TeacherNotificationReadResponse = z.infer<
+	typeof teacherNotificationReadResponseSchema
+>;
+
+export const teacherNotificationReadAllResponseSchema = z.object({
+	ok: z.literal(true),
+	updated: z.number().int().min(0),
+});
+export type TeacherNotificationReadAllResponse = z.infer<
+	typeof teacherNotificationReadAllResponseSchema
+>;
 
 /**
  * TOS-18 (#452) — Dòng thời gian hóa đơn & giao dịch thanh toán theo học viên
@@ -4391,6 +7543,52 @@ export const STUDY_PACK_SKILLS = [
 ] as const;
 export type StudyPackSkill = (typeof STUDY_PACK_SKILLS)[number];
 
+export const STUDY_PACK_LEVELS = [
+	"IELTS Foundation",
+	"IELTS First Step",
+	"IELTS Bridge",
+	"Pre IELTS",
+	"IELTS Advanced",
+] as const;
+export type StudyPackLevel = (typeof STUDY_PACK_LEVELS)[number];
+
+export const STUDY_PACK_AUDIO_HOSTS = [
+	"www.listenaminute.com",
+	"listenaminute.com",
+	"lingua.com",
+	"www.lingua.com",
+] as const;
+
+export const STUDY_PACK_AUDIO_KEY_PATTERN =
+	/^study-packs\/[a-z0-9-]+\/[a-z0-9-]+\.mp3$/;
+
+export function isValidStudyPackAudioKey(raw: string): boolean {
+	const trimmed = raw.trim();
+	return (
+		trimmed.length > 0 &&
+		trimmed.length <= 500 &&
+		STUDY_PACK_AUDIO_KEY_PATTERN.test(trimmed)
+	);
+}
+
+export function isAllowedStudyPackAudioUrl(raw: string): boolean {
+	const trimmed = raw.trim();
+	if (!trimmed || trimmed.length > 500) return false;
+	try {
+		const url = new URL(trimmed);
+		return (
+			url.protocol === "https:" &&
+			url.username === "" &&
+			url.password === "" &&
+			url.port === "" &&
+			(STUDY_PACK_AUDIO_HOSTS as readonly string[]).includes(url.hostname) &&
+			/\.mp3$/i.test(url.pathname)
+		);
+	} catch {
+		return false;
+	}
+}
+
 export const STUDY_PACK_SOURCE_KINDS = [
 	"org_prompt",
 	"library_test_part",
@@ -4400,6 +7598,7 @@ export type StudyPackSourceKind = (typeof STUDY_PACK_SOURCE_KINDS)[number];
 
 export const LIBRARY_EXERCISE_SKILLS = [
 	"reading",
+	"listening",
 	"grammar",
 	"vocabulary",
 ] as const;
@@ -4425,6 +7624,7 @@ const studyPackBaseSchema = z
 	.object({
 		title: z.string().trim().min(1).max(200),
 		description: z.string().trim().max(2000).default(""),
+		level: z.string().trim().max(100).default(""),
 		status: z.enum(["draft", "ready"]).default("draft"),
 		items: z
 			.array(studyPackItemInputSchema)
@@ -4470,148 +7670,904 @@ export type StudyPackCreateInput = z.infer<typeof studyPackCreateSchema>;
 export const studyPackUpdateSchema = studyPackBaseSchema;
 export type StudyPackUpdateInput = z.infer<typeof studyPackUpdateSchema>;
 
-const libraryExerciseBaseSchema = z
+export const LIBRARY_GROUP_MAX = 20;
+export const libraryQuestionGroupSchema = z
 	.object({
-		skill: z.enum(LIBRARY_EXERCISE_SKILLS),
-		part: z.string().trim().min(1).max(20),
+		id: z.string().trim().min(1).max(40),
 		type: z.string().trim().min(1).max(20),
-		title: z.string().trim().min(1).max(200),
-		band: z.enum(ASSIGNMENT_BANDS).default(DEFAULT_ASSIGNMENT_BAND),
-		intro: richTextField(2000).default(""),
-		passage: richTextField(20000).default(""),
-		questions: z.array(assignmentQuestionSchema).max(40).default([]),
+		instruction: richTextField(5000),
+		startIndex: z.number().int().min(0),
+		count: z.number().int().min(1).max(40),
 		optionBank: z
-			.array(z.string().trim().min(1).max(200))
-			.max(ASSIGNMENT_OPTION_BANK_MAX)
+			.array(optionBankItemSchema)
+			.max(LIBRARY_OPTION_BANK_MAX)
 			.default([]),
-		note: richTextField(2000).default(""),
-		status: z.enum(["draft", "ready"]).default("draft"),
+		answersInline: z.boolean().default(false),
+		splitContent: z.boolean().default(false),
+		dragDrop: z.boolean().default(false),
 	})
-	.strict()
-	.superRefine((value, ctx) => {
-		const config = ASSIGNMENT_PART_TYPES[value.skill];
-		if (!config.parts.includes(value.part)) {
-			ctx.addIssue({ code: "custom", path: ["part"], message: "invalid part" });
-			return;
-		}
-		const partTypes = config.types[value.part] ?? [];
-		if (!partTypes.includes(value.type)) {
-			ctx.addIssue({ code: "custom", path: ["type"], message: "invalid type" });
-		}
-		for (const [index, question] of value.questions.entries()) {
-			if (question.type && !partTypes.includes(question.type)) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["questions", index, "type"],
-					message: "invalid type",
-				});
+	.strict();
+export type LibraryQuestionGroup = z.infer<typeof libraryQuestionGroupSchema>;
+
+export const STUDY_PACK_SOURCE_URL_MAX_LENGTH = 500;
+export const STUDY_PACK_SOURCE_CHECKSUM_MAX_LENGTH = 128;
+export const STUDY_PACK_CONTENT_VERSION_MAX = 10_000;
+
+export function isValidStudyPackSourceUrl(raw: string): boolean {
+	const trimmed = raw.trim();
+	if (!trimmed) return true;
+	if (trimmed.length > STUDY_PACK_SOURCE_URL_MAX_LENGTH) return false;
+	try {
+		const url = new URL(trimmed);
+		return (
+			(url.protocol === "https:" || url.protocol === "http:") &&
+			url.username === "" &&
+			url.password === ""
+		);
+	} catch {
+		return false;
+	}
+}
+
+const libraryExerciseCoreFields = {
+	skill: z.enum(LIBRARY_EXERCISE_SKILLS),
+	part: z.string().trim().min(1).max(20),
+	type: z.string().trim().min(1).max(20),
+	title: z.string().trim().min(1).max(200),
+	band: z.enum(ASSIGNMENT_BANDS).default(DEFAULT_ASSIGNMENT_BAND),
+	level: z.string().trim().max(100).default(""),
+	intro: richTextField(2000).default(""),
+	passage: richTextField(20000).default(""),
+	audioUrl: z.string().trim().max(500).default(""),
+	transcript: richTextField(10000).default(""),
+	questions: z.array(assignmentQuestionSchema).max(40).default([]),
+	optionBank: z
+		.array(optionBankItemSchema)
+		.max(LIBRARY_OPTION_BANK_MAX)
+		.default([]),
+	note: richTextField(2000).default(""),
+	status: z.enum(["draft", "ready"]).default("draft"),
+};
+
+type LibraryExerciseCandidate = z.infer<
+	z.ZodObject<typeof libraryExerciseCoreFields>
+> & {
+	imageUrl?: string;
+	groups?: LibraryQuestionGroup[];
+	sourceUrl?: string | null;
+	sourceChecksum?: string | null;
+	contentVersion?: number;
+};
+
+export function libraryExerciseAllowedTypes(
+	skill: LibraryExerciseSkill,
+): readonly string[] {
+	const config = ASSIGNMENT_STANDARD_PART_TYPES[skill];
+	return [
+		...new Set([
+			...Object.values(config.types).flat(),
+			...(skill === "reading"
+				? ["mcq_many", "fill_blank", "match_names", "matching"]
+				: skill === "listening"
+					? [
+							"mcq",
+							"mcq_many",
+							"shadowing",
+							"tablecomp",
+							"summary",
+							"fill_blank",
+							"shortans",
+							"diagram",
+							"matching",
+							"info",
+							"match_names",
+							"features",
+						]
+					: []),
+		]),
+	];
+}
+
+function libraryExerciseOptionBankKindFor(
+	skill: LibraryExerciseSkill,
+	exerciseType: string,
+	questionTypes: readonly (string | null | undefined)[],
+	optionBank: readonly string[],
+): keyof typeof ASSIGNMENT_ANSWER_CHOICES | undefined {
+	const requiredReading: Readonly<Record<string, "roman" | "letter">> = {
+		headings: "roman",
+		info: "letter",
+		features: "letter",
+		match_names: "letter",
+		matching: "letter",
+		sentend: "letter",
+		classify: "letter",
+	};
+	const requiredListening: Readonly<Record<string, "letter">> = {
+		match2: "letter",
+		matching: "letter",
+		info: "letter",
+		match_names: "letter",
+		features: "letter",
+		map: "letter",
+		classify: "letter",
+	};
+	if (skill === "reading" || skill === "listening") {
+		const requiredMap =
+			skill === "reading" ? requiredReading : requiredListening;
+		const topKind = requiredMap[exerciseType];
+		if (topKind) return topKind;
+		let hasOptionalWordBank =
+			exerciseType === "summary" ||
+			(skill === "listening" && exerciseType === "flow");
+		for (const type of questionTypes) {
+			const effective = type ?? exerciseType;
+			const kind = requiredMap[effective];
+			if (kind) return kind;
+			if (
+				effective === "summary" ||
+				(skill === "listening" && effective === "flow")
+			) {
+				hasOptionalWordBank = true;
 			}
 		}
-		if (value.skill === "reading" && isEmptyRichText(value.passage)) {
+		if (hasOptionalWordBank && optionBank.length > 0) {
+			return "letter";
+		}
+		return undefined;
+	}
+	return optionBankKindFor(skill, exerciseType, questionTypes);
+}
+
+function validateLibraryExercise(
+	value: LibraryExerciseCandidate,
+	ctx: z.RefinementCtx,
+	options: { requireAudioUrlForListeningReady?: boolean } = {},
+) {
+	const { requireAudioUrlForListeningReady = true } = options;
+	const config = ASSIGNMENT_STANDARD_PART_TYPES[value.skill];
+	if (!config.parts.includes(value.part)) {
+		ctx.addIssue({ code: "custom", path: ["part"], message: "invalid part" });
+		return;
+	}
+	const allowedTypes = libraryExerciseAllowedTypes(value.skill);
+	if (!allowedTypes.includes(value.type)) {
+		ctx.addIssue({ code: "custom", path: ["type"], message: "invalid type" });
+	}
+	for (const [index, question] of value.questions.entries()) {
+		if (question.type && !allowedTypes.includes(question.type)) {
 			ctx.addIssue({
 				code: "custom",
-				path: ["passage"],
-				message: "passage required",
+				path: ["questions", index, "type"],
+				message: "invalid type",
 			});
 		}
+	}
+	if (value.skill === "reading" && isEmptyRichText(value.passage)) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["passage"],
+			message: "passage required",
+		});
+	}
+	if (value.imageUrl && !isAssignmentImageUrl(value.imageUrl)) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["imageUrl"],
+			message: "imageUrl must be an https URL or study pack image path",
+		});
+	}
+	if (value.sourceUrl && !isValidStudyPackSourceUrl(value.sourceUrl)) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["sourceUrl"],
+			message: "sourceUrl must be a valid http(s) URL",
+		});
+	}
+	if (value.skill === "listening") {
+		const trimmedAudioUrl = value.audioUrl.trim();
 		if (
-			value.questions.length < 1 ||
-			!value.questions.some((q) => q.stem.trim())
+			requireAudioUrlForListeningReady &&
+			value.status === "ready" &&
+			!isAllowedStudyPackAudioUrl(trimmedAudioUrl)
 		) {
 			ctx.addIssue({
 				code: "custom",
-				path: ["questions"],
-				message: "question stem required",
+				path: ["audioUrl"],
+				message: "valid https mp3 audioUrl required for listening exercise",
+			});
+		} else if (
+			trimmedAudioUrl &&
+			!isAllowedStudyPackAudioUrl(trimmedAudioUrl)
+		) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["audioUrl"],
+				message: "invalid listening audioUrl",
 			});
 		}
-		if (value.status === "ready") {
-			for (const [index, question] of value.questions.entries()) {
-				if (!question.stem.trim())
-					ctx.addIssue({
-						code: "custom",
-						path: ["questions", index, "stem"],
-						message: "stem required when ready",
-					});
-				const effectiveType = question.type ?? value.type;
-				if (
-					effectiveType === "gap" &&
-					question.stem.trim() &&
-					countPromptBlanks(question.stem) !== 1
-				)
-					ctx.addIssue({
-						code: "custom",
-						path: ["questions", index, "stem"],
-						message: "gap question requires exactly one blank (____)",
-					});
-				if (!question.answer.trim())
-					ctx.addIssue({
-						code: "custom",
-						path: ["questions", index, "answer"],
-						message: "answer required when ready",
-					});
-			}
-		}
+	} else if (value.audioUrl.trim()) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["audioUrl"],
+			message: "audioUrl only applies to listening exercises",
+		});
+	}
+	if (
+		value.questions.length < 1 ||
+		!value.questions.some((q) => q.stem.trim())
+	) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["questions"],
+			message: "question stem required",
+		});
+	}
+	if (value.status === "ready") {
 		for (const [index, question] of value.questions.entries()) {
-			const kind = answerKindByType[question.type ?? value.type];
-			if (!kind) continue;
-			const choices = ASSIGNMENT_ANSWER_CHOICES[kind];
-			if (question.answer && !choices.includes(question.answer as never))
-				ctx.addIssue({
-					code: "custom",
-					path: ["questions", index, "answer"],
-					message: "invalid answer choice",
-				});
-		}
-		const bankKind = optionBankKindFor(
-			value.skill,
-			value.type,
-			value.questions.map((question) => question.type),
-		);
-		if (!bankKind) {
-			if (value.optionBank.length > 0)
-				ctx.addIssue({
-					code: "custom",
-					path: ["optionBank"],
-					message: "optionBank only applies to bankable matching types",
-				});
-		} else if (value.status === "ready") {
-			const bankQuestions = value.questions
-				.map((question, index) => ({ question, index }))
-				.filter(
-					({ question }) =>
-						answerKindByType[question.type ?? value.type] === bankKind,
-				);
+			const effectiveType = question.type ?? value.type;
 			if (
-				value.optionBank.length < 2 ||
-				value.optionBank.length < bankQuestions.length
+				!question.stem.trim() ||
+				(effectiveType === CLASSIFY_TYPE && isEmptyRichText(question.stem))
 			)
 				ctx.addIssue({
 					code: "custom",
-					path: ["optionBank"],
-					message: `bank must have 2–${ASSIGNMENT_OPTION_BANK_MAX} items and cover every bankable question`,
+					path: ["questions", index, "stem"],
+					message: "stem required when ready",
 				});
-			const labels = ASSIGNMENT_ANSWER_CHOICES[bankKind];
-			for (const { question, index } of bankQuestions) {
-				if (!question.answer.trim()) continue;
-				const labelIndex = labels.indexOf(question.answer as never);
-				if (labelIndex < 0 || labelIndex >= value.optionBank.length)
+			if (
+				effectiveType === "gap" &&
+				question.stem.trim() &&
+				countPromptBlanks(question.stem) !== 1
+			)
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "stem"],
+					message: "gap question requires exactly one blank (____)",
+				});
+			if (!question.answer.trim())
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "answer"],
+					message: "answer required when ready",
+				});
+		}
+	}
+	const groups = value.groups ?? [];
+	const hasRealGroups = groups.length > 0;
+
+	// answerSet >= 2 câu mỗi khóa; nếu có groups thì nằm trọn trong một nhóm.
+	const answerSetIndexes = new Map<string, number[]>();
+	for (const [index, question] of value.questions.entries()) {
+		if (!question.answerSet) continue;
+		const list = answerSetIndexes.get(question.answerSet) ?? [];
+		list.push(index);
+		answerSetIndexes.set(question.answerSet, list);
+	}
+	for (const indexes of answerSetIndexes.values()) {
+		const [firstIndex] = indexes;
+		if (firstIndex === undefined) continue;
+		if (indexes.length < 2) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["questions", firstIndex],
+				message: "answer set needs at least two questions",
+			});
+			continue;
+		}
+		if (
+			hasRealGroups &&
+			!groups.some((group) =>
+				indexes.every(
+					(i) => i >= group.startIndex && i < group.startIndex + group.count,
+				),
+			)
+		) {
+			const gi = groups.findIndex(
+				(group) =>
+					firstIndex >= group.startIndex &&
+					firstIndex < group.startIndex + group.count,
+			);
+			ctx.addIssue({
+				code: "custom",
+				path: gi >= 0 ? ["groups", gi] : ["groups"],
+				message: "answer set must stay inside one group",
+			});
+		}
+	}
+
+	const reusableTypes = new Set([
+		"info",
+		"features",
+		"match_names",
+		"matching",
+		"match2",
+		"map",
+		"summary",
+		"flow",
+		CLASSIFY_TYPE,
+	]);
+
+	if (hasRealGroups) {
+		const firstGroup = groups[0];
+		if (firstGroup) {
+			if (firstGroup.startIndex !== 0) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["groups", 0, "startIndex"],
+					message: "first group must start at 0",
+				});
+			}
+			let previous = firstGroup;
+			const seenIds = new Set<string>();
+			for (const [gi, group] of groups.entries()) {
+				if (
+					gi > 0 &&
+					group.startIndex !== previous.startIndex + previous.count
+				) {
 					ctx.addIssue({
 						code: "custom",
-						path: ["questions", index, "answer"],
-						message: "answer must be a label inside the option bank",
+						path: ["groups", gi, "startIndex"],
+						message: "groups must be contiguous",
 					});
+				}
+				previous = group;
+				if (seenIds.has(group.id)) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["groups", gi, "id"],
+						message: "duplicate group id",
+					});
+				}
+				seenIds.add(group.id);
+				if (!allowedTypes.includes(group.type)) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["groups", gi, "type"],
+						message: "invalid type for skill",
+					});
+				}
+			}
+			if (
+				groups.reduce((sum, group) => sum + group.count, 0) !==
+				value.questions.length
+			) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["groups"],
+					message: "group counts must cover every question",
+				});
+			}
+			if (value.optionBank.length > 0) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["optionBank"],
+					message: "optionBank lives on groups when groups exist",
+				});
+			}
+			if (value.type !== firstGroup.type) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["type"],
+					message: "exercise type must equal first group type",
+				});
 			}
 		}
-	});
 
-export const libraryExerciseCreateSchema = libraryExerciseBaseSchema;
+		for (const [gi, group] of groups.entries()) {
+			const groupQuestions = value.questions.slice(
+				group.startIndex,
+				group.startIndex + group.count,
+			);
+			const bankKind = libraryExerciseOptionBankKindFor(
+				value.skill,
+				group.type,
+				groupQuestions.map((question) => question.type),
+				group.optionBank,
+			);
+			const allowExtended = group.optionBank.length > 0;
+			for (const [offset, question] of groupQuestions.entries()) {
+				const absIndex = group.startIndex + offset;
+				if ((question.type ?? group.type) !== group.type) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["questions", absIndex, "type"],
+						message: "question type must match its group",
+					});
+				}
+				const kind = answerKindByType[question.type ?? group.type] ?? null;
+				if (kind) {
+					const optsError = mcqOptionsIssue(kind, question.opts);
+					if (optsError) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", absIndex, "opts"],
+							message: optsError,
+						});
+					}
+					const effectiveType = question.type ?? group.type;
+					const allowed =
+						allowExtended && effectiveType !== CLASSIFY_TYPE
+							? extendedAnswerChoices(kind)
+							: effectiveAnswerChoices(kind, question.opts);
+					const validChoices =
+						kind === "mcq4" || kind === "mcq3"
+							? effectiveAnswerChoices(kind, question.opts)
+							: allowed;
+					if (question.answer && !validChoices.includes(question.answer)) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", absIndex, "answer"],
+							message: "invalid answer choice",
+						});
+					}
+				}
+				if (
+					value.status === "ready" &&
+					(question.type ?? group.type) === "mcq_many"
+				) {
+					const opts = question.opts ?? [];
+					if (opts.filter((o) => o.trim().length > 0).length < 2) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", absIndex, "opts"],
+							message: "mcq_many requires at least 2 options",
+						});
+					}
+					const answerIndex = ASSIGNMENT_ANSWER_CHOICES.letter.indexOf(
+						question.answer.trim() as never,
+					);
+					if (
+						answerIndex < 0 ||
+						answerIndex >= opts.length ||
+						(opts[answerIndex] ?? "").trim().length === 0
+					) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", absIndex, "answer"],
+							message:
+								"mcq_many answer must be a non-empty choice A–H within opts",
+						});
+					}
+					if (!question.answerSet) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", absIndex, "answerSet"],
+							message: "mcq_many requires answerSet",
+						});
+					}
+				}
+			}
+
+			if (group.type === CLASSIFY_TYPE) {
+				validateClassifyOptionBankItems(
+					ctx,
+					group.optionBank,
+					["groups", gi, "optionBank"],
+					value.status === "ready",
+				);
+			}
+			if (!bankKind) {
+				if (group.optionBank.length > 0) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["groups", gi, "optionBank"],
+						message: "optionBank only applies to bankable matching types",
+					});
+				}
+			} else if (value.status === "ready") {
+				const isOptionalWordBank =
+					group.optionBank.length > 0 && bankKind === "letter";
+				const bankQuestions = groupQuestions
+					.map((question, offset) => ({
+						question,
+						index: group.startIndex + offset,
+					}))
+					.filter(({ question }) => {
+						const effective = question.type ?? group.type;
+						return (
+							answerKindByType[effective] === bankKind ||
+							(isOptionalWordBank &&
+								(effective === "summary" ||
+									(value.skill === "listening" && effective === "flow")))
+						);
+					});
+				const allowsBankReuse = bankQuestions.every(({ question }) =>
+					reusableTypes.has(question.type ?? group.type),
+				);
+				const isClassifyGroup = group.type === CLASSIFY_TYPE;
+				const maxBank = isClassifyGroup
+					? CLASSIFY_COLUMN_MAX
+					: LIBRARY_OPTION_BANK_MAX;
+				if (
+					group.optionBank.length < CLASSIFY_COLUMN_MIN ||
+					group.optionBank.length > maxBank ||
+					(!allowsBankReuse && group.optionBank.length < bankQuestions.length)
+				) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["groups", gi, "optionBank"],
+						message: allowsBankReuse
+							? `bank must have ${CLASSIFY_COLUMN_MIN}–${maxBank} items`
+							: `bank must have ${CLASSIFY_COLUMN_MIN}–${maxBank} items and cover every bankable question`,
+					});
+				}
+				const labels = isClassifyGroup
+					? ASSIGNMENT_ANSWER_CHOICES.letter
+					: extendedAnswerChoices(bankKind);
+				for (const { question, index } of bankQuestions) {
+					if (!question.answer.trim()) continue;
+					const labelIndex = labels.indexOf(question.answer as never);
+					if (labelIndex < 0 || labelIndex >= group.optionBank.length) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", index, "answer"],
+							message: "answer must be a label inside the option bank",
+						});
+					}
+					if (
+						(question.type ?? group.type) === CLASSIFY_TYPE &&
+						question.alts.trim()
+					) {
+						const altsError = validateClassifyAlts(
+							question.answer,
+							question.alts,
+							group.optionBank.length,
+						);
+						if (altsError) {
+							ctx.addIssue({
+								code: "custom",
+								path: ["questions", index, "alts"],
+								message: altsError,
+							});
+						}
+					}
+				}
+			}
+		}
+		return;
+	}
+
+	for (const [index, question] of value.questions.entries()) {
+		if (value.type === CLASSIFY_TYPE) {
+			if (question.type && question.type !== CLASSIFY_TYPE) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "type"],
+					message: "classify exercises cannot mix with other question types",
+				});
+			}
+		} else if (question.type === CLASSIFY_TYPE) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["questions", index, "type"],
+				message: "classify questions require exercise type classify",
+			});
+		}
+	}
+	if (value.type === CLASSIFY_TYPE) {
+		validateClassifyOptionBankItems(
+			ctx,
+			value.optionBank,
+			["optionBank"],
+			value.status === "ready",
+		);
+	}
+	validateQuestionChoices(
+		ctx,
+		value.questions,
+		value.type,
+		value.optionBank.length > 0,
+	);
+	if (value.status === "ready") {
+		for (const [index, question] of value.questions.entries()) {
+			if ((question.type ?? value.type) !== "mcq_many") continue;
+			const opts = question.opts ?? [];
+			if (opts.filter((o) => o.trim().length > 0).length < 2) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "opts"],
+					message: "mcq_many requires at least 2 options",
+				});
+			}
+			const answerIndex = ASSIGNMENT_ANSWER_CHOICES.letter.indexOf(
+				question.answer.trim() as never,
+			);
+			if (
+				answerIndex < 0 ||
+				answerIndex >= opts.length ||
+				(opts[answerIndex] ?? "").trim().length === 0
+			) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "answer"],
+					message: "mcq_many answer must be a non-empty choice A–H within opts",
+				});
+			}
+			if (!question.answerSet) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "answerSet"],
+					message: "mcq_many requires answerSet",
+				});
+			}
+		}
+	}
+	const bankKind = libraryExerciseOptionBankKindFor(
+		value.skill,
+		value.type,
+		value.questions.map((question) => question.type),
+		value.optionBank,
+	);
+	if (!bankKind) {
+		if (value.optionBank.length > 0)
+			ctx.addIssue({
+				code: "custom",
+				path: ["optionBank"],
+				message: "optionBank only applies to bankable matching types",
+			});
+	} else if (value.status === "ready") {
+		const isOptionalWordBank =
+			value.optionBank.length > 0 && bankKind === "letter";
+		const bankQuestions = value.questions
+			.map((question, index) => ({ question, index }))
+			.filter(({ question }) => {
+				const effective = question.type ?? value.type;
+				return (
+					answerKindByType[effective] === bankKind ||
+					(isOptionalWordBank &&
+						(effective === "summary" ||
+							(value.skill === "listening" && effective === "flow")))
+				);
+			});
+		const allowsBankReuse = bankQuestions.every(({ question }) =>
+			reusableTypes.has(question.type ?? value.type),
+		);
+		const isClassifyExercise = value.type === CLASSIFY_TYPE;
+		const maxBank = isClassifyExercise
+			? CLASSIFY_COLUMN_MAX
+			: LIBRARY_OPTION_BANK_MAX;
+		if (
+			value.optionBank.length < CLASSIFY_COLUMN_MIN ||
+			value.optionBank.length > maxBank ||
+			(!allowsBankReuse && value.optionBank.length < bankQuestions.length)
+		)
+			ctx.addIssue({
+				code: "custom",
+				path: ["optionBank"],
+				message: allowsBankReuse
+					? `bank must have ${CLASSIFY_COLUMN_MIN}–${maxBank} items`
+					: `bank must have ${CLASSIFY_COLUMN_MIN}–${maxBank} items and cover every bankable question`,
+			});
+		const labels = isClassifyExercise
+			? ASSIGNMENT_ANSWER_CHOICES.letter
+			: extendedAnswerChoices(bankKind);
+		for (const { question, index } of bankQuestions) {
+			if (!question.answer.trim()) continue;
+			const labelIndex = labels.indexOf(question.answer as never);
+			if (labelIndex < 0 || labelIndex >= value.optionBank.length)
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "answer"],
+					message: "answer must be a label inside the option bank",
+				});
+			if (
+				(question.type ?? value.type) === CLASSIFY_TYPE &&
+				question.alts.trim()
+			) {
+				const altsError = validateClassifyAlts(
+					question.answer,
+					question.alts,
+					value.optionBank.length,
+				);
+				if (altsError) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["questions", index, "alts"],
+						message: altsError,
+					});
+				}
+			}
+		}
+	}
+}
+
+export const EXERCISE_IMAGE_CUSTOM_PROMPT_MAX_LENGTH = 600;
+
+export const EXERCISE_IMAGE_ERROR_CODES = {
+	EXERCISE_NOT_FOUND: "EXERCISE_NOT_FOUND",
+	NOT_SUPPORTED: "EXERCISE_IMAGE_NOT_SUPPORTED",
+	STORAGE_DISABLED: "EXERCISE_IMAGE_STORAGE_DISABLED",
+	INVALID_IMAGE: "EXERCISE_INVALID_IMAGE",
+	IMAGE_TOO_LARGE: "EXERCISE_IMAGE_TOO_LARGE",
+	UNSUPPORTED_IMAGE_TYPE: "EXERCISE_UNSUPPORTED_IMAGE_TYPE",
+	IMAGE_CHANGED: "EXERCISE_IMAGE_CHANGED",
+	IMAGE_ALREADY_EXISTS: "EXERCISE_IMAGE_ALREADY_EXISTS",
+	GEN_DISABLED: "EXERCISE_IMAGE_GEN_DISABLED",
+	GEN_RATE_LIMITED: "EXERCISE_IMAGE_GEN_RATE_LIMITED",
+	GEN_CONTENT_BLOCKED: "EXERCISE_IMAGE_GEN_CONTENT_BLOCKED",
+	GEN_TIMEOUT: "EXERCISE_IMAGE_GEN_TIMEOUT",
+	GEN_FAILED: "EXERCISE_IMAGE_GEN_FAILED",
+} as const;
+export type ExerciseImageErrorCode =
+	(typeof EXERCISE_IMAGE_ERROR_CODES)[keyof typeof EXERCISE_IMAGE_ERROR_CODES];
+
+export function isReadingExerciseIllustrationEligible(input: {
+	skill: string;
+	type?: string | null;
+	questions?: ReadonlyArray<{ type?: string | null; pin?: unknown }>;
+	groups?: ReadonlyArray<{ type?: string | null }>;
+}): boolean {
+	if (input.skill.trim() !== "reading") return false;
+	const exerciseType = input.type?.trim() ?? "";
+	if (exerciseType && isImageBasedType("reading", exerciseType)) {
+		return false;
+	}
+	if (
+		input.questions?.some((question) => {
+			const questionType = question.type?.trim() ?? "";
+			return (
+				(questionType !== "" && isImageBasedType("reading", questionType)) ||
+				(question.pin !== null && question.pin !== undefined)
+			);
+		})
+	) {
+		return false;
+	}
+	if (
+		input.groups?.some((group) => {
+			const groupType = group.type?.trim() ?? "";
+			return groupType !== "" && isImageBasedType("reading", groupType);
+		})
+	) {
+		return false;
+	}
+	return true;
+}
+
+export const libraryExerciseImagePatchSchema = z
+	.object({
+		imageUrl: z
+			.string()
+			.trim()
+			.max(ASSIGNMENT_IMAGE_URL_MAX_LENGTH)
+			.refine((value) => value === "" || isAssignmentImageUrl(value), {
+				message:
+					"imageUrl must be empty, an https URL, /public/library-images/..., or /study-pack-images/...",
+			}),
+	})
+	.strict();
+export type LibraryExerciseImagePatchInput = z.infer<
+	typeof libraryExerciseImagePatchSchema
+>;
+
+export const libraryExerciseImageGenerateSchema = z
+	.object({
+		prompt: z
+			.string()
+			.trim()
+			.max(EXERCISE_IMAGE_CUSTOM_PROMPT_MAX_LENGTH)
+			.optional(),
+		force: z.boolean().default(false),
+	})
+	.strict();
+export type LibraryExerciseImageGenerateInput = z.infer<
+	typeof libraryExerciseImageGenerateSchema
+>;
+
+export const EXERCISE_AUDIO_ERROR_CODES = {
+	EXERCISE_NOT_FOUND: "EXERCISE_NOT_FOUND",
+	EXERCISE_AUDIO_REQUIRED: "EXERCISE_AUDIO_REQUIRED",
+	EXERCISE_AUDIO_NOT_SUPPORTED: "EXERCISE_AUDIO_NOT_SUPPORTED",
+	EXERCISE_AUDIO_READY_LOCKED: "EXERCISE_AUDIO_READY_LOCKED",
+	EXERCISE_CHANGED: "EXERCISE_CHANGED",
+	SKILL_IMMUTABLE: "SKILL_IMMUTABLE",
+	AUDIO_CHANGED: "AUDIO_CHANGED",
+	INVALID_AUDIO: "INVALID_AUDIO",
+	AUDIO_TOO_LARGE: "AUDIO_TOO_LARGE",
+	UNSUPPORTED_AUDIO_TYPE: "UNSUPPORTED_AUDIO_TYPE",
+	LIBRARY_AUDIO_DISABLED: "LIBRARY_AUDIO_DISABLED",
+} as const;
+export type ExerciseAudioErrorCode =
+	(typeof EXERCISE_AUDIO_ERROR_CODES)[keyof typeof EXERCISE_AUDIO_ERROR_CODES];
+
+export const libraryExerciseCreateSchema = z
+	.object({
+		...libraryExerciseCoreFields,
+		imageUrl: z
+			.string()
+			.trim()
+			.max(ASSIGNMENT_IMAGE_URL_MAX_LENGTH)
+			.default(""),
+		groups: z
+			.array(libraryQuestionGroupSchema)
+			.max(LIBRARY_GROUP_MAX)
+			.default([]),
+		sourceUrl: z
+			.string()
+			.trim()
+			.max(STUDY_PACK_SOURCE_URL_MAX_LENGTH)
+			.nullable()
+			.optional()
+			.default(null),
+		sourceChecksum: z
+			.string()
+			.trim()
+			.max(STUDY_PACK_SOURCE_CHECKSUM_MAX_LENGTH)
+			.nullable()
+			.optional()
+			.default(null),
+		contentVersion: z
+			.number()
+			.int()
+			.min(1)
+			.max(STUDY_PACK_CONTENT_VERSION_MAX)
+			.default(1),
+	})
+	.strict()
+	.superRefine((value, ctx) =>
+		validateLibraryExercise(value, ctx, {
+			requireAudioUrlForListeningReady: true,
+		}),
+	);
 export type LibraryExerciseCreateInput = z.infer<
 	typeof libraryExerciseCreateSchema
 >;
 
-export const libraryExerciseUpdateSchema = libraryExerciseBaseSchema;
+export const libraryExerciseUpdateSchema = z
+	.object({
+		...libraryExerciseCoreFields,
+		imageUrl: z.string().trim().max(ASSIGNMENT_IMAGE_URL_MAX_LENGTH).optional(),
+		groups: z
+			.array(libraryQuestionGroupSchema)
+			.max(LIBRARY_GROUP_MAX)
+			.optional(),
+		sourceUrl: z
+			.string()
+			.trim()
+			.max(STUDY_PACK_SOURCE_URL_MAX_LENGTH)
+			.nullable()
+			.optional(),
+		sourceChecksum: z
+			.string()
+			.trim()
+			.max(STUDY_PACK_SOURCE_CHECKSUM_MAX_LENGTH)
+			.nullable()
+			.optional(),
+		contentVersion: z
+			.number()
+			.int()
+			.min(1)
+			.max(STUDY_PACK_CONTENT_VERSION_MAX)
+			.optional(),
+	})
+	.strict()
+	.superRefine((value, ctx) =>
+		validateLibraryExercise(value, ctx, {
+			requireAudioUrlForListeningReady: false,
+		}),
+	);
 export type LibraryExerciseUpdateInput = z.infer<
 	typeof libraryExerciseUpdateSchema
+>;
+
+export const EXERCISE_STATUS_ERROR_CODES = {
+	EXERCISE_NOT_FOUND: EXERCISE_AUDIO_ERROR_CODES.EXERCISE_NOT_FOUND,
+	EXERCISE_NOT_READY: "EXERCISE_NOT_READY",
+	EXERCISE_AUDIO_REQUIRED: EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_REQUIRED,
+	EXERCISE_REFERENCED_BY_PACK: "EXERCISE_REFERENCED_BY_PACK",
+	EXERCISE_CHANGED: EXERCISE_AUDIO_ERROR_CODES.EXERCISE_CHANGED,
+} as const;
+export type ExerciseStatusErrorCode =
+	(typeof EXERCISE_STATUS_ERROR_CODES)[keyof typeof EXERCISE_STATUS_ERROR_CODES];
+
+export const libraryExerciseStatusPatchSchema = z
+	.object({
+		status: z.enum(["draft", "ready"]),
+	})
+	.strict();
+export type LibraryExerciseStatusPatchInput = z.infer<
+	typeof libraryExerciseStatusPatchSchema
 >;
 
 export const assignStudyPackSchema = z
@@ -4627,9 +8583,12 @@ export const assignStudyPackSchema = z
 					!Number.isNaN(date.getTime()) &&
 					date.toISOString().slice(0, 10) === value
 				);
-			}, "invalid startDate"),
+			}, "invalid startDate")
+			.optional(),
 		releaseTime: z.string().regex(STUDY_PACK_TIME_REGEX).default("06:00"),
 		dueTime: z.string().regex(STUDY_PACK_TIME_REGEX).default("17:00"),
+		/** Tên hiển thị tuỳ biến theo lớp (lưu vào `class_study_pack.title`, bỏ trống dùng `study_pack.title`). */
+		title: z.string().trim().min(1).max(200).optional(),
 	})
 	.strict()
 	.superRefine((value, ctx) => {
@@ -4653,6 +8612,7 @@ export interface StudyPackItemView {
 	skill: StudyPackSkill | string;
 	part: string;
 	type: string;
+	level: string;
 	status: string;
 	note: string;
 }
@@ -4663,6 +8623,7 @@ export interface StudyPackSummaryView {
 	scope: "org" | "system";
 	title: string;
 	description: string;
+	level: string;
 	status: "draft" | "ready";
 	sourcePackId: string | null;
 	dayCount: number;
@@ -4675,6 +8636,22 @@ export interface StudyPackDetailView extends StudyPackSummaryView {
 	items: StudyPackItemView[];
 }
 
+export interface StudyPackItemDetailView extends StudyPackItemView {
+	band: string;
+	source: string;
+	prompt: string;
+	intro: string;
+	passage: string;
+	transcript: string;
+	audioName: string;
+	hasAudio: boolean;
+	imageUrl: string;
+	questions: AssignmentQuestion[];
+	optionBank: string[];
+	groups?: LibraryQuestionGroup[];
+	exerciseNote: string;
+}
+
 export interface LibraryExerciseView {
 	id: string;
 	skill: LibraryExerciseSkill;
@@ -4682,14 +8659,40 @@ export interface LibraryExerciseView {
 	type: string;
 	title: string;
 	band: string;
+	level: string;
 	intro: string;
 	passage: string;
+	audioUrl: string;
+	hasAudio: boolean;
+	audioName: string;
+	audioSource: "none" | "r2" | "external";
+	imageUrl: string;
+	transcript: string;
 	questions: AssignmentQuestion[];
 	optionBank: string[];
+	groups?: LibraryQuestionGroup[];
+	sourceUrl?: string | null;
+	sourceChecksum?: string | null;
+	contentVersion?: number;
 	note: string;
 	status: "draft" | "ready";
 	createdAt: string;
 	updatedAt: string;
+}
+
+export interface AdminLibraryExerciseUpdateResponse {
+	exercise: LibraryExerciseView;
+	propagatedCount: number;
+}
+
+export interface AdminLibraryExerciseAudioResponse {
+	exercise: LibraryExerciseView;
+	propagatedCount: number;
+}
+
+export interface AdminLibraryExerciseImageResponse {
+	exercise: LibraryExerciseView;
+	propagatedCount: number;
 }
 
 export interface ClassStudyPackAssignmentView {
@@ -4727,3 +8730,493 @@ export interface ClassStudyPacksResponse {
 	packs: ClassStudyPackView[];
 	holidays: { date: string; name: string }[];
 }
+
+export const classStudyPackSubmissionTargetSchema = z
+	.object({
+		studentId: z.string(),
+		studentName: z.string(),
+		submittedAt: z.string().nullable(),
+		isLate: z.boolean(),
+		attemptId: z.string().nullable(),
+		correctCount: z.number().int().min(0).nullable(),
+		totalQuestions: z.number().int().min(0).nullable(),
+	})
+	.strict();
+export type ClassStudyPackSubmissionTargetView = z.infer<
+	typeof classStudyPackSubmissionTargetSchema
+>;
+
+export const classStudyPackAssignmentSubmissionsResponseSchema = z
+	.object({
+		assignmentId: z.string(),
+		due: z.string(),
+		dueAt: z.string(),
+		targets: z.array(classStudyPackSubmissionTargetSchema),
+	})
+	.strict();
+export type ClassStudyPackAssignmentSubmissionsResponse = z.infer<
+	typeof classStudyPackAssignmentSubmissionsResponseSchema
+>;
+
+export interface KernelSessionMeetingRow {
+	id: string;
+	classId: string;
+	date: string;
+	joinUrl: string;
+	zoomMeetingId: string | null;
+	recordingPassword: string | null;
+	recordingUrl: string;
+	recordingStatus: RecordingStatus | string;
+	recordingError: string | null;
+	recordingSyncedAt: string | null;
+	recordingSource?: RecordingSource | null;
+	hasRecordingVideo?: boolean;
+	recordingSizeBytes?: number | null;
+	recordingUploadedAt?: string | null;
+	recordingExpiresAt?: string | null;
+	recordingZoomTrashStatus?: RecordingZoomTrashStatus | string;
+	recordingPartial?: boolean;
+}
+
+export const ZOOM_ERROR_CODES = {
+	NOT_CONFIGURED: "ZOOM_NOT_CONFIGURED",
+	INVALID_CONFIG: "ZOOM_INVALID_CONFIG",
+	API_ERROR: "ZOOM_API_ERROR",
+	RATE_LIMITED: "ZOOM_RATE_LIMITED",
+} as const;
+
+export const sessionZoomCreateResponseSchema = z.object({
+	joinUrl: z.string(),
+	zoomMeetingId: z.string().nullable(),
+	warning: z.string().nullable().optional(),
+});
+export type SessionZoomCreateResponse = z.infer<
+	typeof sessionZoomCreateResponseSchema
+>;
+
+export const ZOOM_MANUAL_TOPIC_MAX = 120;
+export const ZOOM_MANUAL_DURATION_MIN = 15;
+export const ZOOM_MANUAL_DURATION_MAX = 240;
+export const ZOOM_MANUAL_DEFAULT_DURATION = 90;
+
+export const zoomManualResetRequestSchema = z
+	.object({
+		topic: z
+			.string()
+			.refine((val) => !/[\r\n\0]/.test(val), {
+				message: "Tiêu đề phòng Zoom không được chứa ký tự xuống dòng",
+			})
+			.trim()
+			.min(1, "Tiêu đề phòng Zoom không được để trống")
+			.max(
+				ZOOM_MANUAL_TOPIC_MAX,
+				`Tiêu đề phòng Zoom tối đa ${ZOOM_MANUAL_TOPIC_MAX} ký tự`,
+			)
+			.optional(),
+		durMinutes: z
+			.number()
+			.int("Thời lượng phải là số nguyên phút")
+			.min(
+				ZOOM_MANUAL_DURATION_MIN,
+				`Thời lượng tối thiểu ${ZOOM_MANUAL_DURATION_MIN} phút`,
+			)
+			.max(
+				ZOOM_MANUAL_DURATION_MAX,
+				`Thời lượng tối đa ${ZOOM_MANUAL_DURATION_MAX} phút`,
+			)
+			.optional(),
+	})
+	.strict();
+export type ZoomManualResetRequest = z.infer<
+	typeof zoomManualResetRequestSchema
+>;
+
+export const sessionZoomResetRequestSchema = z.object({}).strict();
+export type SessionZoomResetRequest = z.infer<
+	typeof sessionZoomResetRequestSchema
+>;
+
+export const zoomManualResetResponseSchema = z
+	.object({
+		joinUrl: z.string(),
+		zoomMeetingId: z.string().nullable(),
+		topic: z.string().nullable().optional(),
+		endedMeetingsCount: z.number().int().nonnegative(),
+		warning: z.string().nullable(),
+		warnings: z.array(z.string()).optional(),
+		scopeMissing: z.boolean().optional(),
+	})
+	.strict();
+export type ZoomManualResetResponse = z.infer<
+	typeof zoomManualResetResponseSchema
+>;
+
+export const classZoomBulkCreateResponseSchema = z.object({
+	created: z.number().int().nonnegative(),
+	skipped: z.number().int().nonnegative(),
+	failed: z.number().int().nonnegative(),
+	errors: z.array(
+		z.object({
+			date: z.string(),
+			message: z.string(),
+		}),
+	),
+});
+export type ClassZoomBulkCreateResponse = z.infer<
+	typeof classZoomBulkCreateResponseSchema
+>;
+
+export const sessionRecordingSyncResponseSchema = z.object({
+	status: z.enum(RECORDING_STATUSES),
+	recordingUrl: z.string(),
+	recordingPassword: z.string().nullable().optional(),
+	recordingSource: z.enum(RECORDING_SOURCES).nullable().optional(),
+	hasRecordingVideo: z.boolean().optional(),
+	recordingExpiresAt: z.string().nullable().optional(),
+	recordingZoomTrashStatus: z.enum(RECORDING_ZOOM_TRASH_STATUSES).optional(),
+	recordingPartial: z.boolean().optional(),
+	syncedAt: z.string().nullable(),
+	message: z.string().nullable().optional(),
+});
+export type SessionRecordingSyncResponse = z.infer<
+	typeof sessionRecordingSyncResponseSchema
+>;
+
+export const sessionRecordingUpdateSchema = z
+	.object({
+		recordingUrl: z
+			.string()
+			.max(2000)
+			.refine(
+				(val) => {
+					const trimmed = val.trim();
+					if (!trimmed) return true;
+					if (/\s/.test(trimmed)) return false;
+					try {
+						const parsed = new URL(trimmed);
+						return parsed.protocol === "https:" && parsed.hostname.length > 0;
+					} catch {
+						return false;
+					}
+				},
+				{
+					message: "Link recording phải là URL https:// hợp lệ hoặc để trống",
+				},
+			),
+	})
+	.strict();
+export type SessionRecordingUpdateInput = z.infer<
+	typeof sessionRecordingUpdateSchema
+>;
+
+/** Phản hồi khi học viên lấy link Zoom trong khung giờ hợp lệ `[start - 30 phút, end)`. */
+export const studentZoomJoinResponseSchema = z.object({
+	joinUrl: z.string(),
+	openAt: z.string(),
+	closeAt: z.string(),
+});
+export type StudentZoomJoinResponse = z.infer<
+	typeof studentZoomJoinResponseSchema
+>;
+
+/** Phản hồi lỗi khi học viên không được phép mở link Zoom (ngoài khung giờ, chưa có link, buổi không hoạt động...). */
+export const studentZoomJoinErrorSchema = z.object({
+	error: z.string(),
+	code: z.string(),
+	date: z.string().optional(),
+	time: z.string().optional(),
+	dur: z.number().int().optional(),
+	openAt: z.string().optional(),
+	closeAt: z.string().optional(),
+});
+export type StudentZoomJoinError = z.infer<typeof studentZoomJoinErrorSchema>;
+
+export const ZOOM_ACCOUNT_LICENSE_TYPES = [
+	"licensed",
+	"basic",
+	"on_prem",
+	"unknown",
+] as const;
+export type ZoomAccountLicenseType =
+	(typeof ZOOM_ACCOUNT_LICENSE_TYPES)[number];
+
+export const ZOOM_ACCOUNT_ERROR_CODES = {
+	DUPLICATE: "ZOOM_ACCOUNT_DUPLICATE",
+	NOT_FOUND: "ZOOM_ACCOUNT_NOT_FOUND",
+	IN_USE: "ZOOM_ACCOUNT_IN_USE",
+	INVALID_HOST_USER: "ZOOM_ACCOUNT_INVALID_HOST_USER",
+	ENCRYPTION_UNAVAILABLE: "ZOOM_ENCRYPTION_UNAVAILABLE",
+} as const;
+
+const ZOOM_EMAIL_LOCAL_REGEX =
+	/^[A-Za-z0-9!#$%&'*+_~-]+(?:\.[A-Za-z0-9!#$%&'*+_~-]+)*$/;
+const ZOOM_EMAIL_DOMAIN_LABEL_REGEX =
+	/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+const ZOOM_USER_ID_REGEX = /^[A-Za-z0-9_-]{16,64}$/;
+
+export function isValidZoomEmail(value: string): boolean {
+	if (value.length > 254) return false;
+	const atIndex = value.indexOf("@");
+	if (atIndex <= 0 || atIndex !== value.lastIndexOf("@")) return false;
+	const local = value.slice(0, atIndex);
+	const domain = value.slice(atIndex + 1);
+	if (local.length > 64 || !ZOOM_EMAIL_LOCAL_REGEX.test(local)) return false;
+	const labels = domain.split(".");
+	if (labels.length < 2) return false;
+	const tld = labels[labels.length - 1] ?? "";
+	if (tld.length < 2) return false;
+	return labels.every((label) => ZOOM_EMAIL_DOMAIN_LABEL_REGEX.test(label));
+}
+
+export function isValidZoomHostUser(value: string): boolean {
+	const trimmed = value.trim();
+	if (!trimmed) return false;
+	return (
+		trimmed.toLowerCase() === "me" ||
+		isValidZoomEmail(trimmed) ||
+		ZOOM_USER_ID_REGEX.test(trimmed)
+	);
+}
+
+export function normalizeZoomHostUserInput(raw?: string | null): string {
+	const trimmed = (raw ?? "").trim();
+	if (!trimmed || trimmed.toLowerCase() === "me") return "me";
+	return trimmed;
+}
+
+const zoomHostUserField = z
+	.string()
+	.trim()
+	.max(254, "ZOOM_HOST_USER tối đa 254 ký tự")
+	.refine(
+		(val) => {
+			if (val === "") return true;
+			return isValidZoomHostUser(val);
+		},
+		{
+			message:
+				'Host User phải là "me", email tài khoản Zoom hoặc Zoom User ID (không dùng tên hiển thị)',
+		},
+	)
+	.transform((val) => normalizeZoomHostUserInput(val));
+
+export const adminZoomAccountCreateSchema = z
+	.object({
+		label: z
+			.string()
+			.trim()
+			.min(1, "Vui lòng nhập tên gợi nhớ tài khoản")
+			.max(100, "Tên gợi nhớ tối đa 100 ký tự"),
+		accountId: z
+			.string()
+			.trim()
+			.min(1, "Vui lòng nhập Zoom Account ID")
+			.max(128, "Account ID tối đa 128 ký tự")
+			.refine((val) => !/\s/.test(val), {
+				message: "Account ID không được chứa khoảng trắng",
+			}),
+		clientId: z
+			.string()
+			.trim()
+			.min(1, "Vui lòng nhập Zoom Client ID")
+			.max(128, "Client ID tối đa 128 ký tự")
+			.refine((val) => !/\s/.test(val), {
+				message: "Client ID không được chứa khoảng trắng",
+			}),
+		clientSecret: z
+			.string()
+			.trim()
+			.min(1, "Vui lòng nhập Zoom Client Secret")
+			.max(256, "Client Secret tối đa 256 ký tự"),
+		hostUser: zoomHostUserField.optional().default("me"),
+		enabled: z.boolean().optional().default(true),
+	})
+	.strict();
+export type AdminZoomAccountCreateInput = z.infer<
+	typeof adminZoomAccountCreateSchema
+>;
+
+export const adminZoomAccountUpdateSchema = z
+	.object({
+		label: z
+			.string()
+			.trim()
+			.min(1, "Tên gợi nhớ không được để trống")
+			.max(100, "Tên gợi nhớ tối đa 100 ký tự")
+			.optional(),
+		accountId: z
+			.string()
+			.trim()
+			.min(1, "Account ID không được để trống")
+			.max(128, "Account ID tối đa 128 ký tự")
+			.refine((val) => !/\s/.test(val), {
+				message: "Account ID không được chứa khoảng trắng",
+			})
+			.optional(),
+		clientId: z
+			.string()
+			.trim()
+			.min(1, "Client ID không được để trống")
+			.max(128, "Client ID tối đa 128 ký tự")
+			.refine((val) => !/\s/.test(val), {
+				message: "Client ID không được chứa khoảng trắng",
+			})
+			.optional(),
+		clientSecret: z
+			.string()
+			.trim()
+			.max(256, "Client Secret tối đa 256 ký tự")
+			.optional(),
+		hostUser: zoomHostUserField.optional(),
+		enabled: z.boolean().optional(),
+		clearCooldown: z.boolean().optional(),
+	})
+	.strict();
+export type AdminZoomAccountUpdateInput = z.infer<
+	typeof adminZoomAccountUpdateSchema
+>;
+
+export const adminZoomAccountViewSchema = z
+	.object({
+		id: z.string(),
+		label: z.string(),
+		accountId: z.string(),
+		clientId: z.string(),
+		clientSecretHint: z.string(),
+		hostUser: z.string(),
+		enabled: z.boolean(),
+		cooldownUntil: z.string().nullable(),
+		lastError: z.string().nullable(),
+		lastErrorCode: z.string().nullable(),
+		lastErrorAt: z.string().nullable(),
+		lastUsedAt: z.string().nullable(),
+		lastVerifiedAt: z.string().nullable(),
+		zoomLicenseType: z.enum(ZOOM_ACCOUNT_LICENSE_TYPES).nullable(),
+		upcomingMeetingCount: z.number().int().nonnegative(),
+		pendingRecordingCount: z.number().int().nonnegative(),
+		createdAt: z.string(),
+		updatedAt: z.string(),
+	})
+	.strict();
+export type AdminZoomAccountView = z.infer<typeof adminZoomAccountViewSchema>;
+
+export const ZOOM_POOL_MODES = [
+	"pool",
+	"env_fallback",
+	"unconfigured",
+] as const;
+export type ZoomPoolMode = (typeof ZOOM_POOL_MODES)[number];
+
+export const adminZoomAccountListResponseSchema = z
+	.object({
+		mode: z.enum(ZOOM_POOL_MODES),
+		envFallbackConfigured: z.boolean(),
+		accounts: z.array(adminZoomAccountViewSchema),
+	})
+	.strict();
+export type AdminZoomAccountListResponse = z.infer<
+	typeof adminZoomAccountListResponseSchema
+>;
+
+export const adminZoomAccountTestResponseSchema = z
+	.object({
+		ok: z.boolean(),
+		oauthOk: z.boolean(),
+		userCheckStatus: z.enum(["verified", "scope_missing", "failed"]),
+		zoomLicenseType: z.enum(ZOOM_ACCOUNT_LICENSE_TYPES).nullable(),
+		hostEmail: z.string().nullable().optional(),
+		warning: z.string().nullable().optional(),
+		error: z.string().nullable().optional(),
+		account: adminZoomAccountViewSchema,
+	})
+	.strict();
+export type AdminZoomAccountTestResponse = z.infer<
+	typeof adminZoomAccountTestResponseSchema
+>;
+
+// ─── Quick Dictionary Lookup (LMS-FB-24 / STORY-3.2b) ───────────────────────
+
+export const DICTIONARY_WORD_MAX = 64;
+
+const DICTIONARY_NORMALIZED_WORD_RE = /^[a-z]+(?:['-][a-z]+)*$/;
+
+export const DICTIONARY_ERROR_CODES = {
+	INVALID_WORD: "INVALID_WORD",
+	RATE_LIMITED: "DICTIONARY_RATE_LIMITED",
+	UPSTREAM_UNAVAILABLE: "DICTIONARY_UPSTREAM_UNAVAILABLE",
+	AUDIO_NOT_FOUND: "DICTIONARY_AUDIO_NOT_FOUND",
+} as const;
+
+export type DictionaryErrorCode =
+	(typeof DICTIONARY_ERROR_CODES)[keyof typeof DICTIONARY_ERROR_CODES];
+
+/**
+ * Chuẩn hóa & kiểm tra từ tra cứu từ điển:
+ * - trim, chuẩn hóa dấu nháy cong (`’`/`‘` → `'`), lowercase
+ * - dài 1..64 ký tự, chỉ chữ cái ASCII cùng gạch nối / nháy đơn nội từ hợp lệ.
+ */
+export function normalizeDictionaryWord(raw: string): string | null {
+	const cleaned = raw.trim().replace(/[’‘]/g, "'").toLowerCase();
+	if (cleaned.length < 1 || cleaned.length > DICTIONARY_WORD_MAX) {
+		return null;
+	}
+	if (!DICTIONARY_NORMALIZED_WORD_RE.test(cleaned)) {
+		return null;
+	}
+	return cleaned;
+}
+
+export const dictionaryDefinitionSchema = z
+	.object({
+		definition: z.string().min(1),
+		example: z.string().nullable().optional(),
+	})
+	.strict();
+export type DictionaryDefinition = z.infer<typeof dictionaryDefinitionSchema>;
+
+export const dictionaryMeaningSchema = z
+	.object({
+		partOfSpeech: z.string(),
+		definitions: z.array(dictionaryDefinitionSchema),
+	})
+	.strict();
+export type DictionaryMeaning = z.infer<typeof dictionaryMeaningSchema>;
+
+export const dictionaryExampleSchema = z
+	.object({
+		en: z.string().min(1),
+		vi: z.string().nullable().optional(),
+	})
+	.strict();
+export type DictionaryExample = z.infer<typeof dictionaryExampleSchema>;
+
+export const DICTIONARY_LOOKUP_SOURCES = [
+	"vocab_library",
+	"wiktionary_vi",
+	"cache",
+	"upstream",
+	"not_found",
+] as const;
+export type DictionaryLookupSource = (typeof DICTIONARY_LOOKUP_SOURCES)[number];
+
+export const dictionaryLookupResponseSchema = z
+	.object({
+		word: z.string().min(1).max(DICTIONARY_WORD_MAX),
+		found: z.boolean(),
+		source: z.enum(DICTIONARY_LOOKUP_SOURCES),
+		phonetic: z.string().nullable(),
+		translation: z.string().nullable(),
+		meanings: z.array(dictionaryMeaningSchema),
+		examples: z.array(dictionaryExampleSchema),
+		audioUrl: z
+			.string()
+			.refine(
+				(val) => val.startsWith("/api/student/"),
+				"audioUrl must be a first-party student API path",
+			)
+			.nullable(),
+	})
+	.strict();
+export type DictionaryLookupResponse = z.infer<
+	typeof dictionaryLookupResponseSchema
+>;

@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AddClassModal } from "@/components/modals/add-class-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -7,17 +7,45 @@ import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
 import { PageHead } from "@/components/ui/page-head";
 import { Progress } from "@/components/ui/progress";
+import { classSessionProgress } from "@/lib/class-card-stats";
 import { useData } from "@/lib/data-store";
 import { formatSchedule } from "@/lib/format-schedule";
-import { CLASS_TYPE_LABELS, classMeta } from "@/lib/mock-data";
+import { CLASS_TYPE_LABELS } from "@/lib/mock-data";
 import { splitSyllabi } from "@/lib/repos/syllabus";
 import { useClasses } from "@/lib/repos/use-classes";
 
+export type ClassListFilter = "online" | "offline" | "active" | "paused";
+
+const FILTER_LABEL_TO_PARAM: Record<string, ClassListFilter> = {
+	"Trực tuyến": "online",
+	"Trực tiếp": "offline",
+	"Đang học": "active",
+	"Tạm dừng": "paused",
+};
+
+const FILTER_PARAM_TO_LABEL: Record<ClassListFilter, string> = {
+	online: "Trực tuyến",
+	offline: "Trực tiếp",
+	active: "Đang học",
+	paused: "Tạm dừng",
+};
+
+function isClassListFilter(value: unknown): value is ClassListFilter {
+	return typeof value === "string" && value in FILTER_PARAM_TO_LABEL;
+}
+
+export function validateClassesSearch(input: { filter?: string } = {}): {
+	filter?: ClassListFilter;
+} {
+	return isClassListFilter(input.filter) ? { filter: input.filter } : {};
+}
+
 export const Route = createFileRoute("/_auth/classes/")({
+	validateSearch: validateClassesSearch,
 	component: ClassesRoute,
 });
 
-const FILTERS = ["Tất cả", "Trực tuyến", "Trực tiếp", "Đang học"];
+const FILTERS = ["Tất cả", "Trực tuyến", "Trực tiếp", "Đang học", "Tạm dừng"];
 const MODE_MAP: Record<string, string> = {
 	"Trực tuyến": "Online",
 	"Trực tiếp": "Offline",
@@ -25,24 +53,42 @@ const MODE_MAP: Record<string, string> = {
 // Contract #170: list pages keep their localized Vietnamese labels.
 const SYLLABUS_LABEL = "Giáo trình";
 
-export function ClassesRoute() {
+function ClassesRoute() {
 	const navigate = useNavigate();
+	const searchParams = Route.useSearch();
 	const { classes } = useClasses();
 	const { data } = useData();
 	const { curriculumByClassId } = splitSyllabi(data.syllabi);
-	const [filter, setFilter] = useState("Tất cả");
+	const urlFilterLabel = isClassListFilter(searchParams.filter)
+		? FILTER_PARAM_TO_LABEL[searchParams.filter]
+		: "Tất cả";
+	const [filter, setFilter] = useState(urlFilterLabel);
 	const [modalOpen, setModalOpen] = useState(false);
+
+	useEffect(() => {
+		setFilter(urlFilterLabel);
+	}, [urlFilterLabel]);
+
+	function handleFilterChange(nextLabel: string) {
+		setFilter(nextLabel);
+		const nextParam = FILTER_LABEL_TO_PARAM[nextLabel];
+		navigate({
+			to: "/classes",
+			search: nextParam ? { filter: nextParam } : {},
+			replace: true,
+		});
+	}
 
 	const activeCount = classes.filter((c) => c.status === "active").length;
 
 	const list =
 		filter === "Tất cả"
 			? classes
-			: classes.filter((c) =>
-					filter === "Đang học"
-						? c.status === "active"
-						: c.mode === (MODE_MAP[filter] ?? filter),
-				);
+			: classes.filter((c) => {
+					if (filter === "Đang học") return c.status === "active";
+					if (filter === "Tạm dừng") return c.status === "paused";
+					return c.mode === (MODE_MAP[filter] ?? filter);
+				});
 
 	return (
 		<div>
@@ -52,7 +98,11 @@ export function ClassesRoute() {
 				action={<Button onClick={() => setModalOpen(true)}>+ Tạo lớp</Button>}
 			/>
 			<div className="mb-6">
-				<ChipFilter options={FILTERS} value={filter} onChange={setFilter} />
+				<ChipFilter
+					options={FILTERS}
+					value={filter}
+					onChange={handleFilterChange}
+				/>
 			</div>
 			{classes.length === 0 ? (
 				<Card
@@ -78,9 +128,10 @@ export function ClassesRoute() {
 				<div className="grid gap-6 md:grid-cols-2">
 					{list.map((c, i) => {
 						const sy = curriculumByClassId.get(c.id) ?? null;
+						const progress = classSessionProgress(c);
 						const pct =
 							c.sessionsTotal > 0
-								? (c.sessionsDone / c.sessionsTotal) * 100
+								? (progress.elapsed / c.sessionsTotal) * 100
 								: 0;
 						return (
 							<button
@@ -94,12 +145,8 @@ export function ClassesRoute() {
 								}
 								className="group rounded-xl border bg-card p-6 text-left text-card-foreground shadow-sm transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 							>
-								<div className="flex items-baseline justify-between gap-3 text-muted-foreground text-xs">
-									<span>
-										{String(i + 1).padStart(2, "0")} ·{" "}
-										{CLASS_TYPE_LABELS[c.type]}
-									</span>
-									<span>{classMeta(c)}</span>
+								<div className="text-muted-foreground text-xs">
+									{String(i + 1).padStart(2, "0")} · {CLASS_TYPE_LABELS[c.type]}
 								</div>
 								<h3 className="mt-3 font-semibold text-lg tracking-tight">
 									{c.name}
@@ -115,7 +162,8 @@ export function ClassesRoute() {
 									<div className="mt-5">
 										<Progress value={pct} />
 										<div className="mt-1.5 text-muted-foreground text-xs">
-											Tiến độ {c.sessionsDone}/{c.sessionsTotal} buổi
+											{progress.headline}
+											{progress.detail ? ` · ${progress.detail}` : ""}
 										</div>
 									</div>
 								)}

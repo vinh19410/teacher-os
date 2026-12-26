@@ -1,13 +1,22 @@
 import type {
 	AssignmentPromptCreate,
+	AssignmentPromptReplace,
 	AssignmentPromptUpdate,
 	AssignmentTestCreate,
 	AssignmentTestPartsSet,
 	AssignmentTestUpdate,
+	AttendanceStatus,
+	ClassAssignmentTargetScope,
+	ClassStatus,
 	ClassType,
+	DuplicateSyllabusInput,
 	InvoicePaymentCreate,
 	StudentCreateInput,
 	SyllabusModuleContent,
+	VocabDeckCsvImportItem,
+	VocabEntryType,
+	VocabParaphrasePair,
+	VocabWordImportItem,
 } from "@teacher-os/api/contracts";
 import type { Scores, SyllabusLesson } from "./mock-data";
 
@@ -22,6 +31,13 @@ export type CurriculumTarget =
 
 export type KernelAction =
 	| { type: "check-in"; lessonId: string }
+	| {
+			/** #948: điểm danh chi tiết từng buổi trên Tab Buổi học lớp & popup Lịch. */
+			type: "set-lesson-attendance";
+			lessonId: string;
+			attendance: AttendanceStatus;
+			note: string;
+	  }
 	| { type: "cancel-lesson"; lessonId: string }
 	| {
 			/** Scheduled-lesson edit (issue #56) — full-replace 5 fields, so the
@@ -52,6 +68,25 @@ export type KernelAction =
 	  }
 	| { type: "session-check-in"; classId: string; date: string }
 	| { type: "session-cancel"; classId: string; date: string }
+	| {
+			type: "add-manual-session";
+			classId: string;
+			payload: {
+				date: string;
+				time: string;
+				dur: number;
+				topic: string;
+				zoom?: string;
+				/** #655 — tài liệu ngân hàng gắn ngay khi tạo buổi; chỉ gửi khi
+				 * khác rỗng (server default [] khi thiếu key). */
+				materialIds?: string[];
+			};
+	  }
+	| {
+			type: "delete-session-occurrence";
+			classId: string;
+			date: string;
+	  }
 	| { type: "mark-invoice-paid"; invoiceId: string; method: string }
 	| { type: "grade-assignment"; assignmentId: string; scores: Scores }
 	| { type: "add-comment-bank"; text: string; operationId: string }
@@ -69,9 +104,47 @@ export type KernelAction =
 				promptId: string;
 				due: string;
 				dueTime?: string;
+				sessionDate?: string | null;
 				note?: string;
 				studentIds: string[];
+				targetScope?: ClassAssignmentTargetScope;
 			};
+	  }
+	| {
+			/** Giao nhiều đề ngân hàng cho lớp trong một lần */
+			type: "assign-class-prompts-bulk";
+			payload: {
+				classId: string;
+				promptIds: string[];
+				due: string;
+				dueTime?: string;
+				sessionDate?: string | null;
+				note?: string;
+				studentIds: string[];
+				targetScope?: ClassAssignmentTargetScope;
+			};
+	  }
+	| {
+			/** Giao bổ sung học viên đang học vào lượt giao đề thường đã có */
+			type: "add-class-assignment-targets";
+			classId: string;
+			assignmentId: string;
+			studentIds: string[];
+	  }
+	| {
+			/** Thu hồi lượt giao bài tập chưa có học viên nộp bài. */
+			type: "recall-class-assignment";
+			classId: string;
+			assignmentId: string;
+	  }
+	| {
+			/** Điều chỉnh hạn nộp (ngày/giờ VN) cho lượt giao bài tập thường. */
+			type: "update-class-assignment-deadline";
+			classId: string;
+			assignmentId: string;
+			due: string;
+			dueTime?: string;
+			notifyStudents?: boolean;
 	  }
 	| {
 			/** Weekly parent report (#173): "sent" requires content server-side;
@@ -129,6 +202,23 @@ export type KernelAction =
 				sessionsTotal: number;
 				startDate: string;
 				tuitionFee?: number | null;
+				schedulingMode?: "auto" | "manual";
+			};
+	  }
+	| {
+			/** Cập nhật thông tin lớp học (#693); schedule/startDate/sessionsTotal omit khi lịch bị khóa hoặc giữ nguyên legacy. */
+			type: "update-class";
+			classId: string;
+			payload: {
+				name: string;
+				type: ClassType;
+				level: string;
+				skills: string[];
+				mode: string;
+				tuitionFee?: number | null;
+				schedule?: { days: number[]; start: string; end: string };
+				startDate?: string;
+				sessionsTotal?: number;
 			};
 	  }
 	| {
@@ -156,6 +246,24 @@ export type KernelAction =
 			type: "import-curriculum";
 			classId: string;
 			templateId: string;
+			overwriteManualSessions?: boolean;
+			overwriteHash?: string;
+	  }
+	| {
+			/** Sync the class's curriculum copy from its linked source template or a replacement template (issue #700), with optional atomic session sync. */
+			type: "sync-curriculum";
+			classId: string;
+			templateId?: string;
+			syncSessions?: boolean;
+			markPastCompleted?: boolean;
+			syncHash?: string;
+	  }
+	| {
+			/** Sync actual class sessions, package totals, and syllabus progress to the class's current curriculum copy (Flow 1). */
+			type: "sync-class-sessions";
+			classId: string;
+			markPastCompleted: boolean;
+			syncHash: string;
 	  }
 	| {
 			/** Delete the class's imported curriculum copy and null the pointer. */
@@ -168,6 +276,12 @@ export type KernelAction =
 			 * không thể chọn template này nữa. */
 			type: "delete-syllabus";
 			syllabusId: string;
+	  }
+	| {
+			/** Nhân bản một syllabus template thành template độc lập mới (Gap-3). */
+			type: "duplicate-syllabus";
+			syllabusId: string;
+			payload: DuplicateSyllabusInput;
 	  }
 	| {
 			type: "add-module";
@@ -192,6 +306,9 @@ export type KernelAction =
 				// tự default (add) và preserve (edit).
 				kind?: SyllabusLesson["kind"];
 				status?: SyllabusLesson["status"];
+				/** #655 — tài liệu ngân hàng của bài; chỉ gửi khi khác rỗng
+				 * (thiếu key = không gắn gì trên bài mới). */
+				materialIds?: string[];
 			};
 	  }
 	| {
@@ -205,6 +322,9 @@ export type KernelAction =
 				materials: string;
 				kind?: SyllabusLesson["kind"];
 				status?: SyllabusLesson["status"];
+				/** #655 — chỉ gửi khi người dùng TỤCH VÀO lựa chọn tài liệu;
+				 * thiếu key = server giữ nguyên links hiện có của bài. */
+				materialIds?: string[];
 			};
 	  }
 	| {
@@ -234,6 +354,11 @@ export type KernelAction =
 			type: "update-class-tuition-fee";
 			payload: { classId: string; tuitionFee: number | null };
 	  }
+	| {
+			type: "update-class-status";
+			classId: string;
+			status: ClassStatus;
+	  }
 	| { type: "activate-enrollment"; enrollmentId: string }
 	| { type: "delete-enrollment"; enrollmentId: string }
 	| {
@@ -262,20 +387,76 @@ export type KernelAction =
 			promptId: string;
 			payload: AssignmentPromptUpdate;
 	  }
+	| { type: "delete-assignment-prompt"; promptId: string }
+	| {
+			/** Thay bản nháp đang được dùng bằng bài khác rồi xóa bản nháp. */
+			type: "replace-assignment-prompt";
+			promptId: string;
+			payload: AssignmentPromptReplace;
+	  }
+	| {
+			/** Tạo nhóm bộ từ vựng ở cấp org. */
+			type: "create-vocab-group";
+			payload: {
+				name: string;
+			};
+	  }
+	| {
+			/** Đổi tên nhóm bộ từ vựng. */
+			type: "rename-vocab-group";
+			payload: {
+				groupId: string;
+				name: string;
+			};
+	  }
+	| {
+			/** Xoá nhóm bộ từ vựng (bộ từ thuộc nhóm được giữ lại với groupId = null). */
+			type: "delete-vocab-group";
+			groupId: string;
+	  }
 	| {
 			/** Student Vocab SRS (#359, #363): tạo bộ từ vựng cho lớp hoặc độc lập (classId = null). */
 			type: "create-vocab-deck";
-			payload: { classId: string | null; title: string; lang?: string };
+			payload: {
+				classId: string | null;
+				title: string;
+				groupId?: string | null;
+				lessonNumber?: number | null;
+				topic?: string | null;
+				lang?: string;
+			};
 	  }
 	| {
-			/** Đổi tên (và ngôn ngữ) bộ từ vựng. */
+			/** Đổi tên (và metadata) bộ từ vựng. */
 			type: "rename-vocab-deck";
-			payload: { deckId: string; title: string; lang?: string };
+			payload: {
+				deckId: string;
+				title: string;
+				groupId?: string | null;
+				lessonNumber?: number | null;
+				topic?: string | null;
+				lang?: string;
+			};
+	  }
+	| {
+			/** Chuyển một hoặc nhiều bộ từ vựng sang thư mục/nhóm khác (hoặc bỏ phân nhóm). */
+			type: "move-vocab-decks-group";
+			payload: {
+				deckIds: string[];
+				groupId: string | null;
+			};
 	  }
 	| {
 			/** Xoá bộ từ vựng (deck + words + cards trong 1 db.batch server-side). */
 			type: "delete-vocab-deck";
 			deckId: string;
+	  }
+	| {
+			/** Xoá hàng loạt tối đa 50 bộ từ vựng (deck + words + cards + suggestions trong 1 db.batch server-side). */
+			type: "delete-vocab-decks-bulk";
+			payload: {
+				deckIds: string[];
+			};
 	  }
 	| {
 			/** Tạo mới hoặc cập nhật một từ vựng trong deck (id optional). */
@@ -284,10 +465,30 @@ export type KernelAction =
 				deckId: string;
 				id?: string;
 				word: string;
+				entryType?: VocabEntryType;
 				ipa?: string | null;
+				pos?: string | null;
 				translation?: string;
+				example?: string | null;
+				synonyms?: string[];
+				paraphrasePairs?: VocabParaphrasePair[];
 				sortOrder?: number;
 			};
+	  }
+	| {
+			/** Import bộ từ vựng từ file CSV (tạo một hoặc nhiều bộ từ kèm từ/cụm từ). */
+			type: "import-vocab-csv-decks";
+			payload: {
+				classId: string | null;
+				groupId?: string | null;
+				decks: VocabDeckCsvImportItem[];
+			};
+	  }
+	| {
+			/** Import thêm từ/cụm từ vào một bộ từ đã có. */
+			type: "import-vocab-deck-words";
+			deckId: string;
+			words: VocabWordImportItem[];
 	  }
 	| {
 			/** Xoá một từ vựng (cards của từ cũng bị xoá server-side). */
@@ -297,7 +498,21 @@ export type KernelAction =
 	| {
 			/** Built-in Vocab Library (#361, #363): clone các bài từ thư viện về lớp hoặc hub (classId = null). */
 			type: "clone-vocab-library-decks";
-			payload: { classId: string | null; deckIds: string[] };
+			payload: {
+				classId: string | null;
+				deckIds: string[];
+				groupByCourse?: boolean;
+				skipDuplicates?: boolean;
+			};
+	  }
+	| {
+			/** Clone các bộ từ đã tạo bởi giáo viên về lớp đích hoặc hub (classId = null). */
+			type: "clone-vocab-teacher-decks";
+			payload: {
+				classId: string | null;
+				deckIds: string[];
+				skipDuplicates?: boolean;
+			};
 	  }
 	| {
 			/** Gợi ý bộ từ vựng cho học viên (#363, idempotent). */

@@ -6,7 +6,7 @@ import {
 	orgIdForTeacherEmail,
 	seedOrgMember,
 	seedStudent,
-	signUpViaUi,
+	signUpViaApi,
 } from "./helpers";
 import { API_ORIGIN, WEB_ORIGIN } from "./origins";
 
@@ -60,7 +60,7 @@ const screenshotsDir = new URL(
 test("AC-003 Scenario 1: nợ 2.500.000 — nhập 0 hoặc 3.000.000 hiện lỗi inline và khóa nút Lưu, sửa 2.500.000 bật nút (#451)", async ({
 	page,
 }) => {
-	const teacherEmail = await signUpViaUi(page);
+	const teacherEmail = await signUpViaApi(page);
 	const orgId = await orgIdForTeacherEmail(teacherEmail);
 
 	const stuA = await seedStudent({
@@ -119,7 +119,7 @@ test("AC-003 Scenario 1: nợ 2.500.000 — nhập 0 hoặc 3.000.000 hiện l�
 	);
 	expect(prePayRes.status()).toBe(201);
 
-	await page.goto("/debts");
+	await page.goto("/teacher/debts");
 	const rowA = page
 		.getByTestId("debt-ledger-table")
 		.locator("tbody tr")
@@ -181,7 +181,7 @@ test("AC-003 Scenario 1: nợ 2.500.000 — nhập 0 hoặc 3.000.000 hiện l�
 test("AC-003 Scenario 2: thành viên role ta và class_teacher bị chặn 403 ở API tài chính và điều hướng về /dashboard (#451)", async ({
 	page,
 }) => {
-	const teacherEmail = await signUpViaUi(page);
+	const teacherEmail = await signUpViaApi(page);
 	const orgId = await orgIdForTeacherEmail(teacherEmail);
 
 	const stuA = await seedStudent({
@@ -224,7 +224,7 @@ test("AC-003 Scenario 2: thành viên role ta và class_teacher bị chặn 403 
 
 	// 1. Đăng nhập thành viên role "ta" → mở /debts → về /dashboard + thông báo, Sidebar ẩn mục tài chính, API trả 403.
 	await seedOrgMember(page, { teacherEmail, role: "ta" });
-	await page.goto("/debts");
+	await page.goto("/teacher/debts");
 	await expect(page).toHaveURL(/\/dashboard$/);
 	await expect(
 		page.getByText("Bạn không có quyền xem Sổ công nợ"),
@@ -233,6 +233,11 @@ test("AC-003 Scenario 2: thành viên role ta và class_teacher bị chặn 403 
 	const nav = page.getByRole("navigation", { name: "Điều hướng chính" });
 	await expect(nav.getByRole("link", { name: "Công nợ" })).toHaveCount(0);
 	await expect(nav.getByRole("link", { name: "Doanh thu" })).toHaveCount(0);
+	// Chờ KPI & thẻ nhắc việc tải xong rồi mới xác nhận ẩn bề mặt tài chính trên Dashboard.
+	await expect(page.getByText("Tổng học viên")).toBeVisible();
+	await expect(page.getByTestId("reminder-card-attendance")).toBeVisible();
+	await expect(page.getByText("Còn phải thu")).toHaveCount(0);
+	await expect(page.getByTestId("reminder-card-tuition")).toHaveCount(0);
 
 	const taPayRes = await page.request.post(
 		`${API_ORIGIN}/api/invoices/${invoiceId}/payments`,
@@ -268,13 +273,17 @@ test("AC-003 Scenario 2: thành viên role ta và class_teacher bị chặn 403 
 
 	// 2. Đăng nhập thành viên role "class_teacher" → mở /tuition → về /dashboard + thông báo, API trả 403.
 	await seedOrgMember(page, { teacherEmail, role: "class_teacher" });
-	await page.goto("/tuition");
+	await page.goto("/teacher/tuition");
 	await expect(page).toHaveURL(/\/dashboard$/);
 	await expect(
 		page.getByText("Bạn không có quyền xem Sổ công nợ"),
 	).toBeVisible();
 	await expect(nav.getByRole("link", { name: "Công nợ" })).toHaveCount(0);
 	await expect(nav.getByRole("link", { name: "Doanh thu" })).toHaveCount(0);
+	await expect(page.getByText("Tổng học viên")).toBeVisible();
+	await expect(page.getByTestId("reminder-card-attendance")).toBeVisible();
+	await expect(page.getByText("Còn phải thu")).toHaveCount(0);
+	await expect(page.getByTestId("reminder-card-tuition")).toHaveCount(0);
 
 	const ctCreateRes = await page.request.post(`${API_ORIGIN}/api/invoices`, {
 		data: {

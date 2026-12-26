@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { KernelSnapshot } from "@teacher-os/api/contracts";
 import { env } from "@teacher-os/env/web";
 import {
 	createContext,
@@ -24,16 +25,24 @@ import type {
 	Syllabus,
 } from "./mock-data";
 import { reauth } from "./reauth";
+import { attendanceBaseQueryKey } from "./repos/daily-attendance";
+import { remindersBaseQueryKey } from "./repos/dashboard-reminders";
 import {
+	applyKernelWritePatch,
 	createKernelCommandBus,
+	isSideQueryExemptAction,
+	isSnapshotShape,
 	type KernelCommandBus,
 	type KernelCommandResult,
+	type KernelCommandRunOptions,
 	type KernelSlice,
 	kernelQueryKey,
 	kernelQueryOptions,
 	mapKernelSnapshot,
 	postKernelCommand,
 } from "./repos/kernel";
+import { sessionMaterialsAllQueryKey } from "./repos/materials";
+import { classStudyPacksAllQueryKey } from "./repos/study-pack";
 import { splitSyllabi } from "./repos/syllabus";
 import {
 	isRoleBlocked,
@@ -48,7 +57,10 @@ interface DataStore {
 	 * Kernel writes go through the serialized command bus and resolve the
 	 * truthful outcome — only `refreshed` permits close/reset/navigate.
 	 */
-	dispatch(action: KernelAction): Promise<KernelCommandResult>;
+	dispatch(
+		action: KernelAction,
+		options?: KernelCommandRunOptions,
+	): Promise<KernelCommandResult>;
 	/**
 	 * Reconcile path for `committed`/`outcome-unknown` results: fetches and
 	 * applies the latest snapshot behind the bus queue. Resolves false when
@@ -62,11 +74,21 @@ interface DataStore {
 	classById(id: string): ClassGroup | undefined;
 	syllabusById(id: string): Syllabus | undefined;
 	classesForSyllabus(id: string): ClassGroup[];
+	sessionMeetingByClassDate(
+		classId: string,
+		dateISO: string,
+	): import("@teacher-os/api/contracts").KernelSessionMeetingRow | undefined;
 }
 
 const DataContext = createContext<DataStore | null>(null);
 
-export function DataProvider({ children }: { children: ReactNode }) {
+export function DataProvider({
+	children,
+	loadingFallback = null,
+}: {
+	children: ReactNode;
+	loadingFallback?: ReactNode;
+}) {
 	const baseUrl = getServerUrl(env.VITE_SERVER_URL);
 	const queryClient = useQueryClient();
 	const busRef = useRef<KernelCommandBus | null>(null);
@@ -85,7 +107,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
 		isError,
 		error,
 		refetch,
-	} = useQuery(kernelQueryOptions(baseUrl));
+	} = useQuery({
+		...kernelQueryOptions(baseUrl),
+		enabled: !roleBlocked,
+	});
 
 	const data = useMemo(
 		() => (snapshot ? mapKernelSnapshot(snapshot) : emptyKernelData),
@@ -96,17 +121,51 @@ export function DataProvider({ children }: { children: ReactNode }) {
 	// the command bus share that one exit so concurrent read+write 401s
 	// redirect exactly once.
 	const getBus = useCallback(() => {
+		const invalidateSideQueries = () =>
+			Promise.all([
+				queryClient.invalidateQueries({
+					queryKey: attendanceBaseQueryKey,
+				}),
+				queryClient.invalidateQueries({
+					queryKey: remindersBaseQueryKey,
+				}),
+				queryClient.invalidateQueries({
+					queryKey: sessionMaterialsAllQueryKey,
+				}),
+				queryClient.invalidateQueries({
+					queryKey: classStudyPacksAllQueryKey,
+				}),
+			]);
+
 		busRef.current ??= createKernelCommandBus({
 			postCommand: (kernelAction) => postKernelCommand(baseUrl, kernelAction),
+			applyPatch: async (action, patch) => {
+				const current =
+					queryClient.getQueryData<KernelSnapshot>(kernelQueryKey);
+				if (!current || !isSnapshotShape(current)) return false;
+				const next = applyKernelWritePatch(current, patch);
+				if (!next) return false;
+				queryClient.setQueryData<KernelSnapshot>(kernelQueryKey, next);
+				if (!isSideQueryExemptAction(action)) {
+					await invalidateSideQueries();
+				}
+				return true;
+			},
 			// Post-write refresh runs through the shared ['kernel'] query:
 			// resolve = refreshed, throw = committed. throwOnError makes
 			// refetchQueries reject instead of swallowing the failure, and
 			// type "all" keeps it truthful even with no active observer.
-			refetch: () =>
-				queryClient.refetchQueries(
+			refetch: async (action) => {
+				await queryClient.refetchQueries(
 					{ queryKey: kernelQueryKey, exact: true, type: "all" },
 					{ throwOnError: true },
-				),
+				);
+				// Invalidate cached daily & overdue attendance, reminders, materials,
+				// and study packs when the write can affect class/lesson/student state (#960).
+				if (!isSideQueryExemptAction(action)) {
+					await invalidateSideQueries();
+				}
+			},
 			// A dead session mid-write/mid-refresh bounces to login (phase-4);
 			// the discriminated result still tells the caller what landed.
 			onAuthLost: reauth,
@@ -118,12 +177,18 @@ export function DataProvider({ children }: { children: ReactNode }) {
 	}, [baseUrl, queryClient]);
 
 	const dispatch = useCallback(
-		(action: KernelAction): Promise<KernelCommandResult> => {
-			const result = getBus().run(action);
+		(
+			action: KernelAction,
+			options?: KernelCommandRunOptions,
+		): Promise<KernelCommandResult> => {
+			const result = getBus().run(action, options);
 			// Outcome surfacing is caller-owned (modal notice / direct-action
 			// toast); the provider only logs non-happy paths for diagnosis.
 			void result.then((r) => {
-				if (r.kind !== "refreshed") {
+				if (
+					r.kind !== "refreshed" &&
+					!(options?.skipRefresh && r.kind === "committed")
+				) {
 					console.warn(`[kernel] ${action.type} → ${r.kind}`);
 				}
 			});
@@ -156,6 +221,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
 					.templateUsage.get(id)
 					?.map((classId) => data.classes.find((c) => c.id === classId))
 					.filter((c) => c !== undefined) ?? [],
+			sessionMeetingByClassDate: (classId, dateISO) =>
+				(data.sessionMeetings ?? []).find(
+					(m) => m.classId === classId && m.date === dateISO,
+				),
 		};
 	}, [data, dispatch, refresh]);
 
@@ -175,7 +244,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 		return <KernelLoadError failure={failure} onRetry={() => void refetch()} />;
 	}
 	if (isPending || !snapshot) {
-		return null;
+		return <>{loadingFallback}</>;
 	}
 
 	return <DataContext.Provider value={store}>{children}</DataContext.Provider>;

@@ -1,18 +1,12 @@
-import { BANK_HUB_LINK_ORIGINS } from "@teacher-os/api/lib/bank-hub-origins";
-
-// frame-src mở đúng host SePay Bank Hub cho iframe hosted-link (#320), sinh
-// từ cùng const mà server dùng để validate hosted_link_url — một nguồn sự
-// thật, không bao giờ lệch nhau.
-const FRAME_SRC = BANK_HUB_LINK_ORIGINS.join(" ");
-
 export const SECURITY_HEADERS: Record<string, string> = {
 	"Strict-Transport-Security": "max-age=31536000; includeSubDomains",
 	"X-Content-Type-Options": "nosniff",
 	"X-Frame-Options": "DENY",
 	"Referrer-Policy": "strict-origin-when-cross-origin",
 	"Permissions-Policy":
-		"camera=(), microphone=(), geolocation=(), browsing-topics=()",
-	"Content-Security-Policy": `default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https:; frame-src ${FRAME_SRC}; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com;`,
+		"camera=(), microphone=(self), geolocation=(), browsing-topics=()",
+	"Content-Security-Policy":
+		"default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob: https:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com;",
 };
 
 export function isLocalHost(hostname: string): boolean {
@@ -29,7 +23,8 @@ export function isLocalHost(hostname: string): boolean {
 
 /**
  * Hostnames that should be redirected to their canonical app hostname (app.<domain>).
- * Covers apex and www domains (issue #117: teacheros.io.vn and www.teacheros.io.vn).
+ * Covers apex and www domains (issue #117). The former prod hosts under teacheros.io.vn are
+ * no longer attached to the web Worker; a Cloudflare Redirect Rule owns that redirect in practice.
  */
 export function shouldRedirectHost(request: Request): string | null {
 	const url = new URL(request.url);
@@ -45,7 +40,8 @@ export function shouldRedirectHost(request: Request): string | null {
 		hostname === "www.teacheros.io.vn" ||
 		hostname === "www.app.teacheros.io.vn"
 	) {
-		targetHost = "app.teacheros.io.vn";
+		// Former prod hosts: send stray hits to the current prod app.
+		targetHost = "app.msmy.io.vn";
 	} else if (
 		hostname === "staging.teacheros.io.vn" ||
 		hostname === "www.staging.teacheros.io.vn" ||

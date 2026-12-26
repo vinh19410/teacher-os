@@ -32,7 +32,7 @@ const STATUS_LABEL: Record<string, string> = {
 	draft: "Nháp",
 };
 
-export function ReportsRoute() {
+function ReportsRoute() {
 	const { data } = useData();
 	const [modalOpen, setModalOpen] = useState(false);
 	// Issue #172: Ứng dụng hiện chưa có kênh Zalo OA kết nối.

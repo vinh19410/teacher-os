@@ -28,6 +28,14 @@ vi.mock("@tanstack/react-router", () => ({
 	Outlet: () => null,
 	redirect: () => undefined,
 	useChildMatches: () => [],
+	useRouterState: ({
+		select,
+	}: {
+		select?: (s: { location: { pathname: string } }) => unknown;
+	}) =>
+		select
+			? select({ location: { pathname: "/" } })
+			: { location: { pathname: "/" } },
 }));
 
 import { Link } from "@tanstack/react-router";
@@ -36,8 +44,13 @@ import { AttemptCompactList } from "@teacher-os/ui/components/quiz/attempt-compa
 import { AttemptScoreCard } from "@teacher-os/ui/components/quiz/attempt-score-card";
 import { AttemptGradeCard } from "@/components/quiz/attempt-grade-card";
 import {
+	computeQuizTimerState,
 	formatAttemptDuration,
+	formatQuizClock,
 	formatVietnamSubmittedAt,
+	getServerClockSkewMs,
+	resetServerClockForTests,
+	syncServerClock,
 } from "@/lib/attempt-format";
 import { cn } from "@/lib/cn";
 import {
@@ -111,6 +124,172 @@ describe("formatVietnamSubmittedAt — giờ Việt Nam cố định", () => {
 
 	it("ISO hỏng → rỗng", () => {
 		expect(formatVietnamSubmittedAt("abc")).toBe("");
+	});
+});
+
+describe("quiz countdown timer & server clock skew helpers", () => {
+	it("formatQuizClock formats seconds as MM:SS and clamps invalid/negative inputs to 00:00", () => {
+		expect(formatQuizClock(1200)).toBe("20:00");
+		expect(formatQuizClock(600)).toBe("10:00");
+		expect(formatQuizClock(3600)).toBe("60:00");
+		expect(formatQuizClock(14400)).toBe("240:00");
+		expect(formatQuizClock(59)).toBe("00:59");
+		expect(formatQuizClock(0)).toBe("00:00");
+		expect(formatQuizClock(-10)).toBe("00:00");
+		expect(formatQuizClock(Number.NaN)).toBe("00:00");
+	});
+
+	it("syncServerClock records positive/negative skew, ignores invalid values, and resets cleanly", () => {
+		resetServerClockForTests();
+		expect(getServerClockSkewMs()).toBe(0);
+
+		const serverIso = "2026-11-24T10:00:00.000Z";
+		const serverMs = Date.parse(serverIso);
+		syncServerClock(serverIso, serverMs + 120_000);
+		expect(getServerClockSkewMs()).toBe(120_000);
+
+		// Invalid inputs preserve prior recorded skew
+		syncServerClock(null, serverMs);
+		syncServerClock(undefined, serverMs);
+		syncServerClock("invalid", serverMs);
+		expect(getServerClockSkewMs()).toBe(120_000);
+
+		// Negative skew (client behind server) overwrites previous skew
+		syncServerClock(serverIso, serverMs - 90_000);
+		expect(getServerClockSkewMs()).toBe(-90_000);
+
+		resetServerClockForTests();
+		expect(getServerClockSkewMs()).toBe(0);
+	});
+
+	it("computeQuizTimerState handles missing limits, thresholds, clock skew, negative jitter, and expiry", () => {
+		const t0Iso = "2026-11-24T10:00:00.000Z";
+		const t0 = Date.parse(t0Iso);
+
+		// Untimed or invalid inputs → null
+		expect(
+			computeQuizTimerState({
+				timeLimitSeconds: null,
+				startedAt: t0Iso,
+				nowMs: t0,
+				clockSkewMs: 0,
+			}),
+		).toBeNull();
+		expect(
+			computeQuizTimerState({
+				timeLimitSeconds: 0,
+				startedAt: t0Iso,
+				nowMs: t0,
+				clockSkewMs: 0,
+			}),
+		).toBeNull();
+		expect(
+			computeQuizTimerState({
+				timeLimitSeconds: 1200,
+				startedAt: "invalid",
+				nowMs: t0,
+				clockSkewMs: 0,
+			}),
+		).toBeNull();
+
+		// 20m limit: warn threshold = min(300, floor(1200 * 0.2)) = 240s
+		const running20 = computeQuizTimerState({
+			timeLimitSeconds: 1200,
+			startedAt: t0Iso,
+			nowMs: t0 + 959_000,
+			clockSkewMs: 0,
+		});
+		expect(running20).toEqual({
+			remainingSeconds: 241,
+			formatted: "04:01",
+			phase: "running",
+		});
+		const warn20 = computeQuizTimerState({
+			timeLimitSeconds: 1200,
+			startedAt: t0Iso,
+			nowMs: t0 + 960_000,
+			clockSkewMs: 0,
+		});
+		expect(warn20).toEqual({
+			remainingSeconds: 240,
+			formatted: "04:00",
+			phase: "warn",
+		});
+
+		// 10m limit: warn threshold = 120s; 60m limit: warn threshold capped at 300s
+		expect(
+			computeQuizTimerState({
+				timeLimitSeconds: 600,
+				startedAt: t0Iso,
+				nowMs: t0 + 480_000,
+				clockSkewMs: 0,
+			})?.phase,
+		).toBe("warn");
+		expect(
+			computeQuizTimerState({
+				timeLimitSeconds: 3600,
+				startedAt: t0Iso,
+				nowMs: t0 + 3299_000,
+				clockSkewMs: 0,
+			})?.phase,
+		).toBe("running");
+		expect(
+			computeQuizTimerState({
+				timeLimitSeconds: 3600,
+				startedAt: t0Iso,
+				nowMs: t0 + 3300_000,
+				clockSkewMs: 0,
+			})?.phase,
+		).toBe("warn");
+
+		// Clock skew (+5m and -5m) produces identical remaining time
+		const actualElapsed = 180_000;
+		const skewAhead = computeQuizTimerState({
+			timeLimitSeconds: 1200,
+			startedAt: t0Iso,
+			nowMs: t0 + actualElapsed + 300_000,
+			clockSkewMs: 300_000,
+		});
+		const skewBehind = computeQuizTimerState({
+			timeLimitSeconds: 1200,
+			startedAt: t0Iso,
+			nowMs: t0 + actualElapsed - 300_000,
+			clockSkewMs: -300_000,
+		});
+		expect(skewAhead).toEqual({
+			remainingSeconds: 1020,
+			formatted: "17:00",
+			phase: "running",
+		});
+		expect(skewBehind).toEqual(skewAhead);
+
+		// Sub-second negative jitter clamps elapsed to 0 (never exceeds limit)
+		expect(
+			computeQuizTimerState({
+				timeLimitSeconds: 1200,
+				startedAt: t0Iso,
+				nowMs: t0 - 500,
+				clockSkewMs: 0,
+			}),
+		).toEqual({
+			remainingSeconds: 1200,
+			formatted: "20:00",
+			phase: "running",
+		});
+
+		// Expired
+		expect(
+			computeQuizTimerState({
+				timeLimitSeconds: 600,
+				startedAt: t0Iso,
+				nowMs: t0 + 605_000,
+				clockSkewMs: 0,
+			}),
+		).toEqual({
+			remainingSeconds: 0,
+			formatted: "00:00",
+			phase: "expired",
+		});
 	});
 });
 
@@ -200,7 +379,61 @@ describe("AttemptCompactList — n → đáp án học viên → Đáp án đún
 		// Key xanh khi câu được chấm (đúng/sai).
 		expect(html).toContain("text-verdict-correct");
 	});
+
+	it("hiển thị trọn vẹn tập đáp án 'C, D, F' và đáp án text dài với break-words, không shrink-0/truncate cắt chữ", () => {
+		const longSetKey = "solar panel, wind turbine, hydro power";
+		const setHtml = renderToStaticMarkup(
+			<AttemptCompactList
+				items={[
+					{ verdict: "wrong", key: "C, D, F", answer: "A" },
+					{ verdict: "correct", key: "C, D, F", answer: "C" },
+					{ verdict: "correct", key: longSetKey, answer: "wind turbine" },
+				]}
+			/>,
+		);
+		expect(setHtml).toContain("Đáp án: C, D, F");
+		expect(setHtml).toContain(`Đáp án: ${longSetKey}`);
+		const keySpans = setHtml.match(
+			/<span[^>]*text-verdict-correct[^>]*>Đáp án:[^<]*<\/span>/g,
+		);
+		expect(keySpans).toHaveLength(3);
+		for (const span of keySpans ?? []) {
+			expect(span).toContain("break-words");
+			expect(span).toContain("min-w-0");
+			expect(span).not.toContain("shrink-0");
+			expect(span).not.toContain("truncate");
+		}
+	});
 });
+
+describe("AttemptSummaryBody — câu hỏi trong Bảng đáp án", () => {
+	const items: QuizAttemptSummary["items"] = [
+		{ verdict: "wrong", key: "vi", answer: "i", stem: "Paragraph B ____" },
+		{ verdict: "skipped", key: "ii", answer: null, stem: "Paragraph C ____" },
+	];
+
+	it("đề thường: câu hỏi nằm trên đáp án, câu bỏ qua hiện '—'", () => {
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody summary={{ ...summary, items }} attemptId="att-1" />,
+		);
+		expect(html.match(/data-testid="attempt-item-question"/g)).toHaveLength(2);
+		expect(html).toContain("Paragraph B ____");
+		expect(html).toMatch(/data-verdict="skipped"[\s\S]*?>—</);
+		expect(html).not.toContain("Chưa xếp");
+	});
+
+	it("đề phân loại từ giữ bố cục một hàng và chữ 'Chưa xếp'", () => {
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{ ...summary, type: "classify", items }}
+				attemptId="att-1"
+			/>,
+		);
+		expect(html).not.toContain('data-testid="attempt-item-question"');
+		expect(html).toContain("Chưa xếp");
+	});
+});
+
 describe("AttemptSummaryBody — CTA nhãn 'Xem chi tiết bài làm' (#579)", () => {
 	it("CTA chính trên AttemptScoreCard mang nhãn 'Xem chi tiết bài làm'", () => {
 		const html = renderToStaticMarkup(
@@ -345,6 +578,54 @@ describe("AttemptSummaryBody — Speaking hiện bài nói thay score card (#305
 			<AttemptSummaryBody summary={summary} attemptId="att-1" />,
 		);
 		expect(html).toContain("Xem chi tiết bài làm");
+	});
+
+	it("nhiều file Speaking (2..10): hiện meta tổng dung lượng, nhãn File 1..N, nút Nghe/Tải về và không rò 25 MB / transcript (BR-001)", () => {
+		const multiSpeaking: QuizAttemptSummary = {
+			...speaking,
+			media: {
+				name: "part1.mp3",
+				type: "audio/mpeg",
+				size: 30 * 1024 * 1024,
+				uploadedAt: "2026-09-30T10:20:00.000Z",
+			},
+			mediaItems: [
+				{
+					id: "qam-1",
+					position: 0,
+					name: "part1.mp3",
+					type: "audio/mpeg",
+					size: 30 * 1024 * 1024,
+					uploadedAt: "2026-09-30T10:20:00.000Z",
+				},
+				{
+					id: "qam-2",
+					position: 1,
+					name: "part2.mp4",
+					type: "video/mp4",
+					size: 12 * 1024 * 1024,
+					uploadedAt: "2026-09-30T10:21:00.000Z",
+				},
+			],
+		};
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody summary={multiSpeaking} attemptId="att-multi-1" />,
+		);
+		expect(html).toContain('data-testid="attempt-speaking-summary-meta"');
+		expect(html).toContain("2 file · Tổng 42 MB");
+		expect(html).toContain('data-testid="attempt-speaking-media-list"');
+		expect(html).toContain("File 1");
+		expect(html).toContain("File 2");
+		expect(html).toContain("part1.mp3");
+		expect(html).toContain("part2.mp4");
+		expect(html).toContain("Nghe lại bài nói");
+		expect(html).toContain("Xem lại bài nói");
+		expect(html).toContain('data-testid="attempt-speaking-download-btn"');
+		expect(html).toContain("Tải về");
+		// BR-001: student view never mentions 25 MB / STT transcript limits.
+		expect(html).not.toContain("25 MB");
+		expect(html.toLowerCase()).not.toContain("transcript");
+		expect(html).not.toContain("Xem chi tiết bài làm");
 	});
 });
 
@@ -784,5 +1065,236 @@ describe("AttemptSummaryBody — hybrid MCQ + Writing result (#574)", () => {
 		expect(html).toContain("Task Response");
 		expect(html).toContain("Clear argument structure.");
 		expect(html).toContain("Strong topic word");
+	});
+});
+
+describe("AttemptSummaryBody — Shadowing summary panel", () => {
+	it("renders ShadowingSummaryPanel instead of MCQ score card when summary.type === 'shadowing'", () => {
+		const shadowingSummary: QuizAttemptSummary = {
+			id: "att-shadow-1",
+			assignmentId: "asg-shadow-1",
+			title: "Buổi 2 — Do You Speak English?",
+			type: "shadowing",
+			status: "submitted",
+			correctCount: 0,
+			wrongCount: 0,
+			skippedCount: 2,
+			totalCount: 2,
+			startedAt: "2026-11-30T08:00:00.000Z",
+			submittedAt: "2026-11-30T08:05:00.000Z",
+			items: [
+				{
+					verdict: "skipped",
+					key: "",
+					answer: JSON.stringify({
+						v: 1,
+						s: "pass",
+						b: 90,
+						n: 1,
+						l: { m: "speech", p: true, sc: 90, t: "Excuse me" },
+					}),
+				},
+				{
+					verdict: "skipped",
+					key: "",
+					answer: JSON.stringify({
+						v: 1,
+						s: "retry",
+						b: 50,
+						n: 2,
+						l: { m: "typed", p: false, sc: 50, t: "Do you" },
+					}),
+				},
+			],
+		};
+
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={shadowingSummary}
+				attemptId="att-shadow-1"
+			/>,
+		);
+		expect(html).toContain('data-testid="shadowing-summary-panel"');
+		expect(html).toContain("70%");
+		expect(html).toContain("1/2");
+		expect(html).toContain("Câu 02");
+		expect(html).toContain("Xem chi tiết");
+		expect(html).not.toContain("Bảng đáp án");
+	});
+});
+
+describe("AttemptSummaryBody — IELTS objective Band", () => {
+	const baseSummary: QuizAttemptSummary = {
+		id: "att-band-1",
+		assignmentId: "asg-band-1",
+		title: "Reading Passage 1",
+		status: "submitted",
+		skill: "reading",
+		correctCount: 11,
+		wrongCount: 2,
+		skippedCount: 0,
+		totalCount: 13,
+		startedAt: "2026-12-10T08:00:00.000Z",
+		submittedAt: "2026-12-10T08:15:00.000Z",
+		items: [],
+	};
+
+	it("renders Band ước tính and Quy đổi 34/40 for Reading 11/13 without %", () => {
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody summary={baseSummary} attemptId="att-band-1" />,
+		);
+		expect(html).toContain('data-testid="attempt-estimated-band"');
+		expect(html).toContain(">7.5<");
+		expect(html).toContain("Band ước tính");
+		expect(html).toContain("Quy đổi 34/40");
+		expect(html).not.toContain("%");
+	});
+
+	it("renders Band IELTS without Quy đổi for Listening 34/40", () => {
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					skill: "listening",
+					correctCount: 34,
+					wrongCount: 6,
+					totalCount: 40,
+				}}
+				attemptId="att-band-40"
+			/>,
+		);
+		expect(html).toContain('data-testid="attempt-estimated-band"');
+		expect(html).toContain("Band IELTS");
+		expect(html).toContain(">7.5<");
+		expect(html).not.toContain("Quy đổi");
+	});
+
+	it("renders short-quiz caveat note for Reading 5/6", () => {
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					correctCount: 5,
+					wrongCount: 1,
+					totalCount: 6,
+				}}
+				attemptId="att-band-short"
+			/>,
+		);
+		expect(html).toContain('data-testid="attempt-estimated-band"');
+		expect(html).toContain('data-testid="attempt-band-short-note"');
+	});
+
+	it("renders < 4.0 and Quy đổi 6/40 for Reading 2/13", () => {
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					correctCount: 2,
+					wrongCount: 11,
+					totalCount: 13,
+				}}
+				attemptId="att-band-low"
+			/>,
+		);
+		expect(html).toContain('data-testid="attempt-estimated-band"');
+		expect(html).toContain("&lt; 4.0");
+		expect(html).toContain("Quy đổi 6/40");
+	});
+
+	it("omits Band for 0/13, communication class, grammar, and hybrid Reading+Writing", () => {
+		const zeroHtml = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					correctCount: 0,
+					wrongCount: 13,
+				}}
+				attemptId="att-band-zero"
+			/>,
+		);
+		expect(zeroHtml).not.toContain('data-testid="attempt-estimated-band"');
+
+		const commHtml = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					classType: "communication",
+				}}
+				attemptId="att-band-comm"
+			/>,
+		);
+		expect(commHtml).not.toContain('data-testid="attempt-estimated-band"');
+
+		const grammarHtml = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					skill: "grammar",
+				}}
+				attemptId="att-band-grammar"
+			/>,
+		);
+		expect(grammarHtml).not.toContain('data-testid="attempt-estimated-band"');
+
+		const hybridEssayHtml = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					essay: "Some essay response...",
+				}}
+				attemptId="att-band-hybrid-1"
+			/>,
+		);
+		expect(hybridEssayHtml).not.toContain(
+			'data-testid="attempt-estimated-band"',
+		);
+
+		const hybridEmptyEssayHtml = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					essay: "",
+				}}
+				attemptId="att-band-hybrid-2"
+			/>,
+		);
+		expect(hybridEmptyEssayHtml).not.toContain(
+			'data-testid="attempt-estimated-band"',
+		);
+
+		const classifyHtml = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					skill: "listening",
+					type: "classify",
+					correctCount: 7,
+					wrongCount: 2,
+					skippedCount: 1,
+					totalCount: 10,
+					items: [
+						{
+							stem: "say",
+							answer: "/eɪ/",
+							key: "/eɪ/",
+							verdict: "correct",
+						},
+						{
+							stem: "up",
+							answer: null,
+							key: "/ʌ/",
+							verdict: "skipped",
+						},
+					],
+				}}
+				attemptId="att-band-classify"
+			/>,
+		);
+		expect(classifyHtml).not.toContain('data-testid="attempt-estimated-band"');
+		expect(classifyHtml).toContain("say");
+		expect(classifyHtml).toContain("/eɪ/");
+		expect(classifyHtml).toContain("Chưa xếp");
+		expect(classifyHtml).not.toContain("\t");
 	});
 });

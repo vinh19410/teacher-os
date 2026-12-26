@@ -7,6 +7,7 @@ import { canPublishGrade, canReviewGrade } from "@teacher-os/auth/role";
 import { classTable } from "@teacher-os/db/schema/class";
 import {
 	classStudyPack,
+	libraryExercise,
 	studyPack,
 	studyPackItem,
 } from "@teacher-os/db/schema/study-pack";
@@ -15,16 +16,22 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../app";
+import type { MediaStore } from "../lib/media-store";
 import {
 	assignStudyPackToClass,
 	cancelClassStudyPack,
 	loadClassStudyPacks,
+	loadStudyPackAssignmentSubmissions,
 } from "../lib/study-pack-assign";
+import { serveStudyPackAudio } from "../lib/study-pack-audio";
 import {
 	buildPackItemTupleKey,
 	buildStudyPackItemInsertStatements,
 	D1_PACK_ITEM_INSERT_CHUNK,
+	extractAudioName,
 	loadStudyPackDetailFromRow,
+	loadStudyPackItemDetail,
+	loadStudyPackItemWithAudio,
 	loadStudyPackSummaries,
 	validateStudyPackItems,
 } from "../lib/study-pack-clone";
@@ -32,7 +39,11 @@ import {
 type Env = { Variables: { kernelCtx: KernelCtx } };
 type StudyPackContext = Context<Env>;
 
-export function studyPackRoutes(deps: { getDb(): Db }) {
+export function studyPackRoutes(deps: {
+	getDb(): Db;
+	getLibraryAudioStore?(): MediaStore | undefined;
+	fetchExternalAudio?: typeof fetch;
+}) {
 	const routes = new Hono<Env>();
 
 	function unauthorized(c: StudyPackContext) {
@@ -97,6 +108,55 @@ export function studyPackRoutes(deps: { getDb(): Db }) {
 		return c.json({ packs });
 	});
 
+	routes.get("/study-packs/exercises/:id/audio", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (!canReviewGrade(ctx.role)) return forbidden(c);
+
+		const db = deps.getDb();
+		const id = c.req.param("id");
+		const [row] = await db
+			.select({
+				audioUrl: libraryExercise.audioUrl,
+				audioKey: libraryExercise.audioKey,
+				title: libraryExercise.title,
+			})
+			.from(libraryExercise)
+			.where(
+				and(eq(libraryExercise.id, id), eq(libraryExercise.status, "ready")),
+			);
+		if (!row || (!row.audioUrl.trim() && !row.audioKey?.trim())) {
+			return c.json({ error: "audio not found" }, 404);
+		}
+		return serveStudyPackAudio({
+			audioKey: row.audioKey,
+			audioUrl: row.audioUrl,
+			audioName: row.title
+				? `${row.title}.mp3`
+				: extractAudioName(row.audioKey || row.audioUrl),
+			getLibraryAudioStore: deps.getLibraryAudioStore,
+			fetchExternalAudio: deps.fetchExternalAudio,
+		});
+	});
+
+	async function findReadableStudyPack(
+		db: Db,
+		packId: string,
+		orgId: string,
+	): Promise<typeof studyPack.$inferSelect | null> {
+		const [row] = await db
+			.select()
+			.from(studyPack)
+			.where(eq(studyPack.id, packId));
+		if (
+			!row ||
+			(row.orgId !== orgId && !(row.orgId === null && row.status === "ready"))
+		) {
+			return null;
+		}
+		return row;
+	}
+
 	routes.get("/study-packs/:id", async (c) => {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return unauthorized(c);
@@ -104,17 +164,59 @@ export function studyPackRoutes(deps: { getDb(): Db }) {
 
 		const db = deps.getDb();
 		const id = c.req.param("id");
-		const [row] = await db.select().from(studyPack).where(eq(studyPack.id, id));
-		if (
-			!row ||
-			(row.orgId !== ctx.orgId &&
-				!(row.orgId === null && row.status === "ready"))
-		) {
+		const row = await findReadableStudyPack(db, id, ctx.orgId);
+		if (!row) {
 			return c.json({ error: "study pack not found" }, 404);
 		}
 
 		const pack = await loadStudyPackDetailFromRow(db, row);
 		return c.json({ pack });
+	});
+
+	routes.get("/study-packs/:packId/items/:itemId", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (!canReviewGrade(ctx.role)) return forbidden(c);
+
+		const db = deps.getDb();
+		const packId = c.req.param("packId");
+		const itemId = c.req.param("itemId");
+		const packRow = await findReadableStudyPack(db, packId, ctx.orgId);
+		if (!packRow) {
+			return c.json({ error: "study pack not found" }, 404);
+		}
+
+		const item = await loadStudyPackItemDetail(db, packId, itemId);
+		if (!item) {
+			return c.json({ error: "study pack item not found" }, 404);
+		}
+		return c.json({ item });
+	});
+
+	routes.get("/study-packs/:packId/items/:itemId/audio", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (!canReviewGrade(ctx.role)) return forbidden(c);
+
+		const db = deps.getDb();
+		const packId = c.req.param("packId");
+		const itemId = c.req.param("itemId");
+		const packRow = await findReadableStudyPack(db, packId, ctx.orgId);
+		if (!packRow) {
+			return c.json({ error: "study pack not found" }, 404);
+		}
+
+		const resolved = await loadStudyPackItemWithAudio(db, packId, itemId);
+		if (!resolved || (!resolved.audioUrl && !resolved.audioKey)) {
+			return c.json({ error: "audio not found" }, 404);
+		}
+		return serveStudyPackAudio({
+			audioKey: resolved.audioKey,
+			audioUrl: resolved.audioUrl,
+			audioName: resolved.detail.audioName,
+			getLibraryAudioStore: deps.getLibraryAudioStore,
+			fetchExternalAudio: deps.fetchExternalAudio,
+		});
 	});
 
 	routes.post("/study-packs", async (c) => {
@@ -139,6 +241,7 @@ export function studyPackRoutes(deps: { getDb(): Db }) {
 				orgId: ctx.orgId,
 				title: body.data.title,
 				description: body.data.description,
+				level: body.data.level,
 				status: body.data.status,
 				sourcePackId: null,
 				createdBy: ctx.userId,
@@ -173,7 +276,12 @@ export function studyPackRoutes(deps: { getDb(): Db }) {
 		const [existing] = await db
 			.select()
 			.from(studyPack)
-			.where(and(eq(studyPack.id, id), eq(studyPack.orgId, ctx.orgId)));
+			.where(
+				and(
+					eq(studyPack.id, id),
+					or(eq(studyPack.orgId, ctx.orgId), isNull(studyPack.orgId)),
+				),
+			);
 		if (!existing) {
 			return c.json({ error: "study pack not found" }, 404);
 		}
@@ -205,10 +313,16 @@ export function studyPackRoutes(deps: { getDb(): Db }) {
 				.set({
 					title: body.data.title,
 					description: body.data.description,
+					level: body.data.level,
 					status: body.data.status,
 					updatedAt: new Date(),
 				})
-				.where(and(eq(studyPack.id, id), eq(studyPack.orgId, ctx.orgId))),
+				.where(
+					and(
+						eq(studyPack.id, id),
+						or(eq(studyPack.orgId, ctx.orgId), isNull(studyPack.orgId)),
+					),
+				),
 			db.delete(studyPackItem).where(eq(studyPackItem.packId, id)),
 			...buildStudyPackItemInsertStatements(
 				db,
@@ -222,7 +336,12 @@ export function studyPackRoutes(deps: { getDb(): Db }) {
 		const [updated] = await db
 			.select()
 			.from(studyPack)
-			.where(and(eq(studyPack.id, id), eq(studyPack.orgId, ctx.orgId)));
+			.where(
+				and(
+					eq(studyPack.id, id),
+					or(eq(studyPack.orgId, ctx.orgId), isNull(studyPack.orgId)),
+				),
+			);
 		if (!updated) {
 			return c.json({ error: "study pack not found" }, 404);
 		}
@@ -240,7 +359,12 @@ export function studyPackRoutes(deps: { getDb(): Db }) {
 		const [existing] = await db
 			.select({ id: studyPack.id })
 			.from(studyPack)
-			.where(and(eq(studyPack.id, id), eq(studyPack.orgId, ctx.orgId)));
+			.where(
+				and(
+					eq(studyPack.id, id),
+					or(eq(studyPack.orgId, ctx.orgId), isNull(studyPack.orgId)),
+				),
+			);
 		if (!existing) {
 			return c.json({ error: "study pack not found" }, 404);
 		}
@@ -261,7 +385,12 @@ export function studyPackRoutes(deps: { getDb(): Db }) {
 			db.delete(studyPackItem).where(eq(studyPackItem.packId, id)),
 			db
 				.delete(studyPack)
-				.where(and(eq(studyPack.id, id), eq(studyPack.orgId, ctx.orgId))),
+				.where(
+					and(
+						eq(studyPack.id, id),
+						or(eq(studyPack.orgId, ctx.orgId), isNull(studyPack.orgId)),
+					),
+				),
 		]);
 		return c.json({ ok: true }, 200);
 	});
@@ -330,6 +459,7 @@ export function studyPackRoutes(deps: { getDb(): Db }) {
 				orgId: ctx.orgId,
 				title: sourcePack.title,
 				description: sourcePack.description,
+				level: sourcePack.level,
 				status: sourcePack.status,
 				sourcePackId: sourcePack.id,
 				createdBy: ctx.userId,
@@ -394,6 +524,26 @@ export function studyPackRoutes(deps: { getDb(): Db }) {
 		return c.json(response, 200);
 	});
 
+	routes.get(
+		"/classes/:classId/study-packs/assignments/:assignmentId/submissions",
+		async (c) => {
+			const ctx = c.get("kernelCtx");
+			if (!ctx) return unauthorized(c);
+			if (!canReviewGrade(ctx.role)) return forbidden(c);
+
+			const result = await loadStudyPackAssignmentSubmissions(
+				deps.getDb(),
+				ctx.orgId,
+				c.req.param("classId"),
+				c.req.param("assignmentId"),
+			);
+			if (!result) {
+				return c.json({ error: "study pack assignment not found" }, 404);
+			}
+			return c.json(result, 200);
+		},
+	);
+
 	routes.post("/classes/:classId/study-packs", async (c) => {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return unauthorized(c);
@@ -408,6 +558,7 @@ export function studyPackRoutes(deps: { getDb(): Db }) {
 			orgId: ctx.orgId,
 			classId,
 			packId: body.data.packId,
+			title: body.data.title,
 			startDate: body.data.startDate,
 			releaseTime: body.data.releaseTime,
 			dueTime: body.data.dueTime,

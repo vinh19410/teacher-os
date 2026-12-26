@@ -6,7 +6,7 @@ values** — only secret names, owners, and rotation paths.
 
 ## Topology — single source of truth
 
-The production topology is `teacheros.io.vn` (+ `www.`, landing), `app.<domain>` (web), `student.<domain>` (student portal) + `api.<domain>` (API). It is
+The production topology is `APP_DOMAIN=msmy.io.vn`: `msmy.io.vn` (+ `www.`, teacher profile), `lms.<domain>` (unified LMS gateway serving `/login`, `/teacher`, `/student`, `/admin`, `/pay/:token`, with legacy 301 aliases `app.<domain>`, `student.<domain>`, `admin.<domain>`) + `api.<domain>` (API). Landing gets no custom domain on prod (the apex belongs to the profile). The former prod apex `teacheros.io.vn` now hosts staging only. It is
 **encoded in runtime configuration, not in this document**: the deploy-time
 variable `APP_DOMAIN` (bare lowercase domain) derives every URL below via
 `packages/infra/src/topology.ts`, wired in `packages/infra/alchemy.run.ts`.
@@ -15,31 +15,32 @@ environment — never editing this runbook.
 
 | Setting | Value (APP_DOMAIN set) | Where it comes from |
 | --- | --- | --- |
-| Landing origin | `https://<domain>` (+ `https://www.<domain>`) | Website.StaticSite `domain: { name: landingHost, aliases: landingAliases }` |
-| Profile origin | `https://msmy.io.vn` (+ `https://www.msmy.io.vn`) on prod (`APP_DOMAIN=teacheros.io.vn`), `https://profile.<domain>` elsewhere | Website.StaticSite (`profile`) `domain: { name: profileHost, aliases: profileAliases }` from `packages/infra/src/topology.ts` (#536) |
-| Web origin | `https://app.<domain>` | Website.Vite `domain: { name: appHost, aliases: appAliases }` (no aliases) |
-| Student portal origin | `https://student.<domain>` | Website.Vite (student) `domain: studentHost` from `packages/infra/src/topology.ts` |
-| Admin console origin | `https://admin.<domain>` | Website.Vite (admin) `domain: adminHost` from `packages/infra/src/topology.ts` (plan #413) |
+| Landing origin | `https://<domain>` (+ `https://www.<domain>`) on staging; none on prod (workers.dev only) | Website.StaticSite `domain: { name: landingHost, aliases: landingAliases }`, skipped when `landingHost` is undefined |
+| Profile origin | `https://msmy.io.vn` (+ `https://www.msmy.io.vn`) on prod (`APP_DOMAIN=msmy.io.vn`), `https://profile.<domain>` elsewhere | Website.StaticSite (`profile`) `domain: { name: profileHost, aliases: profileAliases }` from `packages/infra/src/topology.ts` (#536) |
+| Unified LMS origin | `https://lms.<domain>` (`/login`, `/forgot-password`, `/reset-password`, `/verify-email`, `/pay/:token`, `/teacher/*`, `/student/*`, `/admin/*`) | Single Website.Vite (`lms`) `domain: { name: lmsHost, aliases: lmsAliases }` from `packages/infra/src/topology.ts` |
+| Legacy 301 aliases | `app.<domain>` → `https://lms.<domain>/teacher/*` (`/pay/*` and unified auth routes keep path; `/sw.js` and `/registerSW.js` serve 200 JS self-heal stubs in place); `student.<domain>` → `https://lms.<domain>/student/*`; `admin.<domain>` → `https://lms.<domain>/admin/*` | `lmsAliases` attached to Website.Vite (`lms`) + `apps/lms/src/legacy-redirect.ts` |
+| Portal URLs | Teacher: `https://lms.<domain>/teacher` · Student: `https://lms.<domain>/student` · Admin: `https://lms.<domain>/admin` | `teacherUrl`, `studentPortalUrl`, `adminUrl` in `packages/infra/src/topology.ts` |
 | API origin | `https://api.<domain>` | Worker `domain: api.<APP_DOMAIN>` |
-| `CORS_ORIGIN` (server binding) | `https://app.<domain>` | default derived from `APP_DOMAIN`; a disagreeing explicit value fails the run |
-| `STUDENT_ORIGINS` (server binding) | `https://student.<domain>` | default derived from `APP_DOMAIN`; an explicit value missing the portal origin fails the run (drives portal sign-up role classification) |
-| `ADMIN_ORIGINS` (server binding) | `https://admin.<domain>` | default derived from `APP_DOMAIN` (`alchemy.run.ts`); an explicit value missing the admin origin fails the run (drives admin CSRF + sign-up classification, plan #413) |
-| `ADMIN_EMAILS` (server binding) | comma-separated allowlist, **no default — empty means nobody is admin** | operator-set secret-like binding; matched lowercase by `requireAdmin` on every request and by the admin-origin sign-up hook (`ADMIN_SIGNUP_FORBIDDEN`) |
-| `TEACHER_EMAILS` (server binding) | comma-separated allowlist, **required on production** (deploy fails if empty); empty elsewhere means unrestricted | operator-set binding (`vars.TEACHER_EMAILS` on GitHub Environment `production`); matched lowercase on every request in `bootstrapMiddleware` (`ACCOUNT_TEACHER_NOT_ALLOWED`) and at teacher sign-up (`TEACHER_SIGNUP_FORBIDDEN`, #513) |
+| `CORS_ORIGIN` (server binding) | `https://lms.<domain>` | default derived from `APP_DOMAIN`; an explicit value missing `lmsOrigin` fails the run |
+| `STUDENT_ORIGINS` (server binding) | `https://lms.<domain>` | default derived from `APP_DOMAIN`; an explicit value missing `lmsOrigin` fails the run |
+| `ADMIN_ORIGINS` (server binding) | `https://lms.<domain>` | default derived from `APP_DOMAIN` (`alchemy.run.ts`); an explicit value missing `lmsOrigin` fails the run |
+| `ADMIN_EMAILS` (server binding) | comma-separated allowlist, **no default — empty means nobody is admin** | operator-set binding (`vars.ADMIN_EMAILS` on GitHub Environments `staging` and `production`); matched lowercase by `requireAdmin` on every request and by sign-up role classification |
+| `TEACHER_EMAILS` (server binding) | comma-separated allowlist, **required on production** (deploy fails if empty); set on staging & prod GitHub Environments to grant `teacher` role on unified LMS sign-up via Google OAuth (password sign-up is blocked with `ROLE_SIGNUP_FORBIDDEN`) and pass `bootstrapMiddleware` (`ACCOUNT_TEACHER_NOT_ALLOWED`) | operator-set binding (`vars.TEACHER_EMAILS` on GitHub Environments `staging` and `production`); matched lowercase on every request (#513) |
 | `BETTER_AUTH_URL` (server binding) | `https://api.<domain>` | derived from `APP_DOMAIN`; worker URL otherwise |
 | Better Auth base URL | `https://api.<domain>/api/auth` | `authBaseURL()` in `packages/auth/src/topology.ts` (mount path `/api/auth`) |
 | Google redirect URI | `https://api.<domain>/api/auth/callback/google` | derived from the Better Auth base URL |
 | Session cookies | cross-subdomain, `Domain=.<domain>`, `SameSite=None; Secure; HttpOnly` | `COOKIE_DOMAIN` binding → `crossSubDomainCookieDomain()` in `packages/auth/src/topology.ts` |
-| Auth cookie namespace | default `better-auth` on prod; `teacheros-staging` on any other member of the prod cookie zone (staging) | `BETTER_AUTH_COOKIE_PREFIX` binding → `resolveDomainTopology().authCookiePrefix` in `packages/infra/src/topology.ts`, validated by `authCookiePrefix()` in `packages/auth/src/topology.ts` |
-| `VITE_SERVER_URL` (web build) | `https://api.<domain>` | derived from `APP_DOMAIN`; server worker URL otherwise |
+| Auth cookie namespace | default `better-auth` on prod; `teacheros-staging` on any other member of the prod (`msmy.io.vn`) or former prod (`teacheros.io.vn`) cookie zone (staging) | `BETTER_AUTH_COOKIE_PREFIX` binding → `resolveDomainTopology().authCookiePrefix` in `packages/infra/src/topology.ts`, validated by `authCookiePrefix()` in `packages/auth/src/topology.ts` |
+| `VITE_SERVER_URL` (lms + sub-portal builds) | `https://api.<domain>` | derived from `APP_DOMAIN`; server worker URL otherwise (passed through `LMS_REBUILD_PORTALS=1` to `web`, `student`, `admin` builds) |
+| `STUDENT_PRACTICE_ENABLED` → `VITE_STUDENT_PRACTICE_ENABLED` (lms / student build) | `"true"` on staging (`deploy-staging.yml`); `"false"` default on prod (fail-closed on `PROD_APP_DOMAIN` via `resolveStudentPracticeEnabled`) | deploy-only infra env `STUDENT_PRACTICE_ENABLED` mapped inside `alchemy.run.ts` to `VITE_STUDENT_PRACTICE_ENABLED` on `Website.Vite("lms")` (validated in `assemble-dist.mjs` and `/student/` live smoke). When disabled on prod (#852, #1054): sidebar exposes top-level `"Từ vựng"` (`/practice/vocabulary`) while hiding `"Luyện tập"` and `"Lịch sử"`; `/practice` redirects to `/practice/vocabulary`; `/practice/$skill`, `/history`, and `/learn/quizzes/practice/$testId` throw `notFound()` (`NotFoundPage`) in `beforeLoad`. **Client-only boundary:** does not block `/api/student/practice/*` & `/api/student/history/*` APIs or `/learn/quizzes/attempt/$attemptId*` |
 | `LEAD_API_URL` (profile build) | `https://api.<domain>` | derived from `APP_DOMAIN` (`topology.apiOrigin`); server worker URL otherwise (#536) |
-| `STUDENT_PORTAL_URL` (profile build) | `https://student.<domain>` | derived from `APP_DOMAIN` (`topology.studentOrigin`); `studentWorker.url` otherwise, dev default `http://localhost:8003` (#560) |
+| `STUDENT_PORTAL_URL` (profile build) | `https://lms.<domain>/student` | derived from `APP_DOMAIN` (`topology.studentPortalUrl`); `lmsWorker.url` otherwise, dev default `http://localhost:8001/student` |
 
-First deploy with this topology: custom domain apex (`teacheros.io.vn`) and `www` detach from the web Worker and attach to the landing Worker (`apps/landing`) in the same apply. Staging is deployed first (`staging.teacheros.io.vn`); certificates already exist in the Cloudflare zone.
+Domain move to `msmy.io.vn` & unified `lms.<domain>`: the unified `lms` Worker replaces the 3 separate `web`/`student`/`admin` Workers, sets `assets.runWorkerFirst: true` (deploy mode) so Worker-level 301s, SW no-cache headers, and CSP/HSTS apply even on static shells like `/`, attaches `lms.<domain>` as primary domain, and keeps `app.<domain>`, `student.<domain>`, `admin.<domain>` as Worker aliases returning 301 redirects to `https://lms.<domain>` (so no Cloudflare Rulesets API permission is required). Because Alchemy creates/reconciles active resources (`lms`) before deleting orphaned resources (`web`, `student`, `admin`), CI runs the idempotent `node packages/infra/scripts/detach-legacy-worker-domains.ts --stage <staging|prod>` right before `pnpm alchemy deploy` (skipped on `dry_run`) to release `app./student./admin.` from any retired `web`/`student`/`admin` Worker before `lms` claims them (for manual CLI cutover, run the same command with `APP_DOMAIN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` before `pnpm alchemy deploy`; once cut over, it is a no-op). Before the first deploy on a zone: register `https://api.msmy.io.vn/api/auth/callback/google` in the Google OAuth console and add `msmy.io.vn` to the consent screen's Authorized domains; confirm the zone has no pre-existing manual DNS records for `lms`, `app`, `student`, `admin`, or `api` (they block custom-domain attach). Rollback means reverting the commit, never redeploying with `APP_DOMAIN=teacheros.io.vn`: on current code that domain is no longer prod, so it would switch cookies to the staging prefix and drop the prod-only guards. Existing `.msmy.io.vn` sessions carry over seamlessly to `https://lms.msmy.io.vn` because `COOKIE_DOMAIN` stays `.msmy.io.vn`.
 With `APP_DOMAIN` unset (local dev only), the stack keeps its generated
 `workers.dev` URLs and per-host cookies, and `alchemy dev` defaults
-`CORS_ORIGIN` to `http://localhost:8001`. Staging resolves the same table with
-`APP_DOMAIN=staging.teacheros.io.vn`: `app.staging.teacheros.io.vn` (web) +
+`CORS_ORIGIN`, `STUDENT_ORIGINS`, and `ADMIN_ORIGINS` to `http://localhost:8001` (unified LMS dev server). Staging resolves the same table with
+`APP_DOMAIN=staging.teacheros.io.vn`: `lms.staging.teacheros.io.vn` (unified LMS + aliases `app/student/admin.staging.teacheros.io.vn`) +
 `api.staging.teacheros.io.vn` (API), session cookies scoped to
 `.staging.teacheros.io.vn` (see "Provision staging"). Derived-value
 unit tests live in
@@ -59,12 +60,12 @@ different stages never overlap.
 **Never rehearse against the production or pilot D1 database.** The staging
 database is the only rehearsal target (see "Provision staging").
 
-Staging is the QC browser target: `https://staging.teacheros.io.vn` (landing), `https://profile.staging.teacheros.io.vn` (profile), `https://app.staging.teacheros.io.vn` (web), `https://student.staging.teacheros.io.vn` (student portal),
+Staging is the QC browser target: `https://staging.teacheros.io.vn` (landing), `https://profile.staging.teacheros.io.vn` (profile), `https://lms.staging.teacheros.io.vn` (unified LMS: `/login`, `/teacher`, `/student`, `/admin`, with 301 aliases `app/student/admin.staging.teacheros.io.vn`),
 and `https://api.staging.teacheros.io.vn` (API). It lives in the same
 Cloudflare zone but in its own Alchemy stage, with its own D1 database, its
 own `BETTER_AUTH_SECRET` value, and cookies scoped to
-`.staging.teacheros.io.vn`. Because staging is a subdomain of the prod apex,
-browsers also send prod's parent-domain session cookie
+`.staging.teacheros.io.vn`. Because staging is a subdomain of the former prod apex,
+browsers may still send the old prod parent-domain session cookie
 (`__Secure-better-auth.session_token`, `Domain=.teacheros.io.vn`) to the
 staging API; staging therefore emits its session under the namespaced
 `teacheros-staging` prefix (topology table above), so the foreign prod-zone
@@ -85,12 +86,14 @@ loads `packages/infra/.env` first — a value there wins over the same name in
 | `CLOUDFLARE_API_TOKEN` | Deploy operator | operator env | Cloudflare dashboard → My Profile → API Tokens → roll, update `.env` |
 | `BETTER_AUTH_SECRET` | Deploy operator | operator env → Worker binding | per-stage values (staging ≠ prod): generate, update that stage's `.env`, redeploy that stage; invalidates its sessions |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google Cloud project owner | Google Cloud console → Credentials | console → rotate secret → update `.env` → redeploy. One OAuth client may serve both stages by registering each stage's callback URI (preflight 4) |
+| `ZOOM_ACCOUNT_ID` / `ZOOM_CLIENT_ID` / `ZOOM_CLIENT_SECRET` | Zoom account owner (Pro) | GitHub **per-environment** secret (`production`; để trống ở `staging` trừ khi có app Zoom riêng — không đặt mức Repository vì staging sẽ dùng chung quota/license với prod) → Worker binding; optional variable `ZOOM_HOST_USER` (default `"me"`, or Zoom Pro account email / Zoom User ID — never a display name; fail-loud at deploy via `resolveZoomHostUser`) | Zoom Marketplace → Server-to-Server OAuth app → regenerate secret → `gh secret set` + `gh variable set ZOOM_HOST_USER` → redeploy; blank secrets = Zoom feature off (graceful). Setup, scopes and limits: README "Zoom (Server-to-Server OAuth)" |
 | D1 database IDs | Deploy operator | Cloudflare dashboard / alchemy state | n/a (identifiers); never paste into issues |
-| `SEPAY_BANKHUB_CLIENT_ID` / `SEPAY_BANKHUB_CLIENT_SECRET` | SePay Bank Hub merchant owner (operator requests from SePay) | operator env → Worker binding (#320) | request new pair from SePay, update `.env`, redeploy; feature degrades to 503 BANKHUB_DISABLED while blank |
-| `SEPAY_BANKHUB_IPN_API_KEY` | SePay (issued per merchant) | operator env → Worker binding | request reissue from SePay; IPN rejects with 401 while mismatched — reconcile button covers the gap |
-| `SEPAY_BANKHUB_WEBHOOK_SECRET` | Operator-generated, registered via `apps/server/scripts/bankhub-setup.ts` | operator env → Worker binding | generate new, re-run bankhub-setup, update `.env`, redeploy |
-| `SEPAY_BANKHUB_BASE_URL` | Deploy operator | operator env → Worker binding | n/a (endpoint); production MUST set `https://bankhub-api.sepay.vn` — blank falls back to the sandbox host and the feature silently no-ops |
+| `SEPAY_WEBHOOK_SECRET` | Operator / SePay Webhook HMAC-SHA256 Secret Key (`my.sepay.vn`) | GitHub per-environment secret (`production` / `staging`) → Worker binding (#320) | Rotate secret in `my.sepay.vn` → Integrations → Webhooks (`HMAC_SHA256`), update GitHub Environment secret, redeploy; blank disables SePay (`503 SEPAY_DISABLED`) |
+| `SEPAY_API_TOKEN` | Optional — SePay API v2 Bearer Token (`my.sepay.vn` → Company settings → API Access) | GitHub per-environment secret (`production` / `staging`) → Worker binding | Reissue token in `my.sepay.vn`, update GitHub Environment secret, redeploy; blank disables manual `/reconcile` (`503 SEPAY_RECONCILE_DISABLED`) while webhook keeps working |
+| `SEPAY_API_BASE_URL` | Deploy operator | GitHub per-environment variable → Worker binding | Defaults to `https://userapi.sepay.vn/v2` (production); set `https://userapi-sandbox.sepay.vn/v2` when staging uses SePay Test mode |
 | `GITHUB_WEBHOOK_SECRET` | Operator-generated (`openssl rand -hex 32`) | GitHub environment secret `GH_WEBHOOK_SECRET` → bước deploy CI → Worker binding `GITHUB_WEBHOOK_SECRET` (#421) | sinh mới → cập nhật secret trên trang webhook GitHub và GitHub environment → redeploy; trong lúc lệch, delivery trả 401 và có thể "Redeliver" từ UI. **Cảnh báo:** `withDefault("")` nghĩa là deploy prod/staging NGOÀI CI mà không export `GITHUB_WEBHOOK_SECRET` sẽ ghi đè secret đang chạy về rỗng ⇒ endpoint 503 — deploy tay phải export biến từ `.env` (hoặc chờ CI) |
+| `DISCORD_WEBHOOK_URL` | Release operator (Discord Server channel webhook) | Optional GitHub repository secret or per-environment secret (`staging` / `production`) used ONLY by the post-smoke `Notify Discord release changelog` CI step (#686) | Discord Channel Settings → Integrations → Webhooks → Copy/Reset Webhook URL, then update via `gh secret set DISCORD_WEBHOOK_URL` (per env or repo). Never committed or logged; if unset or Discord is unreachable, deploy stays green with `::notice::` / `::warning::` |
+| `CLOUDFLARE_EMAIL_FROM` / `CLOUDFLARE_EMAIL_VERIFIED_ADDRESSES` | Deploy operator (Cloudflare Email Service) | Optional GitHub per-environment variables (`staging` / `production`) → Worker `EMAIL` (`send_email` binding) + env vars. Khi `CLOUDFLARE_EMAIL_FROM` rỗng và `MAILER_IMPL != "cloudflare"`, Alchemy không gắn binding `EMAIL` (fail-open) | Cloudflare Dashboard → Compute → Email Service → Email Sending (onboard domain), Email Routing → Destination Addresses (verify email giáo viên). **Lưu ý:** Staging giữ `MAILER_IMPL=log` + đặt 2 biến trên để chạy hybrid (email verified đi qua Cloudflare, smoke signup `@smoke.teacheros.internal` vẫn đi `log` mailer). Không đặt `MAILER_IMPL=cloudflare` trên prod khi đang ở Workers Free nếu vẫn cần gửi email tới học viên/phụ huynh chưa verify |
 
 ## Lead intake — form đăng ký msmy.io.vn (#506)
 
@@ -100,8 +103,8 @@ Form đăng ký học trên `msmy.io.vn` POST thẳng vào `POST /public/leads` 
 
 | Binding | Bắt buộc | Giá trị |
 | --- | --- | --- |
-| `LEAD_ORG_ID` | Có (prod/staging khi bật luồng công khai) — bỏ trống ⇒ endpoint trả 503 `LEAD_INTAKE_DISABLED` / `PLACEMENT_DISABLED` (fail-closed, tắt intake bằng cách xoá binding) | `organization.id` của cô Mỹ — query D1: `SELECT id FROM organization;` (đối chiếu email giáo viên qua `membership`). Đặt trên GitHub Environment: `gh variable set LEAD_ORG_ID --env staging --body "<org-id-staging>"` và `gh variable set LEAD_ORG_ID --env production --body "<org-id-co-my>"` (`deploy-staging.yml` và `deploy.yml` truyền `vars.LEAD_ORG_ID` sang Worker) |
-| `LEAD_ORIGINS` | Có khi deploy không topology (workers.dev); topology tự mặc định theo `topology.profileOrigins`: `https://msmy.io.vn,https://www.msmy.io.vn` trên prod (`APP_DOMAIN=teacheros.io.vn`), `https://profile.<domain>` trên staging/domain khác, và `http://localhost:8005` ở dev (qua `resolveLeadOrigins`, kể cả khi `vars.LEAD_ORIGINS` để trống) | Origin trang profile, phân tách dấu phẩy; sai/thiếu origin ⇒ POST bị 403 `LEAD_ORIGIN_FORBIDDEN`. **Lưu ý (#536):** không để biến `LEAD_ORIGINS` cũ trên GitHub Environment `staging` hoặc `production` làm mất origin mặc định của stage; khi cần thêm origin QA trên staging thì phải gộp cả `https://profile.staging.teacheros.io.vn` |
+| `LEAD_ORG_ID` | Có (prod/staging khi bật luồng công khai) — bỏ trống ⇒ endpoint trả 503 `LEAD_INTAKE_DISABLED` / `PLACEMENT_DISABLED` (fail-closed, tắt intake bằng cách xoá binding) | `organization.id` fallback/mặc định cho intake công khai. Khi `TEACHER_EMAILS` khác rỗng và đã có thành viên `FINANCE_ROLES` (`teacher`, `owner`, `admin`), server (`resolveLeadTargetOrg` trong `apps/server/src/lib/resolve-lead-org.ts`) tự động định tuyến lượt ghi `/public/leads`, `/public/placement-test/submissions`, `speaking-media`, `results/:token` và `notifyNewLead` về organization đang hoạt động của giáo viên (ưu tiên thứ tự `TEACHER_EMAILS`, rồi `createdAt ASC, id ASC`), đồng thời fallback đọc đề/audio từ `LEAD_ORG_ID` nếu org giáo viên chưa phát hành bộ đề riêng (#742). Đặt `LEAD_ORG_ID` trên GitHub Environment: `gh variable set LEAD_ORG_ID --env staging --body "<org-id-staging>"` và `gh variable set LEAD_ORG_ID --env production --body "<org-id-co-my>"` (`deploy-staging.yml` và `deploy.yml` truyền `vars.LEAD_ORG_ID` sang Worker) |
+| `LEAD_ORIGINS` | Có khi deploy không topology (workers.dev); topology tự mặc định theo `topology.profileOrigins`: `https://msmy.io.vn,https://www.msmy.io.vn` trên prod (`APP_DOMAIN=msmy.io.vn`), `https://profile.<domain>` trên staging/domain khác, và `http://localhost:8005` ở dev (qua `resolveLeadOrigins`, kể cả khi `vars.LEAD_ORIGINS` để trống) | Origin trang profile, phân tách dấu phẩy; sai/thiếu origin ⇒ POST bị 403 `LEAD_ORIGIN_FORBIDDEN`. **Lưu ý (#536):** không để biến `LEAD_ORIGINS` cũ trên GitHub Environment `staging` hoặc `production` làm mất origin mặc định của stage; khi cần thêm origin QA trên staging thì phải gộp cả `https://profile.staging.teacheros.io.vn` |
 
 Vận hành:
 
@@ -114,14 +117,14 @@ Vận hành:
   export trong `public-leads.ts` — chỉnh qua code, không phải env.
 - **Thứ tự phát hành bộ đề kiểm tra đầu vào (`/placement-test` → `/kiem-tra-dau-vao/`, #515):**
   1. Đảm bảo biến `LEAD_ORG_ID` (UUID `organization.id` của cô Mỹ) được truyền khi deploy `server`, sau đó deploy `server` và `web` (migration `0058` tạo bảng `placement_test` và `placement_test_audio` chạy cùng deploy). **Tuyệt đối không deploy `apps/profile` trước bước 4**, nếu không học viên mở `/kiem-tra-dau-vao/` sẽ thấy trang bảo trì.
-  2. Đăng nhập `https://app.teacheros.io.vn/placement-test`, xác nhận `LEAD_ORG_ID` khớp org của cô Mỹ (màn sửa không hiện cảnh báo lệch tổ chức).
+  2. Đăng nhập `https://lms.msmy.io.vn/teacher/placement-test`, xác nhận `LEAD_ORG_ID` khớp org của cô Mỹ (màn sửa không hiện cảnh báo lệch tổ chức).
   3. Cô Mỹ bấm **"Nhập đề gốc (30 câu, 5 audio)"**, nghe thử từng đoạn, chỉnh sửa câu hỏi / ngưỡng CEFR nếu cần, đối chiếu `plans/reports/placement-test-content-review.md`, rồi bấm **Phát hành**.
   4. Kiểm tra API công khai và HTTP `Range` trước khi deploy profile:
-     - `curl -i https://api.teacheros.io.vn/public/placement-test -H "Origin: https://msmy.io.vn"` trả `200` kèm `Access-Control-Allow-Origin: https://msmy.io.vn` và `Cache-Control: no-cache`.
-     - `curl -i -H "Range: bytes=0-99" https://api.teacheros.io.vn<src-của-clip-1>` trả `206 Partial Content` kèm `Content-Range: bytes 0-99/<size>`.
-  5. Đưa `apps/profile` lên production qua `deploy.yml` (#536, #560): resource `Cloudflare.Website.StaticSite("profile")` trong `packages/infra/alchemy.run.ts` tự chạy `LEAD_API_URL=<apiOrigin> STUDENT_PORTAL_URL=<studentOrigin> pnpm build` (thay `<meta name="lead-api">` ở cả `dist/index.html` lẫn `dist/kiem-tra-dau-vao/index.html`, và thay `href` của `#studentPortalLink` trên `dist/index.html`) rồi gắn custom domain `msmy.io.vn` + alias `www.msmy.io.vn`, sau đó bước `Smoke check profile` kiểm chứng tự động. **Cảnh báo thứ tự 2 đợt:** nếu cần promote riêng `server` lên `main` ở đợt 1 (trước khi cô Mỹ phát hành bộ đề ở bước 3–4 và trước khi dọn bản ghi DNS A/AAAA/CNAME cũ trên zone `msmy.io.vn`), phải promote từ SHA `7d331c05b305fbe7fd16b98fb0942e5ab93a68cb` (trước commit merge `#536`); chỉ promote `develop` HEAD chứa `profileWorker` ở đợt 2.
+     - `curl -i https://api.msmy.io.vn/public/placement-test -H "Origin: https://msmy.io.vn"` trả `200` kèm `Access-Control-Allow-Origin: https://msmy.io.vn` và `Cache-Control: no-cache`.
+     - `curl -i -H "Range: bytes=0-99" https://api.msmy.io.vn<src-của-clip-1>` trả `206 Partial Content` kèm `Content-Range: bytes 0-99/<size>`.
+  5. Đưa `apps/profile` lên production qua `deploy.yml` (#536, #560): resource `Cloudflare.Website.StaticSite("profile")` trong `packages/infra/alchemy.run.ts` tự chạy `LEAD_API_URL=<apiOrigin> STUDENT_PORTAL_URL=<studentPortalUrl> pnpm build` (`STUDENT_PORTAL_URL=https://lms.<domain>/student`; thay `<meta name="lead-api">` ở cả `dist/index.html` lẫn `dist/kiem-tra-dau-vao/index.html`, và thay `href` của `#studentPortalLink` trên `dist/index.html`) rồi gắn custom domain `msmy.io.vn` + alias `www.msmy.io.vn`, sau đó bước `Smoke check profile` kiểm chứng tự động. **Cảnh báo thứ tự 2 đợt:** nếu cần promote riêng `server` lên `main` ở đợt 1 (trước khi cô Mỹ phát hành bộ đề ở bước 3–4 và trước khi dọn bản ghi DNS A/AAAA/CNAME cũ trên zone `msmy.io.vn`), phải promote từ SHA `7d331c05b305fbe7fd16b98fb0942e5ab93a68cb` (trước commit merge `#536`); chỉ promote `develop` HEAD chứa `profileWorker` ở đợt 2.
   6. Smoke test trên Safari iOS (`https://msmy.io.vn/kiem-tra-dau-vao/`): bấm bắt đầu, điền form thông tin cá nhân (tạo lead `source = placement-test`), nghe thử audio, hoàn thành bài test và xác nhận dòng lead trên `/leads` đã được cập nhật `placement` kèm điểm CEFR (#534).
-- **Tùy chọn — WAF rate limiting** trên zone teacheros.io.vn cho path
+- **Tùy chọn — WAF rate limiting** trên zone msmy.io.vn cho path
   `/public/leads` khi có spam thật (lớp 3 của plan; Turnstile chỉ bật khi cần).
 - Email báo lead mới gửi mọi thành viên org qua mailer chung (D13); mailer
   lỗi không ảnh hưởng response — check log `[leads]` khi nghi ngờ.
@@ -134,8 +137,8 @@ Vận hành:
 2. **Cloudflare auth** — from `packages/infra`: `pnpm alchemy profile show`
    prints the active provider profile (or use a valid `CLOUDFLARE_API_TOKEN`
    in `.env`). NO-GO if unauthenticated.
-3. **Zone readiness** — the domain's DNS zone (`teacheros.io.vn`, plus `msmy.io.vn` for the production `profile` StaticSite in #536) exists in the same Cloudflare
-   account (`CLOUDFLARE_ACCOUNT_ID`) and `CLOUDFLARE_API_TOKEN` has zone + Workers custom-domain permissions on both zones (Alchemy infers the zone from `api.<domain>` / `app.<domain>` / `msmy.io.vn` and
+3. **Zone readiness** — the prod DNS zone `msmy.io.vn` (`lms` + legacy 301 aliases `app/student/admin`, `api`, and `profile`) and the staging zone `teacheros.io.vn` exist in the same Cloudflare
+   account (`CLOUDFLARE_ACCOUNT_ID`) and `CLOUDFLARE_API_TOKEN` has zone + Workers custom-domain permissions on both zones (Alchemy infers the zone from `api.<domain>` / `lms.<domain>` / `msmy.io.vn` and
    provisions DNS records and certificates; a zone hosted elsewhere or outside token scope is a
    NO-GO until moved or token-scoped).
 4. **Google OAuth console** — redirect URIs registered for the exact
@@ -158,11 +161,11 @@ Vận hành:
 
 The staging stage owns its own isolated D1 database — required before any
 migration/recovery rehearsal — and serves QC on its own subdomain:
-`https://app.staging.teacheros.io.vn` (web) +
+`https://lms.staging.teacheros.io.vn` (unified LMS + 301 aliases `app/student/admin.staging.teacheros.io.vn`) +
 `https://api.staging.teacheros.io.vn` (API). After first provisioning (or
 destroy/recreate), the automated staging deploy (see "Automated staging
 deploy (CI/CD)" below) keeps the stage current on every push to the
-`staging` branch;
+`develop` branch;
 run this procedure manually only for first provisioning or
 destroy/recreate.
 
@@ -172,15 +175,15 @@ cp .env.example .env         # fill non-secret values; secrets per inventory
 # Staging holds its own BETTER_AUTH_SECRET value, distinct from prod (cookie
 # isolation defense in depth). APP_DOMAIN is passed inline, never persisted;
 # a stray CORS_ORIGIN fails the run instead of shadowing the derived
-# https://app.staging.teacheros.io.vn origin.
+# https://lms.staging.teacheros.io.vn origin.
 # A workers.dev-era staging stage must be destroyed first (rehearsal-only
 # data; the recreation also completes the pending 0006 empty-upgrade restage
 # below).
 pnpm alchemy destroy --stage staging    # skip if staging does not exist yet
-env APP_DOMAIN=staging.teacheros.io.vn pnpm alchemy deploy --stage staging
+env APP_DOMAIN=staging.teacheros.io.vn STUDENT_PRACTICE_ENABLED=true pnpm alchemy deploy --stage staging
 ```
 
-The deploy registers `app.staging.teacheros.io.vn` and
+The deploy registers `lms.staging.teacheros.io.vn` (plus aliases `app/student/admin.staging.teacheros.io.vn`) and
 `api.staging.teacheros.io.vn` as Workers custom domains on the existing
 `teacheros.io.vn` zone — DNS records and certificates are provisioned by
 Alchemy; never hand-edit them (first cert issuance can take a few minutes).
@@ -201,10 +204,18 @@ must pass, then `APP_DOMAIN=<domain> pnpm alchemy deploy --stage prod` (secrets
 come from GitHub repo secrets mirroring the inventory above — same names, no
 values in Git), then a `/readyz` smoke that must return `200 {"ok":true}`
 within ~10 minutes or the run is marked failed. The full Playwright E2E suite
-is not part of this workflow: run it locally before shipping (`ak-ship
-official` / `staging`); a red local E2E is the release blocker, not CI.
+(`.github/workflows/e2e.yml`, 6 shards with `--fully-parallel`) runs on pull
+requests to `main` so a red suite is caught on the PR before merge, and
+`deploy.yml` calls the same reusable workflow (`deploy` needs both `quality` and
+`e2e`) before shipping production. Pull requests targeting `develop` run the
+lightweight 1-runner smoke E2E gate (`.github/workflows/e2e-smoke.yml` calling
+`pnpm --filter e2e run e2e:smoke`, 7 core specs / 19 tests, `timeout-minutes: 12`,
+no `push` trigger) so auth, role-redirect, service-worker, student-provisioning,
+and vocab SRS regressions are caught before merge without slowing down
+`deploy-staging.yml` on push.
 Deploys are serialized
 (`cancel-in-progress: false`) so forward-only D1 migrations never race.
+After every smoke check passes (and not in `dry_run`), `Notify Discord release changelog` runs `node scripts/notify-discord-changelog.mjs --stage prod` using `DISCORD_WEBHOOK_URL` to post an `Official Release` embed to Discord (non-blocking if unset or Discord fails).
 
 Scope of automation: code + bindings + migrations only. The operator gates
 this file cannot decide remain manual per the preflight above — rehearsing a
@@ -218,34 +229,37 @@ operator `.env` and the GitHub repo secret of the same name.
 ## Automated staging deploy (CI/CD)
 
 `.github/workflows/deploy-staging.yml` is the sibling workflow for stage
-`staging`. Since 2026-09-22 merging into `develop` no longer deploys staging.
-Instead, staging deploys on every push to the dedicated `staging` branch —
-the QA environment. To hand a build to QA, fast-forward `staging` to the
-`develop` commit under test (`git push origin develop:staging`); QA then
-checks `https://app.staging.teacheros.io.vn`. The GitHub environment
-`staging` allows deployments from the `staging` branch (and `develop` for
-manual runs). Manual `workflow_dispatch` remains for migration rehearsal.
+`staging`. Staging deploys on every push to `develop` (merging a PR into
+`develop` counts), so QA checks the latest develop at
+`https://lms.staging.teacheros.io.vn` (with automatic 301 redirects from `app/student/admin.staging.teacheros.io.vn`) with no promote step. The old `staging`
+branch no longer triggers a deploy. The GitHub environment `staging` must
+allow deployments from the `develop` branch. Manual `workflow_dispatch`
+remains for migration rehearsal.
 Either way the workflow runs the
 same reusable `quality.yml` gates (`turbo-cache: false`) as CI, then
-`APP_DOMAIN=staging.teacheros.io.vn pnpm alchemy deploy --stage staging --yes`
+`APP_DOMAIN=staging.teacheros.io.vn STUDENT_PRACTICE_ENABLED=true pnpm alchemy deploy --stage staging --yes`
 with credentials from the GitHub `staging` environment (same secret names as
 production), serialized like prod (`cancel-in-progress: false`) so
 forward-only migrations never race. Its post-deploy smoke is broader than
 prod's because staging is the QC target: `/readyz` polling, an auth
-round-trip (throwaway student-portal sign-up → `get-session` with a cookie jar
+round-trip (throwaway unified-LMS sign-up via `Origin: https://lms.staging.teacheros.io.vn` → `get-session` with a cookie jar
 poisoned by a prod-shaped parent-domain session cookie — the exact shape that
-broke QC sign-in before issue #125; it uses the portal origin because
-`TEACHER_EMAILS` rejects a random email on the teacher origin), and a check that the removed PWA service
+broke QC sign-in before issue #125; unknown emails auto-classify as `student` even when `TEACHER_EMAILS` is set), a check that the removed PWA service
 worker's stubs (`/sw.js`, `/registerSW.js`) are served as JavaScript with
-network-first cache headers. Throwaway smoke accounts are accepted junk rows
+network-first cache headers on both `lms.` and legacy `app.`, and `Smoke check LMS & legacy 301 redirects` verifying `200 text/html` on `/login` plus `301` redirects from `app.` (`/classes` → `/teacher/classes`, `/pay/smoke-token` → `/pay/smoke-token`), `student.` (`/schedule` → `/student/schedule`), and `admin.` (`/library/tests` → `/admin/library/tests`), as well as verifying the live `/student/` JS bundle embeds `VITE_STUDENT_PRACTICE_ENABLED` = `"true"` (while `deploy.yml` runs the mirror negative check ensuring prod `/student/` never leaks it). Throwaway smoke accounts are accepted junk rows
 in the staging D1; prod deliberately gets no signup smoke. The manual
 "Provision staging" procedure below remains the path for first provisioning
 or destroy/recreate.
+After every staging smoke check passes (and not in `dry_run`), `Notify Discord release changelog` runs `node scripts/notify-discord-changelog.mjs --stage staging` using `DISCORD_WEBHOOK_URL` to post a `Beta Release` embed to Discord (non-blocking if unset or Discord fails).
 
-To preview a deploy without applying it, run the workflow manually from
+To preview a staging deploy without applying it, run `Deploy Staging` manually from
 `develop` with `dry_run` enabled: it prints the Alchemy plan and skips seed and
 smoke steps. Check that the plan does not replace or delete the D1 database, R2
 buckets or custom domains before deploying.
+
+Similarly, to preview a production deploy without applying it, run `Deploy Production` (`deploy.yml`)
+manually via `workflow_dispatch` with `dry_run` enabled: it gates on uncached quality and reusable E2E, prints the
+Alchemy plan, and skips smoke checks.
 
 Alchemy state lives in the account-level `alchemy-state-store` Worker, which
 every project on this Cloudflare account shares. A project on a different
@@ -270,13 +284,26 @@ that first deploy of each stage, so D1 Time Travel can restore to it if the
 rebuild fails partway. If it does, the rows remain in
 `d1_migrations_alchemy_upgrade`.
 
+### State store separation procedure (`teacher-os-state`)
+
+To insulate `teacher-os` from other projects on the same Cloudflare account, state is being migrated
+from `alchemy-state-store` to dedicated worker `teacher-os-state`:
+
+1. **Tools:** `.github/workflows/state-migrate.yml` and `packages/infra/scripts/state-copy.ts`.
+2. **Safety Rule:** Do NOT change `workerName` in `packages/infra/alchemy.run.ts` until:
+   - New store `teacher-os-state` is bootstrapped via `state-migrate.yml` (mode: `bootstrap`).
+   - State is copied for both `staging` and `prod` via `state-migrate.yml` (mode: `copy`).
+   - Parity verification confirms 100% SHA-256 match for both stages (`state-migrate.yml` mode: `verify`).
+   - A parity check gate is included in deploy workflows.
+   - Dry-run on both staging and production shows 0 create, 0 replace, 0 delete.
+
 ## Deploy (production)
 
 ```bash
 cd packages/infra
 # Secrets per inventory stay in .env. APP_DOMAIN and CORS_ORIGIN are never
 # persisted: APP_DOMAIN is passed inline (read -rs keeps the hostname out of
-# shell history) and the derived https://app.<domain> CORS origin wins.
+# shell history) and the derived https://lms.<domain> CORS origin wins.
 printf "APP_DOMAIN (bare domain, not echoed): " && read -rs APP_DOMAIN && echo
 env "APP_DOMAIN=$APP_DOMAIN" pnpm alchemy deploy --stage prod
 ```
@@ -308,7 +335,7 @@ evidence; whether the real domain appears in that evidence is an operator
 decision under the no-secret rule above.
 
 Then run in a private/incognito window, once in Chrome and once in Safari,
-from the production `https://app.<domain>`:
+from the production `https://lms.<domain>/login`:
 
 1. Sign in with the dedicated Google UAT account → lands back on the app
    (callback consumed at `/api/auth/callback/google`).
@@ -650,7 +677,7 @@ Cột `enrollment.status` là forward-only; không xóa cột hay sửa file mig
 
 1. **Cấu hình Domain trên Resend**:
    - Tạo tài khoản hoặc đăng nhập vào [Resend Dashboard](https://resend.com/domains).
-   - Thêm domain (ví dụ: `teacheros.io.vn`) và cấu hình các bản ghi DNS (DKIM, SPF, MX) theo hướng dẫn trên Cloudflare DNS.
+   - Thêm domain (ví dụ: `msmy.io.vn`) và cấu hình các bản ghi DNS (DKIM, SPF, MX) theo hướng dẫn trên Cloudflare DNS.
    - Chờ trạng thái domain chuyển sang `Verified`.
 2. **Cấu hình Secret**:
    - Tạo API Key tại Resend Dashboard với quyền `Sending access`.
@@ -658,19 +685,20 @@ Cột `enrollment.status` là forward-only; không xóa cột hay sửa file mig
      ```bash
      gh secret set RESEND_API_KEY --env production
      gh variable set MAILER_IMPL --env production --body "resend"
-     gh variable set MAIL_FROM --env production --body '"Cô Mỹ Dạy Tiếng Anh" <no-reply@teacheros.io.vn>'
+     gh variable set MAIL_FROM --env production --body '"Cô Mỹ Dạy Tiếng Anh" <no-reply@msmy.io.vn>'
+     gh variable set MAIL_FROM --env staging --body '"Cô Mỹ Dạy Tiếng Anh" <no-reply@msmy.io.vn>'
      ```
    - `MAIL_FROM` phải đủ cặp `< >`; thiếu `>` thì Resend từ chối địa chỉ người gửi.
-   - Staging làm tương tự với `--env staging`; để trống thì worker staging chạy log-only.
+   - Staging làm tương tự với `--env staging` (đã đặt `MAIL_FROM` đồng bộ thương hiệu Cô Mỹ Dạy Tiếng Anh).
 3. **Deploy & Kiểm tra**:
    - Deploy server worker.
-   - Đăng ký thử 1 tài khoản học viên thật trên student portal (`https://student.<domain>` — portal origin derive từ `APP_DOMAIN`, xem bảng topology trên).
+   - Đăng ký thử 1 tài khoản học viên thật qua trang đăng nhập hợp nhất (`https://lms.<domain>/login` — redirect sang `https://lms.<domain>/student`, xem bảng topology trên).
    - Kiểm tra email xác thực được gửi đến hộp thư người nhận (inbox, không vào spam) và URL verify hoạt động chính xác.
 
 ### Quota & Monitoring
 
 - **Free tier Resend**: 100 email/ngày, tối đa 3.000 email/tháng.
-- **Lưu ý quan trọng**: Quota này **chia sẻ chung** giữa việc gửi email xác thực học viên và bất kỳ email xác thực nào từ tài khoản giáo viên đăng ký trên web app (do dùng chung cấu hình auth của server).
+- **Lưu ý quan trọng**: Quota này **chia sẻ chung** giữa email xác thực tài khoản (học viên & giáo viên), email thông báo nghiệp vụ (như chốt khai giảng `class_opening_confirmed`), email nhắc link buổi học Online trước 2 tiếng (`session_link_reminder` trên mỗi tick `*/10 * * * *`), và email nhắc hạn hằng ngày lúc 06:00 VN (`daily_deadline_reminder` qua cron `0 23 * * *`); các lượt gửi nền nhiều người nhận được giãn nhịp `550ms/email` (`apps/server/src/lib/notifications/emit.ts`, `daily-deadline-reminder.ts`, `session-link-reminder.ts`) để tránh chạm giới hạn 2 req/s của Resend.
 - **Monitoring log**: Theo dõi log Workers qua Cloudflare Dashboard / log stream:
   - Tìm các thông điệp `Failed to send verification email` hoặc `resend send failed: 429` (vượt quota).
   - Khi gặp lỗi 429 hoặc 5xx từ Resend, `ResendMailer` tự động retry đúng 1 lần (tôn trọng header `Retry-After`).
@@ -824,59 +852,38 @@ là đường duy nhất đọc/ghi bucket, qua `/api/student/attempts/:id/media
   lifecycle rule theo prefix `quiz-media/` — nó xoá cả bài đã nộp; dọn bằng
   job đối chiếu với `quiz_attempt.media_key` (follow-up).
 
-## SePay Bank Hub go-live (migration 0034) — issue #320
+## SePay go-live (`my.sepay.vn` Webhooks + API v2) — issue #320
 
-Tuition transfer matching (#320) ships disabled by default: with the four
-`SEPAY_BANKHUB_*` secrets blank, `getBankHub()` returns `undefined` and every
-bank route answers `503 BANKHUB_DISABLED` (UI shows "Chưa bật"). Enabling is
-a per-stage operation.
+Tuition transfer matching (#320) uses standard SePay (`my.sepay.vn`) instead of Bank Hub, and ships disabled by default: with `SEPAY_WEBHOOK_SECRET` blank, `getSepay()` returns `undefined` and bank-link / webhook routes answer `503 SEPAY_DISABLED` (UI shows "Chưa bật"). Enabling is a per-stage operation.
 
-### Checklist trước khi bật production
+### Checklist cấu hình production / staging
 
-1. Xin credential đối tác từ SePay: `client_id`/`client_secret` (merchant
-   Cô Mỹ Dạy Tiếng Anh, trước đây đăng ký là TeacherOS) và API key cho IPN. SePay cấu hình URL IPN phía họ:
-   `https://api.<domain>/webhooks/sepay/bankhub/ipn`.
-2. Set 5 binding env cho stage đó (tên biến trong Secret inventory ở trên,
-   KHÔNG bao giờ giá trị): 4 secret + `SEPAY_BANKHUB_BASE_URL=https://bankhub-api.sepay.vn`
-   (bắt buộc set tường minh ở production — default rơi về sandbox host).
-   Deploy qua CI hiện CHƯA truyền các biến này: bước `pnpm alchemy deploy`
-   trong `.github/workflows/deploy.yml` (prod) và `deploy-staging.yml`
-   (staging) không có `SEPAY_BANKHUB_*` trong khối `env:`, nên
-   `packages/infra/alchemy.run.ts` rơi về default (secret rỗng, base URL
-   sandbox) và Worker deploy từ CI luôn ở trạng thái tắt; đặt tay trên
-   Cloudflare dashboard cũng bị ghi đè ở lần deploy kế tiếp. Trước khi bật,
-   phải mở rộng khối `env:` của bước deploy ở cả hai workflow để đọc 4 secret
-   (`secrets.*`) và `SEPAY_BANKHUB_BASE_URL` (`vars.*`) từ GitHub environment
-   của stage — cùng pattern với `RESEND_API_KEY`/`MAILER_IMPL` — rồi đặt giá
-   trị bằng `gh secret set … --env <stage>` / `gh variable set … --env <stage>`.
-3. Chạy `apps/server/scripts/bankhub-setup.ts` (đọc env, không in secret):
-   đăng ký webhook lifecycle
-   `https://api.<domain>/webhooks/sepay/bankhub/events` (auth `SECRET_KEY`,
-   `allow_events: ["*"]`) và merchant-config whitelist
-   `transaction_whitelist_remark_keywords: ["TOS"]`.
-4. Sandbox gate (trước go-live production, ghi kết quả vào
-   `plans/261005-0754-sepay-bank-hub-tuition-qr/reports/sandbox-verification.md`):
-   host thật của `hosted_link_url` (cập nhật const `BANK_HUB_LINK_ORIGINS` nếu
-   khác); `transaction_amount` mặc định của company mới (nếu 0 → xác nhận
-   `company/edit` → `Unlimited`); tên event khôi phục (`REACTIVATE`);
-   `payment_code` trong IPN thật + định dạng `transaction_date`; whitelist
-   keyword với nội dung chữ thường; `FINISHED_*` postMessage có phát khi
-   không có `completion_redirect_uri`.
-5. Smoke sau bật: liên kết 1 tài khoản sandbox/production từ trang Hồ sơ
-   (`/profile`, card "Nhận học phí qua chuyển khoản" — #338) → tạo
-   phiếu → chuyển khoản thử (sandbox `POST /v1/transaction/create`) → phiếu
-   "Thu một phần"/"Đã thu" trong ≤ 1 phút; nút "Đối soát" trả `{scanned…}`.
-6. Rollback tính năng: blank lại 4 secret → redeploy. Feature flag bằng
-   secret-blank, không cần migration revert (migration 0034 additive-only).
+1. Trên `my.sepay.vn` (đã liên kết sẵn tài khoản ngân hàng nhận học phí):
+   - Vào **Tích hợp / Integrations → Webhooks → Thêm Webhook**:
+     - **URL nhận Webhook:**
+       - Production: `https://api.msmy.io.vn/webhooks/sepay`
+       - Staging: `https://api.staging.teacheros.io.vn/webhooks/sepay`
+     - **Sự kiện:** `Tiền vào` (`Money in` / `In_only`).
+     - **Content-Type:** `application/json`, bật **Tự động thử lại (Auto retry)**.
+     - **Điều kiện lọc:** chọn tài khoản ngân hàng nhận học phí (nếu bật lọc theo VA trên `my.sepay.vn`, SePay sẽ không đẩy webhook với giao dịch thiếu `TKP<va>` — các giao dịch đó chỉ vào qua nút **Đối soát**; để webhook tự gạch nợ cả trường hợp phụ huynh gõ thiếu `TKP<va>`, gắn điều kiện lọc theo **tài khoản ngân hàng gốc** và để server tự lọc theo VA + mã hóa đơn của tổ chức); khuyến nghị bật **Nhận diện mã thanh toán** tiền tố `MSMY` dài **8 ký tự sau tiền tố** (tổng 12 ký tự `MSMYxxxxxxxx`, gồm chữ + số, hoặc để trống để server tự trích `MSMY...` / legacy `TOS...` không phân biệt hoa thường, kể cả khi dính liền `TKPMMYMSMY...`, `SEVQRTKPMMYMSMY...`, `TKPMMYTOS...`).
+     - **Xác thực:** chọn **`HMAC-SHA256`** (`X-SePay-Signature` + `X-SePay-Timestamp`) và copy **Secret Key** ngay lúc tạo (chỉ hiện đầy đủ 1 lần).
+   - *(Tùy chọn cho nút Đối soát)* Vào **Cấu hình công ty → API Access → + Thêm API** tạo **API Token** (64 ký tự).
+2. Đặt secret/var trên **GitHub Environment** của từng stage (`production` hoặc `staging`, tách riêng — không đặt ở mức Repository):
+   - `gh secret set SEPAY_WEBHOOK_SECRET --env <stage>`
+   - `gh secret set SEPAY_API_TOKEN --env <stage>` *(tùy chọn; thiếu thì nút Đối soát báo `503 SEPAY_RECONCILE_DISABLED`)*
+   - `gh variable set SEPAY_API_BASE_URL --env staging --body "https://userapi-sandbox.sepay.vn/v2"` *(chỉ cần nếu staging dùng SePay Test mode; production mặc định `https://userapi.sepay.vn/v2`)*
+   - `deploy.yml` và `deploy-staging.yml` tự truyền 3 biến này sang `alchemy deploy`; không đặt tay trên Cloudflare Dashboard vì lần deploy CI kế tiếp sẽ ghi đè.
+3. **Migration `0100` (`org_bank_link.va_code` — additive):** `0100_smooth_metal_master.sql` chỉ chạy `ALTER TABLE org_bank_link ADD va_code text DEFAULT '' NOT NULL;`. Trước khi deploy production, ghi lại bookmark **D1 Time Travel** (hoặc `wrangler d1 export … --remote`). Vì probe `/readyz` (`apps/server/src/routes/readiness.ts`) kiểm khớp chính xác tổng số cột schema, không lùi riêng Worker về bản trước `0100` trên D1 đã migrate và tuyệt đối không `DROP COLUMN` thủ công (`d1_migrations` đã ghi nhận `0100`).
+4. Bấm **Test send** trên `my.sepay.vn` (gửi `id: 0`) để xác nhận server trả `200 {"success": true}`.
+5. Mở trang Hồ sơ (`https://lms.<domain>/teacher/profile`, card **SePay — Nhận học phí qua chuyển khoản**), chọn ngân hàng, nhập **Số tài khoản gốc** (hoặc số VA độc lập nếu dùng BIDV/OCB/MSB/KienLongBank), nhập **Mã VA theo nội dung (TKP, tùy chọn)** (VD: `MMY` → QR/hướng dẫn tự thêm tiền tố `TKPMMY` trước mã `MSMYxxxxxxxx`), nhập **Chủ tài khoản**, bấm **Lưu tài khoản**.
+6. Smoke sau bật: tạo 1 phiếu học phí thử → mở QR (kiểm tra `acc` là STK gốc, nội dung `TKPMMY MSMYxxxxxxxx`, riêng VietinBank có thêm `SEVQR `) → chuyển khoản thật một số tiền nhỏ → phiếu cập nhật `Thu một phần` / `Đã thu` trong ≤ 1 phút; bấm nút **Đối soát** xác nhận trả `{scanned, matched, unmatched}`.
+7. Rollback tính năng: xóa/để rỗng `SEPAY_WEBHOOK_SECRET` trên GitHub Environment rồi redeploy → route ngân hàng trở về `503 SEPAY_DISABLED`, không cần revert migration `0100`.
 
-### Hạn chế đã biết (chấp nhận cho beta)
+### Lưu ý vận hành
 
-- Đối soát quét 7 ngày gần nhất của mọi `bank_account_xid` đã từng liên kết;
-  giao dịch trong thời gian TK bị ngân hàng vô hiệu hoá (OCB/MSB/KLB/TPB)
-  không được Bank Hub đồng bộ bù — giáo viên đối chiếu sao kê tay nếu có tiền
-  trong cửa sổ đó.
-- SePay không retry IPN khi nhận 4xx/5xx: parse-lỏng chặn schema-drift, nhưng
-  lỗi DB thật vẫn làm mất delivery — nút "Đối soát" là đường bù.
+- SePay tự retry webhook tối đa 7 lần theo Fibonacci (~33 phút) khi gặp lỗi mạng, timeout hoặc HTTP khác 200/201; nếu quá 33 phút vẫn thất bại, có thể bấm **Replay** trên `my.sepay.vn` hoặc bấm nút **Đối soát** trên app (quét 7 ngày gần nhất qua `GET /v2/transactions`, chống trùng 2 tầng theo `provider_txn_id` và fingerprint `reference_code + amount + transaction_date`).
+- Khi giáo viên cấu hình **Mã VA theo nội dung** (`vaCode`, VD: `MMY`), cả webhook lẫn nút **Đối soát** ưu tiên khớp các giao dịch có `subAccount`/`va` khớp `MMY` hoặc `TKPMMY` (fallback tìm `(SEVQR)TKPMMY` trong nội dung nếu `subAccount` rỗng). Khi `subAccount`/`va` rỗng và thiếu tiền tố `TKP<va>` (do phụ huynh tự gõ nội dung), giao dịch vào đúng STK gốc vẫn được khớp/ghi nhận nếu mã thanh toán trùng một hóa đơn thuộc chính tổ chức đó (kể cả ghi nhận `invoice_paid` vào hàng đợi khi hóa đơn đã thu đủ), trong khi tiền cá nhân không mã, mã lạ, mã của tổ chức khác hoặc giao dịch mang `subAccount` thuộc VA khác vẫn bị lọc bỏ. Các STK cũ trong `past_bank_account_xids` đang được tổ chức khác (hoặc chính tổ chức) liên kết active cũng được bỏ qua để tránh ghi chéo sổ.
+- Nếu giáo viên dùng ngân hàng BIDV cá nhân/hộ KD, OCB, MSB hoặc KienLongBank mà không dùng VA TKP, nhập **số tài khoản ảo (VA)** vào ô **Số tài khoản** trên `/teacher/profile` và để trống **Mã VA theo nội dung**.
 
 ## Built-in vocabulary library (migration 0037) — issue #361
 
@@ -913,38 +920,45 @@ a per-stage operation.
 
 ## Admin console go-live (plan #413)
 
-Cổng quản trị Cô Mỹ Dạy Tiếng Anh (`apps/admin`) chạy trên origin riêng
-`https://admin.<domain>` (staging: `admin.staging.teacheros.io.vn`; dev cục
-bộ: 8004, E2E: 8104) và API của nó nằm ở `/api/admin` trên Worker API,
+Cổng quản trị Cô Mỹ Dạy Tiếng Anh (`apps/admin`) được mount tại
+`https://lms.<domain>/admin` (staging: `https://lms.staging.teacheros.io.vn/admin`;
+domain cũ `https://admin.<domain>` trả 301 sang `https://lms.<domain>/admin`;
+dev cục bộ đi qua unified LMS port 8001 hoặc riêng 8004) và API của nó nằm ở `/api/admin` trên Worker API,
 ngoài kernel tree.
 
 ### Binding bắt buộc
 
 | Binding | Giá trị production | Ghi chú |
 | --- | --- | --- |
-| `ADMIN_ORIGINS` | `https://admin.<domain>` | Có default từ `APP_DOMAIN` (`alchemy.run.ts`); giá trị explicit thiếu origin admin fail loud khi deploy |
-| `ADMIN_EMAILS` | danh sách email phân tách dấu phẩy | **KHÔNG có default** — rỗng (không set) = không ai là admin và không ai đăng ký được account admin; so khớp lowercase trong `requireAdmin` ở MỖI request (gỡ email khỏi danh sách là mất quyền ngay) |
-| `TEACHER_EMAILS` | danh sách email phân tách dấu phẩy | **Bắt buộc trên production** (`resolveTeacherEmails` ném lỗi khi deploy nếu rỗng); ở môi trường khác rỗng = không giới hạn. Kiểm lowercase mỗi request ở kernel (`bootstrapMiddleware`) và ở hook sign-up (`TEACHER_SIGNUP_FORBIDDEN`, #513) |
+| `ADMIN_ORIGINS` | `https://lms.<domain>` | Có default từ `APP_DOMAIN` (`alchemy.run.ts`); giá trị explicit thiếu `lmsOrigin` fail loud khi deploy |
+| `ADMIN_EMAILS` | danh sách email phân tách dấu phẩy | **KHÔNG có default** — rỗng (không set) = không ai là admin; truyền từ `vars.ADMIN_EMAILS` trên cả `staging` và `production`; so khớp lowercase trong `requireAdmin` ở MỖI request (gỡ email khỏi danh sách là mất quyền ngay) |
+| `TEACHER_EMAILS` | danh sách email phân tách dấu phẩy | **Bắt buộc trên production** (`resolveTeacherEmails` ném lỗi khi deploy nếu rỗng); ở môi trường khác rỗng = không giới hạn. Kiểm lowercase mỗi request ở kernel (`bootstrapMiddleware`) và khi phân loại role lúc sign-up (#513) |
 | `LIBRARY_AUDIO` | R2 bucket `library-audio` | Private bucket tạo trong `alchemy.run.ts`; thiếu binding → route audio trả 503 `LIBRARY_AUDIO_DISABLED` |
+| `MATERIALS` | R2 bucket `materials` | Private bucket tạo trong `alchemy.run.ts` (kho tài liệu/học liệu theo buổi học); thiếu binding → route file trả 503 `MATERIALS_DISABLED` |
+| `RECORDINGS` | R2 bucket `recordings` | Private bucket riêng tạo trong `alchemy.run.ts` (video recording Zoom reup), lifecycle tự xoá object sau 90 ngày và huỷ multipart upload dở sau 1 ngày; thiếu binding → route phát video trả 503 `RECORDINGS_DISABLED`, sync giữ link chia sẻ Zoom |
 
 ### Quy trình cấp admin đầu tiên
 
-1. Đặt `ADMIN_EMAILS=<email-vận-hành>` trong môi trường deploy (binding,
+#### Đường A — Tài khoản Google Workspace / Gmail (khuyến nghị khi có hộp thư Google)
+
+1. Đặt `ADMIN_EMAILS=<email-vận-hành>` trong môi trường deploy (GitHub Environment `vars.ADMIN_EMAILS`,
    không ghi vào file `.env` cho production) rồi deploy.
-2. Người vận hành mở `https://admin.<domain>/register` (route không được
-   link công khai) và đăng ký bằng đúng email trong danh sách; server từ
-   chối mọi email khác bằng 403 `ADMIN_SIGNUP_FORBIDDEN` (không tạo row
-   `user`).
-3. Verify email (mail verification của Better Auth) — `requireAdmin` đòi
-   `email_verified` bên cạnh `role='admin'` (role được stamp từ Origin
-   admin lúc sign-up).
-4. Smoke: đăng nhập tại `https://admin.<domain>/login` → shell hiện mục
+2. Người vận hành mở `https://lms.<domain>/login` và đăng nhập bằng **Google OAuth** với đúng email trong `ADMIN_EMAILS`; role `admin` được cấp tự động theo allowlist (trên unified origin, `POST /api/auth/sign-up/email` chặn `403 ROLE_SIGNUP_FORBIDDEN` đối với email thuộc `ADMIN_EMAILS`/`TEACHER_EMAILS` để chống đăng ký chiếm chỗ, và mọi email ngoài danh sách không thể nhận role admin).
+3. Đảm bảo tài khoản có `email_verified = 1` (Google OAuth xác thực sẵn) — `requireAdmin` đòi `email_verified` bên cạnh `role='admin'`.
+4. Smoke: đăng nhập tại `https://lms.<domain>/login` → tự điều hướng sang `https://lms.<domain>/admin`, shell hiện mục
    "Thư viện đề" và `GET /api/admin/me` trả 200.
+
+#### Đường B — Tài khoản Email/Mật khẩu không dùng Google OAuth (hoặc không có hộp thư nhận mail)
+
+1. Thêm email vào GitHub Environment `vars.ADMIN_EMAILS` (`gh variable set ADMIN_EMAILS --env <staging|production> --body "...,<email>"`) và deploy để Worker `server` nhận allowlist mới.
+2. Đặt secret tạm thời `ADMIN_BOOTSTRAP_PASSWORD` (`>= 8` ký tự) trên GitHub Environment tương ứng (`gh secret set ADMIN_BOOTSTRAP_PASSWORD --env <staging|production>` — không truyền mật khẩu qua workflow input hay tham số CLI).
+3. Chạy workflow thủ công **Provision Admin Account** (`.github/workflows/provision-admin.yml`) theo thứ tự `audit` → `dry-run` → `apply` (với production bắt buộc `confirm_prod=prod`; bước `apply` băm scrypt bằng `better-auth/crypto`, gắn `role='admin'`, `email_verified=1`, thu hồi toàn bộ phiên cũ và verify lại bản ghi).
+4. Xóa ngay secret tạm thời (`gh secret delete ADMIN_BOOTSTRAP_PASSWORD --env <staging|production>`) và kiểm tra đăng nhập bằng Email/Mật khẩu tại `https://lms.<domain>/login`.
 
 ### Single-org allowlist giáo viên (`TEACHER_EMAILS`, #513)
 
 1. **Hard Gate kiểm tra trước khi deploy production (#513, #524):** chạy truy vấn đọc `SELECT id, email, email_verified, created_at FROM user WHERE role = 'teacher';` trên D1 production để đối chiếu chính xác địa chỉ email và trạng thái xác thực của chủ app. **Bắt buộc tài khoản đưa vào `TEACHER_EMAILS` phải đã tồn tại (`role = 'teacher'`) VÀ có `email_verified = 1`** trước khi deploy (vì `bootstrapMiddleware` đòi `session.emailVerified === true` và trả 403 `ACCOUNT_TEACHER_EMAIL_UNVERIFIED` nếu chưa xác thực nhằm chống đăng ký chiếm chỗ). Nếu tài khoản chủ app trên D1 đang có `email_verified = 0`, chủ app phải xác thực qua email (hoặc nếu cập nhật `UPDATE user SET email_verified = 1` thủ công trên D1 thì bắt buộc chạy kèm `DELETE FROM session WHERE user_id = '<id>';` để thu hồi mọi session cũ trước khi mở gate).
-2. Đặt biến `TEACHER_EMAILS` trên GitHub Environment `production` (`gh variable set TEACHER_EMAILS --env production --body "<email-chủ-app>"`, hoặc truyền trong môi trường deploy) khớp đúng email đã `email_verified = 1` trong kết quả truy vấn. Nếu `TEACHER_EMAILS` rỗng trên `APP_DOMAIN=teacheros.io.vn`, Alchemy fail-closed ngay lúc deploy. Các tài khoản `role = 'teacher'` khác (nếu có) sẽ bị chặn ở mỗi request bằng 403 `ACCOUNT_TEACHER_NOT_ALLOWED`; không xoá dữ liệu trong bước này.
+2. Đặt biến `TEACHER_EMAILS` trên GitHub Environment `production` (`gh variable set TEACHER_EMAILS --env production --body "<email-chủ-app>"`, hoặc truyền trong môi trường deploy) khớp đúng email đã `email_verified = 1` trong kết quả truy vấn. Nếu `TEACHER_EMAILS` rỗng trên `APP_DOMAIN=msmy.io.vn`, Alchemy fail-closed ngay lúc deploy. Các tài khoản `role = 'teacher'` khác (nếu có) sẽ bị chặn ở mỗi request bằng 403 `ACCOUNT_TEACHER_NOT_ALLOWED`; không xoá dữ liệu trong bước này.
 3. **Rollback / đổi danh sách:** đổi hoặc bổ sung email trong binding `TEACHER_EMAILS` rồi deploy lại; có hiệu lực ngay ở request kế tiếp và không cần migration D1.
 
 ### Bucket `library-audio` (kho audio đề Listening)
@@ -958,15 +972,15 @@ ngoài kernel tree.
 
 ### Kiểm domain custom
 
-Sau deploy, xác nhận `https://admin.<domain>` gắn đúng Worker admin,
-certificates issue thành công (giống `app.`/`student.`), và session cookie
-zone (`Domain=.<domain>`) hoạt động: đăng nhập admin rồi gọi
+Sau deploy, xác nhận `https://lms.<domain>` gắn đúng Worker `lms` và các alias cũ (`app.`, `student.`, `admin.`) trả 301 về `https://lms.<domain>` (được kiểm tự động bởi bước `Smoke check LMS & legacy 301 redirects`),
+certificates issue thành công, và session cookie
+zone (`Domain=.<domain>`) hoạt động: đăng nhập admin tại `https://lms.<domain>/login` rồi gọi
 `https://api.<domain>/api/admin/me` phải 200; một session teacher/student
 gọi cùng endpoint phải 403 `ACCOUNT_NOT_ADMIN`.
 
 ## Bộ đề tự học theo lịch (migrations 0060–0061) — issue #533/#554
 
-- **Pre-flight bắt buộc TRƯỚC khi merge/push `0061` lên `staging` hoặc `main` (`study_pack_org_source_pack_uq`):** Vì `.github/workflows/deploy-staging.yml` và `.github/workflows/deploy.yml` tự động chạy `alchemy deploy` áp migration ngay khi push, bắt buộc chạy truy vấn đọc trên D1 trước khi promote:
+- **Pre-flight bắt buộc TRƯỚC khi merge `0061` vào `develop` (tự deploy staging) hoặc `main` (prod) (`study_pack_org_source_pack_uq`):** Vì `.github/workflows/deploy-staging.yml` và `.github/workflows/deploy.yml` tự động chạy `alchemy deploy` áp migration ngay khi push/merge, bắt buộc chạy truy vấn đọc trên D1 trước khi promote:
   ```sql
   SELECT org_id, source_pack_id, COUNT(*) AS cnt
   FROM study_pack
@@ -988,3 +1002,214 @@ gọi cùng endpoint phải 403 `ACCOUNT_NOT_ADMIN`.
 - **Hướng xử lý sự cố / Rollback an toàn:**
   - Ưu tiên **forward-fix** trên nhánh `>= 0060` (hoặc hủy các `class_study_pack` đang chạy qua UI/API để thu hồi các bài chưa đến giờ mở).
   - Nếu khẩn cấp bắt buộc khôi phục toàn bộ hệ thống về trước `#533` (`0060`), phải khôi phục đồng bộ D1 bằng **D1 Time Travel** về đúng bookmark trước khi chạy `0060` cùng lúc với việc hạ Worker và các bundle frontend.
+
+## Ngân hàng tài liệu & buổi học thủ công (migrations 0065–0068) — issue #644/#649/#655/#663
+
+- **Additive-only:** `0065` thêm cột nullable `student.entry_score`; `0066` tạo `material_folder`, `material`, `lesson_material`; `0067` tạo `class_session` và thêm `class.scheduling_mode` (`DEFAULT 'auto' NOT NULL`); `0068` tạo `syllabus_lesson_material`. Không đổi/xóa cột hay bảng cũ — nguồn sự thật là các file trong `packages/db/src/migrations/`.
+- **Binding bắt buộc:** R2 bucket `materials` (binding `MATERIALS`, xem bảng binding ở "Admin console go-live") được tạo cùng deploy; khi `dry_run` kiểm plan không replace/delete bucket này.
+- **Rollback:** không `DROP` tay các bảng/cột trên D1 khi lùi Worker (sổ cái `d1_migrations` đã ghi nhận, deploy sau sẽ không chạy lại). Ưu tiên forward-fix; Worker cũ không đọc `class_session`/`lesson_material` nên buổi thủ công và tài liệu theo buổi sẽ không hiển thị cho tới khi deploy lại bản mới.
+- **Audit `lesson_material` mồ côi do holiday shift trước fix #659/#662:** chạy tay workflow `.github/workflows/audit-663.yml` (`workflow_dispatch`, chọn `staging`/`prod`; read-only, chỉ in số tổng hợp). Cleanup (`--apply`) không nằm trong workflow — chạy cục bộ theo hướng dẫn ở đầu `packages/db/scripts/audit-663-orphan-materials.ts`, và trên prod chỉ khi owner đã duyệt số liệu audit.
+
+## Zoom thay Google Meet, nhóm bộ từ vựng (migrations 0075–0082) — issue #831/#832/#842
+
+- **Hình dạng migration:** `0075`–`0077`, `0079`, `0080`, `0082` chỉ thêm cột/bảng/index (`0080` tạo `vocab_group` và cột `vocab_deck.group_id` `ON DELETE set null`). `0078` tạo `class_session_meeting` theo cột Google Meet, rồi `0081` recreate bảng đó (`PRAGMA foreign_keys=OFF → __new_class_session_meeting → INSERT SELECT → DROP → RENAME`) để bỏ các cột Google; `0082` thêm cột Zoom. Prod chưa từng có `0078` nên cả chuỗi chạy trên bảng rỗng; trên staging, dữ liệu link/ghi hình Google Meet cũ bị bỏ — dọn tay theo README "Zoom (Server-to-Server OAuth)". Nguồn sự thật là các file trong `packages/db/src/migrations/`.
+- **Secret:** đặt `ZOOM_*` ở environment `production` trước khi deploy nếu muốn bật Zoom ngay (xem "Secret inventory"); thiếu secret thì Worker vẫn lên, tính năng Zoom tắt êm.
+- **Rollback:** không lùi riêng Worker về bản trước `0075`. Probe `/readyz` (`apps/server/src/routes/readiness.ts`) so khớp **chính xác** tổng số cột của schema trong bundle, nên Worker cũ chạy trên D1 đã có cột mới sẽ trả `503`. Không `DROP` tay bảng/cột trên D1 (sổ cái `d1_migrations` đã ghi nhận); ưu tiên forward-fix.
+
+## Unified LMS cutover, cron 06:00 VN & migrations 0083–0086
+
+- **Cửa sổ cutover Unified LMS (`packages/infra/scripts/detach-legacy-worker-domains.ts`):** Lần deploy cutover đầu tiên gỡ custom domain `app./student./admin.<domain>` khỏi 3 Worker cũ (`web`, `student`, `admin`) *trước* khi `pnpm alchemy deploy` build và gắn lại vào Worker `lms`, tạo **downtime 3–10 phút** trên các domain cũ (các lần deploy sau script này là idempotent no-op). Nếu `alchemy deploy` lỗi giữa chừng sau bước detach, 3 domain cũ rơi vào trạng thái mồ côi cho tới khi re-run deploy thành công hoặc rollback. Trước khi cutover prod: sao lưu D1, xác nhận zone `msmy.io.vn` không có bản ghi DNS thủ công tại `lms`, chạy `Deploy Production` với `dry_run=true` trước (xác nhận 0 delete/replace trên D1/R2), và thực hiện ngoài giờ cao điểm (tránh giờ học buổi tối và sát mốc 06:00 VN).
+- **Khóa tự đăng ký bằng mật khẩu cho `ADMIN_EMAILS` / `TEACHER_EMAILS` (`#908`):** Trên unified origin, `packages/auth/src/index.ts` chặn `POST /api/auth/sign-up/email` (trả `403 ROLE_SIGNUP_FORBIDDEN`) và mọi luồng tạo user ngoài Google OAuth callback unified cho các email nằm trong `ADMIN_EMAILS` hoặc `TEACHER_EMAILS`. Tài khoản mới thuộc allowlist chỉ có thể được khởi tạo qua **Tiếp tục với Google** tại `https://lms.<domain>/login`; tài khoản đã tồn tại vẫn đăng nhập bình thường.
+- **Cron Trigger của Worker `server` (`packages/infra/alchemy.run.ts`, `apps/server/src/lib/scheduled.ts`):**
+  - Đăng ký duy nhất 1 trigger `*/10 * * * *` mỗi stage để giữ gọn trên một lịch chung (hệ thống vận hành trên **Cloudflare Workers Paid**: 30s CPU mặc định/lượt cron, 10.000 subrequests, 128 MB RAM).
+  - Tick trong khung `23:00–23:09 UTC` (`06:00 Asia/Ho_Chi_Minh`) chạy email digest nhắc hạn bài tập & tự học **trước** (`daily_deadline_reminder`, email-only, idempotent theo ngày, giãn nhịp `550ms/email` cho giới hạn 2 req/s của Resend; an toàn trên staging khi `MAILER_IMPL=log`) vì mỗi ngày chỉ có một tick và việc tải video có thể khiến runtime huỷ cả lượt. Tiếp theo, mọi tick 10 phút đều chạy email nhắc link buổi học Online trước 2 tiếng (`session_link_reminder`, email-only, idempotent theo `(classId, date, time, studentId)`, bỏ qua buổi chưa có link Zoom để tự gửi bù khi giáo viên bổ sung kịp giờ học, resolve mailer lazy khi có email cần gửi), rồi chạy bước dọn/phục hồi bản ghi `notification_record` kẹt ở trạng thái `queued` quá 15 phút (`runStuckNotificationRecoveryCron`: thu hồi ngay bản ghi quá `2h`/hết lượt/thiếu email hoặc hoàn tất thuần `in_app` tối đa `50`/tick, và tự thử gửi lại cửa sổ `[15m, 2h)` tối đa `15`/tick với `maxPasses: 1` + `25s` budget + đối chiếu quyền sống `session_link_reminder`, giữ nguyên `resend_epoch` và lazy `getMailer`). Cuối cùng mọi tick chạy `runRecordingSyncCron` (`apps/server/src/lib/zoom/session-zoom-service.ts`): xoá video R2 hết hạn, thử lại Trash bản gốc Zoom còn `pending`/`failed` (ghim theo `recording_zoom_meeting_uuid`), rồi lấy recording và reup lên bucket `recordings` trong trần `15s` REST / `60s` reup / `90s` tick budget với lease `3 phút`, tối đa `3` lần thử trước khi chuyển fallback link Zoom. Lỗi giữa các tác vụ được cô lập hoàn toàn. Sau deploy, xác nhận cron `*/10 * * * *` active trên Cloudflare Dashboard của Worker `server` và kiểm tra log lượt chạy 06:00 VN đầu tiên.
+- **Hình dạng & Rollback migrations `0083`–`0086`:** Toàn bộ là **additive-only** (`0083` tạo `course_catalog_seed`, `course_category`, `course` + cột nullable `placement_test_submission.final_course_id`; `0084` thêm 2 cột nullable nhận xét tiêu chí trên `placement_test_submission`; `0085` thêm `assignment_prompt.groups` `DEFAULT '[]' NOT NULL`; `0086` thêm 3 cột `class.opening_*`, 2 cột nullable `notification_record.html_body`/`text_body` và index `notification_record_org_event_ref_idx` — nguồn sự thật trong `packages/db/src/migrations/`). Không lùi riêng Worker về bản trước `0083` trên D1 đã migrate vì `/readyz` (`apps/server/src/routes/readiness.ts`) so khớp chính xác tổng số cột; không `DROP` tay bảng/cột đã ghi trong `d1_migrations`, ưu tiên forward-fix.
+
+## Tài liệu chung theo lớp & một lượt tự luyện đang làm (migrations 0087–0090) — issue #875/#880/#914
+
+- **Hình dạng migration:** `0087` (backfill `assignment_prompt.groups` từ `library_test_part`) và `0089` (sửa câu trống Q5 đề Listening "history of bikes") chỉ `UPDATE` dữ liệu, idempotent; `0088` tạo bảng `class_material` (additive). Nguồn sự thật là các file trong `packages/db/src/migrations/`.
+- **`0090` là migration xoá dữ liệu:** gom trùng các lượt `quiz_attempt` tự luyện `in_progress` cùng `(org_id, student_id, test_id)` — giữ lượt có nhiều nội dung nhất, **`DELETE` các lượt còn lại** — rồi tạo partial unique index `quiz_attempt_practice_in_progress_uq`. Các dòng bị xoá không khôi phục được bằng forward migration; sao lưu D1 (`wrangler d1 export … --remote`) hoặc ghi lại bookmark Time Travel trước khi promote, và rehearse trên staging trước.
+- **Rollback:** `/readyz` lọc theo danh sách bảng/index/cột của chính bundle đang chạy, nên Worker cũ vẫn trả `200` trên D1 đã có `0088`–`0090`. Tuy vậy Worker trước #880 mở lượt tự luyện theo kiểu đọc-rồi-ghi, không có nhánh khôi phục xung đột unique ở `POST /api/student/practice/:testId/attempts`, nên race double-click sẽ trả lỗi thay vì resume. Không `DROP INDEX quiz_attempt_practice_in_progress_uq` tay (sổ cái `d1_migrations` đã ghi nhận `0090`); ưu tiên forward-fix, chỉ dùng D1 Time Travel khi cần khôi phục các lượt đã bị gom.
+
+## Khóa trùng tên danh mục khóa học ở tầng DB (migration 0093) — issue #908
+
+- **Hình dạng migration (`0093_orange_vin_gonzales.sql`):** Không xoá dữ liệu (non-destructive). Trước khi tạo 2 expression unique index `course_category_org_name_uq` (`(org_id, lower(trim(name)))`) và `course_org_category_name_uq` (`(org_id, category_id, lower(trim(name)))`), migration chạy 2 lượt `UPDATE` khử trùng bằng `rowid` (ưu tiên hậu tố ` (rn)` rồi rơi sang ` (#rowid)` / ` (#rowid-rn)` trong giới hạn 80/120 ký tự), giữ nguyên toàn bộ `id`, số bản ghi và FK từ `placement_test_submission.final_course_id`. Lưu ý SQLite `lower()` chỉ xử lý chữ cái ASCII; tầng ứng dụng giữ nguyên `normalizeCourseNameKey` cho Unicode tiếng Việt và gom khoảng trắng.
+- **Rollback:** Chỉ thêm 2 unique index (không đổi bảng/cột) nên Worker cũ vẫn qua `/readyz` (`200`). Tuyệt đối không chạy `DROP INDEX course_category_org_name_uq` / `course_org_category_name_uq` tay trên D1 vì `d1_migrations` đã ghi nhận `0093`; ưu tiên forward-fix.
+
+## Dọn dữ liệu đề Reading/Listening và backfill thư viện Reading (migrations 0091–0094) — issue #882/#884/#887
+
+- **Hình dạng migration:** `0091` (sửa tiêu đề trùng của đề Reading "Investment in shares") và `0092` (khử trùng đề Listening "history of bikes", chuẩn hóa nguồn `Unknown`) chỉ `UPDATE` dữ liệu trên `library_test`, `library_test_part`, `assignment_test`, `assignment_prompt`, idempotent. `0094` backfill `collection`, `test_group` và `part` cho toàn bộ đề Reading trên 5 bảng bằng bảng trung gian `_tmp_reading_meta_*` / `_tmp_blocked_prompt_*` được tạo rồi `DROP` ngay trong cùng migration; không xoá bản ghi nghiệp vụ. `0093` đã mô tả ở mục trên. Nguồn sự thật là các file trong `packages/db/src/migrations/`.
+- **Trước khi promote:** `0094` (~80 KB) ghi hàng loạt vào kho đề của mọi org; ghi bookmark Time Travel của D1 trước khi deploy.
+- **Rollback:** Cả ba chỉ sửa giá trị cột đã tồn tại (không đổi schema) nên Worker cũ vẫn qua `/readyz`. Không tự `UPDATE` ngược trên D1 vì `d1_migrations` đã ghi nhận; ưu tiên forward-fix hoặc khôi phục từ bookmark Time Travel.
+
+## Giao bài theo học viên, bài tập theo buổi & reup recording Zoom lên R2 (migrations 0095–0098) — issue #958/#998/#994
+
+- **Hình dạng migration:** `0095` thêm cột `class_assignment.target_scope` (`DEFAULT 'class' NOT NULL`). `0096` chỉ `UPDATE`/`INSERT OR IGNORE`, không xoá bản ghi: chuyển sang `target_scope = 'selected'` các bài giao cả lớp (không thuộc study pack) mà có học viên active ghi danh trước ngày giao, không được cấp gói buổi sau đó, nhưng chưa có dòng `class_assignment_target`; rồi với bài còn `class` và có hạn nộp, gán bù target (`submitted_at` rỗng) cho học viên active của lớp active đã ghi danh hoặc được cấp gói buổi trong khoảng từ ngày giao đến hạn nộp. Học viên demo bị bỏ qua. `0097` thêm `class_assignment.session_date` kèm index `class_assignment_class_session_idx` và 4 cột trên `lesson_material` (`category` mặc định `lecture`, `source_title`, `source_page_start`, `source_page_end`). `0098` thêm 6 cột `recording_*` trên `class_session_meeting` (`recording_zoom_trash_status` mặc định `none`) và index `class_session_meeting_recording_expires_idx`. Nguồn sự thật là các file trong `packages/db/src/migrations/`.
+- **`0096` gán bù cả bài đã quá hạn (chủ đích):** migration không lọc theo thời điểm hiện tại, nên bài đã qua hạn cũng nhận target chưa nộp; số "quá hạn chưa nộp" trên dashboard giáo viên có thể tăng ngay sau deploy. Báo trước cho giáo viên.
+- **Trước khi merge vào `main`:** `0096` ghi hàng loạt trên mọi org — export D1 (`wrangler d1 export … --remote`) hoặc ghi bookmark Time Travel trước khi merge, và rehearse trên staging. Bucket `recordings` (binding `RECORDINGS`, xem bảng binding ở "Admin console go-live") được tạo cùng deploy; khi `dry_run` kiểm plan không replace/delete bucket này. Bổ sung scope Trash cloud recording cho app Zoom trước khi deploy (README "Zoom (Server-to-Server OAuth)"); thiếu scope thì bản gốc vẫn nằm trên Zoom và cron thử lại Trash mỗi giờ (#1004).
+- **Rollback:** không lùi riêng Worker về bản trước `0095`. `0095`, `0097`, `0098` thêm cột vào bảng đã có, mà `/readyz` (`apps/server/src/routes/readiness.ts`) so khớp **chính xác** tổng số cột của các bảng trong bundle, nên Worker cũ trên D1 đã migrate sẽ trả `503`. Không `DROP` tay cột/index và không xoá tay target đã gán bù (`d1_migrations` đã ghi nhận); ưu tiên forward-fix, chỉ dùng export/Time Travel khi cần khôi phục dữ liệu `0096`. Không xoá bucket `recordings`: recording đã bị Trash trên Zoom thì bản R2 là bản duy nhất app còn phát được.
+
+## Token MCP cho Claude Desktop & Google Antigravity (migration 0099; mở rộng Antigravity: 0 DB migration) — issue #1029
+
+- **Hình dạng migration:** `0099` chỉ tạo bảng `mcp_token` và hai index `mcp_token_hash_uq`, `mcp_token_user_org_idx` (additive, không sửa dữ liệu cũ). Nguồn sự thật là `packages/db/src/migrations/0099_daffy_gressill.sql`. Đợt mở rộng hỗ trợ **Google Antigravity** (endpoint `/mcp/`, `TEACHER_MCP_INSTRUCTIONS`, prompts client-agnostic, UI tab chọn client tại `/teacher/profile`) có **0 DB migration** — tái sử dụng nguyên bảng `mcp_token` từ `0099` và không làm thay đổi `/readyz`.
+- **Trước khi merge vào `main`:** với đợt `0099` lần đầu, export D1 (`wrangler d1 export … --remote`) hoặc ghi bookmark Time Travel; với đợt mở rộng Google Antigravity (0 DB migration), không cần chạy migration mới.
+- **Vận hành token:** đăng xuất hoặc đặt lại mật khẩu không thu hồi token MCP, và giáo viên được chọn token không hết hạn. Khi nghi lộ token (bao gồm `.agents/mcp_config.json` hoặc shell history), thu hồi tại `/teacher/profile`; gỡ email khỏi `TEACHER_EMAILS` rồi deploy lại (biến này là Worker binding) cũng chặn token của email đó. Hướng dẫn kết nối: `docs/claude-desktop-mcp.md` và `docs/antigravity-mcp.md`.
+- **Sau deploy:** kiểm `/readyz` trả `200`, tạo thử một lịch Zoom và xem log có `ZOOM_INVALID_CONFIG` hay không (`ZOOM_HOST_USER`). Với MCP (`/mcp` và `/mcp/`), chạy smoke check sau (không lưu token vào log/chat/repo):
+  ```bash
+  # POST /mcp và POST /mcp/ initialize -> 200, Cache-Control chứa no-store, result.instructions có mặt
+  curl -sS -i -X POST "<API_URL>/mcp" \
+    -H "Authorization: Bearer <PAT>" \
+    -H "Content-Type: application/json" \
+    -H "Accept: application/json, text/event-stream" \
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"smoke","version":"1.0.0"}}}'
+  curl -sS -i -X POST "<API_URL>/mcp/" \
+    -H "Authorization: Bearer <PAT>" \
+    -H "Content-Type: application/json" \
+    -H "Accept: application/json, text/event-stream" \
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"smoke","version":"1.0.0"}}}'
+  # GET /mcp/ -> 405 Method Not Allowed, Allow: POST, Cache-Control: no-store
+  curl -sS -i "<API_URL>/mcp/" -H "Authorization: Bearer <PAT>" -H "Accept: text/event-stream"
+  # Path lạ -> 404 Not Found
+  curl -sS -o /dev/null -w "%{http_code}\n" -X POST "<API_URL>/mcpfoo" -H "Authorization: Bearer <PAT>"
+  ```
+- **Rollback:** `0099` chỉ thêm bảng mới; ưu tiên forward-fix, không `DROP` tay bảng đã ghi trong `d1_migrations`. Riêng đợt mở rộng **Google Antigravity** có **0 DB migration** và không đổi `/readyz` nên có thể rollback Worker độc lập an toàn.
+
+## Gỡ mềm học viên khỏi lớp (migration 0101) — issue #1055/#1063
+
+- **Hình dạng migration:** `0101` thêm cột `enrollment.removed_at` và tạo lại unique index `enrollment_class_student_uq` thành partial index (`status != 'removed'`) để học viên đã gỡ có thể được ghi danh lại. Không sửa dữ liệu cũ. Nguồn sự thật là `packages/db/src/migrations/0101_flawless_magneto.sql`; quy tắc nghiệp vụ nằm ở `docs/project-overview-pdr.md`.
+- **Trước khi merge vào `main`:** export D1 (`wrangler d1 export … --remote`) hoặc ghi bookmark Time Travel.
+- **Sau deploy:** kiểm `/readyz` trả `200`.
+- **Rollback:** probe `/readyz` (`apps/server/src/routes/readiness.ts`) so khớp chính xác tổng số cột, nên không lùi riêng Worker về bản trước `0101` trên D1 đã migrate. Ưu tiên forward-fix; không `DROP COLUMN` hay đổi index bằng tay khi `d1_migrations` đã ghi nhận `0101`.
+
+## Index đọc trang giáo viên (migration 0102) — issue #1068
+
+- **Hình dạng migration:** `0102_teacher_page_read_indexes.sql` là migration **index-only**: tạo `class_assignment_org_pack_idx` trên `class_assignment(org_id, class_study_pack_id)` và `quiz_attempt_org_status_mode_idx` trên `quiz_attempt(org_id, status, mode)` (non-unique). Không tạo/sửa bảng hay cột, không sửa dữ liệu.
+- **Trước khi merge vào `main`:** export D1 (`wrangler d1 export … --remote`) hoặc ghi bookmark Time Travel.
+- **Sau deploy:** `/readyz` lấy tên index từ schema (`apps/server/src/routes/readiness.ts`), nên chỉ trả `200` sau khi `0102` áp xong.
+- **Rollback:** như `0103` bên dưới: không đổi số cột nên lùi riêng Worker vẫn giữ `/readyz` `200`; không `DROP INDEX` tay khi `d1_migrations` đã ghi nhận `0102`. Ưu tiên forward-fix.
+
+## Index `lesson(date, status)` cho cron nhắc link buổi học (migration 0103) — issue #1053
+
+- **Hình dạng migration:** `0103_lesson_date_status_idx.sql` là migration **thuần cộng thêm (index-only)** — chỉ chạy ``CREATE INDEX `lesson_date_status_idx` ON `lesson` (`date`,`status`);`` (non-unique), không tạo/sửa bảng hay cột và không sửa dữ liệu cũ. Phục vụ truy vấn cron `runSessionLinkReminderCron` (`WHERE date IN (?, ?) AND status = 'upcoming'`) tránh quét toàn bảng `lesson` mỗi 10 phút.
+- **Trước khi merge vào `main`:** ghi lại bookmark **D1 Time Travel** hoặc export D1 (`wrangler d1 export … --remote`) trước khi promote.
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) tự động đưa `lesson_date_status_idx` vào `REQUIRED_OBJECTS`, nên chỉ trả `200 {"ok":true}` sau khi `0103` áp thành công (trả `503 {"ok":false}` nếu Worker mới chạy trên D1 chưa có `0103`).
+- **Rollback:** khác với `0101` (thêm cột), `0103` không làm thay đổi `REQUIRED_COLUMN_TOTAL` và `PROBE_QUERY` chỉ lọc theo danh sách `REQUIRED_OBJECTS` của bundle đang chạy — nên lùi riêng Worker về bản ngay trước `0103` trên D1 đã migrate vẫn giữ `/readyz` trả `200 {"ok":true}`. **Tuyệt đối không** chạy `DROP INDEX lesson_date_status_idx` thủ công trên D1 khi rollback vì `d1_migrations` đã ghi nhận `0103_lesson_date_status_idx.sql` (lần deploy sau không chạy lại `0103` và `/readyz` sẽ fail `503`). Ưu tiên forward-fix.
+
+## Cache giải thích AI sau nộp bài (migration 0104) — PR #1097
+
+- **Hình dạng migration:** `0104_quiz_explanation_cache.sql` là migration **thuần cộng thêm**: chỉ tạo bảng mới `quiz_explanation_cache` cùng unique index `quiz_explanation_cache_scope_hash_uq` và index `quiz_explanation_cache_status_idx`. Không sửa bảng hay dữ liệu cũ.
+- **Trước khi merge vào `main`:** ghi bookmark **D1 Time Travel** hoặc export D1 (`wrangler d1 export … --remote`). Đọc thêm mục "Giải thích AI tự bật trên production" bên dưới.
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) lấy danh sách bảng/index và tổng số cột từ schema của bundle, nên Worker mới chỉ trả `200` sau khi `0104` áp xong.
+- **Rollback:** Worker cũ không khai báo bảng này nên `0104` một mình không làm `/readyz` của Worker cũ đổi kết quả (các migration cùng đợt `0105`, `0106`, `0108` thì có). Không `DROP TABLE` tay khi `d1_migrations` đã ghi nhận `0104`; ưu tiên forward-fix.
+
+## Giải thích AI tự bật trên production — PR #1097
+
+- **Điều kiện bật:** `createQuizExplanationGenerator` (`apps/server/src/lib/quiz-explanation/openai-generator.ts`) trả generator khi `OPENAI_API_KEY` khác rỗng, không có cờ bật/tắt riêng. `deploy.yml` đã truyền secret `OPENAI_API_KEY` của environment `production` (cùng secret dùng cho chấm nháp AI bài test đầu vào), nên tính năng bật ngay khi deploy nếu secret đó tồn tại. Model lấy từ `vars.OPENAI_EXPLANATION_MODEL`; để trống thì dùng `DEFAULT_OPENAI_EXPLANATION_MODEL` trong cùng file.
+- **Phạm vi chi phí:** giải thích được sinh khi học viên mở màn xem lại bài tự chấm mà part đó chưa có cache, kể cả bài nộp trước release, nên sẽ có một đợt chi phí ban đầu. Các giới hạn còn thiếu ghi ở `docs/tech-debt.md` (TD-23).
+- **Trước khi merge vào `main`:** xác nhận secret `OPENAI_API_KEY` của `production` còn hợp lệ và dùng được model đã chọn; đặt trần chi tiêu (usage limit) cho project OpenAI.
+- **Tắt khẩn cấp:** hiện chỉ có cách gỡ `OPENAI_API_KEY` rồi deploy lại; việc này tắt luôn chấm nháp AI bài test đầu vào.
+- **Sau deploy:** kiểm `/readyz` trả `200 {"ok":true}`; chạy workflow `audit-1084.yml` với `stage=prod` (xem TD-21 trong `docs/tech-debt.md`); theo dõi log Worker `server` có tiền tố `[quiz-explanation]` (`start failed`, `poll failed`, `background task crashed` trong `apps/server/src/lib/quiz-explanation/service.ts`) và chi phí trên dashboard OpenAI trong 24 giờ đầu.
+
+## Giới hạn runtime reup Zoom, buổi nhiều đoạn & ghim UUID Trash (migration 0105) — issue #1016
+
+- **Hình dạng migration:** `0105_zoom_recording_reup_lease_partial_uuid.sql` là migration **thuần cộng thêm (additive-only)** trên bảng `class_session_meeting` — chỉ chạy 5 lệnh `ALTER TABLE ADD`: `recording_reup_attempts` (`DEFAULT 0 NOT NULL`), `recording_reup_lease_until`, `recording_next_retry_at`, `recording_partial` (`DEFAULT false NOT NULL`), và `recording_zoom_meeting_uuid`. Không rebuild bảng, không tạo index, không sửa/xoá dữ liệu cũ. Nguồn sự thật là `packages/db/src/migrations/0105_zoom_recording_reup_lease_partial_uuid.sql`.
+- **Trước khi merge vào `main`:** ghi lại bookmark **D1 Time Travel** hoặc export D1 (`wrangler d1 export … --remote`) trước khi promote; xác nhận granular scope `cloud_recording:delete:meeting_recording:admin` đã bật trên app Server-to-Server OAuth Zoom để Trash hoạt động đúng khi chạy cron.
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) cộng thêm 5 cột vào `REQUIRED_COLUMN_TOTAL`, nên chỉ trả `200 {"ok":true}` sau khi `0105` áp thành công.
+- **Rollback:** Không lùi riêng Worker về bản trước `0105` trên D1 đã migrate vì `/readyz` so khớp chính xác tổng số cột sẽ trả `503` (trừ khi thực sự cần cứu khẩn cấp). **Tuyệt đối không** `ALTER TABLE DROP COLUMN` thủ công khi `d1_migrations` đã ghi nhận `0105`; ưu tiên forward-fix.
+
+## Backoff và trần thử lại Trash recording Zoom (migration 0106) — issue #1004
+
+- **Hình dạng migration:** `0106_zoom_trash_retry_backoff.sql` là migration **thuần cộng thêm** trên `class_session_meeting`: thêm `recording_zoom_trash_attempts` (`DEFAULT 0 NOT NULL`), `recording_zoom_trash_next_retry_at`, và index `class_session_meeting_trash_retry_idx`. Không sửa dữ liệu cũ.
+- **Trước khi merge vào `main`:** ghi bookmark **D1 Time Travel** hoặc export D1 (`wrangler d1 export … --remote`).
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) cộng thêm 2 cột vào `REQUIRED_COLUMN_TOTAL` và thêm index mới vào `REQUIRED_OBJECTS`, nên chỉ trả `200 {"ok":true}` sau khi `0106` áp xong. Theo dõi log cron của Worker `server` để thấy lượt Trash retry và reup chạy xong trong giới hạn của mỗi lượt.
+- **Rollback:** như `0105`: không lùi riêng Worker về bản trước `0106` trên D1 đã migrate (`/readyz` trả `503` vì tổng số cột lệch); không `DROP COLUMN`/`DROP INDEX` tay khi `d1_migrations` đã ghi nhận `0106`. Ưu tiên forward-fix.
+
+## Xoá trình độ của lớp và giáo trình Giao tiếp (migration 0107) — issue #1102
+
+- **Hình dạng migration:** `0107_clear_communication_class_syllabus_level.sql` chỉ có hai lệnh `UPDATE` đặt `level = ''` cho các dòng `class` và `syllabus` có `type = 'communication'` và `level <> ''`. Không đổi schema; dòng loại khác giữ nguyên. Chạy lại không đổi kết quả (`apps/server/src/communication-class-level-migration.test.ts`).
+- **Mất dữ liệu, không lùi được:** giá trị `level` cũ của các dòng này bị ghi đè và repo không giữ bản sao. Cách duy nhất để lấy lại là bản backup D1 có từ trước khi `0107` chạy.
+- **Trước khi merge vào `main` (bắt buộc):** ghi bookmark **D1 Time Travel** (`wrangler d1 time-travel info <prod-d1-name>`) hoặc export D1 (`wrangler d1 export … --remote`). Ghi lại số dòng bị ảnh hưởng bằng truy vấn chỉ đọc, không select nội dung:
+
+  ```bash
+  wrangler d1 execute <prod-d1-name> --remote --command \
+    "SELECT 'class' AS tbl, COUNT(*) AS n FROM class WHERE type = 'communication' AND level <> '' UNION ALL SELECT 'syllabus', COUNT(*) FROM syllabus WHERE type = 'communication' AND level <> '';"
+  ```
+
+- **Trong lúc rolling deploy:** Worker cũ còn có thể ghi lại `level` cho lớp Giao tiếp. Code mới chuẩn hoá qua `normalizeClassLevel` (`packages/api/src/contracts.ts`), trả rỗng cho loại lớp không dùng Band, nên lần ghi tiếp theo tự xoá lại.
+- **Sau deploy:** chạy lại truy vấn trên; kết quả mong đợi là `0` cho cả hai bảng.
+- **Rollback:** không đổi schema nên lùi riêng Worker không làm `/readyz` thay đổi vì `0107` (các migration thêm cột cùng đợt vẫn chặn việc lùi riêng Worker). Không có câu `UPDATE` ngược nào khôi phục được giá trị cũ; nếu cần lấy lại thì khôi phục từ bookmark Time Travel hoặc bản export, cân nhắc dữ liệu ghi sau thời điểm đó. Không sửa tay `d1_migrations`.
+
+## Tách khóa Idempotency-Key Resend theo đợt gửi lại thông báo (migration 0108) — issue #904
+
+- **Hình dạng migration:** `0108_notification_record_resend_epoch.sql` là migration **thuần cộng thêm (additive-only)** trên bảng `notification_record` — chỉ chạy `ALTER TABLE notification_record ADD resend_epoch integer DEFAULT 0 NOT NULL;`, không rebuild bảng và không sửa/xoá dữ liệu cũ (các dòng `failed` trước deploy tự nhận `resend_epoch = 0` và lượt gửi lại thủ công kế tiếp nâng lên `1` để dùng khóa `:resend:1`).
+- **Trước khi merge vào `main`:** ghi bookmark **D1 Time Travel** hoặc `wrangler d1 export … --remote` và kiểm chứng trên staging (`develop`) trước khi promote.
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) cộng thêm `1` cột vào `REQUIRED_COLUMN_TOTAL`, nên chỉ trả `200 {"ok":true}` sau khi `0108` áp xong.
+- **Rollback:** Không lùi riêng Worker về bản trước `0108` trên D1 đã migrate vì `/readyz` so khớp chính xác `REQUIRED_COLUMN_TOTAL` sẽ trả `503 {"ok":false}`; **tuyệt đối không** `ALTER TABLE notification_record DROP COLUMN resend_epoch` thủ công khi `d1_migrations` đã ghi nhận `0108`. Ưu tiên forward-fix.
+
+## Phục hồi bản ghi thông báo kẹt ở trạng thái queued (migration 0109) — issue #905
+
+- **Hình dạng migration:** `0109_notification_record_queued_at.sql` là migration **thuần cộng thêm (additive-only)** trên bảng `notification_record` — chỉ thêm cột nullable `queued_at` (`integer`, timestamp ms) và tạo composite index `notification_record_status_queued_idx(status, queued_at, created_at)`, không rebuild bảng và không sửa/xoá dữ liệu cũ (các dòng cũ giữ `queued_at = NULL` và truy vấn dùng `coalesce(queued_at, created_at)`).
+- **Trước khi merge vào `main`:** ghi bookmark **D1 Time Travel** hoặc `wrangler d1 export … --remote` và kiểm chứng trên staging (`develop`) trước khi promote.
+- **Đo tồn đọng trước khi merge:** lượt cron đầu sau deploy xử lý cả các dòng `queued` cũ: nhóm `15m-2h` được gửi email thật, nhóm `>=2h` chuyển `failed`, dòng có `sent_at` khác `NULL` bị chốt `sent` mà không gửi. Chạy query chỉ đọc này trên D1 production để biết trước số dòng mỗi nhóm:
+
+  ```sql
+  SELECT (sent_at IS NOT NULL) AS has_sent_at,
+         CASE WHEN created_at <= (unixepoch()*1000 - 7200000) THEN '>=2h'
+              WHEN created_at <= (unixepoch()*1000 - 900000) THEN '15m-2h'
+              ELSE '<15m' END AS age,
+         event_type, count(*)
+  FROM notification_record WHERE status = 'queued' GROUP BY 1,2,3;
+  ```
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) cộng thêm `1` cột vào `REQUIRED_COLUMN_TOTAL` và thêm `notification_record_status_queued_idx` vào `REQUIRED_OBJECTS`, nên chỉ trả `200 {"ok":true}` sau khi `0109` áp xong. Theo dõi log cron `[notifications] stuck queued recovery:` trên Worker `server` để bảo đảm các bản ghi tồn đọng `>= 2h` được thu hồi dần theo lô `50`/tick.
+- **Rollback:** Không lùi riêng Worker về bản trước `0109` trên D1 đã migrate vì `/readyz` so khớp chính xác `REQUIRED_COLUMN_TOTAL` sẽ trả `503 {"ok":false}`; **tuyệt đối không** `DROP INDEX notification_record_status_queued_idx` hay `ALTER TABLE notification_record DROP COLUMN queued_at` thủ công khi `d1_migrations` đã ghi nhận `0109`. Ưu tiên forward-fix.
+
+## Điểm danh vắng dời buổi và buổi bù (migration 0110) — issue #948
+
+- **Hình dạng migration:** `0110_attendance_absence_shift.sql` là migration **thuần cộng thêm (additive-only)**: tạo bảng mới `attendance_absence_shift` (FK `ON DELETE cascade` tới `organization`, `class`, `enrollment` và hai lần tới `lesson` cho buổi gốc/buổi bù) cùng 3 unique index (`attendance_absence_shift_source_uq`, `attendance_absence_shift_makeup_uq`, `attendance_absence_shift_enrollment_makeup_uq`) và 3 index tra cứu (`attendance_absence_shift_org_idx`, `attendance_absence_shift_enrollment_idx`, `attendance_absence_shift_class_idx`). Không sửa bảng hay dữ liệu cũ (`apps/server/src/attendance-absence-shift-migration.test.ts`). Giá trị mới `excused_shift` của `lesson.attendance` là cột `text` có sẵn nên không cần đổi schema.
+- **Trước khi merge vào `main`:** ghi bookmark **D1 Time Travel** hoặc `wrangler d1 export … --remote` và kiểm chứng trên staging (`develop`) trước khi promote.
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) lấy danh sách bảng/index và tổng số cột từ schema Drizzle, nên bảng mới, 6 index và các cột của bảng này tự vào `REQUIRED_OBJECTS` / `REQUIRED_COLUMN_TOTAL`; endpoint chỉ trả `200 {"ok":true}` sau khi `0110` áp xong.
+- **Tab web mở từ trước deploy:** bản cũ không gửi `?v=2` nên thấy `excused_shift` là `excused`; khi tab đó lưu lại cả ca, server giữ nguyên `excused_shift` và buổi bù (`preserveExcusedShift`). Giáo viên cần tải lại trang để thấy đúng trạng thái.
+- **Rollback:** riêng `0110` không làm `/readyz` của bản cũ đổi kết quả (bản cũ không khai báo bảng mới nên không đếm nó), nhưng `0109` cùng đợt vẫn chặn việc lùi riêng Worker. Dù vậy không nên lùi riêng Worker sau khi giáo viên đã điểm danh: bản cũ không biết giá trị `excused_shift` trong `lesson.attendance` và không quản lý các buổi bù đã sinh trong `lesson`. **Tuyệt đối không** `DROP TABLE attendance_absence_shift` thủ công khi `d1_migrations` đã ghi nhận `0110`: buổi bù trong `lesson` vẫn còn nhưng mất liên kết với buổi gốc. Ưu tiên forward-fix; cần quay về trạng thái trước thì khôi phục từ bookmark/bản export, cân nhắc dữ liệu ghi sau thời điểm đó.
+
+## Index `vocab_review_log(student_id, deck_id, reviewed_at)` cho `/progress/overview` (migration 0111) — issue #1128
+
+- **Hình dạng migration:** `0111_vocab_review_log_student_deck_reviewed_idx.sql` là migration **thuần cộng thêm (index-only)** — chỉ chạy ``CREATE INDEX `vocab_review_log_student_deck_reviewed_idx` ON `vocab_review_log` (`student_id`,`deck_id`,`reviewed_at`);`` (non-unique), giữ nguyên index cũ `vocab_review_log_student_reviewed_idx`, không tạo/sửa bảng hay cột và không sửa dữ liệu cũ (`packages/db/src/schema/vocab.test.ts`). Phục vụ correlated `MAX(reviewed_at)` theo từng `(student_id, deck_id)` trong `GET /api/kernel/vocab/progress/overview` tránh quét toàn bộ lịch sử `vocab_review_log` của học viên (kết hợp cùng skip-scan `WITH RECURSIVE` + `EXISTS` trên `vocab_review_log_student_reviewed_idx` cho streak vượt quá cửa sổ 30 ngày).
+- **Trước khi merge vào `main`:** ghi bookmark **D1 Time Travel** hoặc `wrangler d1 export … --remote` và kiểm chứng trên staging (`develop`) trước khi promote.
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) tự động đưa `vocab_review_log_student_deck_reviewed_idx` vào `REQUIRED_OBJECTS` (không đổi `REQUIRED_COLUMN_TOTAL`), nên chỉ trả `200 {"ok":true}` sau khi `0111` áp thành công (trả `503 {"ok":false}` nếu Worker mới chạy trên D1 chưa có `0111`).
+- **Rollback:** `0111` không làm thay đổi `REQUIRED_COLUMN_TOTAL` và `PROBE_QUERY` chỉ lọc theo danh sách `REQUIRED_OBJECTS` của bundle đang chạy — nên lùi riêng Worker về bản ngay trước `0111` trên D1 đã migrate vẫn giữ `/readyz` trả `200 {"ok":true}`. **Tuyệt đối không** chạy `DROP INDEX vocab_review_log_student_deck_reviewed_idx` thủ công trên D1 khi rollback vì `d1_migrations` đã ghi nhận `0111_vocab_review_log_student_deck_reviewed_idx.sql` (lần deploy sau không chạy lại `0111` và `/readyz` sẽ fail `503`). Ưu tiên forward-fix.
+
+## Index `due_at` và `due` trên `class_assignment` (migration 0112) — issue #906
+
+- **Hình dạng migration:** `0112_class_assignment_due_indexes.sql` là migration **thuần cộng thêm (index-only)** — chỉ tạo 2 non-unique index ``class_assignment_due_at_idx`` trên `class_assignment(due_at)` và ``class_assignment_due_idx`` trên `class_assignment(due)`, không tạo/sửa bảng hay cột và không sửa dữ liệu cũ. Phục vụ truy vấn cron `runDailyDeadlineReminderCron` (`WHERE (due_at IS NOT NULL AND due_at >= ? AND due_at < ?) OR (due_at IS NULL AND due = ?)`) chuyển sang `MULTI-INDEX OR` thay vì quét bảng khi số lượng bài tập tăng lớn.
+- **Trước khi merge vào `main`:** ghi bookmark **D1 Time Travel** hoặc export D1 (`wrangler d1 export … --remote`) và kiểm chứng trên staging (`develop`) trước khi promote.
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) tự động đưa `class_assignment_due_at_idx` và `class_assignment_due_idx` vào `REQUIRED_OBJECTS` (không làm thay đổi `REQUIRED_COLUMN_TOTAL`), nên chỉ trả `200 {"ok":true}` sau khi `0112` áp thành công (trả `503 {"ok":false}` nếu Worker mới chạy trên D1 chưa có `0112`).
+- **Rollback:** `0112` không thay đổi `REQUIRED_COLUMN_TOTAL` và `PROBE_QUERY` chỉ lọc theo danh sách `REQUIRED_OBJECTS` của bundle đang chạy, nên lùi riêng Worker về bản ngay trước `0112` trên D1 đã migrate vẫn giữ `/readyz` trả `200 {"ok":true}` (trừ các migration thêm cột cùng đợt như `0108`/`0109`). **Tuyệt đối không** chạy `DROP INDEX class_assignment_due_at_idx` hay `DROP INDEX class_assignment_due_idx` thủ công trên D1 khi rollback vì `d1_migrations` đã ghi nhận `0112_class_assignment_due_indexes.sql` (lần deploy sau không chạy lại `0112` và `/readyz` sẽ fail `503`). Ưu tiên forward-fix.
+
+## Nội dung bài tập, word bank Speaking và media từ vựng (migration 0113–0118) — issue #1141, #1140, #1145, #1149, #1150
+
+- **Hình dạng migration:**
+  - Thêm cột (additive): `0114` thêm `assignment_prompt.word_bank` (`text NOT NULL DEFAULT '[]'`), `0115` thêm `study_pack_exercise.image_url` (`text NOT NULL DEFAULT ''`), `0117` thêm `vocab_word.image_key`, `image_url`, `synonyms` (nullable). Tổng cộng `5` cột mới.
+  - Sửa dữ liệu (forward-only, idempotent): `0113` chuyển phần hướng dẫn ngữ pháp của 8 bài Foun GT1 sang rich HTML, chỉ khi `passage` còn khớp nguyên văn nội dung cũ (bản giáo viên đã sửa được giữ nguyên, `apps/server/src/foun-gt1-grammar-guide-migration.test.ts`). `0116` và `0118` gán ảnh minh hoạ bài đọc cho `study_pack_exercise` và bản sao `assignment_prompt`, chỉ khi `image_url` đang rỗng. `0117` backfill `vocab_word.image_url` từ `vocab_library_word.picture_url` cho từ đã clone, chỉ khi `image_url` và `image_key` đều `NULL`.
+- **Trước khi merge vào `main`:** ghi bookmark **D1 Time Travel** hoặc `wrangler d1 export … --remote` (bốn migration dữ liệu không lưu preimage nên bookmark/bản export là đường quay lại duy nhất) và kiểm chứng trên staging (`develop`) trước khi promote.
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) cộng `5` cột mới vào `REQUIRED_COLUMN_TOTAL`, nên chỉ trả `200 {"ok":true}` sau khi `0114`, `0115` và `0117` áp xong. Kiểm tra nhanh một bài Foun GT1 grammar (ví dụ `sysex-foun-gt1-b13`) hiển thị in đậm và một bài Reading Self-study có ảnh minh hoạ.
+- **Rollback:** **không** lùi riêng Worker về v0.0.36 trên D1 đã migrate: `/readyz` so khớp chính xác `REQUIRED_COLUMN_TOTAL`, bản cũ đếm thiếu 5 cột nên trả `503 {"ok":false}`. Không `ALTER TABLE … DROP COLUMN` hay hoàn tác `UPDATE` thủ công khi `d1_migrations` đã ghi nhận các migration này. Ưu tiên forward-fix; cần quay về trạng thái trước thì khôi phục từ bookmark/bản export, cân nhắc dữ liệu ghi sau thời điểm đó.
+
+## Ngân hàng mẫu tin nhắn (migration 0119), gom nhóm từ vựng và Nhật ký cập nhật — issue #1163, #1164, #1165
+
+- **Hình dạng migration:** `0119_message_templates.sql` là migration **thuần cộng thêm (additive-only)** tạo 2 bảng `message_template` (`11` cột, FK `ON DELETE cascade` tới `organization`, `CHECK(category IN ('tuition', 'feedback', 'daily_lesson'))`) và `message_template_seed` (`2` cột, FK tới `organization`), tổng cộng `13` cột mới cùng 2 index (`message_template_org_category_sort_idx`, unique `message_template_org_default_slug_uq`). Không sửa bảng hay dữ liệu hiện có; lazy-seed chạy khi đọc/thao tác kho mẫu của tổ chức.
+- **Trước khi merge vào `main`:** ghi bookmark **D1 Time Travel** hoặc `wrangler d1 export … --remote` và xác nhận bản dựng staging (`develop`) đã áp dụng `0119` và pass smoke check (`Deploy Staging`).
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) tự động đưa 2 bảng, 2 index và `13` cột mới vào `REQUIRED_OBJECTS` / `REQUIRED_COLUMN_TOTAL`, nên chỉ trả `200 {"ok":true}` sau khi `0119` áp xong. Với `#1164`, `vocabOverviewDeckSchema` và `vocabSuggestionItemSchema` dùng `.strict()`; do `server` deploy trước `lms` (~2 phút chuyển bản), tab học viên mở từ trước deploy có thể báo lỗi parse schema cho tới khi tải lại trang — nên promote vào giờ thấp điểm.
+- **Rollback:** **không** lùi riêng Worker về `v0.0.38` trên D1 đã migrate `0119`: `/readyz` so khớp chính xác `REQUIRED_COLUMN_TOTAL`, bản cũ đếm thiếu `13` cột nên trả `503 {"ok":false}`. **Tuyệt đối không** `DROP TABLE message_template` / `message_template_seed` thủ công khi `d1_migrations` đã ghi nhận `0119_message_templates.sql`. Ưu tiên forward-fix.
+
+## Đợt phát hành `v0.0.41`: Pool tài khoản Zoom, hộp thư thông báo giáo viên và dọn/backfill dữ liệu từ vựng (migration 0120, 0121, 0122, 0125) — issue #1189, #1193, #1215
+
+*(Lưu ý đánh số: `0123`, `0124`, `0126` và `0127` đã có trên `main` trước đó; 4 migration mới của `v0.0.41` từ `develop` là `0120`, `0121`, `0122` và `0125`.)*
+
+- **Hình dạng migration:**
+  - `0120_backfill_vocab_word_library_images.sql` (forward-only data backfill, không đổi schema): điền `vocab_word.image_url` từ `vocab_library_word.picture_url` (`https://mochien3.1-api.mochidemy.com/%`) cho các từ thuộc deck `lang = 'en'` chưa có `image_key` và `image_url` (ưu tiên khớp theo `source_library_deck_id` + `lower(trim(word))`, sau đó fallback khớp toàn cục theo `lower(trim(word))`).
+  - `0121_zoom_account_pool.sql` (additive-only): tạo bảng `zoom_account` (`17` cột, 2 index: unique `zoom_account_account_client_uq` và `zoom_account_enabled_cooldown_idx`) và thêm `3` cột nullable vào `class_session_meeting` (`zoom_account_id` FK `zoom_account(id) ON DELETE SET NULL`, `scheduled_start_ms`, `scheduled_end_ms`) cùng `1` index (`class_session_meeting_zoom_account_window_idx`). Tổng cộng `+20` cột, `+3` index.
+  - `0122_teacher_notification.sql` (additive-only): tạo bảng `teacher_notification` (`13` cột, FK `org_id` → `organization(id) ON DELETE cascade`, `student_id` nullable → `student(id) ON DELETE set null`) cùng `3` index (`teacher_notification_org_idempotency_key` unique, `teacher_notification_org_created_idx`, `teacher_notification_org_read_created_idx`).
+  - `0125_clean_paraphrase_vocab_examples.sql` (forward-only data migration, không đổi schema): chuẩn hoá `vocab_word.example` bắt đầu bằng `paraphrase:` (không phân biệt hoa/thường) bằng cách bỏ prefix `paraphrase:` và hậu tố kỹ năng ở cuối `(basic listening)` / `(reading)` / `(listening)` / `(writing)` / `(speaking)` (rỗng thì đặt `NULL`), đồng thời cập nhật `updated_at`.
+- **Trước khi merge vào `main`:** ghi bookmark **D1 Time Travel** hoặc `wrangler d1 export … --remote` (`0120` và `0125` sửa trực tiếp `vocab_word` nên bookmark/bản export là đường quay lại duy nhất) và xác nhận bản dựng staging (`develop`) đã áp dụng đủ các migration trên và pass smoke check. Về cấu hình Worker `server` (`packages/infra/alchemy.run.ts`): `ZOOM_CREDENTIALS_ENCRYPTION_KEY` là tuỳ chọn (rỗng thì `apps/server/src/index.ts` fallback về `BETTER_AUTH_SECRET` để mã hoá `zoom_account.client_secret_encrypted`); `CLOUDFLARE_EMAIL_FROM` / `CLOUDFLARE_EMAIL_VERIFIED_ADDRESSES` fail-open (chỉ gắn binding `EMAIL` khi đã cấu hình).
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) tự động đưa `2` bảng (`zoom_account`, `teacher_notification`), `6` index và tổng cộng `+33` cột mới (`20` từ `0121`, `13` từ `0122`) vào `REQUIRED_OBJECTS` / `REQUIRED_COLUMN_TOTAL`, nên chỉ trả `200 {"ok":true}` sau khi cả `0121` và `0122` áp xong.
+- **Rollback:** **không** lùi riêng Worker cũ về bản trước `0121`/`0122` trên D1 đã migrate vì `/readyz` so khớp chính xác `REQUIRED_COLUMN_TOTAL` sẽ trả `503 {"ok":false}` (lệch `33` cột). **Tuyệt đối không** `DROP TABLE zoom_account`, `DROP TABLE teacher_notification`, `ALTER TABLE … DROP COLUMN` (`class_session_meeting.zoom_account_id`, `scheduled_start_ms`, `scheduled_end_ms`) hay hoàn tác `UPDATE` thủ công khi `d1_migrations` đã ghi nhận các migration này. Ưu tiên forward-fix; cần quay về trạng thái dữ liệu trước `0120`/`0125` thì khôi phục từ bookmark/bản export, cân nhắc dữ liệu ghi sau thời điểm đó.

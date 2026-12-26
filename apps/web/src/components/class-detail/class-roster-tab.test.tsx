@@ -1,9 +1,43 @@
+// @vitest-environment jsdom
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@tanstack/react-router", async () =>
+	(await import("@/test/router-mock")).routerMock(),
+);
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("sonner", () => ({ toast }));
+
+import { mapKernelSnapshot } from "@/lib/repos/kernel";
 import type { RosterDebt } from "@/lib/tuition-from-kernel";
+import {
+	classRow,
+	enrollmentRow,
+	snapshotFixture,
+	studentRow,
+} from "@/test/kernel-harness";
+import { ResendInviteButton } from "../students/pending-invite-callout";
+import {
+	ClassRosterTab,
+	RosterTargetBandCell,
+	RosterTuitionCell,
+} from "./class-roster-tab";
 
-import { RosterTargetBandCell, RosterTuitionCell } from "./class-roster-tab";
+afterEach(() => {
+	cleanup();
+	vi.unstubAllGlobals();
+	vi.clearAllMocks();
+});
 
 function debt(partial: Partial<RosterDebt>): RosterDebt {
 	return { outstanding: 0, invoiceCount: 1, status: "unpaid", ...partial };
@@ -132,5 +166,483 @@ describe("RosterTargetBandCell (#625)", () => {
 		);
 		expect(htmlUndef).toContain("—");
 		expect(htmlUndef).not.toContain("Band");
+	});
+});
+
+describe("ClassRosterTab paused gating & confirm async (#694)", () => {
+	function renderRoster(opts: {
+		paused?: boolean;
+		run?: ReturnType<typeof vi.fn>;
+		alsoActiveClass?: boolean;
+		alsoActiveStatus?: "active" | "invited";
+	}) {
+		const snapshot = snapshotFixture({
+			classes: [
+				classRow({
+					id: "cl-p",
+					name: "Lớp Tạm Dừng",
+					status: opts.paused ? "paused" : "active",
+				}),
+				classRow({
+					id: "cl-active",
+					name: "Lớp Hoạt Động",
+					status: "active",
+				}),
+			],
+			students: [
+				studentRow({
+					id: "st-invited",
+					name: "Học viên Được Mời",
+					email: "inv@test.local",
+					portalLinked: false,
+				}),
+				studentRow({
+					id: "st-active-only-paused",
+					name: "Học viên Chờ Cổng",
+					email: "only@test.local",
+					portalLinked: false,
+				}),
+				studentRow({
+					id: "st-multi",
+					name: "Học viên Nhiều Lớp",
+					email: "multi@test.local",
+					portalLinked: false,
+				}),
+			],
+			enrollments: [
+				enrollmentRow({
+					id: "en-inv",
+					classId: "cl-p",
+					studentId: "st-invited",
+					status: "invited",
+				}),
+				enrollmentRow({
+					id: "en-only",
+					classId: "cl-p",
+					studentId: "st-active-only-paused",
+					status: "active",
+				}),
+				enrollmentRow({
+					id: "en-multi-p",
+					classId: "cl-p",
+					studentId: "st-multi",
+					status: "active",
+				}),
+				...(opts.alsoActiveClass
+					? [
+							enrollmentRow({
+								id: "en-multi-a",
+								classId: "cl-active",
+								studentId: "st-multi",
+								status: opts.alsoActiveStatus ?? "active",
+							}),
+						]
+					: []),
+			],
+		});
+		const data = mapKernelSnapshot(snapshot);
+		const cls = data.classes.find((c) => c.id === "cl-p");
+		if (!cls) throw new Error("expected cl-p class in snapshot");
+		const studentById = (id: string) => data.students.find((s) => s.id === id);
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const run = (opts.run ??
+			vi
+				.fn()
+				.mockResolvedValue({ kind: "refreshed" })) as unknown as Parameters<
+			typeof ClassRosterTab
+		>[0]["run"];
+		render(
+			<QueryClientProvider client={qc}>
+				<ClassRosterTab
+					cls={cls}
+					data={data}
+					studentById={studentById}
+					rosterDebt={new Map()}
+					run={run}
+					busy={false}
+				/>
+			</QueryClientProvider>,
+		);
+		return { run };
+	}
+
+	it("disables Kích hoạt and paused-only ResendInviteButton while keeping Hủy lời mời enabled, and allows resend if student has another active class", () => {
+		renderRoster({ paused: true, alsoActiveClass: true });
+
+		const invitedRow = screen
+			.getByText("Học viên Được Mời")
+			.closest("tr") as HTMLElement;
+		expect(
+			(
+				within(invitedRow).getByRole("button", {
+					name: "Kích hoạt",
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+		expect(
+			(
+				within(invitedRow).getByRole("button", {
+					name: /Gửi lại lời mời/,
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+		expect(
+			(
+				within(invitedRow).getByRole("button", {
+					name: "Hủy lời mời",
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(false);
+
+		const pausedOnlyRow = screen
+			.getByText("Học viên Chờ Cổng")
+			.closest("tr") as HTMLElement;
+		expect(
+			(
+				within(pausedOnlyRow).getByRole("button", {
+					name: /Gửi lại lời mời/,
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+
+		const multiRow = screen
+			.getByText("Học viên Nhiều Lớp")
+			.closest("tr") as HTMLElement;
+		expect(
+			(
+				within(multiRow).getByRole("button", {
+					name: /Gửi lại lời mời/,
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(false);
+	});
+
+	it("keeps confirmation modal open until await run(...) settles", async () => {
+		const deferred = Promise.withResolvers<{ kind: "refreshed" }>();
+		const runMock = vi.fn().mockReturnValue(deferred.promise);
+		renderRoster({ paused: true, run: runMock });
+
+		const invitedRow = screen
+			.getByText("Học viên Được Mời")
+			.closest("tr") as HTMLElement;
+		fireEvent.click(
+			within(invitedRow).getByRole("button", { name: "Hủy lời mời" }),
+		);
+		const dialog = screen.getByRole("dialog", {
+			name: "Hủy lời mời tham gia lớp?",
+		});
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "Hủy lời mời" }),
+		);
+
+		expect(runMock).toHaveBeenCalledTimes(1);
+		expect(
+			screen.getByRole("dialog", { name: "Hủy lời mời tham gia lớp?" }),
+		).toBeTruthy();
+
+		deferred.resolve({ kind: "refreshed" });
+		await waitFor(() =>
+			expect(
+				screen.queryByRole("dialog", { name: "Hủy lời mời tham gia lớp?" }),
+			).toBeNull(),
+		);
+	});
+
+	it("M1: keeps ResendInviteButton disabled when another active class enrollment is still invited", () => {
+		renderRoster({
+			paused: true,
+			alsoActiveClass: true,
+			alsoActiveStatus: "invited",
+		});
+
+		const multiRow = screen
+			.getByText("Học viên Nhiều Lớp")
+			.closest("tr") as HTMLElement;
+		expect(
+			(
+				within(multiRow).getByRole("button", {
+					name: /Gửi lại lời mời/,
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+	});
+
+	it("ResendInviteButton surfaces CLASS_PAUSED 409 Vietnamese message and invalidates caches", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi
+				.fn()
+				.mockResolvedValue(
+					new Response(
+						JSON.stringify({ error: "paused", code: "CLASS_PAUSED" }),
+						{ status: 409, headers: { "content-type": "application/json" } },
+					),
+				),
+		);
+		const qc = new QueryClient({
+			defaultOptions: { mutations: { retry: false } },
+		});
+		const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+		render(
+			<QueryClientProvider client={qc}>
+				<ResendInviteButton
+					target={{
+						kind: "student",
+						studentId: "st-invited",
+						enrollmentId: "en-inv",
+						recipientLabel: "inv@test.local",
+					}}
+				/>
+			</QueryClientProvider>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Gửi lại lời mời/ }));
+		await waitFor(() =>
+			expect(toast.error).toHaveBeenCalledWith(
+				"Lớp đang tạm dừng — không thể gửi lại lời mời.",
+			),
+		);
+		const keys = invalidateSpy.mock.calls.map((c) => c[0]?.queryKey);
+		expect(keys).toContainEqual(["students", "invitations"]);
+		expect(keys).toContainEqual(["kernel"]);
+	});
+});
+
+describe("ClassRosterTab soft removal of active students", () => {
+	function setupActiveRoster(
+		opts: {
+			viewerRole?: "teacher" | "owner" | "admin" | "class_teacher" | "ta";
+			omitViewer?: boolean;
+			paused?: boolean;
+			debtMap?: Map<string, RosterDebt>;
+			withPriorRemoved?: boolean;
+			run?: ReturnType<typeof vi.fn>;
+		} = {},
+	) {
+		const snapshot = snapshotFixture({
+			classes: [
+				classRow({
+					id: "cl-1",
+					name: "IELTS 6.5 Alpha",
+					status: opts.paused ? "paused" : "active",
+				}),
+			],
+			students: [
+				studentRow({
+					id: "st-1",
+					name: "Nguyễn An",
+					email: "an@test.local",
+					portalLinked: true,
+				}),
+				studentRow({
+					id: "st-inv",
+					name: "Trần Bình",
+					email: "binh@test.local",
+					portalLinked: false,
+				}),
+			],
+			enrollments: [
+				...(opts.withPriorRemoved
+					? [
+							enrollmentRow({
+								id: "en-old-removed",
+								classId: "cl-1",
+								studentId: "st-1",
+								status: "removed",
+							}),
+						]
+					: []),
+				enrollmentRow({
+					id: "en-active-1",
+					classId: "cl-1",
+					studentId: "st-1",
+					status: "active",
+				}),
+				enrollmentRow({
+					id: "en-inv-1",
+					classId: "cl-1",
+					studentId: "st-inv",
+					status: "invited",
+				}),
+			],
+		});
+		if (!opts.omitViewer) {
+			snapshot.viewer = {
+				role: opts.viewerRole ?? "teacher",
+				canAccessFinance: (opts.viewerRole ?? "teacher") !== "ta",
+			};
+		}
+		const data = mapKernelSnapshot(snapshot);
+		const cls = data.classes.find((c) => c.id === "cl-1");
+		if (!cls) throw new Error("expected cl-1");
+		const studentById = (id: string) => data.students.find((s) => s.id === id);
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const run = (opts.run ??
+			vi
+				.fn()
+				.mockResolvedValue({ kind: "refreshed" })) as unknown as Parameters<
+			typeof ClassRosterTab
+		>[0]["run"];
+		render(
+			<QueryClientProvider client={qc}>
+				<ClassRosterTab
+					cls={cls}
+					data={data}
+					studentById={studentById}
+					rosterDebt={opts.debtMap ?? new Map()}
+					run={run}
+					busy={false}
+				/>
+			</QueryClientProvider>,
+		);
+		return { run };
+	}
+
+	it("renders 'Xóa khỏi lớp' for allowed roles (and omitted viewer) even when paused, and hides removal buttons for ta", () => {
+		setupActiveRoster({ viewerRole: "class_teacher", paused: true });
+		const activeRow = screen
+			.getByText("Nguyễn An")
+			.closest("tr") as HTMLElement;
+		const removeBtn = within(activeRow).getByRole("button", {
+			name: "Xóa khỏi lớp",
+		}) as HTMLButtonElement;
+		expect(removeBtn.disabled).toBe(false);
+
+		cleanup();
+		setupActiveRoster({ omitViewer: true });
+		expect(screen.getByRole("button", { name: "Xóa khỏi lớp" })).toBeTruthy();
+
+		cleanup();
+		setupActiveRoster({ viewerRole: "ta" });
+		expect(screen.queryByRole("button", { name: "Xóa khỏi lớp" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Hủy lời mời" })).toBeNull();
+	});
+
+	it("stops click and Enter/Space propagation on 'Xóa khỏi lớp' and opens modal with debt warning when outstanding > 0", async () => {
+		const runMock = vi.fn().mockResolvedValue({ kind: "refreshed" });
+		setupActiveRoster({
+			withPriorRemoved: true,
+			run: runMock,
+			debtMap: new Map([
+				[
+					"st-1",
+					{ status: "overdue", outstanding: 1_500_000, invoiceCount: 1 },
+				],
+			]),
+		});
+
+		const removeBtn = screen.getByRole("button", { name: "Xóa khỏi lớp" });
+		fireEvent.keyDown(removeBtn, { key: "Enter" });
+		fireEvent.keyDown(removeBtn, { key: " " });
+		fireEvent.click(removeBtn);
+
+		const dialog = screen.getByRole("dialog", {
+			name: "Xóa học viên khỏi lớp?",
+		});
+		expect(within(dialog).getByText(/Nguyễn An/)).toBeTruthy();
+		expect(within(dialog).getByText(/IELTS 6\.5 Alpha/)).toBeTruthy();
+		expect(within(dialog).getByText(/1\.500\.000đ/)).toBeTruthy();
+		expect(within(dialog).getByText(/Sổ công nợ/)).toBeTruthy();
+
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "Xóa khỏi lớp" }),
+		);
+		await waitFor(() => expect(runMock).toHaveBeenCalledTimes(1));
+		expect(runMock).toHaveBeenCalledWith(
+			"en-active-1",
+			{ type: "delete-enrollment", enrollmentId: "en-active-1" },
+			"Đã xóa học viên khỏi lớp.",
+		);
+	});
+
+	it("omits debt warning callout when invoice is paid or absent", () => {
+		setupActiveRoster({
+			debtMap: new Map([
+				["st-1", { status: "paid", outstanding: 0, invoiceCount: 1 }],
+			]),
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Xóa khỏi lớp" }));
+		const dialog = screen.getByRole("dialog", {
+			name: "Xóa học viên khỏi lớp?",
+		});
+		expect(within(dialog).queryByText(/còn học phí chưa thu/)).toBeNull();
+	});
+});
+
+describe("ClassRosterTab target band visibility by class type", () => {
+	function renderTypedRoster(type: "ielts" | "communication") {
+		const snapshot = snapshotFixture({
+			classes: [
+				classRow({
+					id: "cl-typed",
+					name: type === "ielts" ? "IELTS 7.0" : "Giao tiếp A1",
+					type,
+					level: type === "ielts" ? "Band 7.0" : "",
+					skills: type === "ielts" ? ["Writing"] : [],
+				}),
+			],
+			students: [
+				studentRow({
+					id: "st-1",
+					name: "Nguyễn An",
+				}),
+			],
+			enrollments: [
+				enrollmentRow({
+					id: "en-1",
+					classId: "cl-typed",
+					studentId: "st-1",
+					status: "active",
+				}),
+			],
+		});
+		const data = mapKernelSnapshot(snapshot);
+		if (data.students[0]) {
+			data.students[0].targetBand = "6.5";
+		}
+		const cls = data.classes[0];
+		if (!cls) throw new Error("expected cl-typed");
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		render(
+			<QueryClientProvider client={qc}>
+				<ClassRosterTab
+					cls={cls}
+					data={data}
+					studentById={(id) => data.students.find((s) => s.id === id)}
+					rosterDebt={new Map()}
+					run={vi.fn() as never}
+					busy={false}
+				/>
+			</QueryClientProvider>,
+		);
+	}
+
+	it("omits Band mục tiêu column and cell for communication classes", () => {
+		renderTypedRoster("communication");
+		const headers = screen
+			.getAllByRole("columnheader")
+			.map((h) => h.textContent);
+		expect(headers).toEqual(["Học viên", "Đăng ký", "Học phí", "Thao tác"]);
+		expect(screen.queryByText("Band 6.5")).toBeNull();
+	});
+
+	it("keeps all 5 columns including Band mục tiêu for IELTS classes", () => {
+		renderTypedRoster("ielts");
+		const headers = screen
+			.getAllByRole("columnheader")
+			.map((h) => h.textContent);
+		expect(headers).toEqual([
+			"Học viên",
+			"Đăng ký",
+			"Band mục tiêu",
+			"Học phí",
+			"Thao tác",
+		]);
+		expect(screen.getByText("Band 6.5")).toBeTruthy();
 	});
 });

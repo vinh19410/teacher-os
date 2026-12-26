@@ -12,6 +12,7 @@ export interface QuizSimulationApi {
 	onEssayChange: (value: string) => void;
 	submit: () => void;
 	reset: () => void;
+	resetCount: number;
 }
 
 /**
@@ -29,6 +30,7 @@ export function useQuizSimulation(
 	const [answers, setAnswers] = useState<Record<number, string>>({});
 	const [grade, setGrade] = useState<QuizGrade | null>(null);
 	const [essay, setEssay] = useState("");
+	const [resetCount, setResetCount] = useState(0);
 	const simKey = sim?.simKey ?? "";
 	const [lastKey, setLastKey] = useState(simKey);
 	if (lastKey !== simKey) {
@@ -36,6 +38,7 @@ export function useQuizSimulation(
 		setAnswers({});
 		setGrade(null);
 		setEssay("");
+		setResetCount(0);
 	}
 	const onAnswer = useCallback((q: number, value: string) => {
 		setAnswers((prev) => ({ ...prev, [q]: value }));
@@ -43,13 +46,20 @@ export function useQuizSimulation(
 	const submit = useCallback(() => {
 		if (!sim || grade) return;
 		setGrade(
-			gradeQuiz(sim.fullQuestions, Object.fromEntries(Object.entries(answers))),
+			gradeQuiz(
+				sim.fullQuestions,
+				Object.fromEntries(Object.entries(answers)),
+				{
+					promptType: sim.detail.type,
+				},
+			),
 		);
 	}, [sim, answers, grade]);
 	const reset = useCallback(() => {
 		setAnswers({});
 		setGrade(null);
 		setEssay("");
+		setResetCount((count) => count + 1);
 	}, []);
 	return {
 		answers,
@@ -59,5 +69,6 @@ export function useQuizSimulation(
 		onEssayChange: setEssay,
 		submit,
 		reset,
+		resetCount,
 	};
 }

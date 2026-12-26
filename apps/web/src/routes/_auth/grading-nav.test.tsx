@@ -80,9 +80,16 @@ describe("isolated grading navigation with session caching", () => {
 	afterEach(() => {
 		cleanup();
 		clearSessionCache();
+		vi.unstubAllGlobals();
 	});
 
-	function buildTestRouter(initialEntry = "/dashboard") {
+	function buildTestRouter(
+		initialEntry = "/teacher/dashboard",
+		options?: {
+			defaultPreloadDelay?: number;
+			defaultPreloadStaleTime?: number;
+		},
+	) {
 		const rootRoute = createRootRoute({
 			component: RootLayout,
 		});
@@ -123,9 +130,16 @@ describe("isolated grading navigation with session caching", () => {
 
 		return createRouter({
 			routeTree,
+			basepath: "/teacher",
 			history,
 			defaultPreload: "intent",
 			defaultPendingMs: 200,
+			...(options?.defaultPreloadDelay !== undefined
+				? { defaultPreloadDelay: options.defaultPreloadDelay }
+				: {}),
+			...(options?.defaultPreloadStaleTime !== undefined
+				? { defaultPreloadStaleTime: options.defaultPreloadStaleTime }
+				: {}),
 		});
 	}
 
@@ -138,7 +152,7 @@ describe("isolated grading navigation with session caching", () => {
 		};
 		mockGetSession.mockResolvedValue(sampleSession);
 
-		const router = buildTestRouter("/dashboard");
+		const router = buildTestRouter("/teacher/dashboard");
 		render(<RouterProvider router={router} />);
 
 		// Initial dashboard load
@@ -167,7 +181,7 @@ describe("isolated grading navigation with session caching", () => {
 			expect(screen.getByRole("heading", { name: "Chấm bài" })).toBeDefined();
 		});
 
-		// Calls to getSession should NOT duplicate (cached within 10s)
+		// Calls to getSession should NOT duplicate (cached within 15s)
 		expect(mockGetSession).toHaveBeenCalledTimes(1);
 	});
 
@@ -180,14 +194,14 @@ describe("isolated grading navigation with session caching", () => {
 		};
 		mockGetSession.mockResolvedValueOnce(sampleSession);
 
-		const router = buildTestRouter("/dashboard");
+		const router = buildTestRouter("/teacher/dashboard");
 		render(<RouterProvider router={router} />);
 
 		await waitFor(() => {
 			expect(router.state.status).toBe("idle");
 		});
 
-		// Simulate clock advancing past 10s TTL using Date.now spy so next navigation fetches
+		// Simulate clock advancing past 15s TTL using Date.now spy so next navigation fetches
 		const realNow = Date.now();
 		const dateSpy = vi
 			.spyOn(Date, "now")
@@ -214,16 +228,123 @@ describe("isolated grading navigation with session caching", () => {
 		dateSpy.mockRestore();
 	});
 
-	it("redirects to /login when unauthenticated user tries to access protected route", async () => {
-		mockGetSession.mockResolvedValue({ data: null });
+	it("skips getSession on hover preload after TTL expiry and stays in-app when click hits resolved 500", async () => {
+		const sampleSession = {
+			data: {
+				user: { id: "u-1", name: "Cô Mỹ", email: "my@test.local" },
+				session: { id: "s-1" },
+			},
+			error: null,
+		};
+		mockGetSession.mockResolvedValueOnce(sampleSession);
 
-		const router = buildTestRouter("/dashboard");
+		const router = buildTestRouter("/teacher/dashboard", {
+			defaultPreloadDelay: 0,
+			defaultPreloadStaleTime: 0,
+		});
 		render(<RouterProvider router={router} />);
 
 		await waitFor(() => {
-			expect(router.state.location.pathname).toBe("/login");
+			expect(router.state.status).toBe("idle");
+		});
+		expect(mockGetSession).toHaveBeenCalledTimes(1);
+
+		const realNow = Date.now();
+		const dateSpy = vi
+			.spyOn(Date, "now")
+			.mockReturnValue(realNow + SESSION_CACHE_TTL_MS + 1000);
+
+		// Hover triggers intent preload with 0ms delay -> allowStale reuses lastKnownSession (0 network calls)
+		const link = screen.getByTestId("grading-link");
+		fireEvent.mouseEnter(link);
+		await new Promise((resolve) => setTimeout(resolve, 25));
+		expect(mockGetSession).toHaveBeenCalledTimes(1);
+
+		// Actual click calls getSession -> resolved HTTP 500 falls back to lastKnownSession instead of kicking to /login
+		mockGetSession.mockResolvedValueOnce({
+			data: null,
+			error: { status: 500, message: "Failed to get session" },
+		});
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		fireEvent.click(link);
+
+		await waitFor(() => {
+			expect(router.state.location.pathname).toBe("/grading");
+		});
+		await waitFor(() => {
+			expect(screen.getByRole("heading", { name: "Chấm bài" })).toBeDefined();
+		});
+		expect(mockGetSession).toHaveBeenCalledTimes(2);
+		expect(warnSpy).toHaveBeenCalledTimes(1);
+
+		warnSpy.mockRestore();
+		dateSpy.mockRestore();
+	});
+
+	it("redirects to root /login via full document navigation when unauthenticated user tries to access protected route", async () => {
+		mockGetSession.mockResolvedValue({ data: null });
+		const replace = vi.fn();
+		const hrefSetter = vi.fn();
+		vi.stubGlobal("location", {
+			...window.location,
+			replace,
+			get href() {
+				return "http://localhost/teacher/dashboard";
+			},
+			set href(value: string) {
+				hrefSetter(value);
+			},
 		});
 
-		expect(screen.getByRole("heading", { name: "Đăng nhập" })).toBeDefined();
+		const router = buildTestRouter("/teacher/dashboard");
+		render(<RouterProvider router={router} />);
+
+		await waitFor(() => {
+			expect(
+				replace.mock.calls.length + hrefSetter.mock.calls.length,
+			).toBeGreaterThan(0);
+		});
+		const target = replace.mock.calls[0]?.[0] ?? hrefSetter.mock.calls[0]?.[0];
+		expect(target).toBe("/login?returnUrl=%2Fteacher%2Fdashboard");
+		expect(mockSignOut).not.toHaveBeenCalled();
+	});
+
+	it("auto-redirects wrong-role session to /student via full document navigation without calling signOut", async () => {
+		mockGetSession.mockResolvedValue({
+			data: {
+				user: {
+					id: "u-s1",
+					name: "Học viên A",
+					email: "hv@test.local",
+					role: "student",
+				},
+				session: { id: "s-s1" },
+			},
+		});
+		const replace = vi.fn();
+		const hrefSetter = vi.fn();
+		vi.stubGlobal("location", {
+			...window.location,
+			replace,
+			get href() {
+				return "http://localhost/teacher/dashboard";
+			},
+			set href(value: string) {
+				hrefSetter(value);
+			},
+		});
+
+		const router = buildTestRouter("/teacher/dashboard");
+		render(<RouterProvider router={router} />);
+
+		await waitFor(() => {
+			expect(
+				replace.mock.calls.length + hrefSetter.mock.calls.length,
+			).toBeGreaterThan(0);
+		});
+		const target = replace.mock.calls[0]?.[0] ?? hrefSetter.mock.calls[0]?.[0];
+		expect(target).toBe("/student");
+		expect(mockSignOut).not.toHaveBeenCalled();
 	});
 });

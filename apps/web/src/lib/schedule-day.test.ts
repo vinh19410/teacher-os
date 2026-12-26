@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { ClassGroup, Lesson } from "@/lib/mock-data";
-import { buildDayAgenda } from "./schedule-day";
+import {
+	buildDayAgenda,
+	dayPeriodForTime,
+	groupDayAgendaByPeriod,
+} from "./schedule-day";
 
 const cls = (
 	id: string,
@@ -297,5 +301,127 @@ describe("buildDayAgenda — holiday items (TOS-14b, #453)", () => {
 			DAY,
 		);
 		expect(without.map((i) => i.kind)).toEqual(["lesson"]);
+	});
+});
+
+describe("buildDayAgenda — paused classes (#694)", () => {
+	it("omits projected, legacy, and unrecorded paused buckets while keeping dated historical sessions", () => {
+		const tue = "2026-11-03"; // Tuesday = day 2, matching cls default days:[1]
+		const items = buildDayAgenda(
+			{
+				classes: [
+					{ ...cls("c-paused-proj"), status: "paused" },
+					{ ...cls("c-paused-unrec"), status: "paused" },
+					{ ...cls("c-paused-hist"), status: "paused" },
+				],
+				lessons: [
+					lesson({
+						id: "l-unrec",
+						classId: "c-paused-unrec",
+						sid: "s1",
+						day: 2,
+						date: tue,
+						status: "upcoming",
+					}),
+					lesson({
+						id: "l-hist-1",
+						classId: "c-paused-hist",
+						sid: "s1",
+						day: 2,
+						date: tue,
+						status: "completed",
+					}),
+					lesson({
+						id: "l-hist-2",
+						classId: "c-paused-hist",
+						sid: "s2",
+						day: 2,
+						date: tue,
+						status: "upcoming",
+					}),
+				],
+			},
+			tue,
+		);
+		expect(items).toHaveLength(1);
+		expect(items[0].kind).toBe("lesson");
+		if (items[0].kind === "lesson") {
+			expect(items[0].classId).toBe("c-paused-hist");
+			expect(items[0].rows).toHaveLength(2);
+			expect(items[0].status).toBe("completed");
+		}
+	});
+});
+
+describe("dayPeriodForTime & groupDayAgendaByPeriod", () => {
+	it("classifies times into morning (<12:00), afternoon (12:00-17:59), evening (>=18:00)", () => {
+		expect(dayPeriodForTime("08:30")).toBe("morning");
+		expect(dayPeriodForTime("11:59")).toBe("morning");
+		expect(dayPeriodForTime("12:00")).toBe("afternoon");
+		expect(dayPeriodForTime("17:59")).toBe("afternoon");
+		expect(dayPeriodForTime("18:00")).toBe("evening");
+		expect(dayPeriodForTime("21:00")).toBe("evening");
+	});
+
+	it("groups lessons and events into morning/afternoon/evening keeping ascending time order", () => {
+		const items = buildDayAgenda(
+			{
+				classes: [
+					cls("cls-am", '{"days":[4],"start":"09:00","end":"10:30"}'),
+					cls("cls-pm", '{"days":[4],"start":"19:00","end":"20:30"}'),
+				],
+				lessons: [
+					lesson({
+						id: "d-am",
+						classId: "cls-am",
+						date: DAY,
+						day: 4,
+						time: "09:00",
+						dur: 90,
+					}),
+					lesson({
+						id: "d-pm",
+						classId: "cls-pm",
+						date: DAY,
+						day: 4,
+						time: "19:00",
+						dur: 90,
+					}),
+				],
+				events: [
+					{
+						id: "ev-noon",
+						title: "Họp trưa",
+						date: DAY,
+						startTime: "14:00",
+						endTime: "15:00",
+					},
+					{
+						id: "ev-early",
+						title: "Chuẩn bị bài",
+						date: DAY,
+						startTime: "07:30",
+						endTime: "08:00",
+					},
+				],
+			},
+			DAY,
+		);
+
+		const grouped = groupDayAgendaByPeriod(items);
+		expect(grouped.holidays).toEqual([]);
+		expect(Object.keys(grouped.periods)).toEqual([
+			"morning",
+			"afternoon",
+			"evening",
+		]);
+		expect(grouped.periods.morning.map((i) => i.id)).toEqual([
+			"ev-early",
+			"d:cls-am:2026-11-05",
+		]);
+		expect(grouped.periods.afternoon.map((i) => i.id)).toEqual(["ev-noon"]);
+		expect(grouped.periods.evening.map((i) => i.id)).toEqual([
+			"d:cls-pm:2026-11-05",
+		]);
 	});
 });

@@ -31,16 +31,14 @@ import {
 	ClassDetailView,
 	ClassNotFound,
 } from "@/components/class/class-detail-view";
-import {
-	ClassInfoCard,
-	computeCourseMonths,
-} from "@/components/class/class-info-card";
+import { ClassInfoCard } from "@/components/class/class-info-card";
 import {
 	ClassLessonList,
 	findNextLessonId,
 	isLessonEnded,
 	lessonDayLabel,
 } from "@/components/class/class-lesson-list";
+import * as repos from "@/lib/repos/student";
 
 const TODAY = "2099-03-10";
 // Cặp thời gian cố định cho test: 12:00 giờ VN ngày 10/03/2099.
@@ -94,7 +92,12 @@ describe("ClassLessonList", () => {
 		const legacy = [lesson({ id: "a", day: 1 }), lesson({ id: "b", day: 4 })];
 		expect(findNextLessonId(legacy, TODAY, NOW)).toBeNull();
 		const html = renderToStaticMarkup(
-			<ClassLessonList lessons={legacy} todayISO={TODAY} now={NOW} />,
+			<ClassLessonList
+				classId="c1"
+				lessons={legacy}
+				todayISO={TODAY}
+				now={NOW}
+			/>,
 		);
 		expect(html).not.toContain("Buổi tới");
 		expect(html).toContain("Thứ Hai");
@@ -113,7 +116,12 @@ describe("ClassLessonList", () => {
 	it("renders Vietnamese status labels, duration, topic and one highlighted next lesson", () => {
 		const withFuture = [...lessons, lesson({ id: "l6", date: "2099-03-20" })];
 		const html = renderToStaticMarkup(
-			<ClassLessonList lessons={withFuture} todayISO={TODAY} now={NOW} />,
+			<ClassLessonList
+				classId="c1"
+				lessons={withFuture}
+				todayISO={TODAY}
+				now={NOW}
+			/>,
 		);
 		for (const label of ["Đã học", "Vắng", "Sắp tới", "Đã huỷ"]) {
 			expect(html).toContain(label);
@@ -133,6 +141,7 @@ describe("ClassLessonList", () => {
 	it("labels a past-upcoming lesson as ended and never as Buổi tới", () => {
 		const html = renderToStaticMarkup(
 			<ClassLessonList
+				classId="c1"
 				lessons={[
 					lesson({ id: "c1", date: "2099-03-09", status: "completed" }),
 					// 08:00 + 90' kết thúc 09:30, đã qua ở 12:00 giờ VN.
@@ -158,7 +167,7 @@ describe("ClassLessonList", () => {
 
 	it("shows an empty state when the class has no lessons", () => {
 		const html = renderToStaticMarkup(
-			<ClassLessonList lessons={[]} todayISO={TODAY} now={NOW} />,
+			<ClassLessonList classId="c1" lessons={[]} todayISO={TODAY} now={NOW} />,
 		);
 		expect(html).toContain("Giáo viên chưa xếp lịch buổi học cho lớp này.");
 	});
@@ -212,6 +221,7 @@ const detail: StudentClassDetail = {
 	class: {
 		id: "class-9",
 		name: "IELTS Detail",
+		type: "ielts",
 		level: "Band 6.5",
 		mode: "Online",
 		schedule: "T3 & T6 · 19:00–20:30",
@@ -236,12 +246,28 @@ const detail: StudentClassDetail = {
 			submittedAt: null,
 			scores: null,
 		},
+		{
+			id: "sp-9",
+			title: "Study Pack Day 1",
+			source: "class_assignment",
+			classId: "class-9",
+			className: "IELTS Detail",
+			due: "2099-03-15",
+			submittedAt: null,
+			scores: null,
+			classStudyPackId: "csp-1",
+			studyPackTitle: "IELTS Daily Pack",
+			studyPackStatus: "active",
+			studyPackDayIndex: 1,
+			studyPackPosition: 0,
+		},
 	],
 };
 
 describe("ClassDetailView", () => {
 	afterEach(() => {
 		cleanup();
+		vi.restoreAllMocks();
 	});
 
 	it("renders the class header, todo banner, info card, rings and lessons by default", () => {
@@ -251,35 +277,50 @@ describe("ClassDetailView", () => {
 		expect(html).toContain("<h1");
 		expect(html).toContain("IELTS Detail");
 		expect(html).toContain("Đang học");
-		expect(html).toContain("Nhắn giáo viên");
+		expect(html).not.toContain("Nhắn giáo viên");
 		// Banner việc cần làm khi còn bài class_assignment chưa nộp.
 		expect(html).toContain("Bạn còn 1 bài chưa làm trong IELTS Detail");
 		expect(html).toContain('href="/learn/quizzes/ca-9"');
-		// Thẻ thông tin lớp (dl).
-		expect(html).toContain("Band 6.5");
+		// Thẻ thông tin lớp (dl) chỉ giữ 4 mục: Lịch, Hình thức, Giáo viên, Khai giảng.
+		expect(html).toContain("Lịch");
+		expect(html).toContain("T3 &amp; T6 · 19:00–20:30");
+		expect(html).toContain("Hình thức");
+		expect(html).toContain("Online");
 		expect(html).toContain("Khai giảng");
 		expect(html).toContain("Chủ Nhật, 01/03/2099");
-		expect(html).toContain("Số buổi đã học");
-		expect(html).toContain("2/5 buổi");
+		expect(html).not.toContain("Khoá");
+		expect(html).not.toContain("Số buổi đã học");
 		expect(html).not.toContain("Tiến độ khóa học");
 		expect(html).toContain("Cô Lan");
-		expect(html).toContain('href="mailto:lan@example.com"');
+		expect(html).not.toContain("lan@example.com");
+		expect(html).not.toContain("mailto:");
+		// Cả ClassInfoCard và Hành trình học đều không còn JourneySummitCard / Band 6.5 / 2/5 buổi.
+		expect(html).not.toContain("Band 6.5");
+		expect(html).not.toContain("2/5 buổi");
 		// Tab mặc định = Hành trình học (Buổi học).
 		expect(html).toContain("Buổi học");
-		// Tổng quan đồng bộ: "Buổi tới" là l4 (12/03), không phải buổi đã kết thúc.
-		expect(html).toContain("Buổi tới: Thứ Năm, 12/03");
-		// Ring stats.
+		// ClassInfoCard không còn cụm footer dư (thời lượng tháng, giờ lặp, "Buổi tới: ...").
+		expect(html).not.toContain("Buổi tới:");
+		expect(html).not.toMatch(/\d+\s*tháng/);
+		// Hành trình học vẫn giữ thẻ Buổi tiếp theo & badge Buổi tới cho l4 (12/03), không còn JourneySummitCard.
+		expect(html).not.toContain("Đích đến của bạn");
+		expect(html).not.toContain("chặng đã vượt");
+		expect(html).not.toContain("Về đích dự kiến");
+		expect(html).not.toContain('role="progressbar"');
+		expect(html).toContain("Buổi tiếp theo");
+		expect(html).toContain("Thứ Năm, 12/03");
+		expect(html.match(/>Buổi tới</g)).toHaveLength(1);
+		// Ring stats (nhãn "Buổi đã diễn ra" viết hoa phân biệt với JourneySummitCard).
+		expect(html).toContain("Buổi đã diễn ra");
 		expect(html).toContain("Chuyên cần");
 		expect(html).toContain("Band trung bình");
-		// Tabs: 4 tab design-v2 #378.
-		for (const label of [
-			"Hành trình học",
-			"Bài tập",
-			"Giáo trình",
-			"Bạn cùng lớp",
-		]) {
+		// Tabs: gồm 3 tab sau khi gộp Giáo trình vào Hành trình học.
+		for (const label of ["Hành trình học", "Bài tập", "Tài liệu chung"]) {
 			expect(html).toContain(label);
 		}
+		expect(html).not.toContain("class-tab-syllabus");
+		expect(html).not.toContain("Bạn cùng lớp");
+		expect(html).not.toContain("class-tab-classmates");
 		expect(html).toContain('href="/"');
 		// Icon mũi tên có aria-hidden để accessible name của link đúng "Trang chủ".
 		expect(html).toContain("Trang chủ");
@@ -304,29 +345,85 @@ describe("ClassDetailView", () => {
 		expect(html.match(/IELTS Detail/g)).toHaveLength(1);
 	});
 
-	it("shows assignments table after switching to the assignments tab", () => {
+	it("shows assignments workspace after switching to the assignments tab", () => {
 		const utils = render(
 			<ClassDetailView detail={detail} todayISO={TODAY} now={NOW} />,
 		);
 		fireEvent.click(screen.getByRole("tab", { name: "Bài tập" }));
-		expect(screen.getByRole("table")).toBeTruthy();
-		expect(screen.getByText("Reading Practice 1")).toBeTruthy();
-		expect(screen.getByText("Chưa nộp")).toBeTruthy();
+		expect(screen.getByTestId("assignments-todo-strip")).toBeTruthy();
+		expect(screen.queryByText("Reading Practice 1")).toBeNull();
+		const items = screen.getAllByRole("listitem");
+		expect(items.length).toBeGreaterThanOrEqual(1);
 		expect(
-			screen.getByRole("link", { name: "Làm bài: Reading Practice 1" }),
+			screen.getByRole("heading", { name: /^Lịch sắp tới · Có thể làm trước/ }),
+		).toBeTruthy();
+		expect(items[0]?.textContent).toContain("Study Pack Day 1");
+		expect(items[0]?.textContent).not.toContain("Có thể làm trước");
+		expect(items[0]?.textContent).not.toContain("IELTS Daily Pack");
+		expect(screen.queryByTestId("study-pack-status-badge")).toBeNull();
+		expect(
+			screen.getByRole("link", { name: "Làm bài: Study Pack Day 1" }),
 		).toBeTruthy();
 		utils.unmount();
 	});
 
-	it("shows syllabus topics with Check and CircleDashed icons on syllabus tab", () => {
+	it("shows syllabus module progress directly inside the merged Hành trình học tab", () => {
+		const withSyllabus: StudentClassDetail = {
+			...detail,
+			syllabus: {
+				name: "IELTS Reading Intensive",
+				description: "",
+				modules: [
+					{ id: "m1", title: "Module 1: Skimming", description: "" },
+					{ id: "m2", title: "Module 2: Scanning", description: "" },
+				],
+			},
+			lessons: detail.lessons.map((l, idx) => ({
+				...l,
+				moduleId: idx === 0 ? "m1" : "m2",
+				moduleTitle: idx === 0 ? "Module 1: Skimming" : "Module 2: Scanning",
+			})),
+		};
+		const utils = render(
+			<ClassDetailView detail={withSyllabus} todayISO={TODAY} now={NOW} />,
+		);
+		expect(screen.queryByTestId("journey-syllabus-header")).toBeNull();
+		expect(screen.queryByText("Đích đến của bạn")).toBeNull();
+		expect(screen.queryByText("IELTS Reading Intensive")).toBeNull();
+		expect(screen.getByText("Module 1: Skimming")).toBeTruthy();
+		expect(screen.getByText("1/1 buổi")).toBeTruthy();
+		expect(screen.getByText("Module 2: Scanning")).toBeTruthy();
+		expect(screen.getByText("0/4 buổi")).toBeTruthy();
+		utils.unmount();
+	});
+
+	it("hides classmates and syllabus tabs, switches across the 3 remaining tabs, and never calls useClassmates", () => {
+		const useClassmatesSpy = vi.spyOn(repos, "useClassmates");
 		const utils = render(
 			<ClassDetailView detail={detail} todayISO={TODAY} now={NOW} />,
 		);
-		fireEvent.click(screen.getByRole("tab", { name: "Giáo trình" }));
-		expect(screen.getByText("Reading Skimming")).toBeTruthy();
-		expect(screen.getByText("1/1 buổi")).toBeTruthy();
-		expect(screen.getByText("Chưa có chủ đề")).toBeTruthy();
-		expect(screen.getByText("0/4 buổi")).toBeTruthy();
+
+		const tabs = screen.getAllByRole("tab");
+		expect(tabs.map((tab) => tab.textContent)).toEqual([
+			"Hành trình học",
+			"Bài tập",
+			"Tài liệu chung",
+		]);
+		expect(screen.queryByRole("tab", { name: "Giáo trình" })).toBeNull();
+		expect(screen.queryByTestId("class-tab-syllabus")).toBeNull();
+		expect(screen.queryByRole("tab", { name: "Bạn cùng lớp" })).toBeNull();
+		expect(screen.queryByTestId("class-tab-classmates")).toBeNull();
+
+		fireEvent.click(screen.getByRole("tab", { name: "Bài tập" }));
+		expect(screen.getByRole("group", { name: "Lọc bài tập" })).toBeTruthy();
+
+		fireEvent.click(screen.getByRole("tab", { name: "Hành trình học" }));
+		expect(
+			screen.getByRole("heading", { level: 2, name: "Buổi học" }),
+		).toBeTruthy();
+
+		expect(screen.queryByTestId("classmates-grid")).toBeNull();
+		expect(useClassmatesSpy).not.toHaveBeenCalled();
 		utils.unmount();
 	});
 
@@ -349,25 +446,73 @@ describe("ClassInfoCard", () => {
 		cleanup();
 	});
 
-	it("omits the Buổi tới footer line when every upcoming lesson has already ended", () => {
-		const endedOnly: StudentClassDetail = {
+	it("renders 4 class metadata items without Khoá, Số buổi đã học, or summary footer", () => {
+		const html = renderToStaticMarkup(<ClassInfoCard detail={detail} />);
+		expect(html).toContain("Lịch");
+		expect(html).toContain("T3 &amp; T6 · 19:00–20:30");
+		expect(html).toContain("Hình thức");
+		expect(html).toContain("Online");
+		expect(html).toContain("Giáo viên");
+		expect(html).toContain("Cô Lan");
+		expect(html).not.toContain("lan@example.com");
+		expect(html).not.toContain("mailto:");
+		expect(html).toContain("Khai giảng");
+		expect(html).toContain("Chủ Nhật, 01/03/2099");
+		expect(html).not.toContain("Khoá");
+		expect(html).not.toContain("Band 6.5");
+		expect(html).not.toContain("Số buổi đã học");
+		expect(html).not.toMatch(/\d+\/\d+\s*buổi/);
+		expect(html).not.toContain("Buổi tới:");
+		expect(html).not.toMatch(/\d+\s*tháng/);
+		expect(html.match(/19:00–20:30/g)).toHaveLength(1);
+		expect(html).not.toContain("border-t");
+	});
+
+	it("formats structured JSON schedule once without duplicating the time range or redundant fields", () => {
+		const jsonScheduleDetail: StudentClassDetail = {
 			...detail,
-			lessons: [
-				lesson({ id: "d1", date: "2099-03-08", status: "completed" }),
-				// 08:00 + 90' đã qua ở 12:00 giờ VN — không được chọn làm "Buổi tới".
-				lesson({ id: "d2", date: "2099-03-10", time: "08:00", dur: 90 }),
-			],
+			class: {
+				...detail.class,
+				schedule: '{"days":[1,4],"start":"19:00","end":"20:30"}',
+			},
 		};
 		const html = renderToStaticMarkup(
-			<ClassInfoCard
-				detail={endedOnly}
-				todayISO={TODAY}
-				now={NOW}
-				held={1}
-				totalSessions={2}
-			/>,
+			<ClassInfoCard detail={jsonScheduleDetail} />,
 		);
+		expect(html).toContain("T3 &amp; T6 · 19:00–20:30");
+		expect(html.match(/19:00–20:30/g)).toHaveLength(1);
+		expect(html).not.toContain("Khoá");
+		expect(html).not.toContain("Band 6.5");
+		expect(html).not.toContain("Số buổi đã học");
+		expect(html).not.toMatch(/\d+\/\d+\s*buổi/);
 		expect(html).not.toContain("Buổi tới:");
+		expect(html).not.toMatch(/\d+\s*tháng/);
+		expect(html).not.toContain("border-t");
+	});
+
+	it("renders gracefully when optional fields are empty, teacher is missing, and lessons are undated", () => {
+		const sparseDetail: StudentClassDetail = {
+			...detail,
+			class: {
+				...detail.class,
+				level: "",
+				schedule: "",
+				mode: "",
+				startDate: "",
+				teacher: null,
+			},
+			lessons: [lesson({ id: "u1", date: null })],
+		};
+		const html = renderToStaticMarkup(<ClassInfoCard detail={sparseDetail} />);
+		expect(html).toContain("Chưa có thông tin giáo viên.");
+		expect(html).not.toContain("Khoá");
+		expect(html).not.toContain("Số buổi đã học");
+		expect(html).not.toContain("0/0 buổi");
+		expect(html).not.toContain("Lịch");
+		expect(html).not.toContain("Hình thức");
+		expect(html).not.toContain("Khai giảng");
+		expect(html).not.toContain("Buổi tới:");
+		expect(html).not.toContain("border-t");
 	});
 });
 
@@ -380,21 +525,7 @@ describe("ClassNotFound", () => {
 	});
 });
 
-describe("computeCourseMonths & ClassAssignmentTable", () => {
-	it("returns null for legacy classes without dates or invalid startDate and computes months when valid", () => {
-		expect(
-			computeCourseMonths("", [lesson({ id: "l1", date: "2099-03-10" })]),
-		).toBeNull();
-		expect(
-			computeCourseMonths("2099-03-01", [lesson({ id: "l1", date: null })]),
-		).toBeNull();
-		expect(
-			computeCourseMonths("2099-03-01", [
-				lesson({ id: "l1", date: "2099-05-05" }),
-			]),
-		).toBe(2);
-	});
-
+describe("ClassAssignmentTable", () => {
 	it("renders empty state when class has no assignments and handles graded/submitted/overdue rows", () => {
 		const emptyHtml = renderToStaticMarkup(
 			<ClassAssignmentTable assignments={[]} todayISO={TODAY} />,

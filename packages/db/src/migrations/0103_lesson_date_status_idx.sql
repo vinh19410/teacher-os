@@ -1,0 +1,1 @@
+CREATE INDEX `lesson_date_status_idx` ON `lesson` (`date`,`status`);

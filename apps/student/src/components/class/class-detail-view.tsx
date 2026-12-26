@@ -1,26 +1,40 @@
 import { Link } from "@tanstack/react-router";
-import type {
-	StudentAssignment,
-	StudentClassDetail,
-} from "@teacher-os/api/contracts";
-import { buttonVariants } from "@teacher-os/ui/components/button";
 import {
-	ArrowLeft,
+	classTypeUsesBand,
+	type StudentAssignment,
+	type StudentClassDetail,
+} from "@teacher-os/api/contracts";
+import {
+	formatCommunicationScore,
+	isCommunicationScore,
+} from "@teacher-os/api/lib/ielts-band";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
+import {
 	ArrowRight,
 	BookOpen,
-	Check,
 	CircleCheck,
-	CircleDashed,
 	ClipboardCheck,
-	MessageSquare,
 	Pin,
 	Target,
 } from "lucide-react";
-import { useState } from "react";
-import { ClassAssignmentTable } from "@/components/class/class-assignment-table";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ClassAssignmentsTab } from "@/components/class/class-assignments-tab";
+import {
+	type AssignmentTabFilter,
+	buildClassDetailSearch,
+	type ClassDetailSearchState,
+	type ClassTabId,
+	isClassAssignmentDueNow,
+	type JourneyFilter,
+	type MaterialKindFilter,
+	resolveAssignmentExpectedDateISO,
+} from "@/components/class/class-detail-helpers";
 import { ClassInfoCard } from "@/components/class/class-info-card";
 import { ClassLessonList } from "@/components/class/class-lesson-list";
-import { ClassmatesTab } from "@/components/class/classmates-tab";
+import { ClassMaterialsTab } from "@/components/class/class-materials-tab";
 import { RingStat } from "@/components/class/ring-stat";
 import { Badge } from "@/components/ui/badge";
 import { Tabs } from "@/components/ui/tabs";
@@ -32,29 +46,20 @@ import { cn } from "@/lib/cn";
 
 function BackHomeLink({ children }: { children: string }) {
 	return (
-		<Link
-			to="/"
-			className={cn(
-				buttonVariants({ variant: "ghost", size: "sm" }),
-				"mb-2 -ml-3 text-muted-foreground",
-			)}
-		>
+		<Link to="/" className={backButtonVariants({ className: "mb-4" })}>
 			{/* Icon trang trí: accessible name giữ đúng "Trang chủ" (e2e bấm
 			 * link exact name này để về overview). */}
-			<ArrowLeft aria-hidden="true" className="size-4" />
+			<BackButtonIcon />
 			{children}
 		</Link>
 	);
 }
 
-const CLASS_TABS = [
+const CLASS_TABS: readonly { id: ClassTabId; label: string }[] = [
 	{ id: "journey", label: "Hành trình học" },
 	{ id: "assignments", label: "Bài tập" },
-	{ id: "syllabus", label: "Giáo trình" },
-	{ id: "classmates", label: "Bạn cùng lớp" },
-] as const;
-
-type ClassTabId = (typeof CLASS_TABS)[number]["id"];
+	{ id: "materials", label: "Tài liệu chung" },
+];
 
 const CLASS_STATUS_LABEL: Record<string, string> = {
 	active: "Đang học",
@@ -73,18 +78,32 @@ interface ClassRingStats {
 	/** Band trung bình các bài đã chấm (thang 9); null khi chưa có bài chấm. */
 	averageBand: number | null;
 	gradedCount: number;
+	/** Điểm trung bình thang 100 cho lớp giao tiếp; null khi chưa có bài chấm thang 100. */
+	averageCommunicationScore: number | null;
+	commGradedCount: number;
 }
 
 function computeRingStats(detail: StudentClassDetail): ClassRingStats {
+	const isExcusedShift = (l: StudentClassDetail["lessons"][number]) =>
+		l.status === "absent" && l.attendance === "excused_shift";
 	const heldLessons = detail.lessons.filter(
-		(l) => l.status === "completed" || l.status === "absent",
+		(l) =>
+			(l.status === "completed" || l.status === "absent") && !isExcusedShift(l),
 	);
-	const attended = heldLessons.filter((l) => l.status === "completed").length;
-	// TOS-11 (I4): buổi `holiday` ("Nghỉ lễ — Đã dời lịch") không diễn ra,
-	// không trừ buổi — loại khỏi tổng để không hiện 24/25.
-	const teachingSessions = detail.lessons.filter((l) => l.status !== "holiday");
+	const attended = heldLessons.filter(
+		(l) => l.status === "completed" && l.attendance !== "unexcused",
+	).length;
+	// TOS-11 (I4): buổi `holiday` ("Nghỉ lễ — Đã dời lịch") và `excused_shift`
+	// (đã sinh buổi bù cuối khóa) không tính vào tổng số buổi để giữ nguyên mẫu số khóa.
+	const teachingSessions = detail.lessons.filter(
+		(l) => l.status !== "holiday" && !isExcusedShift(l),
+	);
 	const submitted = detail.assignments.filter(
-		(a) => a.submittedAt != null || a.scores != null,
+		(a) =>
+			a.submittedAt != null ||
+			a.gradedAt != null ||
+			a.gradeScore != null ||
+			a.scores != null,
 	);
 	const gradedBands = detail.assignments
 		.map((a) => calculateIeltsBand(a.scores))
@@ -92,6 +111,18 @@ function computeRingStats(detail: StudentClassDetail): ClassRingStats {
 	const averageBand =
 		gradedBands.length > 0
 			? gradedBands.reduce((sum, b) => sum + b, 0) / gradedBands.length
+			: null;
+	const commScores = detail.assignments
+		.filter(
+			(a) =>
+				a.gradeScale === "communication_100" &&
+				a.gradeScore != null &&
+				isCommunicationScore(a.gradeScore),
+		)
+		.map((a) => a.gradeScore as number);
+	const averageCommunicationScore =
+		commScores.length > 0
+			? commScores.reduce((sum, s) => sum + s, 0) / commScores.length
 			: null;
 	return {
 		held: heldLessons.length,
@@ -101,7 +132,46 @@ function computeRingStats(detail: StudentClassDetail): ClassRingStats {
 		assignmentsTotal: detail.assignments.length,
 		averageBand,
 		gradedCount: gradedBands.length,
+		averageCommunicationScore,
+		commGradedCount: commScores.length,
 	};
+}
+
+function compareNullableNum(
+	a: number | null | undefined,
+	b: number | null | undefined,
+): number {
+	const left = a ?? null;
+	const right = b ?? null;
+	if (left === right) return 0;
+	if (left === null) return 1;
+	if (right === null) return -1;
+	return left - right;
+}
+
+function compareTodoBannerItems(
+	a: StudentAssignment,
+	b: StudentAssignment,
+	todayISO: string,
+	nowMs: number,
+): number {
+	const orderDiff =
+		deriveAssignmentStatus(a, todayISO, nowMs).sortOrder -
+		deriveAssignmentStatus(b, todayISO, nowMs).sortOrder;
+	if (orderDiff !== 0) return orderDiff;
+	const aDate = resolveAssignmentExpectedDateISO(a);
+	const bDate = resolveAssignmentExpectedDateISO(b);
+	if (aDate !== bDate) {
+		if (aDate === null) return 1;
+		if (bDate === null) return -1;
+		const cmp = aDate.localeCompare(bDate);
+		if (cmp !== 0) return cmp;
+	}
+	const byDay = compareNullableNum(a.studyPackDayIndex, b.studyPackDayIndex);
+	if (byDay !== 0) return byDay;
+	const byPos = compareNullableNum(a.studyPackPosition, b.studyPackPosition);
+	if (byPos !== 0) return byPos;
+	return a.id.localeCompare(b.id);
 }
 
 function TodoBanner({
@@ -120,13 +190,12 @@ function TodoBanner({
 			(a) =>
 				a.source === "class_assignment" &&
 				a.submittedAt == null &&
-				a.scores == null,
+				a.gradedAt == null &&
+				a.gradeScore == null &&
+				a.scores == null &&
+				isClassAssignmentDueNow(a, todayISO),
 		)
-		.sort(
-			(a, b) =>
-				deriveAssignmentStatus(a, todayISO, nowMs).sortOrder -
-				deriveAssignmentStatus(b, todayISO, nowMs).sortOrder,
-		);
+		.sort((a, b) => compareTodoBannerItems(a, b, todayISO, nowMs));
 	const first = todo[0];
 	if (!first) return null;
 
@@ -161,87 +230,123 @@ function TodoBanner({
 	);
 }
 
-/** Tab "Giáo trình": các chủ đề của lớp theo thứ tự buổi học, tick chủ đề đã
- * hoàn thành (mọi buổi của chủ đề đều `completed`). Buổi `holiday` (TOS-11)
- * không diễn ra — loại khỏi progress để chủ đề không bị khoá "chưa xong". */
-function SyllabusTab({ detail }: { detail: StudentClassDetail }) {
-	const topics = new Map<string, { total: number; completed: number }>();
-	for (const lesson of detail.lessons) {
-		if (lesson.status === "holiday") continue;
-		const topic = lesson.topic || "Chưa có chủ đề";
-		const entry = topics.get(topic) ?? { total: 0, completed: 0 };
-		entry.total += 1;
-		if (lesson.status === "completed") entry.completed += 1;
-		topics.set(topic, entry);
-	}
-
-	if (topics.size === 0) {
-		return (
-			<div className="rounded-xl border bg-card p-6 shadow-sm">
-				<p className="text-muted-foreground text-sm">
-					Giáo trình sẽ hiển thị theo chủ đề từng buổi học.
-				</p>
-			</div>
-		);
-	}
-
-	return (
-		<div className="rounded-xl border bg-card text-card-foreground shadow-sm">
-			<ul className="divide-y">
-				{[...topics.entries()].map(([topic, progress]) => {
-					const done = progress.completed >= progress.total;
-					return (
-						<li
-							key={topic}
-							className="flex items-center gap-3 px-5 py-3 text-sm"
-						>
-							{done ? (
-								<span
-									aria-hidden="true"
-									className="grid size-5 flex-none place-items-center rounded-full bg-primary text-primary-foreground"
-								>
-									<Check className="size-3" />
-								</span>
-							) : (
-								<CircleDashed
-									aria-hidden="true"
-									className="size-5 flex-none text-muted-foreground"
-								/>
-							)}
-							<span
-								className={cn(
-									"min-w-0 flex-1 truncate",
-									!done && "text-muted-foreground",
-								)}
-							>
-								{topic}
-							</span>
-							<span className="text-muted-foreground text-sm tabular-nums">
-								{progress.completed}/{progress.total} buổi
-							</span>
-						</li>
-					);
-				})}
-			</ul>
-		</div>
-	);
-}
-
 export function ClassDetailView({
 	detail,
 	todayISO,
 	now,
+	searchState,
+	onSearchChange,
 }: {
 	detail: StudentClassDetail;
 	todayISO: string;
 	now: Date;
+	searchState?: ClassDetailSearchState;
+	onSearchChange?: (
+		updater: (prev: ClassDetailSearchState) => ClassDetailSearchState,
+	) => void;
 }) {
 	const cls = detail.class;
-	const teacher = cls.teacher;
-	const teacherEmail = teacher?.email.trim() ?? "";
-	const [tab, setTab] = useState<ClassTabId>("journey");
+	const [localSearch, setLocalSearch] = useState<ClassDetailSearchState>({});
+	const effectiveSearch = searchState ?? localSearch;
+	const tab: ClassTabId = effectiveSearch.tab ?? "journey";
+	// Giữ trạng thái điều hướng dự kiến đồng bộ để timer debounce Tab 3 không
+	// hủy nhầm lượt đổi tab/lọc loại đang chờ `_auth.beforeLoad`.
+	const pendingSearchRef = useRef<ClassDetailSearchState>(effectiveSearch);
+	const prevClassIdRef = useRef(cls.id);
+
+	useEffect(() => {
+		pendingSearchRef.current = effectiveSearch;
+	}, [effectiveSearch]);
+
+	useEffect(() => {
+		if (prevClassIdRef.current === cls.id) return;
+		prevClassIdRef.current = cls.id;
+		setLocalSearch({});
+		pendingSearchRef.current = searchState ?? {};
+	}, [cls.id, searchState]);
+
+	const updateSearch = useCallback(
+		(updater: (prev: ClassDetailSearchState) => ClassDetailSearchState) => {
+			pendingSearchRef.current = buildClassDetailSearch(
+				updater(pendingSearchRef.current),
+			);
+			if (onSearchChange) {
+				onSearchChange(updater);
+			} else {
+				setLocalSearch((prev) => buildClassDetailSearch(updater(prev)));
+			}
+		},
+		[onSearchChange],
+	);
+
+	const handleTabChange = useCallback(
+		(nextId: string) => {
+			const nextTab = nextId as ClassTabId;
+			updateSearch(() => (nextTab === "journey" ? {} : { tab: nextTab }));
+		},
+		[updateSearch],
+	);
+
+	const handleGoToJourney = useCallback(() => {
+		handleTabChange("journey");
+	}, [handleTabChange]);
+
+	const handleJourneyFilterChange = useCallback(
+		(next: JourneyFilter) => {
+			updateSearch((prev) => ({
+				...prev,
+				tab: "journey",
+				jf: next,
+			}));
+		},
+		[updateSearch],
+	);
+
+	const handleAssignmentsFilterChange = useCallback(
+		(next: AssignmentTabFilter) => {
+			updateSearch((prev) => ({
+				...prev,
+				tab: "assignments",
+				af: next,
+			}));
+		},
+		[updateSearch],
+	);
+
+	const handleMaterialKindChange = useCallback(
+		(next: MaterialKindFilter) => {
+			updateSearch((prev) => ({
+				...prev,
+				tab: "materials",
+				mk: next,
+			}));
+		},
+		[updateSearch],
+	);
+
+	const handleMaterialQueryChange = useCallback(
+		(next: string) => {
+			if ((pendingSearchRef.current.tab ?? "journey") !== "materials") {
+				return;
+			}
+			const pendingKind = pendingSearchRef.current.mk;
+			updateSearch((prev) => {
+				if ((prev.tab ?? "journey") !== "materials") return prev;
+				return {
+					...prev,
+					tab: "materials",
+					mk: pendingKind,
+					mq: next,
+				};
+			});
+		},
+		[updateSearch],
+	);
+
 	const stats = computeRingStats(detail);
+	const showBand = classTypeUsesBand(cls.type);
 	const statusLabel = CLASS_STATUS_LABEL[cls.status] ?? cls.status;
+	const isPaused = cls.status === "paused";
 
 	return (
 		<>
@@ -270,27 +375,22 @@ export function ClassDetailView({
 						{statusLabel}
 					</Badge>
 				</div>
-				{teacherEmail !== "" && (
-					<a
-						href={`mailto:${teacherEmail}`}
-						className={buttonVariants({ variant: "outline" })}
-					>
-						<MessageSquare aria-hidden="true" className="size-4" />
-						Nhắn giáo viên
-					</a>
-				)}
 			</header>
 
-			<ClassInfoCard
-				detail={detail}
-				todayISO={todayISO}
-				now={now}
-				held={stats.held}
-				totalSessions={stats.totalSessions}
-			/>
+			{isPaused && (
+				<div
+					data-testid="class-paused-banner"
+					className="mb-6 rounded-xl border bg-muted/50 px-5 py-3.5 text-foreground text-sm"
+				>
+					Lớp đang tạm dừng — lịch buổi học sắp tới tạm hoãn. Bạn vẫn có thể xem
+					lại buổi đã học, tài liệu và làm bài tập.
+				</div>
+			)}
+
+			<ClassInfoCard detail={detail} />
 
 			{/* Dải Ring số liệu (design StudentClassDetail): tiến độ vòng tròn
-			 * cho buổi học, chuyên cần, bài tập, band trung bình. */}
+			 * cho buổi học, chuyên cần, bài tập, và band/điểm trung bình. */}
 			<div className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
 				<RingStat
 					icon={BookOpen}
@@ -316,22 +416,39 @@ export function ClassDetailView({
 					label="Bài tập"
 					sub="Đã hoàn thành"
 				/>
-				<RingStat
-					icon={Target}
-					value={stats.averageBand ?? 0}
-					max={9}
-					display={
-						stats.averageBand != null ? stats.averageBand.toFixed(1) : "—"
-					}
-					label="Band trung bình"
-					sub={`Trên ${stats.gradedCount} bài đã chấm`}
-				/>
+				{showBand ? (
+					<RingStat
+						icon={Target}
+						value={stats.averageBand ?? 0}
+						max={9}
+						display={
+							stats.averageBand != null ? stats.averageBand.toFixed(1) : "—"
+						}
+						label="Band trung bình"
+						sub={`Trên ${stats.gradedCount} bài đã chấm`}
+					/>
+				) : (
+					<RingStat
+						icon={Target}
+						value={stats.averageCommunicationScore ?? 0}
+						max={100}
+						display={
+							stats.averageCommunicationScore != null
+								? formatCommunicationScore(
+										Math.round(stats.averageCommunicationScore),
+									)
+								: "—"
+						}
+						label="Điểm trung bình"
+						sub={`Trên ${stats.commGradedCount} bài đã chấm`}
+					/>
+				)}
 			</div>
 
 			<Tabs
 				tabs={CLASS_TABS}
 				active={tab}
-				onChange={(id) => setTab(id as ClassTabId)}
+				onChange={handleTabChange}
 				ariaLabel="Mục của lớp học"
 				testIdPrefix="class-tab"
 			/>
@@ -341,21 +458,40 @@ export function ClassDetailView({
 					<section>
 						<h2 className="sr-only">Buổi học</h2>
 						<ClassLessonList
+							classId={cls.id}
+							classType={cls.type}
+							isPaused={isPaused}
 							lessons={detail.lessons}
+							syllabus={detail.syllabus}
+							assignments={detail.assignments}
 							todayISO={todayISO}
 							now={now}
+							filter={effectiveSearch.jf ?? "all"}
+							onFilterChange={handleJourneyFilterChange}
 						/>
 					</section>
 				)}
 				{tab === "assignments" && (
-					<ClassAssignmentTable
+					<ClassAssignmentsTab
+						key={cls.id}
 						assignments={detail.assignments}
+						classType={cls.type}
 						todayISO={todayISO}
 						nowMs={now.getTime()}
+						filter={effectiveSearch.af ?? "all"}
+						onFilterChange={handleAssignmentsFilterChange}
+						onGoToJourney={handleGoToJourney}
 					/>
 				)}
-				{tab === "syllabus" && <SyllabusTab detail={detail} />}
-				{tab === "classmates" && <ClassmatesTab classId={cls.id} />}
+				{tab === "materials" && (
+					<ClassMaterialsTab
+						classId={cls.id}
+						kindFilter={effectiveSearch.mk ?? "all"}
+						query={effectiveSearch.mq ?? ""}
+						onKindFilterChange={handleMaterialKindChange}
+						onQueryChange={handleMaterialQueryChange}
+					/>
+				)}
 			</div>
 		</>
 	);

@@ -11,8 +11,13 @@ import {
 	type LibraryPartDto,
 	type LibraryPartInput,
 	type LibrarySkill,
+	type LibraryTestDetail,
 	validateTestReady,
 } from "@teacher-os/api/library-contracts";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { buttonVariants } from "@teacher-os/ui/components/web-kit/button";
 import { Card } from "@teacher-os/ui/components/web-kit/card";
 import { Check, Eye } from "lucide-react";
@@ -141,7 +146,25 @@ function EditTestRoute() {
 						headerFromDetail(updated),
 					).nextValue,
 			);
-			void refresh();
+			queryClient.setQueryData<LibraryTestDetail>(
+				["admin", "library", "test", testId],
+				(prev) =>
+					prev
+						? {
+								...prev,
+								title: updated.title,
+								description: updated.description,
+								timeLimitSeconds: updated.timeLimitSeconds,
+								collection: updated.collection,
+								testGroup: updated.testGroup,
+								updatedAt: updated.updatedAt,
+							}
+						: updated,
+			);
+			void queryClient.invalidateQueries({
+				queryKey: ["admin", "library", "tests"],
+				refetchType: "none",
+			});
 		},
 		onError: (error) => {
 			if (error instanceof Error && error.message === "invalid") return;
@@ -367,8 +390,22 @@ function EditTestRoute() {
 	const statusMutation = useMutation({
 		mutationFn: (status: "draft" | "ready") =>
 			setLibraryTestStatus(testId, status),
-		onSuccess: async () => {
-			await refresh();
+		onSuccess: (updated) => {
+			queryClient.setQueryData<LibraryTestDetail>(
+				["admin", "library", "test", testId],
+				(prev) =>
+					prev
+						? {
+								...prev,
+								status: updated.status,
+								updatedAt: updated.updatedAt,
+							}
+						: updated,
+			);
+			void queryClient.invalidateQueries({
+				queryKey: ["admin", "library", "tests"],
+				refetchType: "none",
+			});
 		},
 		onError: (error) => {
 			// Lý do NOT_READY hiển thị trong PublishBar từ error payload.
@@ -465,19 +502,20 @@ function EditTestRoute() {
 						? "Bộ đề không tồn tại hoặc đã bị xóa."
 						: "Không tải được bộ đề. Vui lòng thử lại."}
 				</p>
-				<div className="flex gap-2">
+				<div className="flex flex-wrap items-center gap-2">
 					<button
 						type="button"
-						className={buttonVariants({ variant: "outline", size: "sm" })}
+						className={buttonVariants({ variant: "outline" })}
 						onClick={() => void query.refetch()}
 					>
 						Thử lại
 					</button>
 					<Link
 						to="/library/tests"
-						className={buttonVariants({ variant: "ghost", size: "sm" })}
+						className={backButtonVariants({ size: "compact" })}
 					>
-						← Thư viện đề
+						<BackButtonIcon />
+						Thư viện đề
 					</Link>
 				</div>
 			</section>
@@ -508,11 +546,12 @@ function EditTestRoute() {
 			<div>
 				<Link
 					to="/library/tests"
-					className="text-muted-foreground text-sm underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+					className={backButtonVariants({ className: "mb-3" })}
 				>
-					← Thư viện đề
+					<BackButtonIcon />
+					Thư viện đề
 				</Link>
-				<h1 className="mt-2 font-semibold text-xl">{detail.title}</h1>
+				<h1 className="font-semibold text-xl">{detail.title}</h1>
 				<p className="text-muted-foreground text-sm">
 					{skill === "reading" ? "Reading" : "Listening"} ·{" "}
 					{formatTimeLimit(detail.timeLimitSeconds)}

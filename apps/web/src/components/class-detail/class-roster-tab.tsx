@@ -1,4 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
+import { classTypeUsesBand } from "@teacher-os/api/contracts";
+import { canManageClassStatus } from "@teacher-os/auth/role";
+import { AlertTriangle } from "lucide-react";
 import { useState } from "react";
 import { ResendInviteButton } from "@/components/students/pending-invite-callout";
 import { Avatar } from "@/components/ui/avatar";
@@ -95,10 +98,22 @@ export function ClassRosterTab({
 }: ClassRosterTabProps) {
 	const navigate = useNavigate();
 	const [confirmAction, setConfirmAction] = useState<{
-		type: "activate" | "delete";
+		type: "activate" | "delete" | "remove";
 		enrollmentId: string;
 		studentName: string;
+		debt?: RosterDebt;
 	} | null>(null);
+
+	const isPaused = cls.status === "paused";
+	const showTargetBand = classTypeUsesBand(cls.type);
+	const canManageRoster = canManageClassStatus(data.viewer?.role ?? "teacher");
+	const hasOtherActiveClass = (studentId: string) =>
+		data.enrollments.some(
+			(e) =>
+				e.studentId === studentId &&
+				e.status === "active" &&
+				data.classes.some((c) => c.id === e.classId && c.status !== "paused"),
+		);
 
 	const activeStudents = cls.studentIds
 		.map(studentById)
@@ -115,18 +130,26 @@ export function ClassRosterTab({
 		<>
 			<Card className="p-0">
 				<DataTable
-					headers={[
-						"Học viên",
-						"Đăng ký",
-						"Band mục tiêu",
-						"Học phí",
-						"Thao tác",
-					]}
+					headers={
+						showTargetBand
+							? ["Học viên", "Đăng ký", "Band mục tiêu", "Học phí", "Thao tác"]
+							: ["Học viên", "Đăng ký", "Học phí", "Thao tác"]
+					}
 					emptyMessage="Chưa có học viên nào trong lớp."
 					rows={rosterEntries.map(({ student: s, isInvited }) => {
+						const targetStatus = isInvited ? "invited" : "active";
 						const en = data.enrollments.find(
-							(e) => e.classId === cls.id && e.studentId === s.id,
+							(e) =>
+								e.classId === cls.id &&
+								e.studentId === s.id &&
+								e.status === targetStatus,
 						);
+						const debt = rosterDebt.get(s.id);
+						const showResendInvite =
+							Boolean(s.email) && (isInvited || s.portalLinked === false);
+						const showInvitedActions = isInvited && Boolean(en);
+						const showRemoveActive =
+							!isInvited && Boolean(en) && canManageRoster;
 						return {
 							onClick: () =>
 								navigate({
@@ -156,16 +179,18 @@ export function ClassRosterTab({
 								// chỉ có targetBand) → hiện band mục tiêu, không bịa band
 								// hiện tại.
 								// #625: Hiện "—" trần khi học viên chưa đặt mục tiêu (targetBand là "—" hoặc rỗng)
-								<RosterTargetBandCell key="b" targetBand={s.targetBand} />,
+								...(showTargetBand
+									? [<RosterTargetBandCell key="b" targetBand={s.targetBand} />]
+									: []),
 								<RosterTuitionCell
 									key="fee"
-									debt={rosterDebt.get(s.id)}
+									debt={debt}
 									isInvited={isInvited}
 								/>,
-								(isInvited && en) ||
-								(Boolean(s.email) && s.portalLinked === false) ? (
+								showResendInvite || showInvitedActions || showRemoveActive ? (
 									// biome-ignore lint/a11y/noStaticElementInteractions: wrapper chỉ stopPropagation để nút bấm không kích hoạt điều hướng của row
 									<div
+										key="act"
 										className="flex flex-wrap items-center gap-2"
 										onClick={(e) => e.stopPropagation()}
 										onKeyDown={(e) => {
@@ -173,24 +198,26 @@ export function ClassRosterTab({
 												e.stopPropagation();
 										}}
 									>
-										{Boolean(s.email) &&
-											(isInvited || s.portalLinked === false) && (
-												<ResendInviteButton
-													target={{
-														kind: "student",
-														studentId: s.id,
-														...(isInvited && en ? { enrollmentId: en.id } : {}),
-														recipientLabel: s.email,
-													}}
-													compact
-												/>
-											)}
+										{showResendInvite && (
+											<ResendInviteButton
+												target={{
+													kind: "student",
+													studentId: s.id,
+													...(isInvited && en ? { enrollmentId: en.id } : {}),
+													recipientLabel: s.email,
+												}}
+												compact
+												disabled={
+													isPaused && (isInvited || !hasOtherActiveClass(s.id))
+												}
+											/>
+										)}
 										{isInvited && en && (
 											<>
 												<Button
 													size="sm"
 													variant="secondary"
-													disabled={busy}
+													disabled={busy || isPaused}
 													onClick={() =>
 														setConfirmAction({
 															type: "activate",
@@ -201,22 +228,42 @@ export function ClassRosterTab({
 												>
 													Kích hoạt
 												</Button>
-												<Button
-													size="sm"
-													variant="secondary"
-													className="text-danger hover:text-danger"
-													disabled={busy}
-													onClick={() =>
-														setConfirmAction({
-															type: "delete",
-															enrollmentId: en.id,
-															studentName: s.name,
-														})
-													}
-												>
-													Hủy lời mời
-												</Button>
+												{canManageRoster && (
+													<Button
+														size="sm"
+														variant="secondary"
+														className="text-danger hover:text-danger"
+														disabled={busy}
+														onClick={() =>
+															setConfirmAction({
+																type: "delete",
+																enrollmentId: en.id,
+																studentName: s.name,
+															})
+														}
+													>
+														Hủy lời mời
+													</Button>
+												)}
 											</>
+										)}
+										{showRemoveActive && en && (
+											<Button
+												size="sm"
+												variant="secondary"
+												className="text-danger hover:text-danger"
+												disabled={busy}
+												onClick={() =>
+													setConfirmAction({
+														type: "remove",
+														enrollmentId: en.id,
+														studentName: s.name,
+														debt,
+													})
+												}
+											>
+												Xóa khỏi lớp
+											</Button>
 										)}
 									</div>
 								) : (
@@ -234,14 +281,38 @@ export function ClassRosterTab({
 				title={
 					confirmAction?.type === "activate"
 						? "Kích hoạt học viên?"
-						: "Hủy lời mời tham gia lớp?"
+						: confirmAction?.type === "remove"
+							? "Xóa học viên khỏi lớp?"
+							: "Hủy lời mời tham gia lớp?"
 				}
 			>
 				<p className="text-muted-foreground text-sm">
 					{confirmAction?.type === "activate"
 						? `Học viên "${confirmAction.studentName}" sẽ chuyển sang trạng thái Đang học và được tạo gói học cùng lịch các buổi học trong lớp.`
-						: `Học viên "${confirmAction?.studentName}" sẽ bị xóa khỏi danh sách mời của lớp này. Bạn có thể mời lại sau.`}
+						: confirmAction?.type === "remove"
+							? `Học viên "${confirmAction.studentName}" sẽ được đưa ra khỏi lớp "${cls.name}". Các buổi chưa điểm danh và bài tập chưa nộp sẽ được dọn khỏi lịch; các buổi đã học/điểm danh, bài đã nộp và hồ sơ học viên vẫn được giữ lại. Bạn có thể thêm lại học viên vào lớp này sau.`
+							: `Học viên "${confirmAction?.studentName}" sẽ bị xóa khỏi danh sách mời của lớp này. Bạn có thể mời lại sau.`}
 				</p>
+				{confirmAction?.type === "remove" &&
+					confirmAction.debt &&
+					confirmAction.debt.status !== "paid" &&
+					confirmAction.debt.outstanding > 0 && (
+						<div className="mt-3 flex items-start gap-2 rounded-md border border-warn/50 bg-warn-soft p-3 text-sm">
+							<AlertTriangle
+								className="mt-0.5 size-4 shrink-0 text-warn"
+								aria-hidden="true"
+							/>
+							<p className="text-foreground">
+								Học viên này hiện còn học phí chưa thu:{" "}
+								<span className="font-semibold tabular-nums">
+									{formatRemainingVND(confirmAction.debt.outstanding)}
+								</span>
+								. Hóa đơn và lịch sử thanh toán vẫn được giữ nguyên trong{" "}
+								<span className="font-medium">Sổ công nợ</span> và{" "}
+								<span className="font-medium">Doanh thu</span>.
+							</p>
+						</div>
+					)}
 				<div className="mt-4 flex justify-end gap-2 border-border border-t border-solid pt-4">
 					<Button
 						variant="secondary"
@@ -255,26 +326,32 @@ export function ClassRosterTab({
 						variant={confirmAction?.type === "activate" ? "primary" : "danger"}
 						size="sm"
 						disabled={busy}
-						onClick={() => {
+						onClick={async () => {
 							if (!confirmAction) return;
 							const { type, enrollmentId } = confirmAction;
-							setConfirmAction(null);
 							if (type === "activate") {
-								void run(
+								await run(
 									enrollmentId,
 									{ type: "activate-enrollment", enrollmentId },
 									"Đã kích hoạt học viên vào lớp.",
 								);
 							} else {
-								void run(
+								await run(
 									enrollmentId,
 									{ type: "delete-enrollment", enrollmentId },
-									"Đã hủy lời mời tham gia lớp.",
+									type === "remove"
+										? "Đã xóa học viên khỏi lớp."
+										: "Đã hủy lời mời tham gia lớp.",
 								);
 							}
+							setConfirmAction(null);
 						}}
 					>
-						{confirmAction?.type === "activate" ? "Kích hoạt" : "Hủy lời mời"}
+						{confirmAction?.type === "activate"
+							? "Kích hoạt"
+							: confirmAction?.type === "remove"
+								? "Xóa khỏi lớp"
+								: "Hủy lời mời"}
 					</Button>
 				</div>
 			</Modal>

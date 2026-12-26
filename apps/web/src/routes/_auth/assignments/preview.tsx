@@ -1,4 +1,10 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { isAssignmentImageUrl } from "@teacher-os/api/contracts";
+import { isLibraryImageBasedType } from "@teacher-os/api/library-contracts";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { useState } from "react";
 import { wordCount } from "@/components/assignments/assignment-presets";
 import { PreviewQuizSimulation } from "@/components/assignments/preview-quiz-simulation";
@@ -15,6 +21,10 @@ import {
 import { buildQuizSim } from "@/lib/assignment-quiz-sim";
 import { useData } from "@/lib/data-store";
 import type { AssignmentPrompt } from "@/lib/mock-data";
+import {
+	assignmentPromptAudioUrl,
+	assignmentTempAudioUrl,
+} from "@/lib/repos/assignment-audio";
 import { useQuizSimulation } from "@/lib/use-quiz-simulation";
 
 export const Route = createFileRoute("/_auth/assignments/preview")({
@@ -46,14 +56,39 @@ function previewDraftFromPrompt(p: AssignmentPrompt): PreviewDraft {
 		cueTopic: p.cueTopic,
 		cuePoints: p.cuePoints,
 		audioName: p.audioName,
+		hasSavedAudio: Boolean(p.hasAudio || p.audioUrl?.trim()),
+		savedPromptId: p.id,
 		imageUrl: p.imageUrl,
 		optionBank: p.optionBank,
+		wordBank: p.wordBank ?? [],
 		items: p.questions,
 		writing: p.writing ?? null,
 	};
 }
 
-export function PreviewAssignmentRoute() {
+/**
+ * Đề reading thông thường giữ nguyên ảnh minh hoạ hợp lệ (`https://`,
+ * `/public/library-images/...`, `/study-pack-images/...`); URL `https://` còn
+ * sót khi giáo viên chuyển từ dạng `diagram`/`map` sang non-reading/non-image
+ * phải bị lọc bỏ ở preview draft (#269).
+ */
+function sanitizeComposerDraftImageUrl(draft: PreviewDraft): PreviewDraft {
+	const raw = draft.imageUrl?.trim() ?? "";
+	if (!raw) return draft;
+	const skillId = draft.skill ?? "writing";
+	const typeId = draft.type ?? draft.genre ?? "discuss";
+	const hasImageBasedType =
+		isLibraryImageBasedType(skillId, typeId) ||
+		(draft.items ?? []).some(
+			(item) =>
+				Boolean(item.type) && isLibraryImageBasedType(skillId, item.type ?? ""),
+		);
+	if (hasImageBasedType) return draft;
+	if (skillId === "reading" && isAssignmentImageUrl(raw)) return draft;
+	return { ...draft, imageUrl: "" };
+}
+
+function PreviewAssignmentRoute() {
 	const navigate = useNavigate();
 	const { id } = Route.useSearch();
 	const { data } = useData();
@@ -65,7 +100,24 @@ export function PreviewAssignmentRoute() {
 	// Read without clearing: reloading the preview keeps working; the create
 	// page consumes (takes) the snapshot on its own mount.
 	const [storageDraft] = useState(() => readPreviewDraft());
-	const draft = bankPrompt ? previewDraftFromPrompt(bankPrompt) : storageDraft;
+	const draft = bankPrompt
+		? previewDraftFromPrompt(bankPrompt)
+		: storageDraft
+			? sanitizeComposerDraftImageUrl(storageDraft)
+			: null;
+	const savedAudioPromptId =
+		bankPrompt?.id ?? draft?.savedPromptId ?? draft?.promptId;
+	const previewAudioSrc = draft
+		? typeof draft.audioFileId === "string" &&
+			draft.audioFileId.trim().length > 0
+			? assignmentTempAudioUrl(draft.audioFileId.trim())
+			: draft.audioFileId !== null && draft.hasSavedAudio && savedAudioPromptId
+				? assignmentPromptAudioUrl(savedAudioPromptId)
+				: null
+		: null;
+	const previewHasAudio = Boolean(
+		previewAudioSrc || (draft?.hasSavedAudio && draft?.audioFileId !== null),
+	);
 	const [answer, setAnswer] = useState("");
 	// Simulation chỉ tồn tại với đề auto-graded (reading/listening) có items —
 	// resolver/gating khớp khối isAuto của StudentPreviewPaper. simKey là
@@ -135,12 +187,10 @@ export function PreviewAssignmentRoute() {
 		<div className="max-w-3xl">
 			<nav
 				aria-label="Breadcrumb"
-				className="mb-3 flex items-center gap-2 text-muted-foreground text-xs"
+				className="mb-4 flex flex-wrap items-center gap-2 text-muted-foreground text-sm"
 			>
-				<Link
-					to="/assignments"
-					className="underline-offset-[3px] transition-colors hover:text-primary hover:underline"
-				>
+				<Link to="/assignments" className={backButtonVariants()}>
+					<BackButtonIcon />
 					Bài tập
 				</Link>
 				{!bankPrompt && (
@@ -156,7 +206,7 @@ export function PreviewAssignmentRoute() {
 										: undefined,
 								})
 							}
-							className="underline-offset-[3px] transition-colors hover:text-primary hover:underline"
+							className="inline-flex min-h-10 items-center rounded-md px-2.5 text-foreground text-sm underline-offset-4 transition-colors hover:bg-accent hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 						>
 							{draft.promptId ? "Chỉnh sửa" : "Tạo mới"}
 						</button>
@@ -232,9 +282,12 @@ export function PreviewAssignmentRoute() {
 						onEssayChange={quiz.onEssayChange}
 						onSubmit={quiz.submit}
 						onReset={quiz.reset}
+						resetCount={quiz.resetCount}
+						audioSrc={previewAudioSrc}
 					/>
 				) : (
 					<StudentPreviewPaper
+						promptId={bankPrompt?.id ?? draft.promptId}
 						task={draft.task}
 						genre={draft.genre}
 						skill={draft.skill}
@@ -248,9 +301,14 @@ export function PreviewAssignmentRoute() {
 						status={draft.status}
 						passage={draft.passage}
 						intro={draft.intro}
+						cueTopic={draft.cueTopic}
+						cuePoints={draft.cuePoints}
 						audioName={draft.audioName}
+						audioSrc={previewAudioSrc}
+						hasAudio={previewHasAudio}
 						imageUrl={draft.imageUrl}
 						optionBank={draft.optionBank}
+						wordBank={draft.wordBank}
 						items={draft.items}
 						writing={draft.writing ?? null}
 					/>

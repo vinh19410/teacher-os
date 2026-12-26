@@ -3,10 +3,16 @@ import {
 	ASSIGNMENT_IMAGE_BASED_TYPES,
 	ASSIGNMENT_OPTION_BANK_MAX,
 	ASSIGNMENT_OPTION_BANK_TYPES,
+	ASSIGNMENT_OTHER_LABEL,
+	ASSIGNMENT_OTHER_TYPE,
+	ASSIGNMENT_PART_TYPES,
 	type AssignmentQuestion,
 	type AssignmentSkill,
 	isImageBasedType,
 	isOptionBankable,
+	isOtherPart,
+	LIBRARY_ANSWER_CHOICES,
+	otherPartOf,
 } from "@teacher-os/api/contracts";
 
 export type SkillId = AssignmentSkill;
@@ -49,6 +55,7 @@ export const KIND: Record<string, AnswerKind> = {
 	info: "letter",
 	ynng: "ynng",
 	mcq: "mcq4",
+	mcq_many: "letter",
 	note: "text",
 	shortans: "text",
 	diagram: "text",
@@ -56,6 +63,9 @@ export const KIND: Record<string, AnswerKind> = {
 	sentend: "letter",
 	tablecomp: "text",
 	features: "letter",
+	match_names: "letter",
+	matching: "letter",
+	fill_blank: "text",
 	flowchart: "text",
 	form: "text",
 	mcq1: "mcq3",
@@ -68,6 +78,7 @@ export const KIND: Record<string, AnswerKind> = {
 	match: "letter",
 	gap: "text",
 	transform: "text",
+	classify: "letter",
 };
 
 /**
@@ -88,6 +99,13 @@ export const TYPE_HINTS: Record<string, string> = {
 		"Nối thông tin với đúng đối tượng. Chọn đáp án từ Ngân hàng lựa chọn bên dưới.",
 	sentend:
 		"Hoàn thành câu với phần kết đúng. Chọn đáp án từ Ngân hàng lựa chọn bên dưới.",
+	mcq_many: "Chọn nhiều đáp án đúng từ danh sách lựa chọn A–H.",
+	match_names:
+		"Nối mỗi phát biểu với đúng tên trong Ngân hàng lựa chọn bên dưới.",
+	matching: "Nối mỗi mục với đúng lựa chọn trong Ngân hàng lựa chọn bên dưới.",
+	fill_blank: "Điền vào chỗ trống. KHÔNG QUÁ BA TỪ VÀ/HOẶC SỐ · lấy từ bài đọc",
+	classify:
+		"Nghe (nếu có audio) và kéo thả hoặc chọn từng từ đặt vào đúng cột phân loại.",
 };
 
 /**
@@ -130,7 +148,16 @@ export function bankLabel(kind: AnswerKind, index: number): string {
 	return ASSIGNMENT_ANSWER_CHOICES[kind][index] ?? "";
 }
 
-export const SKILLS: SkillPreset[] = [
+/**
+ * Extended positional label for library option banks up to 20 items
+ * (`A–T` for letter kinds, `i–xx` for roman headings).
+ */
+export function extendedBankLabel(kind: AnswerKind, index: number): string {
+	if (kind !== "letter" && kind !== "roman") return "";
+	return LIBRARY_ANSWER_CHOICES[kind][index] ?? "";
+}
+
+const STANDARD_SKILLS: SkillPreset[] = [
 	{
 		id: "writing",
 		name: "Writing",
@@ -141,7 +168,7 @@ export const SKILLS: SkillPreset[] = [
 		parts: [
 			{
 				id: "task1",
-				label: "Task 1 · 150 từ",
+				label: "Bài 1 · 150 từ",
 				spec: "Academic · 150 từ · 20 phút",
 				help: "Mô tả biểu đồ, bảng, bản đồ hoặc quy trình. Ảnh biểu đồ chưa đính trong bản này.",
 				types: [
@@ -153,7 +180,7 @@ export const SKILLS: SkillPreset[] = [
 			},
 			{
 				id: "task2",
-				label: "Task 2 · 250 từ",
+				label: "Bài 2 · 250 từ",
 				spec: "Academic · 250 từ · 40 phút",
 				help: "Học viên thấy đúng đoạn văn này. Không cần đính ảnh cho Task 2.",
 				types: [
@@ -185,6 +212,7 @@ export const SKILLS: SkillPreset[] = [
 					{ id: "note", label: "Note completion" },
 					{ id: "shortans", label: "Short-answer questions" },
 					{ id: "diagram", label: "Diagram label completion" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 			{
@@ -199,6 +227,7 @@ export const SKILLS: SkillPreset[] = [
 					{ id: "summary", label: "Summary completion" },
 					{ id: "sentend", label: "Matching sentence endings" },
 					{ id: "tablecomp", label: "Table completion" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 			{
@@ -209,9 +238,10 @@ export const SKILLS: SkillPreset[] = [
 				qStart: 27,
 				types: [
 					{ id: "ynng", label: "Yes / No / NG" },
-					{ id: "mcq", label: "Multiple choice" },
+					{ id: "mcq", label: "Trắc nghiệm" },
 					{ id: "features", label: "Matching features" },
 					{ id: "flowchart", label: "Flow-chart completion" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 		],
@@ -232,7 +262,8 @@ export const SKILLS: SkillPreset[] = [
 				qStart: 1,
 				types: [
 					{ id: "form", label: "Form completion" },
-					{ id: "mcq1", label: "Multiple choice" },
+					{ id: "mcq1", label: "Trắc nghiệm" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 			{
@@ -244,17 +275,19 @@ export const SKILLS: SkillPreset[] = [
 				types: [
 					{ id: "map", label: "Map labelling" },
 					{ id: "match2", label: "Matching" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 			{
 				id: "s3",
 				label: "Section 3",
 				spec: "Section 3 · ~10 phút",
-				help: "Thảo luận học thuật. Multiple choice và flowchart hay gặp. Đáp án khóa để chấm tự động.",
+				help: "Thảo luận học thuật. Trắc nghiệm và lưu đồ hay gặp. Đáp án khóa để chấm tự động.",
 				qStart: 21,
 				types: [
-					{ id: "mcq3", label: "Multiple choice" },
+					{ id: "mcq3", label: "Trắc nghiệm" },
 					{ id: "flow", label: "Flow-chart" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 			{
@@ -266,6 +299,7 @@ export const SKILLS: SkillPreset[] = [
 				types: [
 					{ id: "notes", label: "Note completion" },
 					{ id: "sent4", label: "Sentence completion" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 		],
@@ -326,9 +360,10 @@ export const SKILLS: SkillPreset[] = [
 				help: "Bài tập ngữ pháp tự chấm. Câu điền từ dùng ____ để đánh dấu chỗ trống; câu viết lại có thể để nguyên câu gốc.",
 				qStart: 1,
 				types: [
-					{ id: "mcq", label: "Multiple choice" },
+					{ id: "mcq", label: "Trắc nghiệm" },
 					{ id: "gap", label: "Gap-fill" },
 					{ id: "transform", label: "Sentence transformation" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 		],
@@ -348,14 +383,63 @@ export const SKILLS: SkillPreset[] = [
 				help: "Bài tập từ vựng tự chấm. Dạng nối từ khóa đáp án từ Ngân hàng lựa chọn A–H; câu điền từ dùng ____.",
 				qStart: 1,
 				types: [
-					{ id: "mcq", label: "Multiple choice" },
+					{ id: "mcq", label: "Trắc nghiệm" },
 					{ id: "match", label: "Matching" },
 					{ id: "gap", label: "Gap-fill" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 		],
 	},
 ];
+
+const OTHER_PART_HELP: Record<SkillId, string> = {
+	writing:
+		"Dùng khi đề không thuộc Bài 1 hoặc Bài 2. Học viên thấy đúng đề này.",
+	reading:
+		"Dùng khi bài đọc không theo Passage 1–3. Đáp án khóa để chấm tự động.",
+	listening:
+		"Dùng khi bài nghe không theo Section 1–4. Đáp án khóa để chấm tự động.",
+	speaking:
+		"Dùng khi đề nói không theo Part 1–3. Học viên trả lời nói, không viết essay.",
+	grammar:
+		"Bài tập ngữ pháp không theo dạng có sẵn. Đáp án khóa để chấm tự động.",
+	vocabulary:
+		"Bài tập từ vựng không theo dạng có sẵn. Đáp án khóa để chấm tự động.",
+};
+
+/** Thêm chip "Khác" ở cuối hàng dạng của mọi phần và cuối hàng phần. */
+function withOtherOption(skill: SkillPreset): SkillPreset {
+	const other = { id: ASSIGNMENT_OTHER_TYPE, label: ASSIGNMENT_OTHER_LABEL };
+	const labels = new Map(
+		skill.parts.flatMap((part) =>
+			part.types.map((type) => [type.id, type.label] as const),
+		),
+	);
+	const otherPart = otherPartOf(skill.id);
+	const autoGraded = isAutoSkill(skill.id);
+	return {
+		...skill,
+		parts: [
+			...skill.parts.map((part) => ({
+				...part,
+				types: [...part.types, other],
+			})),
+			{
+				id: otherPart,
+				label: ASSIGNMENT_OTHER_LABEL,
+				spec: autoGraded ? `${skill.name} · Tự chấm` : skill.name,
+				help: OTHER_PART_HELP[skill.id],
+				...(autoGraded ? { qStart: 1 } : {}),
+				types: (ASSIGNMENT_PART_TYPES[skill.id].types[otherPart] ?? []).map(
+					(id) => ({ id, label: labels.get(id) ?? ASSIGNMENT_OTHER_LABEL }),
+				),
+			},
+		],
+	};
+}
+
+export const SKILLS: SkillPreset[] = STANDARD_SKILLS.map(withOtherOption);
 
 const fallbackSkill = SKILLS[0];
 
@@ -383,6 +467,15 @@ export function selectedTypeOf(
 	const part = partOf(skillId, partId);
 	return part.types.find((type) => type.id === typeId) ?? null;
 }
+/**
+ * Dạng chọn sẵn khi giáo viên đổi sang một phần. Writing để trống vì giáo viên
+ * phải tự chọn dạng đề; phần "Khác" thì đã là một lựa chọn rõ ràng.
+ */
+export function defaultTypeIdOf(skillId: string, partId: string): string {
+	if (isOtherPart(partId)) return ASSIGNMENT_OTHER_TYPE;
+	if (skillId === "writing") return "";
+	return partOf(skillId, partId).types[0].id;
+}
 export function kindOf(typeId: string): AnswerKind {
 	return KIND[typeId] ?? "text";
 }
@@ -401,6 +494,15 @@ export function answerChoices(kind: AnswerKind): readonly string[] | null {
 	return kind === "text" ? null : ASSIGNMENT_ANSWER_CHOICES[kind];
 }
 export function emptyItem(typeId: string): QuestionItem {
+	if (typeId === "mcq_many") {
+		return {
+			stem: "",
+			opts: ["", "", "", "", ""],
+			answer: "",
+			alts: "",
+			pin: null,
+		};
+	}
 	const kind = kindOf(typeId);
 	return {
 		stem: "",
@@ -428,6 +530,7 @@ export function emptyComposer(skillId: string, typeId: string) {
 		audioName: "",
 		imageUrl: "",
 		optionBank: [],
+		wordBank: [],
 		note: "",
 		items: isAutoSkill(skillId) ? [emptyItem(typeId)] : [],
 		writing: null,

@@ -114,4 +114,48 @@ describe("assignment-test-preview-draft (phase-04 Task 4.1)", () => {
 		store.failNextWrites();
 		expect(() => saveTestPreviewDraft(fullDraft(), null, store)).not.toThrow();
 	});
+
+	test("giữ nguyên note, wordBank, cueTopic và cuePoints qua vòng round-trip cho đề Speaking", () => {
+		const store = fakeStorage();
+		saveTestPreviewDraft(
+			{
+				test: {
+					title: "Speaking Mock Test",
+					skill: "speaking",
+					timeLimitSeconds: null,
+					collection: "",
+					testGroup: "",
+				},
+				parts: [
+					{
+						part: "part2",
+						label: "Part 2",
+						qStartOverride: null,
+						promptId: "sp-p2",
+						type: "place",
+						title: "Favorite Park",
+						intro: "<p>Speak for 2 minutes.</p>",
+						passage: "",
+						prompt: "",
+						audioName: "",
+						optionBank: [],
+						note: "<p>Answer key: Hidden model script.</p>",
+						wordBank: ["lush greenery", "unwind after work"],
+						cueTopic: "a park you enjoy visiting",
+						cuePoints: "where it is\nwhy you like it",
+						items: [],
+					},
+				],
+			},
+			null,
+			store,
+		);
+		const loaded = loadTestPreviewDraft(store) as TestPreviewDraft | null;
+		expect(loaded?.parts[0]?.wordBank).toEqual([
+			"lush greenery",
+			"unwind after work",
+		]);
+		expect(loaded?.parts[0]?.cueTopic).toBe("a park you enjoy visiting");
+		expect(loaded?.parts[0]?.note).toContain("Answer key:");
+	});
 });

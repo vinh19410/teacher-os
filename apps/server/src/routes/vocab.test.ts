@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import {
 	VOCAB_DURATION_MAX_MS,
@@ -20,10 +21,9 @@ import { ensureDeckCards } from "../lib/vocab-provision";
 import type { SessionUser } from "../session";
 
 const STUDENT_ORIGIN = "http://localhost:8003";
-const MIGRATIONS_DIR = new URL(
-	"../../../../packages/db/src/migrations",
-	import.meta.url,
-).pathname;
+const MIGRATIONS_DIR = fileURLToPath(
+	new URL("../../../../packages/db/src/migrations", import.meta.url).href,
+);
 
 interface MemoryMediaStore extends MediaStore {
 	objects: Map<string, { bytes: Uint8Array; contentType: string }>;
@@ -333,11 +333,16 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			{
 				deckId: "deck-1",
 				title: "Environment Vocab",
+				lessonNumber: null,
 				className: "IELTS 6.5",
 				source: "class",
+				groupId: null,
+				groupName: null,
+				courseId: null,
 				total: 3,
 				newCount: 3,
 				dueCount: 0,
+				levelDistribution: [0, 0, 0, 0, 0],
 			},
 		]);
 	});
@@ -561,7 +566,17 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 		let res = await app.request("/api/student/vocab/overview", {
 			headers: { "x-test-user": "studentA" },
 		});
-		let overview = vocabOverviewSchema.parse(await res.json());
+		let raw = (await res.json()) as Record<string, unknown>;
+		expect(raw.streakDays).toEqual([
+			false,
+			false,
+			false,
+			false,
+			false,
+			true,
+			false,
+		]);
+		let overview = vocabOverviewSchema.parse(raw);
 		expect(overview.streak).toBe(1);
 
 		// 2) Add log today -> streak = 2
@@ -581,7 +596,17 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 		res = await app.request("/api/student/vocab/overview", {
 			headers: { "x-test-user": "studentA" },
 		});
-		overview = vocabOverviewSchema.parse(await res.json());
+		raw = (await res.json()) as Record<string, unknown>;
+		expect(raw.streakDays).toEqual([
+			false,
+			false,
+			false,
+			false,
+			false,
+			true,
+			true,
+		]);
+		overview = vocabOverviewSchema.parse(raw);
 		expect(overview.streak).toBe(2);
 		expect(overview.retention).toBe(50);
 
@@ -616,7 +641,17 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 		res = await app.request("/api/student/vocab/overview", {
 			headers: { "x-test-user": "studentA" },
 		});
-		overview = vocabOverviewSchema.parse(await res.json());
+		raw = (await res.json()) as Record<string, unknown>;
+		expect(raw.streakDays).toEqual([
+			false,
+			false,
+			false,
+			false,
+			true,
+			false,
+			false,
+		]);
+		overview = vocabOverviewSchema.parse(raw);
 		expect(overview.streak).toBe(0);
 		expect(overview.dueCount).toBe(1);
 		// card1 is due in +3 days -> forecast[3] = 1, overdue card2 excluded from forecast
@@ -674,7 +709,21 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			headers: { "x-test-user": "studentA" },
 		});
 		expect(res.status).toBe(200);
-		const overview = vocabOverviewSchema.parse(await res.json());
+		const raw = (await res.json()) as {
+			levelDistribution?: number[];
+			decks?: Array<{ levelDistribution?: number[] }>;
+		};
+		expect(raw.decks?.[0]?.levelDistribution).toBeDefined();
+		const deckSum = [0, 0, 0, 0, 0];
+		for (const d of raw.decks ?? []) {
+			expect(Array.isArray(d.levelDistribution)).toBe(true);
+			expect(d.levelDistribution).toHaveLength(5);
+			for (let idx = 0; idx < 5; idx++) {
+				deckSum[idx] = (deckSum[idx] ?? 0) + (d.levelDistribution?.[idx] ?? 0);
+			}
+		}
+		expect(deckSum).toEqual(raw.levelDistribution);
+		const overview = vocabOverviewSchema.parse(raw);
 
 		expect(overview.learnedCount).toBe(
 			dbRows.filter((c) => c.level >= 2).length,
@@ -768,6 +817,7 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			);
 			expect(proxyRes.status).toBe(200);
 			expect(proxyRes.headers.get("Content-Type")).toBe("audio/mpeg");
+			expect(proxyRes.headers.get("Accept-Ranges")).toBe("bytes");
 			expect(proxyRes.headers.get("Cache-Control")).toBe(
 				"private, max-age=86400",
 			);
@@ -776,6 +826,43 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			expect(Array.from(buf)).toEqual([0xff, 0xfb, 0x90, 0x64]);
 			expect(fetchSpy).toHaveBeenCalledTimes(2);
 
+			// Range 206 on remote audio proxy
+			fetchSpy.mockImplementationOnce(
+				async () =>
+					new Response(mp3Bytes, {
+						status: 200,
+						headers: { "content-type": "audio/mpeg" },
+					}),
+			);
+			const proxyRangeRes = await appWithoutStore.request(
+				"/api/student/vocab/audio/w-remote",
+				{
+					headers: {
+						"x-test-user": "studentA",
+						Range: "bytes=1-2",
+					},
+				},
+			);
+			expect(proxyRangeRes.status).toBe(206);
+			expect(proxyRangeRes.headers.get("Accept-Ranges")).toBe("bytes");
+			expect(proxyRangeRes.headers.get("Content-Range")).toBe("bytes 1-2/4");
+			expect(
+				Array.from(new Uint8Array(await proxyRangeRes.arrayBuffer())),
+			).toEqual([0xfb, 0x90]);
+
+			// R2 audio supports Accept-Ranges: bytes & Range 206
+			const r2FullRes = await app.request("/api/student/vocab/audio/w-1", {
+				headers: { "x-test-user": "studentA" },
+			});
+			expect(r2FullRes.status).toBe(200);
+			expect(r2FullRes.headers.get("Accept-Ranges")).toBe("bytes");
+
+			const r2RangeRes = await app.request("/api/student/vocab/audio/w-1", {
+				headers: { "x-test-user": "studentA", Range: "bytes=0-1" },
+			});
+			expect(r2RangeRes.status).toBe(206);
+			expect(r2RangeRes.headers.get("Content-Range")).toBe("bytes 0-1/4");
+
 			// Missing store on a word with audioKey still returns 503
 			const keyWithoutStoreRes = await appWithoutStore.request(
 				"/api/student/vocab/audio/w-1",
@@ -783,10 +870,14 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			);
 			expect(keyWithoutStoreRes.status).toBe(503);
 
-			// Upstream 500 -> 404 AUDIO_NOT_FOUND
-			fetchSpy.mockImplementationOnce(
-				async () => new Response("Internal Server Error", { status: 500 }),
-			);
+			// Upstream 500 (including bounded single retry) -> 404 AUDIO_NOT_FOUND
+			fetchSpy
+				.mockImplementationOnce(
+					async () => new Response("Internal Server Error", { status: 500 }),
+				)
+				.mockImplementationOnce(
+					async () => new Response("Internal Server Error", { status: 500 }),
+				);
 			const failRes = await appWithoutStore.request(
 				"/api/student/vocab/audio/w-remote",
 				{ headers: { "x-test-user": "studentA" } },
@@ -938,6 +1029,7 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 				deckId: "deck-indep-1",
 				title: "TOEIC 600 Independent",
 				wordCount: 2,
+				groupName: null,
 				note: "Ôn trước thứ 7 nhé",
 				createdAt: "2026-10-19T01:00:00.000Z",
 			},
@@ -946,6 +1038,7 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 				deckId: "deck-indep-2",
 				title: "Academic Collocations",
 				wordCount: 1,
+				groupName: null,
 				note: "Đọc thêm",
 				createdAt: "2026-10-19T02:00:00.000Z",
 			},
@@ -1053,11 +1146,16 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 		expect(indepOverviewDeck).toEqual({
 			deckId: "deck-indep-1",
 			title: "TOEIC 600 Independent",
+			lessonNumber: null,
 			className: "",
 			source: "suggested",
+			groupId: null,
+			groupName: null,
+			courseId: null,
 			total: 2,
 			newCount: 2,
 			dueCount: 0,
+			levelDistribution: [0, 0, 0, 0, 0],
 		});
 		expect(ov2.suggestions.map((s) => s.id)).toEqual(["sug-a-2"]);
 
@@ -1376,10 +1474,15 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 		expect(sessionData.deck).toEqual({
 			id: "libdeck-366-1",
 			title: "Bài 1: Môi trường (15 từ)",
+			lessonNumber: null,
+			topic: null,
 			lang: "en",
 		});
 		expect(sessionData.cards).toHaveLength(15);
 		expect(sessionData.cards[0]?.wordId).toBe("libword-366-1");
+		expect(sessionData.cards[0]?.entryType).toBe("word");
+		expect(sessionData.cards[0]?.pos).toBe("n");
+		expect(sessionData.cards[0]?.example).toBe("Example sentence 1");
 		expect(sessionData.cards[0]?.hasAudio).toBe(true);
 		expect(sessionData.cards[1]?.hasAudio).toBe(false);
 		// Same-course fallback included "libword-366-b1" since pool had <20 words
@@ -1472,6 +1575,9 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			await answerRes.json(),
 		);
 		expect(answerBody.card.level).toBe(2);
+		expect(answerBody.card.entryType).toBe("word");
+		expect(answerBody.card.pos).toBe("n");
+		expect(answerBody.card.example).toBe("Example sentence 1");
 
 		// 8) Overview now includes libdeck-366-1 with source='library' and className='IELTS Academic Reading'
 		const postOvRes = await app.request("/api/student/vocab/overview", {
@@ -1483,11 +1589,16 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			{
 				deckId: "libdeck-366-1",
 				title: "Bài 1: Môi trường (15 từ)",
+				lessonNumber: null,
 				className: "IELTS Academic Reading",
 				source: "library",
+				groupId: null,
+				groupName: null,
+				courseId: "libcourse-366",
 				total: 15,
 				newCount: 14,
 				dueCount: 0,
+				levelDistribution: [0, 1, 0, 0, 0],
 			},
 		]);
 
@@ -1497,5 +1608,750 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			{ headers: { "x-test-user": "studentZero" } },
 		);
 		expect(nullAudioRes.status).toBe(404);
+	});
+
+	test("session-data, learn-commit, and answer expose lessonNumber, topic, entryType, pos, and example on org decks", async () => {
+		const deckId = "deck-meta-1";
+		const nowDate = new Date("2026-10-15T00:00:00Z");
+		await libsql.insert(schema.vocabDeck).values({
+			id: deckId,
+			orgId: "org-1",
+			classId: "class-enrolled",
+			title: "Lesson 3: Collocations",
+			lessonNumber: 3,
+			topic: "Academic Writing",
+			lang: "en",
+			createdAt: nowDate,
+			updatedAt: nowDate,
+		});
+		await libsql.insert(schema.vocabWord).values([
+			{
+				id: "w-meta-1",
+				deckId,
+				word: "mitigate",
+				entryType: "word",
+				ipa: "/ˈmɪt.ɪ.ɡeɪt/",
+				pos: "v",
+				translation: "giảm thiểu",
+				example: "Policies can mitigate climate risk.",
+				sortOrder: 0,
+			},
+			{
+				id: "w-meta-2",
+				deckId,
+				word: "in the long run",
+				entryType: "chunk",
+				ipa: null,
+				pos: "phrase",
+				translation: "về lâu dài",
+				example: "In the long run, consistency matters.",
+				sortOrder: 1,
+			},
+		]);
+
+		const sessionRes = await app.request(
+			`/api/student/vocab/decks/${deckId}/session-data`,
+			{ headers: { "x-test-user": "studentA" } },
+		);
+		expect(sessionRes.status).toBe(200);
+		const sessionData = vocabSessionDataSchema.parse(await sessionRes.json());
+		expect(sessionData.deck).toEqual({
+			id: deckId,
+			title: "Lesson 3: Collocations",
+			lessonNumber: 3,
+			topic: "Academic Writing",
+			lang: "en",
+		});
+		expect(sessionData.cards).toHaveLength(2);
+		expect(sessionData.cards[0]).toMatchObject({
+			word: "mitigate",
+			entryType: "word",
+			pos: "v",
+			example: "Policies can mitigate climate risk.",
+		});
+		expect(sessionData.cards[1]).toMatchObject({
+			word: "in the long run",
+			entryType: "chunk",
+			pos: "phrase",
+			example: "In the long run, consistency matters.",
+		});
+
+		const chunkCard = sessionData.cards[1];
+		if (!chunkCard) throw new Error("expected chunk card");
+		const learnRes = await app.request("/api/student/vocab/learn-commit", {
+			method: "POST",
+			headers: headersFor("studentA"),
+			body: JSON.stringify({
+				clientLogId: crypto.randomUUID(),
+				cardId: chunkCard.id,
+				gradeGood: true,
+				durationMs: 950,
+			}),
+		});
+		expect(learnRes.status).toBe(200);
+		const learnBody = vocabCardMutationResponseSchema.parse(
+			await learnRes.json(),
+		);
+		expect(learnBody.card).toMatchObject({
+			id: chunkCard.id,
+			entryType: "chunk",
+			pos: "phrase",
+			example: "In the long run, consistency matters.",
+		});
+
+		await libsql
+			.update(schema.vocabCard)
+			.set({ dueAt: Date.now() - 5000 })
+			.where(eq(schema.vocabCard.id, chunkCard.id));
+
+		const answerRes = await app.request("/api/student/vocab/answer", {
+			method: "POST",
+			headers: headersFor("studentA"),
+			body: JSON.stringify({
+				clientLogId: crypto.randomUUID(),
+				cardId: chunkCard.id,
+				correct: true,
+				durationMs: 800,
+			}),
+		});
+		expect(answerRes.status).toBe(200);
+		const answerBody = vocabCardMutationResponseSchema.parse(
+			await answerRes.json(),
+		);
+		expect(answerBody.card).toMatchObject({
+			id: chunkCard.id,
+			level: 2,
+			entryType: "chunk",
+			pos: "phrase",
+			example: "In the long run, consistency matters.",
+		});
+	});
+
+	test("student vocab image endpoint & session-data expose hasImage/synonyms, enforce IDOR/allowlist/magic bytes, and proxy library pictureUrl (#1149)", async () => {
+		const pngHeader = new Uint8Array([
+			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+			0x49, 0x48, 0x44, 0x52,
+		]);
+		const deckId = "deck-img-syn-1";
+		const nowDate = new Date("2026-10-16T00:00:00Z");
+		await libsql.insert(schema.vocabDeck).values({
+			id: deckId,
+			orgId: "org-1",
+			classId: "class-enrolled",
+			title: "Deck Image & Synonyms",
+			lang: "en",
+			createdAt: nowDate,
+			updatedAt: nowDate,
+		});
+		const r2ImageKey = "vocab-img/org-1/w-img-r2/uuid-1";
+		mediaStore.objects.set(r2ImageKey, {
+			bytes: pngHeader,
+			contentType: "image/png",
+		});
+
+		await libsql.insert(schema.vocabWord).values([
+			{
+				id: "w-img-r2",
+				deckId,
+				word: "resilient",
+				translation: "kiên cường",
+				imageKey: r2ImageKey,
+				synonyms: JSON.stringify(["tough", "adaptable"]),
+				sortOrder: 0,
+			},
+			{
+				id: "w-img-proxy",
+				deckId,
+				word: "teacher",
+				translation: "giáo viên",
+				imageUrl:
+					"https://mochien3.1-api.mochidemy.com/public/images/question/teacher.png",
+				sortOrder: 1,
+			},
+			{
+				id: "w-img-evil",
+				deckId,
+				word: "blocked",
+				translation: "bị chặn",
+				imageUrl: "https://evil.example.com/pic.png",
+				sortOrder: 2,
+			},
+		]);
+
+		// Un-enrolled class deck for IDOR check
+		await libsql.insert(schema.vocabDeck).values({
+			id: "deck-img-foreign",
+			orgId: "org-1",
+			classId: "class-other",
+			title: "Other Class Deck",
+			lang: "en",
+			createdAt: nowDate,
+			updatedAt: nowDate,
+		});
+		await libsql.insert(schema.vocabWord).values({
+			id: "w-img-foreign",
+			deckId: "deck-img-foreign",
+			word: "secret",
+			translation: "bí mật",
+			imageKey: r2ImageKey,
+			sortOrder: 0,
+		});
+
+		// 1) Session-data includes hasImage and synonyms
+		const sessionRes = await app.request(
+			`/api/student/vocab/decks/${deckId}/session-data`,
+			{ headers: { "x-test-user": "studentA" } },
+		);
+		expect(sessionRes.status).toBe(200);
+		const sessionData = vocabSessionDataSchema.parse(await sessionRes.json());
+		expect(sessionData.cards[0]).toMatchObject({
+			wordId: "w-img-r2",
+			hasAudio: false,
+			hasImage: true,
+			synonyms: ["tough", "adaptable"],
+		});
+		expect(sessionData.cards[1]).toMatchObject({
+			wordId: "w-img-proxy",
+			hasImage: true,
+			synonyms: [],
+		});
+
+		// 2) Student serves R2 image and enforces IDOR (404 on foreign or un-enrolled deck)
+		const r2Res = await app.request("/api/student/vocab/image/w-img-r2", {
+			headers: { "x-test-user": "studentA" },
+		});
+		expect(r2Res.status).toBe(200);
+		expect(r2Res.headers.get("Content-Type")).toBe("image/png");
+		expect(new Uint8Array(await r2Res.arrayBuffer())).toEqual(pngHeader);
+
+		const foreignRes = await app.request(
+			"/api/student/vocab/image/w-img-foreign",
+			{ headers: { "x-test-user": "studentA" } },
+		);
+		expect(foreignRes.status).toBe(404);
+
+		// 3) Student proxies allowlisted imageUrl (incl. Mochi JPEG/GIF bytes labeled as PNG), blocks HTML/SVG/evil hosts
+		const jpegHeader = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
+		const gif89Header = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]);
+		const htmlPayload = new TextEncoder().encode("<html>bad</html>");
+		const fetchSpy = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementationOnce(
+				async () =>
+					new Response(pngHeader, {
+						status: 200,
+						headers: { "content-type": "image/png" },
+					}),
+			)
+			.mockImplementationOnce(
+				async () =>
+					new Response(jpegHeader, {
+						status: 200,
+						headers: { "content-type": "image/png" },
+					}),
+			)
+			.mockImplementationOnce(
+				async () =>
+					new Response(gif89Header, {
+						status: 200,
+						headers: { "content-type": "image/png" },
+					}),
+			)
+			.mockImplementationOnce(
+				async () =>
+					new Response(htmlPayload, {
+						status: 200,
+						headers: { "content-type": "image/png" },
+					}),
+			)
+			.mockImplementationOnce(
+				async () =>
+					new Response("<svg></svg>", {
+						status: 200,
+						headers: { "content-type": "image/svg+xml" },
+					}),
+			);
+		try {
+			const proxyRes = await app.request(
+				"/api/student/vocab/image/w-img-proxy",
+				{ headers: { "x-test-user": "studentA" } },
+			);
+			expect(proxyRes.status).toBe(200);
+			expect(proxyRes.headers.get("Content-Type")).toBe("image/png");
+
+			// Mochi JPEG bytes labeled as image/png -> 200 with detected image/jpeg
+			const jpegAsPngRes = await app.request(
+				"/api/student/vocab/image/w-img-proxy",
+				{ headers: { "x-test-user": "studentA" } },
+			);
+			expect(jpegAsPngRes.status).toBe(200);
+			expect(jpegAsPngRes.headers.get("Content-Type")).toBe("image/jpeg");
+
+			// Mochi GIF89a bytes labeled as image/png -> 200 with detected image/gif
+			const gifAsPngRes = await app.request(
+				"/api/student/vocab/image/w-img-proxy",
+				{ headers: { "x-test-user": "studentA" } },
+			);
+			expect(gifAsPngRes.status).toBe(200);
+			expect(gifAsPngRes.headers.get("Content-Type")).toBe("image/gif");
+
+			// HTML disguised as image/png rejected -> 404
+			const htmlAsPngRes = await app.request(
+				"/api/student/vocab/image/w-img-proxy",
+				{ headers: { "x-test-user": "studentA" } },
+			);
+			expect(htmlAsPngRes.status).toBe(404);
+
+			// SVG upstream rejected -> 404
+			const svgRes = await app.request("/api/student/vocab/image/w-img-proxy", {
+				headers: { "x-test-user": "studentA" },
+			});
+			expect(svgRes.status).toBe(404);
+
+			// Non-allowlisted host -> 404 without calling fetch
+			const evilRes = await app.request("/api/student/vocab/image/w-img-evil", {
+				headers: { "x-test-user": "studentA" },
+			});
+			expect(evilRes.status).toBe(404);
+			expect(fetchSpy).toHaveBeenCalledTimes(5);
+		} finally {
+			fetchSpy.mockRestore();
+		}
+
+		// 4) Library word with pictureUrl (already provisioned card for studentZero from previous test or direct insert)
+		await libsql
+			.update(schema.vocabLibraryWord)
+			.set({
+				pictureUrl:
+					"https://mochien3.1-api.mochidemy.com/public/images/question/eco1.png",
+			})
+			.where(eq(schema.vocabLibraryWord.id, "libword-366-1"));
+
+		const libSessionRes = await app.request(
+			"/api/student/vocab/decks/libdeck-366-1/session-data",
+			{ headers: { "x-test-user": "studentZero" } },
+		);
+		const libSession = vocabSessionDataSchema.parse(await libSessionRes.json());
+		expect(libSession.cards[0]?.hasImage).toBe(true);
+		expect(libSession.cards[0]?.synonyms).toEqual([]);
+
+		const libFetchSpy = vi.spyOn(globalThis, "fetch").mockImplementationOnce(
+			async () =>
+				new Response(pngHeader, {
+					status: 200,
+					headers: { "content-type": "image/png" },
+				}),
+		);
+		try {
+			const libImgRes = await app.request(
+				"/api/student/vocab/image/libword-366-1",
+				{ headers: { "x-test-user": "studentZero" } },
+			);
+			expect(libImgRes.status).toBe(200);
+		} finally {
+			libFetchSpy.mockRestore();
+		}
+	});
+
+	test("student overview exposes groupId/groupName on class & suggested decks and nulls dangling or cross-org group references", async () => {
+		await libsql
+			.insert(schema.organization)
+			.values({ id: "org-foreign-ov", name: "Foreign Overview Org" })
+			.onConflictDoNothing();
+		await libsql.insert(schema.vocabGroup).values([
+			{
+				id: "grp-ov-1",
+				orgId: "org-1",
+				name: "IELTS Speaking",
+				normalizedName: "ielts speaking",
+			},
+			{
+				id: "grp-ov-foreign",
+				orgId: "org-foreign-ov",
+				name: "Foreign Group",
+				normalizedName: "foreign group",
+			},
+		]);
+		await libsql.insert(schema.vocabDeck).values([
+			{
+				id: "deck-ov-grouped-class",
+				orgId: "org-1",
+				classId: "class-enrolled",
+				groupId: "grp-ov-1",
+				title: "Grouped Class Deck",
+				lang: "en",
+			},
+			{
+				id: "deck-ov-grouped-sug",
+				orgId: "org-1",
+				classId: null,
+				groupId: "grp-ov-1",
+				title: "Grouped Suggested Deck",
+				lang: "en",
+			},
+			{
+				id: "deck-ov-foreign-grp",
+				orgId: "org-1",
+				classId: "class-enrolled",
+				groupId: "grp-ov-foreign",
+				title: "Cross-Org Group Ref Deck",
+				lang: "en",
+			},
+		]);
+		await libsql.insert(schema.vocabSuggestion).values({
+			id: "sug-ov-grouped",
+			orgId: "org-1",
+			teacherId: "teacher-1",
+			studentId: "student-a",
+			deckId: "deck-ov-grouped-sug",
+			status: "pending",
+		});
+
+		try {
+			const res1 = await app.request("/api/student/vocab/overview", {
+				headers: { "x-test-user": "studentA" },
+			});
+			expect(res1.status).toBe(200);
+			const ov1 = vocabOverviewSchema.parse(await res1.json());
+
+			expect(
+				ov1.decks.find((d) => d.deckId === "deck-ov-grouped-class"),
+			).toMatchObject({
+				groupId: "grp-ov-1",
+				groupName: "IELTS Speaking",
+				courseId: null,
+			});
+			expect(
+				ov1.decks.find((d) => d.deckId === "deck-ov-foreign-grp"),
+			).toMatchObject({
+				groupId: null,
+				groupName: null,
+				courseId: null,
+			});
+			expect(
+				ov1.suggestions.find((s) => s.id === "sug-ov-grouped"),
+			).toMatchObject({
+				groupName: "IELTS Speaking",
+			});
+
+			// Accept grouped suggestion -> appears in decks with groupId + groupName
+			const acceptRes = await app.request(
+				"/api/student/vocab/suggestions/sug-ov-grouped/accept",
+				{
+					method: "POST",
+					headers: headersFor("studentA"),
+					body: JSON.stringify({}),
+				},
+			);
+			expect(acceptRes.status).toBe(200);
+
+			const res2 = await app.request("/api/student/vocab/overview", {
+				headers: { "x-test-user": "studentA" },
+			});
+			const ov2 = vocabOverviewSchema.parse(await res2.json());
+			expect(
+				ov2.decks.find((d) => d.deckId === "deck-ov-grouped-sug"),
+			).toMatchObject({
+				source: "suggested",
+				groupId: "grp-ov-1",
+				groupName: "IELTS Speaking",
+				courseId: null,
+			});
+		} finally {
+			await libsql
+				.delete(schema.vocabSuggestion)
+				.where(eq(schema.vocabSuggestion.id, "sug-ov-grouped"));
+			for (const dId of [
+				"deck-ov-grouped-class",
+				"deck-ov-grouped-sug",
+				"deck-ov-foreign-grp",
+			]) {
+				await libsql
+					.delete(schema.vocabDeck)
+					.where(eq(schema.vocabDeck.id, dId));
+			}
+			for (const gId of ["grp-ov-1", "grp-ov-foreign"]) {
+				await libsql
+					.delete(schema.vocabGroup)
+					.where(eq(schema.vocabGroup.id, gId));
+			}
+		}
+	});
+
+	test("ensureDeckCards skips redundant inserts on warm calls and only provisions newly added words", async () => {
+		const deckId = "deck-warm-check";
+		const deckCreatedAt = new Date("2026-10-02T00:00:00Z");
+		await libsql.insert(schema.vocabDeck).values({
+			id: deckId,
+			orgId: "org-1",
+			classId: "class-enrolled",
+			title: "Warm Check Deck",
+			lang: "en",
+			createdAt: deckCreatedAt,
+		});
+		await libsql.insert(schema.vocabWord).values([
+			{
+				id: "w-warm-1",
+				deckId,
+				word: "canopy",
+				translation: "tán cây",
+				sortOrder: 0,
+			},
+			{
+				id: "w-warm-2",
+				deckId,
+				word: "habitat",
+				translation: "môi trường sống",
+				sortOrder: 1,
+			},
+		]);
+
+		try {
+			const initial = await ensureDeckCards(
+				libsql,
+				"student-a",
+				"org-1",
+				deckId,
+			);
+			expect(initial).not.toBeNull();
+			expect(initial?.cards).toHaveLength(2);
+			expect(initial?.cards[0]?.state).toBe("new");
+
+			// Promote first card to review state to confirm warm call preserves existing state
+			const firstCard = initial?.cards[0];
+			if (!firstCard) throw new Error("expected first card");
+			await libsql
+				.update(schema.vocabCard)
+				.set({ state: "review", level: 3, dueAt: 1_800_000_000_000 })
+				.where(eq(schema.vocabCard.id, firstCard.id));
+
+			const warm = await ensureDeckCards(libsql, "student-a", "org-1", deckId);
+			expect(warm).not.toBeNull();
+			expect(warm?.cards).toHaveLength(2);
+			expect(warm?.cards[0]?.state).toBe("review");
+			expect(warm?.cards[0]?.level).toBe(3);
+
+			// Add a 3rd word -> ensureDeckCards provisions only the missing word with idx=2
+			await libsql.insert(schema.vocabWord).values({
+				id: "w-warm-3",
+				deckId,
+				word: "biodiversity",
+				translation: "đa dạng sinh học",
+				sortOrder: 2,
+			});
+
+			const updated = await ensureDeckCards(
+				libsql,
+				"student-a",
+				"org-1",
+				deckId,
+			);
+			expect(updated).not.toBeNull();
+			expect(updated?.cards).toHaveLength(3);
+			expect(updated?.cards[0]?.state).toBe("review");
+			expect(updated?.cards[0]?.level).toBe(3);
+			const extraCard = updated?.cards.find((c) => c.wordId === "w-warm-3");
+			expect(extraCard).toBeDefined();
+			expect(extraCard?.state).toBe("new");
+			expect(extraCard?.dueAt).toBe(deckCreatedAt.getTime());
+		} finally {
+			await libsql
+				.delete(schema.vocabDeck)
+				.where(eq(schema.vocabDeck.id, deckId));
+		}
+	});
+
+	test("LMS-FB-5 (#1178): GET /api/student/vocab/overview returns lessonNumber and orders decks by natural lesson order instead of createdAt", async () => {
+		const deckSpecs = [
+			{
+				id: "deck-fb5-18",
+				title: "Lesson 18 — Space",
+				lessonNumber: 18,
+				createdAt: new Date("2026-10-01T01:00:00Z"),
+			},
+			{
+				id: "deck-fb5-08",
+				title: "Lesson 08 — Health",
+				lessonNumber: 8,
+				createdAt: new Date("2026-10-01T02:00:00Z"),
+			},
+			{
+				id: "deck-fb5-11",
+				title: "Lesson 11 — Cities",
+				lessonNumber: 11,
+				createdAt: new Date("2026-10-01T03:00:00Z"),
+			},
+			{
+				id: "deck-fb5-03",
+				title: "Lesson 03 — Travel",
+				lessonNumber: 3,
+				createdAt: new Date("2026-10-01T04:00:00Z"),
+			},
+			{
+				id: "deck-fb5-null-05",
+				title: "Lesson 05 — Nature",
+				lessonNumber: null,
+				createdAt: new Date("2026-10-01T00:30:00Z"),
+			},
+		];
+
+		await libsql.insert(schema.vocabDeck).values(
+			deckSpecs.map((spec) => ({
+				id: spec.id,
+				orgId: "org-1",
+				classId: "class-enrolled",
+				title: spec.title,
+				lessonNumber: spec.lessonNumber,
+				lang: "en",
+				createdAt: spec.createdAt,
+			})),
+		);
+
+		try {
+			const res = await app.request("/api/student/vocab/overview", {
+				headers: { "x-test-user": "studentA" },
+			});
+			expect(res.status).toBe(200);
+			const body = vocabOverviewSchema.parse(await res.json());
+			const fb5Decks = body.decks.filter((d) =>
+				d.deckId.startsWith("deck-fb5-"),
+			);
+			expect(fb5Decks.map((d) => d.deckId)).toEqual([
+				"deck-fb5-03",
+				"deck-fb5-08",
+				"deck-fb5-11",
+				"deck-fb5-18",
+				"deck-fb5-null-05",
+			]);
+			expect(fb5Decks.map((d) => d.lessonNumber)).toEqual([3, 8, 11, 18, null]);
+		} finally {
+			for (const spec of deckSpecs) {
+				await libsql
+					.delete(schema.vocabDeck)
+					.where(eq(schema.vocabDeck.id, spec.id));
+			}
+		}
+	});
+
+	test("Student session-data, learn-commit, and answer always return paraphrasePairs array for org and library decks (STORY-4.1b)", async () => {
+		const deckId = "deck-paraphrase-student";
+		const pairsJson = JSON.stringify([
+			{ source: "increase sharply", target: "surge", note: "Writing Task 1" },
+		]);
+		await libsql.insert(schema.vocabDeck).values({
+			id: deckId,
+			orgId: "org-1",
+			classId: "class-enrolled",
+			title: "Paraphrase Deck",
+			lang: "en",
+		});
+		await libsql.insert(schema.vocabWord).values([
+			{
+				id: "w-para-with",
+				deckId,
+				word: "surge",
+				translation: "tăng vọt",
+				paraphrasePairs: pairsJson,
+				sortOrder: 0,
+			},
+			{
+				id: "w-para-empty",
+				deckId,
+				word: "steady",
+				translation: "ổn định",
+				paraphrasePairs: null,
+				sortOrder: 1,
+			},
+			{
+				id: "w-para-corrupt",
+				deckId,
+				word: "stable",
+				translation: "vững chắc",
+				paraphrasePairs: "{corrupt-json",
+				sortOrder: 2,
+			},
+		]);
+
+		try {
+			const res = await app.request(
+				`/api/student/vocab/decks/${deckId}/session-data`,
+				{ headers: { "x-test-user": "studentA" } },
+			);
+			expect(res.status).toBe(200);
+			const session = vocabSessionDataSchema.parse(await res.json());
+
+			const withCard = session.cards.find((c) => c.wordId === "w-para-with");
+			const emptyCard = session.cards.find((c) => c.wordId === "w-para-empty");
+			const corruptCard = session.cards.find(
+				(c) => c.wordId === "w-para-corrupt",
+			);
+
+			expect(withCard?.paraphrasePairs).toEqual([
+				{ source: "increase sharply", target: "surge", note: "Writing Task 1" },
+			]);
+			expect(emptyCard?.paraphrasePairs).toEqual([]);
+			expect(corruptCard?.paraphrasePairs).toEqual([]);
+
+			// learn-commit & answer preserve paraphrasePairs
+			const learnRes = await app.request("/api/student/vocab/learn-commit", {
+				method: "POST",
+				headers: headersFor("studentA"),
+				body: JSON.stringify({
+					clientLogId: crypto.randomUUID(),
+					cardId: withCard?.id ?? "",
+					gradeGood: true,
+					durationMs: 1200,
+				}),
+			});
+			expect(learnRes.status).toBe(200);
+			const learnBody = (await learnRes.json()) as {
+				card: { paraphrasePairs: unknown };
+			};
+			expect(learnBody.card.paraphrasePairs).toEqual([
+				{ source: "increase sharply", target: "surge", note: "Writing Task 1" },
+			]);
+
+			const answerRes = await app.request("/api/student/vocab/answer", {
+				method: "POST",
+				headers: headersFor("studentA"),
+				body: JSON.stringify({
+					clientLogId: crypto.randomUUID(),
+					cardId: withCard?.id ?? "",
+					correct: true,
+					durationMs: 900,
+				}),
+			});
+			expect(answerRes.status).toBe(200);
+			const answerBody = (await answerRes.json()) as {
+				card: { paraphrasePairs: unknown };
+			};
+			expect(answerBody.card.paraphrasePairs).toEqual([
+				{ source: "increase sharply", target: "surge", note: "Writing Task 1" },
+			]);
+
+			// Library deck card also returns paraphrasePairs array
+			await libsql
+				.update(schema.vocabLibraryWord)
+				.set({ paraphrasePairs: pairsJson })
+				.where(eq(schema.vocabLibraryWord.id, "libword-366-1"));
+			const libSessionRes = await app.request(
+				"/api/student/vocab/decks/libdeck-366-1/session-data",
+				{ headers: { "x-test-user": "studentZero" } },
+			);
+			const libSession = vocabSessionDataSchema.parse(
+				await libSessionRes.json(),
+			);
+			expect(libSession.cards[0]?.paraphrasePairs).toEqual([
+				{ source: "increase sharply", target: "surge", note: "Writing Task 1" },
+			]);
+		} finally {
+			await libsql
+				.update(schema.vocabLibraryWord)
+				.set({ paraphrasePairs: null })
+				.where(eq(schema.vocabLibraryWord.id, "libword-366-1"));
+			await libsql
+				.delete(schema.vocabDeck)
+				.where(eq(schema.vocabDeck.id, deckId));
+		}
 	});
 });

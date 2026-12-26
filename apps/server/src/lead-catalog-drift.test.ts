@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
 	LEAD_COURSE_GROUPS,
 	LEAD_COURSE_LABELS,
@@ -6,17 +7,17 @@ import {
 	LEAD_STUDY_MODE_LABELS,
 	LEAD_STUDY_MODES,
 } from "@teacher-os/api/lead-contracts";
+import { matchesLibraryAudioMagic } from "@teacher-os/api/lib/quiz-media";
 import {
 	placementContentSchema,
 	validatePlacementForPublish,
 } from "@teacher-os/api/placement-test-contracts";
 import { describe, expect, it } from "vitest";
 
-const profileHtmlPath = new URL(
-	"../../profile/public/index.html",
-	import.meta.url,
+const profileHtmlPath = fileURLToPath(
+	new URL("../../profile/public/index.html", import.meta.url).href,
 );
-const html = readFileSync(profileHtmlPath.pathname, "utf8");
+const html = readFileSync(profileHtmlPath, "utf8");
 
 function extractSelectValues(selectName: string): string[] {
 	const re = new RegExp(
@@ -61,19 +62,42 @@ describe("profile lead catalog drift (#506 phase 5)", () => {
 		}
 	});
 
-	it("placement-seed/questions.json khớp LEAD_COURSES và hợp lệ với validatePlacementForPublish khi gắn audioId (D6, D12)", () => {
-		const questionsPath = new URL(
-			"../../web/public/placement-seed/questions.json",
-			import.meta.url,
+	it("placement-seed/questions.json khớp LEAD_COURSES, đủ 6 clip MP3 Kokoro và hợp lệ với validatePlacementForPublish khi gắn audioId (#515, #721)", () => {
+		const questionsPath = fileURLToPath(
+			new URL("../../web/public/placement-seed/questions.json", import.meta.url)
+				.href,
 		);
-		const raw = JSON.parse(readFileSync(questionsPath.pathname, "utf8"));
+		const raw = JSON.parse(readFileSync(questionsPath, "utf8"));
 		const parsed = placementContentSchema.parse(raw);
 		expect(parsed.bands.length).toBeGreaterThan(0);
 		for (const band of parsed.bands) {
 			expect(LEAD_COURSES).toContain(band.course);
 		}
 		const withFakeAudio = structuredClone(parsed);
-		withFakeAudio.parts[1].clips.forEach((clip, idx) => {
+		const listeningPart = withFakeAudio.parts.find(
+			(
+				p,
+			): p is Extract<
+				(typeof withFakeAudio.parts)[number],
+				{ id: "listening" }
+			> => p.id === "listening",
+		);
+		expect(listeningPart?.clips.length).toBe(6);
+		listeningPart?.clips.forEach((clip, idx) => {
+			const clipPath = fileURLToPath(
+				new URL(
+					`../../web/public/placement-seed/${clip.id}.mp3`,
+					import.meta.url,
+				).href,
+			);
+			const buf = readFileSync(clipPath);
+			expect(
+				matchesLibraryAudioMagic(
+					"audio/mpeg",
+					new Uint8Array(buf.subarray(0, 64)),
+					buf.length,
+				),
+			).toBe(true);
 			clip.audioId = `00000000-0000-4000-8000-00000000000${idx + 1}`;
 		});
 		expect(validatePlacementForPublish(withFakeAudio)).toEqual([]);

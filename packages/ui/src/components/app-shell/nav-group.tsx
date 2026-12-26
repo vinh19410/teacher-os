@@ -25,6 +25,8 @@ export type NavItem = {
 	href: string;
 	/** false = ẩn item khi route chưa tồn tại (flag theo phase). Mặc định hiện. */
 	enabled?: boolean;
+	/** Badge trạng thái nhỏ ở bên phải nhãn (vd. "Chưa làm"). */
+	badge?: ReactNode;
 	children?: NavChild[];
 };
 
@@ -36,6 +38,9 @@ export type ShellLinkProps = {
 	href: string;
 	className?: string;
 	"aria-current"?: "page" | undefined;
+	"aria-label"?: string;
+	"data-testid"?: string;
+	title?: string;
 	onClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
 	children: ReactNode;
 };
@@ -47,6 +52,9 @@ function DefaultShellLink({
 	href,
 	className,
 	"aria-current": ariaCurrent,
+	"aria-label": ariaLabel,
+	"data-testid": dataTestId,
+	title,
 	onClick,
 	children,
 }: ShellLinkProps) {
@@ -55,6 +63,9 @@ function DefaultShellLink({
 			href={href}
 			className={className}
 			aria-current={ariaCurrent}
+			aria-label={ariaLabel}
+			data-testid={dataTestId}
+			title={title}
 			onClick={onClick}
 		>
 			{children}
@@ -63,6 +74,11 @@ function DefaultShellLink({
 }
 
 const ShellLinkContext = createContext<ShellLinkComponent>(DefaultShellLink);
+
+/** Lấy link component của shell (mặc định <a> thuần khi ngoài ShellLinkProvider). */
+export function useShellLink(): ShellLinkComponent {
+	return useContext(ShellLinkContext);
+}
 
 /** Cung cấp link component cho toàn bộ nav (web/student bọc router link). */
 export function ShellLinkProvider({
@@ -101,7 +117,7 @@ function NavEntry({
 	collapsed: boolean;
 }) {
 	const Link = useContext(ShellLinkContext);
-	const { key, label, icon: Icon, href, children } = item;
+	const { key, label, icon: Icon, href, badge, children } = item;
 	// Đang trong mục này (kể cả đang ở trang con) → highlight cha + mở nhóm.
 	const inSection = activeKey === key || activeKey.startsWith(`${key}/`);
 	const [open, setOpen] = useState(inSection);
@@ -118,6 +134,9 @@ function NavEntry({
 				>
 					<Icon aria-hidden="true" />
 					<span className={cn("truncate", labelCls)}>{label}</span>
+					{badge && !collapsed ? (
+						<span className="ml-auto shrink-0">{badge}</span>
+					) : null}
 				</Link>
 			</li>
 		);

@@ -7,6 +7,7 @@
  * user row, expiry checked) plus test-only user/session inserts.
  */
 
+import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import type { KernelSnapshot } from "@teacher-os/api/contracts";
 import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
@@ -33,19 +34,18 @@ import {
 	syllabusLesson,
 	syllabusModule,
 } from "@teacher-os/db/schema/syllabus";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { buildApp, type Db } from "./app";
 import { backfillStudyPackTargetsForStudent } from "./lib/study-pack-assign";
 import { generateScheduleLessons } from "./routes/kernel";
 
 const CORS_ORIGIN = "http://localhost:8001";
-const MIGRATIONS_DIR = new URL(
-	"../../../packages/db/src/migrations",
-	import.meta.url,
-).pathname;
+const MIGRATIONS_DIR = fileURLToPath(
+	new URL("../../../packages/db/src/migrations", import.meta.url).href,
+);
 
 interface TestSession {
 	userId: string;
@@ -67,10 +67,11 @@ function findEnrollment(
 async function createTestApp(overrides?: {
 	mailer?: Mailer;
 	studentOrigin?: string;
+	appOrigin?: string;
 }) {
 	const client = createClient({ url: "file::memory:" });
 	const libsql = drizzle(client, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const db = libsql as unknown as Db;
 
 	async function getSessionUser(headers: Headers) {
@@ -453,11 +454,12 @@ describe("class type + structured schedule (create-class modal)", () => {
 		return t.call("/api/classes", { session, method: "POST", body });
 	}
 
-	test("communication class persists type and skills='[]'", async () => {
+	test("communication class persists type, skills='[]', and normalizes level=''", async () => {
 		const res = await postClass({
 			...baseBody,
 			name: "Giao tiếp sáng",
 			type: "communication",
+			level: "Band 7.0",
 			skills: [],
 		});
 		expect(res.status).toBe(201);
@@ -467,6 +469,7 @@ describe("class type + structured schedule (create-class modal)", () => {
 			.where(eq(classTable.name, "Giao tiếp sáng"));
 		expect(row?.type).toBe("communication");
 		expect(row?.skills).toBe("[]");
+		expect(row?.level).toBe("");
 	});
 
 	test("schedule missing days or legacy free-text string is 400", async () => {
@@ -1822,7 +1825,7 @@ describe("syllabus tree and nested binding", () => {
 				name: "Giao tiếp ok",
 				type: "communication",
 				skills: [],
-				level: "",
+				level: "Band 7.0",
 				description: "",
 				totalLessons: 0,
 			},
@@ -1832,6 +1835,7 @@ describe("syllabus tree and nested binding", () => {
 		const sy = snapshot.syllabi.find((row) => row.name === "Giao tiếp ok");
 		expect(sy?.type).toBe("communication");
 		expect(sy?.skills).toEqual([]);
+		expect(sy?.level).toBe("");
 	});
 
 	test("module edit under a foreign syllabus is 404", async () => {
@@ -4992,6 +4996,38 @@ describe("student package minimums (issue #115)", () => {
 		expect(res.status).toBe(201);
 	});
 
+	test("POST /api/students stores entryScore, exposes it in the snapshot, and rejects values over 50 chars", async () => {
+		const res = await t.call("/api/students", {
+			session,
+			method: "POST",
+			body: { name: "HV điểm đầu vào", entryScore: "  7.0 IELTS  " },
+		});
+		expect(res.status).toBe(201);
+		const { id } = (await res.json()) as { id: string };
+		const snapshot = await t.kernel(session);
+		expect(snapshot.students.find((s) => s.id === id)?.entryScore).toBe(
+			"7.0 IELTS",
+		);
+
+		const blank = await t.call("/api/students", {
+			session,
+			method: "POST",
+			body: { name: "HV không điểm" },
+		});
+		const { id: blankId } = (await blank.json()) as { id: string };
+		expect(
+			(await t.kernel(session)).students.find((s) => s.id === blankId)
+				?.entryScore,
+		).toBe("");
+
+		const tooLong = await t.call("/api/students", {
+			session,
+			method: "POST",
+			body: { name: "HV quá dài", entryScore: "x".repeat(51) },
+		});
+		expect(tooLong.status).toBe(400);
+	});
+
 	test("GET /api/students route remains active and returns 200", async () => {
 		const res = await t.call("/api/students", {
 			session,
@@ -5767,6 +5803,7 @@ describe("assignment prompt bank (issue #202)", () => {
 			cueTopic: "",
 			cuePoints: "",
 			audioName: "section2.mp3",
+			audioUrl: "https://www.listenaminute.com/s/section2.mp3",
 			optionBank: ["Reception", "Cafe", "Gym"],
 			questions: [
 				{ stem: "Q11", opts: null, answer: "A", alts: "" },
@@ -6417,6 +6454,94 @@ describe("assignment prompt bank (issue #202)", () => {
 			});
 			expect(edited?.questions[1]).toMatchObject({ type: null });
 		});
+
+		test("answerSet survives snapshot round-trip and resending snapshot questions on a locked prompt stays 200", async () => {
+			const post = await t.call("/api/assignments/prompts", {
+				session: orgA,
+				method: "POST",
+				body: bankBody({
+					part: "p1",
+					type: "note",
+					title: "Reading answerSet round-trip",
+					optionBank: [],
+					questions: [
+						{
+							stem: "Choose TWO benefits — slot 1",
+							opts: ["A", "B", "C", "D"],
+							answer: "A",
+							alts: "",
+							answerSet: "set-bikes",
+						},
+						{
+							stem: "Choose TWO benefits — slot 2",
+							opts: ["A", "B", "C", "D"],
+							answer: "C",
+							alts: "",
+							answerSet: "set-bikes",
+						},
+						{
+							stem: "Regular note ____ question",
+							opts: null,
+							answer: "river",
+							alts: "",
+						},
+					],
+				}),
+			});
+			expect(post.status).toBe(201);
+			const { id } = (await post.json()) as { id: string };
+			const row = (await t.kernel(orgA)).assignmentPrompts.find(
+				(r) => r.id === id,
+			);
+			expect(row?.questions).toHaveLength(3);
+			expect(row?.questions[0]?.answerSet).toBe("set-bikes");
+			expect(row?.questions[1]?.answerSet).toBe("set-bikes");
+			expect("answerSet" in (row?.questions[2] ?? {})).toBe(false);
+
+			// Seed a submitted quiz attempt linked to this prompt so content-lock is active.
+			const orgId = await t.orgIdOf(orgA);
+			const clsId = await t.createClass(orgA, "Lock Round-Trip Class");
+			const stuId = await t.addActiveStudent(orgA, "Học viên Lock", {
+				classId: clsId,
+			});
+			const caId = crypto.randomUUID();
+			await t.db.insert(schema.classAssignment).values({
+				id: caId,
+				orgId,
+				classId: clsId,
+				promptId: id,
+				title: "Locked assignment",
+				due: "2099-01-01",
+			});
+			await t.db.insert(schema.quizAttempt).values({
+				id: crypto.randomUUID(),
+				orgId,
+				assignmentId: caId,
+				studentId: stuId,
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify(row?.questions ?? []),
+				answers: "{}",
+			});
+
+			// Resend snapshot questions (which carry type: null, pin: null) with a title rename.
+			const rename = await t.call(`/api/assignments/prompts/${id}`, {
+				session: orgA,
+				method: "PATCH",
+				body: {
+					title: "Renamed title",
+					questions: row?.questions,
+				},
+			});
+			expect(rename.status).toBe(200);
+			const after = (await t.kernel(orgA)).assignmentPrompts.find(
+				(r) => r.id === id,
+			);
+			expect(after?.title).toBe("Renamed title");
+			expect(after?.questions[0]?.answerSet).toBe("set-bikes");
+			expect(after?.questions[1]?.answerSet).toBe("set-bikes");
+			expect("answerSet" in (after?.questions[2] ?? {})).toBe(false);
+		});
 	});
 });
 
@@ -6535,6 +6660,8 @@ describe("class assignment give flow (#208)", () => {
 					attemptId: null,
 					gradedAt: null,
 					band: null,
+					correctCount: null,
+					totalQuestions: null,
 				},
 				{
 					studentId: studentIdA2,
@@ -6542,6 +6669,8 @@ describe("class assignment give flow (#208)", () => {
 					attemptId: null,
 					gradedAt: null,
 					band: null,
+					correctCount: null,
+					totalQuestions: null,
 				},
 			]),
 		);
@@ -7270,7 +7399,7 @@ describe("enrollment invite -> accept lifecycle (issue #253)", () => {
 		expect(reEnrollRes.status).toBe(201);
 	});
 
-	test("DELETE /api/enrollments/:id returns 409 for active enrollment", async () => {
+	test("DELETE /api/enrollments/:id soft-deletes active enrollment and rejects repeat with 409 ENROLLMENT_ALREADY_REMOVED", async () => {
 		const classId = await t.createClass(session, "Lớp Delete Active");
 		const studentId = await t.addActiveStudent(session, "HV Active Delete", {
 			classId,
@@ -7285,9 +7414,21 @@ describe("enrollment invite -> accept lifecycle (issue #253)", () => {
 			session,
 			method: "DELETE",
 		});
-		expect(deleteRes.status).toBe(409);
-		expect(await deleteRes.json()).toEqual({
-			error: "cannot delete active enrollment",
+		expect(deleteRes.status).toBe(200);
+		expect(await deleteRes.json()).toEqual({ ok: true });
+
+		const snapAfter = await t.kernel(session);
+		const removedEn = snapAfter.enrollments.find((e) => e.id === enId);
+		expect(removedEn?.status).toBe("removed");
+		expect(removedEn?.removedAt).toBeTruthy();
+
+		const repeatRes = await t.call(`/api/enrollments/${enId}`, {
+			session,
+			method: "DELETE",
+		});
+		expect(repeatRes.status).toBe(409);
+		expect(await repeatRes.json()).toMatchObject({
+			code: "ENROLLMENT_ALREADY_REMOVED",
 		});
 	});
 
@@ -7563,6 +7704,7 @@ describe("notification events on core writes (#454 phase 3)", () => {
 		expect(rows[0]).toMatchObject({
 			studentId,
 			idempotencyKey: `invoice_issued:${invoiceId}`,
+			linkPath: `/tuition/${invoiceId}`,
 		});
 
 		const missing = await t.call("/api/invoices", {
@@ -7579,6 +7721,84 @@ describe("notification events on core writes (#454 phase 3)", () => {
 			(await notifRows()).filter((r) => r.eventType === "invoice_issued"),
 		).toHaveLength(1);
 	});
+
+	test("tạo hóa đơn gửi email HTML giàu thông tin (kèm VietQR/TK ngân hàng khi đã liên kết và không có khi chưa liên kết)", async () => {
+		const sentInputs: Parameters<Mailer["send"]>[0][] = [];
+		const tBank = await createTestApp({
+			mailer: {
+				send: async (input) => {
+					sentInputs.push(input);
+				},
+			},
+			studentOrigin: "https://lms.msmy.io.vn/student",
+		});
+		const bankSession = await tBank.insertUser("Cô Hóa Đơn Đẹp");
+		await tBank.kernel(bankSession);
+		const bankOrgId = await tBank.orgIdOf(bankSession);
+		const classId = await tBank.createClass(bankSession, "IELTS 7.0 Tối");
+		const studentId = await tBank.addActiveStudent(bankSession, "Lê Minh Anh", {
+			classId,
+		});
+		const snap = await tBank.kernel(bankSession);
+		const enId = findEnrollment(snap, classId, studentId)?.id ?? "";
+
+		// Chưa liên kết ngân hàng → gửi email vẫn đầy đủ thông tin nhưng bỏ khối chuyển khoản
+		const resUnlinked = await tBank.call("/api/invoices", {
+			session: bankSession,
+			method: "POST",
+			body: {
+				enrollmentId: enId,
+				amount: 1_500_000,
+				due: "2026-12-15",
+				note: "Học phí đợt 1",
+			},
+		});
+		expect(resUnlinked.status).toBe(201);
+		const { id: unlinkedId } = (await resUnlinked.json()) as { id: string };
+		const unlinkedMail = sentInputs.at(-1);
+		expect(unlinkedMail?.subject).toContain("Hóa đơn học phí INV-");
+		expect(unlinkedMail?.subject).toContain("1.500.000đ");
+		expect(unlinkedMail?.html).toContain("Lê Minh Anh");
+		expect(unlinkedMail?.html).toContain("IELTS 7.0 Tối");
+		expect(unlinkedMail?.html).toContain("15/12/2026");
+		expect(unlinkedMail?.html).toContain("Học phí đợt 1");
+		expect(unlinkedMail?.html).toContain("/pay/");
+		expect(unlinkedMail?.html).toContain(
+			`https://lms.msmy.io.vn/student/tuition/${unlinkedId}`,
+		);
+		expect(unlinkedMail?.html).not.toContain("Thông tin chuyển khoản");
+
+		// Liên kết ngân hàng → kèm VietQR + nội dung chuyển khoản đối soát
+		await tBank.db.insert(schema.orgBankLink).values({
+			orgId: bankOrgId,
+			status: "linked",
+			brandName: "MBBank",
+			bankBin: "970422",
+			bankCode: "MB",
+			accountNumber: "0123456789",
+			vaCode: "MMY",
+			accountHolderName: "CO MY ENGLISH",
+		});
+
+		const resLinked = await tBank.call("/api/invoices", {
+			session: bankSession,
+			method: "POST",
+			body: {
+				enrollmentId: enId,
+				amount: 2_200_000,
+				due: "2026-12-20",
+			},
+		});
+		expect(resLinked.status).toBe(201);
+		const linkedMail = sentInputs.at(-1);
+		expect(linkedMail?.html).toContain("Thông tin chuyển khoản");
+		expect(linkedMail?.html).toContain("MBBank");
+		expect(linkedMail?.html).toContain("0123456789");
+		expect(linkedMail?.html).toContain("TKPMMY ");
+		expect(linkedMail?.html).toContain("https://vietqr.app/img?");
+		expect(linkedMail?.text).toContain("Thông tin chuyển khoản:");
+		expect(linkedMail?.text).toContain("20/12/2026");
+	}, 15_000);
 
 	test("hủy lesson phát 1 schedule_changed; replay 409 không thêm", async () => {
 		const classId = await t.createClass(session, "Lớp hủy buổi");
@@ -7808,5 +8028,62 @@ describe("notification events on core writes (#454 phase 3)", () => {
 		if (!input) throw new Error("mailer was not called");
 		expect(input.text).toContain(`https://portal.test${linkPath}`);
 		expect(input.html).toContain(`https://portal.test${linkPath}`);
+	});
+
+	test("loadSnapshot (#960) chạy trong đúng 1 db.batch và đếm vocabDecks.wordCount chuẩn theo SQL GROUP BY", async () => {
+		const { loadSnapshot } = await import("./routes/snapshot");
+		const t3 = await createTestApp();
+		const session3 = await t3.insertUser("Cô Batch");
+		await t3.kernel(session3);
+		const classId3 = await t3.createClass(session3, "Lớp Vocab");
+
+		const deckEmpty = await t3.call("/api/kernel/vocab/decks", {
+			session: session3,
+			method: "POST",
+			body: { classId: classId3, title: "Deck Rỗng", lang: "en" },
+		});
+		expect(deckEmpty.status).toBe(201);
+		const emptyId = ((await deckEmpty.json()) as { id: string }).id;
+
+		const deckWithWords = await t3.call("/api/kernel/vocab/decks", {
+			session: session3,
+			method: "POST",
+			body: { classId: classId3, title: "Deck 2 Từ", lang: "en" },
+		});
+		expect(deckWithWords.status).toBe(201);
+		const filledId = ((await deckWithWords.json()) as { id: string }).id;
+
+		for (const [sortOrder, word] of ["ephemeral", "ubiquitous"].entries()) {
+			const wRes = await t3.call("/api/kernel/vocab/words/upsert", {
+				session: session3,
+				method: "POST",
+				body: {
+					deckId: filledId,
+					word,
+					translation: "nghĩa",
+					sortOrder,
+				},
+			});
+			expect(wRes.status).toBe(201);
+		}
+
+		const orgId3 = await t3.orgIdOf(session3);
+		const batchSpy = vi.spyOn(t3.db, "batch");
+		const snap = await loadSnapshot(t3.db as unknown as Db, orgId3, {
+			role: "teacher",
+		});
+		expect(batchSpy).toHaveBeenCalledTimes(1);
+		batchSpy.mockRestore();
+
+		expect(snap.vocabDecks.find((d) => d.id === emptyId)?.wordCount).toBe(0);
+		expect(snap.vocabDecks.find((d) => d.id === filledId)?.wordCount).toBe(2);
+
+		const taBatchSpy = vi.spyOn(t3.db, "batch");
+		const taSnap = await loadSnapshot(t3.db as unknown as Db, orgId3, {
+			role: "ta",
+		});
+		expect(taBatchSpy).toHaveBeenCalledTimes(1);
+		taBatchSpy.mockRestore();
+		expect(taSnap.invoices).toEqual([]);
 	});
 });
