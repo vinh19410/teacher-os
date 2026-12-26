@@ -823,6 +823,7 @@ function ClassDetailRoute() {
 					navigateSearch({ ...search, action: undefined });
 				}
 			}}
+			manageActionInMenu={isSimple}
 			onRefresh={refresh}
 			studentById={studentById}
 			run={run}
@@ -985,6 +986,7 @@ function ClassDetailRoute() {
 		(cls.invitedStudentIds ?? []).length > 0
 			? `${cls.invitedStudentIds.length} chờ xác nhận`
 			: null,
+		cls.startDate.trim() ? `Từ ${fmtDue(cls.startDate)}` : null,
 		sessionProgress.headline,
 		sessionProgress.detail,
 		classAssignments.length > 0

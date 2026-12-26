@@ -373,6 +373,29 @@ describe("simple class page header", () => {
 		]);
 	});
 
+	it("sums the class up in one line, including its start date", async () => {
+		await openPage("simple");
+		expect(screen.getByText(/^2 học viên · Từ 05\/10\/2026 · /)).toBeTruthy();
+	});
+
+	it.each([
+		["simple", /Mở menu “Thêm” ở góc trên rồi chọn “Sắp xếp buổi”/],
+		["classic", /Nhấn “Sắp xếp buổi” ở góc trên/],
+	] as const)(
+		"points at where the arrange action really is (%s)",
+		async (uiMode, text) => {
+			const server = serve(uiMode);
+			Object.assign(server.snapshot, { lessons: [], enrollments: [] });
+			Object.assign(server.snapshot.classes[0] ?? {}, {
+				schedule: "",
+				startDate: "",
+				sessionsTotal: 0,
+			});
+			renderWithKernel(<ClassPage />);
+			expect(await screen.findByText(text)).toBeTruthy();
+		},
+	);
+
 	it("offers assigning and adding students exactly once on their tabs", async () => {
 		await openPage("simple", { tab: "assignments" });
 		expect(
@@ -394,6 +417,26 @@ describe("simple class page header", () => {
 			await screen.findByRole("dialog", { name: "Chọn từ kho tài liệu" }),
 		).toBeTruthy();
 	});
+
+	it.each(["Chỉnh sửa", "Tạm dừng lớp", "Chốt khai giảng", "Sắp xếp buổi"])(
+		"returns focus to Thêm after closing the dialog opened from %s",
+		async (item) => {
+			await openPage("simple");
+			const trigger = screen.getByTestId("class-more-actions");
+			trigger.focus();
+			fireEvent.click(trigger);
+			const menuItem = await screen.findByRole("menuitem", { name: item });
+			menuItem.focus();
+			fireEvent.click(menuItem);
+			const dialog = await screen.findByRole("dialog");
+			await waitFor(() =>
+				expect(dialog.contains(document.activeElement)).toBe(true),
+			);
+			fireEvent.keyDown(document, { key: "Escape" });
+			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+			expect(document.activeElement).toBe(trigger);
+		},
+	);
 
 	it("keeps today's role checks: a teaching assistant cannot pause or open the class", async () => {
 		const server = serve("simple");
@@ -470,7 +513,7 @@ describe("session deep link", () => {
 	] as const)(
 		"keeps the session across tab changes (%s)",
 		async (uiMode, other, home) => {
-			await openPage(uiMode, { session: LAST_WEEK, action: "attendance" });
+			await openPage(uiMode, { session: LAST_WEEK });
 			fireEvent.click(screen.getByRole("tab", { name: other }));
 			expect(routerState.search).toEqual({
 				tab: "materials",

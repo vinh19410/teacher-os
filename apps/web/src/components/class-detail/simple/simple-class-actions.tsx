@@ -5,6 +5,7 @@ import {
 	DropdownMenuTrigger,
 } from "@teacher-os/ui/components/dropdown-menu";
 import { MoreHorizontal } from "lucide-react";
+import { useRef } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 
 export interface SimpleClassAction {
@@ -23,6 +24,18 @@ export function SimpleClassActions({
 	primary: SimpleClassAction | null;
 	more: readonly SimpleClassAction[];
 }) {
+	const moreRef = useRef<HTMLButtonElement>(null);
+	// Hộp thoại trả focus về phần tử đang focus lúc nó mở. Trong khi menu đang
+	// đóng, đó là một mục sắp biến mất, nên đợi menu đóng hẳn rồi mới chạy thao tác.
+	const pendingRef = useRef<SimpleClassAction | null>(null);
+	const runPending = (open: boolean) => {
+		if (open) return;
+		const action = pendingRef.current;
+		pendingRef.current = null;
+		if (!action) return;
+		moreRef.current?.focus();
+		action.onClick();
+	};
 	return (
 		<>
 			{primary && (
@@ -31,8 +44,9 @@ export function SimpleClassActions({
 				</Button>
 			)}
 			{more.length > 0 && (
-				<DropdownMenu>
+				<DropdownMenu onOpenChangeComplete={runPending}>
 					<DropdownMenuTrigger
+						ref={moreRef}
 						data-testid="class-more-actions"
 						className={buttonVariants({ variant: "outline" })}
 					>
@@ -48,7 +62,9 @@ export function SimpleClassActions({
 								key={action.label}
 								disabled={action.disabled}
 								className="min-h-10 rounded-sm text-sm"
-								onClick={action.onClick}
+								onClick={() => {
+									pendingRef.current = action;
+								}}
 							>
 								<span>
 									{action.label}

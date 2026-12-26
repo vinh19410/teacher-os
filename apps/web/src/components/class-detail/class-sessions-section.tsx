@@ -136,6 +136,7 @@ export function ClassSessionsSection({
 	onCloseDetail,
 	attendanceRequested = false,
 	onAttendanceClose,
+	manageActionInMenu = false,
 	onRefresh,
 }: {
 	cls: ClassGroup;
@@ -182,6 +183,8 @@ export function ClassSessionsSection({
 	attendanceRequested?: boolean;
 	/** Báo cho trang khi hộp điểm danh đóng, để bỏ yêu cầu khỏi URL. */
 	onAttendanceClose?: () => void;
+	/** Nút "Sắp xếp buổi" của trang nằm trong menu "Thêm" chứ không hiện sẵn. */
+	manageActionInMenu?: boolean;
 	onRefresh?: () => Promise<boolean>;
 	isPending: (key: string) => boolean;
 	busy: boolean;
@@ -327,7 +330,11 @@ export function ClassSessionsSection({
 					<p className="font-semibold text-sm">Chưa có buổi học nào</p>
 					<p className="mt-1 text-muted-foreground text-xs">
 						{syllabus
-							? "Giáo trình của lớp hiện chưa có bài học nào. Nhấn “Sắp xếp buổi” ở góc trên để thêm bài học."
+							? `Giáo trình của lớp hiện chưa có bài học nào. ${
+									manageActionInMenu
+										? "Mở menu “Thêm” ở góc trên rồi chọn “Sắp xếp buổi”"
+										: "Nhấn “Sắp xếp buổi” ở góc trên"
+								} để thêm bài học.`
 							: "Lớp chưa có giáo trình mẫu. Bạn có thể thêm buổi học thủ công hoặc nhập buổi từ giáo trình để bắt đầu giảng dạy."}
 					</p>
 					{!syllabus && (onAddSession || onImportSyllabus) && (
