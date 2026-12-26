@@ -396,6 +396,21 @@ open page keeps its interface until it is reloaded. The switch never changes
 permissions or data. Class teachers (`membership.role = class_teacher`) always
 use the simple interface; the switch does not apply to them.
 
+**Centers and invited staff.** Builds released before staff invitations do not
+know centers, invitations or suspensions. Before going back to one of them:
+
+1. In `/platform`, suspend every `owner` and `class_teacher` who joined through
+   an invitation. The last owner of a center needs the extra confirmation.
+2. Wait more than 300 seconds, the lifetime of the cached session context.
+3. Deploy the older build.
+
+While suspended, a person sees an empty organization on the older build and a
+"suspended" notice on the current one. After going forward again, restore each
+person: they get back exactly the same membership. Their sessions, MCP tokens
+and pending invitations stay revoked. The older build also ignores the default
+intake center and routes website leads by `TEACHER_EMAILS` again, so keep that
+variable unchanged.
+
 If a migration must be undone, that is a **restore**, not a rollback: stop,
 rehearse the restore path on staging first (Phase 2 drill), and only the
 restore authority below may execute it against production.
@@ -1004,6 +1019,8 @@ ngoài kernel tree.
 1. **Hard Gate kiểm tra trước khi deploy production (#513, #524):** chạy truy vấn đọc `SELECT id, email, email_verified, created_at FROM user WHERE role = 'teacher';` trên D1 production để đối chiếu chính xác địa chỉ email và trạng thái xác thực của chủ app. **Bắt buộc tài khoản đưa vào `TEACHER_EMAILS` phải đã tồn tại (`role = 'teacher'`) VÀ có `email_verified = 1`** trước khi deploy (vì `bootstrapMiddleware` đòi `session.emailVerified === true` và trả 403 `ACCOUNT_TEACHER_EMAIL_UNVERIFIED` nếu chưa xác thực nhằm chống đăng ký chiếm chỗ). Nếu tài khoản chủ app trên D1 đang có `email_verified = 0`, chủ app phải xác thực qua email (hoặc nếu cập nhật `UPDATE user SET email_verified = 1` thủ công trên D1 thì bắt buộc chạy kèm `DELETE FROM session WHERE user_id = '<id>';` để thu hồi mọi session cũ trước khi mở gate).
 2. Đặt biến `TEACHER_EMAILS` trên GitHub Environment `production` (`gh variable set TEACHER_EMAILS --env production --body "<email-chủ-app>"`, hoặc truyền trong môi trường deploy) khớp đúng email đã `email_verified = 1` trong kết quả truy vấn. Nếu `TEACHER_EMAILS` rỗng trên `APP_DOMAIN=msmy.io.vn`, Alchemy fail-closed ngay lúc deploy. Các tài khoản `role = 'teacher'` khác (nếu có) sẽ bị chặn ở mỗi request bằng 403 `ACCOUNT_TEACHER_NOT_ALLOWED`; không xoá dữ liệu trong bước này.
 3. **Rollback / đổi danh sách:** đổi hoặc bổ sung email trong binding `TEACHER_EMAILS` rồi deploy lại; có hiệu lực ngay ở request kế tiếp và không cần migration D1.
+4. **Chủ trung tâm và giáo viên đứng lớp không cần có trong danh sách này:** super admin tạo trung tâm rồi gửi lời mời; người nhận vào được sau khi nhận lời mời. Người còn lời mời đang chờ (kể cả đã quá hạn) hoặc từng bị ngưng sẽ không được tự tạo không gian riêng, dù có trong danh sách: thu hồi lời mời nếu gửi nhầm.
+5. **Nơi nhận mặc định:** khi một trung tâm được chọn làm nơi nhận mặc định, đăng ký từ website, học viên lạ và các script tự tìm trung tâm theo `TEACHER_EMAILS` đều vào trung tâm đó. Script vẫn ưu tiên mã trung tâm truyền tường minh; `LEAD_ORG_ID` rỗng vẫn tắt nhận đăng ký.
 
 ### Bucket `library-audio` (kho audio đề Listening)
 
