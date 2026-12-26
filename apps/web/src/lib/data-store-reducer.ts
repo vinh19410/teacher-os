@@ -117,6 +117,7 @@ export function reducer(state: MockData, action: KernelAction): MockData {
 		case "create-report":
 		case "create-assignment-prompt":
 		case "delete-assignment-prompt":
+		case "replace-assignment-prompt":
 		case "assign-class-prompt":
 		case "assign-class-prompts-bulk":
 		case "add-class-assignment-targets":

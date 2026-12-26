@@ -297,12 +297,33 @@ describe("student dictionary API (GET /api/student/dictionary)", () => {
 		expect(body.audioUrl).toBe("/api/student/dictionary/audio/word-org-1");
 		expect(fakeUpstream.calls).toEqual([]);
 
-		// First-party R2 audio endpoint streams bytes cleanly
+		// First-party R2 audio endpoint streams bytes cleanly with Range & CORP same-site
 		const audioRes = await app.request(body.audioUrl ?? "", {
 			headers: headersFor("student1"),
 		});
 		expect(audioRes.status).toBe(200);
 		expect(audioRes.headers.get("content-type")).toBe("audio/mpeg");
+		expect(audioRes.headers.get("accept-ranges")).toBe("bytes");
+		expect(audioRes.headers.get("cross-origin-resource-policy")).toBe(
+			"same-site",
+		);
+		expect(audioRes.headers.get("referrer-policy")).toBe("no-referrer");
+
+		const audioRangeRes = await app.request(body.audioUrl ?? "", {
+			headers: { ...headersFor("student1"), Range: "bytes=0-1" },
+		});
+		expect(audioRangeRes.status).toBe(206);
+		expect(audioRangeRes.headers.get("content-range")).toBe("bytes 0-1/4");
+		expect(audioRangeRes.headers.get("accept-ranges")).toBe("bytes");
+		expect(
+			Array.from(new Uint8Array(await audioRangeRes.arrayBuffer())),
+		).toEqual([0x49, 0x44]);
+
+		const audioBadRangeRes = await app.request(body.audioUrl ?? "", {
+			headers: { ...headersFor("student1"), Range: "bytes=99-120" },
+		});
+		expect(audioBadRangeRes.status).toBe(416);
+		expect(audioBadRangeRes.headers.get("content-range")).toBe("bytes */4");
 	});
 
 	test("Tier 2 hits dictionary_vi_entry before cache/upstream, and Tier 1 vocab_library_word takes precedence over Tier 2", async () => {

@@ -1755,6 +1755,13 @@ export const DEFAULT_ASSIGNMENT_BAND: AssignmentBand = "7.0";
  * Ngân hàng đề IELTS 4 kỹ năng. `status` luôn tường minh trên wire:
  * ready = hiện khi giao từ trang Lớp học, draft = bản nháp riêng tư.
  */
+/**
+ * Lớp mà giáo viên đứng lớp soạn nội dung cho: giáo viên cùng lớp thấy và sửa
+ * được. Các vai trò quản lý kho thêm thẳng vào kho chung nên trường này bị bỏ
+ * qua.
+ */
+const ownContentClassIdSchema = z.string().trim().min(1).max(128);
+
 const assignmentPromptBaseSchema = z
 	.object({
 		skill: z.enum(ASSIGNMENT_SKILLS),
@@ -1912,6 +1919,7 @@ function validateQuestionChoices(
 export const assignmentPromptCreateSchema = assignmentPromptBaseSchema
 	.extend({
 		copyAudioFromPromptId: z.string().trim().min(1).max(128).optional(),
+		classId: ownContentClassIdSchema.optional(),
 	})
 	.strict()
 	.superRefine((value, ctx) => {
@@ -2366,6 +2374,14 @@ export const ASSIGNMENT_PROMPT_ERROR_CODES = {
 	DELETE_NOT_DRAFT: "PROMPT_DELETE_NOT_DRAFT",
 	/** Đề đang được tham chiếu ở lớp học, bộ đề thi hoặc bộ đề tự học. */
 	DELETE_REFERENCED: "PROMPT_DELETE_REFERENCED",
+	/** Bài thay thế không dùng được ở mọi nơi đang gắn bản nháp. */
+	REPLACEMENT_INVALID: "PROMPT_REPLACEMENT_INVALID",
+	/** Mọi nơi đang dùng bản nháp đều đã có bài làm nên phải giữ đề cũ. */
+	REPLACEMENT_LOCKED: "PROMPT_REPLACEMENT_LOCKED",
+	/** Bài thay thế đã có sẵn trong cùng ngày của một Self Study Plan. */
+	REPLACEMENT_CONFLICT: "PROMPT_REPLACEMENT_CONFLICT",
+	/** Số bản làm dở sẽ bị xóa nhiều hơn số giáo viên đã được cảnh báo. */
+	REPLACEMENT_IN_PROGRESS: "PROMPT_REPLACEMENT_IN_PROGRESS",
 	/** File nghe upload không hợp lệ hoặc không còn tồn tại trong kho lưu trữ. */
 	INVALID_AUDIO_FILE: "INVALID_AUDIO_FILE",
 	/** Kho lưu trữ file nghe tạm thời chưa sẵn sàng. */
@@ -2373,6 +2389,58 @@ export const ASSIGNMENT_PROMPT_ERROR_CODES = {
 } as const;
 export type AssignmentPromptErrorCode =
 	(typeof ASSIGNMENT_PROMPT_ERROR_CODES)[keyof typeof ASSIGNMENT_PROMPT_ERROR_CODES];
+
+/** POST /assignments/prompts/:id/replace — thay bản nháp đang dùng rồi xóa nó. */
+export const assignmentPromptReplaceSchema = z
+	.object({
+		replacementId: z.string().trim().min(1).max(200),
+		/** Số bản làm dở giáo viên đã được cảnh báo là sẽ bị xóa. */
+		confirmedInProgressCount: z.number().int().min(0),
+	})
+	.strict();
+export type AssignmentPromptReplace = z.infer<
+	typeof assignmentPromptReplaceSchema
+>;
+
+/** GET /assignments/prompts/:id/usage — những nơi đang gắn một đề. */
+export interface AssignmentPromptUsage {
+	classAssignments: {
+		id: string;
+		classId: string;
+		className: string;
+		sessionDate: string | null;
+		due: string;
+		/** Tên Self Study Plan khi lượt giao sinh ra từ bộ đó. */
+		studyPackTitle: string | null;
+		/** Đã có học viên nộp bài — giữ đề cũ. */
+		locked: boolean;
+		inProgressCount: number;
+	}[];
+	tests: {
+		id: string;
+		title: string;
+		part: string;
+		/** Đã có lượt làm bộ đề — giữ đề cũ. */
+		locked: boolean;
+	}[];
+	studyPacks: {
+		id: string;
+		/** null khi bộ thuộc trung tâm khác. */
+		title: string | null;
+		dayIndex: number;
+	}[];
+}
+
+export interface AssignmentPromptReplaceResponse {
+	id: string;
+	/** Số nơi đã chuyển sang bài thay thế. */
+	updated: number;
+	/** Số nơi vẫn giữ bản nháp cũ. */
+	skipped: number;
+	/** 1 khi bản nháp đã bị xóa, 0 khi còn nơi giữ nó. */
+	deleted: number;
+	deletedDraftCount: number;
+}
 
 /**
  * Mã 409 khóa parts của PUT /assignments/tests/:id/parts (#633). Server trả
@@ -2403,12 +2471,14 @@ export const assignmentTestCreateSchema = z
 			.nullable(),
 		collection: z.string().trim().max(200).optional(),
 		testGroup: z.string().trim().max(100).optional(),
+		classId: ownContentClassIdSchema.optional(),
 	})
 	.strict();
 export type AssignmentTestCreate = z.infer<typeof assignmentTestCreateSchema>;
 
 /** Meta/status update — partial của create; parts đổi qua parts-set riêng. */
 export const assignmentTestUpdateSchema = assignmentTestCreateSchema
+	.omit({ classId: true })
 	.partial()
 	.extend({ status: z.enum(["draft", "ready"]).optional() })
 	.strict();
@@ -3002,6 +3072,7 @@ export interface KernelClassRow {
 	status: ClassStatus;
 	startDate: string;
 	/** Học phí mỗi học viên (VND) cho toàn khóa; null = chưa thiết lập. */
+	/** Luôn là `null` với giáo viên đứng lớp (`viewer.role === "class_teacher"`). */
 	tuitionFee: number | null;
 	notes: string;
 	schedulingMode?: "auto" | "manual" | string;
@@ -3029,6 +3100,8 @@ export const ENROLLMENT_ERROR_CODES = {
 export type EnrollmentErrorCode =
 	(typeof ENROLLMENT_ERROR_CODES)[keyof typeof ENROLLMENT_ERROR_CODES];
 
+export type EnrollmentPaymentStatus = "paid" | "unpaid";
+
 export interface KernelEnrollmentRow {
 	id: string;
 	classId: string;
@@ -3036,6 +3109,11 @@ export interface KernelEnrollmentRow {
 	status: KernelEnrollmentStatus | string;
 	removedAt?: string | null;
 	createdAt: string;
+	/**
+	 * Chỉ gửi cho giáo viên đứng lớp, thay cho số tiền. Đóng một phần là
+	 * `unpaid`; vắng mặt nghĩa là chưa có hóa đơn nào nên không hiện nhãn.
+	 */
+	paymentStatus?: EnrollmentPaymentStatus;
 }
 
 /**
@@ -3050,6 +3128,7 @@ export interface KernelPackageRow {
 	classId: string | null;
 	studentId: string;
 	total: number;
+	/** Luôn là 0 với giáo viên đứng lớp (`viewer.role === "class_teacher"`). */
 	price: number;
 	mode: "Online" | "Offline" | string;
 	start: string;
@@ -3232,6 +3311,22 @@ export interface AssignmentQuestion {
 	translation?: string;
 }
 
+/**
+ * Có mặt khi nội dung do giáo viên đứng lớp thêm. Vắng mặt nghĩa là nội dung
+ * thuộc kho chung từ trước, với giáo viên đứng lớp là chỉ đọc.
+ */
+export interface ContentOwnership {
+	/** Tên người soạn; `null` khi tài khoản đã bị xóa. */
+	ownerName: string | null;
+	isMine: boolean;
+	/** Lớp mà nội dung được soạn cho. */
+	classId: string | null;
+	/** Đã được đưa vào kho chung; khi đó người soạn không sửa được nữa. */
+	shared: boolean;
+	/** Người đang xem có được sửa và xóa không. */
+	canEdit: boolean;
+}
+
 export interface KernelAssignmentPromptRow {
 	id: string;
 	task: string;
@@ -3264,6 +3359,7 @@ export interface KernelAssignmentPromptRow {
 	writing?: AssignmentWritingSection | null;
 	/** ISO datetime string — snapshot convention (bank sort + `Thêm {date}`). */
 	createdAt: string;
+	ownership?: ContentOwnership;
 }
 
 /** One lượt giao (#208): header + targets embedded. `title` là snapshot tên
@@ -3328,6 +3424,7 @@ export interface KernelAssignmentTestRow {
 	testGroup: string | null;
 	status: "draft" | "ready" | string;
 	parts: KernelAssignmentTestPartRow[];
+	ownership?: ContentOwnership;
 }
 
 export interface KernelReportRow {
@@ -3352,6 +3449,49 @@ export interface KernelCommentBankRow {
 	tag: string;
 	text: string;
 }
+
+/** Loại nội dung của giáo viên đứng lớp mà trung tâm đưa được vào kho chung. */
+export const CONTENT_BANK_SHARE_KINDS = ["prompt", "test", "material"] as const;
+export type ContentBankShareKind = (typeof CONTENT_BANK_SHARE_KINDS)[number];
+
+export const contentBankShareSchema = z
+	.object({
+		kind: z.enum(CONTENT_BANK_SHARE_KINDS),
+		itemId: z.string().trim().min(1).max(128),
+	})
+	.strict();
+export type ContentBankShareInput = z.infer<typeof contentBankShareSchema>;
+
+export interface ContentBankShareResponse {
+	kind: ContentBankShareKind;
+	id: string;
+	shared: true;
+}
+
+export const CONTENT_BANK_ERROR_CODES = {
+	ITEM_NOT_FOUND: "CONTENT_BANK_ITEM_NOT_FOUND",
+} as const;
+
+/**
+ * Mã lỗi 409 khi nội dung của kho chung (bộ đề, Self Study Plan) sẽ chứa đề
+ * riêng của giáo viên. Các đề được liệt kê phải vào kho chung trước.
+ */
+export const PRIVATE_PROMPTS_CODE = "PRIVATE_PROMPTS_NOT_SHARED";
+
+export interface PrivatePromptRef {
+	id: string;
+	title: string;
+}
+
+export interface PrivatePromptsErrorResponse {
+	error: string;
+	code: typeof PRIVATE_PROMPTS_CODE;
+	/** Không bao giờ rỗng, xếp theo tên. */
+	privatePrompts: PrivatePromptRef[];
+}
+
+/** Mã lỗi 403 khi giáo viên đứng lớp chạm vào dữ liệu ngoài lớp được phân công. */
+export const CLASS_SCOPE_FORBIDDEN_CODE = "CLASS_SCOPE_FORBIDDEN";
 
 /** Chế độ giao diện giáo viên: `classic` là menu đầy đủ, `simple` là menu gọn. */
 export const TEACHER_UI_MODES = ["classic", "simple"] as const;
@@ -5235,7 +5375,9 @@ export const quizAttemptItemSchema = z
 		verdict: z.enum(QUIZ_VERDICTS),
 		key: z.string(),
 		answer: z.string().nullable(),
-		/** Plain-text từ/cụm từ của câu `classify` — CHỈ phát cho câu classify để giữ `.strict()` ở attempt thường. */
+		/** Câu hỏi dạng plain text lấy từ snapshot. Summary của học viên gửi cho mọi
+		 * dạng câu; payload chấm của giáo viên chỉ gửi cho câu `classify`. Vắng mặt
+		 * khi stem rỗng hoặc server cũ. */
 		stem: z.string().optional(),
 	})
 	.strict();
@@ -8793,6 +8935,8 @@ export const zoomManualResetResponseSchema = z
 		warning: z.string().nullable(),
 		warnings: z.array(z.string()).optional(),
 		scopeMissing: z.boolean().optional(),
+		/** Phòng đang chạy được để yên vì người gọi không được phép đóng. */
+		outOfScopeLiveCount: z.number().int().positive().optional(),
 	})
 	.strict();
 export type ZoomManualResetResponse = z.infer<

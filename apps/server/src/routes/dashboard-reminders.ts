@@ -36,6 +36,7 @@ import {
 } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { Db, KernelCtx } from "../app";
+import { classScopeOf } from "../lib/access/class-scope";
 import { accessibleAssignmentFilter } from "../lib/assignment-visibility";
 
 type Env = { Variables: { kernelCtx: KernelCtx } };
@@ -54,9 +55,9 @@ export const D1_IN_ARRAY_CHUNK = 50;
 /**
  * Phạm vi dữ liệu của bộ đếm nhắc việc (TOS-6, issue #439).
  *
- * - `org`: toàn bộ dữ liệu org — scope hiện tại của mọi teacher.
- * - `assigned`: chỉ lớp trong `classIds`, không có quyền tài chính —
- *   Phase 5 (FR-029, vai trò Trợ giảng) mới sinh ra scope này từ session.
+ * - `org`: toàn bộ dữ liệu org.
+ * - `assigned`: chỉ lớp trong `classIds`, không có quyền tài chính — dành cho
+ *   giáo viên đứng lớp.
  */
 export type ReminderScope =
 	| { kind: "org"; finance?: boolean }
@@ -551,12 +552,19 @@ export async function computeReminders(
 	};
 }
 
-/** Điểm cắm Phase 5 (FR-029): thay hàm này để suy scope từ session/membership
- * khi vai trò Trợ giảng tồn tại. Hiện tại mọi teacher là toàn org. */
-export function resolveReminderScope(role?: string): ReminderScope {
+/** Giáo viên đứng lớp chỉ thấy lớp được phân công; các vai trò khác toàn org. */
+export function resolveReminderScope(ctx: KernelCtx): ReminderScope {
+	const classScope = classScopeOf(ctx);
+	if (classScope) {
+		return {
+			kind: "assigned",
+			classIds: [...classScope.assignedClassIds],
+			finance: false,
+		};
+	}
 	return {
 		kind: "org",
-		finance: role === undefined ? true : canAccessFinance(role),
+		finance: ctx.role === undefined ? true : canAccessFinance(ctx.role),
 	};
 }
 
@@ -574,7 +582,7 @@ export function dashboardReminderRoutes(deps: {
 		const data = await computeReminders(
 			deps.getDb(),
 			ctx.orgId,
-			resolveReminderScope(ctx.role),
+			resolveReminderScope(ctx),
 			now,
 			{
 				includeStudyPackClasses: isV2 && c.req.query("studyPacks") === "1",

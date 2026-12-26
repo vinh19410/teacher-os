@@ -11,6 +11,7 @@ import {
 } from "@teacher-os/api/lib/grade-quiz";
 import { estimateObjectiveIeltsBand } from "@teacher-os/api/lib/ielts-band";
 import { buildQuizPartsFromGroups } from "@teacher-os/api/lib/quiz-parts";
+import { quizStemText } from "@teacher-os/api/lib/quiz-stem";
 import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
 import { htmlToPlainText } from "@teacher-os/api/rich-text";
 import { AttemptCompactList } from "@teacher-os/ui/components/quiz/attempt-compact-list";
@@ -148,10 +149,12 @@ export function PreviewQuizSimulation({
 						...(cleanStem ? { stem: cleanStem } : {}),
 					};
 				}
+				const stem = quizStemText(question?.stem ?? "");
 				return {
 					verdict,
 					key: summaryKeys[q] ?? key,
 					answer,
+					...(stem ? { stem } : {}),
 				};
 			},
 		);
@@ -179,7 +182,10 @@ export function PreviewQuizSimulation({
 						</Button>
 					}
 				/>
-				<AttemptCompactList items={items} />
+				<AttemptCompactList
+					items={items}
+					stemLayout={isClassify ? "inline" : "stacked"}
+				/>
 				<QuizPaper
 					detail={sim.detail}
 					parts={parts}

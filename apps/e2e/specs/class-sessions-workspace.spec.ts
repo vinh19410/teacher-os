@@ -93,6 +93,13 @@ test("chọn buổi, giao bài đúng buổi và quay lại danh sách trên đi
 	await expect(
 		assignDialog.getByLabel("Gắn với buổi học (không bắt buộc)"),
 	).toHaveValue(nextWeek);
+	const [dueYear, dueMonth, dueDay] = addDaysISO(nextWeek, 1).split("-");
+	await expect(assignDialog.locator("#assignment-due-input")).toHaveValue(
+		`${dueDay}/${dueMonth}/${dueYear}`,
+	);
+	await expect(assignDialog.locator("#assignment-due-time-input")).toHaveValue(
+		"23:59",
+	);
 	await assignDialog.getByRole("button", { name: /Bài viết gắn buổi/ }).click();
 	await assignDialog
 		.getByRole("button", { name: "Giao bài tập", exact: true })

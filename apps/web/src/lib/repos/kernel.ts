@@ -7,6 +7,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import {
 	ACCOUNT_ERROR_CODES,
+	CLASS_SCOPE_FORBIDDEN_CODE,
 	type KernelAssignmentPromptRow,
 	type KernelSnapshot,
 	type KernelWritePatch,
@@ -19,6 +20,7 @@ import {
 	MalformedSnapshotError,
 } from "@/lib/kernel-load-state";
 import type { KernelHydratedData } from "@/lib/mock-data";
+import { parsePrivatePromptsError } from "@/lib/private-prompts-error";
 import { mapAssignmentPrompts } from "./assignment-prompts";
 import { mapAssignmentTests } from "./assignment-tests";
 import { mapAssignments } from "./assignments";
@@ -434,6 +436,11 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 				path: `/api/assignments/prompts/${encodeURIComponent(action.promptId)}`,
 				method: "DELETE",
 				body: undefined,
+			};
+		case "replace-assignment-prompt":
+			return {
+				path: `/api/assignments/prompts/${encodeURIComponent(action.promptId)}/replace`,
+				body: { ...action.payload },
 			};
 		case "create-vocab-group":
 			return {
@@ -917,6 +924,8 @@ export async function parseErrorOptions(
 			const options: HttpErrorOptions = {};
 			if (typeof candidate === "string") options.reason = candidate;
 			if (typeof record.code === "string") options.code = record.code;
+			const privatePrompts = parsePrivatePromptsError(record);
+			if (privatePrompts) options.privatePrompts = privatePrompts;
 			if (typeof record.existingStudentId === "string") {
 				options.existingStudentId = record.existingStudentId;
 			}
@@ -1235,6 +1244,13 @@ export function kernelQueryOptions(baseUrl: string) {
 		queryFn: ({ signal }) =>
 			consumeSpeculativeKernelFetch(baseUrl, signal) ??
 			fetchKernelSnapshot(baseUrl, signal),
+		// Người vừa đổi khỏi vai trò giáo viên đứng lớp bị từ chối đúng một lần vì
+		// cookie ngữ cảnh cũ; máy chủ xóa cookie ngay trong lần từ chối đó.
+		retry: (failureCount, error) =>
+			failureCount < 1 &&
+			isHttpError(error) &&
+			error.code === CLASS_SCOPE_FORBIDDEN_CODE,
+		retryDelay: 0,
 	});
 }
 
@@ -1258,7 +1274,10 @@ export function applyKernelWritePatch(
 			const assignmentPrompts = snapshot.assignmentPrompts.map((row) => {
 				if (row.id !== patch.prompt.id) return row;
 				found = true;
-				return patch.prompt;
+				// Phản hồi sửa đề không kèm người soạn; giữ lại từ snapshot.
+				return row.ownership && !patch.prompt.ownership
+					? { ...patch.prompt, ownership: row.ownership }
+					: patch.prompt;
 			});
 			if (!found) return null;
 			return { ...snapshot, assignmentPrompts };

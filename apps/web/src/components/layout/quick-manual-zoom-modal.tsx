@@ -37,6 +37,8 @@ import { cn } from "@/lib/cn";
 import { isHttpError } from "@/lib/kernel-load-state";
 import { reauth } from "@/lib/reauth";
 import { forceCreateManualZoom } from "@/lib/repos/zoom-meeting";
+import { useViewerRole } from "@/lib/viewer-role";
+import { outOfScopeLiveHint, quickZoomCopy } from "@/lib/zoom-reset-copy";
 
 const COPY_FEEDBACK_DURATION_MS = 2000;
 
@@ -95,6 +97,7 @@ export function QuickManualZoomModal({
 	onClose: () => void;
 }) {
 	const urlInputId = useId();
+	const copy = quickZoomCopy(useViewerRole());
 	const [phase, setPhase] = useState<"idle" | "loading" | "success" | "error">(
 		"idle",
 	);
@@ -286,6 +289,7 @@ export function QuickManualZoomModal({
 		result?.warning?.trim() ||
 		(result?.warnings?.filter(Boolean).join(" ").trim() ?? "");
 	const endedCount = result?.endedMeetingsCount ?? 0;
+	const liveHint = outOfScopeLiveHint(result?.outOfScopeLiveCount);
 	const detailParts = result
 		? [
 				result.topic?.trim() || null,
@@ -299,7 +303,7 @@ export function QuickManualZoomModal({
 			onClose={isSubmitting ? () => undefined : handleClose}
 			size="md"
 			title="Tạo phòng Zoom nhanh"
-			description="Kết thúc toàn bộ phòng Zoom đang chạy và tạo ngay phòng mới."
+			description={copy.description}
 		>
 			{phase !== "success" || !result ? (
 				<form onSubmit={(e) => void handleSubmit(e)}>
@@ -308,11 +312,7 @@ export function QuickManualZoomModal({
 							aria-hidden="true"
 							className="mt-0.5 size-4 shrink-0 text-warn"
 						/>
-						<p>
-							Thao tác này sẽ kết thúc ngay toàn bộ phòng Zoom đang diễn ra trên
-							tài khoản Zoom (kể cả lớp khác nếu đang học), sau đó tạo phòng mới
-							và sao chép link.
-						</p>
+						<p>{copy.warning}</p>
 					</div>
 
 					<Field
@@ -415,6 +415,14 @@ export function QuickManualZoomModal({
 							{detailParts.length > 0 && (
 								<p className="mt-0.5 text-muted-foreground text-xs tabular-nums">
 									{detailParts.join(" · ")}
+								</p>
+							)}
+							{liveHint && (
+								<p
+									data-testid="quick-zoom-out-of-scope-hint"
+									className="mt-0.5 text-muted-foreground text-xs"
+								>
+									{liveHint}
 								</p>
 							)}
 						</div>

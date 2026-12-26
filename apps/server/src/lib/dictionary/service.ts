@@ -13,6 +13,7 @@ import {
 } from "@teacher-os/db/schema/index";
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../../app";
+import { studentCanLookUpDeckCondition } from "../vocab-provision";
 import type {
 	DictionaryUpstreamClient,
 	DictionaryUpstreamPayload,
@@ -89,11 +90,12 @@ function parseWiktionaryViPayload(raw: string | null): {
 export async function lookupStudentDictionaryWord(opts: {
 	db: Db;
 	orgId: string;
+	studentId: string;
 	word: string;
 	upstream: DictionaryUpstreamClient;
 	now?: () => number;
 }): Promise<DictionaryServiceResult> {
-	const { db, orgId, word, upstream } = opts;
+	const { db, orgId, studentId, word, upstream } = opts;
 	const nowMs = (opts.now ?? Date.now)();
 
 	// Tầng 1: Tra `vocab_library_word` trong D1 + đối chiếu R2 `audio_key` first-party từ `vocab_word` (org của học viên).
@@ -127,7 +129,7 @@ export async function lookupStudentDictionaryWord(opts: {
 		.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
 		.where(
 			and(
-				eq(vocabDeck.orgId, orgId),
+				studentCanLookUpDeckCondition(studentId, orgId),
 				sql`lower(trim(${vocabWord.word})) = ${word}`,
 			),
 		)

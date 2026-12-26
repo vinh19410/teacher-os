@@ -17,9 +17,16 @@ Quy ước khi cập nhật:
 - **Chọn giao diện cho từng giáo viên (`apps/admin`, `apps/server`, `apps/web`, `packages/db`, `packages/api`):** quản trị viên bật hoặc tắt giao diện gọn cho từng tài khoản, hoặc tắt cho tất cả, không cần phát hành lại. Thay đổi áp dụng ở lần tải trang kế tiếp; trang đang mở giữ nguyên giao diện cùng nội dung đang gõ, và nhắc tải lại sau lần đồng bộ dữ liệu kế tiếp. Bản này mới có công tắc; giao diện gọn sẽ có ở bản sau. (#1362)
 - **Giao diện gọn cho giáo viên (`apps/web`, `packages/ui`, `apps/server`):** chỉ hiện với tài khoản được quản trị viên bật và với giáo viên đứng lớp. Menu còn 5 mục (Hôm nay, Lịch dạy, Lớp học, Học viên, Bài tập & chấm bài), các mục khác nằm trong nhóm "Quản lý". Trang Hôm nay mở thẳng đúng buổi, phòng Zoom và điểm danh bằng một lần bấm, kèm việc cần làm. Trang lớp còn 4 tab. Bài tập và chấm bài gộp thành một khu, lọc được theo lớp. Mọi đường dẫn cũ vẫn dùng được. (#1362)
 - **Đường dẫn tới một buổi học (`apps/web`):** link buổi học tải lại hoặc chia sẻ được, và có thể mở sẵn hộp điểm danh; dùng được ở cả hai giao diện. (#1362)
+- **Vai trò giáo viên đứng lớp (`apps/server`, `apps/web`, `packages/auth`, `packages/api`, `packages/db`):** chỉ thấy và thao tác trên lớp được phân công. Không thấy số tiền, chỉ thấy nhãn "Đã đóng phí" hoặc "Chưa đóng phí". Bài tự soạn là của riêng lớp cho tới khi trung tâm bấm "Đưa vào kho chung"; đề riêng phải được đưa vào kho trước khi vào bộ đề chung. Chưa ai được gán vai trò này. (#1362)
+
+### Changed
+- **Tên giáo viên trong app học viên (`apps/student`, `apps/server`):** hiện đủ giáo viên được phân công của lớp. (#1362)
+- **Tạo lại phòng Zoom (`apps/server`):** chủ trung tâm chỉ kết thúc phòng của trung tâm mình. (#1362)
 
 ### Fixed
 - **Ghi chú lớp (`apps/web`):** ghi chú đang gõ dở ở một lớp không còn theo sang lớp khác khi chuyển lớp, tránh lưu đè nhầm. (#1362)
+- **Từ điển của học viên (`apps/server`):** không còn tra ra bộ từ của lớp mà học viên không học. (#1362)
+- **Tạo bộ đề mới (`apps/web`):** khi gán phần thi bị từ chối, lý do hiện ra thay vì biến mất. (#1362)
 
 ### CI/Infra
 - **Kiểm tra sẵn sàng chấp nhận cơ sở dữ liệu mới hơn bản đang chạy (`apps/server`):** `/readyz` so số cột theo từng bảng thay vì so tổng, nên deploy lại một bản cũ không còn báo lỗi chỉ vì bản mới đã thêm cột; thiếu bảng, index hoặc cột vẫn báo 503. (#1362)
@@ -28,13 +35,17 @@ Quy ước khi cập nhật:
 
 ### Added
 - **Lựa chọn "Khác" khi tạo bài tập (`apps/web`, `apps/server`, `apps/student`, `packages/api`, `packages/ui`):** cả 6 kỹ năng có thêm "Khác" ở hàng Dạng bài/Phần thi và hàng Dạng đề/Dạng câu hỏi, dùng khi không có loại phù hợp. Phần "Khác" chọn được mọi dạng câu hỏi của kỹ năng đó; câu dạng "Khác" nhận đáp án chữ và chấm tự động, câu trắc nghiệm vẫn dùng dạng Trắc nghiệm. (#1355)
+- **Thay thế bài tập đang được dùng khi xóa bản nháp (`apps/web`, `apps/server`, `apps/student`, `packages/api`):** hộp thoại xóa cho biết bản nháp đang nằm ở lớp, bộ đề thi hay Self Study Plan nào và cho chọn một bài Sẵn sàng khác thế chỗ rồi mới xóa. Hạn nộp và danh sách học viên giữ nguyên; nơi đã có bài nộp giữ bài cũ, bản làm dở chỉ bị xóa sau khi giáo viên xác nhận. Học viên đang làm bài bị thay hoặc thu hồi được báo ngay thay vì gõ tiếp vào bản làm không còn lưu. (#1358)
 
 ### Changed
+- **Bảng đáp án sau khi nộp bài hiện cả câu hỏi (`apps/student`, `apps/web`, `apps/server`, `packages/ui`, `packages/api`):** mỗi dòng có nội dung câu hỏi nằm trên đáp án của học viên và đáp án đúng, nên không cần mở chi tiết để nhớ mình đã trả lời câu nào. Bản làm thử của giáo viên hiển thị giống học viên. (#1347)
 - **Bố trí lại phần buổi học và bài giao trong chi tiết lớp (`apps/web`, `apps/e2e`):** chọn một buổi ở danh sách bên trái, mọi thao tác và bài giao của đúng buổi đó hiện ở khung bên phải nên không còn dễ bấm nhầm buổi. Dải "Việc cần làm" dẫn thẳng tới buổi chưa điểm danh và bài chờ chấm; "Tất cả bài giao" nhóm theo buổi và lọc được theo "Cần chấm", "Còn thiếu bài nộp", "Đang mở". Nút "Điều chỉnh" đổi tên thành "Dời, sửa hoặc hủy buổi"; đổi hạn và thu hồi bài chuyển vào menu của từng bài.
+- **Hạn nộp mặc định theo ngày của buổi học (`apps/web`, `apps/e2e`):** giao bài cho một buổi thì hạn nộp mặc định là 23:59 ngày hôm sau của buổi đó thay vì 23:59 hôm nay, và đổi theo khi chọn buổi khác. Hạn giáo viên đã tự chọn được giữ nguyên; bài không gắn buổi hoặc giao bù cho buổi đã qua vẫn mặc định 23:59 hôm nay.
 
 ### Fixed
 - **Bổ sung được ngân hàng lựa chọn bị thiếu ở đề matching (`apps/server`, `apps/web`, `packages/api`, `packages/db`):** giáo viên nhập được danh sách heading/lựa chọn còn trống kể cả khi học viên đã mở bài; bài đang làm dở thấy danh sách sau khi tải lại, đáp án và điểm giữ nguyên, các nội dung khác vẫn khoá. Đề nhập bằng AI có phần matching chưa đủ lựa chọn được lưu ở bản nháp thay vì sẵn sàng giao. (#1348)
 - **Bỏ viền focus bị cắt quanh ô nhập của hộp tìm kiếm ⌘K (`packages/ui`, `apps/e2e`):** ô nhập không còn vẽ khung xám dính vào mép hộp thoại; con trỏ nhập vẫn báo vị trí focus. (#1341)
+- **Phát âm rõ hơn khi tra từ nhanh và làm bài Speaking đầu vào (`apps/server`, `apps/student`, `packages/ui`):** hai màn này dùng chung cách chọn giọng đọc với phần từ vựng, loại các giọng kém chất lượng của máy, và không để hai nguồn âm thanh phát chồng nhau; bài nghe vẫn không tự dừng khi tra từ nếu học viên chưa bật tùy chọn. Đề Speaking không còn bị cắt sớm khi file audio lỗi. Audio từ vựng hỗ trợ tải từng phần và tự thử lại một lần khi nguồn thư viện lỗi tạm thời. (#1343)
 
 ## 2026-12-24
 

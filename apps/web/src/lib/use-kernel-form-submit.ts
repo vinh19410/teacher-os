@@ -3,11 +3,14 @@ import {
 	ASSIGNMENT_TEST_ERROR_CODES,
 	CLASS_ASSIGNMENT_ERROR_CODES,
 	CLASS_ERROR_CODES,
+	CLASS_SCOPE_FORBIDDEN_CODE,
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import { useCallback, useState } from "react";
+import { CONTENT_FORBIDDEN_MESSAGE } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import { type HttpError, isHttpError } from "@/lib/kernel-load-state";
+import { privatePromptsMessage } from "@/lib/private-prompts-error";
 import type { KernelAction } from "./data-actions";
 import type { KernelCommandResult } from "./repos/kernel";
 
@@ -18,7 +21,7 @@ const GENERIC_FAILURE_MESSAGE =
  * target is locked, so the generic "try again" message would mislead the
  * teacher about what happened and what to do next. Anything else keeps the
  * generic message. */
-function lockFailureMessage(error: unknown): string {
+export function kernelFailureMessage(error: unknown): string {
 	if (!isHttpError(error)) return GENERIC_FAILURE_MESSAGE;
 	switch (error.code) {
 		case ASSIGNMENT_PROMPT_ERROR_CODES.CONTENT_LOCKED:
@@ -29,6 +32,14 @@ function lockFailureMessage(error: unknown): string {
 			return "Chỉ có thể xóa bản nháp. Đề đã sẵn sàng không xóa được — dữ liệu đã được tải lại.";
 		case ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_REFERENCED:
 			return "Bản nháp đang được dùng trong lớp học, bộ đề thi hoặc Self Study Plan nên không thể xóa. Dữ liệu đã được tải lại.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_INVALID:
+			return "Bài thay thế không còn dùng được ở những nơi này. Hãy chọn bài khác.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_LOCKED:
+			return "Mọi nơi đang dùng bản nháp đều đã có bài làm của học viên nên không thay được. Dữ liệu đã được tải lại.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_CONFLICT:
+			return "Bài thay thế đã có sẵn trong cùng ngày của một Self Study Plan. Hãy chọn bài khác.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_IN_PROGRESS:
+			return "Vừa có thêm học viên bắt đầu làm bài. Hãy xem lại số bản làm dở rồi xác nhận lần nữa.";
 		case ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE:
 			return "File nghe không hợp lệ hoặc chưa được tải lên thành công. Vui lòng chọn và tải lại file nghe.";
 		case ASSIGNMENT_PROMPT_ERROR_CODES.AUDIO_STORAGE_UNAVAILABLE:
@@ -39,6 +50,8 @@ function lockFailureMessage(error: unknown): string {
 			return "Lớp đã đến ngày khai giảng hoặc đã có buổi học thực tế nên không sửa được lịch học hoặc số buổi. Dữ liệu lớp đã được tải lại.";
 		case CLASS_ERROR_CODES.START_DATE_LOCKED:
 			return "Lớp đã bắt đầu học hoặc lịch không hỗ trợ dời tự động nên không sửa được ngày khai giảng. Dữ liệu lớp đã được tải lại.";
+		case CLASS_SCOPE_FORBIDDEN_CODE:
+			return CONTENT_FORBIDDEN_MESSAGE;
 		case CLASS_ERROR_CODES.CLASS_PAUSED:
 			return "Lớp đang tạm dừng — mở lại lớp để tiếp tục thao tác này.";
 		case CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS:
@@ -62,7 +75,7 @@ function lockFailureMessage(error: unknown): string {
 		case CLASS_ASSIGNMENT_ERROR_CODES.PAST_TIME:
 			return "Giờ hạn nộp hôm nay phải sau thời điểm hiện tại.";
 		default:
-			return GENERIC_FAILURE_MESSAGE;
+			return privatePromptsMessage(error) ?? GENERIC_FAILURE_MESSAGE;
 	}
 }
 
@@ -114,14 +127,19 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 				if (result.kind === "definite-failure") {
 					const httpErr = isHttpError(result.error) ? result.error : undefined;
 					setFailureError(httpErr);
-					setError(lockFailureMessage(result.error));
+					setError(kernelFailureMessage(result.error));
 					if (
+						httpErr?.privatePrompts !== undefined ||
 						httpErr?.code === CLASS_ERROR_CODES.CLASS_PAUSED ||
 						httpErr?.code === CLASS_ERROR_CODES.SCHEDULE_LOCKED ||
 						httpErr?.code === CLASS_ERROR_CODES.START_DATE_LOCKED ||
 						httpErr?.code === RECORDING_ERROR_CODES.LOCKED ||
 						httpErr?.code === ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_NOT_DRAFT ||
 						httpErr?.code === ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_REFERENCED ||
+						httpErr?.code ===
+							ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_INVALID ||
+						httpErr?.code ===
+							ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_LOCKED ||
 						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS ||
 						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.NOT_FOUND ||
 						httpErr?.code ===

@@ -1,4 +1,5 @@
 import {
+	CLASS_SCOPE_FORBIDDEN_CODE,
 	type CreatedResponse,
 	normalizeVocabGroupName,
 	QUIZ_MEDIA_MAX_BYTES,
@@ -88,6 +89,13 @@ import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import type { Db, KernelCtx } from "../app";
+import {
+	type ClassScope,
+	canReadDeckSql,
+	canReadReviewLogSql,
+	canReadSuggestionSql,
+	classScopeOf,
+} from "../lib/access/class-scope";
 import { mediaObjectResponse } from "../lib/media-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import { type PeekedStream, peekStream } from "../lib/peek-stream";
@@ -97,6 +105,7 @@ import {
 	deleteUnreferencedVocabMediaKeys,
 	findReusableOrgVieneuAudioKey,
 	proxyAllowedLibraryMedia,
+	serveStoredVocabAudio,
 } from "../lib/vocab/vocab-media";
 import {
 	appendVocabWords,
@@ -142,9 +151,10 @@ const MAX_STREAK_EXTENSION_DAYS = 3650;
  * của single-table query (`from(student)` không JOIN), khiến `${student.id}` bị bind
  * thành `r.student_id = "id"` (so khớp `vocab_review_log.id`) và trả NULL im lặng.
  */
-const STUDENT_LAST_REVIEWED_AT_EXPR = sql<
-	number | null
->`(SELECT max(r.reviewed_at) FROM vocab_review_log r WHERE r.student_id = "student"."id")`;
+const studentLastReviewedAt = (scope: ClassScope | null) =>
+	sql<
+		number | null
+	>`(SELECT max(r.reviewed_at) FROM vocab_review_log r WHERE r.student_id = "student"."id" ${scope ? sql`AND ${canReadReviewLogSql(scope, sql`r.deck_id`)}` : sql``})`;
 
 function respondServiceFailure(
 	c: VocabTeacherContext,
@@ -1055,6 +1065,7 @@ export function vocabTeacherRoutes(deps: {
 			);
 		}
 
+		const classScope = classScopeOf(ctx);
 		const rows = await db
 			.select({
 				id: vocabSuggestion.id,
@@ -1070,6 +1081,9 @@ export function vocabTeacherRoutes(deps: {
 				and(
 					eq(vocabSuggestion.deckId, deckId),
 					eq(vocabSuggestion.orgId, ctx.orgId),
+					classScope
+						? canReadSuggestionSql(classScope, vocabSuggestion)
+						: undefined,
 				),
 			)
 			.orderBy(asc(vocabSuggestion.createdAt), asc(vocabSuggestion.id));
@@ -1283,10 +1297,14 @@ export function vocabTeacherRoutes(deps: {
 		const todayISO = vietnamTodayISO(new Date(now));
 		const endOfTodayVN = Date.parse(`${todayISO}T23:59:59.999+07:00`);
 
-		const accessibleDecks = await loadStudentAccessibleDecks(
-			db,
-			st.id,
-			ctx.orgId,
+		const classScope = classScopeOf(ctx);
+		const accessibleDecks = (
+			await loadStudentAccessibleDecks(db, st.id, ctx.orgId)
+		).filter(
+			(deck) =>
+				classScope === null ||
+				deck.classId === null ||
+				classScope.assignedClassIds.includes(deck.classId),
 		);
 		const startOfWindowVN = Date.parse(
 			`${addDaysISO(todayISO, -6)}T00:00:00+07:00`,
@@ -1304,6 +1322,9 @@ export function vocabTeacherRoutes(deps: {
 					and(
 						eq(vocabReviewLog.studentId, st.id),
 						gte(vocabReviewLog.reviewedAt, new Date(startOfWindowVN)),
+						classScope
+							? canReadReviewLogSql(classScope, vocabReviewLog.deckId)
+							: undefined,
 					),
 				),
 			accessibleDecks.length > 0
@@ -1432,6 +1453,14 @@ export function vocabTeacherRoutes(deps: {
 		if (modeCount !== 1 || (scopeParam !== "" && scopeParam !== "unassigned")) {
 			return c.json({ error: "invalid query" }, 400);
 		}
+		const classScope = classScopeOf(ctx);
+		// Học viên chưa xếp lớp không thuộc giáo viên đứng lớp nào.
+		if (classScope && scopeParam !== "") {
+			return c.json(
+				{ error: "forbidden", code: CLASS_SCOPE_FORBIDDEN_CODE },
+				403,
+			);
+		}
 
 		const db = deps.getDb();
 		const now = Date.now();
@@ -1482,7 +1511,7 @@ export function vocabTeacherRoutes(deps: {
 					name: student.name,
 					phone: student.phone,
 					email: student.email,
-					lastReviewedAt: STUDENT_LAST_REVIEWED_AT_EXPR,
+					lastReviewedAt: studentLastReviewedAt(classScope),
 				})
 				.from(student)
 				.innerJoin(
@@ -1516,7 +1545,7 @@ export function vocabTeacherRoutes(deps: {
 					name: student.name,
 					phone: student.phone,
 					email: student.email,
-					lastReviewedAt: STUDENT_LAST_REVIEWED_AT_EXPR,
+					lastReviewedAt: studentLastReviewedAt(classScope),
 				})
 				.from(student)
 				.where(
@@ -1540,7 +1569,7 @@ export function vocabTeacherRoutes(deps: {
 					name: student.name,
 					phone: student.phone,
 					email: student.email,
-					lastReviewedAt: STUDENT_LAST_REVIEWED_AT_EXPR,
+					lastReviewedAt: studentLastReviewedAt(classScope),
 				})
 				.from(student)
 				.where(
@@ -1608,6 +1637,9 @@ export function vocabTeacherRoutes(deps: {
 							eq(vocabDeck.orgId, ctx.orgId),
 							sql`${enrollment.status} = 'active'`,
 							inArray(enrollment.studentId, studentChunk),
+							classScope
+								? canReadDeckSql(classScope, vocabDeck.classId)
+								: undefined,
 						),
 					)
 					.orderBy(asc(vocabDeck.createdAt), asc(vocabDeck.id)),
@@ -1635,6 +1667,9 @@ export function vocabTeacherRoutes(deps: {
 							eq(vocabDeck.orgId, ctx.orgId),
 							sql`${vocabSuggestion.status} = 'accepted'`,
 							inArray(vocabSuggestion.studentId, studentChunk),
+							classScope
+								? canReadDeckSql(classScope, vocabDeck.classId)
+								: undefined,
 						),
 					)
 					.orderBy(asc(vocabDeck.createdAt), asc(vocabDeck.id)),
@@ -1858,6 +1893,9 @@ export function vocabTeacherRoutes(deps: {
 						and(
 							inArray(vocabReviewLog.studentId, studentChunk),
 							gte(vocabReviewLog.reviewedAt, new Date(startOf30DaysVN)),
+							classScope
+								? canReadReviewLogSql(classScope, vocabReviewLog.deckId)
+								: undefined,
 						),
 					)
 					.groupBy(vocabReviewLog.studentId, dayExpr),
@@ -1932,6 +1970,7 @@ export function vocabTeacherRoutes(deps: {
 								WHERE r.student_id = w.student_id
 									AND r.reviewed_at >= w.day_start - ${vnDaySql}
 									AND r.reviewed_at < w.day_start
+									${classScope ? sql`AND ${canReadReviewLogSql(classScope, sql`r.deck_id`)}` : sql``}
 							)
 					)
 					SELECT student_id, max(extra_days) AS extra_days
@@ -2346,16 +2385,12 @@ export function vocabTeacherRoutes(deps: {
 			if (!store) {
 				return c.json({ error: "media storage unavailable" }, 503);
 			}
-			const object = await store.get(row.audioKey);
-			if (!object) {
-				return c.json(
-					{ error: "audio not found", code: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND },
-					404,
-				);
-			}
-			return mediaObjectResponse(object, {
-				mediaType: object.contentType,
-				mediaName: `${row.word}.mp3`,
+			return serveStoredVocabAudio({
+				store,
+				key: row.audioKey,
+				word: row.word,
+				notFoundCode: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND,
+				rangeHeader: c.req.header("Range"),
 			});
 		}
 
@@ -2364,6 +2399,7 @@ export function vocabTeacherRoutes(deps: {
 				url: row.audioUrl,
 				kind: "audio",
 				notFoundCode: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND,
+				rangeHeader: c.req.header("Range"),
 			});
 		}
 

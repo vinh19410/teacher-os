@@ -1,4 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
+import { isClassScopedRole } from "@teacher-os/auth/role";
 import {
 	BackButtonIcon,
 	backButtonVariants,
@@ -70,6 +71,7 @@ export function VocabGroupDetail({
 	onUpdateSearch,
 }: VocabGroupDetailProps) {
 	const { data } = useData();
+	const isClassScoped = isClassScopedRole(data.viewer?.role);
 	const navigate = useNavigate();
 	const copyController = useVocabCopyLink();
 
@@ -130,8 +132,15 @@ export function VocabGroupDetail({
 				isHubMode: !scopedClass,
 				sourceFilter: activeSourceInput ?? "all",
 				defaultSourceFilter: "all",
+				independentLabel: isClassScoped ? "Kho chung" : undefined,
 			}),
-		[activeSourceInput, data.classes, groupScopedBaseDecks, scopedClass],
+		[
+			activeSourceInput,
+			data.classes,
+			groupScopedBaseDecks,
+			isClassScoped,
+			scopedClass,
+		],
 	);
 
 	const scopedGroupDecks = sourceScope.decks;
@@ -330,36 +339,40 @@ export function VocabGroupDetail({
 								{isGroupCopied ? "Đã sao chép" : "Sao chép link"}
 							</Button>
 						) : null}
-						<Button
-							type="button"
-							size="sm"
-							variant="secondary"
-							data-testid="vocab-group-detail-rename"
-							onClick={() => {
-								setGroupManagerInitialAction({
-									type: "rename",
-									groupId: group.id,
-								});
-								setGroupManagerOpen(true);
-							}}
-						>
-							Đổi tên
-						</Button>
-						<Button
-							type="button"
-							size="sm"
-							variant="ghost"
-							data-testid="vocab-group-detail-delete"
-							onClick={() => {
-								setGroupManagerInitialAction({
-									type: "delete",
-									groupId: group.id,
-								});
-								setGroupManagerOpen(true);
-							}}
-						>
-							Xoá
-						</Button>
+						{!isClassScoped && (
+							<>
+								<Button
+									type="button"
+									size="sm"
+									variant="secondary"
+									data-testid="vocab-group-detail-rename"
+									onClick={() => {
+										setGroupManagerInitialAction({
+											type: "rename",
+											groupId: group.id,
+										});
+										setGroupManagerOpen(true);
+									}}
+								>
+									Đổi tên
+								</Button>
+								<Button
+									type="button"
+									size="sm"
+									variant="ghost"
+									data-testid="vocab-group-detail-delete"
+									onClick={() => {
+										setGroupManagerInitialAction({
+											type: "delete",
+											groupId: group.id,
+										});
+										setGroupManagerOpen(true);
+									}}
+								>
+									Xoá
+								</Button>
+							</>
+						)}
 					</>
 				}
 			/>

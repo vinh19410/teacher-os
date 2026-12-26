@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type {
-	StudyPackDetailView,
-	StudyPackSummaryView,
+import {
+	PRIVATE_PROMPTS_CODE,
+	type StudyPackDetailView,
+	type StudyPackSummaryView,
 } from "@teacher-os/api/contracts";
 import {
 	cleanup,
@@ -229,5 +230,44 @@ describe("StudyPackEditorModal (#720)", () => {
 			).value,
 		).toBe("2");
 		expect(mockFetchStudyPackDetail).not.toHaveBeenCalled();
+	});
+
+	it("names the private prompts the center must share before saving the plan", async () => {
+		// Đi qua lớp gọi API thật để kiểm tra cả bước đọc thân lỗi.
+		const { updateStudyPack } = await vi.importActual<
+			typeof import("@/lib/repos/study-pack")
+		>("@/lib/repos/study-pack");
+		mockUpdateStudyPack.mockImplementation(updateStudyPack);
+		vi.stubGlobal("fetch", async () =>
+			Response.json(
+				{
+					error: "Hãy chia sẻ các đề đó trước.",
+					code: PRIVATE_PROMPTS_CODE,
+					privatePrompts: [{ id: "prompt-1", title: "Reading: Urban Trees" }],
+				},
+				{ status: 409 },
+			),
+		);
+		const onClose = vi.fn();
+		renderModal(
+			<StudyPackEditorModal
+				open={true}
+				onClose={onClose}
+				editingPack={editingPack}
+				onSaved={vi.fn()}
+			/>,
+		);
+		fireEvent.submit(
+			screen
+				.getByLabelText(/^Tiêu đề Self Study Plan/)
+				.closest("form") as HTMLFormElement,
+		);
+		expect(
+			await screen.findByText(
+				"Hãy chia sẻ các đề đó trước. Đề cần chia sẻ: “Reading: Urban Trees”.",
+			),
+		).toBeTruthy();
+		expect(onClose).not.toHaveBeenCalled();
+		vi.unstubAllGlobals();
 	});
 });

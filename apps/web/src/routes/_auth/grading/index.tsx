@@ -36,6 +36,7 @@ import { DataTable } from "@/components/ui/data-table";
 import { inputCls } from "@/components/ui/field";
 import { PageHead } from "@/components/ui/page-head";
 import { Tag } from "@/components/ui/tag";
+import { useIsClassScoped } from "@/lib/class-scope";
 import { cn } from "@/lib/cn";
 import { AI_ENABLED } from "@/lib/features";
 import { initialsFromName } from "@/lib/initials";
@@ -251,6 +252,8 @@ function GradingQueue({ inHub }: { inHub: boolean }) {
 	const navigate = useNavigate();
 	const searchParams = useSearch({ from: "/_auth/grading/" });
 	const queryClient = useQueryClient();
+	// Bài nộp mẫu dùng để thử trên dữ liệu chung của trung tâm.
+	const canUseDemoSample = !useIsClassScoped();
 	const [sampleBusy, setSampleBusy] = useState(false);
 	const { data, error, isPending } = useQuery(gradingQueueQueryOptions());
 
@@ -563,17 +566,18 @@ function GradingQueue({ inHub }: { inHub: boolean }) {
 		inHub &&
 		statusFilter === "awaiting" &&
 		countAwaitingGrade(items, classFilter) === 0;
-	const demoAction = hasDemoSample ? (
-		<Button
-			variant="secondary"
-			size="sm"
-			data-testid="delete-demo-grading-sample"
-			disabled={sampleBusy}
-			onClick={() => void handleDeleteDemoSample()}
-		>
-			Xóa bài nộp mẫu
-		</Button>
-	) : undefined;
+	const demoAction =
+		hasDemoSample && canUseDemoSample ? (
+			<Button
+				variant="secondary"
+				size="sm"
+				data-testid="delete-demo-grading-sample"
+				disabled={sampleBusy}
+				onClick={() => void handleDeleteDemoSample()}
+			>
+				Xóa bài nộp mẫu
+			</Button>
+		) : undefined;
 
 	const queue =
 		items.length === 0 ? (
@@ -589,17 +593,19 @@ function GradingQueue({ inHub }: { inHub: boolean }) {
 					Khi học viên nộp bài tập từ lớp học hay mục Luyện tập, bài nộp sẽ xuất
 					hiện tại đây để giáo viên chấm điểm hoặc xem lại chi tiết.
 				</p>
-				<div className="mt-4 flex justify-center">
-					<Button
-						variant="secondary"
-						size="sm"
-						data-testid="create-demo-grading-sample"
-						disabled={sampleBusy}
-						onClick={() => void handleCreateDemoSample()}
-					>
-						Tạo bài nộp mẫu dùng thử
-					</Button>
-				</div>
+				{canUseDemoSample && (
+					<div className="mt-4 flex justify-center">
+						<Button
+							variant="secondary"
+							size="sm"
+							data-testid="create-demo-grading-sample"
+							disabled={sampleBusy}
+							onClick={() => void handleCreateDemoSample()}
+						>
+							Tạo bài nộp mẫu dùng thử
+						</Button>
+					</div>
+				)}
 			</Card>
 		) : (
 			<div className="flex min-w-0 flex-col gap-4">

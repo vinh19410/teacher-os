@@ -26,6 +26,7 @@ import {
 	optionBankKindFor,
 	otherPartImageIssue,
 	otherTypeOptionsIssue,
+	type PrivatePromptRef,
 } from "@teacher-os/api/contracts";
 import {
 	CLASSIFY_COLUMN_MAX,
@@ -79,6 +80,17 @@ import {
 	parseQuestions,
 	parseWordBank,
 } from "../../routes/snapshot";
+import { isBankTestSql } from "../access/class-scope";
+import {
+	contentOwnerInserts,
+	deletedContentOwnerCleanup,
+	type NewContentOwner,
+} from "../access/content-ownership";
+import {
+	findPrivatePrompts,
+	hasPrivatePromptSql,
+	privatePromptsFailure,
+} from "../access/private-prompts";
 
 const promptQuestionsSchema = z.array(assignmentQuestionSchema);
 
@@ -93,6 +105,8 @@ export type AssignmentServiceFailure = {
 	error: string;
 	code?: string;
 	question?: number;
+	/** Đề riêng cần chia sẻ trước, đi cùng `PRIVATE_PROMPTS_CODE`. */
+	privatePrompts?: PrivatePromptRef[];
 };
 
 export type AssignmentServiceSuccess<T> = { ok: true; data: T };
@@ -165,7 +179,7 @@ async function mediaObjectExists(
 	return true;
 }
 
-function scheduleUnreferencedAudioCleanup(
+export function scheduleUnreferencedAudioCleanup(
 	db: Db,
 	oldAudioKey: string | null | undefined,
 	deps?: AssignmentPromptMediaDeps,
@@ -346,6 +360,7 @@ export async function createAssignmentPrompt(
 	orgId: string,
 	data: AssignmentPromptCreate,
 	deps?: AssignmentPromptMediaDeps,
+	owner?: NewContentOwner | null,
 ): Promise<AssignmentServiceResult<{ id: string }>> {
 	let audioKey: string | null = null;
 	let audioUrl = data.audioUrl ?? "";
@@ -428,10 +443,11 @@ export async function createAssignmentPrompt(
 		audioName = source.audioName.trim() || data.audioName.trim();
 	}
 
-	const [created] = await db
+	const promptId = crypto.randomUUID();
+	const insertPrompt = db
 		.insert(assignmentPrompt)
 		.values({
-			id: crypto.randomUUID(),
+			id: promptId,
 			orgId,
 			task: data.skill === "writing" ? data.part : "task2",
 			genre: data.skill === "writing" ? data.type : "",
@@ -463,6 +479,10 @@ export async function createAssignmentPrompt(
 			writingPrompt: data.writing?.prompt ?? "",
 		})
 		.returning({ id: assignmentPrompt.id });
+	const [[created]] = await db.batch([
+		insertPrompt,
+		...contentOwnerInserts(db, orgId, "prompt", promptId, owner),
+	]);
 	if (!created) {
 		return { ok: false, status: 500, error: "prompt write conflict" };
 	}
@@ -1540,6 +1560,23 @@ export async function updateAssignmentPrompt(
 	return { ok: true, data: { id: promptId } };
 }
 
+/** Điều kiện xóa một bản nháp của trung tâm: không còn nơi nào tham chiếu. */
+export function unreferencedDraftPromptFilter(
+	orgId: string,
+	promptId: string,
+): SQL | undefined {
+	return and(
+		eq(assignmentPrompt.id, promptId),
+		eq(assignmentPrompt.orgId, orgId),
+		isNull(assignmentPrompt.libraryRef),
+		notLike(assignmentPrompt.id, "demo-prompt:%"),
+		eq(assignmentPrompt.status, "draft"),
+		sql`NOT EXISTS (SELECT 1 FROM ${classAssignment} WHERE ${classAssignment.promptId} = ${assignmentPrompt.id})`,
+		sql`NOT EXISTS (SELECT 1 FROM ${assignmentTestPart} WHERE ${assignmentTestPart.promptId} = ${assignmentPrompt.id})`,
+		sql`NOT EXISTS (SELECT 1 FROM ${studyPackItem} WHERE ${studyPackItem.sourceKind} = 'org_prompt' AND ${studyPackItem.sourceId} = ${assignmentPrompt.id})`,
+	);
+}
+
 /**
  * Atomic draft-only deletion for assignment prompts: guards org scope,
  * non-library/non-demo rows, `status === "draft"`, and zero references in
@@ -1553,24 +1590,16 @@ export async function deleteAssignmentPrompt(
 	promptId: string,
 	deps?: AssignmentPromptMediaDeps,
 ): Promise<AssignmentServiceResult<CreatedResponse>> {
-	const deleted = await db
-		.delete(assignmentPrompt)
-		.where(
-			and(
-				eq(assignmentPrompt.id, promptId),
-				eq(assignmentPrompt.orgId, orgId),
-				isNull(assignmentPrompt.libraryRef),
-				notLike(assignmentPrompt.id, "demo-prompt:%"),
-				eq(assignmentPrompt.status, "draft"),
-				sql`NOT EXISTS (SELECT 1 FROM ${classAssignment} WHERE ${classAssignment.promptId} = ${assignmentPrompt.id})`,
-				sql`NOT EXISTS (SELECT 1 FROM ${assignmentTestPart} WHERE ${assignmentTestPart.promptId} = ${assignmentPrompt.id})`,
-				sql`NOT EXISTS (SELECT 1 FROM ${studyPackItem} WHERE ${studyPackItem.sourceKind} = 'org_prompt' AND ${studyPackItem.sourceId} = ${assignmentPrompt.id})`,
-			),
-		)
-		.returning({
-			id: assignmentPrompt.id,
-			audioKey: assignmentPrompt.audioKey,
-		});
+	const [deleted] = await db.batch([
+		db
+			.delete(assignmentPrompt)
+			.where(unreferencedDraftPromptFilter(orgId, promptId))
+			.returning({
+				id: assignmentPrompt.id,
+				audioKey: assignmentPrompt.audioKey,
+			}),
+		deletedContentOwnerCleanup(db, orgId, "prompt", promptId),
+	]);
 
 	if (deleted[0]) {
 		if (deleted[0].audioKey) {
@@ -1835,8 +1864,10 @@ export async function createAssignmentTest(
 	orgId: string,
 	data: AssignmentTestCreate,
 	initialParts?: AssignmentTestPartsSet,
+	owner?: NewContentOwner | null,
 ): Promise<AssignmentServiceResult<{ id: string }>> {
 	const testId = crypto.randomUUID();
+	const ownerInserts = contentOwnerInserts(db, orgId, "test", testId, owner);
 	if (initialParts && initialParts.length > 0) {
 		const check = await validateTestPartsForSkill(
 			db,
@@ -1845,6 +1876,16 @@ export async function createAssignmentTest(
 			initialParts,
 		);
 		if (!check.ok) return check;
+		if (!owner) {
+			const privatePrompts = await findPrivatePrompts(
+				db,
+				orgId,
+				initialParts.map((item) => item.promptId),
+			);
+			if (privatePrompts.length > 0) {
+				return privatePromptsFailure(privatePrompts);
+			}
+		}
 		const { preset } = check.data;
 		const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
 			db.insert(assignmentTest).values({
@@ -1868,12 +1909,13 @@ export async function createAssignmentTest(
 					qStartOverride: item.qStartOverride ?? null,
 				}),
 			),
+			...ownerInserts,
 		];
 		await db.batch(statements);
 		return { ok: true, data: { id: testId } };
 	}
 
-	const [created] = await db
+	const insertTest = db
 		.insert(assignmentTest)
 		.values({
 			id: testId,
@@ -1887,6 +1929,7 @@ export async function createAssignmentTest(
 			status: "draft",
 		})
 		.returning({ id: assignmentTest.id });
+	const [[created]] = await db.batch([insertTest, ...ownerInserts]);
 	if (!created) {
 		return { ok: false, status: 500, error: "test write conflict" };
 	}
@@ -2034,20 +2077,45 @@ export async function setAssignmentTestParts(
 		};
 	}
 
-	const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
-		db.delete(assignmentTestPart).where(eq(assignmentTestPart.testId, testId)),
-		...parts.map((item) =>
-			db.insert(assignmentTestPart).values({
-				id: crypto.randomUUID(),
-				testId,
-				promptId: item.promptId,
-				part: item.part,
-				position: preset.slots.findIndex((slot) => slot.part === item.part),
-				qStartOverride: item.qStartOverride ?? null,
-			}),
-		),
-	];
-	await db.batch(statements);
+	const promptIds = parts.map((item) => item.promptId);
+	const inBank = isBankTestSql(orgId, sql`${testId}`);
+	const privatePrompts = await findPrivatePrompts(db, orgId, promptIds, inBank);
+	if (privatePrompts.length > 0) return privatePromptsFailure(privatePrompts);
+
+	// Mỗi câu ghi tự kiểm lại, vì bộ đề có thể vừa được chia sẻ vào kho chung.
+	const allowed = sql`NOT (${inBank} AND ${hasPrivatePromptSql(orgId, promptIds)})`;
+	const [, inserted] = await db.batch([
+		db
+			.delete(assignmentTestPart)
+			.where(and(eq(assignmentTestPart.testId, testId), allowed)),
+		db
+			.insert(assignmentTestPart)
+			.select(
+				sql`SELECT
+					json_extract(item.value, '$.id'),
+					${testId},
+					json_extract(item.value, '$.promptId'),
+					json_extract(item.value, '$.part'),
+					json_extract(item.value, '$.position'),
+					json_extract(item.value, '$.qStartOverride')
+				FROM json_each(${JSON.stringify(
+					parts.map((item) => ({
+						id: crypto.randomUUID(),
+						promptId: item.promptId,
+						part: item.part,
+						position: preset.slots.findIndex((slot) => slot.part === item.part),
+						qStartOverride: item.qStartOverride ?? null,
+					})),
+				)}) item
+				WHERE ${allowed}`,
+			)
+			.returning({ id: assignmentTestPart.id }),
+	]);
+	if (inserted.length < parts.length) {
+		// Bộ đề đã vào kho chung thì không quay lại riêng tư, nên lượt sau hoặc trả
+		// lỗi ở bước kiểm tra, hoặc ghi được vì đề cũng vừa được chia sẻ.
+		return setAssignmentTestParts(db, orgId, testId, parts);
+	}
 	return { ok: true, data: { id: testId } };
 }
 

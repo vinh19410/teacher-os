@@ -171,8 +171,8 @@ import { parsePin, parseWordBank } from "./snapshot";
 import {
 	isValidZoomJoinUrl,
 	loadClassAssignmentItems,
+	loadClassTeachers,
 	loadNextSession,
-	loadOrgTeacher,
 	orderStudentLessons,
 	studentClassColumns,
 	toStudentClass,
@@ -1387,7 +1387,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		const db = deps.getDb();
 		const now = deps.now ? deps.now() : new Date();
 
-		const [enrollmentRows, teacher] = await Promise.all([
+		const [enrollmentRows, teacherOf] = await Promise.all([
 			db
 				.select(studentClassColumns)
 				.from(enrollment)
@@ -1400,7 +1400,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					),
 				)
 				.orderBy(asc(classTable.createdAt), asc(classTable.id)),
-			loadOrgTeacher(db, orgId),
+			loadClassTeachers(db, orgId),
 		]);
 
 		const classes = await Promise.all(
@@ -1410,7 +1410,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					cls.status === "active" && cls.enrollmentStatus === "active"
 						? await loadNextSession(db, orgId, cls.id, now, cls.enrollmentId)
 						: null,
-					teacher,
+					teacherOf(cls.id),
 				),
 			),
 		);
@@ -1482,7 +1482,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 
 		const now = deps.now ? deps.now() : new Date();
 		const [
-			teacher,
+			teacherOf,
 			nextSession,
 			lessonRows,
 			meetingRows,
@@ -1491,7 +1491,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			directMaterialRows,
 			absenceShiftMaps,
 		] = await Promise.all([
-			loadOrgTeacher(db, orgId),
+			loadClassTeachers(db, orgId),
 			row.status === "active"
 				? loadNextSession(db, orgId, row.id, now, row.enrollmentId)
 				: Promise.resolve(null),
@@ -1643,7 +1643,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 
 		const response: StudentClassDetail = {
 			class: {
-				...toStudentClass(row, nextSession, teacher),
+				...toStudentClass(row, nextSession, teacherOf(row.id)),
 				startDate: row.startDate,
 			},
 			lessons: orderStudentLessons(lessons),
@@ -1686,7 +1686,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 
 		const now = deps.now ? deps.now() : new Date();
 		const [
-			teacher,
+			teacherOf,
 			allLessonRows,
 			meetingRows,
 			curriculumSummary,
@@ -1694,7 +1694,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			allAssignments,
 			absenceShiftMaps,
 		] = await Promise.all([
-			loadOrgTeacher(db, orgId),
+			loadClassTeachers(db, orgId),
 			db
 				.select({
 					id: lesson.id,
@@ -1956,7 +1956,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				level: normalizeClassLevel(classType, row.level),
 				mode: row.mode,
 				status: row.status === "paused" ? "paused" : "active",
-				teacher,
+				teacher: teacherOf(row.id),
 			},
 			session: {
 				...baseLesson,
@@ -2414,8 +2414,8 @@ export function studentRoutes(deps: StudentRouteDeps) {
 
 		const now = deps.now ? deps.now() : new Date();
 		const classIds = classRows.map((r) => r.id);
-		const [teacher, ...nextSessions] = await Promise.all([
-			loadOrgTeacher(db, orgId),
+		const [teacherOf, ...nextSessions] = await Promise.all([
+			loadClassTeachers(db, orgId),
 			...classRows.map((r) =>
 				r.status === "active"
 					? loadNextSession(db, orgId, r.id, now, r.enrollmentId)
@@ -2424,7 +2424,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		]);
 
 		const classes = classRows.map((row, index) =>
-			toStudentClass(row, nextSessions[index] ?? null, teacher),
+			toStudentClass(row, nextSessions[index] ?? null, teacherOf(row.id)),
 		);
 
 		const [lessonRows, meetingRows] = await Promise.all([
@@ -3049,7 +3049,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				orgId,
 				assignmentId,
 				studentId: s.id,
-				mode: sql<string>`CASE WHEN EXISTS (SELECT 1 FROM ${enrollment} WHERE ${enrollment.orgId} = ${orgId} AND ${enrollment.classId} = ${target.classId} AND ${enrollment.studentId} = ${s.id} AND ${enrollment.status} = 'active') AND EXISTS (SELECT 1 FROM ${classAssignmentTarget} WHERE ${classAssignmentTarget.orgId} = ${orgId} AND ${classAssignmentTarget.assignmentId} = ${assignmentId} AND ${classAssignmentTarget.studentId} = ${s.id}) THEN 'assignment' ELSE NULL END`,
+				mode: sql<string>`CASE WHEN EXISTS (SELECT 1 FROM ${enrollment} WHERE ${enrollment.orgId} = ${orgId} AND ${enrollment.classId} = ${target.classId} AND ${enrollment.studentId} = ${s.id} AND ${enrollment.status} = 'active') AND EXISTS (SELECT 1 FROM ${classAssignmentTarget} WHERE ${classAssignmentTarget.orgId} = ${orgId} AND ${classAssignmentTarget.assignmentId} = ${assignmentId} AND ${classAssignmentTarget.studentId} = ${s.id}) AND EXISTS (SELECT 1 FROM ${classAssignment} WHERE ${classAssignment.id} = ${assignmentId} AND ${classAssignment.promptId} = ${target.promptId}) THEN 'assignment' ELSE NULL END`,
 				questionsSnapshot: JSON.stringify(parsedQuestions),
 				totalQuestions: isAutoGradableSkill(prompt.skill)
 					? parsedQuestions.length
@@ -3073,6 +3073,19 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				isRollbackableConstraintError(err) ||
 				(err instanceof Error && isRollbackableConstraintError(err.cause))
 			) {
+				// Giáo viên vừa đổi đề của lượt giao: 409 để client tải lại đề mới.
+				const [current] = await db
+					.select({ promptId: classAssignment.promptId })
+					.from(classAssignment)
+					.where(
+						and(
+							eq(classAssignment.id, assignmentId),
+							eq(classAssignment.orgId, orgId),
+						),
+					);
+				if (current && current.promptId !== target.promptId) {
+					return c.json({ error: "assignment prompt changed" }, 409);
+				}
 				return c.json({ error: "assignment not found" }, 404);
 			}
 			throw err;
@@ -4562,6 +4575,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				effectiveTypes,
 				fallbackType: detailPromptType,
 				resolveOptionBankForQuestion,
+				includeStems: true,
 			}),
 			// Bài Writing lộ kèm số từ ở summary (#304); đề khác luôn null.
 			essay: essayView ? essayView.text : null,

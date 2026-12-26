@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ContentOwnership } from "./contracts";
 import { normalizeMediaType, sanitizeMediaFileName } from "./lib/quiz-media";
 
 /**
@@ -562,6 +563,8 @@ export interface MaterialView {
 	classUsageCount?: number;
 	createdAt: string;
 	updatedAt: string;
+	/** Có mặt khi tài liệu do giáo viên đứng lớp thêm. */
+	ownership?: ContentOwnership;
 }
 
 /** Tài liệu gắn vào buổi học (app giáo viên). */

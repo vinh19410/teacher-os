@@ -12,6 +12,8 @@ import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import { secureHeaders } from "hono/secure-headers";
+import type { ClassScope } from "./lib/access/class-scope";
+import { requireRouteScope } from "./lib/access/require-route-scope";
 import type { AiGrader } from "./lib/ai-grading/grader";
 import {
 	type ApiCtxCookieConfig,
@@ -102,6 +104,8 @@ export interface KernelCtx {
 	/** TOS-17 (#451): `membership.role` của thành viên trong org. Optional cho
 	 * các test harness cục bộ tự set kernelCtx không qua bootstrapMiddleware. */
 	role?: string;
+	/** Chỉ có với `class_teacher`; đọc qua `classScopeOf(ctx)`, không đọc thẳng. */
+	classScope?: ClassScope;
 }
 
 export type ServerApp = Hono<{ Variables: { kernelCtx: KernelCtx } }>;
@@ -782,6 +786,7 @@ export function buildApp(deps: AppDeps) {
 		"/api/exam-imports/:id/file",
 		"/api/admin/library/tests/:testId/parts/:slot/audio",
 		"/api/admin/library/exercises/:id/audio",
+		"/api/student/dictionary/audio/:wordId",
 		"/api/student/vocab/audio/:wordId",
 		"/api/student/vocab/image/:wordId",
 		"/api/kernel/vocab/words/:wordId/audio",
@@ -961,6 +966,21 @@ export function buildApp(deps: AppDeps) {
 	app.use(
 		"/api/*",
 		bootstrapMiddleware(deps, requestStateByHeaders, apiCtxRuntime, getNowMs),
+	);
+	// Chạy sau bootstrap để biết vai trò, trước mọi router để không route nào lọt.
+	app.use(
+		"/api/*",
+		requireRouteScope({
+			getDb: deps.getDb,
+			onStaleMembership: (c) => {
+				const state = requestStateByHeaders.get(c.req.raw.headers);
+				if (!state?.hadRawApiCtx || !apiCtxRuntime) return;
+				state.pendingApiCtxAction = "clear";
+				state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
+					apiCtxRuntime.config,
+				);
+			},
+		}),
 	);
 	app.on(["POST", "GET"], "/api/auth/*", async (c) => {
 		const res = await deps.authHandler(c.req.raw);

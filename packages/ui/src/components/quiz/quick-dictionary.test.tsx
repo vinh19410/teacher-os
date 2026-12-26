@@ -16,6 +16,7 @@ import {
 	StudyAnnotationProvider,
 	StudyAnnotationToolbar,
 } from "@teacher-os/ui/components/quiz/study-annotation-context";
+import { claimAudioPlayback } from "@teacher-os/ui/lib/audio-playback-coordinator";
 import {
 	cleanup,
 	fireEvent,
@@ -213,7 +214,15 @@ describe("Quick Dictionary Policy, Portal Popover & Listening Annotation (STORY-
 		const originalUtterance = globalThis.SpeechSynthesisUtterance;
 		Object.defineProperty(window, "speechSynthesis", {
 			configurable: true,
-			value: { speak: speakSpy, cancel: cancelSpy },
+			value: {
+				speak: speakSpy,
+				cancel: cancelSpy,
+				getVoices: () => [
+					{ name: "Albert", lang: "en-US", default: true },
+					{ name: "Samantha", lang: "en-US" },
+				],
+				addEventListener: vi.fn(),
+			},
 		});
 		Object.defineProperty(globalThis, "SpeechSynthesisUtterance", {
 			configurable: true,
@@ -290,6 +299,10 @@ describe("Quick Dictionary Policy, Portal Popover & Listening Annotation (STORY-
 			fireEvent.click(screen.getByTestId("dictionary-pronounce-btn"));
 			expect(pauseSpy).not.toHaveBeenCalled();
 			expect(speakSpy).toHaveBeenCalledTimes(1);
+			expect(
+				(speakSpy.mock.calls[0]?.[0] as { voice?: { name?: string } })?.voice
+					?.name,
+			).toBe("Samantha");
 
 			// Turning toggle ON pauses <audio> when pronouncing
 			fireEvent.click(pauseToggle);
@@ -604,5 +617,103 @@ describe("Quick Dictionary Policy, Portal Popover & Listening Annotation (STORY-
 			screen.getByTestId("dictionary-translation-summary").textContent,
 		).toBe("ngôi nhà");
 		expect(popover.textContent).toContain("A building for human habitation.");
+	});
+
+	it("keeps exclusive coordinator claim on TTS fallback when audio error fires before play() rejects", async () => {
+		const speakSpy = vi.fn();
+		const cancelSpy = vi.fn();
+		const originalSpeech = window.speechSynthesis;
+		const originalUtterance = globalThis.SpeechSynthesisUtterance;
+		Object.defineProperty(window, "speechSynthesis", {
+			configurable: true,
+			value: {
+				speak: speakSpy,
+				cancel: cancelSpy,
+				getVoices: () => [{ name: "Samantha", lang: "en-US", default: true }],
+			},
+		});
+		Object.defineProperty(globalThis, "SpeechSynthesisUtterance", {
+			configurable: true,
+			value: class FakeUtterance {
+				text: string;
+				lang = "";
+				voice: unknown = null;
+				onend: (() => void) | null = null;
+				onerror: (() => void) | null = null;
+				constructor(text: string) {
+					this.text = text;
+				}
+			},
+		});
+
+		const listeners = new Map<string, Array<() => void>>();
+		const mockAudio = {
+			crossOrigin: "",
+			preload: "",
+			paused: true,
+			pause: vi.fn(),
+			addEventListener: vi.fn((event: string, cb: () => void) => {
+				const list = listeners.get(event) ?? [];
+				list.push(cb);
+				listeners.set(event, list);
+			}),
+			play: vi.fn(() => {
+				for (const cb of listeners.get("error") ?? []) {
+					cb();
+				}
+				return Promise.reject(
+					new DOMException("decode error", "NotSupportedError"),
+				);
+			}),
+		} as unknown as HTMLAudioElement;
+
+		try {
+			const lookupMock = vi.fn(
+				async (word: string): Promise<DictionaryLookupResponse> => ({
+					word,
+					found: true,
+					source: "vocab_library",
+					phonetic: "/rɪˈzɪl.jənt/",
+					translation: "bền bỉ",
+					meanings: [],
+					examples: [],
+					audioUrl: "/api/student/dictionary/audio/word-org-1",
+				}),
+			);
+
+			render(
+				<QuickDictionaryPopover
+					request={{ word: "resilient", seq: 1 }}
+					onClose={vi.fn()}
+					lookupWord={lookupMock}
+					createAudio={() => mockAudio}
+				/>,
+			);
+
+			await waitFor(() => {
+				expect(screen.getByTestId("dictionary-pronounce-btn")).toBeTruthy();
+			});
+
+			fireEvent.click(screen.getByTestId("dictionary-pronounce-btn"));
+			await waitFor(() => {
+				expect(speakSpy).toHaveBeenCalledTimes(1);
+			});
+
+			const cancelCallsBeforeClaim = cancelSpy.mock.calls.length;
+			const releaseOther = claimAudioPlayback({ stop: vi.fn() });
+			expect(cancelSpy.mock.calls.length).toBeGreaterThan(
+				cancelCallsBeforeClaim,
+			);
+			releaseOther();
+		} finally {
+			Object.defineProperty(window, "speechSynthesis", {
+				configurable: true,
+				value: originalSpeech,
+			});
+			Object.defineProperty(globalThis, "SpeechSynthesisUtterance", {
+				configurable: true,
+				value: originalUtterance,
+			});
+		}
 	});
 });

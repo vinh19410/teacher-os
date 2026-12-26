@@ -9,6 +9,7 @@ import { student } from "@teacher-os/db/schema/student";
 import { and, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { Db, KernelCtx } from "../../app";
+import { type ClassScope, classScopeOf } from "../../lib/access/class-scope";
 import { loadCommentBank, loadNotifs, loadReports } from "./loaders";
 
 type Env = { Variables: { kernelCtx: KernelCtx } };
@@ -24,13 +25,13 @@ function getKernelCtx(c: Context<Env>) {
 
 function createListRoutes<T>(
 	deps: Deps,
-	load: (db: Db, orgId: string) => Promise<T>,
+	load: (db: Db, orgId: string, scope: ClassScope | null) => Promise<T>,
 ) {
 	const routes = new Hono<Env>();
 	routes.get("/", async (c) => {
 		const ctx = getKernelCtx(c);
 		if (!ctx) return unauthorized(c);
-		return c.json(await load(deps.getDb(), ctx.orgId));
+		return c.json(await load(deps.getDb(), ctx.orgId, classScopeOf(ctx)));
 	});
 	return routes;
 }

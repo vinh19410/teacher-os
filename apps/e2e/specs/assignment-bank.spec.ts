@@ -215,6 +215,65 @@ test("bank supports direct class assignment (#983), history tab (#979), duplicat
 	await page.reload();
 	await expect(page.getByRole("heading", { name: dupTitle })).toHaveCount(0);
 	await expect(page.getByRole("heading", { name: PROMPT_TITLE })).toBeVisible();
+
+	// Đề đã giao rồi chuyển về nháp: xóa bằng cách thay bài khác vào lớp.
+	const REPLACEMENT_TITLE = "QC-983 Bài thay thế";
+	const created = await page.request.post(
+		`${API_ORIGIN}/api/assignments/prompts`,
+		{
+			data: {
+				skill: "writing",
+				part: "task2",
+				type: "discuss",
+				title: REPLACEMENT_TITLE,
+				band: "6.5",
+				source: "",
+				prompt: "<p>Replacement prompt body.</p>",
+				passage: "",
+				intro: "",
+				transcript: "",
+				cueTopic: "",
+				cuePoints: "",
+				audioName: "",
+				imageUrl: "",
+				questions: [],
+				optionBank: [],
+				note: "",
+				status: "ready",
+			},
+			headers: { "Content-Type": "application/json", Origin: LMS_ORIGIN },
+		},
+	);
+	expect(created.status()).toBe(201);
+	await page.reload();
+	await page.getByRole("button", { name: new RegExp(PROMPT_TITLE) }).click();
+	await page.getByRole("button", { name: "Hạ về bản nháp" }).last().click();
+	// Toast nằm đè lên nút "Xóa nháp" cho tới khi tự đóng, và không tự đóng khi
+	// con trỏ còn ở trên nó.
+	const demotedToast = page.getByText(/Đã hạ đề về bản nháp/);
+	await expect(demotedToast).toBeVisible();
+	await page.mouse.move(0, 0);
+	await expect(demotedToast).toBeHidden({ timeout: 15_000 });
+	await page.getByRole("button", { name: "Xóa nháp" }).click();
+	await expect(
+		deleteDialog.getByRole("list", { name: "Nơi đang dùng bản nháp" }),
+	).toContainText(CLASS_NAME);
+	await deleteDialog
+		.getByLabel("Thay bằng")
+		.selectOption({ label: REPLACEMENT_TITLE });
+	await deleteDialog.getByRole("button", { name: "Thay thế và xóa" }).click();
+	await expect(deleteDialog).toBeHidden();
+	await expect(page.getByRole("heading", { name: PROMPT_TITLE })).toHaveCount(
+		0,
+	);
+
+	await page.reload();
+	await page
+		.getByRole("button", { name: new RegExp(REPLACEMENT_TITLE) })
+		.click();
+	await page.getByRole("tab", { name: "Lịch sử giao" }).click();
+	await expect(page.getByText(CLASS_NAME).first()).toBeVisible();
+	await expect(page.getByText("Đã nộp 0/1").first()).toBeVisible();
 });
 
 test("bank student paper preview hides band and secret answer keys (#847)", async ({

@@ -4,6 +4,7 @@ import {
 	ASSIGNMENT_TEST_ERROR_CODES,
 	CLASS_ASSIGNMENT_ERROR_CODES,
 	CLASS_ERROR_CODES,
+	PRIVATE_PROMPTS_CODE,
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -64,6 +65,32 @@ describe("useKernelFormSubmit — 409 lock messages (#630)", () => {
 		cleanup();
 	});
 
+	it("names the private prompts behind a refusal and reloads their state", async () => {
+		dataFixture.dispatch.mockResolvedValue({
+			kind: "definite-failure",
+			status: 409,
+			error: new HttpError(409, "refused", {
+				code: PRIVATE_PROMPTS_CODE,
+				privatePrompts: {
+					error: "Hãy chia sẻ các đề đó trước.",
+					code: PRIVATE_PROMPTS_CODE,
+					privatePrompts: [
+						{ id: "p-1", title: "Đề A" },
+						{ id: "p-2", title: "Đề B" },
+					],
+				},
+			}),
+		});
+		const { run } = renderHarness();
+
+		await run();
+
+		expect(screen.getByTestId("error").textContent).toBe(
+			"Hãy chia sẻ các đề đó trước. Đề cần chia sẻ: “Đề A”, “Đề B”.",
+		);
+		expect(dataFixture.refresh).toHaveBeenCalledTimes(1);
+	});
+
 	it("shows the dedicated content-lock message for PROMPT_CONTENT_LOCKED and keeps failureError.code", async () => {
 		dataFixture.dispatch.mockResolvedValue({
 			kind: "definite-failure",
@@ -82,6 +109,28 @@ describe("useKernelFormSubmit — 409 lock messages (#630)", () => {
 		expect(latest.current?.error).toBe(CONTENT_LOCKED_MESSAGE);
 		expect(latest.current?.failureError?.code).toBe("PROMPT_CONTENT_LOCKED");
 	});
+
+	it.each([
+		["REPLACEMENT_INVALID", /không còn dùng được/, 1],
+		["REPLACEMENT_LOCKED", /đã có bài làm của học viên/, 1],
+		["REPLACEMENT_CONFLICT", /cùng ngày của một Self Study Plan/, 0],
+		["REPLACEMENT_IN_PROGRESS", /xem lại số bản làm dở/, 0],
+	] as const)(
+		"explains %s when replacing a draft fails",
+		async (key, message, refreshes) => {
+			dataFixture.dispatch.mockResolvedValue({
+				kind: "definite-failure",
+				status: 409,
+				error: new HttpError(409, "conflict", {
+					code: ASSIGNMENT_PROMPT_ERROR_CODES[key],
+				}),
+			});
+			const { run } = renderHarness();
+			await run();
+			expect(screen.getByTestId("error").textContent).toMatch(message);
+			expect(dataFixture.refresh).toHaveBeenCalledTimes(refreshes);
+		},
+	);
 
 	it("shows the dedicated writing-lock message for WRITING_SECTION_LOCKED", async () => {
 		dataFixture.dispatch.mockResolvedValue({

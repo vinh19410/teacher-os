@@ -35,7 +35,13 @@ import {
 	materialUpdateSchema,
 } from "@teacher-os/api/material-contracts";
 import { parseStartDateStrict } from "@teacher-os/api/skeleton";
-import { canReadMaterials, canWriteMaterials } from "@teacher-os/auth/role";
+import {
+	canReadMaterials,
+	canWriteClassMaterials,
+	canWriteMaterials,
+	isClassScopedRole,
+} from "@teacher-os/auth/role";
+import { user } from "@teacher-os/db/schema/auth";
 import { classTable } from "@teacher-os/db/schema/class";
 import { classSession } from "@teacher-os/db/schema/class-session";
 import { lesson } from "@teacher-os/db/schema/lesson";
@@ -47,10 +53,20 @@ import {
 	syllabusLessonMaterial,
 } from "@teacher-os/db/schema/material";
 import { holidaySessionShift } from "@teacher-os/db/schema/organization-holiday";
+import { promptOwner } from "@teacher-os/db/schema/prompt-owner";
 import { and, asc, desc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../app";
+import { canReadMaterialSql, classScopeOf } from "../lib/access/class-scope";
+import {
+	type ContentOwnerRow,
+	contentOwnerColumns,
+	contentOwnerInserts,
+	deletedContentOwnerCleanup,
+	newContentOwner,
+	toContentOwnership,
+} from "../lib/access/content-ownership";
 import { materialFileResponse } from "../lib/material-file-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import { type PeekedStream, peekStream } from "../lib/peek-stream";
@@ -79,6 +95,19 @@ function materialError(
 ): Response {
 	return c.json({ error: code, code, ...extra }, status);
 }
+
+/** Cột người soạn sau LEFT JOIN: rỗng với tài liệu thuộc kho chung. */
+type MaterialOwnerColumns = {
+	[K in keyof ContentOwnerRow]: K extends "editableInScope"
+		? boolean
+		: ContentOwnerRow[K] | null;
+};
+
+const materialOwnerJoin = and(
+	eq(promptOwner.kind, "material"),
+	eq(promptOwner.itemId, material.id),
+	eq(promptOwner.orgId, material.orgId),
+);
 
 /** Số buổi đang gắn tài liệu — cột tính, dùng chung cho list/detail. */
 const usageCountColumn = sql<number>`(select count(*) from ${lessonMaterial} where ${lessonMaterial.materialId} = ${material.id})`;
@@ -159,9 +188,10 @@ function subtree(
 
 /**
  * Ngân hàng tài liệu của org + tài liệu theo buổi học, mount trong kernel
- * (`/api`). Đọc: `canReadMaterials` (gồm trợ giảng `ta`); ghi:
- * `canWriteMaterials` (#646 — tách riêng khỏi quyền chấm bài). Mọi truy vấn lọc theo
- * `orgId` của phiên — id của org khác trả 404.
+ * (`/api`). Đọc: `canReadMaterials` (gồm trợ giảng `ta`); ghi kho gốc:
+ * `canWriteMaterials`; ghi tài liệu gắn lớp và buổi học: `canWriteClassMaterials`
+ * (#646 — tách riêng khỏi quyền chấm bài). Mọi truy vấn lọc theo `orgId` của
+ * phiên — id của org khác trả 404.
  *
  * File tải lên là raw body (PUT, header Content-Type/Content-Length/
  * X-File-Name) stream thẳng vào kho với key `<orgId>/<materialId>`; ghi DB
@@ -179,22 +209,67 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 		deps.runInBackground?.(task);
 	};
 
-	const gate = async (c: MaterialContext, next: () => Promise<void>) => {
-		const ctx = c.get("kernelCtx");
-		if (!ctx) return c.json({ error: "unauthorized" }, 401);
-		const isRead = c.req.method === "GET" || c.req.method === "HEAD";
-		const allowed = isRead
-			? canReadMaterials(ctx.role)
-			: canWriteMaterials(ctx.role);
-		if (!allowed) return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
-		return next();
-	};
-	routes.use("/materials", gate);
-	routes.use("/materials/*", gate);
-	routes.use("/classes/:classId/materials", gate);
-	routes.use("/classes/:classId/materials/*", gate);
-	routes.use("/classes/:classId/sessions/:date/materials", gate);
-	routes.use("/classes/:classId/sessions/:date/materials/*", gate);
+	const gate =
+		(canWrite: (ctx: KernelCtx) => boolean) =>
+		async (c: MaterialContext, next: () => Promise<void>) => {
+			const ctx = c.get("kernelCtx");
+			if (!ctx) return c.json({ error: "unauthorized" }, 401);
+			const isRead = c.req.method === "GET" || c.req.method === "HEAD";
+			const allowed = isRead ? canReadMaterials(ctx.role) : canWrite(ctx);
+			if (!allowed)
+				return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+			return next();
+		};
+	// Giáo viên đứng lớp không sửa kho gốc. `classScope` chỉ có sau khi
+	// `requireRouteScope` xác nhận tài liệu trong path là của họ, nên sửa và xóa
+	// tài liệu riêng đi qua được mà không mở route nào khác của kho.
+	const bankGate = gate(
+		(ctx) =>
+			canWriteMaterials(ctx.role) ||
+			(isClassScopedRole(ctx.role) && ctx.classScope !== undefined),
+	);
+	const classGate = gate((ctx) => canWriteClassMaterials(ctx.role));
+	routes.use("/materials", bankGate);
+	routes.use("/materials/*", bankGate);
+	routes.use("/classes/:classId/materials", classGate);
+	routes.use("/classes/:classId/materials/*", classGate);
+	routes.use("/classes/:classId/sessions/:date/materials", classGate);
+	routes.use("/classes/:classId/sessions/:date/materials/*", classGate);
+
+	/** Chỉ tài liệu do giáo viên đứng lớp thêm mới có thông tin người soạn. */
+	function ownershipOf(
+		ctx: KernelCtx,
+		owner: MaterialOwnerColumns,
+	): Pick<MaterialView, "ownership"> {
+		const { kind, itemId } = owner;
+		if (kind === null || itemId === null) return {};
+		return {
+			ownership: toContentOwnership(
+				{ ...owner, kind, itemId },
+				{
+					userId: ctx.userId,
+					scope: classScopeOf(ctx),
+					canEditBank: canWriteMaterials(ctx.role),
+				},
+			),
+		};
+	}
+
+	async function materialDetailResponse(
+		c: MaterialContext,
+		db: Db,
+		ctx: KernelCtx,
+		id: string,
+	): Promise<Response> {
+		const found = await loadMaterial(db, ctx, id);
+		if (!found) return materialError(c, 404, "MATERIAL_NOT_FOUND");
+		return c.json({
+			material: {
+				...toMaterialView(found.row, found.usageCount, found.classUsageCount),
+				...ownershipOf(ctx, found.owner),
+			},
+		});
+	}
 
 	async function readBody<S extends z.ZodType>(
 		c: MaterialContext,
@@ -272,10 +347,11 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 
 	async function loadMaterial(
 		db: Db,
-		orgId: string,
+		ctx: KernelCtx,
 		id: string,
 	): Promise<{
 		row: MaterialRow;
+		owner: MaterialOwnerColumns;
 		usageCount: number;
 		classUsageCount: number;
 	} | null> {
@@ -284,13 +360,17 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 				row: material,
 				usageCount: usageCountColumn,
 				classUsageCount: classUsageCountColumn,
+				owner: contentOwnerColumns(classScopeOf(ctx), ["material"]),
 			})
 			.from(material)
-			.where(and(eq(material.id, id), eq(material.orgId, orgId)))
+			.leftJoin(promptOwner, materialOwnerJoin)
+			.leftJoin(user, eq(user.id, promptOwner.ownerUserId))
+			.where(and(eq(material.id, id), eq(material.orgId, ctx.orgId)))
 			.limit(1);
 		return found
 			? {
 					row: found.row,
+					owner: found.owner,
 					usageCount: Number(found.usageCount),
 					classUsageCount: Number(found.classUsageCount),
 				}
@@ -687,15 +767,17 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 
 	async function loadSessionMaterials(
 		db: Db,
-		orgId: string,
+		ctx: KernelCtx,
 		classId: string,
 		date: string,
 	): Promise<LessonMaterialView[]> {
+		const { orgId } = ctx;
 		const rows = await db
 			.select({
 				row: material,
 				usageCount: usageCountColumn,
 				classUsageCount: classUsageCountColumn,
+				owner: contentOwnerColumns(classScopeOf(ctx), ["material"]),
 				position: lessonMaterial.position,
 				attachedAt: lessonMaterial.createdAt,
 				category: lessonMaterial.category,
@@ -711,6 +793,8 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 					eq(material.orgId, orgId),
 				),
 			)
+			.leftJoin(promptOwner, materialOwnerJoin)
+			.leftJoin(user, eq(user.id, promptOwner.ownerUserId))
 			.where(
 				and(
 					eq(lessonMaterial.orgId, orgId),
@@ -725,6 +809,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 			);
 		return rows.map((r) => ({
 			...toMaterialView(r.row, r.usageCount, r.classUsageCount),
+			...ownershipOf(ctx, r.owner),
 			position: r.position,
 			attachedAt: r.attachedAt.toISOString(),
 			category: isLessonMaterialCategory(r.category) ? r.category : "lecture",
@@ -736,14 +821,16 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 
 	async function loadClassMaterials(
 		db: Db,
-		orgId: string,
+		ctx: KernelCtx,
 		classId: string,
 	): Promise<ClassMaterialView[]> {
+		const { orgId } = ctx;
 		const rows = await db
 			.select({
 				row: material,
 				usageCount: usageCountColumn,
 				classUsageCount: classUsageCountColumn,
+				owner: contentOwnerColumns(classScopeOf(ctx), ["material"]),
 				position: classMaterial.position,
 				attachedAt: classMaterial.createdAt,
 				pinnedAt: classMaterial.pinnedAt,
@@ -756,6 +843,8 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 					eq(material.orgId, orgId),
 				),
 			)
+			.leftJoin(promptOwner, materialOwnerJoin)
+			.leftJoin(user, eq(user.id, promptOwner.ownerUserId))
 			.where(
 				and(eq(classMaterial.orgId, orgId), eq(classMaterial.classId, classId)),
 			)
@@ -767,6 +856,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 			);
 		return rows.map((r) => ({
 			...toMaterialView(r.row, r.usageCount, r.classUsageCount),
+			...ownershipOf(ctx, r.owner),
 			position: r.position,
 			attachedAt: r.attachedAt.toISOString(),
 			pinned: r.pinnedAt !== null,
@@ -1122,17 +1212,22 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 			return c.json({ error: "invalid kind" }, 400);
 		}
 		const folderId = c.req.query("folderId");
-		const rows = await deps
-			.getDb()
+		const db = deps.getDb();
+		const classScope = classScopeOf(ctx);
+		const rows = await db
 			.select({
 				row: material,
 				usageCount: usageCountColumn,
 				classUsageCount: classUsageCountColumn,
+				owner: contentOwnerColumns(classScope, ["material"]),
 			})
 			.from(material)
+			.leftJoin(promptOwner, materialOwnerJoin)
+			.leftJoin(user, eq(user.id, promptOwner.ownerUserId))
 			.where(
 				and(
 					eq(material.orgId, ctx.orgId),
+					classScope ? canReadMaterialSql(classScope, material.id) : undefined,
 					kind === undefined ? undefined : eq(material.kind, kind),
 					folderId === undefined || folderId === ""
 						? undefined
@@ -1155,27 +1250,16 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 						),
 					);
 		return c.json({
-			items: matched.map((r) =>
-				toMaterialView(r.row, r.usageCount, r.classUsageCount),
-			),
+			items: matched.map((r) => ({
+				...toMaterialView(r.row, r.usageCount, r.classUsageCount),
+				...ownershipOf(ctx, r.owner),
+			})),
 		});
 	});
 
 	routes.get("/materials/:id", async (c) => {
 		const ctx = c.get("kernelCtx");
-		const found = await loadMaterial(
-			deps.getDb(),
-			ctx.orgId,
-			c.req.param("id"),
-		);
-		if (!found) return materialError(c, 404, "MATERIAL_NOT_FOUND");
-		return c.json({
-			material: toMaterialView(
-				found.row,
-				found.usageCount,
-				found.classUsageCount,
-			),
-		});
+		return materialDetailResponse(c, deps.getDb(), ctx, c.req.param("id"));
 	});
 
 	routes.post("/materials/links", async (c) => {
@@ -1265,22 +1349,14 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 			.where(and(eq(material.id, id), eq(material.orgId, ctx.orgId)))
 			.returning({ id: material.id });
 		if (!row) return materialError(c, 404, "MATERIAL_NOT_FOUND");
-		const found = await loadMaterial(db, ctx.orgId, id);
-		if (!found) return materialError(c, 404, "MATERIAL_NOT_FOUND");
-		return c.json({
-			material: toMaterialView(
-				found.row,
-				found.usageCount,
-				found.classUsageCount,
-			),
-		});
+		return materialDetailResponse(c, db, ctx, id);
 	});
 
 	routes.delete("/materials/:id", async (c) => {
 		const ctx = c.get("kernelCtx");
 		const db = deps.getDb();
 		const id = c.req.param("id");
-		const found = await loadMaterial(db, ctx.orgId, id);
+		const found = await loadMaterial(db, ctx, id);
 		if (!found) return materialError(c, 404, "MATERIAL_NOT_FOUND");
 		// Đếm mức dùng trên cả ba bảng: buổi học thật, bài học giáo trình và
 		// tài liệu chung cấp lớp; 409 nêu đầy đủ cả ba bộ đếm.
@@ -1309,9 +1385,12 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 		if (objectKey !== null && !store)
 			return materialError(c, 503, "MATERIALS_DISABLED");
 		try {
-			await db
-				.delete(material)
-				.where(and(eq(material.id, id), eq(material.orgId, ctx.orgId)));
+			await db.batch([
+				db
+					.delete(material)
+					.where(and(eq(material.id, id), eq(material.orgId, ctx.orgId))),
+				deletedContentOwnerCleanup(db, ctx.orgId, "material", id),
+			]);
 		} catch (error) {
 			// FK NO ACTION chặn khi buổi học, bài học giáo trình hoặc lớp học
 			// vừa gắn tài liệu giữa lúc kiểm và xoá.
@@ -1342,11 +1421,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 		const ctx = c.get("kernelCtx");
 		const store = deps.getMaterialsStore?.();
 		if (!store) return materialError(c, 503, "MATERIALS_DISABLED");
-		const found = await loadMaterial(
-			deps.getDb(),
-			ctx.orgId,
-			c.req.param("id"),
-		);
+		const found = await loadMaterial(deps.getDb(), ctx, c.req.param("id"));
 		if (!found || found.row.objectKey === null) {
 			return materialError(c, 404, "MATERIAL_NOT_FOUND");
 		}
@@ -1370,7 +1445,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 		if (!session.ok) return session.response;
 		const items = await loadSessionMaterials(
 			db,
-			ctx.orgId,
+			ctx,
 			session.classId,
 			session.date,
 		);
@@ -1413,7 +1488,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 		if (await isShiftedHolidayBucket(db, ctx.orgId, classId, date)) {
 			return materialError(c, 409, "SESSION_HOLIDAY");
 		}
-		if (!(await loadMaterial(db, ctx.orgId, materialId))) {
+		if (!(await loadMaterial(db, ctx, materialId))) {
 			return materialError(c, 404, "MATERIAL_NOT_FOUND");
 		}
 		// #645: guard CASE trên cột NOT NULL `date` chặn race giữa resolveSession
@@ -1449,13 +1524,13 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 				return materialError(c, 409, "SESSION_HOLIDAY");
 			}
 			// Tài liệu bị xoá giữa lúc kiểm và lúc ghi → FK lỗi, trả 404 nghiệp vụ.
-			if (!(await loadMaterial(db, ctx.orgId, materialId))) {
+			if (!(await loadMaterial(db, ctx, materialId))) {
 				return materialError(c, 404, "MATERIAL_NOT_FOUND");
 			}
 			throw error;
 		}
 		if (inserted.length === 0) return materialError(c, 409, "ALREADY_ATTACHED");
-		const items = await loadSessionMaterials(db, ctx.orgId, classId, date);
+		const items = await loadSessionMaterials(db, ctx, classId, date);
 		const item = items.find((i) => i.id === materialId);
 		if (!item) throw new Error("attached material missing after insert");
 		return c.json({ item }, 201);
@@ -1580,6 +1655,13 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 					sourcePageEnd,
 					position: nextPosition(classId, date),
 				}),
+				...contentOwnerInserts(
+					db,
+					ctx.orgId,
+					"material",
+					upload.values.id,
+					newContentOwner(ctx, classId),
+				),
 			]);
 		} catch (error) {
 			upload.discard();
@@ -1598,7 +1680,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 			}
 			return c.json({ error: "upload failed" }, 500);
 		}
-		const items = await loadSessionMaterials(db, ctx.orgId, classId, date);
+		const items = await loadSessionMaterials(db, ctx, classId, date);
 		const item = items.find((i) => i.id === upload.values.id);
 		if (!item) throw new Error("uploaded material missing after insert");
 		return c.json({ item }, 201);
@@ -1638,6 +1720,13 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 					category: body.data.category,
 					position: nextPosition(classId, date),
 				}),
+				...contentOwnerInserts(
+					db,
+					ctx.orgId,
+					"material",
+					id,
+					newContentOwner(ctx, classId),
+				),
 			]);
 		} catch (error) {
 			if (
@@ -1649,7 +1738,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 			console.error("[materials] session link insert failed", { error });
 			return c.json({ error: "create link failed" }, 500);
 		}
-		const items = await loadSessionMaterials(db, ctx.orgId, classId, date);
+		const items = await loadSessionMaterials(db, ctx, classId, date);
 		const item = items.find((i) => i.id === id);
 		if (!item) throw new Error("created session link missing after insert");
 		return c.json({ item }, 201);
@@ -1698,7 +1787,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 				throw error;
 			}
 			if (updated.length === 0) return materialError(c, 404, "NOT_ATTACHED");
-			const items = await loadSessionMaterials(db, ctx.orgId, classId, date);
+			const items = await loadSessionMaterials(db, ctx, classId, date);
 			const item = items.find((i) => i.id === materialId);
 			if (!item) return materialError(c, 404, "NOT_ATTACHED");
 			return c.json({ item });
@@ -1742,7 +1831,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 		const db = deps.getDb();
 		const resolved = await resolveClass(c, db, ctx.orgId);
 		if (!resolved.ok) return resolved.response;
-		const items = await loadClassMaterials(db, ctx.orgId, resolved.classId);
+		const items = await loadClassMaterials(db, ctx, resolved.classId);
 		return c.json({ items });
 	});
 
@@ -1755,7 +1844,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 		if (!resolved.ok) return resolved.response;
 		const { classId } = resolved;
 		const { materialId } = body.data;
-		if (!(await loadMaterial(db, ctx.orgId, materialId))) {
+		if (!(await loadMaterial(db, ctx, materialId))) {
 			return materialError(c, 404, "MATERIAL_NOT_FOUND");
 		}
 		let inserted: { materialId: string }[];
@@ -1775,13 +1864,13 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 			if (!(await classExists(db, ctx.orgId, classId))) {
 				return materialError(c, 404, "CLASS_NOT_FOUND");
 			}
-			if (!(await loadMaterial(db, ctx.orgId, materialId))) {
+			if (!(await loadMaterial(db, ctx, materialId))) {
 				return materialError(c, 404, "MATERIAL_NOT_FOUND");
 			}
 			throw error;
 		}
 		if (inserted.length === 0) return materialError(c, 409, "ALREADY_ATTACHED");
-		const items = await loadClassMaterials(db, ctx.orgId, classId);
+		const items = await loadClassMaterials(db, ctx, classId);
 		const item = items.find((i) => i.id === materialId);
 		if (!item) throw new Error("attached class material missing after insert");
 		return c.json({ item }, 201);
@@ -1812,6 +1901,13 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 					materialId: upload.values.id,
 					position: nextClassMaterialPosition(classId),
 				}),
+				...contentOwnerInserts(
+					db,
+					ctx.orgId,
+					"material",
+					upload.values.id,
+					newContentOwner(ctx, classId),
+				),
 			]);
 		} catch (error) {
 			upload.discard();
@@ -1825,7 +1921,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 			}
 			return c.json({ error: "upload failed" }, 500);
 		}
-		const items = await loadClassMaterials(db, ctx.orgId, classId);
+		const items = await loadClassMaterials(db, ctx, classId);
 		const item = items.find((i) => i.id === upload.values.id);
 		if (!item) throw new Error("uploaded class material missing after insert");
 		return c.json({ item }, 201);
@@ -1859,6 +1955,13 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 					materialId: id,
 					position: nextClassMaterialPosition(classId),
 				}),
+				...contentOwnerInserts(
+					db,
+					ctx.orgId,
+					"material",
+					id,
+					newContentOwner(ctx, classId),
+				),
 			]);
 		} catch (error) {
 			console.error("[materials] class link insert failed", { error });
@@ -1871,7 +1974,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 			}
 			return c.json({ error: "create link failed" }, 500);
 		}
-		const items = await loadClassMaterials(db, ctx.orgId, classId);
+		const items = await loadClassMaterials(db, ctx, classId);
 		const item = items.find((i) => i.id === id);
 		if (!item) throw new Error("created class link missing after insert");
 		return c.json({ item }, 201);
@@ -1934,7 +2037,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 			}
 		}
 
-		const items = await loadClassMaterials(db, ctx.orgId, classId);
+		const items = await loadClassMaterials(db, ctx, classId);
 		const item = items.find((i) => i.id === materialId);
 		if (!item) return materialError(c, 404, "NOT_ATTACHED");
 		return c.json({ item });
