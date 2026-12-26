@@ -1,3 +1,5 @@
+import { isStaffInvitationPath } from "./routes-matcher.ts";
+
 export const HSTS_HEADER_VALUE = "max-age=31536000; includeSubDomains";
 
 export function isLocalHost(hostname: string): boolean {
@@ -92,7 +94,12 @@ export function applySecurityHeaders(
 	out.set("Strict-Transport-Security", HSTS_HEADER_VALUE);
 	out.set("X-Frame-Options", "DENY");
 	out.set("X-Content-Type-Options", "nosniff");
-	out.set("Referrer-Policy", "strict-origin-when-cross-origin");
+	out.set(
+		"Referrer-Policy",
+		isStaffInvitationPath(url.pathname)
+			? "no-referrer"
+			: "strict-origin-when-cross-origin",
+	);
 	out.set("Cross-Origin-Resource-Policy", "cross-origin");
 	out.set(
 		"Permissions-Policy",

@@ -5,6 +5,7 @@ import { LmsAuthShell } from "@/components/auth/auth-shell";
 import { type AuthMode, AuthTabs } from "@/components/auth/auth-tabs";
 import { BlockedAccountCard } from "@/components/auth/blocked-account-card";
 import { GoogleOAuthButton } from "@/components/auth/google-oauth-button";
+import { NoticeInfo } from "@/components/auth/notices";
 import { SignInForm } from "@/components/auth/sign-in-form";
 import { SignUpForm } from "@/components/auth/sign-up-form";
 import Loader from "@/components/loader";
@@ -15,6 +16,7 @@ import {
 } from "@/lib/auth-client";
 import { getLoginToastErrorMessage } from "@/lib/auth-error";
 import { redirectAfterAuth } from "@/lib/post-auth-redirect";
+import { staffInvitationReturnUrl } from "@/lib/staff-invitation";
 
 export const Route = createFileRoute("/login")({
 	validateSearch: (
@@ -66,6 +68,10 @@ function LoginRoute() {
 	const [rememberMe, setRememberMe] = useState(true);
 	const [anySubmitting, setAnySubmitting] = useState(false);
 	const { data: session, isPending } = authClient.useSession();
+	const forInvitation = staffInvitationReturnUrl(returnUrl) !== undefined;
+	const signUpTitle = forInvitation
+		? "Tạo tài khoản"
+		: "Tạo tài khoản học viên";
 	const hasBlockedParam = blocked === 1;
 	const isBlocked = hasBlockedParam && Boolean(session?.user);
 
@@ -123,14 +129,23 @@ function LoginRoute() {
 		<LmsAuthShell formLabel="Đăng nhập tài khoản">
 			<div className="grid gap-2 text-center">
 				<h1 className="font-bold text-2xl">
-					{mode === "signin" ? "Chào mừng trở lại" : "Tạo tài khoản học viên"}
+					{mode === "signin" ? "Chào mừng trở lại" : signUpTitle}
 				</h1>
 				<p className="text-balance text-muted-foreground text-sm">
-					{mode === "signin"
-						? "Đăng nhập để tiếp tục học tập và giảng dạy."
-						: "Đăng ký tài khoản học viên nhanh chóng."}
+					{forInvitation
+						? "Để nhận lời mời vào trung tâm."
+						: mode === "signin"
+							? "Đăng nhập để tiếp tục học tập và giảng dạy."
+							: "Đăng ký tài khoản học viên nhanh chóng."}
 				</p>
 			</div>
+
+			{forInvitation && (
+				<NoticeInfo>
+					Dùng đúng email đã nhận lời mời. Xong bước này, bạn được đưa về trang
+					lời mời.
+				</NoticeInfo>
+			)}
 
 			<AuthTabs mode={mode} onChange={setMode} disabled={anySubmitting} />
 
@@ -164,7 +179,7 @@ function LoginRoute() {
 					onClick={() => setMode(mode === "signin" ? "signup" : "signin")}
 					className="font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
 				>
-					{mode === "signin" ? "Tạo tài khoản học viên" : "Đăng nhập"}
+					{mode === "signin" ? signUpTitle : "Đăng nhập"}
 				</button>
 			</p>
 		</LmsAuthShell>

@@ -623,6 +623,17 @@ describe("apps/lms worker fetch handler", () => {
 			);
 		}
 
+		// Trang nhận lời mời: không để địa chỉ của nó đi theo bất kỳ request nào.
+		const invitation = await handleLmsRequest(
+			new Request("https://lms.msmy.io.vn/staff-invitation"),
+			env,
+		);
+		expect(invitation.status).toBe(200);
+		expect(await invitation.text()).toBe(LMS_SHELL);
+		expect(invitation.headers.get("referrer-policy")).toBe("no-referrer");
+		expect(invitation.headers.get("cache-control")).toContain("no-store");
+		expect(invitation.headers.get("etag")).toBeNull();
+
 		const html404 = await handleLmsRequest(
 			new Request("https://lms.msmy.io.vn/unknown-root-page", {
 				headers: {

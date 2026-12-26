@@ -4,6 +4,7 @@ import {
 	isFormerAdminAssetPath,
 	isHashedBuildAssetPath,
 	isPlatformPath,
+	isStaffInvitationPath,
 	isStaticAssetPath,
 	isValidLmsRootRoute,
 	isValidTeacherSubRoute,
@@ -125,6 +126,11 @@ async function serveShell(
 			statusText: "Not Found",
 			headers,
 		});
+	}
+	if (isStaffInvitationPath(new URL(request.url).pathname)) {
+		headers.delete("etag");
+		headers.delete("last-modified");
+		headers.set("Cache-Control", NO_CACHE_VALUE);
 	}
 	return new Response(shell.body, {
 		status: shell.status,

@@ -1,4 +1,11 @@
 /**
+ * Page where an invited owner or class teacher accepts. Same value as
+ * `STAFF_INVITATION_PATH` in the API contract, repeated here so the Worker and
+ * the entry bundle do not carry the contract's schemas.
+ */
+export const STAFF_INVITATION_ROUTE = "/staff-invitation";
+
+/**
  * Known exact routes served by the unified LMS gateway at root.
  */
 export const VALID_LMS_EXACT_ROUTES: Record<string, true> = {
@@ -7,6 +14,7 @@ export const VALID_LMS_EXACT_ROUTES: Record<string, true> = {
 	"/forgot-password": true,
 	"/reset-password": true,
 	"/verify-email": true,
+	[STAFF_INVITATION_ROUTE]: true,
 };
 
 /**
@@ -235,6 +243,13 @@ export function isValidTeacherSubRoute(subPath: string): boolean {
 	}
 
 	return matchesDynamicPrefix(normalized, VALID_TEACHER_DYNAMIC_PREFIXES);
+}
+
+/**
+ * The invitation page is never stored by a cache and never sent as a referrer.
+ */
+export function isStaffInvitationPath(pathname: string): boolean {
+	return normalizeRoutePath(pathname) === STAFF_INVITATION_ROUTE;
 }
 
 /**

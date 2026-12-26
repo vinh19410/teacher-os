@@ -31,16 +31,21 @@ const resetPasswordSchema = z
 const linkClassName =
 	"font-medium text-primary text-sm underline-offset-4 transition-colors hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none";
 
-function InvalidLinkView() {
+function InvalidLinkView({ returnUrl }: { returnUrl?: string }) {
 	return (
 		<div className="grid gap-4">
 			<NoticeInfo>{INVALID_LINK_MESSAGE}</NoticeInfo>
 			<div className="flex flex-col items-center gap-3 text-sm">
-				<Link to="/forgot-password" className={linkClassName}>
+				<Link
+					to="/forgot-password"
+					search={{ returnUrl }}
+					className={linkClassName}
+				>
 					Gửi lại liên kết đặt lại
 				</Link>
 				<Link
 					to="/login"
+					search={{ returnUrl }}
 					className={backButtonVariants({ className: "w-full" })}
 				>
 					<BackButtonIcon />
@@ -54,9 +59,11 @@ function InvalidLinkView() {
 export function ResetPasswordForm({
 	token,
 	linkError,
+	returnUrl,
 }: {
 	token: string | null;
 	linkError: boolean;
+	returnUrl?: string;
 }) {
 	const [tokenRejected, setTokenRejected] = useState(false);
 	const [done, setDone] = useState(false);
@@ -89,7 +96,7 @@ export function ResetPasswordForm({
 	});
 
 	if (!token || linkError || tokenRejected) {
-		return <InvalidLinkView />;
+		return <InvalidLinkView returnUrl={returnUrl} />;
 	}
 
 	if (done) {
@@ -98,6 +105,7 @@ export function ResetPasswordForm({
 				<NoticeOk title="Đã đổi mật khẩu." />
 				<Link
 					to="/login"
+					search={{ returnUrl }}
 					className={backButtonVariants({ className: "w-full" })}
 				>
 					<BackButtonIcon />

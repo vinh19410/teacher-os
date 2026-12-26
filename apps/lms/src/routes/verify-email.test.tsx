@@ -86,6 +86,19 @@ describe("Unified /verify-email route", () => {
 		}
 	});
 
+	it("continues to the invitation instead of the student portal", () => {
+		routerState.search = { verified: "ok", returnUrl: "/staff-invitation" };
+		authMock.session = {
+			user: { id: "u1", role: "student", emailVerified: true },
+		};
+		render(<VerifyEmailPage />);
+		expect(screen.getByText(/quay lại tab đang mở lời mời/)).toBeTruthy();
+		fireEvent.click(
+			screen.getByRole("button", { name: "Tiếp tục nhận lời mời" }),
+		);
+		expect(navMock.redirectAssign).toHaveBeenCalledWith("/staff-invitation");
+	});
+
 	it("allows resending verification email when link fails for signed-in unverified user", async () => {
 		routerState.search = { error: "INVALID_TOKEN" };
 		authMock.session = {

@@ -505,6 +505,71 @@ describe("Unified /login route", () => {
 		});
 	});
 
+	it.each(["teacher", "student", "admin"])(
+		"sends a signed-in %s back to the invitation instead of the role home",
+		(role) => {
+			authMock.session = { user: { id: "u-inv", role } };
+			routerState.search = { returnUrl: "/staff-invitation" };
+			render(<LoginPage />);
+			expect(navMock.redirectReplace).toHaveBeenCalledWith("/staff-invitation");
+			expect(
+				window.sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY),
+			).toBeNull();
+		},
+	);
+
+	it("keeps the invitation through sign-up, Google, its error page and Quên mật khẩu", async () => {
+		authMock.signUpEmail.mockResolvedValue({
+			data: { user: { id: "u-inv" } },
+			error: null,
+		});
+		authMock.getSession.mockResolvedValue({
+			data: { user: { id: "u-inv", role: "student" } },
+			error: null,
+		});
+		authMock.signInSocial.mockResolvedValue({ data: {}, error: null });
+		routerState.search = { tab: "signup", returnUrl: "/staff-invitation" };
+		const { origin } = window.location;
+
+		render(<LoginPage />);
+		expect(screen.getByRole("heading", { name: "Tạo tài khoản" })).toBeTruthy();
+		expect(screen.getByText(/Dùng đúng email đã nhận lời mời/)).toBeTruthy();
+		expect(
+			requireElement('a[href^="/forgot-password"]').getAttribute("href"),
+		).toBe("/forgot-password?returnUrl=%2Fstaff-invitation");
+
+		fireEvent.click(
+			screen.getByRole("button", { name: /Tiếp tục với Google/i }),
+		);
+		await waitFor(() =>
+			expect(authMock.signInSocial).toHaveBeenCalledWith(
+				expect.objectContaining({
+					callbackURL: `${origin}/?returnUrl=%2Fstaff-invitation`,
+					errorCallbackURL: `${origin}/login?returnUrl=%2Fstaff-invitation`,
+				}),
+			),
+		);
+
+		for (const [id, value] of [
+			["#signup-name", "Khách Mời"],
+			["#signup-email", "guest@example.com"],
+			["#signup-password", "Password123!"],
+			["#signup-confirm-password", "Password123!"],
+		] as const) {
+			fireEvent.change(requireElement(id), { target: { value } });
+		}
+		fireEvent.click(requireElement("#signup-accept-terms"));
+		fireEvent.submit(requireElement("#panel-signup"));
+		await waitFor(() =>
+			expect(navMock.redirectAssign).toHaveBeenCalledWith("/staff-invitation"),
+		);
+		expect(authMock.signUpEmail).toHaveBeenCalledWith(
+			expect.objectContaining({
+				callbackURL: `${origin}/verify-email?verified=ok&returnUrl=%2Fstaff-invitation`,
+			}),
+		);
+	});
+
 	it("blocks sign-up when the confirmation does not match or terms are unchecked", async () => {
 		routerState.search = { tab: "signup" };
 		render(<LoginPage />);
