@@ -44,7 +44,14 @@ export async function createCenterHarness(overrides: Partial<AppDeps> = {}) {
 	await client.execute("PRAGMA foreign_keys = ON;");
 	const raw = drizzle(client, { schema });
 	await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
-	const db: Db = createD1TestDatabase(client);
+	let interruption: { pattern: RegExp; run: () => Promise<unknown> } | null =
+		null;
+	const db: Db = createD1TestDatabase(client, async (statement) => {
+		if (!interruption?.pattern.test(statement)) return;
+		const { run } = interruption;
+		interruption = null;
+		await run();
+	});
 
 	const mails: MailInput[] = [];
 	const mailer = {
@@ -222,6 +229,15 @@ export async function createCenterHarness(overrides: Partial<AppDeps> = {}) {
 		mails,
 		mailer,
 		clock,
+		/**
+		 * Chạy trọn `run` một lần, ngay trước câu lệnh kế tiếp khớp `pattern`: thứ
+		 * tự chen ngang luôn như nhau, không phụ thuộc tốc độ máy.
+		 */
+		interruptBefore(pattern: RegExp, run: () => Promise<unknown>): void {
+			interruption = { pattern, run };
+		},
+		/** `true` khi lần chen ngang đã đặt chưa xảy ra. */
+		isInterruptionPending: () => interruption !== null,
 		addUser,
 		addSession,
 		addOrg,

@@ -1,84 +1,23 @@
 import type { KernelSnapshot } from "@teacher-os/api/contracts";
-import { type Auth, createAuth } from "@teacher-os/auth";
 import * as schema from "@teacher-os/db/schema/index";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { acceptStaffInvitation } from "./lib/access/staff-invitation-acceptance";
 import {
-	ADMIN_EMAIL,
-	type CenterHarness,
-	createCenterHarness,
-	LMS_ORIGIN,
-} from "./lib/center-test-fixtures";
-import { getSessionUser } from "./session";
+	Browser,
+	createSignInHarness,
+	latestMailedLink,
+	stubGoogle,
+} from "./lib/center-sign-in-test-fixtures";
+import { type CenterHarness, LMS_ORIGIN } from "./lib/center-test-fixtures";
 
 const EMAIL = "guest@example.com";
 const ATTACKER_PASSWORD = "attacker-password";
 
-/** Trình duyệt tối giản: giữ mọi cookie mà máy chủ đặt. */
-class Browser {
-	readonly jar = new Map<string, string>();
-	private readonly harness: CenterHarness;
-
-	constructor(harness: CenterHarness) {
-		this.harness = harness;
-	}
-
-	async send(path: string, body?: unknown): Promise<Response> {
-		const url = new URL(path, LMS_ORIGIN);
-		const res = await this.harness.app.request(url.toString(), {
-			method: body === undefined ? "GET" : "POST",
-			headers: {
-				Origin: LMS_ORIGIN,
-				"Content-Type": "application/json",
-				Cookie: [...this.jar].map(([k, v]) => `${k}=${v}`).join("; "),
-			},
-			...(body === undefined ? {} : { body: JSON.stringify(body) }),
-		});
-		for (const header of res.headers.getSetCookie()) {
-			const pair = header.split(";")[0] ?? "";
-			const at = pair.indexOf("=");
-			const value = pair.slice(at + 1);
-			if (value) this.jar.set(pair.slice(0, at), value);
-			else this.jar.delete(pair.slice(0, at));
-		}
-		return res;
-	}
-
-	async signedInAs(): Promise<string | null> {
-		const res = await this.send("/api/auth/get-session");
-		const body = (await res.json()) as { user?: { email: string } } | null;
-		return body?.user?.email ?? null;
-	}
-
-	signIn(password: string) {
-		return this.send("/api/auth/sign-in/email", { email: EMAIL, password });
-	}
-}
-
 let h: CenterHarness;
-let auth: Auth;
 
 beforeEach(async () => {
-	h = await createCenterHarness({
-		now: undefined,
-		authHandler: (req) => auth.handler(req),
-		getSessionUser: (headers) => getSessionUser(auth, headers),
-	});
-	h.clock.now = Date.now();
-	auth = createAuth({
-		db: h.db,
-		corsOrigin: [LMS_ORIGIN],
-		unifiedOrigins: [LMS_ORIGIN],
-		adminOrigins: [LMS_ORIGIN],
-		adminEmails: [ADMIN_EMAIL],
-		teacherEmails: ["legacy@example.com"],
-		secret: "takeover-test-secret-0123456789abcdef0123456789",
-		baseURL: LMS_ORIGIN,
-		googleClientId: "test-dummy",
-		googleClientSecret: "test-dummy",
-		mailer: h.mailer,
-	});
+	h = await createSignInHarness();
 	await h.addCenter("center-a");
 	await h.db
 		.insert(schema.classTable)
@@ -89,13 +28,7 @@ afterEach(() => {
 	h.close();
 });
 
-/** Link mới nhất trong hộp thư có đoạn `part`; chỉ chủ hộp thư đọc được. */
-function mailedLink(part: string): string {
-	const text = h.mails.findLast((mail) => mail.text.includes(part))?.text ?? "";
-	const link = text.match(/https:\/\/\S+/)?.[0];
-	if (!link) throw new Error(`không có email chứa ${part}`);
-	return link;
-}
+const mailedLink = (part: string) => latestMailedLink(h, part);
 
 function requestReset(browser: Browser) {
 	return browser.send("/api/auth/request-password-reset", {
@@ -116,7 +49,7 @@ function resetWith(browser: Browser, link: string, newPassword: string) {
  * mời. Trả về hai trình duyệt và các link đã có từ trước khi nhận.
  */
 async function acceptAfterSquatting() {
-	const attacker = new Browser(h);
+	const attacker = new Browser(h, EMAIL);
 	const signUp = await attacker.send("/api/auth/sign-up/email", {
 		name: "Kẻ chiếm chỗ",
 		email: EMAIL,
@@ -128,7 +61,7 @@ async function acceptAfterSquatting() {
 	// Nạp sẵn bản lưu tạm của phiên này.
 	await attacker.send("/api/student/me");
 	const verifyLink = mailedLink("verify-email");
-	await requestReset(new Browser(h));
+	await requestReset(new Browser(h, EMAIL));
 	const oldReset = mailedLink("reset-password");
 
 	const { token } = await h.invite(EMAIL, "center-a", { role: "owner" });
@@ -137,7 +70,7 @@ async function acceptAfterSquatting() {
 	});
 	expect(denied.status).toBe(403);
 
-	const owner = new Browser(h);
+	const owner = new Browser(h, EMAIL);
 	await owner.send(verifyLink);
 	expect(await owner.signedInAs()).toBe(EMAIL);
 	const accepted = await owner.send("/api/staff-invitations/accept", { token });
@@ -169,7 +102,7 @@ describe("someone else signed up first with the invited email", () => {
 	test("links mailed before acceptance no longer open the account", async () => {
 		const { verifyLink, oldReset } = await acceptAfterSquatting();
 
-		const replay = new Browser(h);
+		const replay = new Browser(h, EMAIL);
 		await replay.send(verifyLink);
 		expect(await replay.signedInAs()).toBeNull();
 
@@ -180,7 +113,7 @@ describe("someone else signed up first with the invited email", () => {
 
 	test("the owner sets a new password by email and keeps the center", async () => {
 		const { attacker } = await acceptAfterSquatting();
-		const later = new Browser(h);
+		const later = new Browser(h, EMAIL);
 		await requestReset(later);
 		const reset = await resetWith(
 			later,
@@ -195,38 +128,9 @@ describe("someone else signed up first with the invited email", () => {
 
 	test("the owner signs in with Google into the same account", async () => {
 		await acceptAfterSquatting();
-		const browser = new Browser(h);
-		const init = await browser.send("/api/auth/sign-in/social", {
-			provider: "google",
-			callbackURL: `${LMS_ORIGIN}/`,
-		});
-		const { url } = (await init.json()) as { url: string };
-		const state = new URL(url).searchParams.get("state") ?? "";
-		const part = (value: unknown) =>
-			Buffer.from(JSON.stringify(value)).toString("base64url");
-		const now = Math.floor(Date.now() / 1000);
-		const profile = {
-			iss: "https://accounts.google.com",
-			aud: "test-dummy",
-			sub: "google-guest",
-			email: EMAIL,
-			email_verified: true,
-			name: "Chủ hộp thư",
-			iat: now,
-			exp: now + 3600,
-		};
-		vi.stubGlobal("fetch", async () =>
-			Response.json({
-				access_token: "fake",
-				id_token: `${part({ alg: "RS256", typ: "JWT" })}.${part(profile)}.sig`,
-				token_type: "Bearer",
-				expires_in: 3600,
-				scope: "openid email profile",
-			}),
-		);
-		await browser.send(
-			`/api/auth/callback/google?code=fake&state=${encodeURIComponent(state)}`,
-		);
+		const browser = new Browser(h, EMAIL);
+		await stubGoogle({ email: EMAIL, sub: "google-guest" });
+		await browser.send(await browser.startGoogle());
 		vi.unstubAllGlobals();
 
 		expect(await browser.signedInAs()).toBe(EMAIL);

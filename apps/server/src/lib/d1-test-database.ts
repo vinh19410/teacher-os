@@ -18,28 +18,44 @@ function toBindValue(value: unknown): InValue {
 	throw new Error(`D1_TYPE_ERROR: Type '${typeof value}' not supported`);
 }
 
+/** Chạy ngay trước mỗi câu lệnh lẻ (không áp dụng cho `batch`). */
+export type BeforeStatement = (sql: string) => Promise<void> | void;
+
 class TestStatement {
 	readonly client: Client;
+	readonly before: BeforeStatement | undefined;
 	readonly sql: string;
 	readonly args: InValue[];
 
-	constructor(client: Client, sql: string, args: InValue[] = []) {
+	constructor(
+		client: Client,
+		sql: string,
+		args: InValue[] = [],
+		before?: BeforeStatement,
+	) {
 		if (new TextEncoder().encode(sql).length > MAX_STATEMENT_BYTES) {
 			throw new Error("D1_ERROR: statement too long");
 		}
 		this.client = client;
 		this.sql = sql;
 		this.args = args;
+		this.before = before;
 	}
 
 	bind(...values: unknown[]): TestStatement {
 		if (values.length > MAX_BOUND_PARAMETERS) {
 			throw new Error("D1_ERROR: too many SQL variables");
 		}
-		return new TestStatement(this.client, this.sql, values.map(toBindValue));
+		return new TestStatement(
+			this.client,
+			this.sql,
+			values.map(toBindValue),
+			this.before,
+		);
 	}
 
 	async all() {
+		await this.before?.(this.sql);
 		return toD1Result(await this.client.execute(this));
 	}
 
@@ -48,6 +64,7 @@ class TestStatement {
 	}
 
 	async raw(): Promise<unknown[][]> {
+		await this.before?.(this.sql);
 		const result = await this.client.execute(this);
 		return result.rows.map((row) => result.columns.map((_, i) => row[i]));
 	}
@@ -70,9 +87,10 @@ function toD1Result(result: ResultSet) {
  */
 export function createD1TestDatabase(
 	client: Client,
+	before?: BeforeStatement,
 ): DrizzleD1Database<Record<string, never>> {
 	const database = {
-		prepare: (sql: string) => new TestStatement(client, sql),
+		prepare: (sql: string) => new TestStatement(client, sql, [], before),
 		batch: async (statements: TestStatement[]) =>
 			(
 				await client.batch(

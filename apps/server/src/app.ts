@@ -111,6 +111,8 @@ export interface KernelCtx {
 	/** TOS-17 (#451): `membership.role` của thành viên trong org. Optional cho
 	 * các test harness cục bộ tự set kernelCtx không qua bootstrapMiddleware. */
 	role?: string;
+	/** Phiên đang gọi; dùng để không cấp quyền lâu dài cho phiên đã bị xóa. */
+	sessionId?: string;
 	/** Chỉ có với `class_teacher`; đọc qua `classScopeOf(ctx)`, không đọc thẳng. */
 	classScope?: ClassScope;
 }
@@ -577,15 +579,25 @@ function bootstrapMiddleware(
 				orgId: hitPayload.oid,
 				userId: hitPayload.uid,
 				role: hitPayload.mr,
+				sessionId: session.sessionId,
 			});
 			return next();
 		}
 
 		const memStart = performance.now();
 		const db = deps.getDb();
-		let rows = await loadMembershipAccess(db, session.userId);
+		let rows = await loadMembershipAccess(db, session);
 		if (rows.some((row) => row.suspended)) {
 			return deny(ACCOUNT_ERROR_CODES.MEMBERSHIP_SUSPENDED);
+		}
+		if (rows[0]?.sessionEnded) {
+			if (state && apiCtxRuntime && rawApiCtx) {
+				state.pendingApiCtxAction = "clear";
+				state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
+					apiCtxRuntime.config,
+				);
+			}
+			return c.json({ error: "unauthorized" }, 401);
 		}
 		const gateError = teacherGateError(session, teacherEmails, rows[0]);
 		if (gateError) return deny(gateError);
@@ -603,7 +615,7 @@ function bootstrapMiddleware(
 				}),
 			]);
 			// Re-read: a racing request may have created an earlier org — first wins.
-			rows = await loadMembershipAccess(db, session.userId);
+			rows = await loadMembershipAccess(db, session);
 		}
 		if (state) {
 			state.timing.membershipMs = performance.now() - memStart;
@@ -622,6 +634,7 @@ function bootstrapMiddleware(
 			orgId: first.orgId,
 			userId: session.userId,
 			role: first.role,
+			sessionId: session.sessionId,
 		});
 		if (!bypassApiCtx && apiCtxRuntime && rawSessionToken && state) {
 			state.pendingApiCtxAction = "set";

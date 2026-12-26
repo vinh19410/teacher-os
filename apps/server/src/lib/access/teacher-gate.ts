@@ -3,6 +3,7 @@ import {
 	type AccountErrorCode,
 } from "@teacher-os/api/contracts";
 import { isCenterStaffRole } from "@teacher-os/auth/role";
+import { session } from "@teacher-os/db/schema/auth";
 import { center } from "@teacher-os/db/schema/center";
 import { membership } from "@teacher-os/db/schema/membership";
 import { membershipSuspension } from "@teacher-os/db/schema/membership-suspension";
@@ -17,6 +18,11 @@ export interface MembershipAccess {
 	/** Org này nằm trong bảng `center` và đang hoạt động. */
 	inActiveCenter: boolean;
 	suspended: boolean;
+	/**
+	 * Thuộc một trung tâm nhưng phiên đang gọi không còn. Nhận lời mời xóa mọi
+	 * phiên khác, nên một request đã xác thực trước đó không được mang quyền mới.
+	 */
+	sessionEnded: boolean;
 }
 
 /** Điều kiện nối: org của tư cách thành viên là trung tâm đang hoạt động. */
@@ -31,7 +37,7 @@ export const activeCenterOfMembership = and(
  */
 export async function loadMembershipAccess(
 	db: Db,
-	userId: string,
+	caller: Pick<SessionUser, "userId" | "sessionId">,
 ): Promise<MembershipAccess[]> {
 	const rows = await db
 		.select({
@@ -41,6 +47,12 @@ export async function loadMembershipAccess(
 			// khi D1 trả mỗi dòng dưới dạng object.
 			centerStatus: center.status,
 			suspensionId: membershipSuspension.id,
+			// Đọc cùng câu lệnh với tư cách thành viên để không có khe hở giữa hai
+			// lần đọc. Chỉ xét ở trung tâm: đó là nơi duy nhất lời mời dẫn tới.
+			sessionEnded: sql<number>`CASE WHEN ${center.orgId} IS NULL THEN 0 ELSE NOT EXISTS (
+				SELECT 1 FROM ${session} live
+				WHERE live.id = ${caller.sessionId ?? ""} AND live.user_id = ${membership.userId}
+			) END`,
 		})
 		.from(membership)
 		.leftJoin(center, activeCenterOfMembership)
@@ -51,13 +63,14 @@ export async function loadMembershipAccess(
 				isNull(membershipSuspension.restoredAt),
 			),
 		)
-		.where(eq(membership.userId, userId))
+		.where(eq(membership.userId, caller.userId))
 		.orderBy(asc(membership.createdAt), asc(membership.id));
 	return rows.map((row) => ({
 		orgId: row.orgId,
 		role: row.role,
 		inActiveCenter: row.centerStatus !== null,
 		suspended: row.suspensionId !== null,
+		sessionEnded: Number(row.sessionEnded) === 1,
 	}));
 }
 
