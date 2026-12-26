@@ -56,6 +56,7 @@ import {
 import {
 	assertZoomConfiguredForCreate,
 	createMeetingWithPool,
+	type ForceEndReach,
 	forceEndLiveMeetingsAcrossPool,
 	hasAnyZoomSource,
 	resolveZoomClientForMeeting,
@@ -1027,7 +1028,7 @@ export async function ensureSessionMeeting(
 /**
  * Tạo phòng Zoom thủ công khẩn cấp:
  * - Pre-gate `assertZoomConfiguredForCreate` trước khi force-end.
- * - Pha 1 force-end toàn bộ phòng live across pool.
+ * - Pha 1 force-end các phòng đang live trong tầm `reach`.
  * - Pha 2 tạo phòng mới ngay giờ hiện tại VN (`Asia/Ho_Chi_Minh`), mặc định 90 phút.
  * - Không ghi DB lên `class_session_meeting`, `class_session`, hay `lesson`.
  * - Không gọi `DELETE /meetings/{id}`.
@@ -1036,6 +1037,7 @@ export async function forceCreateManualZoomMeeting(
 	deps: ZoomServiceDeps,
 	input: {
 		orgId: string;
+		reach: Exclude<ForceEndReach, "session">;
 		actorUserId?: string;
 		topic?: string;
 		durMinutes?: number;
@@ -1045,6 +1047,7 @@ export async function forceCreateManualZoomMeeting(
 
 	const endRes = await forceEndLiveMeetingsAcrossPool(deps, {
 		orgId: input.orgId,
+		reach: input.reach,
 		monotonicNow: deps.monotonicNow,
 	});
 
@@ -1096,11 +1099,14 @@ export async function forceCreateManualZoomMeeting(
 		warning,
 		...(warnings.length > 0 ? { warnings } : {}),
 		...(endRes.scopeMissing ? { scopeMissing: true } : {}),
+		...(endRes.outOfScopeLiveCount > 0
+			? { outOfScopeLiveCount: endRes.outOfScopeLiveCount }
+			: {}),
 	};
 }
 
 /**
- * Force-end toàn bộ phòng live và tạo lại Zoom mới cho một buổi học cụ thể:
+ * Force-end các phòng live trong tầm `reach` và tạo lại Zoom mới cho một buổi học cụ thể:
  * - Chặn 404 khi buổi không tồn tại và 409 khi `cancelled`/`holiday` trước khi chạm Zoom API.
  * - Pre-gate `assertZoomConfiguredForCreate`.
  * - Không gọi `DELETE /meetings/{id}` (tránh mất cloud recording).
@@ -1113,6 +1119,7 @@ export async function forceResetSessionZoomMeeting(
 		orgId: string;
 		classId: string;
 		dateISO: string;
+		reach: ForceEndReach;
 		actorUserId?: string;
 	},
 ): Promise<ZoomManualResetResponse> {
@@ -1153,6 +1160,7 @@ export async function forceResetSessionZoomMeeting(
 
 	const endRes = await forceEndLiveMeetingsAcrossPool(deps, {
 		orgId: input.orgId,
+		reach: input.reach,
 		targetMeeting: existing?.zoomMeetingId
 			? {
 					zoomMeetingId: existing.zoomMeetingId,
@@ -1270,6 +1278,9 @@ export async function forceResetSessionZoomMeeting(
 		warning,
 		...(warnings.length > 0 ? { warnings } : {}),
 		...(endRes.scopeMissing ? { scopeMissing: true } : {}),
+		...(endRes.outOfScopeLiveCount > 0
+			? { outOfScopeLiveCount: endRes.outOfScopeLiveCount }
+			: {}),
 	};
 }
 

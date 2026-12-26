@@ -33,6 +33,7 @@ import { ChipFilter } from "@/components/ui/chip-filter";
 import { inputCls } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { PageHead } from "@/components/ui/page-head";
+import { useIsClassScoped } from "@/lib/class-scope";
 import {
 	createMessageTemplate,
 	deleteMessageTemplate,
@@ -52,6 +53,7 @@ export function TemplatesWorkspace() {
 	const navigate = useNavigate({ from: "/templates/" });
 	const queryClient = useQueryClient();
 	const { canAccessFinance, canWrite } = useTemplatePermissions();
+	const isClassScoped = useIsClassScoped();
 
 	const templatesQuery = useQuery(messageTemplatesQueryOptions());
 	const allItems = useMemo(
@@ -280,7 +282,7 @@ export function TemplatesWorkspace() {
 		<div className="space-y-6">
 			<PageHead
 				title="Mẫu tin nhắn"
-				lead="Ngân hàng mẫu dùng chung cho Gửi học phí, Xin feedback và Gửi bài học daily — tự điền biến từ dữ liệu lớp và sao chép nhanh qua Zalo."
+				lead={`Ngân hàng mẫu dùng chung cho ${isClassScoped ? "" : "Gửi học phí, "}Xin feedback và Gửi bài học daily — tự điền biến từ dữ liệu lớp và sao chép nhanh qua Zalo.`}
 				action={
 					canWrite ? (
 						<>

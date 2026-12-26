@@ -326,3 +326,22 @@ function Reopenable({
 		</>
 	);
 }
+
+describe("GradeModal for a class teacher", () => {
+	it("grades without offering to save into the center's comment bank", async () => {
+		const server = startKernelServer({
+			...snapshotWith("as-class-teacher"),
+			viewer: { role: "class_teacher", canAccessFinance: false },
+		});
+		const onClose = vi.fn();
+		renderWithKernel(
+			<GradeModal open onClose={onClose} assignmentId="as-class-teacher" />,
+		);
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).queryByLabelText("Nhận xét")).toBeNull();
+		save(dialog);
+		await waitFor(() => expect(onClose).toHaveBeenCalled());
+		expect(server.writes.filter(isGrade)).toHaveLength(1);
+		expect(server.writes.filter(isComment)).toHaveLength(0);
+	});
+});

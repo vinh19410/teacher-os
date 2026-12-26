@@ -1,8 +1,9 @@
 import { useNavigate } from "@tanstack/react-router";
 import { classTypeUsesBand } from "@teacher-os/api/contracts";
-import { canManageClassStatus } from "@teacher-os/auth/role";
+import { canManageClassStatus, isClassScopedRole } from "@teacher-os/auth/role";
 import { AlertTriangle } from "lucide-react";
 import { useState } from "react";
+import { PaymentStatusBadge } from "@/components/students/payment-status-badge";
 import { ResendInviteButton } from "@/components/students/pending-invite-callout";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -107,6 +108,24 @@ export function ClassRosterTab({
 	const isPaused = cls.status === "paused";
 	const showTargetBand = classTypeUsesBand(cls.type);
 	const canManageRoster = canManageClassStatus(data.viewer?.role ?? "teacher");
+	// Giáo viên đứng lớp không mời, kích hoạt hay gỡ học viên, nên không có cột
+	// thao tác; cột học phí chỉ còn nhãn đóng phí.
+	const isClassScoped = isClassScopedRole(data.viewer?.role);
+	const headers = [
+		"Học viên",
+		"Đăng ký",
+		...(showTargetBand ? ["Band mục tiêu"] : []),
+		"Học phí",
+		...(isClassScoped ? [] : ["Thao tác"]),
+	];
+	// Cột học phí nằm ngoài khung nhìn ở điện thoại, nên nhãn đóng phí chuyển sang
+	// cạnh tên. `display: none` ở nơi còn lại giữ cho trình đọc màn hình chỉ đọc
+	// nhãn một lần.
+	const columnClassNames = isClassScoped
+		? headers.map((header) =>
+				header === "Học phí" ? "hidden md:table-cell" : undefined,
+			)
+		: undefined;
 	const hasOtherActiveClass = (studentId: string) =>
 		data.enrollments.some(
 			(e) =>
@@ -130,11 +149,8 @@ export function ClassRosterTab({
 		<>
 			<Card className="p-0">
 				<DataTable
-					headers={
-						showTargetBand
-							? ["Học viên", "Đăng ký", "Band mục tiêu", "Học phí", "Thao tác"]
-							: ["Học viên", "Đăng ký", "Học phí", "Thao tác"]
-					}
+					headers={headers}
+					columnClassNames={columnClassNames}
 					emptyMessage="Chưa có học viên nào trong lớp."
 					rows={rosterEntries.map(({ student: s, isInvited }) => {
 						const targetStatus = isInvited ? "invited" : "active";
@@ -150,6 +166,88 @@ export function ClassRosterTab({
 						const showInvitedActions = isInvited && Boolean(en);
 						const showRemoveActive =
 							!isInvited && Boolean(en) && canManageRoster;
+						const actionsCell =
+							showResendInvite || showInvitedActions || showRemoveActive ? (
+								// biome-ignore lint/a11y/noStaticElementInteractions: wrapper chỉ stopPropagation để nút bấm không kích hoạt điều hướng của row
+								<div
+									key="act"
+									className="flex flex-wrap items-center gap-2"
+									onClick={(e) => e.stopPropagation()}
+									onKeyDown={(e) => {
+										if (e.key === " " || e.key === "Enter") e.stopPropagation();
+									}}
+								>
+									{showResendInvite && (
+										<ResendInviteButton
+											target={{
+												kind: "student",
+												studentId: s.id,
+												...(isInvited && en ? { enrollmentId: en.id } : {}),
+												recipientLabel: s.email,
+											}}
+											compact
+											disabled={
+												isPaused && (isInvited || !hasOtherActiveClass(s.id))
+											}
+										/>
+									)}
+									{isInvited && en && (
+										<>
+											<Button
+												size="sm"
+												variant="secondary"
+												disabled={busy || isPaused}
+												onClick={() =>
+													setConfirmAction({
+														type: "activate",
+														enrollmentId: en.id,
+														studentName: s.name,
+													})
+												}
+											>
+												Kích hoạt
+											</Button>
+											{canManageRoster && (
+												<Button
+													size="sm"
+													variant="secondary"
+													className="text-danger hover:text-danger"
+													disabled={busy}
+													onClick={() =>
+														setConfirmAction({
+															type: "delete",
+															enrollmentId: en.id,
+															studentName: s.name,
+														})
+													}
+												>
+													Hủy lời mời
+												</Button>
+											)}
+										</>
+									)}
+									{showRemoveActive && en && (
+										<Button
+											size="sm"
+											variant="secondary"
+											className="text-danger hover:text-danger"
+											disabled={busy}
+											onClick={() =>
+												setConfirmAction({
+													type: "remove",
+													enrollmentId: en.id,
+													studentName: s.name,
+													debt,
+												})
+											}
+										>
+											Xóa khỏi lớp
+										</Button>
+									)}
+								</div>
+							) : (
+								<span key="act" />
+							);
 						return {
 							onClick: () =>
 								navigate({
@@ -159,7 +257,16 @@ export function ClassRosterTab({
 							cells: [
 								<div key="s" className="flex items-center gap-2">
 									<Avatar text={s.avatar} size="sm" />
-									{s.name}
+									{isClassScoped ? (
+										<div className="flex flex-col items-start gap-1">
+											{s.name}
+											<span className="md:hidden">
+												<PaymentStatusBadge status={en?.paymentStatus} />
+											</span>
+										</div>
+									) : (
+										s.name
+									)}
 								</div>,
 								// #391: cột "Đăng ký" gộp trạng thái + số buổi còn lại
 								// (design: Enrollment); band/skills xem ở hồ sơ học viên.
@@ -182,93 +289,16 @@ export function ClassRosterTab({
 								...(showTargetBand
 									? [<RosterTargetBandCell key="b" targetBand={s.targetBand} />]
 									: []),
-								<RosterTuitionCell
-									key="fee"
-									debt={debt}
-									isInvited={isInvited}
-								/>,
-								showResendInvite || showInvitedActions || showRemoveActive ? (
-									// biome-ignore lint/a11y/noStaticElementInteractions: wrapper chỉ stopPropagation để nút bấm không kích hoạt điều hướng của row
-									<div
-										key="act"
-										className="flex flex-wrap items-center gap-2"
-										onClick={(e) => e.stopPropagation()}
-										onKeyDown={(e) => {
-											if (e.key === " " || e.key === "Enter")
-												e.stopPropagation();
-										}}
-									>
-										{showResendInvite && (
-											<ResendInviteButton
-												target={{
-													kind: "student",
-													studentId: s.id,
-													...(isInvited && en ? { enrollmentId: en.id } : {}),
-													recipientLabel: s.email,
-												}}
-												compact
-												disabled={
-													isPaused && (isInvited || !hasOtherActiveClass(s.id))
-												}
-											/>
-										)}
-										{isInvited && en && (
-											<>
-												<Button
-													size="sm"
-													variant="secondary"
-													disabled={busy || isPaused}
-													onClick={() =>
-														setConfirmAction({
-															type: "activate",
-															enrollmentId: en.id,
-															studentName: s.name,
-														})
-													}
-												>
-													Kích hoạt
-												</Button>
-												{canManageRoster && (
-													<Button
-														size="sm"
-														variant="secondary"
-														className="text-danger hover:text-danger"
-														disabled={busy}
-														onClick={() =>
-															setConfirmAction({
-																type: "delete",
-																enrollmentId: en.id,
-																studentName: s.name,
-															})
-														}
-													>
-														Hủy lời mời
-													</Button>
-												)}
-											</>
-										)}
-										{showRemoveActive && en && (
-											<Button
-												size="sm"
-												variant="secondary"
-												className="text-danger hover:text-danger"
-												disabled={busy}
-												onClick={() =>
-													setConfirmAction({
-														type: "remove",
-														enrollmentId: en.id,
-														studentName: s.name,
-														debt,
-													})
-												}
-											>
-												Xóa khỏi lớp
-											</Button>
-										)}
-									</div>
+								isClassScoped ? (
+									<PaymentStatusBadge key="fee" status={en?.paymentStatus} />
 								) : (
-									<span key="act" />
+									<RosterTuitionCell
+										key="fee"
+										debt={debt}
+										isInvited={isInvited}
+									/>
 								),
+								...(isClassScoped ? [] : [actionsCell]),
 							],
 						};
 					})}

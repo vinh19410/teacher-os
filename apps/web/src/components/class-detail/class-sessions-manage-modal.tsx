@@ -3,7 +3,10 @@ import type {
 	KernelEnrollmentRow,
 } from "@teacher-os/api/contracts";
 import { computeSessionSyncDrift } from "@teacher-os/api/curriculum-session-sync";
-import { canManageClassStatus } from "@teacher-os/auth/role";
+import {
+	canManageClassSessions,
+	isClassScopedRole,
+} from "@teacher-os/auth/role";
 import { useId, useMemo, useState } from "react";
 import { AddLessonModal } from "@/components/modals/add-lesson-modal";
 import { AddModuleModal } from "@/components/modals/add-module-modal";
@@ -82,7 +85,7 @@ export function ClassSessionsManageModal({
 		(lessons?.length ?? 0) > 0 || (classSessions?.length ?? 0) > 0;
 	const effectiveIsPaused = isPaused ?? cls.status === "paused";
 	const effectiveCanSyncSessions =
-		canSyncSessions ?? canManageClassStatus(data.viewer?.role ?? "teacher");
+		canSyncSessions ?? canManageClassSessions(data.viewer?.role ?? "teacher");
 
 	const [syncOpen, setSyncOpen] = useState(false);
 	const [syncSessionsOpen, setSyncSessionsOpen] = useState(false);
@@ -188,9 +191,11 @@ export function ClassSessionsManageModal({
 	const sy = curriculum;
 	if (!sy) return null;
 
+	// Đồng bộ với giáo trình gốc là việc của chủ trung tâm.
 	const hasTemplateSyncBanner =
-		syncState.kind === "out-of-sync" ||
-		syncState.kind === "missing-source-template";
+		!isClassScopedRole(data.viewer?.role) &&
+		(syncState.kind === "out-of-sync" ||
+			syncState.kind === "missing-source-template");
 
 	const moduleOffsets: number[] = [];
 	let runningCount = 0;

@@ -37,6 +37,14 @@ describe("classifyLoadError", () => {
 		}
 	});
 
+	test("a class teacher removed from the center is told so", () => {
+		const failure = classifyLoadError(
+			new HttpError(403, "x", { code: "CLASS_SCOPE_FORBIDDEN" }),
+		);
+		expect(failure.kind).toBe("retryable");
+		expect(failure.message).toContain("không còn là giáo viên của trung tâm");
+	});
+
 	test("non-401 4xx (403/404/429) maps to fatal — retry cannot fix it", () => {
 		for (const status of [403, 404, 429]) {
 			const failure = classifyLoadError(

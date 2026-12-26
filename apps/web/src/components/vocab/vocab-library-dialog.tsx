@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { VocabLibraryCourse } from "@teacher-os/api/contracts";
+import { isClassScopedRole } from "@teacher-os/auth/role";
 import { BackButton } from "@teacher-os/ui/components/back-button";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -59,6 +60,8 @@ export function VocabLibraryDialog({
 	const { data, dispatch, refresh } = useData();
 	const targetClassId = classId ?? null;
 	const isHubMode = targetClassId === null;
+	// Gom theo khóa sẽ tạo nhóm dùng chung cho cả trung tâm.
+	const canGroupByCourse = !isClassScopedRole(data.viewer?.role);
 	const existingLibraryDeckIds = useMemo(() => {
 		const ids = new Set<string>();
 		for (const deck of data.vocabDecks) {
@@ -456,7 +459,7 @@ export function VocabLibraryDialog({
 								payload: {
 									classId: targetClassId,
 									deckIds: batch.deckIds,
-									groupByCourse,
+									groupByCourse: canGroupByCourse && groupByCourse,
 									skipDuplicates: true,
 								},
 							},
@@ -757,7 +760,7 @@ export function VocabLibraryDialog({
 							) : null}
 						</div>
 
-						{selectedCourse ? (
+						{selectedCourse && canGroupByCourse ? (
 							<label className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-foreground text-xs">
 								<input
 									type="checkbox"

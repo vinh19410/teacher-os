@@ -1,9 +1,13 @@
 import { describe, expect, test } from "vitest";
 import {
 	ANALYTICS_READ_ROLES,
+	CLASS_MATERIAL_WRITE_ROLES,
+	CLASS_SESSION_MANAGE_ROLES,
 	CLASS_STATUS_MANAGE_ROLES,
 	canAccessFinance,
+	canManageClassSessions,
 	canManageClassStatus,
+	canManageContentBank,
 	canManageWeeklyReports,
 	canManageZoomMeetings,
 	canPublishGrade,
@@ -11,12 +15,16 @@ import {
 	canReadMaterials,
 	canReadMessageTemplates,
 	canReadWeeklyReports,
+	canResetZoomPool,
 	canReviewGrade,
+	canUseMcp,
+	canWriteClassMaterials,
 	canWriteMaterials,
 	canWriteMessageTemplates,
 	FINANCE_ROLES,
 	GRADING_PUBLISH_ROLES,
 	GRADING_REVIEW_ROLES,
+	isClassScopedRole,
 	isPathForRole,
 	MATERIAL_READ_ROLES,
 	MATERIAL_WRITE_ROLES,
@@ -303,21 +311,29 @@ describe("canPublishGrade / canReviewGrade (TOS-33 #481 AC-004)", () => {
 });
 
 describe("canWriteMaterials / canReadMaterials (#646)", () => {
-	test("canWriteMaterials allows teacher/owner/admin/class_teacher — NOT ta", () => {
-		expect(MATERIAL_WRITE_ROLES).toEqual([
+	test("canWriteMaterials allows teacher/owner/admin — NOT class_teacher or ta", () => {
+		expect(MATERIAL_WRITE_ROLES).toEqual(["teacher", "owner", "admin"]);
+		expect(canWriteMaterials("teacher")).toBe(true);
+		expect(canWriteMaterials("owner")).toBe(true);
+		expect(canWriteMaterials("admin")).toBe(true);
+		expect(canWriteMaterials("class_teacher")).toBe(false);
+		expect(canWriteMaterials("ta")).toBe(false);
+	});
+
+	test("canWriteClassMaterials adds class_teacher to the bank writers — NOT ta", () => {
+		expect(CLASS_MATERIAL_WRITE_ROLES).toEqual([
 			"teacher",
 			"owner",
 			"admin",
 			"class_teacher",
 		]);
-		expect(canWriteMaterials("teacher")).toBe(true);
-		expect(canWriteMaterials("owner")).toBe(true);
-		expect(canWriteMaterials("admin")).toBe(true);
-		expect(canWriteMaterials("class_teacher")).toBe(true);
-		expect(canWriteMaterials("ta")).toBe(false);
+		for (const role of CLASS_MATERIAL_WRITE_ROLES) {
+			expect(canWriteClassMaterials(role), role).toBe(true);
+		}
+		expect(canWriteClassMaterials("ta")).toBe(false);
 	});
 
-	test("canReadMaterials allows write roles PLUS ta", () => {
+	test("canReadMaterials allows write roles PLUS class_teacher and ta", () => {
 		expect(MATERIAL_READ_ROLES).toEqual([
 			"teacher",
 			"owner",
@@ -330,8 +346,12 @@ describe("canWriteMaterials / canReadMaterials (#646)", () => {
 		}
 	});
 
-	test("both deny student, case-mismatch, unknown, empty, null/undefined", () => {
-		for (const fn of [canWriteMaterials, canReadMaterials]) {
+	test("all deny student, case-mismatch, unknown, empty, null/undefined", () => {
+		for (const fn of [
+			canWriteMaterials,
+			canWriteClassMaterials,
+			canReadMaterials,
+		]) {
 			expect(fn("student")).toBe(false);
 			expect(fn("TEACHER")).toBe(false);
 			expect(fn("unknown")).toBe(false);
@@ -343,23 +363,64 @@ describe("canWriteMaterials / canReadMaterials (#646)", () => {
 });
 
 describe("class status role allowlist (#694)", () => {
-	test("canManageClassStatus allows teacher/owner/admin/class_teacher and denies ta/null/undefined/unknown", () => {
-		expect(CLASS_STATUS_MANAGE_ROLES).toEqual([
-			"teacher",
-			"owner",
-			"admin",
-			"class_teacher",
-		]);
+	test("canManageClassStatus allows teacher/owner/admin and denies class_teacher/ta/null/undefined/unknown", () => {
+		expect(CLASS_STATUS_MANAGE_ROLES).toEqual(["teacher", "owner", "admin"]);
 		expect(canManageClassStatus("teacher")).toBe(true);
 		expect(canManageClassStatus("owner")).toBe(true);
 		expect(canManageClassStatus("admin")).toBe(true);
-		expect(canManageClassStatus("class_teacher")).toBe(true);
+		expect(canManageClassStatus("class_teacher")).toBe(false);
 		expect(canManageClassStatus("ta")).toBe(false);
 		expect(canManageClassStatus("student")).toBe(false);
 		expect(canManageClassStatus("TEACHER")).toBe(false);
 		expect(canManageClassStatus("")).toBe(false);
 		expect(canManageClassStatus(null)).toBe(false);
 		expect(canManageClassStatus(undefined)).toBe(false);
+	});
+
+	test("canManageClassSessions adds class_teacher without granting class management", () => {
+		expect(CLASS_SESSION_MANAGE_ROLES).toEqual([
+			"teacher",
+			"owner",
+			"admin",
+			"class_teacher",
+		]);
+		for (const role of CLASS_SESSION_MANAGE_ROLES) {
+			expect(canManageClassSessions(role), role).toBe(true);
+		}
+		for (const role of ["ta", "student", "TEACHER", "", null, undefined]) {
+			expect(canManageClassSessions(role), String(role)).toBe(false);
+		}
+	});
+});
+
+describe("organization-wide capabilities never reach class_teacher", () => {
+	test.each([
+		["canResetZoomPool", canResetZoomPool],
+		["canUseMcp", canUseMcp],
+		["canManageContentBank", canManageContentBank],
+	])("%s allows only teacher/owner/admin", (_name, check) => {
+		for (const role of ["teacher", "owner", "admin"]) {
+			expect(check(role), role).toBe(true);
+		}
+		for (const role of [
+			"class_teacher",
+			"ta",
+			"student",
+			"TEACHER",
+			"",
+			null,
+			undefined,
+			"__proto__",
+		]) {
+			expect(check(role), String(role)).toBe(false);
+		}
+	});
+
+	test("isClassScopedRole matches only class_teacher", () => {
+		expect(isClassScopedRole("class_teacher")).toBe(true);
+		for (const role of ["teacher", "owner", "admin", "ta", "", null]) {
+			expect(isClassScopedRole(role), String(role)).toBe(false);
+		}
 	});
 });
 
@@ -658,12 +719,7 @@ describe("resolveAllowlistRole", () => {
 
 describe("canReadMessageTemplates & canWriteMessageTemplates", () => {
 	test("exposes independent fail-closed role lists for message templates", () => {
-		expect(MESSAGE_TEMPLATE_WRITE_ROLES).toEqual([
-			"teacher",
-			"owner",
-			"admin",
-			"class_teacher",
-		]);
+		expect(MESSAGE_TEMPLATE_WRITE_ROLES).toEqual(["teacher", "owner", "admin"]);
 		expect(MESSAGE_TEMPLATE_READ_ROLES).toEqual([
 			"teacher",
 			"owner",
@@ -682,11 +738,12 @@ describe("canReadMessageTemplates & canWriteMessageTemplates", () => {
 		}
 	});
 
-	test("canWriteMessageTemplates allows teacher/owner/admin/class_teacher and blocks ta fail-closed", () => {
-		for (const role of ["teacher", "owner", "admin", "class_teacher"]) {
+	test("canWriteMessageTemplates allows teacher/owner/admin and blocks class_teacher/ta fail-closed", () => {
+		for (const role of ["teacher", "owner", "admin"]) {
 			expect(canWriteMessageTemplates(role), role).toBe(true);
 		}
 		for (const role of [
+			"class_teacher",
 			"ta",
 			null,
 			undefined,
@@ -724,7 +781,6 @@ describe("canReadWeeklyReports / canManageWeeklyReports (R-10)", () => {
 			"owner",
 			"teacher",
 			"admin",
-			"class_teacher",
 			"ta",
 		]);
 		expect(WEEKLY_REPORT_MANAGE_ROLES).toEqual(["owner", "teacher", "admin"]);
@@ -735,6 +791,7 @@ describe("canReadWeeklyReports / canManageWeeklyReports (R-10)", () => {
 			expect(canReadWeeklyReports(role), role).toBe(true);
 		}
 		for (const role of [
+			"class_teacher",
 			"student",
 			"TEACHER",
 			"OWNER",

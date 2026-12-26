@@ -15,8 +15,10 @@ import {
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import {
+	canManageClassSessions,
 	canManageClassStatus,
 	canManageZoomMeetings,
+	isClassScopedRole,
 } from "@teacher-os/auth/role";
 import {
 	BackButtonIcon,
@@ -91,6 +93,7 @@ import {
 	classSubmissionStat,
 	isSubmissionTargetSubmitted,
 } from "@/lib/class-card-stats";
+import { useIsClassScoped } from "@/lib/class-scope";
 import {
 	formatSessionDate,
 	isSessionMissingAttendance,
@@ -106,7 +109,7 @@ import { isHttpError } from "@/lib/kernel-load-state";
 import { occurrenceSummary } from "@/lib/kernel-outcome";
 import { CLASS_TYPE_LABELS } from "@/lib/mock-data";
 import { makeupDateForShift } from "@/lib/repos/holidays";
-import { useCanWriteMaterials } from "@/lib/repos/materials";
+import { useCanWriteClassMaterials } from "@/lib/repos/materials";
 import { notificationLogsAllQueryKey } from "@/lib/repos/notifications";
 import { useClasses } from "@/lib/repos/use-classes";
 import { useClassCurriculum } from "@/lib/repos/use-syllabus";
@@ -154,19 +157,26 @@ export function validateClassDetailSearch(
 export const Route = createFileRoute("/_auth/classes/$classId")({
 	validateSearch: validateClassDetailSearch,
 	component: ClassDetailRoute,
-	notFoundComponent: () => (
+	notFoundComponent: ClassNotFound,
+});
+
+function ClassNotFound() {
+	const isClassScoped = useIsClassScoped();
+	return (
 		<Card variant="white" className="mx-auto mt-16 max-w-md text-center">
 			<h1 className="font-semibold text-xl">Không tìm thấy lớp</h1>
 			<p className="mt-2 text-muted-foreground text-sm">
-				Lớp này không tồn tại hoặc dữ liệu demo đã được reset.
+				{isClassScoped
+					? "Lớp này không tồn tại hoặc bạn chưa được phân công lớp này."
+					: "Lớp này không tồn tại hoặc dữ liệu demo đã được reset."}
 			</p>
 			<Link to="/classes" className={backButtonVariants({ className: "mt-4" })}>
 				<BackButtonIcon />
 				Về danh sách lớp
 			</Link>
 		</Card>
-	),
-});
+	);
+}
 
 /** Ghi chú nằm dưới danh sách học viên, nên link `?tab=notes` phải cuộn tới nó. */
 function scrollToElement(element: HTMLElement | null) {
@@ -254,7 +264,7 @@ function ClassDetailRoute() {
 	const { classById } = useClasses();
 	const { studentById, data } = useData();
 	const isSimple = useTeacherUiMode() === "simple";
-	const canWriteMaterials = useCanWriteMaterials();
+	const canWriteMaterials = useCanWriteClassMaterials();
 	const { run, isPending, busy } = useDirectKernelAction();
 	const search = Route.useSearch();
 	// Giao diện gọn luôn lấy buổi đang chọn từ URL. Giao diện đầy đủ chỉ làm vậy
@@ -448,6 +458,11 @@ function ClassDetailRoute() {
 	const cls = classById(classId);
 	const isPaused = cls?.status === "paused";
 	const canToggleStatus = canManageClassStatus(data.viewer?.role ?? "teacher");
+	const canManageSessions = canManageClassSessions(
+		data.viewer?.role ?? "teacher",
+	);
+	// Hồ sơ lớp, ghi danh, học phí và giáo trình gốc do chủ trung tâm quản lý.
+	const isClassScoped = isClassScopedRole(data.viewer?.role);
 	const canResetZoom = canManageZoomMeetings(data?.viewer?.role);
 	const classLessonsForClass = useMemo(
 		() => data.lessons.filter((l) => l.classId === classId),
@@ -517,6 +532,7 @@ function ClassDetailRoute() {
 	const canAddManualSession =
 		!isPaused && !sy && (isManual || classLessonsForClass.length === 0);
 	const canImportSyllabus =
+		!isClassScoped &&
 		!sy &&
 		classSessionsForClass.length === 0 &&
 		classLessonsForClass.length === 0;
@@ -843,13 +859,15 @@ function ClassDetailRoute() {
 	);
 	const renderRoster = () => (
 		<>
-			<ClassRosterActions
-				tuitionFee={cls.tuitionFee}
-				onAddStudent={
-					isPaused || isSimple ? undefined : () => setAddStudentOpen(true)
-				}
-				onEditFee={() => setFeeModalOpen(true)}
-			/>
+			{!isClassScoped && (
+				<ClassRosterActions
+					tuitionFee={cls.tuitionFee}
+					onAddStudent={
+						isPaused || isSimple ? undefined : () => setAddStudentOpen(true)
+					}
+					onEditFee={() => setFeeModalOpen(true)}
+				/>
+			)}
 			<ClassRosterTab
 				cls={cls}
 				data={data}
@@ -871,7 +889,7 @@ function ClassDetailRoute() {
 				enrollments={data.enrollments}
 				absenceShifts={data.absenceShifts}
 				isPaused={isPaused}
-				canSyncSessions={canToggleStatus}
+				canSyncSessions={canManageSessions}
 				run={run}
 				isPending={isPending}
 				busy={busy}
@@ -938,7 +956,9 @@ function ClassDetailRoute() {
 	const moreActions = [
 		syllabusAction,
 		addSessionAction !== primaryAction ? addSessionAction : null,
-		{ label: "Chỉnh sửa", onClick: () => setEditModalOpen(true) },
+		isClassScoped
+			? null
+			: { label: "Chỉnh sửa", onClick: () => setEditModalOpen(true) },
 		canToggleStatus
 			? {
 					label: isOpeningConfirmed
@@ -964,7 +984,7 @@ function ClassDetailRoute() {
 			return { label: "+ Giao bài tập", onClick: () => openAssignModal(null) };
 		}
 		if (simpleTab === "students") {
-			return isPaused
+			return isPaused || isClassScoped
 				? null
 				: {
 						label: "+ Thêm học viên vào lớp",
@@ -1212,7 +1232,7 @@ function ClassDetailRoute() {
 				enrollments={data.enrollments}
 				absenceShifts={data.absenceShifts}
 				isPaused={isPaused}
-				canSyncSessions={canToggleStatus}
+				canSyncSessions={canManageSessions}
 				run={run}
 				isPending={isPending}
 				busy={busy}
@@ -1230,59 +1250,63 @@ function ClassDetailRoute() {
 				onClose={() => setImportSyllabusOpen(false)}
 				classId={cls.id}
 			/>
-			<EnrollStudentModal
-				key={`enroll-student-${cls.id}`}
-				open={addStudentOpen && !isPaused}
-				onClose={() => setAddStudentOpen(false)}
-				classId={cls.id}
-			/>
-			<EditClassFeeModal
-				key={`edit-fee-${cls.id}`}
-				open={feeModalOpen}
-				onClose={() => setFeeModalOpen(false)}
-				classId={cls.id}
-				current={cls.tuitionFee}
-			/>
-			<EditClassModal
-				key={`edit-class-${cls.id}`}
-				open={editModalOpen}
-				onClose={() => setEditModalOpen(false)}
-				cls={cls}
-				hasRealSessions={hasRealSessions}
-				isManual={isManual}
-				scheduleLocked={!scheduleEditability.editable}
-				scheduleLockReason={scheduleEditability.reason}
-				canEditSchedule={canToggleStatus}
-				startDateLocked={!startDateEditability.editable}
-				startDateLockReason={startDateEditability.reason}
-				canEditStartDate={canToggleStatus}
-				existingClasses={data.classes}
-			/>
-			<ClassStatusModal
-				key={`class-status-${cls.id}`}
-				open={statusModalOpen}
-				onClose={() => setStatusModalOpen(false)}
-				cls={cls}
-			/>
-			<ConfirmOpeningModal
-				key={`confirm-opening-${cls.id}`}
-				open={confirmOpeningOpen && !isPaused}
-				onClose={() => setConfirmOpeningOpen(false)}
-				cls={cls}
-				hasRealSessions={hasRealSessions}
-				isManual={isManual}
-				startDateLocked={!startDateEditability.editable}
-				startDateLockReason={startDateEditability.reason}
-				expectedEndDate={openingSessionEndDate}
-				effectiveSessionsTotal={effectiveOpeningSessionsTotal}
-				roster={openingRoster}
-				onConfirmed={async () => {
-					await refresh();
-					await queryClient.invalidateQueries({
-						queryKey: notificationLogsAllQueryKey,
-					});
-				}}
-			/>
+			{!isClassScoped && (
+				<>
+					<EnrollStudentModal
+						key={`enroll-student-${cls.id}`}
+						open={addStudentOpen && !isPaused}
+						onClose={() => setAddStudentOpen(false)}
+						classId={cls.id}
+					/>
+					<EditClassFeeModal
+						key={`edit-fee-${cls.id}`}
+						open={feeModalOpen}
+						onClose={() => setFeeModalOpen(false)}
+						classId={cls.id}
+						current={cls.tuitionFee}
+					/>
+					<EditClassModal
+						key={`edit-class-${cls.id}`}
+						open={editModalOpen}
+						onClose={() => setEditModalOpen(false)}
+						cls={cls}
+						hasRealSessions={hasRealSessions}
+						isManual={isManual}
+						scheduleLocked={!scheduleEditability.editable}
+						scheduleLockReason={scheduleEditability.reason}
+						canEditSchedule={canToggleStatus}
+						startDateLocked={!startDateEditability.editable}
+						startDateLockReason={startDateEditability.reason}
+						canEditStartDate={canToggleStatus}
+						existingClasses={data.classes}
+					/>
+					<ClassStatusModal
+						key={`class-status-${cls.id}`}
+						open={statusModalOpen}
+						onClose={() => setStatusModalOpen(false)}
+						cls={cls}
+					/>
+					<ConfirmOpeningModal
+						key={`confirm-opening-${cls.id}`}
+						open={confirmOpeningOpen && !isPaused}
+						onClose={() => setConfirmOpeningOpen(false)}
+						cls={cls}
+						hasRealSessions={hasRealSessions}
+						isManual={isManual}
+						startDateLocked={!startDateEditability.editable}
+						startDateLockReason={startDateEditability.reason}
+						expectedEndDate={openingSessionEndDate}
+						effectiveSessionsTotal={effectiveOpeningSessionsTotal}
+						roster={openingRoster}
+						onConfirmed={async () => {
+							await refresh();
+							await queryClient.invalidateQueries({
+								queryKey: notificationLogsAllQueryKey,
+							});
+						}}
+					/>
+				</>
+			)}
 			<AssignClassPromptModal
 				key={`assign-prompt-${cls.id}`}
 				open={assignModalOpen}
@@ -1301,7 +1325,7 @@ function ClassDetailRoute() {
 					}
 				}}
 				onRequestAddStudent={
-					isPaused
+					isPaused || isClassScoped
 						? undefined
 						: () => {
 								setAssignModalOpen(false);

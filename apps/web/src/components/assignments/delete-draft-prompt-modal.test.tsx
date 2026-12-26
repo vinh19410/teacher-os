@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	ASSIGNMENT_PROMPT_ERROR_CODES,
 	type AssignmentPromptUsage,
+	PRIVATE_PROMPTS_CODE,
 } from "@teacher-os/api/contracts";
 import {
 	cleanup,
@@ -406,6 +407,30 @@ describe("DeleteDraftPromptModal — bản nháp đang được dùng", () => {
 			replacementId: "ap-a",
 			confirmedInProgressCount: 1,
 		});
+	});
+
+	test("bài thay thế bị máy chủ từ chối thì hiện đúng lý do máy chủ nêu", async () => {
+		mockFetchUsage.mockResolvedValue(usedInClass);
+		mockDispatch.mockResolvedValue({
+			kind: "definite-failure",
+			status: 409,
+			error: new HttpError(409, "conflict", {
+				code: PRIVATE_PROMPTS_CODE,
+				privatePrompts: {
+					error: "Hãy chia sẻ các đề đó trước.",
+					code: PRIVATE_PROMPTS_CODE,
+					privatePrompts: [{ id: "ap-a", title: "Bài A" }],
+				},
+			}),
+		});
+		const { onDeleted } = renderModal(bank);
+		await screen.findByLabelText("Thay bằng");
+		fireEvent.change(select(), { target: { value: "ap-a" } });
+		fireEvent.click(await findEnabledButton("Thay thế và xóa"));
+		expect((await screen.findByRole("alert")).textContent).toBe(
+			"Hãy chia sẻ các đề đó trước. Đề cần chia sẻ: “Bài A”.",
+		);
+		expect(onDeleted).not.toHaveBeenCalled();
 	});
 
 	test("đã ghi nhưng chưa tải lại được thì sau khi tải vẫn báo đúng kết quả thay một phần", async () => {

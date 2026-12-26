@@ -3,11 +3,14 @@ import {
 	ASSIGNMENT_TEST_ERROR_CODES,
 	CLASS_ASSIGNMENT_ERROR_CODES,
 	CLASS_ERROR_CODES,
+	CLASS_SCOPE_FORBIDDEN_CODE,
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import { useCallback, useState } from "react";
+import { CONTENT_FORBIDDEN_MESSAGE } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import { type HttpError, isHttpError } from "@/lib/kernel-load-state";
+import { privatePromptsMessage } from "@/lib/private-prompts-error";
 import type { KernelAction } from "./data-actions";
 import type { KernelCommandResult } from "./repos/kernel";
 
@@ -18,7 +21,7 @@ const GENERIC_FAILURE_MESSAGE =
  * target is locked, so the generic "try again" message would mislead the
  * teacher about what happened and what to do next. Anything else keeps the
  * generic message. */
-function lockFailureMessage(error: unknown): string {
+export function kernelFailureMessage(error: unknown): string {
 	if (!isHttpError(error)) return GENERIC_FAILURE_MESSAGE;
 	switch (error.code) {
 		case ASSIGNMENT_PROMPT_ERROR_CODES.CONTENT_LOCKED:
@@ -47,6 +50,8 @@ function lockFailureMessage(error: unknown): string {
 			return "Lớp đã đến ngày khai giảng hoặc đã có buổi học thực tế nên không sửa được lịch học hoặc số buổi. Dữ liệu lớp đã được tải lại.";
 		case CLASS_ERROR_CODES.START_DATE_LOCKED:
 			return "Lớp đã bắt đầu học hoặc lịch không hỗ trợ dời tự động nên không sửa được ngày khai giảng. Dữ liệu lớp đã được tải lại.";
+		case CLASS_SCOPE_FORBIDDEN_CODE:
+			return CONTENT_FORBIDDEN_MESSAGE;
 		case CLASS_ERROR_CODES.CLASS_PAUSED:
 			return "Lớp đang tạm dừng — mở lại lớp để tiếp tục thao tác này.";
 		case CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS:
@@ -70,7 +75,7 @@ function lockFailureMessage(error: unknown): string {
 		case CLASS_ASSIGNMENT_ERROR_CODES.PAST_TIME:
 			return "Giờ hạn nộp hôm nay phải sau thời điểm hiện tại.";
 		default:
-			return GENERIC_FAILURE_MESSAGE;
+			return privatePromptsMessage(error) ?? GENERIC_FAILURE_MESSAGE;
 	}
 }
 
@@ -122,8 +127,9 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 				if (result.kind === "definite-failure") {
 					const httpErr = isHttpError(result.error) ? result.error : undefined;
 					setFailureError(httpErr);
-					setError(lockFailureMessage(result.error));
+					setError(kernelFailureMessage(result.error));
 					if (
+						httpErr?.privatePrompts !== undefined ||
 						httpErr?.code === CLASS_ERROR_CODES.CLASS_PAUSED ||
 						httpErr?.code === CLASS_ERROR_CODES.SCHEDULE_LOCKED ||
 						httpErr?.code === CLASS_ERROR_CODES.START_DATE_LOCKED ||

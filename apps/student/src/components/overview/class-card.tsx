@@ -91,7 +91,7 @@ export function ClassCard({
 							teacher={cls.teacher}
 							size="sm"
 						/>
-						<p className="min-w-0 truncate text-[13px] text-muted-foreground leading-[1.3]">
+						<p className="min-w-0 break-words text-[13px] text-muted-foreground leading-[1.3]">
 							<span>Giáo viên: </span>
 							<span className="text-foreground">{cls.teacher.name}</span>
 						</p>

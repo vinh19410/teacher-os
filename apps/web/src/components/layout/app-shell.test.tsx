@@ -29,7 +29,7 @@ const currentRoute = vi.hoisted(() => ({
 
 vi.mock("@tanstack/react-router", () => ({
 	...routerMock(),
-	Outlet: () => null,
+	Outlet: () => <div data-testid="page-outlet" />,
 	useRouterState: ({ select }: { select: (state: unknown) => unknown }) =>
 		select({
 			matches: [{ routeId: "/_auth" }, { routeId: currentRoute.routeId }],
@@ -592,6 +592,38 @@ describe("Web AppShell — giao diện gọn", () => {
 		const nav = await mainNav();
 		expect(navLinks(nav)).toEqual(PRIMARY_LABELS);
 		expect(within(nav).queryByRole("button")).toBeNull();
+	});
+
+	it("keeps a class teacher out of center-only pages before they mount", async () => {
+		const classTeacher: KernelViewer = {
+			role: "class_teacher",
+			canAccessFinance: false,
+			uiMode: "simple",
+		};
+		renderWebShell("/_auth/leads/", "/leads", classTeacher);
+		await mainNav();
+		expect(screen.queryByTestId("page-outlet")).toBeNull();
+		expect(routerState.navigate).toHaveBeenCalledWith({
+			to: "/dashboard",
+			replace: true,
+		});
+
+		// Địa chỉ đã đổi nhưng trang cũ chưa gỡ ra: vẫn không dựng trang cũ.
+		cleanup();
+		renderWebShell("/_auth/notifications/", "/dashboard", classTeacher);
+		await mainNav();
+		expect(screen.queryByTestId("page-outlet")).toBeNull();
+
+		cleanup();
+		routerState.navigate.mockClear();
+		renderWebShell("/_auth/classes/", "/classes", classTeacher);
+		await mainNav();
+		expect(screen.getByTestId("page-outlet")).toBeTruthy();
+		cleanup();
+		renderWebShell("/_auth/leads/", "/leads", TEACHER);
+		await mainNav();
+		expect(screen.getByTestId("page-outlet")).toBeTruthy();
+		expect(routerState.navigate).not.toHaveBeenCalled();
 	});
 
 	it("opens the management group when the current route is inside it", async () => {

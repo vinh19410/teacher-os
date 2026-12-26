@@ -1002,6 +1002,13 @@
       "when": 1798275009615,
       "tag": "0142_teacher_ui_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 143,
+      "version": "6",
+      "when": 1798278982076,
+      "tag": "0143_class_teacher_scope",
+      "breakpoints": true
     }
   ]
 }

@@ -255,6 +255,12 @@ describe("material bank and session materials", () => {
 			{ ...classBase, id: "class-2", name: "IELTS B" },
 			{ ...classBase, id: "class-x", orgId: "org-2", name: "Org 2 class" },
 		]);
+		await db.insert(schema.classTeacherAssignment).values({
+			id: "cta-1",
+			orgId: "org-1",
+			classId: "class-1",
+			userId: "ct-1",
+		});
 		await db.insert(schema.enrollment).values([
 			{
 				id: "enr-1",
@@ -427,8 +433,10 @@ describe("material bank and session materials", () => {
 		expect(suspBody.code).toBe("FORBIDDEN");
 		expect((await get(sessionPath(), "susp-1")).status).toBe(403);
 
-		// class_teacher can write folders and materials; ta gets 403 FORBIDDEN across all remaining write endpoints.
-		const ctFolderRes = await createFolder("CT Folder", null, "ct-1");
+		// class_teacher attaches materials to an assigned class but never edits the bank;
+		// ta gets 403 FORBIDDEN across all remaining write endpoints.
+		expect((await createFolder("CT Folder", null, "ct-1")).status).toBe(403);
+		const ctFolderRes = await createFolder("CT Folder");
 		expect(ctFolderRes.status).toBe(201);
 		const ctFolderBody: { folder: MaterialFolderView } =
 			await ctFolderRes.json();
@@ -499,10 +507,14 @@ describe("material bank and session materials", () => {
 		expect((await del(`${sessionPath()}/${ctMat.id}`, "ct-1")).status).toBe(
 			200,
 		);
-		expect((await del(`/api/materials/${ctMat.id}`, "ct-1")).status).toBe(200);
+		expect((await del(`/api/materials/${ctMat.id}`, "ct-1")).status).toBe(403);
 		expect(
 			(await del(`/api/materials/folders/${ctFolder.id}`, "ct-1")).status,
-		).toBe(200);
+		).toBe(403);
+		expect((await del(`/api/materials/${ctMat.id}`)).status).toBe(200);
+		expect((await del(`/api/materials/folders/${ctFolder.id}`)).status).toBe(
+			200,
+		);
 		expect(
 			(
 				await del(

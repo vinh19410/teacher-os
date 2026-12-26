@@ -531,8 +531,7 @@ describe("message template bank routes (/api/message-templates)", () => {
 			).status,
 		).toBe(403);
 
-		// Owner deletes a tuition template; class_teacher calls reset-defaults without category ->
-		// must ONLY reset non-finance categories and NOT touch tuition.
+		// Owner deletes a tuition template; class_teacher cannot reset the bank, so it stays deleted.
 		await app.request(`/api/message-templates/${tuitionTpl.id}`, {
 			method: "DELETE",
 			headers: jsonHeaders("owner"),
@@ -545,10 +544,7 @@ describe("message template bank routes (/api/message-templates)", () => {
 				body: "{}",
 			},
 		);
-		expect(ctResetAll.status).toBe(200);
-		const ctResetBody =
-			(await ctResetAll.json()) as MessageTemplateResetResponse;
-		expect(ctResetBody.counts.tuition).toBe(0);
+		expect(ctResetAll.status).toBe(403);
 
 		const remainingTuitionRows = await db
 			.select()
@@ -558,7 +554,7 @@ describe("message template bank routes (/api/message-templates)", () => {
 			remainingTuitionRows.filter((r) => r.category === "tuition"),
 		).toHaveLength(2);
 
-		// class_teacher CAN create/update/duplicate/delete feedback & daily_lesson
+		// class_teacher chỉ xem và sao chép mẫu, không thêm mẫu ở nhóm nào
 		const ctCreateFeedback = await app.request("/api/message-templates", {
 			method: "POST",
 			headers: jsonHeaders("ct"),
@@ -568,7 +564,7 @@ describe("message template bank routes (/api/message-templates)", () => {
 				body: "Chào {{student_name}}",
 			}),
 		});
-		expect(ctCreateFeedback.status).toBe(201);
+		expect(ctCreateFeedback.status).toBe(403);
 
 		// ta: blocked from ?category=tuition and ALL write endpoints
 		expect(
@@ -631,7 +627,7 @@ describe("message template bank routes (/api/message-templates)", () => {
 		).toBe(403);
 	});
 
-	test("reset-defaults by class_teacher on a brand-new org still seeds tuition defaults for owner", async () => {
+	test("reset-defaults by class_teacher on a brand-new org is refused and owner still gets every default", async () => {
 		const resetRes = await app.request(
 			"/api/message-templates/reset-defaults",
 			{
@@ -640,10 +636,7 @@ describe("message template bank routes (/api/message-templates)", () => {
 				body: JSON.stringify({ mode: "restore_all" }),
 			},
 		);
-		expect(resetRes.status).toBe(200);
-		const resetBody = (await resetRes.json()) as MessageTemplateResetResponse;
-		expect(resetBody.counts.tuition).toBe(0);
-		expect(resetBody.items).toHaveLength(7);
+		expect(resetRes.status).toBe(403);
 
 		const ownerRes = await app.request("/api/message-templates", {
 			headers: { "x-test-user": "owner" },
@@ -892,7 +885,7 @@ describe("message template bank routes (/api/message-templates)", () => {
 		expect(seedRow?.seedVersion).toBe(2);
 	});
 
-	test("reset-defaults restores deleted/edited v2 template and respects class_teacher finance boundary", async () => {
+	test("reset-defaults restores deleted/edited v2 template in one category without touching tuition", async () => {
 		const initialRes = await app.request("/api/message-templates", {
 			headers: { "x-test-user": "owner" },
 		});
@@ -915,48 +908,48 @@ describe("message template bank routes (/api/message-templates)", () => {
 			headers: jsonHeaders("owner"),
 		});
 
-		// class_teacher missing_only restores ONLY weekly (v2), not tuition
-		const ctMissingRes = await app.request(
+		// missing_only on daily_lesson restores ONLY weekly (v2), not tuition
+		const missingRes = await app.request(
 			"/api/message-templates/reset-defaults",
 			{
 				method: "POST",
-				headers: jsonHeaders("ct"),
-				body: JSON.stringify({ mode: "missing_only" }),
+				headers: jsonHeaders("owner"),
+				body: JSON.stringify({
+					category: "daily_lesson",
+					mode: "missing_only",
+				}),
 			},
 		);
-		expect(ctMissingRes.status).toBe(200);
-		const ctMissing =
-			(await ctMissingRes.json()) as MessageTemplateResetResponse;
-		expect(ctMissing.restoredCount).toBe(1);
-		expect(ctMissing.counts.tuition).toBe(0);
+		expect(missingRes.status).toBe(200);
+		const missing = (await missingRes.json()) as MessageTemplateResetResponse;
+		expect(missing.restoredCount).toBe(1);
 		expect(
-			ctMissing.items.some((i) => i.defaultSlug === WEEKLY_LESSON_DEFAULT_SLUG),
+			missing.items.some((i) => i.defaultSlug === WEEKLY_LESSON_DEFAULT_SLUG),
 		).toBe(true);
 
-		const restoredWeekly = ctMissing.items.find(
+		const restoredWeekly = missing.items.find(
 			(i) => i.defaultSlug === WEEKLY_LESSON_DEFAULT_SLUG,
 		);
 		if (!restoredWeekly) throw new Error("Expected restored weekly template");
 
-		// Edit weekly template then restore_all via class_teacher -> resets weekly, leaves tuition missing
+		// Edit weekly template then restore_all on daily_lesson -> resets weekly, leaves tuition missing
 		await app.request(`/api/message-templates/${restoredWeekly.id}`, {
 			method: "PATCH",
-			headers: jsonHeaders("ct"),
+			headers: jsonHeaders("owner"),
 			body: JSON.stringify({ title: "Lịch tuần đã chỉnh sửa" }),
 		});
-		const ctRestoreRes = await app.request(
+		const restoreRes = await app.request(
 			"/api/message-templates/reset-defaults",
 			{
 				method: "POST",
-				headers: jsonHeaders("ct"),
-				body: JSON.stringify({ mode: "restore_all" }),
+				headers: jsonHeaders("owner"),
+				body: JSON.stringify({ category: "daily_lesson", mode: "restore_all" }),
 			},
 		);
-		expect(ctRestoreRes.status).toBe(200);
-		const ctRestore =
-			(await ctRestoreRes.json()) as MessageTemplateResetResponse;
+		expect(restoreRes.status).toBe(200);
+		const restored = (await restoreRes.json()) as MessageTemplateResetResponse;
 		expect(
-			ctRestore.items.find((i) => i.defaultSlug === WEEKLY_LESSON_DEFAULT_SLUG)
+			restored.items.find((i) => i.defaultSlug === WEEKLY_LESSON_DEFAULT_SLUG)
 				?.title,
 		).toBe(weekly.title);
 
