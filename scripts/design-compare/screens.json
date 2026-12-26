@@ -1,5 +1,5 @@
 {
-	"$comment": "Bảng ánh xạ màn design v2 ↔ app — nguồn duy nhất cho capture.mjs + verdict.md. designSteps/appSteps chạy theo thứ tự; selector là Playwright selector. {seed.<key>} thay bằng id từ seed run (.design-seed.json). auth: teacher|student|null.",
+	"$comment": "Bảng ánh xạ màn design v2 ↔ app — nguồn duy nhất cho capture.mjs + verdict.md. designSteps/appSteps chạy theo thứ tự; selector là Playwright selector. {seed.<key>} thay bằng id từ seed run (.design-seed.json). auth: teacher|center|student|null; center là khu chủ trung tâm ở /admin. design null: màn không có trong design v2, chỉ chụp app.",
 	"viewports": {
 		"desktop": [1440, 900],
 		"tablet": [768, 1024],
@@ -581,6 +581,42 @@
 				]
 			},
 			"app": "/history"
+		},
+		{
+			"id": "c-dashboard",
+			"auth": "center",
+			"design": null,
+			"app": "/dashboard"
+		},
+		{
+			"id": "c-classes",
+			"auth": "center",
+			"design": null,
+			"app": "/classes"
+		},
+		{
+			"id": "c-class-detail",
+			"auth": "center",
+			"design": null,
+			"app": "/classes/{seed.classId}"
+		},
+		{
+			"id": "c-people",
+			"auth": "center",
+			"design": null,
+			"app": "/people"
+		},
+		{
+			"id": "c-tuition",
+			"auth": "center",
+			"design": null,
+			"app": "/tuition"
+		},
+		{
+			"id": "c-feedback",
+			"auth": "center",
+			"design": null,
+			"app": "/feedback"
 		}
 	]
 }

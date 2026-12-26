@@ -36,6 +36,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	assertNonBlankPngFile,
+	buildCenterDashboardRegex,
 	buildChildEnv,
 	buildServeLmsBootArgs,
 	buildStudentLandingRegex,
@@ -795,6 +796,14 @@ async function main() {
 			targetRegex: buildTeacherDashboardRegex(LMS),
 			outPath: teacherAuth,
 		});
+		const centerAuth = path.join(STATE, "center.json");
+		await captureAuthStorageState({
+			roleLabel: "center",
+			email: seed.ownerEmail,
+			password: seed.ownerPassword,
+			targetRegex: buildCenterDashboardRegex(LMS),
+			outPath: centerAuth,
+		});
 		const studentAuth = path.join(STATE, "student.json");
 		await captureAuthStorageState({
 			roleLabel: "student",
@@ -806,38 +815,28 @@ async function main() {
 
 		for (const [vpName, vp] of Object.entries(cfg.viewports)) {
 			for (const theme of cfg.themes) {
-				const tCtx = await browser.newContext({
-					viewport: { width: vp[0], height: vp[1] },
-					reducedMotion: "reduce",
-					serviceWorkers: "block",
-					storageState: teacherAuth,
-				});
-				await tCtx.addInitScript(
-					(t) => window.localStorage.setItem("theme", t),
-					theme,
-				);
-				const sCtx = await browser.newContext({
-					viewport: { width: vp[0], height: vp[1] },
-					reducedMotion: "reduce",
-					serviceWorkers: "block",
-					storageState: studentAuth,
-				});
-				await sCtx.addInitScript(
-					(t) => window.localStorage.setItem("theme", t),
-					theme,
-				);
-				const aCtx = await browser.newContext({
-					viewport: { width: vp[0], height: vp[1] },
-					reducedMotion: "reduce",
-					serviceWorkers: "block",
-				});
-				await aCtx.addInitScript(
-					(t) => window.localStorage.setItem("theme", t),
-					theme,
-				);
-				const tPage = await tCtx.newPage();
-				const sPage = await sCtx.newPage();
-				const aPage = await aCtx.newPage();
+				/** Một ngữ cảnh cho mỗi khu; `public` là khách chưa đăng nhập. */
+				const contexts = [];
+				const pages = {};
+				for (const [auth, storageState] of Object.entries({
+					public: undefined,
+					teacher: teacherAuth,
+					center: centerAuth,
+					student: studentAuth,
+				})) {
+					const ctx = await browser.newContext({
+						viewport: { width: vp[0], height: vp[1] },
+						reducedMotion: "reduce",
+						serviceWorkers: "block",
+						storageState,
+					});
+					await ctx.addInitScript(
+						(t) => window.localStorage.setItem("theme", t),
+						theme,
+					);
+					contexts.push(ctx);
+					pages[auth] = await ctx.newPage();
+				}
 
 				for (const sc of screens) {
 					const rawFile = path.join(
@@ -853,12 +852,7 @@ async function main() {
 					console.log(`[harness] app ${label} ${sc.id}/${vpName}-${theme}…`);
 					try {
 						const targetUrl = resolveAppScreenUrl(LMS, sc.auth, fill(sc.app));
-						const stepPage =
-							sc.auth === "student"
-								? sPage
-								: sc.auth === "teacher"
-									? tPage
-									: aPage;
+						const stepPage = pages[sc.auth ?? "public"];
 						await stepPage.goto(targetUrl, { waitUntil: "load" });
 						await waitForAppScreenReady(stepPage, {
 							auth: sc.auth,
@@ -890,12 +884,7 @@ async function main() {
 							`app ${sc.id}/${vpName}-${theme}: ${redactLog(String(err).split("\n")[0])}`,
 						);
 						try {
-							const dbg =
-								sc.auth === "student"
-									? sPage
-									: sc.auth === "teacher"
-										? tPage
-										: aPage;
+							const dbg = pages[sc.auth ?? "public"];
 							await mkdir(path.join(STATE, "debug"), { recursive: true });
 							await dbg.screenshot({
 								path: path.join(
@@ -919,9 +908,7 @@ async function main() {
 						}
 					}
 				}
-				await tCtx.close();
-				await sCtx.close();
-				await aCtx.close();
+				for (const ctx of contexts) await ctx.close();
 			}
 		}
 	}

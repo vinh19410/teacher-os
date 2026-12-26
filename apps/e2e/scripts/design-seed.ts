@@ -38,6 +38,8 @@ const MAIL_LOG = fileURLToPath(
 const PASSWORD = "password-8chars";
 const runToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const teacherEmail = `design.teacher.${runToken}@test.local`;
+const ownerEmail = `design.owner.${runToken}@test.local`;
+const classTeacherEmail = `design.class-teacher.${runToken}@test.local`;
 const studentEmail = `design.student.${runToken}@test.local`;
 
 const TITLE_READING = "Đọc hiểu: Một ngày của An";
@@ -148,6 +150,29 @@ function assertNotRedirectedToLogin(page: Page): void {
 			`[design-seed] phiên giáo viên bị chuyển về /login (${redactCapabilityUrl(page.url())})`,
 		);
 	}
+}
+
+/** Tạo tài khoản đã xác minh, trả về id để thêm vào trung tâm. */
+async function seedMember(email: string, name: string): Promise<string> {
+	const res = await fetch(`${API_ORIGIN}/__e2e/seed-user`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			email,
+			password: PASSWORD,
+			name,
+			role: "teacher",
+			emailVerified: true,
+		}),
+		signal: AbortSignal.timeout(
+			clampTimeoutMs(SEED_DEADLINE, 30_000, "seed-user"),
+		),
+	});
+	const user = (await res.json().catch(() => null)) as { id?: string } | null;
+	if (!res.ok || !user?.id) {
+		throw new Error(`[design-seed] seed-user thất bại: HTTP ${res.status}`);
+	}
+	return user.id;
 }
 
 const browser = await chromium.launch();
@@ -628,6 +653,36 @@ try {
 			],
 		});
 	}
+	// Khu chủ trung tâm: cùng dữ liệu với giáo viên ở trên, thêm một chủ và một
+	// giáo viên đứng lớp chỉ được gán lớp chính, nên lớp còn lại chưa có ai.
+	const ownerId = await seedMember(ownerEmail, "Trần Minh Châu");
+	const classTeacherId = await seedMember(classTeacherEmail, "Lê Thu Hà");
+	await db.batch(
+		[
+			{
+				sql: "INSERT INTO center (org_id, display_name, portal_enabled) VALUES (?, 'Lan IELTS Studio', 1)",
+				args: [orgId],
+			},
+			...[
+				{ userId: ownerId, role: "owner" },
+				{ userId: classTeacherId, role: "class_teacher" },
+			].map(({ userId, role }) => ({
+				sql: "INSERT INTO membership (id, org_id, user_id, role) VALUES (?, ?, ?, ?)",
+				args: [crypto.randomUUID(), orgId, userId, role],
+			})),
+			{
+				sql: "INSERT INTO class_teacher_assignment (id, org_id, class_id, user_id, created_by) VALUES (?, ?, ?, ?, ?)",
+				args: [
+					crypto.randomUUID(),
+					orgId,
+					fixture.classId,
+					classTeacherId,
+					ownerId,
+				],
+			},
+		],
+		"write",
+	);
 	db.close();
 
 	// 7) Student auth thật: signup portal + verify qua mail log.
@@ -816,6 +871,8 @@ try {
 		runToken,
 		teacherEmail,
 		teacherPassword: PASSWORD,
+		ownerEmail,
+		ownerPassword: PASSWORD,
 		studentEmail,
 		studentPassword: PASSWORD,
 		orgId,

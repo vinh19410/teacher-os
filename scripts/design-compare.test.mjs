@@ -26,6 +26,7 @@ const lib = await import(
 const FETCH_DESIGN = join(here, "design-compare/fetch-design.sh");
 const {
 	parseCliArgs,
+	buildCenterDashboardRegex,
 	buildChildEnv,
 	buildServeLmsBootArgs,
 	redactLog,
@@ -1016,6 +1017,14 @@ test("resolveAppScreenUrl: map đúng prefix /teacher, /student, root và fail-c
 		"http://localhost:8101/teacher/classes/a..b",
 	);
 	assert.equal(
+		resolveAppScreenUrl(origin, "center", "/dashboard"),
+		"http://localhost:8101/admin/dashboard",
+	);
+	assert.equal(
+		resolveAppScreenUrl(origin, "center", "/admin/people?q=1"),
+		"http://localhost:8101/admin/people?q=1",
+	);
+	assert.equal(
 		resolveAppScreenUrl(origin, "student", "/"),
 		"http://localhost:8101/student/",
 	);
@@ -1028,7 +1037,7 @@ test("resolveAppScreenUrl: map đúng prefix /teacher, /student, root và fail-c
 		"http://localhost:8101/student/history",
 	);
 
-	for (const badAuth of [undefined, "", "admin", "guest"]) {
+	for (const badAuth of [undefined, "", "admin", "guest", "toString"]) {
 		assert.throws(
 			() => resolveAppScreenUrl(origin, badAuth, "/dashboard"),
 			/auth không hợp lệ/,
@@ -1066,6 +1075,9 @@ test("resolveAppScreenUrl: map đúng prefix /teacher, /student, root và fail-c
 
 test("buildTeacherDashboardRegex & buildStudentLandingRegex: neo chặt origin và path đích", () => {
 	const origin = "http://localhost:46291";
+	const centerRe = buildCenterDashboardRegex(origin);
+	assert.equal(centerRe.test(`${origin}/admin/dashboard`), true);
+	assert.equal(centerRe.test(`${origin}/teacher/dashboard`), false);
 	const teacherRe = buildTeacherDashboardRegex(origin);
 	assert.equal(teacherRe.test(`${origin}/teacher/dashboard`), true);
 	assert.equal(teacherRe.test(`${origin}/teacher/dashboard/`), true);
@@ -1144,16 +1156,17 @@ test("screens.json: toàn bộ màn khớp apps/lms/src/routes-matcher.ts và ap
 				true,
 				`${sc.id}: root route ${pathname} không hợp lệ trong apps/lms/src/routes-matcher.ts`,
 			);
-		} else if (sc.auth === "teacher") {
+		} else if (sc.auth === "teacher" || sc.auth === "center") {
+			const prefix = sc.auth === "teacher" ? "/teacher" : "/admin";
 			assert.ok(
-				pathname.startsWith("/teacher/"),
-				`${sc.id}: teacher route phải bắt đầu bằng /teacher/ (nhận ${pathname})`,
+				pathname.startsWith(`${prefix}/`),
+				`${sc.id}: route phải bắt đầu bằng ${prefix}/ (nhận ${pathname})`,
 			);
-			const subPath = pathname.slice("/teacher".length) || "/";
+			const subPath = pathname.slice(prefix.length) || "/";
 			assert.equal(
 				isValidTeacherSubRoute(subPath),
 				true,
-				`${sc.id}: teacher subPath ${subPath} không hợp lệ trong apps/lms/src/routes-matcher.ts`,
+				`${sc.id}: subPath ${subPath} không hợp lệ trong apps/lms/src/routes-matcher.ts`,
 			);
 		} else if (sc.auth === "student") {
 			assert.ok(
