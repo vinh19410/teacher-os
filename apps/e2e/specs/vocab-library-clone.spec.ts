@@ -2,7 +2,11 @@ import { mkdirSync } from "node:fs";
 import { type Client, createClient } from "@libsql/client";
 import { expect, test } from "@playwright/test";
 import { EXPECTED_COUNTS } from "@teacher-os/db/seed/vocab-library";
-import { signUpViaApi, verifyStudentEmailFromMailLog } from "./helpers";
+import {
+	dismissPlacementPromptWhenBlocking,
+	signUpViaApi,
+	verifyStudentEmailFromMailLog,
+} from "./helpers";
 import { LMS_ORIGIN, STUDENT_BASE_URL, TEACHER_BASE_URL } from "./origins";
 
 /**
@@ -33,6 +37,10 @@ function openDb(): Client {
 
 test.describe
 	.serial("vocab library clone flow (#361)", () => {
+		test.beforeEach(async ({ page }) => {
+			await dismissPlacementPromptWhenBlocking(page);
+		});
+
 		let orgId = "";
 		let classId = "";
 		let studentId = "";
