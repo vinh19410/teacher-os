@@ -317,6 +317,42 @@ export function RenameCenterDialog({
 	);
 }
 
+/**
+ * Bật hoặc tắt một tính chất của trung tâm. Ý định được chốt lúc mở hộp thoại,
+ * nên dữ liệu tải lại không đảo ngược thao tác đang làm. Câu trả lời có thể bị
+ * mất sau khi máy chủ đã ghi xong; khi đó dữ liệu tải lại cho biết việc đã xong.
+ */
+function useCenterSwitch({
+	center,
+	field,
+	successText,
+	onClose,
+}: DialogProps & {
+	center: AdminCenterRow;
+	field: "isDefaultIntake" | "portalEnabled";
+	successText: (enabled: boolean) => string;
+}) {
+	const [enable] = useState(!center[field]);
+	const mutation = useCenterMutation(() =>
+		updateCenter(center.orgId, { [field]: enable }),
+	);
+	const finished = useRef(false);
+	const finish = () => {
+		if (finished.current) return;
+		finished.current = true;
+		toast.success(successText(enable));
+		onClose();
+	};
+	useEffect(() => {
+		if (center[field] === enable) finish();
+	});
+	return {
+		enable,
+		mutation,
+		confirm: () => mutation.mutate(undefined, { onSuccess: finish }),
+	};
+}
+
 export function DefaultIntakeDialog({
 	center,
 	currentIntake,
@@ -325,25 +361,14 @@ export function DefaultIntakeDialog({
 	center: AdminCenterRow;
 	currentIntake: AdminCenterRow | undefined;
 }) {
-	// Chốt ý định lúc mở: dữ liệu tải lại không được đảo ngược thao tác đang làm.
-	const [enable] = useState(!center.isDefaultIntake);
-	const mutation = useCenterMutation(() =>
-		updateCenter(center.orgId, { isDefaultIntake: enable }),
-	);
-	const finished = useRef(false);
-	const finish = () => {
-		if (finished.current) return;
-		finished.current = true;
-		toast.success(
-			enable
+	const { enable, mutation, confirm } = useCenterSwitch({
+		center,
+		field: "isDefaultIntake",
+		successText: (on) =>
+			on
 				? `${center.displayName} là nơi nhận mặc định.`
 				: `${center.displayName} không còn là nơi nhận mặc định.`,
-		);
-		onClose();
-	};
-	// Câu trả lời có thể bị mất sau khi máy chủ đã ghi xong.
-	useEffect(() => {
-		if (center.isDefaultIntake === enable) finish();
+		onClose,
 	});
 	return (
 		<ConfirmActionDialog
@@ -364,7 +389,7 @@ export function DefaultIntakeDialog({
 				centerErrorMessage(mutation.error, "Không đổi được nơi nhận mặc định.")
 			}
 			onCancel={onClose}
-			onConfirm={() => mutation.mutate(undefined, { onSuccess: finish })}
+			onConfirm={confirm}
 		/>
 	);
 }
@@ -373,10 +398,13 @@ export function CenterPortalDialog({
 	center,
 	onClose,
 }: DialogProps & { center: AdminCenterRow }) {
-	const enable = !center.portalEnabled;
-	const mutation = useCenterMutation(() =>
-		updateCenter(center.orgId, { portalEnabled: enable }),
-	);
+	const { enable, mutation, confirm } = useCenterSwitch({
+		center,
+		field: "portalEnabled",
+		successText: (on) =>
+			on ? "Đã bật khu chủ trung tâm." : "Đã tắt khu chủ trung tâm.",
+		onClose,
+	});
 	return (
 		<ConfirmActionDialog
 			open
@@ -393,18 +421,7 @@ export function CenterPortalDialog({
 				centerErrorMessage(mutation.error, "Không đổi được khu chủ trung tâm.")
 			}
 			onCancel={onClose}
-			onConfirm={() =>
-				mutation.mutate(undefined, {
-					onSuccess: () => {
-						toast.success(
-							enable
-								? "Đã bật khu chủ trung tâm."
-								: "Đã tắt khu chủ trung tâm.",
-						);
-						onClose();
-					},
-				})
-			}
+			onConfirm={confirm}
 		/>
 	);
 }
