@@ -1,20 +1,16 @@
-import { fileURLToPath } from "node:url";
-import { createClient } from "@libsql/client";
-import {
-	type APIRequestContext,
-	type Browser,
-	expect,
-	type Page,
-	test,
-} from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import {
 	ADMIN_EMAIL,
 	adminSignInViaUi,
 	ensureAdminAccount,
-	expectNoHorizontalOverflow,
-	seedUserViaE2e,
 	signUpViaApi,
 } from "./helpers";
+import {
+	checkViewports,
+	PASSWORD,
+	signedInPage,
+	unique,
+} from "./helpers-center";
 import {
 	ADMIN_BASE_URL,
 	API_ORIGIN,
@@ -23,74 +19,6 @@ import {
 	STUDENT_BASE_URL,
 	TEACHER_BASE_URL,
 } from "./origins";
-
-const PASSWORD = "password-8chars";
-const LOCAL_DB_PATH = fileURLToPath(
-	new URL("../local.db", import.meta.url).href,
-);
-/** Đặt thư mục này khi cần chụp ba khung hình làm bằng chứng. */
-const SHOT_DIR = process.env.E2E_SHOT_DIR;
-const VIEWPORTS = [
-	{ name: "desktop", width: 1440, height: 900 },
-	{ name: "tablet", width: 768, height: 1024 },
-	{ name: "mobile", width: 375, height: 812 },
-] as const;
-
-function unique(prefix: string): string {
-	return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-async function checkViewports(page: Page, name: string): Promise<void> {
-	const before = page.viewportSize();
-	for (const viewport of VIEWPORTS) {
-		await page.setViewportSize(viewport);
-		await expectNoHorizontalOverflow(page, `${name} ${viewport.name}`);
-		if (SHOT_DIR) {
-			await page.screenshot({
-				path: `${SHOT_DIR}/${name}-${viewport.name}.png`,
-				animations: "disabled",
-			});
-		}
-	}
-	if (before) await page.setViewportSize(before);
-}
-
-async function signedInPage(
-	browser: Browser,
-	request: APIRequestContext,
-	opts: { role: "teacher" | "student"; orgId?: string; memberRole?: string },
-): Promise<{ page: Page; email: string }> {
-	const email = `${unique(opts.memberRole ?? opts.role)}@test.local`;
-	const user = await seedUserViaE2e(request, { email, role: opts.role });
-	if (opts.orgId && opts.memberRole) {
-		const client = createClient({ url: `file:${LOCAL_DB_PATH}` });
-		try {
-			await client.execute("PRAGMA busy_timeout = 5000;");
-			await client.execute({
-				sql: "INSERT INTO membership (id, org_id, user_id, role, created_at) VALUES (?, ?, ?, ?, ?)",
-				args: [
-					crypto.randomUUID(),
-					opts.orgId,
-					user.id,
-					opts.memberRole,
-					Date.now(),
-				],
-			});
-		} finally {
-			client.close();
-		}
-	}
-	const context = await browser.newContext();
-	const signIn = await context.request.post(
-		`${API_ORIGIN}/api/auth/sign-in/email`,
-		{
-			data: { email, password: PASSWORD },
-			headers: { "Content-Type": "application/json", Origin: LMS_ORIGIN },
-		},
-	);
-	expect(signIn.status()).toBe(200);
-	return { page: await context.newPage(), email };
-}
 
 /** Địa chỉ của mọi trang mà tab này đã mở, theo thứ tự. */
 function recordPages(page: Page): string[] {
