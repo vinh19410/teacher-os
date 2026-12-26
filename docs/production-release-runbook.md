@@ -349,15 +349,29 @@ make the smoke pass.
 
 ## Rollback code
 
-Code rollback = redeploy the last known-good commit. Data is **not** rolled
-back by editing migrations.
+Code rollback = redeploy the last known-good **app code** together with the
+**newest** migrations folder. Data is **not** rolled back by editing migrations.
+
+Alchemy compares the applied history with the local files and stops with
+`RewrittenMigrationHistoryError` when an applied file is missing. A plain
+`git revert` of a release that added a migration, or a checkout of the previous
+commit, therefore ends in a failed deploy.
+
+**A failed deploy is not a no-op.** Workers are uploaded in parallel with the
+database step: when the migration check fails, the Workers may already run the
+code of the failed commit, while readiness, auth and LMS smoke checks were
+skipped. Read the deploy log for `updated` lines, check `/readyz` by hand, and
+deploy a corrected commit right away.
 
 ```bash
-git revert <bad commits>       # or check out the last good release commit
-cd packages/infra
-printf "APP_DOMAIN (bare domain, not echoed): " && read -rs APP_DOMAIN && echo
-env "APP_DOMAIN=$APP_DOMAIN" pnpm alchemy deploy --stage prod
+newest=$(git rev-parse origin/main)       # the release being rolled back
+git revert --no-commit <bad commits>      # or restore the last good tree
+git checkout "$newest" -- packages/db/src/migrations
+git commit                                # then merge into main; deploy.yml deploys it
 ```
+
+Check before merging that `git diff "$newest" -- packages/db/src/migrations` is
+empty.
 
 `/readyz` accepts a database that a newer build already extended (extra tables
 or extra columns), and still answers 503 when any table this build needs is
