@@ -67,7 +67,7 @@ describe("toStudentReturnUrl", () => {
 		expect(toStudentReturnUrl("/\\evil.com/phish")).toBe("/student");
 		expect(toStudentReturnUrl("https://evil.com/student")).toBe("/student");
 		expect(toStudentReturnUrl("/../teacher/classes")).toBe("/student");
-		expect(toStudentReturnUrl("/student/../admin")).toBe("/student");
+		expect(toStudentReturnUrl("/student/../platform")).toBe("/student");
 	});
 });
 
@@ -174,7 +174,7 @@ describe("_auth route beforeLoad role guard", () => {
 		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("student");
 	});
 
-	it("auto-redirects admin session to /admin without calling signOut", async () => {
+	it("auto-redirects admin session to /platform without calling signOut", async () => {
 		mocks.getCachedSession.mockResolvedValue({
 			data: {
 				user: { id: "u-admin", email: "admin@test.local", role: "admin" },
@@ -187,7 +187,7 @@ describe("_auth route beforeLoad role guard", () => {
 		).rejects.toEqual({
 			__redirect: true,
 			options: {
-				href: "/admin",
+				href: "/platform",
 				reloadDocument: true,
 			},
 		});

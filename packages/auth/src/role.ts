@@ -21,11 +21,24 @@ export function resolveUserRole(role: string | null | undefined): AppRole {
 export const ROLE_HOME_PATH: Record<AppRole, string> = {
 	teacher: "/teacher",
 	student: "/student",
-	admin: "/admin",
+	admin: "/platform",
 };
 
 export function roleHomePath(role: string | null | undefined): string {
 	return ROLE_HOME_PATH[resolveUserRole(role)];
+}
+
+/**
+ * Địa chỉ trước đây của cổng quản trị. `returnUrl` lưu từ trước (bookmark, tab
+ * mở từ bản cũ) vẫn mang tiền tố này nên được đổi sang địa chỉ hiện tại.
+ */
+const FORMER_ADMIN_HOME_PATH = "/admin";
+
+function toCurrentPortalPath(pathname: string): string {
+	return pathname === FORMER_ADMIN_HOME_PATH ||
+		pathname.startsWith(`${FORMER_ADMIN_HOME_PATH}/`)
+		? `${ROLE_HOME_PATH.admin}${pathname.slice(FORMER_ADMIN_HOME_PATH.length)}`
+		: pathname;
 }
 
 export function isPathForRole(pathname: string, role: AppRole): boolean {
@@ -128,16 +141,17 @@ export function resolvePostAuthRedirectWithNotice(
 		return { target: fallback, deniedArea: null };
 	}
 
-	if (isPathForRole(parsed.pathname, resolvedRole)) {
+	const pathname = toCurrentPortalPath(parsed.pathname);
+	if (isPathForRole(pathname, resolvedRole)) {
 		return {
-			target: `${parsed.pathname}${parsed.search}${parsed.hash}`,
+			target: `${pathname}${parsed.search}${parsed.hash}`,
 			deniedArea: null,
 		};
 	}
 
 	const deniedArea =
 		PORTAL_ROLES.find(
-			(area) => area !== resolvedRole && isPathForRole(parsed.pathname, area),
+			(area) => area !== resolvedRole && isPathForRole(pathname, area),
 		) ?? null;
 	return { target: fallback, deniedArea };
 }
@@ -314,6 +328,22 @@ export const CLASS_SCOPED_ROLE = "class_teacher";
 
 export function isClassScopedRole(role: string | null | undefined): boolean {
 	return role === CLASS_SCOPED_ROLE;
+}
+
+/**
+ * Vai trò được trao qua lời mời của một trung tâm. Người giữ vai trò này trong
+ * một trung tâm đang hoạt động vào được app giáo viên mà không cần nằm trong
+ * `TEACHER_EMAILS`.
+ */
+export const CENTER_STAFF_ROLES = ["owner", CLASS_SCOPED_ROLE] as const;
+
+const CENTER_STAFF_ROLE_MAP: Record<string, true> = {
+	owner: true,
+	class_teacher: true,
+};
+
+export function isCenterStaffRole(role: string | null | undefined): boolean {
+	return typeof role === "string" && CENTER_STAFF_ROLE_MAP[role] === true;
 }
 
 /**

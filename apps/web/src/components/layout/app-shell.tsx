@@ -82,7 +82,8 @@ const ROUTE_CRUMBS: Record<string, string[]> = {
 	"/_auth/changelog": ["Nhật ký cập nhật"],
 };
 
-const ORG_NAME = "Cô Mỹ Dạy Tiếng Anh";
+/** Tên hiện khi giáo viên không thuộc trung tâm nào. */
+const DEFAULT_ORG_NAME = "Cô Mỹ Dạy Tiếng Anh";
 
 export function AppShell() {
 	const queryClient = useQueryClient();
@@ -252,6 +253,7 @@ function AppShellFrame({
 		isCenterOnlyPath(pathname) || isCenterOnlyPath(mountedPath),
 	);
 	const canAccessFinance = data.viewer?.canAccessFinance ?? true;
+	const orgName = data.viewer?.centerName ?? DEFAULT_ORG_NAME;
 	const footerUser: ShellUser = simple
 		? {
 				...user,
@@ -292,10 +294,10 @@ function AppShellFrame({
 				simple ? simpleTeacherActiveKey(pathname) : teacherActiveKey(pathname)
 			}
 			crumbs={[
-				ORG_NAME,
+				orgName,
 				...(simple ? simpleTeacherCrumbs(pathname, routeCrumbs) : routeCrumbs),
 			]}
-			team={{ name: ORG_NAME, sub: "Bảng điều khiển giáo viên" }}
+			team={{ name: orgName, sub: "Bảng điều khiển giáo viên" }}
 			user={footerUser}
 			actions={<TopbarActions />}
 			linkComponent={TeacherShellLink}

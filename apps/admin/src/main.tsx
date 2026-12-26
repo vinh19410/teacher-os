@@ -21,7 +21,7 @@ function PendingScreen() {
 
 const router = createRouter({
 	routeTree,
-	basepath: "/admin",
+	basepath: "/platform",
 	defaultPreload: "intent",
 	defaultPendingMs: 100,
 	defaultPendingMinMs: 0,

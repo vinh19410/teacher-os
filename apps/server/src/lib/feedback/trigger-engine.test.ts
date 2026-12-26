@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import * as schema from "@teacher-os/db/schema/index";
 import {
+	center,
 	classTable,
 	enrollment,
 	feedbackDispatch,
@@ -274,12 +275,14 @@ describe("feedback trigger-engine pure logic", () => {
 			orgId: "org-1",
 			type: "ielts",
 			status: "active",
+			inCenter: false,
 		};
 		const clsComm = {
 			id: "cls-2",
 			orgId: "org-1",
 			type: "communication",
 			status: "active",
+			inCenter: false,
 		};
 		const ruleIeltsOnly = {
 			enabled: true,
@@ -471,6 +474,114 @@ describe("feedback trigger-engine DB Layer 1 & Layer 2", () => {
 			now: new Date(T_AFTER),
 		});
 		expect(rec.createdCount).toBe(0);
+	});
+
+	test("shared rules and shared forms reach ordinary organizations but never a center", async () => {
+		const audit = {
+			createdByUserId: "u-adm",
+			createdByEmail: "adm@test.local",
+		};
+		await db.insert(feedbackForm).values({
+			id: "form-shared",
+			orgId: null,
+			title: "Khảo sát dùng chung",
+			status: "active",
+			version: 1,
+			questionCount: 1,
+			updatedByUserId: "u-adm",
+			updatedByEmail: "adm@test.local",
+			...audit,
+		});
+		const rule = {
+			triggerType: "session_milestone" as const,
+			classId: null,
+			classType: null,
+			enabled: true,
+			effectiveFrom: new Date(T_RULE),
+			createdAt: new Date(T_RULE),
+			updatedAt: new Date(T_RULE),
+			...audit,
+		};
+		await db.insert(feedbackTriggerRule).values([
+			{
+				...rule,
+				id: "rule-global",
+				formId: "form-shared",
+				milestoneSessionNumber: 1,
+				scope: "global",
+				orgId: null,
+				uniquenessKey: "global",
+			},
+			{
+				...rule,
+				id: "rule-shared-form",
+				formId: "form-shared",
+				milestoneSessionNumber: 2,
+				scope: "org",
+				orgId: "org-1",
+				uniquenessKey: "shared-form",
+			},
+			{
+				...rule,
+				id: "rule-own",
+				formId: "form-1",
+				milestoneSessionNumber: 1,
+				scope: "org",
+				orgId: "org-1",
+				uniquenessKey: "own",
+			},
+		]);
+		const addLesson = (id: string, date: string) =>
+			db.insert(lesson).values({
+				id,
+				orgId: "org-1",
+				classId: "cls-1",
+				enrollmentId: "enr-1",
+				day: 1,
+				time: "19:00",
+				dur: 90,
+				date,
+				status: "completed",
+				completedAt: new Date(T_AFTER),
+			});
+		const run = {
+			teacher: () =>
+				evaluateFeedbackAutoTriggersForEnrollments(db, {
+					orgId: "org-1",
+					classId: "cls-1",
+					completedEnrollmentIds: ["enr-1"],
+					now: new Date(T_AFTER),
+				}),
+			student: () =>
+				reconcileStudentAutoFeedbackDispatches(db, {
+					orgId: "org-1",
+					studentId: "stu-1",
+					now: new Date(T_AFTER),
+				}),
+		};
+		await addLesson("l-1", "2026-12-01");
+		for (const path of ["teacher", "student"] as const) {
+			const firedRules = async () => {
+				await db.delete(feedbackDispatch);
+				await run[path]();
+				const rows = await db
+					.select({ ruleId: feedbackDispatch.triggerRuleId })
+					.from(feedbackDispatch);
+				return rows.map((row) => row.ruleId).sort();
+			};
+			await db.delete(center);
+			expect(await firedRules()).toEqual(["rule-global", "rule-own"]);
+			await db.insert(center).values({ orgId: "org-1", displayName: "Center" });
+			expect(await firedRules()).toEqual(["rule-own"]);
+		}
+
+		await addLesson("l-2", "2026-12-02");
+		for (const path of ["teacher", "student"] as const) {
+			await db.delete(feedbackDispatch);
+			await run[path]();
+			const rows = await db.select().from(feedbackDispatch);
+			expect(rows.map((row) => row.formId)).not.toContain("form-shared");
+		}
 	});
 
 	test("P1-2 (EC-11 Layer 2 after submit): blocks re-trigger for same (formId, enrollmentId, completedSessionCount) but allows different milestones", async () => {

@@ -30,6 +30,35 @@ afterEach(() => {
 });
 
 describe("AccountBlockedView (#524)", () => {
+	it.each([
+		[
+			ACCOUNT_ERROR_CODES.STAFF_INVITATION_PENDING,
+			"Bạn có lời mời chưa nhận",
+			/mở link trong email lời mời gần nhất/,
+		],
+		[
+			ACCOUNT_ERROR_CODES.MEMBERSHIP_SUSPENDED,
+			"Tài khoản đang bị tạm ngưng",
+			/liên hệ người quản lý trung tâm/,
+		],
+	])(
+		"nói đúng lý do cho %s thay vì gọi là tài khoản học viên",
+		(code, title, body) => {
+			useSession.mockReturnValue({
+				data: { user: { email: "staff@x.vn", emailVerified: true } },
+				isPending: false,
+			});
+			markRoleBlocked(code);
+			render(<AccountBlockedView />);
+			expect(screen.getByRole("heading", { name: title })).toBeTruthy();
+			expect(screen.getByText(body)).toBeTruthy();
+			expect(screen.getByText(/staff@x\.vn/)).toBeTruthy();
+			expect(screen.queryByText("Đây là tài khoản học viên")).toBeNull();
+			expect(screen.getByRole("button", { name: "Kiểm tra lại" })).toBeTruthy();
+			expect(screen.getByRole("button", { name: "Đăng xuất" })).toBeTruthy();
+		},
+	);
+
 	it("giữ nguyên tiêu đề 'Đây là tài khoản học viên' và ẩn nút gửi lại khi bị chặn bởi ACCOUNT_TEACHER_NOT_ALLOWED", () => {
 		useSession.mockReturnValue({
 			data: { user: { email: "stranger@x.vn", emailVerified: false } },

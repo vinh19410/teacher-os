@@ -77,7 +77,7 @@ async function waitUntil(assertion: () => void) {
 	throw lastErr;
 }
 
-describe("AdminZoomAccountsRoute (/admin/zoom)", () => {
+describe("AdminZoomAccountsRoute (/platform/zoom)", () => {
 	let container: HTMLDivElement;
 	let root: Root;
 

@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { authClient } from "@/lib/auth-client";
-import { getRoleBlockReason } from "@/lib/role-block";
+import { getMembershipBlockCopy, getRoleBlockReason } from "@/lib/role-block";
 
 /**
  * Full-screen view for a blocked session opening the teacher app
@@ -18,10 +18,13 @@ import { getRoleBlockReason } from "@/lib/role-block";
  *   (`ACCOUNT_TEACHER_EMAIL_UNVERIFIED`): offers resending the verification
  *   email and reloading once verified, while preserving the heading
  *   `"Đây là tài khoản học viên"` required by E2E `account-role-separation.spec.ts`.
+ * - Teacher with a pending staff invitation or a suspended membership: says
+ *   which one, and offers a reload for when it has been settled.
  */
 export default function AccountBlockedView() {
 	const { data: session } = authClient.useSession();
 	const blockReason = getRoleBlockReason();
+	const membershipBlock = getMembershipBlockCopy(blockReason);
 	const userEmail = session?.user?.email;
 	const isTeacherEmailUnverified =
 		blockReason === ACCOUNT_ERROR_CODES.TEACHER_EMAIL_UNVERIFIED &&
@@ -86,9 +89,18 @@ export default function AccountBlockedView() {
 					)}
 				</div>
 				<h2 className="font-semibold text-lg tracking-tight">
-					Đây là tài khoản học viên
+					{membershipBlock?.title ?? "Đây là tài khoản học viên"}
 				</h2>
-				{isTeacherEmailUnverified ? (
+				{membershipBlock ? (
+					<p className="mt-2 text-[14px] text-muted-foreground leading-relaxed">
+						{membershipBlock.body}
+						{userEmail && (
+							<span className="mt-2 block break-all">
+								Đang đăng nhập: {userEmail}
+							</span>
+						)}
+					</p>
+				) : isTeacherEmailUnverified ? (
 					<p className="mt-2 text-[14px] text-muted-foreground leading-relaxed">
 						Email giáo viên ({userEmail}) chưa được xác thực. Vui lòng mở hộp
 						thư và bấm liên kết xác thực trước khi truy cập ứng dụng, hoặc gửi
@@ -112,6 +124,16 @@ export default function AccountBlockedView() {
 					</p>
 				)}
 				<div className="mt-6 flex flex-col items-center justify-center gap-2">
+					{membershipBlock && (
+						<button
+							type="button"
+							onClick={() => window.location.reload()}
+							className="inline-flex h-9 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border bg-background px-4 py-2 font-medium text-sm shadow-xs outline-none transition-all hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+						>
+							<RefreshCw className="h-4 w-4" />
+							<span>Kiểm tra lại</span>
+						</button>
+					)}
 					{isTeacherEmailUnverified && (
 						<>
 							<button

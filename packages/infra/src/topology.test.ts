@@ -25,7 +25,7 @@ describe("resolveDomainTopology", () => {
 			],
 			teacherUrl: "https://lms.teacher-os.edu.vn/teacher",
 			studentPortalUrl: "https://lms.teacher-os.edu.vn/student",
-			adminUrl: "https://lms.teacher-os.edu.vn/admin",
+			adminUrl: "https://lms.teacher-os.edu.vn/platform",
 			appHost: "app.teacher-os.edu.vn",
 			apiHost: "api.teacher-os.edu.vn",
 			appOrigin: "https://app.teacher-os.edu.vn",
@@ -59,7 +59,7 @@ describe("resolveDomainTopology", () => {
 		]);
 		expect(topology.teacherUrl).toBe("https://lms.msmy.io.vn/teacher");
 		expect(topology.studentPortalUrl).toBe("https://lms.msmy.io.vn/student");
-		expect(topology.adminUrl).toBe("https://lms.msmy.io.vn/admin");
+		expect(topology.adminUrl).toBe("https://lms.msmy.io.vn/platform");
 		expect(topology.appOrigin).toBe("https://app.msmy.io.vn");
 		expect(topology.studentOrigin).toBe("https://student.msmy.io.vn");
 		expect(topology.apiOrigin).toBe("https://api.msmy.io.vn");
@@ -88,7 +88,9 @@ describe("resolveDomainTopology", () => {
 		expect(topology.studentPortalUrl).toBe(
 			"https://lms.staging.teacheros.io.vn/student",
 		);
-		expect(topology.adminUrl).toBe("https://lms.staging.teacheros.io.vn/admin");
+		expect(topology.adminUrl).toBe(
+			"https://lms.staging.teacheros.io.vn/platform",
+		);
 		expect(topology.landingHost).toBe("staging.teacheros.io.vn");
 		expect(topology.landingAliases).toEqual(["www.staging.teacheros.io.vn"]);
 		expect(topology.appAliases).toEqual([]);
@@ -163,7 +165,7 @@ describe("resolveDomainTopology", () => {
 			"https://lms.teacher-os.example.co.uk/student",
 		);
 		expect(topology.adminUrl).toBe(
-			"https://lms.teacher-os.example.co.uk/admin",
+			"https://lms.teacher-os.example.co.uk/platform",
 		);
 		expect(topology.appOrigin).toBe("https://app.teacher-os.example.co.uk");
 		expect(topology.cookieDomain).toBe(".teacher-os.example.co.uk");

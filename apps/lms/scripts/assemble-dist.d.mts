@@ -39,6 +39,11 @@ export declare function bundleMatchesStudentPracticeFlag(
 	expectedEnabled: boolean,
 ): boolean;
 
+export declare function bundleUsesMountBase(
+	portalDir: string,
+	mount: string,
+): boolean;
+
 export declare function assemblePortalDists(
 	options?: AssemblePortalDistsOptions,
 ): void;

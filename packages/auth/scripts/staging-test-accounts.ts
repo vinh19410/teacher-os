@@ -10,8 +10,12 @@
  *   STAGING_TEST_ACCOUNT_PASSWORD=... CLOUDFLARE_ACCOUNT_ID=... \
  *   CLOUDFLARE_API_TOKEN=... \
  *     pnpm --filter @teacher-os/auth exec tsx scripts/staging-test-accounts.ts --mode apply
+ *
+ * `--mode invitation-links` dành cho lời mời nhân sự: email thử không nhận được
+ * thư, nên mã trong link được thay bằng mã tính từ mật khẩu thử và id lời mời.
+ * Chỉ người giữ mật khẩu thử mới tính lại được; mã không bao giờ được in ra.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hashPassword } from "better-auth/crypto";
@@ -38,23 +42,71 @@ export const STAGING_TEST_ACCOUNTS = [
 	{ slug: "rehearsal-student-b", role: "student" },
 ] as const;
 
-export type StagingTestAccountsMode = "apply" | "disable";
+const MODES = ["apply", "disable", "invitation-links"] as const;
+export type StagingTestAccountsMode = (typeof MODES)[number];
 
 export function parseMode(argv: readonly string[]): StagingTestAccountsMode {
 	const [flag, value, ...rest] = argv;
-	if (
-		flag !== "--mode" ||
-		(value !== "apply" && value !== "disable") ||
-		rest.length > 0
-	) {
-		throw new Error("usage: staging-test-accounts.ts --mode <apply|disable>");
+	const mode = MODES.find((candidate) => candidate === value);
+	if (flag !== "--mode" || !mode || rest.length > 0) {
+		throw new Error(
+			`usage: staging-test-accounts.ts --mode <${MODES.join("|")}>`,
+		);
 	}
-	return value;
+	return mode;
+}
+
+function requirePassword(password: string | undefined): string {
+	if (!password || password.trim().length < MIN_PASSWORD_LENGTH) {
+		throw new Error(
+			`STAGING_TEST_ACCOUNT_PASSWORD must be at least ${MIN_PASSWORD_LENGTH} characters.`,
+		);
+	}
+	return password;
+}
+
+/** Mã trong link mời của một tài khoản thử. */
+export function testInvitationToken(
+	password: string,
+	invitationId: string,
+): string {
+	return createHmac("sha256", password)
+		.update(`staff-invitation:${invitationId}`)
+		.digest("hex");
+}
+
+/** Chỉ đổi mã của lời mời đang chờ gửi tới đúng các email thử. */
+export async function runTestInvitationLinks(
+	runner: AdminProvisionSqlRunner,
+	testPassword: string | undefined,
+): Promise<{ relinked: number }> {
+	const password = requirePassword(testPassword);
+	let relinked = 0;
+	for (const { slug } of STAGING_TEST_ACCOUNTS) {
+		const pending = await runner.queryRows(
+			"SELECT id FROM staff_invitation WHERE email = ? AND status = 'pending'",
+			[`${slug}@${TEST_ACCOUNT_DOMAIN}`],
+		);
+		for (const row of pending) {
+			const id = String(row.id);
+			const hash = createHash("sha256")
+				.update(testInvitationToken(password, id))
+				.digest("hex");
+			await runner.run([
+				{
+					sql: "UPDATE staff_invitation SET token_hash = ? WHERE id = ? AND status = 'pending'",
+					args: [hash, id],
+				},
+			]);
+			relinked += 1;
+		}
+	}
+	return { relinked };
 }
 
 export async function runStagingTestAccounts(
 	runner: AdminProvisionSqlRunner,
-	mode: StagingTestAccountsMode,
+	mode: "apply" | "disable",
 	options: {
 		password?: string;
 		nowMs?: number;
@@ -62,12 +114,7 @@ export async function runStagingTestAccounts(
 	} = {},
 ): Promise<{ created: number; updated: number; disabled: number }> {
 	const result = { created: 0, updated: 0, disabled: 0 };
-	const password = options.password ?? "";
-	if (mode === "apply" && password.trim().length < MIN_PASSWORD_LENGTH) {
-		throw new Error(
-			`STAGING_TEST_ACCOUNT_PASSWORD must be at least ${MIN_PASSWORD_LENGTH} characters.`,
-		);
-	}
+	const password = mode === "apply" ? requirePassword(options.password) : "";
 	const nowMs = options.nowMs ?? Date.now();
 	const hash = options.hash ?? hashPassword;
 
@@ -155,7 +202,10 @@ async function main(): Promise<void> {
 			apiToken,
 			extraSecrets: [password],
 		});
-		const result = await runStagingTestAccounts(runner, mode, { password });
+		const result =
+			mode === "invitation-links"
+				? await runTestInvitationLinks(runner, password)
+				: await runStagingTestAccounts(runner, mode, { password });
 		console.log(`[staging-test-accounts] ${mode}: ${JSON.stringify(result)}`);
 	} catch (error) {
 		console.error(

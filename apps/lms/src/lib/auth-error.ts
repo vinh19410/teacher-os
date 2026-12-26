@@ -1,3 +1,5 @@
+import type { ACCOUNT_ERROR_CODES } from "@teacher-os/api/contracts";
+
 export function authErrorMessage(error: unknown, fallback: string): string {
 	if (typeof error === "string" && error.trim()) return error;
 	if (error && typeof error === "object") {
@@ -25,7 +27,9 @@ export type GateErrorCode =
 	| "TEACHER_EMAIL_UNVERIFIED"
 	| "EMAIL_NOT_VERIFIED"
 	| "SESSION_EXPIRED"
-	| "ROLE_MISMATCH";
+	| "ROLE_MISMATCH"
+	| typeof ACCOUNT_ERROR_CODES.STAFF_INVITATION_PENDING
+	| typeof ACCOUNT_ERROR_CODES.MEMBERSHIP_SUSPENDED;
 
 export const GATE_ERROR_MESSAGES: Record<GateErrorCode, string> = {
 	NOT_ADMIN: "Tài khoản của bạn không có quyền quản trị.",
@@ -37,6 +41,10 @@ export const GATE_ERROR_MESSAGES: Record<GateErrorCode, string> = {
 		"Email của bạn chưa được xác thực. Vui lòng kiểm tra hộp thư hoặc gửi lại email xác thực.",
 	SESSION_EXPIRED: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
 	ROLE_MISMATCH: "Tài khoản này không có quyền truy cập trang bạn yêu cầu.",
+	ACCOUNT_STAFF_INVITATION_PENDING:
+		"Bạn có lời mời vào một trung tâm nhưng chưa nhận. Hãy mở link trong email lời mời gần nhất để nhận.",
+	ACCOUNT_MEMBERSHIP_SUSPENDED:
+		"Tư cách thành viên của bạn ở trung tâm đang bị tạm ngưng. Hãy liên hệ người quản lý trung tâm.",
 };
 
 const BLOCKED_FALLBACK_MESSAGE =

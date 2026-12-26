@@ -10,6 +10,7 @@ import { authClient, getSessionUserRole } from "@/lib/auth-client";
 import { authErrorMessage } from "@/lib/auth-error";
 import { signInSchema } from "@/lib/auth-schemas";
 import { redirectAfterAuth } from "@/lib/post-auth-redirect";
+import { staffInvitationReturnUrl } from "@/lib/staff-invitation";
 
 export function SignInForm({
 	hidden,
@@ -140,6 +141,7 @@ export function SignInForm({
 							labelRowExtra={
 								<Link
 									to="/forgot-password"
+									search={{ returnUrl: staffInvitationReturnUrl(returnUrl) }}
 									className="font-medium text-primary text-xs underline-offset-4 transition-colors hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 								>
 									Quên mật khẩu?

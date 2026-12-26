@@ -208,7 +208,7 @@ export function redirectToLoginForWrongRole(
 	redirectingForWrongRole = true;
 	markWrongRoleNotice("student");
 	// Chuyển về root dispatcher `/` để tự điều hướng sang đúng cổng theo role
-	// (`/teacher`, `/student`, `/admin`, hoặc `/login` nếu đã đăng xuất) mà
+	// (`/teacher`, `/student`, `/platform`, hoặc `/login` nếu đã đăng xuất) mà
 	// không phá phiên hiện tại.
 	window.location.assign("/");
 }

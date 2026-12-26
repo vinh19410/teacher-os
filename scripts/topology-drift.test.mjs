@@ -186,7 +186,7 @@ test("topology resolves unified lms domain, legacy aliases, and leaves landing u
 	]);
 	assert.equal(t.teacherUrl, "https://lms.msmy.io.vn/teacher");
 	assert.equal(t.studentPortalUrl, "https://lms.msmy.io.vn/student");
-	assert.equal(t.adminUrl, "https://lms.msmy.io.vn/admin");
+	assert.equal(t.adminUrl, "https://lms.msmy.io.vn/platform");
 	assert.equal(t.landingHost, undefined);
 	assert.deepEqual(t.landingAliases, []);
 	assert.deepEqual(t.appAliases, []);
@@ -269,7 +269,17 @@ test("deploy workflows wire unified LMS origin, legacy 301 redirect smoke, and u
 		assert.match(lmsSmokeStep, /"\$LMS_ORIGIN\/login" "true"/);
 		assert.match(lmsSmokeStep, /"\$LMS_ORIGIN\/teacher\/" "true"/);
 		assert.match(lmsSmokeStep, /"\$LMS_ORIGIN\/student\/" "true"/);
-		assert.match(lmsSmokeStep, /"\$LMS_ORIGIN\/admin\/" "true"/);
+		assert.match(lmsSmokeStep, /"\$LMS_ORIGIN\/platform\/" "true"/);
+		assert.match(
+			lmsSmokeStep,
+			/check_redirect "\$LEGACY_ADMIN_ORIGIN\/library\/tests" "\$LMS_ORIGIN\/platform\/library\/tests"/,
+			`${workflow} must check that the legacy admin domain reaches /platform in one hop`,
+		);
+		assert.match(
+			lmsSmokeStep,
+			/check_redirect "\$LMS_ORIGIN\/admin\/library\/tests\?page=2" "\$LMS_ORIGIN\/platform\/library\/tests\?page=2" "302"/,
+			`${workflow} must check that /admin answers a temporary redirect to /platform`,
+		);
 		assert.match(lmsSmokeStep, /JS bundle missing VITE_SERVER_URL/);
 		assert.match(lmsSmokeStep, /\/\(\[\^"\]\*\/\)\?assets\//);
 		assert.match(lmsSmokeStep, /strict-transport-security:/i);

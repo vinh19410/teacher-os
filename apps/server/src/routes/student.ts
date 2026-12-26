@@ -264,6 +264,28 @@ export type StudentEnv = {
 };
 
 /**
+ * Tạo hồ sơ cho học viên chưa có. Vai trò trong phiên có thể là bản lưu tạm từ
+ * trước khi tài khoản thành nhân sự, nên phải đọc lại vai trò hiện tại; nếu
+ * không, hồ sơ học viên trống sẽ mọc lại sau khi nhận lời mời.
+ */
+async function provisionMissingProfile(
+	db: Db,
+	sessionUser: SessionUser & { email: string },
+	teacherEmails: string[] | undefined,
+): Promise<void> {
+	const [current] = await db
+		.select({ role: user.role })
+		.from(user)
+		.where(eq(user.id, sessionUser.userId));
+	if (current && current.role !== "student") return;
+	await provisionStudentForUser(
+		db,
+		{ name: sessionUser.userName, email: sessionUser.email },
+		{ teacherEmails },
+	);
+}
+
+/**
  * Guard học viên dùng chung cho mọi route /api/student: nạp dòng student theo
  * email session (tự provision khi email đã verify), chọn org theo header
  * `x-student-org-id` (hoặc `?org=` chỉ trên GET/HEAD) và đặt `studentCtx`.
@@ -301,14 +323,7 @@ export function createStudentGuard(deps: StudentRouteDeps) {
 
 		if (rows.length === 0) {
 			try {
-				await provisionStudentForUser(
-					db,
-					{
-						name: sessionUser.userName,
-						email: sessionUser.email,
-					},
-					{ teacherEmails: deps.teacherEmails },
-				);
+				await provisionMissingProfile(db, sessionUser, deps.teacherEmails);
 				rows = await db
 					.select()
 					.from(student)
@@ -893,14 +908,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 
 		if (studentRows.length === 0 && sessionUser.emailVerified === true) {
 			try {
-				await provisionStudentForUser(
-					db,
-					{
-						name: sessionUser.userName,
-						email: sessionUser.email,
-					},
-					{ teacherEmails: deps.teacherEmails },
-				);
+				await provisionMissingProfile(db, sessionUser, deps.teacherEmails);
 				studentRows = await loadStudentOrgRows();
 			} catch (err) {
 				console.error("Failed to provision student for user", {

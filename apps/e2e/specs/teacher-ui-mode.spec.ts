@@ -17,7 +17,7 @@ const VIEWPORTS = [
 	{ name: "mobile", width: 375, height: 812 },
 ] as const;
 
-test.describe("Công tắc giao diện giáo viên (/admin/teacher-ui)", () => {
+test.describe("Công tắc giao diện giáo viên (/platform/teacher-ui)", () => {
 	test.setTimeout(90_000);
 
 	test("đổi cho một giáo viên áp dụng ở lần tải sau, tắt cho tất cả đưa về giao diện cũ", async ({

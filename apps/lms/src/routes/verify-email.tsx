@@ -1,19 +1,21 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { LmsAuthShell } from "@/components/auth/auth-shell";
 import { VerifyEmailView } from "@/components/auth/verify-email-view";
+import { staffInvitationReturnUrl } from "@/lib/staff-invitation";
 
 export const Route = createFileRoute("/verify-email")({
 	validateSearch: (
 		search: Record<string, unknown>,
-	): { verified?: string; error?: string } => ({
+	): { verified?: string; error?: string; returnUrl?: string } => ({
 		verified: typeof search.verified === "string" ? search.verified : undefined,
 		error: typeof search.error === "string" ? search.error : undefined,
+		returnUrl: staffInvitationReturnUrl(search.returnUrl),
 	}),
 	component: VerifyEmailRoute,
 });
 
 function VerifyEmailRoute() {
-	const { verified, error } = Route.useSearch();
+	const { verified, error, returnUrl } = Route.useSearch();
 
 	return (
 		<LmsAuthShell formLabel="Xác thực email">
@@ -24,7 +26,11 @@ function VerifyEmailRoute() {
 				</p>
 			</div>
 
-			<VerifyEmailView verified={verified} error={error} />
+			<VerifyEmailView
+				verified={verified}
+				error={error}
+				returnUrl={returnUrl}
+			/>
 		</LmsAuthShell>
 	);
 }
