@@ -189,7 +189,7 @@ function MissingStep({ signedInEmail }: { signedInEmail: string | null }) {
 						<span className="break-all font-medium text-foreground">
 							{signedInEmail}
 						</span>
-						, nên mở lại link ở trình duyệt này là nhận được ngay.
+						. Nếu bạn đã nhận lời mời rồi, hãy bấm «Về trang chính».
 					</p>
 				)}
 			</div>

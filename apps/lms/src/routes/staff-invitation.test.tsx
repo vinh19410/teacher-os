@@ -392,6 +392,8 @@ describe("/staff-invitation", () => {
 		).toBeTruthy();
 		expect(screen.getByText("Quay lại tab đang mở lời mời.")).toBeTruthy();
 		expect(screen.getByText("guest@example.com")).toBeTruthy();
+		// Người vừa nhận xong rồi tải lại trang cũng tới đây.
+		expect(screen.getByText(/Nếu bạn đã nhận lời mời rồi/)).toBeTruthy();
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 

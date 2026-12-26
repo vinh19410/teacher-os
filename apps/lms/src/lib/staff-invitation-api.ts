@@ -14,6 +14,9 @@ import { getServerUrl } from "@/lib/auth-client";
 const UNREACHABLE_MESSAGE =
 	"Chưa kết nối được tới hệ thống. Vui lòng kiểm tra mạng rồi thử lại.";
 
+/** Quá thời gian này coi như mất mạng, để nút đang khóa được mở lại. */
+const REQUEST_TIMEOUT_MS = 20_000;
+
 /** Lỗi khi gọi API lời mời. Không bao giờ mang theo token. */
 export class StaffInvitationRequestError extends Error {
 	/** `null` khi không có mã: mất mạng, lỗi máy chủ, phản hồi lạ. */
@@ -60,6 +63,7 @@ async function post<T>(
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify({ token }),
+				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 			},
 		);
 		body = await response.json();

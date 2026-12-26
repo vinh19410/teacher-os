@@ -337,7 +337,7 @@ export function DefaultIntakeDialog({
 		toast.success(
 			enable
 				? `${center.displayName} là nơi nhận mặc định.`
-				: "Đã bỏ nơi nhận mặc định.",
+				: `${center.displayName} không còn là nơi nhận mặc định.`,
 		);
 		onClose();
 	};
