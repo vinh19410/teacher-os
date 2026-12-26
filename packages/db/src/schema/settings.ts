@@ -29,6 +29,7 @@ export const workspaceSettings = sqliteTable("workspace_settings", {
 	absenceNoticeHours: text("absence_notice_hours")
 		.notNull()
 		.default("2 giờ trước buổi học"),
+	unexcusedDeduct: text("unexcused_deduct").notNull().default("Có, trừ 1 buổi"),
 	maxAbsencesBeforeAlert: integer("max_absences_before_alert")
 		.notNull()
 		.default(2),

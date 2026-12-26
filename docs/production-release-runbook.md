@@ -349,15 +349,45 @@ make the smoke pass.
 
 ## Rollback code
 
-Code rollback = redeploy the last known-good commit. Data is **not** rolled
-back by editing migrations.
+Code rollback = redeploy the last known-good **app code** together with the
+**newest** migrations folder. Data is **not** rolled back by editing migrations.
+
+Alchemy compares the applied history with the local files and stops with
+`RewrittenMigrationHistoryError` when an applied file is missing. A plain
+`git revert` of a release that added a migration, or a checkout of the previous
+commit, therefore ends in a failed deploy.
+
+**A failed deploy is not a no-op.** Workers are uploaded in parallel with the
+database step: when the migration check fails, the Workers may already run the
+code of the failed commit, while readiness, auth and LMS smoke checks were
+skipped. Read the deploy log for `updated` lines, check `/readyz` by hand, and
+deploy a corrected commit right away.
 
 ```bash
-git revert <bad commits>       # or check out the last good release commit
-cd packages/infra
-printf "APP_DOMAIN (bare domain, not echoed): " && read -rs APP_DOMAIN && echo
-env "APP_DOMAIN=$APP_DOMAIN" pnpm alchemy deploy --stage prod
+newest=$(git rev-parse origin/main)       # the release being rolled back
+git revert --no-commit <bad commits>      # or restore the last good tree
+git checkout "$newest" -- packages/db/src/migrations
+git commit                                # then merge into main; deploy.yml deploys it
 ```
+
+Check before merging that `git diff "$newest" -- packages/db/src/migrations` is
+empty.
+
+`/readyz` accepts a database that a newer build already extended (extra tables
+or extra columns), and still answers 503 when any table this build needs is
+missing or short of a column. Builds released before that change compare an
+exact column total, so they answer 503 after any later `ADD COLUMN`: do not
+redeploy past the tag `rollback-floor-readyz`.
+
+Prefer `git revert` of the one bad release over redeploying an old commit:
+redeploying also removes every unrelated feature shipped after that commit.
+
+**Teacher interface (`/admin/teacher-ui`).** The simple interface is switched
+per account in the database, so going back needs no deploy: switch the teacher
+to "Đầy đủ", or use "Tắt giao diện gọn cho tất cả", then have them reload. An
+open page keeps its interface until it is reloaded. The switch never changes
+permissions or data. Class teachers (`membership.role = class_teacher`) always
+use the simple interface; the switch does not apply to them.
 
 If a migration must be undone, that is a **restore**, not a rollback: stop,
 rehearse the restore path on staging first (Phase 2 drill), and only the
@@ -954,6 +984,12 @@ ngoài kernel tree.
 2. Đặt secret tạm thời `ADMIN_BOOTSTRAP_PASSWORD` (`>= 8` ký tự) trên GitHub Environment tương ứng (`gh secret set ADMIN_BOOTSTRAP_PASSWORD --env <staging|production>` — không truyền mật khẩu qua workflow input hay tham số CLI).
 3. Chạy workflow thủ công **Provision Admin Account** (`.github/workflows/provision-admin.yml`) theo thứ tự `audit` → `dry-run` → `apply` (với production bắt buộc `confirm_prod=prod`; bước `apply` băm scrypt bằng `better-auth/crypto`, gắn `role='admin'`, `email_verified=1`, thu hồi toàn bộ phiên cũ và verify lại bản ghi).
 4. Xóa ngay secret tạm thời (`gh secret delete ADMIN_BOOTSTRAP_PASSWORD --env <staging|production>`) và kiểm tra đăng nhập bằng Email/Mật khẩu tại `https://lms.<domain>/login`.
+
+**Tài khoản thử nhiều vai trò (chỉ staging):** workflow `.github/workflows/staging-test-accounts.yml` tạo hoặc khóa danh sách email cố định trong `packages/auth/scripts/staging-test-accounts.ts`.
+
+1. Thêm email quản trị và giáo viên thử vào cuối `ADMIN_EMAILS` / `TEACHER_EMAILS` của Environment `staging`, đặt secret `STAGING_TEST_ACCOUNT_PASSWORD` (ít nhất 24 ký tự ngẫu nhiên), rồi deploy lại staging để Worker nhận danh sách mới.
+2. Chạy `gh workflow run staging-test-accounts.yml --ref develop -f mode=apply`. File phải có trên `main` thì GitHub mới cho chạy; Environment `staging` chỉ nhận ref `develop` và `staging`.
+3. Khi xong: chạy `-f mode=disable`, xóa secret, gỡ email thử khỏi hai biến rồi deploy lại staging.
 
 ### Single-org allowlist giáo viên (`TEACHER_EMAILS`, #513)
 

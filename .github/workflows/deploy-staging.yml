@@ -486,5 +486,5 @@ jobs:
         if: ${{ !inputs.dry_run }}
         timeout-minutes: 2
         env:
-          DISCORD_WEBHOOK_URL: ""
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: node scripts/notify-discord-changelog.mjs --stage staging

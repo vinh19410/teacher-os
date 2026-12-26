@@ -3413,6 +3413,10 @@ export interface KernelCommentBankRow {
 	text: string;
 }
 
+/** Chế độ giao diện giáo viên: `classic` là menu đầy đủ, `simple` là menu gọn. */
+export const TEACHER_UI_MODES = ["classic", "simple"] as const;
+export type TeacherUiMode = (typeof TEACHER_UI_MODES)[number];
+
 /**
  * TOS-17 (#451): ngữ cảnh phân quyền tài chính của thành viên hiện tại trong
  * tổ chức (`membership.role`). Gửi kèm snapshot để web ẩn mục điều hướng
@@ -3421,6 +3425,8 @@ export interface KernelCommentBankRow {
 export interface KernelViewer {
 	role: string;
 	canAccessFinance: boolean;
+	/** Vắng mặt (server cũ) thì client coi là `classic`. */
+	uiMode?: TeacherUiMode;
 }
 
 export interface KernelAbsenceShiftRow {
@@ -9099,6 +9105,35 @@ export const adminZoomAccountViewSchema = z
 	})
 	.strict();
 export type AdminZoomAccountView = z.infer<typeof adminZoomAccountViewSchema>;
+
+/** Một giáo viên trên trang "Giao diện giáo viên" của khu quản trị. */
+export const adminTeacherUiRowSchema = z
+	.object({
+		userId: z.string(),
+		name: z.string(),
+		email: z.string(),
+		/** Chế độ giáo viên thật sự thấy, không phải giá trị đang lưu. */
+		mode: z.enum(TEACHER_UI_MODES),
+		/** Giáo viên đứng lớp luôn dùng giao diện gọn, công tắc không áp dụng. */
+		locked: z.boolean(),
+		updatedAt: z.string().nullable(),
+	})
+	.strict();
+export type AdminTeacherUiRow = z.infer<typeof adminTeacherUiRowSchema>;
+
+export const adminTeacherUiListResponseSchema = z
+	.object({ teachers: z.array(adminTeacherUiRowSchema) })
+	.strict();
+export type AdminTeacherUiListResponse = z.infer<
+	typeof adminTeacherUiListResponseSchema
+>;
+
+export const adminTeacherUiUpdateSchema = z
+	.object({ mode: z.enum(TEACHER_UI_MODES) })
+	.strict();
+export type AdminTeacherUiUpdateInput = z.infer<
+	typeof adminTeacherUiUpdateSchema
+>;
 
 export const ZOOM_POOL_MODES = [
 	"pool",
