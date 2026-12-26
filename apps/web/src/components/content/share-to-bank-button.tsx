@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useCanShareToBank } from "@/lib/class-scope";
 import { isPrivateContent, type OwnedContent } from "@/lib/content-ownership";
 import { isHttpError } from "@/lib/kernel-load-state";
+import { privatePromptsMessage } from "@/lib/private-prompts-error";
 import { reauth } from "@/lib/reauth";
 import { shareToContentBank } from "@/lib/repos/content-bank";
 
@@ -49,12 +50,9 @@ function ShareButton({
 				reauth();
 				return;
 			}
-			if (
-				isHttpError(error) &&
-				error.status === 409 &&
-				error.serverMessage !== undefined
-			) {
-				toast.error(error.serverMessage);
+			const privatePrompts = privatePromptsMessage(error);
+			if (privatePrompts) {
+				toast.error(privatePrompts);
 				// Dữ liệu trên màn hình đã cũ so với lý do máy chủ vừa nêu.
 				void onShared();
 				return;

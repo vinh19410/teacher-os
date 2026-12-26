@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 
 import {
+	PRIVATE_PROMPTS_CODE,
+	type PrivatePromptsErrorResponse,
+} from "@teacher-os/api/contracts";
+import {
 	cleanup,
 	fireEvent,
 	screen,
@@ -417,10 +421,14 @@ describe("own content", () => {
 	});
 
 	const PRIVATE_REFUSAL =
-		"Bộ đề có đề riêng chưa vào kho chung: Đề tôi soạn. Hãy đưa các đề này vào kho trước.";
+		"Có đề chưa được chia sẻ. Đề cần chia sẻ: “Đề tôi soạn”.";
 	const refusePrivate = {
 		status: 409,
-		body: { code: "PRIVATE_PROMPTS", message: PRIVATE_REFUSAL },
+		body: {
+			error: "Có đề chưa được chia sẻ.",
+			code: PRIVATE_PROMPTS_CODE,
+			privatePrompts: [{ id: "pr-mine", title: "Đề tôi soạn" }],
+		} satisfies PrivatePromptsErrorResponse,
 	};
 	const testWithParts = (
 		promptIds: string[],

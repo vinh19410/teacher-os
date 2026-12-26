@@ -10,6 +10,7 @@ import { useCallback, useState } from "react";
 import { CONTENT_FORBIDDEN_MESSAGE } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import { type HttpError, isHttpError } from "@/lib/kernel-load-state";
+import { privatePromptsMessage } from "@/lib/private-prompts-error";
 import type { KernelAction } from "./data-actions";
 import type { KernelCommandResult } from "./repos/kernel";
 
@@ -18,9 +19,8 @@ const GENERIC_FAILURE_MESSAGE =
 
 /** Dedicated copy for 409 lock rejections: the write was refused because the
  * target is locked, so the generic "try again" message would mislead the
- * teacher about what happened and what to do next. A 409 without dedicated copy
- * shows the explanation the server wrote for it, because only the server can name
- * the items that caused the refusal. Anything else keeps the generic message. */
+ * teacher about what happened and what to do next. Anything else keeps the
+ * generic message. */
 export function kernelFailureMessage(error: unknown): string {
 	if (!isHttpError(error)) return GENERIC_FAILURE_MESSAGE;
 	switch (error.code) {
@@ -75,9 +75,7 @@ export function kernelFailureMessage(error: unknown): string {
 		case CLASS_ASSIGNMENT_ERROR_CODES.PAST_TIME:
 			return "Giờ hạn nộp hôm nay phải sau thời điểm hiện tại.";
 		default:
-			return error.status === 409 && error.code && error.serverMessage
-				? error.serverMessage
-				: GENERIC_FAILURE_MESSAGE;
+			return privatePromptsMessage(error) ?? GENERIC_FAILURE_MESSAGE;
 	}
 }
 
@@ -131,6 +129,7 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 					setFailureError(httpErr);
 					setError(kernelFailureMessage(result.error));
 					if (
+						httpErr?.privatePrompts !== undefined ||
 						httpErr?.code === CLASS_ERROR_CODES.CLASS_PAUSED ||
 						httpErr?.code === CLASS_ERROR_CODES.SCHEDULE_LOCKED ||
 						httpErr?.code === CLASS_ERROR_CODES.START_DATE_LOCKED ||

@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	ASSIGNMENT_PROMPT_ERROR_CODES,
 	type AssignmentPromptUsage,
+	PRIVATE_PROMPTS_CODE,
 } from "@teacher-os/api/contracts";
 import {
 	cleanup,
@@ -414,8 +415,12 @@ describe("DeleteDraftPromptModal — bản nháp đang được dùng", () => {
 			kind: "definite-failure",
 			status: 409,
 			error: new HttpError(409, "conflict", {
-				code: "PRIVATE_PROMPTS",
-				serverMessage: "Bài thay thế là đề riêng, chưa vào kho chung.",
+				code: PRIVATE_PROMPTS_CODE,
+				privatePrompts: {
+					error: "Hãy chia sẻ các đề đó trước.",
+					code: PRIVATE_PROMPTS_CODE,
+					privatePrompts: [{ id: "ap-a", title: "Bài A" }],
+				},
 			}),
 		});
 		const { onDeleted } = renderModal(bank);
@@ -423,7 +428,7 @@ describe("DeleteDraftPromptModal — bản nháp đang được dùng", () => {
 		fireEvent.change(select(), { target: { value: "ap-a" } });
 		fireEvent.click(await findEnabledButton("Thay thế và xóa"));
 		expect((await screen.findByRole("alert")).textContent).toBe(
-			"Bài thay thế là đề riêng, chưa vào kho chung.",
+			"Hãy chia sẻ các đề đó trước. Đề cần chia sẻ: “Bài A”.",
 		);
 		expect(onDeleted).not.toHaveBeenCalled();
 	});

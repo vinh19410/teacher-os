@@ -4,6 +4,7 @@ import {
 	ASSIGNMENT_TEST_ERROR_CODES,
 	CLASS_ASSIGNMENT_ERROR_CODES,
 	CLASS_ERROR_CODES,
+	PRIVATE_PROMPTS_CODE,
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -64,31 +65,31 @@ describe("useKernelFormSubmit — 409 lock messages (#630)", () => {
 		cleanup();
 	});
 
-	it.each([
-		[409, "NEW_REFUSAL", "Lý do từ máy chủ", "Lý do từ máy chủ"],
-		[409, "NEW_REFUSAL", undefined, GENERIC_MESSAGE],
-		[400, "NEW_REFUSAL", "Raw validation text", GENERIC_MESSAGE],
-		[
-			409,
-			ASSIGNMENT_PROMPT_ERROR_CODES.CONTENT_LOCKED,
-			"Lý do từ máy chủ",
-			CONTENT_LOCKED_MESSAGE,
-		],
-	])(
-		"status %i code %s with server text %s",
-		async (status, code, serverMessage, shown) => {
-			dataFixture.dispatch.mockResolvedValue({
-				kind: "definite-failure",
-				status,
-				error: new HttpError(status, "refused", { code, serverMessage }),
-			});
-			const { run } = renderHarness();
+	it("names the private prompts behind a refusal and reloads their state", async () => {
+		dataFixture.dispatch.mockResolvedValue({
+			kind: "definite-failure",
+			status: 409,
+			error: new HttpError(409, "refused", {
+				code: PRIVATE_PROMPTS_CODE,
+				privatePrompts: {
+					error: "Hãy chia sẻ các đề đó trước.",
+					code: PRIVATE_PROMPTS_CODE,
+					privatePrompts: [
+						{ id: "p-1", title: "Đề A" },
+						{ id: "p-2", title: "Đề B" },
+					],
+				},
+			}),
+		});
+		const { run } = renderHarness();
 
-			await run();
+		await run();
 
-			expect(screen.getByTestId("error").textContent).toBe(shown);
-		},
-	);
+		expect(screen.getByTestId("error").textContent).toBe(
+			"Hãy chia sẻ các đề đó trước. Đề cần chia sẻ: “Đề A”, “Đề B”.",
+		);
+		expect(dataFixture.refresh).toHaveBeenCalledTimes(1);
+	});
 
 	it("shows the dedicated content-lock message for PROMPT_CONTENT_LOCKED and keeps failureError.code", async () => {
 		dataFixture.dispatch.mockResolvedValue({

@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { useData } from "@/lib/data-store";
+import { privatePromptsMessage } from "@/lib/private-prompts-error";
 import {
 	createStudyPack,
 	STUDY_PACK_STALE_TIME_MS,
@@ -466,9 +467,10 @@ export function StudyPackEditorModal({
 			} catch {
 				// Save already succeeded; parent query/cache refresh handles retry.
 			}
-		} catch {
+		} catch (error) {
 			setFormError(
-				"Không lưu được Self Study Plan. Vui lòng kiểm tra lại dữ liệu.",
+				privatePromptsMessage(error) ??
+					"Không lưu được Self Study Plan. Vui lòng kiểm tra lại dữ liệu.",
 			);
 			toast.error("Không lưu được Self Study Plan.");
 		} finally {
