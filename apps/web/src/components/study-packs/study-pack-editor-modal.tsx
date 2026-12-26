@@ -468,11 +468,15 @@ export function StudyPackEditorModal({
 				// Save already succeeded; parent query/cache refresh handles retry.
 			}
 		} catch (error) {
+			const privatePrompts = privatePromptsMessage(error);
 			setFormError(
-				privatePromptsMessage(error) ??
+				privatePrompts ??
 					"Không lưu được Self Study Plan. Vui lòng kiểm tra lại dữ liệu.",
 			);
-			toast.error("Không lưu được Self Study Plan.");
+			// Ở màn hẹp, dòng lỗi cuối form nằm ngoài khung nhìn của hộp thoại.
+			toast.error("Không lưu được Self Study Plan.", {
+				description: privatePrompts ?? undefined,
+			});
 		} finally {
 			setSaving(false);
 		}
