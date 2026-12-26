@@ -139,6 +139,7 @@ describe("Teacher UI mode toggle (/api/admin/teacher-ui)", () => {
 			role: "teacher",
 			canAccessFinance: true,
 			uiMode: "simple",
+			portal: "teacher",
 		});
 		expect((await viewerOf("teacher-b"))?.uiMode).toBe("classic");
 		const [stored] = await db.select().from(schema.teacherUiMode);

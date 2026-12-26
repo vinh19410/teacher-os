@@ -3497,6 +3497,10 @@ export const CLASS_SCOPE_FORBIDDEN_CODE = "CLASS_SCOPE_FORBIDDEN";
 export const TEACHER_UI_MODES = ["classic", "simple"] as const;
 export type TeacherUiMode = (typeof TEACHER_UI_MODES)[number];
 
+/** `teacher` là app ở `/teacher`, `center` là khu chủ trung tâm ở `/admin`. */
+export const VIEWER_PORTALS = ["teacher", "center"] as const;
+export type ViewerPortal = (typeof VIEWER_PORTALS)[number];
+
 /**
  * TOS-17 (#451): ngữ cảnh phân quyền tài chính của thành viên hiện tại trong
  * tổ chức (`membership.role`). Gửi kèm snapshot để web ẩn mục điều hướng
@@ -3509,6 +3513,11 @@ export interface KernelViewer {
 	uiMode?: TeacherUiMode;
 	/** Tên trung tâm; vắng mặt khi giáo viên dùng không gian riêng theo cách cũ. */
 	centerName?: string;
+	/**
+	 * Khu làm việc của người này. Chỉ để chọn giao diện, không phải quyền. Vắng
+	 * mặt (server cũ) thì client coi là `teacher`.
+	 */
+	portal?: ViewerPortal;
 }
 
 export interface KernelAbsenceShiftRow {
