@@ -1764,6 +1764,80 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 		expect(screen.getByTestId("vocab-teacher-deck-d-grp-a-fresh")).toBeTruthy();
 	});
 
+	it("never asks to group by course for a class teacher, whose groups would be shared by the center", async () => {
+		const server = startKernelServer(
+			snapshotFixture({
+				viewer: {
+					role: "class_teacher",
+					canAccessFinance: false,
+					uiMode: "simple",
+				},
+				classes: [classRow({ id: "cl-1", name: "IELTS 6.5" })],
+			}),
+			(req) => {
+				if (req.path === "/api/kernel/vocab-library/courses") {
+					return {
+						status: 200,
+						body: {
+							courses: [
+								{
+									id: "course-a",
+									name: "Course A",
+									description: null,
+									target: null,
+									deckCount: 1,
+									sortOrder: 1,
+								},
+							],
+						},
+					};
+				}
+				if (req.path === "/api/kernel/vocab-library/courses/course-a/decks") {
+					return {
+						status: 200,
+						body: {
+							decks: [
+								{
+									id: "lib-a-1",
+									courseId: "course-a",
+									title: "Lesson 1",
+									imageUrl: null,
+									wordCount: 10,
+									sortOrder: 1,
+								},
+							],
+						},
+					};
+				}
+				return undefined;
+			},
+		);
+		renderWithKernel(<VocabDeckList classId="cl-1" />);
+		fireEvent.click(await screen.findByTestId("vocab-add-from-library"));
+		fireEvent.click(
+			await screen.findByTestId("vocab-library-assign-course-course-a"),
+		);
+		await screen.findByTestId("vocab-library-deck-checkbox-lib-a-1");
+		expect(screen.queryByTestId("vocab-library-group-by-course")).toBeNull();
+		fireEvent.click(screen.getByTestId("vocab-library-confirm-btn"));
+
+		await waitFor(() =>
+			expect(
+				server.writes.filter(
+					(req) => req.path === "/api/kernel/vocab-library/clone",
+				),
+			).toMatchObject([
+				{
+					body: {
+						classId: "cl-1",
+						deckIds: ["lib-a-1"],
+						groupByCourse: false,
+					},
+				},
+			]),
+		);
+	});
+
 	it("supports Step 1 'Chọn cả khóa', groupByCourse toggle reset, race-condition sequence guard, disabled existing library decks, and outcome-unknown refresh + selection pruning", async () => {
 		const deferredSlowCourse: {
 			resolve?: (res: { status: number; body: unknown }) => void;
