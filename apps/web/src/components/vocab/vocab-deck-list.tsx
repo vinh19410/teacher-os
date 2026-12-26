@@ -516,7 +516,7 @@ export function VocabDeckList({
 	const [pickedClassId, setPickedClassId] = useState("");
 	const sourceClassId = effectiveSourceFilter.startsWith("class:")
 		? effectiveSourceFilter.slice("class:".length)
-		: null;
+		: undefined;
 	const authoringClassId = isHubMode
 		? isClassScoped
 			? (data.classes.find((cls) => cls.id === pickedClassId)?.id ??

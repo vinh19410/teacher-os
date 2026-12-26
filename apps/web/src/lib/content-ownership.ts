@@ -75,11 +75,14 @@ export function useCanEditContent(): (item: OwnedContent) => boolean {
 /**
  * Lớp mà nội dung mới của giáo viên đứng lớp được soạn cho: lớp của ngữ cảnh
  * hiện tại, hoặc lớp duy nhất họ dạy. Còn lại trả `undefined` để họ tự chọn.
+ * `null` nghĩa là nội dung gốc chỉ mình tác giả thấy; phần soạn thêm hay bản
+ * sao phải giữ như vậy, kể cả khi họ chỉ dạy một lớp.
  */
 export function defaultAuthoringClassId(
 	classes: readonly { id: string }[],
 	preferredClassId: string | null | undefined,
 ): string | undefined {
+	if (preferredClassId === null) return undefined;
 	const preferred = classes.find((cls) => cls.id === preferredClassId);
 	if (preferred) return preferred.id;
 	return classes.length === 1 ? classes[0]?.id : undefined;

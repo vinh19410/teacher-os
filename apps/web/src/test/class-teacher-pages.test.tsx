@@ -326,6 +326,74 @@ describe("own content", () => {
 		expect(button(/Đưa vào kho chung/)).toBeNull();
 	});
 
+	const privateToMe = ownership({ classId: null });
+	const createdPrompts = (server: KernelServer) =>
+		server.writes.filter(
+			(req) => req.method === "POST" && req.path === "/api/assignments/prompts",
+		);
+
+	it.each(["the bank", "the class page"])(
+		"keeps a copy of a class-less prompt class-less in %s",
+		async (place) => {
+			const server = await bank({
+				...(place === "the class page"
+					? { search: { view: "bank", classId: "cl-1" } }
+					: {}),
+				snapshot: classTeacherSnapshot({
+					assignmentPrompts: [promptRow({ ownership: privateToMe })],
+				}),
+			});
+			const list = await screen.findByRole("list", {
+				name: "Đề trong ngân hàng",
+			});
+			fireEvent.click(within(list).getByRole("button", { name: "Nhân bản" }));
+			await waitFor(() => expect(createdPrompts(server)).toHaveLength(1));
+			expect(createdPrompts(server)[0]?.body).not.toHaveProperty("classId");
+		},
+	);
+
+	it("copies a prompt of the shared bank into the only class", async () => {
+		const server = await bank({
+			snapshot: classTeacherSnapshot({ assignmentPrompts: [promptRow()] }),
+		});
+		const list = await screen.findByRole("list", {
+			name: "Đề trong ngân hàng",
+		});
+		fireEvent.click(within(list).getByRole("button", { name: "Nhân bản" }));
+		await waitFor(() => expect(createdPrompts(server)).toHaveLength(1));
+		expect(createdPrompts(server)[0]?.body).toMatchObject({ classId: "cl-1" });
+	});
+
+	it.each([
+		["class-less", null],
+		["class", "cl-1"],
+	])("writes a part of a %s test for the same readers", async (_, classId) => {
+		const server = await open("assignments/tests/$id.tsx", {
+			params: { id: "ts-mine" },
+			snapshot: classTeacherSnapshot({
+				assignmentTests: classTeacherSnapshot()
+					.assignmentTests.filter((test) => test.id === "ts-mine")
+					.map((test) => ({
+						...test,
+						skill: "speaking",
+						ownership: ownership({ classId }),
+					})),
+			}),
+		});
+		const create = await screen.findAllByRole("button", { name: "Soạn mới" });
+		// Ô thứ hai là Part 2, chỉ cần nhập các trường chữ thường.
+		if (create[1]) fireEvent.click(create[1]);
+		for (const field of ["title", "cueTopic"]) {
+			const input = document.getElementById(`assignment-field-${field}`);
+			if (!input) throw new Error(`Không thấy trường ${field}`);
+			fireEvent.change(input, { target: { value: "Describe a trip" } });
+		}
+		fireEvent.click(screen.getByRole("button", { name: "Lưu vào ngân hàng" }));
+		await waitFor(() => expect(createdPrompts(server)).toHaveLength(1));
+		const body = createdPrompts(server)[0]?.body as { classId?: string };
+		expect(body.classId ?? null).toBe(classId);
+	});
+
 	it("lets the center share a private prompt, then reloads the bank", async () => {
 		const server = await bank({
 			snapshot: classTeacherSnapshot({

@@ -511,7 +511,9 @@ function AssignmentBank({
 							...built.payload,
 							classId: defaultAuthoringClassId(
 								classes,
-								hubClassId ?? prompt.ownership?.classId,
+								prompt.ownership?.classId === null
+									? null
+									: (hubClassId ?? prompt.ownership?.classId),
 							),
 						}
 					: built.payload,
