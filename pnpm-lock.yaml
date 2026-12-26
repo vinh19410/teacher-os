@@ -791,6 +791,12 @@ importers:
       '@shadcn/react':
         specifier: ^0.2.1
         version: 0.2.1(@types/react@19.2.18)(react@19.2.8)
+      '@tanstack/react-query':
+        specifier: ^5.101.4
+        version: 5.101.4(react@19.2.8)
+      '@tanstack/react-router':
+        specifier: ^1.170.18
+        version: 1.170.29(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       '@teacher-os/api':
         specifier: workspace:*
         version: link:../api

@@ -1,15 +1,15 @@
 import type { FeedbackQuestionView } from "@teacher-os/api/feedback-contracts";
-import { Button } from "@teacher-os/ui/components/web-kit/button";
-import { MessageSquareText, RotateCcw, X } from "lucide-react";
-import { useDeferredValue, useId, useRef, useState } from "react";
-import { toast } from "sonner";
 import {
 	FeedbackFormFields,
 	type PreviewAnswerDraft,
 	validatePreviewAnswers,
-} from "@/components/feedback/feedback-form-fields";
-import { useFocusTrap } from "@/components/feedback/feedback-ui-utils";
-import { cn } from "@/lib/cn";
+} from "@teacher-os/ui/components/feedback/feedback-form-fields";
+import { useFocusTrap } from "@teacher-os/ui/components/feedback/feedback-ui-utils";
+import { Button } from "@teacher-os/ui/components/web-kit/button";
+import { cn } from "@teacher-os/ui/lib/utils";
+import { MessageSquareText, RotateCcw, X } from "lucide-react";
+import { useDeferredValue, useId, useRef, useState } from "react";
+import { toast } from "sonner";
 
 export interface FeedbackLivePreviewProps {
 	title: string;

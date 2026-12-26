@@ -3,9 +3,9 @@ import type {
 	StudentFeedbackAnswerInput,
 } from "@teacher-os/api/feedback-contracts";
 import { Textarea } from "@teacher-os/ui/components/web-kit/field";
+import { cn } from "@teacher-os/ui/lib/utils";
 import { Check, Star } from "lucide-react";
 import type { KeyboardEvent } from "react";
-import { cn } from "@/lib/cn";
 
 export type PreviewAnswerDraft =
 	| { type: "single_choice"; optionId: string }

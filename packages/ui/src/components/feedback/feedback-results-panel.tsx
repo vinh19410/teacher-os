@@ -6,25 +6,25 @@ import type {
 	AdminFeedbackTargetOrgItem,
 	FeedbackDispatchSource,
 } from "@teacher-os/api/feedback-contracts";
-import { Button } from "@teacher-os/ui/components/web-kit/button";
-import { Card, StatCard } from "@teacher-os/ui/components/web-kit/card";
-import { ChipFilter } from "@teacher-os/ui/components/web-kit/chip-filter";
-import { Input, Select } from "@teacher-os/ui/components/web-kit/field";
-import { ChevronDown, ChevronUp, Search, Star, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+	useAdminFeedbackResponses,
+	useAdminFeedbackSummary,
+	useAdminFeedbackTargetClasses,
+} from "@teacher-os/ui/components/feedback/feedback-api";
 import {
 	formatFeedbackDateTime,
 	formatViDecimal,
 	formatViPercentage,
 	QUESTION_TYPE_LABELS,
 	useIsDesktop,
-} from "@/components/feedback/feedback-ui-utils";
-import { cn } from "@/lib/cn";
-import {
-	useAdminFeedbackResponses,
-	useAdminFeedbackSummary,
-	useAdminFeedbackTargetClasses,
-} from "@/lib/repos/feedback";
+} from "@teacher-os/ui/components/feedback/feedback-ui-utils";
+import { Button } from "@teacher-os/ui/components/web-kit/button";
+import { Card, StatCard } from "@teacher-os/ui/components/web-kit/card";
+import { ChipFilter } from "@teacher-os/ui/components/web-kit/chip-filter";
+import { Input, Select } from "@teacher-os/ui/components/web-kit/field";
+import { cn } from "@teacher-os/ui/lib/utils";
+import { ChevronDown, ChevronUp, Search, Star, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export interface FeedbackResultsFiltersState {
 	orgId?: string;
@@ -38,7 +38,7 @@ export interface FeedbackResultsFiltersState {
 }
 
 export interface FeedbackResultsPanelProps {
-	form: AdminFeedbackFormDetail;
+	form: Pick<AdminFeedbackFormDetail, "id" | "questions">;
 	orgs: AdminFeedbackTargetOrgItem[];
 	filters: FeedbackResultsFiltersState;
 	onUpdateFilters: (patch: Partial<FeedbackResultsFiltersState>) => void;
@@ -539,7 +539,7 @@ export function FeedbackResultsPanel({
 									});
 								}
 							}}
-							ariaLabel="Lọc theo nguồn trigger"
+							ariaLabel="Lọc theo cách gửi"
 						/>
 					</div>
 				</div>

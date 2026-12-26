@@ -10,22 +10,22 @@ import {
 	type FeedbackRuleClassType,
 	type FeedbackTriggerType,
 } from "@teacher-os/api/feedback-contracts";
-import { Button } from "@teacher-os/ui/components/web-kit/button";
-import { Field, Input, Select } from "@teacher-os/ui/components/web-kit/field";
-import { Check, Plus, Search, X } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
-import {
-	CLASS_TYPE_LABELS,
-	feedbackErrorMessage,
-	useFocusTrap,
-} from "@/components/feedback/feedback-ui-utils";
-import { cn } from "@/lib/cn";
 import {
 	useAdminFeedbackTargetClasses,
 	useCreateAdminFeedbackRulesBatchMutation,
 	useUpdateAdminFeedbackRuleMutation,
-} from "@/lib/repos/feedback";
+} from "@teacher-os/ui/components/feedback/feedback-api";
+import {
+	CLASS_TYPE_LABELS,
+	feedbackErrorMessage,
+	useFocusTrap,
+} from "@teacher-os/ui/components/feedback/feedback-ui-utils";
+import { Button } from "@teacher-os/ui/components/web-kit/button";
+import { Field, Input, Select } from "@teacher-os/ui/components/web-kit/field";
+import { cn } from "@teacher-os/ui/lib/utils";
+import { Check, Plus, Search, X } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 
 const QUICK_MILESTONES = [3, 10, 20, 30] as const;
 

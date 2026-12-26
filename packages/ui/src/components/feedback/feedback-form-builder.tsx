@@ -14,6 +14,11 @@ import {
 	hasDisallowedMultiLineControlChars,
 	hasFeedbackControlOrBidiChars,
 } from "@teacher-os/api/feedback-contracts";
+import { FeedbackLivePreview } from "@teacher-os/ui/components/feedback/feedback-live-preview";
+import {
+	QUESTION_TYPE_LABELS,
+	useMediaQuery,
+} from "@teacher-os/ui/components/feedback/feedback-ui-utils";
 import { Button } from "@teacher-os/ui/components/web-kit/button";
 import { Card } from "@teacher-os/ui/components/web-kit/card";
 import {
@@ -22,6 +27,7 @@ import {
 	Select,
 	Textarea,
 } from "@teacher-os/ui/components/web-kit/field";
+import { cn } from "@teacher-os/ui/lib/utils";
 import {
 	AlertTriangle,
 	ArrowDown,
@@ -35,12 +41,6 @@ import {
 	X,
 } from "lucide-react";
 import { useRef, useState } from "react";
-import { FeedbackLivePreview } from "@/components/feedback/feedback-live-preview";
-import {
-	QUESTION_TYPE_LABELS,
-	useMediaQuery,
-} from "@/components/feedback/feedback-ui-utils";
-import { cn } from "@/lib/cn";
 
 export interface FeedbackDraftQuestion {
 	id: string;

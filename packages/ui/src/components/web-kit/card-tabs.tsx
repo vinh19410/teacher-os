@@ -1,5 +1,5 @@
+import { cn } from "@teacher-os/ui/lib/utils";
 import { type KeyboardEvent, useRef } from "react";
-import { cn } from "@/lib/cn";
 
 /**
  * Tab nhỏ dùng chung cho các thẻ (#424 Task 3.1) — tổng quát hóa pattern

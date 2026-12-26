@@ -37,6 +37,7 @@ vi.mock("sonner", () => ({
 	},
 }));
 
+import { FeedbackTestClient } from "./feedback-test-client";
 import { ManualTriggerModal } from "./manual-trigger-modal";
 
 const ACTIVE_FORM: AdminFeedbackFormListItem = {
@@ -57,8 +58,8 @@ const ACTIVE_FORM: AdminFeedbackFormListItem = {
 	totalDispatches: 0,
 	responseCount: 0,
 	responseRate: 0,
-	createdByEmail: "admin@msmy.io.vn",
-	updatedByEmail: "admin@msmy.io.vn",
+	createdByEmail: "admin@test.local",
+	updatedByEmail: "admin@test.local",
 	createdAt: "2026-12-18T00:00:00.000Z",
 	updatedAt: "2026-12-18T00:00:00.000Z",
 };
@@ -220,7 +221,7 @@ describe("ManualTriggerModal", () => {
 							dismissedCount: 0,
 							cancelledCount: 0,
 							totalDispatches: 18,
-							triggeredByEmail: "admin@msmy.io.vn",
+							triggeredByEmail: "admin@test.local",
 							createdAt: "2026-12-18T00:00:00.000Z",
 						},
 					});
@@ -237,13 +238,15 @@ describe("ManualTriggerModal", () => {
 		act(() => {
 			root.render(
 				<QueryClientProvider client={qc}>
-					<ManualTriggerModal
-						open
-						preselectedForm={ACTIVE_FORM}
-						orgs={ORGS}
-						onClose={onClose}
-						onSuccess={onSuccess}
-					/>
+					<FeedbackTestClient>
+						<ManualTriggerModal
+							open
+							preselectedForm={ACTIVE_FORM}
+							orgs={ORGS}
+							onClose={onClose}
+							onSuccess={onSuccess}
+						/>
+					</FeedbackTestClient>
 				</QueryClientProvider>,
 			);
 		});
@@ -444,7 +447,7 @@ describe("ManualTriggerModal", () => {
 						dismissedCount: 0,
 						cancelledCount: 0,
 						totalDispatches: 2,
-						triggeredByEmail: "admin@msmy.io.vn",
+						triggeredByEmail: "admin@test.local",
 						createdAt: "2026-12-18T00:00:00.000Z",
 					},
 				});
@@ -458,12 +461,14 @@ describe("ManualTriggerModal", () => {
 		act(() => {
 			root.render(
 				<QueryClientProvider client={qc}>
-					<ManualTriggerModal
-						open
-						preselectedForm={ACTIVE_FORM}
-						orgs={ORGS}
-						onClose={vi.fn()}
-					/>
+					<FeedbackTestClient>
+						<ManualTriggerModal
+							open
+							preselectedForm={ACTIVE_FORM}
+							orgs={ORGS}
+							onClose={vi.fn()}
+						/>
+					</FeedbackTestClient>
 				</QueryClientProvider>,
 			);
 		});
@@ -665,7 +670,7 @@ describe("ManualTriggerModal", () => {
 						dismissedCount: 0,
 						cancelledCount: 0,
 						totalDispatches: 5,
-						triggeredByEmail: "admin@msmy.io.vn",
+						triggeredByEmail: "admin@test.local",
 						createdAt: "2026-12-18T00:00:00.000Z",
 					},
 				});
@@ -679,12 +684,14 @@ describe("ManualTriggerModal", () => {
 		act(() => {
 			root.render(
 				<QueryClientProvider client={qc}>
-					<ManualTriggerModal
-						open
-						preselectedForm={ACTIVE_FORM}
-						orgs={ORGS}
-						onClose={vi.fn()}
-					/>
+					<FeedbackTestClient>
+						<ManualTriggerModal
+							open
+							preselectedForm={ACTIVE_FORM}
+							orgs={ORGS}
+							onClose={vi.fn()}
+						/>
+					</FeedbackTestClient>
 				</QueryClientProvider>,
 			);
 		});

@@ -6,7 +6,12 @@ import {
 	type FeedbackQuestionType,
 	type FeedbackRuleClassType,
 } from "@teacher-os/api/feedback-contracts";
+import {
+	isFeedbackRequestError,
+	useFeedbackClient,
+} from "@teacher-os/ui/components/feedback/feedback-client";
 import { Button } from "@teacher-os/ui/components/web-kit/button";
+import { cn } from "@teacher-os/ui/lib/utils";
 import { X } from "lucide-react";
 import {
 	type ReactNode,
@@ -16,8 +21,20 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { cn } from "@/lib/cn";
-import { HttpError } from "@/lib/query-client";
+
+/** Khung trang; khu chủ trung tâm đã có lề sẵn trong vỏ ứng dụng. */
+export function useFeedbackPageClass(): string {
+	const { scope } = useFeedbackClient();
+	return cn(
+		"mx-auto flex w-full max-w-7xl flex-col gap-5",
+		scope === "platform" && "p-4 md:p-6",
+	);
+}
+
+/** Chữ trên nút gửi tay ngay một biểu mẫu. */
+export function useSendNowLabel(): string {
+	return useFeedbackClient().scope === "platform" ? "Trigger ngay" : "Gửi ngay";
+}
 
 export const FORM_STATUS_LABELS: Record<FeedbackFormStatus, string> = {
 	draft: "Nháp",
@@ -227,7 +244,7 @@ export function formatViPercentage(value: number): string {
 }
 
 export function feedbackErrorMessage(err: unknown, fallback: string): string {
-	if (err instanceof HttpError) {
+	if (isFeedbackRequestError(err)) {
 		switch (err.code) {
 			case FEEDBACK_ERROR_CODES.FORM_EMPTY_QUESTIONS:
 				return "Form cần ít nhất 1 câu hỏi hợp lệ trước khi kích hoạt.";

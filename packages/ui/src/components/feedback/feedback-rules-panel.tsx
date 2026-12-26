@@ -3,22 +3,22 @@ import type {
 	AdminFeedbackRuleView,
 	AdminFeedbackTargetOrgItem,
 } from "@teacher-os/api/feedback-contracts";
-import { Button } from "@teacher-os/ui/components/web-kit/button";
-import { Card } from "@teacher-os/ui/components/web-kit/card";
-import { AlertTriangle, Info, Pencil, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
-import { toast } from "sonner";
-import { AutoTriggerRuleDialog } from "@/components/feedback/auto-trigger-rule-dialog";
+import { AutoTriggerRuleDialog } from "@teacher-os/ui/components/feedback/auto-trigger-rule-dialog";
+import {
+	useDeleteAdminFeedbackRuleMutation,
+	useUpdateAdminFeedbackRuleMutation,
+} from "@teacher-os/ui/components/feedback/feedback-api";
 import {
 	buildRuleScopeLabel,
 	buildRuleTriggerLabel,
 	feedbackErrorMessage,
-} from "@/components/feedback/feedback-ui-utils";
-import { cn } from "@/lib/cn";
-import {
-	useDeleteAdminFeedbackRuleMutation,
-	useUpdateAdminFeedbackRuleMutation,
-} from "@/lib/repos/feedback";
+} from "@teacher-os/ui/components/feedback/feedback-ui-utils";
+import { Button } from "@teacher-os/ui/components/web-kit/button";
+import { Card } from "@teacher-os/ui/components/web-kit/card";
+import { cn } from "@teacher-os/ui/lib/utils";
+import { AlertTriangle, Info, Pencil, Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
 
 export interface FeedbackRulesPanelProps {
 	form: AdminFeedbackFormDetail;

@@ -22,6 +22,7 @@ vi.mock("sonner", () => ({
 }));
 
 import { AutoTriggerRuleDialog } from "./auto-trigger-rule-dialog";
+import { FeedbackTestClient } from "./feedback-test-client";
 
 const FORM: AdminFeedbackFormDetail = {
 	id: "form-1",
@@ -41,8 +42,8 @@ const FORM: AdminFeedbackFormDetail = {
 	totalDispatches: 0,
 	responseCount: 0,
 	responseRate: 0,
-	createdByEmail: "admin@msmy.io.vn",
-	updatedByEmail: "admin@msmy.io.vn",
+	createdByEmail: "admin@test.local",
+	updatedByEmail: "admin@test.local",
 	createdAt: "2026-12-18T00:00:00.000Z",
 	updatedAt: "2026-12-18T00:00:00.000Z",
 	questions: [],
@@ -158,14 +159,16 @@ describe("AutoTriggerRuleDialog", () => {
 		act(() => {
 			root.render(
 				<QueryClientProvider client={qc}>
-					<AutoTriggerRuleDialog
-						open
-						form={FORM}
-						editingRule={null}
-						existingRules={[]}
-						orgs={ORGS}
-						onClose={onClose}
-					/>
+					<FeedbackTestClient>
+						<AutoTriggerRuleDialog
+							open
+							form={FORM}
+							editingRule={null}
+							existingRules={[]}
+							orgs={ORGS}
+							onClose={onClose}
+						/>
+					</FeedbackTestClient>
 				</QueryClientProvider>,
 			);
 		});

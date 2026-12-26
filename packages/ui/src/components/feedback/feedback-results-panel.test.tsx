@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
 import { FeedbackResultsPanel } from "./feedback-results-panel";
+import { FeedbackTestClient } from "./feedback-test-client";
 
 const FORM: AdminFeedbackFormDetail = {
 	id: "form-1",
@@ -35,8 +36,8 @@ const FORM: AdminFeedbackFormDetail = {
 	totalDispatches: 13,
 	responseCount: 10,
 	responseRate: 76.9,
-	createdByEmail: "admin@msmy.io.vn",
-	updatedByEmail: "admin@msmy.io.vn",
+	createdByEmail: "admin@test.local",
+	updatedByEmail: "admin@test.local",
 	createdAt: "2026-12-18T00:00:00.000Z",
 	updatedAt: "2026-12-18T00:00:00.000Z",
 	questions: [
@@ -252,12 +253,14 @@ describe("FeedbackResultsPanel", () => {
 		act(() => {
 			root.render(
 				<QueryClientProvider client={qc}>
-					<FeedbackResultsPanel
-						form={FORM}
-						orgs={orgs}
-						filters={{ source: "all" }}
-						onUpdateFilters={vi.fn()}
-					/>
+					<FeedbackTestClient>
+						<FeedbackResultsPanel
+							form={FORM}
+							orgs={orgs}
+							filters={{ source: "all" }}
+							onUpdateFilters={vi.fn()}
+						/>
+					</FeedbackTestClient>
 				</QueryClientProvider>,
 			);
 		});

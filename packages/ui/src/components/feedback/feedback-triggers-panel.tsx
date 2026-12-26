@@ -4,6 +4,19 @@ import type {
 	AdminFeedbackFormDetail,
 	AdminFeedbackTargetOrgItem,
 } from "@teacher-os/api/feedback-contracts";
+import {
+	useAdminFeedbackBatches,
+	useAdminFeedbackDispatches,
+	useCancelAdminFeedbackBatchMutation,
+} from "@teacher-os/ui/components/feedback/feedback-api";
+import {
+	ConfirmActionDialog,
+	DispatchStatusBadge,
+	feedbackErrorMessage,
+	formatFeedbackDateTime,
+	useIsDesktop,
+} from "@teacher-os/ui/components/feedback/feedback-ui-utils";
+import { ManualTriggerModal } from "@teacher-os/ui/components/feedback/manual-trigger-modal";
 import { Button } from "@teacher-os/ui/components/web-kit/button";
 import { Card } from "@teacher-os/ui/components/web-kit/card";
 import { ChipFilter } from "@teacher-os/ui/components/web-kit/chip-filter";
@@ -11,19 +24,6 @@ import { Input } from "@teacher-os/ui/components/web-kit/field";
 import { Ban, ChevronDown, ChevronUp, Search, Send } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import {
-	ConfirmActionDialog,
-	DispatchStatusBadge,
-	feedbackErrorMessage,
-	formatFeedbackDateTime,
-	useIsDesktop,
-} from "@/components/feedback/feedback-ui-utils";
-import { ManualTriggerModal } from "@/components/feedback/manual-trigger-modal";
-import {
-	useAdminFeedbackBatches,
-	useAdminFeedbackDispatches,
-	useCancelAdminFeedbackBatchMutation,
-} from "@/lib/repos/feedback";
 
 type SourceFilter = "Tất cả" | "Thủ công" | "Tự động";
 

@@ -28,9 +28,15 @@ import type {
 	FeedbackDispatchStatus,
 	FeedbackFormStatus,
 } from "@teacher-os/api/feedback-contracts";
-import { apiJson } from "@/lib/api";
+import {
+	type FeedbackClient,
+	useFeedbackClient,
+} from "@teacher-os/ui/components/feedback/feedback-client";
 
 export const ADMIN_FEEDBACK_KEY = ["admin", "feedback"] as const;
+
+/** Học viên trả lời bất cứ lúc nào, nên số liệu không được coi là mới mãi. */
+const STALE_TIME_MS = 60_000;
 
 export interface AdminFeedbackListParams {
 	status?: "all" | FeedbackFormStatus;
@@ -77,6 +83,7 @@ function buildSearchParams(
 }
 
 export async function fetchAdminFeedbackForms(
+	client: FeedbackClient,
 	params: AdminFeedbackListParams = {},
 ): Promise<AdminFeedbackListResponse> {
 	const qs = buildSearchParams({
@@ -87,43 +94,49 @@ export async function fetchAdminFeedbackForms(
 		page: params.page,
 		pageSize: params.pageSize,
 	});
-	return apiJson<AdminFeedbackListResponse>(`/api/admin/feedback/forms${qs}`);
+	return client.request<AdminFeedbackListResponse>(`/forms${qs}`);
 }
 
 export function adminFeedbackFormsQueryOptions(
+	client: FeedbackClient,
 	params: AdminFeedbackListParams = {},
 ) {
 	return queryOptions({
 		queryKey: [...ADMIN_FEEDBACK_KEY, "forms", params] as const,
-		queryFn: () => fetchAdminFeedbackForms(params),
+		staleTime: STALE_TIME_MS,
+		queryFn: () => fetchAdminFeedbackForms(client, params),
 		placeholderData: keepPreviousData,
 	});
 }
 
 export function useAdminFeedbackForms(params: AdminFeedbackListParams = {}) {
-	return useQuery(adminFeedbackFormsQueryOptions(params));
+	const client = useFeedbackClient();
+	return useQuery(adminFeedbackFormsQueryOptions(client, params));
 }
 
-export async function fetchAdminFeedbackFormCounts(params: {
-	orgId?: string;
-	q?: string;
-}): Promise<AdminFeedbackStatusCounts> {
+export async function fetchAdminFeedbackFormCounts(
+	client: FeedbackClient,
+	params: {
+		orgId?: string;
+		q?: string;
+	},
+): Promise<AdminFeedbackStatusCounts> {
 	const [draftRes, activeRes, archivedRes] = await Promise.all([
-		fetchAdminFeedbackForms({
+		fetchAdminFeedbackForms(client, {
 			status: "draft",
 			orgId: params.orgId,
 			q: params.q,
 			page: 1,
 			pageSize: 1,
 		}),
-		fetchAdminFeedbackForms({
+		fetchAdminFeedbackForms(client, {
 			status: "active",
 			orgId: params.orgId,
 			q: params.q,
 			page: 1,
 			pageSize: 1,
 		}),
-		fetchAdminFeedbackForms({
+		fetchAdminFeedbackForms(client, {
 			status: "archived",
 			orgId: params.orgId,
 			q: params.q,
@@ -143,17 +156,25 @@ export function useAdminFeedbackFormCounts(params: {
 	orgId?: string;
 	q?: string;
 }) {
+	const client = useFeedbackClient();
 	return useQuery({
 		queryKey: [...ADMIN_FEEDBACK_KEY, "form-counts", params] as const,
-		queryFn: () => fetchAdminFeedbackFormCounts(params),
+		staleTime: STALE_TIME_MS,
+		queryFn: () => fetchAdminFeedbackFormCounts(client, params),
 	});
 }
 
 export function useAdminFeedbackActiveForms(enabled = true) {
+	const client = useFeedbackClient();
 	return useQuery({
 		queryKey: [...ADMIN_FEEDBACK_KEY, "forms", "active-list"] as const,
+		staleTime: STALE_TIME_MS,
 		queryFn: () =>
-			fetchAdminFeedbackForms({ status: "active", page: 1, pageSize: 100 }),
+			fetchAdminFeedbackForms(client, {
+				status: "active",
+				page: 1,
+				pageSize: 100,
+			}),
 		enabled,
 	});
 }
@@ -163,26 +184,36 @@ export interface AdminFeedbackFormDetailResponse {
 	rules: AdminFeedbackRuleView[];
 }
 
-export function adminFeedbackFormDetailQueryOptions(formId: string) {
+export function adminFeedbackFormDetailQueryOptions(
+	client: FeedbackClient,
+	formId: string,
+) {
 	return queryOptions({
 		queryKey: [...ADMIN_FEEDBACK_KEY, "form", formId] as const,
+		staleTime: STALE_TIME_MS,
 		queryFn: () =>
-			apiJson<AdminFeedbackFormDetailResponse>(
-				`/api/admin/feedback/forms/${encodeURIComponent(formId)}`,
+			client.request<AdminFeedbackFormDetailResponse>(
+				`/forms/${encodeURIComponent(formId)}`,
 			),
 	});
 }
 
 export function useAdminFeedbackFormDetail(formId: string) {
-	return useQuery(adminFeedbackFormDetailQueryOptions(formId));
+	return useQuery(
+		adminFeedbackFormDetailQueryOptions(useFeedbackClient(), formId),
+	);
 }
 
+/** Chỉ nền tảng chọn được trung tâm; ở khu chủ trung tâm danh sách luôn rỗng. */
 export function useAdminFeedbackTargetOrgs(q?: string) {
+	const client = useFeedbackClient();
 	return useQuery({
+		enabled: client.scope === "platform",
 		queryKey: [...ADMIN_FEEDBACK_KEY, "targets", "orgs", q ?? ""] as const,
+		staleTime: STALE_TIME_MS,
 		queryFn: () =>
-			apiJson<{ items: AdminFeedbackTargetOrgItem[] }>(
-				`/api/admin/feedback/targets/orgs${buildSearchParams({ q })}`,
+			client.request<{ items: AdminFeedbackTargetOrgItem[] }>(
+				`/targets/orgs${buildSearchParams({ q })}`,
 			),
 	});
 }
@@ -197,16 +228,18 @@ export function useAdminFeedbackTargetClasses(
 	},
 	enabled = true,
 ) {
+	const client = useFeedbackClient();
 	return useQuery({
 		queryKey: [...ADMIN_FEEDBACK_KEY, "targets", "classes", params] as const,
+		staleTime: STALE_TIME_MS,
 		queryFn: () =>
-			apiJson<{
+			client.request<{
 				items: AdminFeedbackTargetClassItem[];
 				total: number;
 				page: number;
 				pageSize: number;
 			}>(
-				`/api/admin/feedback/targets/classes${buildSearchParams({
+				`/targets/classes${buildSearchParams({
 					orgId: params.orgId,
 					status: params.status,
 					q: params.q,
@@ -229,16 +262,18 @@ export function useAdminFeedbackTargetStudents(
 	},
 	enabled = true,
 ) {
+	const client = useFeedbackClient();
 	return useQuery({
 		queryKey: [...ADMIN_FEEDBACK_KEY, "targets", "students", params] as const,
+		staleTime: STALE_TIME_MS,
 		queryFn: () =>
-			apiJson<{
+			client.request<{
 				items: AdminFeedbackTargetStudentItem[];
 				total: number;
 				page: number;
 				pageSize: number;
 			}>(
-				`/api/admin/feedback/targets/students${buildSearchParams({
+				`/targets/students${buildSearchParams({
 					orgId: params.orgId,
 					classId: params.classId,
 					q: params.q,
@@ -260,16 +295,18 @@ export function useAdminFeedbackBatches(
 	},
 	enabled = true,
 ) {
+	const client = useFeedbackClient();
 	return useQuery({
 		queryKey: [...ADMIN_FEEDBACK_KEY, "batches", params] as const,
+		staleTime: STALE_TIME_MS,
 		queryFn: () =>
-			apiJson<{
+			client.request<{
 				items: AdminFeedbackBatchView[];
 				total: number;
 				page: number;
 				pageSize: number;
 			}>(
-				`/api/admin/feedback/batches${buildSearchParams({
+				`/batches${buildSearchParams({
 					formId: params.formId,
 					orgId: params.orgId,
 					page: params.page,
@@ -295,16 +332,18 @@ export function useAdminFeedbackDispatches(
 	},
 	enabled = true,
 ) {
+	const client = useFeedbackClient();
 	return useQuery({
 		queryKey: [...ADMIN_FEEDBACK_KEY, "dispatches", params] as const,
+		staleTime: STALE_TIME_MS,
 		queryFn: () =>
-			apiJson<{
+			client.request<{
 				items: AdminFeedbackDispatchView[];
 				total: number;
 				page: number;
 				pageSize: number;
 			}>(
-				`/api/admin/feedback/dispatches${buildSearchParams({
+				`/dispatches${buildSearchParams({
 					formId: params.formId,
 					batchId: params.batchId,
 					orgId: params.orgId,
@@ -332,24 +371,24 @@ export function useAdminFeedbackSummary(
 	filters: AdminFeedbackAnalyticsFilters,
 	enabled = true,
 ) {
+	const client = useFeedbackClient();
 	return useQuery({
 		queryKey: [...ADMIN_FEEDBACK_KEY, "summary", formId, filters] as const,
+		staleTime: STALE_TIME_MS,
 		queryFn: () =>
-			apiJson<AdminFeedbackSummaryResponse>(
-				`/api/admin/feedback/forms/${encodeURIComponent(formId)}/summary${buildSearchParams(
-					{
-						orgId: filters.orgId,
-						classId: filters.classId,
-						source:
-							filters.source && filters.source !== "all"
-								? filters.source
-								: undefined,
-						batchId: filters.batchId,
-						q: filters.q,
-						from: filters.from,
-						to: filters.to,
-					},
-				)}`,
+			client.request<AdminFeedbackSummaryResponse>(
+				`/forms/${encodeURIComponent(formId)}/summary${buildSearchParams({
+					orgId: filters.orgId,
+					classId: filters.classId,
+					source:
+						filters.source && filters.source !== "all"
+							? filters.source
+							: undefined,
+					batchId: filters.batchId,
+					q: filters.q,
+					from: filters.from,
+					to: filters.to,
+				})}`,
 			),
 		enabled,
 		placeholderData: keepPreviousData,
@@ -361,31 +400,31 @@ export function useAdminFeedbackResponses(
 	filters: AdminFeedbackAnalyticsFilters & { page?: number; pageSize?: number },
 	enabled = true,
 ) {
+	const client = useFeedbackClient();
 	return useQuery({
 		queryKey: [...ADMIN_FEEDBACK_KEY, "responses", formId, filters] as const,
+		staleTime: STALE_TIME_MS,
 		queryFn: () =>
-			apiJson<{
+			client.request<{
 				items: AdminFeedbackResponseListItem[];
 				total: number;
 				page: number;
 				pageSize: number;
 			}>(
-				`/api/admin/feedback/forms/${encodeURIComponent(formId)}/responses${buildSearchParams(
-					{
-						orgId: filters.orgId,
-						classId: filters.classId,
-						source:
-							filters.source && filters.source !== "all"
-								? filters.source
-								: undefined,
-						batchId: filters.batchId,
-						q: filters.q,
-						from: filters.from,
-						to: filters.to,
-						page: filters.page,
-						pageSize: filters.pageSize,
-					},
-				)}`,
+				`/forms/${encodeURIComponent(formId)}/responses${buildSearchParams({
+					orgId: filters.orgId,
+					classId: filters.classId,
+					source:
+						filters.source && filters.source !== "all"
+							? filters.source
+							: undefined,
+					batchId: filters.batchId,
+					q: filters.q,
+					from: filters.from,
+					to: filters.to,
+					page: filters.page,
+					pageSize: filters.pageSize,
+				})}`,
 			),
 		enabled,
 		placeholderData: keepPreviousData,
@@ -394,65 +433,72 @@ export function useAdminFeedbackResponses(
 
 // --- API mutations ---
 
+/** Trung tâm không gửi `orgId`: máy chủ lấy từ phiên và từ chối body có trường đó. */
+function jsonBody(
+	client: FeedbackClient,
+	method: "POST" | "PUT" | "PATCH",
+	input: object,
+): RequestInit {
+	const { orgId, ...body } = input as { orgId?: unknown };
+	return {
+		method,
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(
+			client.scope === "platform" && orgId !== undefined
+				? { ...body, orgId }
+				: body,
+		),
+	};
+}
+
 export async function createAdminFeedbackForm(
+	client: FeedbackClient,
 	input: AdminFeedbackFormCreateInput,
 ): Promise<{ form: AdminFeedbackFormDetail }> {
-	return apiJson<{ form: AdminFeedbackFormDetail }>(
-		"/api/admin/feedback/forms",
-		{
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify(input),
-		},
+	return client.request<{ form: AdminFeedbackFormDetail }>(
+		"/forms",
+		jsonBody(client, "POST", input),
 	);
 }
 
 export async function updateAdminFeedbackForm(
+	client: FeedbackClient,
 	formId: string,
 	input: AdminFeedbackFormUpdateInput,
 ): Promise<{ form: AdminFeedbackFormDetail }> {
-	return apiJson<{ form: AdminFeedbackFormDetail }>(
-		`/api/admin/feedback/forms/${encodeURIComponent(formId)}`,
-		{
-			method: "PUT",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify(input),
-		},
+	return client.request<{ form: AdminFeedbackFormDetail }>(
+		`/forms/${encodeURIComponent(formId)}`,
+		jsonBody(client, "PUT", input),
 	);
 }
 
 export async function duplicateAdminFeedbackForm(
+	client: FeedbackClient,
 	formId: string,
 ): Promise<{ form: AdminFeedbackFormDetail }> {
-	return apiJson<{ form: AdminFeedbackFormDetail }>(
-		`/api/admin/feedback/forms/${encodeURIComponent(formId)}/duplicate`,
-		{
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({}),
-		},
+	return client.request<{ form: AdminFeedbackFormDetail }>(
+		`/forms/${encodeURIComponent(formId)}/duplicate`,
+		jsonBody(client, "POST", {}),
 	);
 }
 
 export async function patchAdminFeedbackFormStatus(
+	client: FeedbackClient,
 	formId: string,
 	status: FeedbackFormStatus,
 ): Promise<{ form: AdminFeedbackFormDetail }> {
-	return apiJson<{ form: AdminFeedbackFormDetail }>(
-		`/api/admin/feedback/forms/${encodeURIComponent(formId)}/status`,
-		{
-			method: "PATCH",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ status }),
-		},
+	return client.request<{ form: AdminFeedbackFormDetail }>(
+		`/forms/${encodeURIComponent(formId)}/status`,
+		jsonBody(client, "PATCH", { status }),
 	);
 }
 
 export async function deleteAdminFeedbackForm(
+	client: FeedbackClient,
 	formId: string,
 ): Promise<{ deleted: boolean; id: string }> {
-	return apiJson<{ deleted: boolean; id: string }>(
-		`/api/admin/feedback/forms/${encodeURIComponent(formId)}`,
+	return client.request<{ deleted: boolean; id: string }>(
+		`/forms/${encodeURIComponent(formId)}`,
 		{
 			method: "DELETE",
 		},
@@ -460,52 +506,44 @@ export async function deleteAdminFeedbackForm(
 }
 
 export async function createAdminFeedbackRule(
+	client: FeedbackClient,
 	formId: string,
 	input: AdminFeedbackRuleCreateInput,
 ): Promise<{ rule: AdminFeedbackRuleView }> {
-	return apiJson<{ rule: AdminFeedbackRuleView }>(
-		`/api/admin/feedback/forms/${encodeURIComponent(formId)}/rules`,
-		{
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify(input),
-		},
+	return client.request<{ rule: AdminFeedbackRuleView }>(
+		`/forms/${encodeURIComponent(formId)}/rules`,
+		jsonBody(client, "POST", input),
 	);
 }
 
 export async function createAdminFeedbackRulesBatch(
+	client: FeedbackClient,
 	formId: string,
 	input: AdminFeedbackRuleBatchCreateInput,
 ): Promise<AdminFeedbackRuleBatchCreateResponse> {
-	return apiJson<AdminFeedbackRuleBatchCreateResponse>(
-		`/api/admin/feedback/forms/${encodeURIComponent(formId)}/rules/batch`,
-		{
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify(input),
-		},
+	return client.request<AdminFeedbackRuleBatchCreateResponse>(
+		`/forms/${encodeURIComponent(formId)}/rules/batch`,
+		jsonBody(client, "POST", input),
 	);
 }
 
 export async function updateAdminFeedbackRule(
+	client: FeedbackClient,
 	ruleId: string,
 	input: AdminFeedbackRuleUpdateInput,
 ): Promise<{ rule: AdminFeedbackRuleView }> {
-	return apiJson<{ rule: AdminFeedbackRuleView }>(
-		`/api/admin/feedback/rules/${encodeURIComponent(ruleId)}`,
-		{
-			method: "PATCH",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify(input),
-		},
+	return client.request<{ rule: AdminFeedbackRuleView }>(
+		`/rules/${encodeURIComponent(ruleId)}`,
+		jsonBody(client, "PATCH", input),
 	);
 }
 
 export async function deleteAdminFeedbackRule(
+	client: FeedbackClient,
 	ruleId: string,
 ): Promise<{ deleted: boolean; id: string }> {
-	return apiJson<{ deleted: boolean; id: string }>(
-		`/api/admin/feedback/rules/${encodeURIComponent(ruleId)}`,
+	return client.request<{ deleted: boolean; id: string }>(
+		`/rules/${encodeURIComponent(ruleId)}`,
 		{
 			method: "DELETE",
 		},
@@ -513,43 +551,33 @@ export async function deleteAdminFeedbackRule(
 }
 
 export async function previewAdminFeedbackManualTrigger(
+	client: FeedbackClient,
 	input: Omit<AdminFeedbackManualTriggerInput, "dryRun">,
 	signal?: AbortSignal,
 ): Promise<{ preview: AdminFeedbackManualDryRunPreview }> {
-	return apiJson<{ preview: AdminFeedbackManualDryRunPreview }>(
-		"/api/admin/feedback/triggers/manual",
-		{
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ ...input, dryRun: true }),
-			signal,
-		},
+	return client.request<{ preview: AdminFeedbackManualDryRunPreview }>(
+		"/triggers/manual",
+		{ ...jsonBody(client, "POST", { ...input, dryRun: true }), signal },
 	);
 }
 
 export async function executeAdminFeedbackManualTrigger(
+	client: FeedbackClient,
 	input: Omit<AdminFeedbackManualTriggerInput, "dryRun">,
 ): Promise<{ batch: AdminFeedbackBatchView }> {
-	return apiJson<{ batch: AdminFeedbackBatchView }>(
-		"/api/admin/feedback/triggers/manual",
-		{
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ ...input, dryRun: false }),
-		},
+	return client.request<{ batch: AdminFeedbackBatchView }>(
+		"/triggers/manual",
+		jsonBody(client, "POST", { ...input, dryRun: false }),
 	);
 }
 
 export async function cancelAdminFeedbackBatch(
+	client: FeedbackClient,
 	batchId: string,
 ): Promise<{ batchId: string; cancelledCount: number }> {
-	return apiJson<{ batchId: string; cancelledCount: number }>(
-		`/api/admin/feedback/batches/${encodeURIComponent(batchId)}/cancel`,
-		{
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({}),
-		},
+	return client.request<{ batchId: string; cancelledCount: number }>(
+		`/batches/${encodeURIComponent(batchId)}/cancel`,
+		jsonBody(client, "POST", {}),
 	);
 }
 
@@ -562,32 +590,36 @@ export function useInvalidateAdminFeedback() {
 }
 
 export function useCreateAdminFeedbackFormMutation() {
+	const client = useFeedbackClient();
 	const invalidate = useInvalidateAdminFeedback();
 	return useMutation({
 		mutationFn: (input: AdminFeedbackFormCreateInput) =>
-			createAdminFeedbackForm(input),
+			createAdminFeedbackForm(client, input),
 		onSuccess: () => invalidate(),
 	});
 }
 
 export function useUpdateAdminFeedbackFormMutation(formId: string) {
+	const client = useFeedbackClient();
 	const invalidate = useInvalidateAdminFeedback();
 	return useMutation({
 		mutationFn: (input: AdminFeedbackFormUpdateInput) =>
-			updateAdminFeedbackForm(formId, input),
+			updateAdminFeedbackForm(client, formId, input),
 		onSuccess: () => invalidate(),
 	});
 }
 
 export function useDuplicateAdminFeedbackFormMutation() {
+	const client = useFeedbackClient();
 	const invalidate = useInvalidateAdminFeedback();
 	return useMutation({
-		mutationFn: (formId: string) => duplicateAdminFeedbackForm(formId),
+		mutationFn: (formId: string) => duplicateAdminFeedbackForm(client, formId),
 		onSuccess: () => invalidate(),
 	});
 }
 
 export function usePatchAdminFeedbackFormStatusMutation() {
+	const client = useFeedbackClient();
 	const invalidate = useInvalidateAdminFeedback();
 	return useMutation({
 		mutationFn: ({
@@ -596,29 +628,32 @@ export function usePatchAdminFeedbackFormStatusMutation() {
 		}: {
 			formId: string;
 			status: FeedbackFormStatus;
-		}) => patchAdminFeedbackFormStatus(formId, status),
+		}) => patchAdminFeedbackFormStatus(client, formId, status),
 		onSuccess: () => invalidate(),
 	});
 }
 
 export function useDeleteAdminFeedbackFormMutation() {
+	const client = useFeedbackClient();
 	const invalidate = useInvalidateAdminFeedback();
 	return useMutation({
-		mutationFn: (formId: string) => deleteAdminFeedbackForm(formId),
+		mutationFn: (formId: string) => deleteAdminFeedbackForm(client, formId),
 		onSuccess: () => invalidate(),
 	});
 }
 
 export function useCreateAdminFeedbackRulesBatchMutation(formId: string) {
+	const client = useFeedbackClient();
 	const invalidate = useInvalidateAdminFeedback();
 	return useMutation({
 		mutationFn: (input: AdminFeedbackRuleBatchCreateInput) =>
-			createAdminFeedbackRulesBatch(formId, input),
+			createAdminFeedbackRulesBatch(client, formId, input),
 		onSuccess: () => invalidate(),
 	});
 }
 
 export function useUpdateAdminFeedbackRuleMutation() {
+	const client = useFeedbackClient();
 	const invalidate = useInvalidateAdminFeedback();
 	return useMutation({
 		mutationFn: ({
@@ -627,32 +662,35 @@ export function useUpdateAdminFeedbackRuleMutation() {
 		}: {
 			ruleId: string;
 			input: AdminFeedbackRuleUpdateInput;
-		}) => updateAdminFeedbackRule(ruleId, input),
+		}) => updateAdminFeedbackRule(client, ruleId, input),
 		onSuccess: () => invalidate(),
 	});
 }
 
 export function useDeleteAdminFeedbackRuleMutation() {
+	const client = useFeedbackClient();
 	const invalidate = useInvalidateAdminFeedback();
 	return useMutation({
-		mutationFn: (ruleId: string) => deleteAdminFeedbackRule(ruleId),
+		mutationFn: (ruleId: string) => deleteAdminFeedbackRule(client, ruleId),
 		onSuccess: () => invalidate(),
 	});
 }
 
 export function useExecuteAdminFeedbackManualTriggerMutation() {
+	const client = useFeedbackClient();
 	const invalidate = useInvalidateAdminFeedback();
 	return useMutation({
 		mutationFn: (input: Omit<AdminFeedbackManualTriggerInput, "dryRun">) =>
-			executeAdminFeedbackManualTrigger(input),
+			executeAdminFeedbackManualTrigger(client, input),
 		onSuccess: () => invalidate(),
 	});
 }
 
 export function useCancelAdminFeedbackBatchMutation() {
+	const client = useFeedbackClient();
 	const invalidate = useInvalidateAdminFeedback();
 	return useMutation({
-		mutationFn: (batchId: string) => cancelAdminFeedbackBatch(batchId),
+		mutationFn: (batchId: string) => cancelAdminFeedbackBatch(client, batchId),
 		onSuccess: () => invalidate(),
 	});
 }

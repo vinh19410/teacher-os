@@ -23,7 +23,6 @@ const routerState = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-	createFileRoute: () => (options: unknown) => options,
 	useParams: () => ({ formId: "form-1" }),
 	useSearch: () => ({ tab: "builder" }),
 	useNavigate: () => routerState.navigate,
@@ -76,8 +75,8 @@ const FORM_DETAIL: AdminFeedbackFormDetail = {
 	totalDispatches: 0,
 	responseCount: 0,
 	responseRate: 0,
-	createdByEmail: "admin@msmy.io.vn",
-	updatedByEmail: "admin@msmy.io.vn",
+	createdByEmail: "admin@test.local",
+	updatedByEmail: "admin@test.local",
 	createdAt: "2026-12-18T00:00:00.000Z",
 	updatedAt: "2026-12-18T00:00:00.000Z",
 	questions: [
@@ -94,7 +93,7 @@ const FORM_DETAIL: AdminFeedbackFormDetail = {
 	],
 };
 
-vi.mock("@/lib/repos/feedback", () => ({
+vi.mock("@teacher-os/ui/components/feedback/feedback-api", () => ({
 	useAdminFeedbackFormDetail: () => ({
 		isLoading: false,
 		isError: false,
@@ -138,7 +137,8 @@ vi.mock("@/lib/repos/feedback", () => ({
 	previewAdminFeedbackManualTrigger: vi.fn(),
 }));
 
-import { AdminFeedbackDetailRoute } from "./$formId";
+import { FeedbackDetailPage } from "./feedback-detail-page";
+import { FeedbackTestClient } from "./feedback-test-client";
 
 function setInputValue(el: HTMLInputElement, val: string) {
 	const setter = Object.getOwnPropertyDescriptor(
@@ -150,7 +150,7 @@ function setInputValue(el: HTMLInputElement, val: string) {
 	el.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-describe("AdminFeedbackDetailRoute useBlocker (FE P1-4)", () => {
+describe("FeedbackDetailPage useBlocker (FE P1-4)", () => {
 	let container: HTMLDivElement;
 	let root: Root;
 
@@ -176,7 +176,9 @@ describe("AdminFeedbackDetailRoute useBlocker (FE P1-4)", () => {
 		act(() => {
 			root.render(
 				<QueryClientProvider client={qc}>
-					<AdminFeedbackDetailRoute />
+					<FeedbackTestClient>
+						<FeedbackDetailPage />
+					</FeedbackTestClient>
 				</QueryClientProvider>,
 			);
 		});

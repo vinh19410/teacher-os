@@ -14,6 +14,7 @@ import {
 	STAFF_INVITATION_TTL_DAYS,
 	staffInvitationCreateSchema,
 } from "@teacher-os/api/center-contracts";
+import { ConfirmActionDialog } from "@teacher-os/ui/components/feedback/feedback-ui-utils";
 import {
 	Field,
 	Input,
@@ -29,7 +30,6 @@ import {
 	STAFF_ROLE_LABELS,
 	useCenterMutation,
 } from "@/components/centers/center-ui";
-import { ConfirmActionDialog } from "@/components/feedback/feedback-ui-utils";
 import { HttpError } from "@/lib/query-client";
 import {
 	centersQueryOptions,

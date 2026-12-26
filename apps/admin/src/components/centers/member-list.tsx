@@ -2,6 +2,7 @@ import type {
 	AdminCenterMember,
 	AdminCenterRow,
 } from "@teacher-os/api/center-contracts";
+import { formatFeedbackDateTime } from "@teacher-os/ui/components/feedback/feedback-ui-utils";
 import { Button } from "@teacher-os/ui/components/web-kit/button";
 import { Card } from "@teacher-os/ui/components/web-kit/card";
 import { useState } from "react";
@@ -13,7 +14,6 @@ import {
 	StatusChip,
 	useCenterMutation,
 } from "@/components/centers/center-ui";
-import { formatFeedbackDateTime } from "@/components/feedback/feedback-ui-utils";
 import { restoreMember } from "@/lib/repos/centers";
 
 export function MemberList({

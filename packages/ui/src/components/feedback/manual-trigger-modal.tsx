@@ -9,25 +9,26 @@ import {
 	type AdminFeedbackTargetStudentItem,
 	FEEDBACK_LIMITS,
 } from "@teacher-os/api/feedback-contracts";
-import { Button } from "@teacher-os/ui/components/web-kit/button";
-import { Field, Input, Select } from "@teacher-os/ui/components/web-kit/field";
-import { AlertTriangle, Search, X } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
-import {
-	CLASS_TYPE_LABELS,
-	FeedbackStatusBadge,
-	feedbackErrorMessage,
-	useFocusTrap,
-} from "@/components/feedback/feedback-ui-utils";
-import { cn } from "@/lib/cn";
 import {
 	previewAdminFeedbackManualTrigger,
 	useAdminFeedbackActiveForms,
 	useAdminFeedbackTargetClasses,
 	useAdminFeedbackTargetStudents,
 	useExecuteAdminFeedbackManualTriggerMutation,
-} from "@/lib/repos/feedback";
+} from "@teacher-os/ui/components/feedback/feedback-api";
+import { useFeedbackClient } from "@teacher-os/ui/components/feedback/feedback-client";
+import {
+	CLASS_TYPE_LABELS,
+	FeedbackStatusBadge,
+	feedbackErrorMessage,
+	useFocusTrap,
+} from "@teacher-os/ui/components/feedback/feedback-ui-utils";
+import { Button } from "@teacher-os/ui/components/web-kit/button";
+import { Field, Input, Select } from "@teacher-os/ui/components/web-kit/field";
+import { cn } from "@teacher-os/ui/lib/utils";
+import { AlertTriangle, Search, X } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 
 export interface ManualTriggerModalProps {
 	open: boolean;
@@ -48,6 +49,7 @@ export function ManualTriggerModal({
 }: ManualTriggerModalProps) {
 	const titleId = useId();
 	const panelRef = useRef<HTMLDivElement>(null);
+	const client = useFeedbackClient();
 	const multiOrg = orgs.length > 1;
 
 	const [selectedFormId, setSelectedFormId] = useState("");
@@ -210,7 +212,7 @@ export function ManualTriggerModal({
 						note: note.trim(),
 					};
 
-		previewAdminFeedbackManualTrigger(payload, controller.signal)
+		previewAdminFeedbackManualTrigger(client, payload, controller.signal)
 			.then((res) => {
 				if (!controller.signal.aborted) {
 					setDryRunPreview(res.preview);
@@ -228,6 +230,7 @@ export function ManualTriggerModal({
 
 		return () => controller.abort();
 	}, [
+		client,
 		open,
 		selectedFormId,
 		targetTab,
