@@ -64,6 +64,32 @@ describe("useKernelFormSubmit — 409 lock messages (#630)", () => {
 		cleanup();
 	});
 
+	it.each([
+		[409, "NEW_REFUSAL", "Lý do từ máy chủ", "Lý do từ máy chủ"],
+		[409, "NEW_REFUSAL", undefined, GENERIC_MESSAGE],
+		[400, "NEW_REFUSAL", "Raw validation text", GENERIC_MESSAGE],
+		[
+			409,
+			ASSIGNMENT_PROMPT_ERROR_CODES.CONTENT_LOCKED,
+			"Lý do từ máy chủ",
+			CONTENT_LOCKED_MESSAGE,
+		],
+	])(
+		"status %i code %s with server text %s",
+		async (status, code, serverMessage, shown) => {
+			dataFixture.dispatch.mockResolvedValue({
+				kind: "definite-failure",
+				status,
+				error: new HttpError(status, "refused", { code, serverMessage }),
+			});
+			const { run } = renderHarness();
+
+			await run();
+
+			expect(screen.getByTestId("error").textContent).toBe(shown);
+		},
+	);
+
 	it("shows the dedicated content-lock message for PROMPT_CONTENT_LOCKED and keeps failureError.code", async () => {
 		dataFixture.dispatch.mockResolvedValue({
 			kind: "definite-failure",

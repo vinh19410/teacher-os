@@ -1,4 +1,7 @@
-import type { ContentOwnership } from "@teacher-os/api/contracts";
+import type {
+	ContentOwnership,
+	KernelAssignmentTestRow,
+} from "@teacher-os/api/contracts";
 import { useIsClassScoped } from "./class-scope";
 
 /** Máy chủ từ chối vì phân công lớp vừa đổi so với dữ liệu đang hiển thị. */
@@ -8,6 +11,25 @@ export const CONTENT_FORBIDDEN_MESSAGE =
 export interface OwnedContent {
 	/** Vắng mặt nghĩa là nội dung thuộc kho chung của trung tâm. */
 	ownership?: ContentOwnership;
+}
+
+/** Nội dung riêng của một giáo viên, chưa vào kho chung của trung tâm. */
+export function isPrivateContent({ ownership }: OwnedContent): boolean {
+	return ownership !== undefined && !ownership.shared;
+}
+
+/**
+ * Các đề riêng nằm trong bộ đề. Bộ đề trong kho chung không được chứa đề riêng,
+ * nên những đề này phải vào kho chung trước bộ đề.
+ */
+export function privateTestPrompts<T extends OwnedContent & { id: string }>(
+	test: Pick<KernelAssignmentTestRow, "parts">,
+	prompts: readonly T[],
+): T[] {
+	const partIds = new Set(test.parts.map((part) => part.promptId));
+	return prompts.filter(
+		(prompt) => partIds.has(prompt.id) && isPrivateContent(prompt),
+	);
 }
 
 /** `null` khi nội dung vốn thuộc kho chung, không của riêng ai. */
@@ -34,8 +56,11 @@ export function contentReadOnlyReason(
 }
 
 /** Nội dung của mình nhưng đang bị khóa vì một lớp không còn phụ trách dùng nó. */
-export function isLockedOwnContent({ ownership }: OwnedContent): boolean {
-	return Boolean(ownership?.isMine && !ownership.shared && !ownership.canEdit);
+export function isLockedOwnContent(item: OwnedContent): boolean {
+	const { ownership } = item;
+	return Boolean(
+		ownership?.isMine && isPrivateContent(item) && !ownership.canEdit,
+	);
 }
 
 /**

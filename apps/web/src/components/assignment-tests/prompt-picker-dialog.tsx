@@ -1,6 +1,7 @@
 import { selectedTypeOf } from "@/components/assignments/assignment-presets";
 import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
+import { isPrivateContent } from "@/lib/content-ownership";
 import type { AssignmentPrompt } from "@/lib/mock-data";
 
 /**
@@ -15,6 +16,7 @@ export function PromptPickerDialog({
 	part,
 	slotLabel,
 	prompts,
+	sharedBankOnly = false,
 	onPick,
 }: {
 	open: boolean;
@@ -24,6 +26,8 @@ export function PromptPickerDialog({
 	slotLabel: string;
 	/** Đã filter theo skill+part của slot, sort mới nhất trước. */
 	prompts: AssignmentPrompt[];
+	/** Bộ đề nằm trong kho chung: đề riêng của giáo viên hiện mờ, không chọn được. */
+	sharedBankOnly?: boolean;
 	onPick: (promptId: string) => void;
 }) {
 	return (
@@ -39,11 +43,13 @@ export function PromptPickerDialog({
 						const typeLabel =
 							selectedTypeOf(skill, part, prompt.type ?? prompt.genre)?.label ??
 							"Chưa chọn dạng";
+						const blocked = sharedBankOnly && isPrivateContent(prompt);
 						return (
 							<button
 								key={prompt.id}
 								type="button"
-								className="flex flex-wrap items-center justify-between gap-2 rounded-md rounded-md border border-input bg-transparent px-3 py-2 text-left transition-colors hover:text-primary"
+								disabled={blocked}
+								className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 py-2 text-left transition-colors enabled:hover:text-primary disabled:cursor-not-allowed disabled:bg-muted/50 disabled:text-muted-foreground"
 								onClick={() => onPick(prompt.id)}
 							>
 								<span className="flex flex-col">
@@ -52,6 +58,12 @@ export function PromptPickerDialog({
 										{typeLabel} · {(prompt.questions ?? []).length} câu
 										{prompt.source ? ` · ${prompt.source}` : ""}
 									</span>
+									{blocked && (
+										<span className="text-xs">
+											Đề riêng: cần đưa vào kho chung trước khi dùng cho bộ đề
+											này.
+										</span>
+									)}
 								</span>
 								<Badge variant={prompt.status === "ready" ? "success" : "warn"}>
 									{prompt.status === "ready" ? "Sẵn sàng" : "Bản nháp"}

@@ -4,7 +4,7 @@ import { Library } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useCanShareToBank } from "@/lib/class-scope";
-import type { OwnedContent } from "@/lib/content-ownership";
+import { isPrivateContent, type OwnedContent } from "@/lib/content-ownership";
 import { isHttpError } from "@/lib/kernel-load-state";
 import { reauth } from "@/lib/reauth";
 import { shareToContentBank } from "@/lib/repos/content-bank";
@@ -14,8 +14,7 @@ import { shareToContentBank } from "@/lib/repos/content-bank";
  * viên đứng lớp đã soạn. Nội dung của kho chung không có gì để chia sẻ.
  */
 export function ShareToBankButton(props: ShareToBankButtonProps) {
-	const { ownership } = props.item;
-	if (!ownership || ownership.shared) return null;
+	if (!isPrivateContent(props.item)) return null;
 	return <ShareButton key={props.item.id} {...props} />;
 }
 
@@ -24,6 +23,8 @@ interface ShareToBankButtonProps {
 	item: OwnedContent & { id: string; title: string };
 	className?: string;
 	compact?: boolean;
+	/** Id của đoạn giải thích vì sao chưa chia sẻ được; có id thì nút bị khóa. */
+	blockedNoteId?: string;
 	/** Tải lại danh sách; chờ xong mới mở lại nút. */
 	onShared: () => Promise<unknown>;
 }
@@ -33,6 +34,7 @@ function ShareButton({
 	item,
 	className,
 	compact = false,
+	blockedNoteId,
 	onShared,
 }: ShareToBankButtonProps) {
 	const canShare = useCanShareToBank();
@@ -45,6 +47,16 @@ function ShareButton({
 		onError: (error) => {
 			if (isHttpError(error) && error.status === 401) {
 				reauth();
+				return;
+			}
+			if (
+				isHttpError(error) &&
+				error.status === 409 &&
+				error.serverMessage !== undefined
+			) {
+				toast.error(error.serverMessage);
+				// Dữ liệu trên màn hình đã cũ so với lý do máy chủ vừa nêu.
+				void onShared();
 				return;
 			}
 			toast.error(
@@ -62,7 +74,8 @@ function ShareButton({
 			size={compact ? "sm" : undefined}
 			className={className}
 			aria-label={`Đưa vào kho chung: ${item.title}`}
-			disabled={share.isPending}
+			aria-describedby={blockedNoteId}
+			disabled={share.isPending || blockedNoteId !== undefined}
 			onClick={() => share.mutate()}
 		>
 			<Library aria-hidden="true" />

@@ -18,9 +18,10 @@ const GENERIC_FAILURE_MESSAGE =
 
 /** Dedicated copy for 409 lock rejections: the write was refused because the
  * target is locked, so the generic "try again" message would mislead the
- * teacher about what happened and what to do next. Anything else keeps the
- * generic message. */
-function lockFailureMessage(error: unknown): string {
+ * teacher about what happened and what to do next. A 409 without dedicated copy
+ * shows the explanation the server wrote for it, because only the server can name
+ * the items that caused the refusal. Anything else keeps the generic message. */
+export function kernelFailureMessage(error: unknown): string {
 	if (!isHttpError(error)) return GENERIC_FAILURE_MESSAGE;
 	switch (error.code) {
 		case ASSIGNMENT_PROMPT_ERROR_CODES.CONTENT_LOCKED:
@@ -74,7 +75,9 @@ function lockFailureMessage(error: unknown): string {
 		case CLASS_ASSIGNMENT_ERROR_CODES.PAST_TIME:
 			return "Giờ hạn nộp hôm nay phải sau thời điểm hiện tại.";
 		default:
-			return GENERIC_FAILURE_MESSAGE;
+			return error.status === 409 && error.code && error.serverMessage
+				? error.serverMessage
+				: GENERIC_FAILURE_MESSAGE;
 	}
 }
 
@@ -126,7 +129,7 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 				if (result.kind === "definite-failure") {
 					const httpErr = isHttpError(result.error) ? result.error : undefined;
 					setFailureError(httpErr);
-					setError(lockFailureMessage(result.error));
+					setError(kernelFailureMessage(result.error));
 					if (
 						httpErr?.code === CLASS_ERROR_CODES.CLASS_PAUSED ||
 						httpErr?.code === CLASS_ERROR_CODES.SCHEDULE_LOCKED ||

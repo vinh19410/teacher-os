@@ -408,6 +408,26 @@ describe("DeleteDraftPromptModal — bản nháp đang được dùng", () => {
 		});
 	});
 
+	test("bài thay thế bị máy chủ từ chối thì hiện đúng lý do máy chủ nêu", async () => {
+		mockFetchUsage.mockResolvedValue(usedInClass);
+		mockDispatch.mockResolvedValue({
+			kind: "definite-failure",
+			status: 409,
+			error: new HttpError(409, "conflict", {
+				code: "PRIVATE_PROMPTS",
+				serverMessage: "Bài thay thế là đề riêng, chưa vào kho chung.",
+			}),
+		});
+		const { onDeleted } = renderModal(bank);
+		await screen.findByLabelText("Thay bằng");
+		fireEvent.change(select(), { target: { value: "ap-a" } });
+		fireEvent.click(await findEnabledButton("Thay thế và xóa"));
+		expect((await screen.findByRole("alert")).textContent).toBe(
+			"Bài thay thế là đề riêng, chưa vào kho chung.",
+		);
+		expect(onDeleted).not.toHaveBeenCalled();
+	});
+
 	test("đã ghi nhưng chưa tải lại được thì sau khi tải vẫn báo đúng kết quả thay một phần", async () => {
 		mockFetchUsage.mockResolvedValue({
 			...NO_USAGE,

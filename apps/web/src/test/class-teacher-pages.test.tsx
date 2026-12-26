@@ -416,14 +416,24 @@ describe("own content", () => {
 		);
 	});
 
-	it("tells the center which private prompts a shared test still needs", async () => {
-		await open("assignments/tests/$id.tsx", {
-			params: { id: "ts-mine" },
-			snapshot: classTeacherSnapshot({
-				viewer: viewerRow("owner"),
-				assignmentTests: classTeacherSnapshot().assignmentTests.map((test) => ({
+	const PRIVATE_REFUSAL =
+		"Bộ đề có đề riêng chưa vào kho chung: Đề tôi soạn. Hãy đưa các đề này vào kho trước.";
+	const refusePrivate = {
+		status: 409,
+		body: { code: "PRIVATE_PROMPTS", message: PRIVATE_REFUSAL },
+	};
+	const testWithParts = (
+		promptIds: string[],
+		testOverrides: { ownership?: ReturnType<typeof ownership> } = {},
+	) =>
+		classTeacherSnapshot({
+			viewer: viewerRow("owner"),
+			assignmentTests: classTeacherSnapshot()
+				.assignmentTests.filter((test) => test.id === "ts-mine")
+				.map((test) => ({
 					...test,
-					parts: ["pr-bank", "pr-mine"].map((promptId, position) => ({
+					...testOverrides,
+					parts: promptIds.map((promptId, position) => ({
 						testId: test.id,
 						promptId,
 						part: `task${position + 1}`,
@@ -431,18 +441,159 @@ describe("own content", () => {
 						qStartOverride: null,
 					})),
 				})),
-			}),
 		});
+	const openTest = (
+		snapshot: ReturnType<typeof classTeacherSnapshot>,
+		reply?: KernelServer["onWrite"],
+	) =>
+		open("assignments/tests/$id.tsx", {
+			params: { id: "ts-mine" },
+			snapshot,
+			reply,
+		});
+	const shareTest = "Đưa vào kho chung: Bộ đề tôi soạn";
+	const isDisabled = (name: string) =>
+		(screen.getByRole("button", { name }) as HTMLButtonElement).disabled;
+
+	it("makes the center share the private prompts before the test", async () => {
+		const server = await openTest(
+			testWithParts(["pr-bank", "pr-mine"]),
+			(req, srv) => {
+				if (req.path !== "/api/content-bank/share") return undefined;
+				srv.snapshot.assignmentPrompts = srv.snapshot.assignmentPrompts.map(
+					(prompt) =>
+						prompt.id === "pr-mine"
+							? { ...prompt, ownership: ownership({ shared: true }) }
+							: prompt,
+				);
+				return {
+					status: 200,
+					body: { kind: "prompt", id: "pr-mine", shared: true },
+				};
+			},
+		);
 		const notice = await screen.findByRole("region", {
 			name: "Đề riêng trong bộ đề",
 		});
-		expect(notice.textContent).toContain("không kèm 1 đề riêng");
-		expect(
+		expect(notice.textContent).toContain("Bộ đề còn 1 đề riêng");
+		expect(notice.textContent).not.toContain("Đề của trung tâm");
+		expect(isDisabled(shareTest)).toBe(true);
+		const reasonId = screen
+			.getByRole("button", { name: shareTest })
+			.getAttribute("aria-describedby");
+		expect(document.getElementById(reasonId ?? "")?.textContent).toContain(
+			"trước, rồi mới đưa được bộ đề",
+		);
+
+		fireEvent.click(
 			within(notice).getByRole("button", {
 				name: "Đưa vào kho chung: Đề tôi soạn",
 			}),
-		).toBeTruthy();
-		expect(notice.textContent).not.toContain("Đề của trung tâm");
+		);
+		await waitFor(() => expect(isDisabled(shareTest)).toBe(false));
+		expect(
+			screen.queryByRole("region", { name: "Đề riêng trong bộ đề" }),
+		).toBeNull();
+		expect(
+			server.writes
+				.filter((req) => req.path === "/api/content-bank/share")
+				.map((req) => req.body),
+		).toEqual([{ kind: "prompt", itemId: "pr-mine" }]);
+	});
+
+	it("shows why the server refused to share a test and reloads its parts", async () => {
+		await openTest(testWithParts([]), (req, srv) => {
+			if (req.path !== "/api/content-bank/share") return undefined;
+			// Giáo viên vừa thêm đề riêng sau khi trang này được tải.
+			srv.snapshot.assignmentTests = testWithParts(["pr-mine"]).assignmentTests;
+			return refusePrivate;
+		});
+		fireEvent.click(await screen.findByRole("button", { name: shareTest }));
+		await waitFor(() =>
+			expect(toast.error).toHaveBeenCalledWith(PRIVATE_REFUSAL),
+		);
+		await waitFor(() => expect(isDisabled(shareTest)).toBe(true));
+	});
+
+	const openPicker = async () => {
+		const pick = await screen.findAllByRole("button", {
+			name: "Chọn từ ngân hàng",
+		});
+		// Mọi đề mẫu đều là Task 2, ô thứ hai của bộ đề Writing.
+		if (pick[1]) fireEvent.click(pick[1]);
+		const dialog = await screen.findByRole("dialog");
+		return (title: string) => {
+			const option = within(dialog)
+				.getByText(title)
+				.closest<HTMLButtonElement>("button");
+			if (!option) throw new Error(`Không thấy đề ${title}`);
+			return option;
+		};
+	};
+
+	it("does not offer private prompts to a test in the shared bank", async () => {
+		await openTest(
+			testWithParts([], { ownership: ownership({ shared: true }) }),
+		);
+		const option = await openPicker();
+		expect(option("Đề tôi soạn").disabled).toBe(true);
+		expect(option("Đề tôi soạn").textContent).toContain(
+			"cần đưa vào kho chung trước",
+		);
+		expect(option("Đề của trung tâm").disabled).toBe(false);
+		expect(option("Đề đã vào kho").disabled).toBe(false);
+	});
+
+	it("lets a private test use private prompts", async () => {
+		await openTest(testWithParts([]));
+		const option = await openPicker();
+		expect(option("Đề tôi soạn").disabled).toBe(false);
+	});
+
+	it("shows the server's reason in the test builder when parts are refused", async () => {
+		await openTest(testWithParts([]), (req) =>
+			req.method === "PUT" ? refusePrivate : undefined,
+		);
+		const option = await openPicker();
+		fireEvent.click(option("Đề tôi soạn"));
+		expect((await screen.findByRole("alert")).textContent).toBe(
+			PRIVATE_REFUSAL,
+		);
+	});
+
+	it("keeps the reason visible when a new test is created without its parts", async () => {
+		const bank = classTeacherSnapshot({
+			viewer: viewerRow("owner"),
+			assignmentPrompts: [promptRow()],
+		});
+		await open("assignments/tests/new.tsx", {
+			snapshot: bank,
+			reply: (req) => {
+				if (req.method === "PUT") return refusePrivate;
+				return req.method === "POST"
+					? { status: 200, body: { id: "ts-new" } }
+					: undefined;
+			},
+		});
+		fireEvent.change(await screen.findByLabelText(/^Tiêu đề/), {
+			target: { value: "Bộ đề mới" },
+		});
+		fireEvent.change(screen.getByLabelText(/^Preset/), {
+			target: { value: "Academic IELTS Writing" },
+		});
+		const option = await openPicker();
+		fireEvent.click(option("Đề của trung tâm"));
+		fireEvent.click(screen.getByRole("button", { name: "Tạo bộ đề" }));
+		await waitFor(() =>
+			expect(toast.error).toHaveBeenCalledWith(
+				"Đã tạo bộ đề nhưng chưa gán được các part.",
+				{ description: PRIVATE_REFUSAL },
+			),
+		);
+		expect(routerState.navigate).toHaveBeenCalledWith({
+			to: "/assignments/tests/$id",
+			params: { id: "ts-new" },
+		});
 	});
 
 	it("asks which class a new prompt is for, and only a class teacher", async () => {

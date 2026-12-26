@@ -922,6 +922,9 @@ export async function parseErrorOptions(
 			const options: HttpErrorOptions = {};
 			if (typeof candidate === "string") options.reason = candidate;
 			if (typeof record.code === "string") options.code = record.code;
+			if (typeof record.message === "string" && record.message.trim() !== "") {
+				options.serverMessage = record.message;
+			}
 			if (typeof record.existingStudentId === "string") {
 				options.existingStudentId = record.existingStudentId;
 			}

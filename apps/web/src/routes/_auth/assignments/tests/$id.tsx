@@ -3,6 +3,7 @@ import {
 	BackButtonIcon,
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
+import { useId } from "react";
 import { TestBuilderShell } from "@/components/assignment-tests/test-builder-shell";
 import { PrivatePartsNotice } from "@/components/content/private-parts-notice";
 import { ShareToBankButton } from "@/components/content/share-to-bank-button";
@@ -12,6 +13,7 @@ import { PageHead } from "@/components/ui/page-head";
 import {
 	contentOwnershipLabel,
 	contentReadOnlyReason,
+	privateTestPrompts,
 	useCanEditContent,
 } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
@@ -37,10 +39,12 @@ function EditAssignmentTestRoute() {
 	const { id } = Route.useParams();
 	const { data, refresh } = useData();
 	const canEditContent = useCanEditContent();
+	const noteId = useId();
 	const test = data.assignmentTests.find((row) => row.id === id);
 	if (!test) throw notFound();
 	const canEdit = canEditContent(test);
 	const ownershipLabel = contentOwnershipLabel(test.ownership);
+	const privatePrompts = privateTestPrompts(test, data.assignmentPrompts);
 	return (
 		<div>
 			<nav
@@ -66,7 +70,12 @@ function EditAssignmentTestRoute() {
 						: contentReadOnlyReason(test.ownership)
 				}
 				action={
-					<ShareToBankButton kind="test" item={test} onShared={refresh} />
+					<ShareToBankButton
+						kind="test"
+						item={test}
+						blockedNoteId={privatePrompts.length > 0 ? noteId : undefined}
+						onShared={refresh}
+					/>
 				}
 			/>
 			{ownershipLabel && (
@@ -74,7 +83,12 @@ function EditAssignmentTestRoute() {
 					{ownershipLabel}
 				</p>
 			)}
-			<PrivatePartsNotice test={test} />
+			<PrivatePartsNotice
+				noteId={noteId}
+				test={test}
+				prompts={privatePrompts}
+				onShared={refresh}
+			/>
 			{canEdit ? (
 				<TestBuilderShell mode="edit" test={test} />
 			) : (

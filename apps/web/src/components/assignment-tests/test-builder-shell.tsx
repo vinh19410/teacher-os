@@ -9,6 +9,7 @@ import {
 } from "@teacher-os/api/contracts";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 import { AnswersCheckingPanel } from "@/components/assignment-tests/answers-checking-panel";
 import { PromptPickerDialog } from "@/components/assignment-tests/prompt-picker-dialog";
 import {
@@ -61,7 +62,7 @@ import {
 } from "@/lib/assignment-test-draft-store";
 import { saveTestPreviewDraft } from "@/lib/assignment-test-preview-draft";
 import { canonicalJson } from "@/lib/canonical-json";
-import { useCanEditContent } from "@/lib/content-ownership";
+import { isPrivateContent, useCanEditContent } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import type { AssignmentPrompt } from "@/lib/mock-data";
 import {
@@ -76,7 +77,10 @@ import {
 	normalizeLegacyRichText,
 } from "@/lib/rich-text-legacy";
 import { computeTestRanges } from "@/lib/test-ranges";
-import { useKernelFormSubmit } from "@/lib/use-kernel-form-submit";
+import {
+	kernelFailureMessage,
+	useKernelFormSubmit,
+} from "@/lib/use-kernel-form-submit";
 
 /**
  * Test builder shell (phase-03 Task 3.3): outline trái + editor phải theo
@@ -110,6 +114,9 @@ export function TestBuilderShell({
 	// Part soạn mới trong bộ đề dùng cùng lớp với bộ đề, để ai thấy bộ đề cũng
 	// thấy đủ part.
 	const authoringClass = useAuthoringClass(test?.ownership?.classId);
+	// Bộ đề mới của giáo viên đứng lớp là bộ đề riêng; vai trò khác soạn thẳng vào
+	// kho chung.
+	const inSharedBank = test ? !isPrivateContent(test) : !authoringClass.enabled;
 
 	// Draft restore (create only): phiên soạn dở được đưa thẳng vào state,
 	// banner chỉ quyết giữ hay bỏ — mirror `/assignments/new` (FR6).
@@ -562,11 +569,17 @@ export function TestBuilderShell({
 		}
 		const parts = partsSetPayload(header.skill, assigned, overrides);
 		if (parts.length > 0) {
-			await submit.run({
+			const saved = await submit.run({
 				type: "set-assignment-test-parts",
 				testId,
 				parts,
 			});
+			// Trang này đóng lại ngay sau đây, nên lý do phải hiện ở thông báo nổi.
+			if (saved?.kind === "definite-failure") {
+				toast.error("Đã tạo bộ đề nhưng chưa gán được các part.", {
+					description: kernelFailureMessage(saved.error),
+				});
+			}
 		}
 		navigate({ to: "/assignments/tests/$id", params: { id: testId } });
 	}
@@ -902,6 +915,7 @@ export function TestBuilderShell({
 					part={pickerSlot.part}
 					slotLabel={pickerSlot.label}
 					prompts={pickerPrompts}
+					sharedBankOnly={inSharedBank}
 					onPick={(promptId) => handleAssign(pickerSlot.part, promptId)}
 				/>
 			)}

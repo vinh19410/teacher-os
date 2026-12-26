@@ -16,6 +16,8 @@ import { CLASS_SCOPE_FORBIDDEN_CODE } from "@teacher-os/api/contracts";
 export interface HttpErrorOptions {
 	reason?: string;
 	code?: string;
+	/** Câu giải thích tiếng Việt do máy chủ viết sẵn cho người dùng. */
+	serverMessage?: string;
 	existingStudentId?: string;
 	existingStudentName?: string;
 	portalLinked?: boolean;
@@ -36,6 +38,7 @@ export class HttpError extends Error {
 	readonly status: number;
 	readonly reason?: string;
 	readonly code?: string;
+	readonly serverMessage?: string;
 	readonly existingStudentId?: string;
 	readonly existingStudentName?: string;
 	readonly portalLinked?: boolean;
@@ -57,6 +60,7 @@ export class HttpError extends Error {
 		this.status = status;
 		this.reason = options?.reason;
 		this.code = options?.code;
+		this.serverMessage = options?.serverMessage;
 		this.existingStudentId = options?.existingStudentId;
 		this.existingStudentName = options?.existingStudentName;
 		this.portalLinked = options?.portalLinked;
