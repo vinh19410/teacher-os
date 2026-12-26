@@ -5,6 +5,7 @@ import {
 } from "@teacher-os/ui/components/back-button";
 import { TestBuilderShell } from "@/components/assignment-tests/test-builder-shell";
 import { ImportWithAiButton } from "@/components/exam-import/import-with-ai-button";
+import { BANK_SEARCH } from "@/components/homework-hub/homework-hub-search";
 import { PageHead } from "@/components/ui/page-head";
 
 export const Route = createFileRoute("/_auth/assignments/tests/new")({
@@ -18,7 +19,11 @@ function NewAssignmentTestRoute() {
 				aria-label="Breadcrumb"
 				className="mb-4 flex flex-wrap items-center gap-2 text-muted-foreground text-sm"
 			>
-				<Link to="/assignments" className={backButtonVariants()}>
+				<Link
+					to="/assignments"
+					search={BANK_SEARCH}
+					className={backButtonVariants()}
+				>
 					<BackButtonIcon />
 					Bài tập
 				</Link>

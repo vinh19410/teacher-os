@@ -1,4 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
+import type { TeacherUiMode } from "@teacher-os/api/contracts";
 import {
 	Command,
 	CommandDialog,
@@ -17,6 +18,7 @@ import {
 	UserRound,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { splitNavHref } from "@/components/layout/sidebar";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import type { MockData } from "@/lib/mock-data";
@@ -49,14 +51,23 @@ const KIND_ICONS: Record<SearchResultKind, LucideIcon> = {
  * (chuẩn GitHub/Linear — chord có meta/ctrl không thuộc về field nào: không
  * editor nào trong app bind ⌘K). */
 
-export function CommandSearch({ data }: { data: MockData | null }) {
+export function CommandSearch({
+	data,
+	uiMode = "classic",
+}: {
+	data: MockData | null;
+	uiMode?: TeacherUiMode;
+}) {
 	const navigate = useNavigate();
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState("");
 	const desktopTriggerRef = useRef<HTMLButtonElement>(null);
 	const iconTriggerRef = useRef<HTMLButtonElement>(null);
 
-	const index: SearchIndex = useMemo(() => buildSearchIndex(data), [data]);
+	const index: SearchIndex = useMemo(
+		() => buildSearchIndex(data, uiMode),
+		[data, uiMode],
+	);
 
 	// Query rỗng → nhóm Điều hướng (mục lục nhanh); có query → kết quả lọc.
 	const visibleGroups = useMemo(
@@ -103,7 +114,8 @@ export function CommandSearch({ data }: { data: MockData | null }) {
 
 	function selectItem(item: SearchItem) {
 		if (item.kind === "nav") {
-			navigate({ to: item.href });
+			const { to, search } = splitNavHref(item.href);
+			navigate({ to, ...(search ? { search: search as never } : {}) });
 		} else if (item.kind === "student") {
 			navigate({
 				to: "/students/$studentId",

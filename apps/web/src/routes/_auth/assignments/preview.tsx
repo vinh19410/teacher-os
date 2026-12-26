@@ -9,6 +9,7 @@ import { useState } from "react";
 import { wordCount } from "@/components/assignments/assignment-presets";
 import { PreviewQuizSimulation } from "@/components/assignments/preview-quiz-simulation";
 import { StudentPreviewPaper } from "@/components/assignments/student-preview-paper";
+import { BANK_SEARCH } from "@/components/homework-hub/homework-hub-search";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/field";
@@ -146,7 +147,9 @@ function PreviewAssignmentRoute() {
 					<div className="mt-6 flex justify-center">
 						<Button
 							variant="secondary"
-							onClick={() => navigate({ to: "/assignments" })}
+							onClick={() =>
+								navigate({ to: "/assignments", search: BANK_SEARCH })
+							}
 						>
 							Quay lại danh sách
 						</Button>
@@ -189,7 +192,11 @@ function PreviewAssignmentRoute() {
 				aria-label="Breadcrumb"
 				className="mb-4 flex flex-wrap items-center gap-2 text-muted-foreground text-sm"
 			>
-				<Link to="/assignments" className={backButtonVariants()}>
+				<Link
+					to="/assignments"
+					search={BANK_SEARCH}
+					className={backButtonVariants()}
+				>
 					<BackButtonIcon />
 					Bài tập
 				</Link>
@@ -228,7 +235,9 @@ function PreviewAssignmentRoute() {
 					<div className="flex items-center gap-2">
 						<Button
 							variant="secondary"
-							onClick={() => navigate({ to: "/assignments" })}
+							onClick={() =>
+								navigate({ to: "/assignments", search: BANK_SEARCH })
+							}
 						>
 							Quay lại danh sách
 						</Button>

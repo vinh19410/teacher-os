@@ -33,7 +33,6 @@ import {
 	promptSkillPartType,
 	resolveAssignmentFilters,
 	stripUnsafeSearchChars,
-	validateAssignmentsSearch,
 } from "@/components/assignments/assignment-bank-helpers";
 import {
 	partOf,
@@ -59,6 +58,14 @@ import {
 	type PromptStatusBadgeTone,
 } from "@/components/assignments/prompt-status-badge";
 import { RecallClassAssignmentModal } from "@/components/assignments/recall-class-assignment-modal";
+import { AssignedView } from "@/components/homework-hub/assigned-view";
+import { HomeworkHubEntry } from "@/components/homework-hub/homework-hub-entry";
+import { HomeworkHubFrame } from "@/components/homework-hub/homework-hub-frame";
+import {
+	type AssignmentsHubSearch,
+	resolveAssignmentsHubView,
+	validateAssignmentsHubSearch,
+} from "@/components/homework-hub/homework-hub-search";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { inputCls } from "@/components/ui/field";
@@ -66,9 +73,10 @@ import { PageHead } from "@/components/ui/page-head";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
 import type { AssignmentPrompt, ClassAssignment } from "@/lib/mock-data";
+import { useTeacherUiMode } from "@/lib/use-teacher-ui-mode";
 
 export const Route = createFileRoute("/_auth/assignments/")({
-	validateSearch: validateAssignmentsSearch,
+	validateSearch: validateAssignmentsHubSearch,
 	component: AssignmentsRoute,
 });
 
@@ -111,6 +119,75 @@ function getInitialWide(): boolean {
 }
 
 function AssignmentsRoute() {
+	return useTeacherUiMode() === "simple" ? (
+		<AssignmentsHub />
+	) : (
+		<AssignmentBank />
+	);
+}
+
+function AssignmentsHub() {
+	const search = useSearch({ from: "/_auth/assignments/" });
+	const view = resolveAssignmentsHubView(search);
+	if (view === null) return <HomeworkHubEntry classId={search.classId} />;
+	return (
+		<HomeworkHubFrame
+			view={view}
+			classId={search.classId}
+			action={view === "bank" ? <BankActions /> : undefined}
+		>
+			{view === "bank" ? (
+				<AssignmentBank inHub hubClassId={search.classId} />
+			) : (
+				<AssignedView classId={search.classId} work={search.work} />
+			)}
+		</HomeworkHubFrame>
+	);
+}
+
+function BankActions() {
+	const navigate = useNavigate();
+	return (
+		<>
+			<Button
+				type="button"
+				variant="outline"
+				onClick={() => navigate({ to: "/assignments/packs" })}
+			>
+				Self Study Plan
+			</Button>
+			<CreateAssignmentMenu
+				onCreateSingle={() => navigate({ to: "/assignments/new" })}
+				onCreateTest={() => navigate({ to: "/assignments/tests/new" })}
+			/>
+		</>
+	);
+}
+
+/** Trong khu Bài tập & chấm bài, URL phải luôn ghi rõ `view=bank`: xóa hết bộ
+ * lọc mà thiếu nó thì `/assignments` tự chọn khung nhìn khác. */
+function bankSearch(
+	filters: AssignmentBankFilters,
+	inHub: boolean,
+	hubClassId: string | undefined,
+): AssignmentsHubSearch {
+	const search = filtersToSearch(filters);
+	if (!inHub) return search;
+	return {
+		...search,
+		view: "bank",
+		...(hubClassId ? { classId: hubClassId } : {}),
+	};
+}
+
+function AssignmentBank({
+	inHub = false,
+	hubClassId,
+}: {
+	/** Nằm trong khung của khu Bài tập & chấm bài, khung đó đã có tiêu đề. */
+	inHub?: boolean;
+	hubClassId?: string;
+}) {
 	const navigate = useNavigate();
 	const { data, dispatch } = useData();
 	const searchParams = useSearch({ from: "/_auth/assignments/" });
@@ -197,7 +274,7 @@ function AssignmentsRoute() {
 		lastEmittedQuery.current = stripUnsafeSearchChars(next.q).trim();
 		navigate({
 			to: "/assignments",
-			search: filtersToSearch(next),
+			search: bankSearch(next, inHub, hubClassId),
 			replace: true,
 			resetScroll: false,
 		});
@@ -211,13 +288,13 @@ function AssignmentsRoute() {
 			lastEmittedQuery.current = trimmed;
 			navigate({
 				to: "/assignments",
-				search: filtersToSearch({ ...filters, q: trimmed }),
+				search: bankSearch({ ...filters, q: trimmed }, inHub, hubClassId),
 				replace: true,
 				resetScroll: false,
 			});
 		}, 300);
 		return () => clearTimeout(timer);
-	}, [query, filters, navigate]);
+	}, [query, filters, navigate, inHub, hubClassId]);
 
 	// Global `/` shortcut to focus search input when safe.
 	useEffect(() => {
@@ -559,25 +636,13 @@ function AssignmentsRoute() {
 
 	return (
 		<div>
-			<PageHead
-				title="Bài tập"
-				lead="Ngân hàng đề của bạn. Lọc, xem trước như học viên thấy, rồi giao thẳng cho lớp."
-				action={
-					<>
-						<Button
-							type="button"
-							variant="outline"
-							onClick={() => navigate({ to: "/assignments/packs" })}
-						>
-							Self Study Plan
-						</Button>
-						<CreateAssignmentMenu
-							onCreateSingle={() => navigate({ to: "/assignments/new" })}
-							onCreateTest={() => navigate({ to: "/assignments/tests/new" })}
-						/>
-					</>
-				}
-			/>
+			{!inHub && (
+				<PageHead
+					title="Bài tập"
+					lead="Ngân hàng đề của bạn. Lọc, xem trước như học viên thấy, rồi giao thẳng cho lớp."
+					action={<BankActions />}
+				/>
+			)}
 
 			{totalPrompts === 0 ? (
 				<Card

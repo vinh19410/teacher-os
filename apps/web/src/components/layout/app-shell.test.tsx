@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { QueryClientProvider } from "@tanstack/react-query";
+import type { KernelViewer } from "@teacher-os/api/contracts";
 import { AppShell as SharedShell } from "@teacher-os/ui/components/app-shell/app-shell";
 import type {
 	NavGroup,
@@ -13,6 +14,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import { LayoutDashboard, School } from "lucide-react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -349,7 +351,11 @@ describe("Shared shell — mobile drawer", () => {
 
 /* ───────── Web shell — breadcrumb, footer user, e2e hooks ───────── */
 
-function renderWebShell(routeId: string, pathname: string) {
+function renderWebShell(
+	routeId: string,
+	pathname: string,
+	viewer?: KernelViewer,
+) {
 	currentRoute.routeId = routeId;
 	currentRoute.pathname = pathname;
 	routerState.routeContext = {
@@ -364,7 +370,7 @@ function renderWebShell(routeId: string, pathname: string) {
 			},
 		},
 	};
-	startKernelServer(snapshotFixture());
+	startKernelServer(snapshotFixture(viewer ? { viewer } : {}));
 	const queryClient = createKernelQueryClient();
 	const rendered = render(
 		<QueryClientProvider client={queryClient}>
@@ -537,5 +543,207 @@ describe("Web AppShell v2", () => {
 		} finally {
 			fetchSpy.mockRestore();
 		}
+	});
+});
+
+describe("Web AppShell — giao diện gọn", () => {
+	const TEACHER: KernelViewer = {
+		role: "teacher",
+		canAccessFinance: true,
+		uiMode: "simple",
+	};
+	const PRIMARY_LABELS = [
+		"Hôm nay",
+		"Lịch dạy",
+		"Lớp học",
+		"Học viên",
+		"Bài tập & chấm bài",
+	];
+
+	const mainNav = () =>
+		screen.findByRole("navigation", { name: "Điều hướng chính" });
+	const navLinks = (nav: HTMLElement) =>
+		within(nav)
+			.getAllByRole("link")
+			.map((link) => link.textContent);
+	const crumbText = () =>
+		screen.getByRole("navigation", { name: "Breadcrumb" }).textContent;
+
+	it("shows five items and a closed management group that reveals the rest", async () => {
+		renderWebShell("/_auth/dashboard", "/dashboard", TEACHER);
+		const nav = await mainNav();
+		expect(navLinks(nav)).toEqual(PRIMARY_LABELS);
+		const toggle = within(nav).getByRole("button", { name: "Quản lý" });
+		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+		fireEvent.click(toggle);
+		expect(navLinks(nav)).toEqual(
+			expect.arrayContaining(["Lập lớp mới", "Doanh thu", "Mẫu tin nhắn"]),
+		);
+		expect(navLinks(nav)).not.toContain("Hồ sơ");
+	});
+
+	it("hides the management group from a class teacher", async () => {
+		renderWebShell("/_auth/dashboard", "/dashboard", {
+			role: "class_teacher",
+			canAccessFinance: false,
+			uiMode: "simple",
+		});
+		const nav = await mainNav();
+		expect(navLinks(nav)).toEqual(PRIMARY_LABELS);
+		expect(within(nav).queryByRole("button")).toBeNull();
+	});
+
+	it("opens the management group when the current route is inside it", async () => {
+		renderWebShell("/_auth/courses/", "/courses", TEACHER);
+		const nav = await mainNav();
+		expect(
+			within(nav)
+				.getByRole("button", { name: "Quản lý" })
+				.getAttribute("aria-expanded"),
+		).toBe("true");
+		expect(
+			within(nav)
+				.getByRole("link", { name: "Khóa học" })
+				.getAttribute("aria-current"),
+		).toBe("page");
+		expect(crumbText()).toContain("Khóa học");
+	});
+
+	it.each([
+		["/_auth/dashboard", "/dashboard", "Hôm nay", "Hôm nay"],
+		["/_auth/attendance", "/attendance", "Hôm nay", "Hôm nayĐiểm danh ngày"],
+		[
+			"/_auth/grading/$attemptId",
+			"/grading/a-1",
+			"Bài tập & chấm bài",
+			"Bài tập & chấm bàiChấm bài",
+		],
+		[
+			"/_auth/analytics",
+			"/analytics",
+			"Bài tập & chấm bài",
+			"Bài tập & chấm bàiThống kê",
+		],
+	])(
+		"maps %s to its main item in the menu and breadcrumb",
+		async (routeId, pathname, label, crumbs) => {
+			renderWebShell(routeId, pathname, TEACHER);
+			const nav = await mainNav();
+			const current = within(nav)
+				.getAllByRole("link")
+				.filter((link) => link.getAttribute("aria-current") === "page");
+			expect(current.map((link) => link.textContent)).toEqual([label]);
+			expect(crumbText()).toBe(`Cô Mỹ Dạy Tiếng Anh${crumbs}`);
+		},
+	);
+
+	it("moves profile, changelog and sign-out into the account menu with arrow-key support", async () => {
+		renderWebShell("/_auth/dashboard", "/dashboard", TEACHER);
+		const trigger = await screen.findByRole("button", { name: "Tài khoản" });
+		expect(screen.queryByRole("link", { name: "Hồ sơ cá nhân" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Đăng xuất" })).toBeNull();
+		expect(within(trigger).getByTestId("sidebar-user-email").textContent).toBe(
+			"lan@example.com",
+		);
+
+		fireEvent.click(trigger);
+		const menu = screen.getByRole("menu", { name: "Menu tài khoản" });
+		const items = within(menu).getAllByRole("menuitem");
+		expect(items.map((item) => item.textContent)).toEqual([
+			"Hồ sơ",
+			"Nhật ký cập nhật",
+			"Đăng xuất",
+		]);
+		expect(items[0]?.getAttribute("href")).toBe("/profile");
+		expect(items[1]?.getAttribute("href")).toBe("/changelog");
+		expect(document.activeElement).toBe(items[0]);
+		fireEvent.keyDown(menu, { key: "ArrowDown" });
+		expect(document.activeElement).toBe(items[1]);
+		fireEvent.keyDown(menu, { key: "End" });
+		expect(document.activeElement).toBe(items[2]);
+		fireEvent.keyDown(menu, { key: "ArrowDown" });
+		expect(document.activeElement).toBe(items[0]);
+
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(screen.queryByRole("menu")).toBeNull();
+		expect(document.activeElement).toBe(trigger);
+	});
+
+	it("closes the account menu when Tab leaves it, without pulling focus back", async () => {
+		renderWebShell("/_auth/dashboard", "/dashboard", TEACHER);
+		const trigger = await screen.findByRole("button", { name: "Tài khoản" });
+		const outside = screen.getByRole("link", { name: "Lịch dạy" });
+		fireEvent.click(trigger);
+		const [first, second] = screen.getAllByRole("menuitem");
+
+		fireEvent.keyDown(first as HTMLElement, { key: "Tab" });
+		act(() => second?.focus());
+		expect(screen.getByRole("menu")).toBeTruthy();
+
+		// Focus rời menu vì bấm chuột thì để cú click của trigger tự đóng.
+		act(() => trigger.focus());
+		expect(screen.getByRole("menu")).toBeTruthy();
+
+		act(() => second?.focus());
+		fireEvent.keyDown(second as HTMLElement, { key: "Tab" });
+		act(() => outside.focus());
+		expect(screen.queryByRole("menu")).toBeNull();
+		expect(document.activeElement).toBe(outside);
+	});
+
+	it("closes both the account menu and the mobile drawer after choosing a link", async () => {
+		renderWebShell("/_auth/dashboard", "/dashboard", TEACHER);
+		const menuButton = await screen.findByRole("button", {
+			name: "Mở điều hướng",
+		});
+		fireEvent.click(menuButton);
+		const drawer = screen.getByRole("complementary", { hidden: true });
+		fireEvent.click(screen.getByRole("button", { name: "Tài khoản" }));
+		expect(drawer.classList.contains("visible")).toBe(true);
+
+		fireEvent.click(screen.getByRole("menuitem", { name: "Hồ sơ" }));
+		expect(screen.queryByRole("menu")).toBeNull();
+		expect(drawer.classList.contains("invisible")).toBe(true);
+		expect(document.activeElement).toBe(menuButton);
+	});
+
+	it("keeps named icon-only account items in the collapsed rail", async () => {
+		window.localStorage.setItem("teacher-os.sidebar.collapsed", "true");
+		renderWebShell("/_auth/dashboard", "/dashboard", TEACHER);
+		fireEvent.click(await screen.findByRole("button", { name: "Tài khoản" }));
+		const item = screen.getByRole("menuitem", { name: "Hồ sơ" });
+		expect(item.getAttribute("title")).toBe("Hồ sơ");
+		expect(within(item).getByText("Hồ sơ").classList).toContain("lg:sr-only");
+	});
+
+	it("signs out from the account menu", async () => {
+		const assign = vi.fn();
+		vi.stubGlobal("location", { ...window.location, assign });
+		mockSignOut.mockResolvedValueOnce({ data: { success: true } });
+		renderWebShell("/_auth/dashboard", "/dashboard", TEACHER);
+		fireEvent.click(await screen.findByRole("button", { name: "Tài khoản" }));
+		fireEvent.click(screen.getByRole("menuitem", { name: "Đăng xuất" }));
+		await waitFor(() => expect(assign).toHaveBeenCalledWith("/login"));
+		expect(mockSignOut).toHaveBeenCalledTimes(1);
+		expect(mockClearSessionCache).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps the full menu, crumbs and footer when the server reports the classic mode", async () => {
+		renderWebShell("/_auth/grading/", "/grading", {
+			...TEACHER,
+			uiMode: "classic",
+		});
+		const nav = await mainNav();
+		expect(within(nav).queryByRole("button")).toBeNull();
+		expect(navLinks(nav)).toHaveLength(20);
+		expect(
+			within(nav)
+				.getByRole("link", { name: "Chấm bài" })
+				.getAttribute("aria-current"),
+		).toBe("page");
+		expect(crumbText()).toBe("Cô Mỹ Dạy Tiếng AnhChấm bài");
+		expect(screen.getByRole("link", { name: "Hồ sơ cá nhân" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Đăng xuất" })).toBeTruthy();
 	});
 });

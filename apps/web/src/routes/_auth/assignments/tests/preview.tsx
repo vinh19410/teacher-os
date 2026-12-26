@@ -9,6 +9,7 @@ import {
 } from "@teacher-os/ui/components/back-button";
 import { useState } from "react";
 import { TestPreviewPaper } from "@/components/assignment-tests/test-preview-paper";
+import { BANK_SEARCH } from "@/components/homework-hub/homework-hub-search";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PageHead } from "@/components/ui/page-head";
@@ -129,7 +130,11 @@ function PreviewAssignmentTestRoute() {
 				aria-label="Breadcrumb"
 				className="mb-4 flex flex-wrap items-center gap-2 text-muted-foreground text-sm"
 			>
-				<Link to="/assignments" className={backButtonVariants()}>
+				<Link
+					to="/assignments"
+					search={BANK_SEARCH}
+					className={backButtonVariants()}
+				>
 					<BackButtonIcon />
 					Bài tập
 				</Link>
