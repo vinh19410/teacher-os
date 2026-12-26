@@ -1755,6 +1755,13 @@ export const DEFAULT_ASSIGNMENT_BAND: AssignmentBand = "7.0";
  * Ngân hàng đề IELTS 4 kỹ năng. `status` luôn tường minh trên wire:
  * ready = hiện khi giao từ trang Lớp học, draft = bản nháp riêng tư.
  */
+/**
+ * Lớp mà giáo viên đứng lớp soạn nội dung cho: giáo viên cùng lớp thấy và sửa
+ * được. Các vai trò quản lý kho thêm thẳng vào kho chung nên trường này bị bỏ
+ * qua.
+ */
+const ownContentClassIdSchema = z.string().trim().min(1).max(128);
+
 const assignmentPromptBaseSchema = z
 	.object({
 		skill: z.enum(ASSIGNMENT_SKILLS),
@@ -1912,6 +1919,7 @@ function validateQuestionChoices(
 export const assignmentPromptCreateSchema = assignmentPromptBaseSchema
 	.extend({
 		copyAudioFromPromptId: z.string().trim().min(1).max(128).optional(),
+		classId: ownContentClassIdSchema.optional(),
 	})
 	.strict()
 	.superRefine((value, ctx) => {
@@ -2463,12 +2471,14 @@ export const assignmentTestCreateSchema = z
 			.nullable(),
 		collection: z.string().trim().max(200).optional(),
 		testGroup: z.string().trim().max(100).optional(),
+		classId: ownContentClassIdSchema.optional(),
 	})
 	.strict();
 export type AssignmentTestCreate = z.infer<typeof assignmentTestCreateSchema>;
 
 /** Meta/status update — partial của create; parts đổi qua parts-set riêng. */
 export const assignmentTestUpdateSchema = assignmentTestCreateSchema
+	.omit({ classId: true })
 	.partial()
 	.extend({ status: z.enum(["draft", "ready"]).optional() })
 	.strict();
@@ -3062,6 +3072,7 @@ export interface KernelClassRow {
 	status: ClassStatus;
 	startDate: string;
 	/** Học phí mỗi học viên (VND) cho toàn khóa; null = chưa thiết lập. */
+	/** Luôn là `null` với giáo viên đứng lớp (`viewer.role === "class_teacher"`). */
 	tuitionFee: number | null;
 	notes: string;
 	schedulingMode?: "auto" | "manual" | string;
@@ -3089,6 +3100,8 @@ export const ENROLLMENT_ERROR_CODES = {
 export type EnrollmentErrorCode =
 	(typeof ENROLLMENT_ERROR_CODES)[keyof typeof ENROLLMENT_ERROR_CODES];
 
+export type EnrollmentPaymentStatus = "paid" | "unpaid";
+
 export interface KernelEnrollmentRow {
 	id: string;
 	classId: string;
@@ -3096,6 +3109,11 @@ export interface KernelEnrollmentRow {
 	status: KernelEnrollmentStatus | string;
 	removedAt?: string | null;
 	createdAt: string;
+	/**
+	 * Chỉ gửi cho giáo viên đứng lớp, thay cho số tiền. Đóng một phần là
+	 * `unpaid`; vắng mặt nghĩa là chưa có hóa đơn nào nên không hiện nhãn.
+	 */
+	paymentStatus?: EnrollmentPaymentStatus;
 }
 
 /**
@@ -3110,6 +3128,7 @@ export interface KernelPackageRow {
 	classId: string | null;
 	studentId: string;
 	total: number;
+	/** Luôn là 0 với giáo viên đứng lớp (`viewer.role === "class_teacher"`). */
 	price: number;
 	mode: "Online" | "Offline" | string;
 	start: string;
@@ -3292,6 +3311,22 @@ export interface AssignmentQuestion {
 	translation?: string;
 }
 
+/**
+ * Có mặt khi nội dung do giáo viên đứng lớp thêm. Vắng mặt nghĩa là nội dung
+ * thuộc kho chung từ trước, với giáo viên đứng lớp là chỉ đọc.
+ */
+export interface ContentOwnership {
+	/** Tên người soạn; `null` khi tài khoản đã bị xóa. */
+	ownerName: string | null;
+	isMine: boolean;
+	/** Lớp mà nội dung được soạn cho. */
+	classId: string | null;
+	/** Đã được đưa vào kho chung; khi đó người soạn không sửa được nữa. */
+	shared: boolean;
+	/** Người đang xem có được sửa và xóa không. */
+	canEdit: boolean;
+}
+
 export interface KernelAssignmentPromptRow {
 	id: string;
 	task: string;
@@ -3324,6 +3359,7 @@ export interface KernelAssignmentPromptRow {
 	writing?: AssignmentWritingSection | null;
 	/** ISO datetime string — snapshot convention (bank sort + `Thêm {date}`). */
 	createdAt: string;
+	ownership?: ContentOwnership;
 }
 
 /** One lượt giao (#208): header + targets embedded. `title` là snapshot tên
@@ -3388,6 +3424,7 @@ export interface KernelAssignmentTestRow {
 	testGroup: string | null;
 	status: "draft" | "ready" | string;
 	parts: KernelAssignmentTestPartRow[];
+	ownership?: ContentOwnership;
 }
 
 export interface KernelReportRow {
@@ -3412,6 +3449,31 @@ export interface KernelCommentBankRow {
 	tag: string;
 	text: string;
 }
+
+/** Loại nội dung của giáo viên đứng lớp mà trung tâm đưa được vào kho chung. */
+export const CONTENT_BANK_SHARE_KINDS = ["prompt", "test", "material"] as const;
+export type ContentBankShareKind = (typeof CONTENT_BANK_SHARE_KINDS)[number];
+
+export const contentBankShareSchema = z
+	.object({
+		kind: z.enum(CONTENT_BANK_SHARE_KINDS),
+		itemId: z.string().trim().min(1).max(128),
+	})
+	.strict();
+export type ContentBankShareInput = z.infer<typeof contentBankShareSchema>;
+
+export interface ContentBankShareResponse {
+	kind: ContentBankShareKind;
+	id: string;
+	shared: true;
+}
+
+export const CONTENT_BANK_ERROR_CODES = {
+	ITEM_NOT_FOUND: "CONTENT_BANK_ITEM_NOT_FOUND",
+} as const;
+
+/** Mã lỗi 403 khi giáo viên đứng lớp chạm vào dữ liệu ngoài lớp được phân công. */
+export const CLASS_SCOPE_FORBIDDEN_CODE = "CLASS_SCOPE_FORBIDDEN";
 
 /** Chế độ giao diện giáo viên: `classic` là menu đầy đủ, `simple` là menu gọn. */
 export const TEACHER_UI_MODES = ["classic", "simple"] as const;
