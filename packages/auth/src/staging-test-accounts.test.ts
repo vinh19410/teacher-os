@@ -155,6 +155,8 @@ it("gives a known link only to pending invitations of the rehearsal accounts", a
 		"SELECT id, token_hash FROM staff_invitation ORDER BY id",
 	);
 	const token = testInvitationToken(PASSWORD, "pending");
+	// Máy chủ từ chối mã không đúng 32 byte base64url trước khi tra cứu.
+	expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
 	expect(rows.map((row) => [row.id, row.token_hash])).toEqual([
 		["pending", createHash("sha256").update(token).digest("hex")],
 		["real", "old-real"],
