@@ -599,7 +599,7 @@ export function dailyAttendanceRoutes(deps: { getDb(): Db; now?: () => Date }) {
 		const data = await computeDailyAttendance(
 			deps.getDb(),
 			ctx.orgId,
-			resolveReminderScope(ctx.role),
+			resolveReminderScope(ctx),
 			dateISO,
 			{ includeV2 },
 		);
@@ -625,7 +625,7 @@ export function dailyAttendanceRoutes(deps: { getDb(): Db; now?: () => Date }) {
 		const data = await computeOverdueAttendance(
 			deps.getDb(),
 			ctx.orgId,
-			resolveReminderScope(ctx.role),
+			resolveReminderScope(ctx),
 			now,
 			limit,
 			{ includeV2 },

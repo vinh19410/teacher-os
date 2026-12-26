@@ -584,7 +584,32 @@ describe("AI overall comment suggestion routes (#1180)", () => {
 		);
 		expect(taStuRes.status).toBe(403);
 
-		// class_teacher allowed on student placement route (canPublishGrade)
+		// class_teacher allowed for a student of an assigned class (canPublishGrade)
+		await db.insert(schema.classTable).values({
+			id: "cls-ct-scope",
+			orgId: "org-1",
+			name: "IELTS 6.5",
+			level: "Band 6.5",
+			type: "ielts",
+			skills: "[]",
+			mode: "Online",
+			schedule: '{"days":[2],"start":"19:00","end":"20:30"}',
+			sessionsTotal: 12,
+			startDate: "2026-01-01",
+		});
+		await db.insert(schema.enrollment).values({
+			id: "enr-ct-scope",
+			orgId: "org-1",
+			classId: "cls-ct-scope",
+			studentId: "stu-1",
+			status: "active",
+		});
+		await db.insert(schema.classTeacherAssignment).values({
+			id: "cta-ct-scope",
+			orgId: "org-1",
+			classId: "cls-ct-scope",
+			userId: "u-class-teacher",
+		});
 		asUser("u-class-teacher");
 		const [before] = await db
 			.select()

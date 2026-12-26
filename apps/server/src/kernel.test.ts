@@ -8071,6 +8071,7 @@ describe("notification events on core writes (#454 phase 3)", () => {
 		const batchSpy = vi.spyOn(t3.db, "batch");
 		const snap = await loadSnapshot(t3.db as unknown as Db, orgId3, {
 			role: "teacher",
+			userId: "t-1",
 		});
 		expect(batchSpy).toHaveBeenCalledTimes(1);
 		batchSpy.mockRestore();
@@ -8081,6 +8082,7 @@ describe("notification events on core writes (#454 phase 3)", () => {
 		const taBatchSpy = vi.spyOn(t3.db, "batch");
 		const taSnap = await loadSnapshot(t3.db as unknown as Db, orgId3, {
 			role: "ta",
+			userId: "t-1",
 		});
 		expect(taBatchSpy).toHaveBeenCalledTimes(1);
 		taBatchSpy.mockRestore();

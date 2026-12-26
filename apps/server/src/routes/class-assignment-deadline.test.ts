@@ -276,6 +276,11 @@ async function createTestHarness(opts?: {
 			email: "demo@student.local",
 		},
 	]);
+	await db.insert(schema.classTeacherAssignment).values([
+		{ id: "cta-1", orgId: "org-1", classId: "cl-1", userId: "u-ct" },
+		{ id: "cta-2", orgId: "org-1", classId: "cl-2", userId: "u-ct" },
+	]);
+
 	await db.insert(schema.enrollment).values([
 		{
 			id: "en-1",

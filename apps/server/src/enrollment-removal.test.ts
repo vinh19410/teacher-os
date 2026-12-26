@@ -582,7 +582,22 @@ describe("DELETE /api/enrollments/:id soft removal & isolation", () => {
 					.status,
 			).toBe(403);
 
-			// Pause class -> class_teacher still allowed to remove
+			// Giáo viên đứng lớp không gỡ được ghi danh, kể cả lớp được phân công
+			await h.db.insert(schema.classTeacherAssignment).values({
+				id: "cta-1",
+				orgId: "org-1",
+				classId,
+				userId: classTeacher.userId,
+			});
+			expect(
+				(
+					await h.call(classTeacher.key, `/api/enrollments/${e1}`, {
+						method: "DELETE",
+					})
+				).status,
+			).toBe(403);
+
+			// Pause class -> teacher still allowed to remove
 			expect(
 				(
 					await h.call(h.teacher.key, `/api/classes/${classId}/status`, {
@@ -594,7 +609,7 @@ describe("DELETE /api/enrollments/:id soft removal & isolation", () => {
 
 			expect(
 				(
-					await h.call(classTeacher.key, `/api/enrollments/${e1}`, {
+					await h.call(h.teacher.key, `/api/enrollments/${e1}`, {
 						method: "DELETE",
 					})
 				).status,

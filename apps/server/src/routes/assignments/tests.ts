@@ -12,6 +12,7 @@ import { and, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../../app";
+import { newContentOwner } from "../../lib/access/content-ownership";
 import {
 	createAssignmentTest,
 	setAssignmentTestParts,
@@ -68,6 +69,8 @@ export function testsRoutes(deps: { getDb(): Db }) {
 			deps.getDb(),
 			ctx.orgId,
 			body.data,
+			undefined,
+			newContentOwner(ctx, body.data.classId),
 		);
 		if (!result.ok) {
 			return c.json({ error: result.error }, result.status);

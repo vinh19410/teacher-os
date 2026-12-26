@@ -1,4 +1,5 @@
 import {
+	CLASS_SCOPE_FORBIDDEN_CODE,
 	type CreatedResponse,
 	normalizeVocabGroupName,
 	QUIZ_MEDIA_MAX_BYTES,
@@ -88,6 +89,11 @@ import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import type { Db, KernelCtx } from "../app";
+import {
+	canReadDeckSql,
+	classScopeOf,
+	inScopeStudent,
+} from "../lib/access/class-scope";
 import { mediaObjectResponse } from "../lib/media-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import { type PeekedStream, peekStream } from "../lib/peek-stream";
@@ -1056,6 +1062,7 @@ export function vocabTeacherRoutes(deps: {
 			);
 		}
 
+		const classScope = classScopeOf(ctx);
 		const rows = await db
 			.select({
 				id: vocabSuggestion.id,
@@ -1071,6 +1078,9 @@ export function vocabTeacherRoutes(deps: {
 				and(
 					eq(vocabSuggestion.deckId, deckId),
 					eq(vocabSuggestion.orgId, ctx.orgId),
+					classScope
+						? inScopeStudent(classScope, vocabSuggestion.studentId)
+						: undefined,
 				),
 			)
 			.orderBy(asc(vocabSuggestion.createdAt), asc(vocabSuggestion.id));
@@ -1284,10 +1294,14 @@ export function vocabTeacherRoutes(deps: {
 		const todayISO = vietnamTodayISO(new Date(now));
 		const endOfTodayVN = Date.parse(`${todayISO}T23:59:59.999+07:00`);
 
-		const accessibleDecks = await loadStudentAccessibleDecks(
-			db,
-			st.id,
-			ctx.orgId,
+		const classScope = classScopeOf(ctx);
+		const accessibleDecks = (
+			await loadStudentAccessibleDecks(db, st.id, ctx.orgId)
+		).filter(
+			(deck) =>
+				classScope === null ||
+				deck.classId === null ||
+				classScope.assignedClassIds.includes(deck.classId),
 		);
 		const startOfWindowVN = Date.parse(
 			`${addDaysISO(todayISO, -6)}T00:00:00+07:00`,
@@ -1432,6 +1446,14 @@ export function vocabTeacherRoutes(deps: {
 			Number(Boolean(studentIdParam));
 		if (modeCount !== 1 || (scopeParam !== "" && scopeParam !== "unassigned")) {
 			return c.json({ error: "invalid query" }, 400);
+		}
+		const classScope = classScopeOf(ctx);
+		// Học viên chưa xếp lớp không thuộc giáo viên đứng lớp nào.
+		if (classScope && scopeParam !== "") {
+			return c.json(
+				{ error: "forbidden", code: CLASS_SCOPE_FORBIDDEN_CODE },
+				403,
+			);
 		}
 
 		const db = deps.getDb();
@@ -1609,6 +1631,9 @@ export function vocabTeacherRoutes(deps: {
 							eq(vocabDeck.orgId, ctx.orgId),
 							sql`${enrollment.status} = 'active'`,
 							inArray(enrollment.studentId, studentChunk),
+							classScope
+								? canReadDeckSql(classScope, vocabDeck.classId)
+								: undefined,
 						),
 					)
 					.orderBy(asc(vocabDeck.createdAt), asc(vocabDeck.id)),
@@ -1636,6 +1661,9 @@ export function vocabTeacherRoutes(deps: {
 							eq(vocabDeck.orgId, ctx.orgId),
 							sql`${vocabSuggestion.status} = 'accepted'`,
 							inArray(vocabSuggestion.studentId, studentChunk),
+							classScope
+								? canReadDeckSql(classScope, vocabDeck.classId)
+								: undefined,
 						),
 					)
 					.orderBy(asc(vocabDeck.createdAt), asc(vocabDeck.id)),

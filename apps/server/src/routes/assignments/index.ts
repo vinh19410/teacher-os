@@ -38,6 +38,7 @@ import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../../app";
+import { newContentOwner } from "../../lib/access/content-ownership";
 import {
 	createAssignmentPrompt,
 	deleteAssignmentPrompt,
@@ -56,7 +57,7 @@ import { gradeReturnedEvent } from "../../lib/notifications/templates";
 import { type PeekedStream, peekStream } from "../../lib/peek-stream";
 import { serveStudyPackAudio } from "../../lib/study-pack-audio";
 import { LIBRARY_IMAGE_R2_PREFIX } from "../public-library-images";
-import { loadSnapshot } from "../snapshot";
+import { loadSnapshot, snapshotViewer } from "../snapshot";
 import { testsRoutes } from "./tests";
 
 type Env = { Variables: { kernelCtx: KernelCtx } };
@@ -143,7 +144,11 @@ export function assignmentRoutes(deps: {
 	routes.get("/", async (c) => {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return unauthorized(c);
-		const snapshot = await loadSnapshot(deps.getDb(), ctx.orgId);
+		const snapshot = await loadSnapshot(
+			deps.getDb(),
+			ctx.orgId,
+			snapshotViewer(ctx),
+		);
 		return c.json(snapshot.assignments);
 	});
 
@@ -163,6 +168,7 @@ export function assignmentRoutes(deps: {
 				getLibraryAudioStore: deps.getLibraryAudioStore,
 				runInBackground: deps.runInBackground,
 			},
+			newContentOwner(ctx, body.data.classId),
 		);
 		if (!result.ok) {
 			return c.json(

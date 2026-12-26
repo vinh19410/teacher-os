@@ -426,12 +426,25 @@ describe("Issue #694 — Reversible class pause & resume", () => {
 			).status,
 		).toBe(400);
 
-		// Pause as class_teacher -> 200
-		const pauseRes = await t.call(
-			classTeacher.key,
-			`/api/classes/${classId}/status`,
-			{ body: { status: "paused" } },
-		);
+		// Giáo viên đứng lớp không tạm dừng được lớp, kể cả lớp được phân công
+		await t.db.insert(schema.classTeacherAssignment).values({
+			id: "cta-1",
+			orgId: "org-1",
+			classId,
+			userId: classTeacher.userId,
+		});
+		expect(
+			(
+				await t.call(classTeacher.key, `/api/classes/${classId}/status`, {
+					body: { status: "paused" },
+				})
+			).status,
+		).toBe(403);
+
+		// Pause as owner -> 200
+		const pauseRes = await t.call(owner.key, `/api/classes/${classId}/status`, {
+			body: { status: "paused" },
+		});
 		expect(pauseRes.status).toBe(200);
 		expect(await pauseRes.json()).toEqual({ ok: true, status: "paused" });
 

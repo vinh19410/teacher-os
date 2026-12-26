@@ -79,6 +79,10 @@ import {
 	parseQuestions,
 	parseWordBank,
 } from "../../routes/snapshot";
+import {
+	contentOwnerInserts,
+	type NewContentOwner,
+} from "../access/content-ownership";
 
 const promptQuestionsSchema = z.array(assignmentQuestionSchema);
 
@@ -346,6 +350,7 @@ export async function createAssignmentPrompt(
 	orgId: string,
 	data: AssignmentPromptCreate,
 	deps?: AssignmentPromptMediaDeps,
+	owner?: NewContentOwner | null,
 ): Promise<AssignmentServiceResult<{ id: string }>> {
 	let audioKey: string | null = null;
 	let audioUrl = data.audioUrl ?? "";
@@ -428,10 +433,11 @@ export async function createAssignmentPrompt(
 		audioName = source.audioName.trim() || data.audioName.trim();
 	}
 
-	const [created] = await db
+	const promptId = crypto.randomUUID();
+	const insertPrompt = db
 		.insert(assignmentPrompt)
 		.values({
-			id: crypto.randomUUID(),
+			id: promptId,
 			orgId,
 			task: data.skill === "writing" ? data.part : "task2",
 			genre: data.skill === "writing" ? data.type : "",
@@ -463,6 +469,10 @@ export async function createAssignmentPrompt(
 			writingPrompt: data.writing?.prompt ?? "",
 		})
 		.returning({ id: assignmentPrompt.id });
+	const [[created]] = await db.batch([
+		insertPrompt,
+		...contentOwnerInserts(db, orgId, "prompt", promptId, owner),
+	]);
 	if (!created) {
 		return { ok: false, status: 500, error: "prompt write conflict" };
 	}
@@ -1841,8 +1851,10 @@ export async function createAssignmentTest(
 	orgId: string,
 	data: AssignmentTestCreate,
 	initialParts?: AssignmentTestPartsSet,
+	owner?: NewContentOwner | null,
 ): Promise<AssignmentServiceResult<{ id: string }>> {
 	const testId = crypto.randomUUID();
+	const ownerInserts = contentOwnerInserts(db, orgId, "test", testId, owner);
 	if (initialParts && initialParts.length > 0) {
 		const check = await validateTestPartsForSkill(
 			db,
@@ -1874,12 +1886,13 @@ export async function createAssignmentTest(
 					qStartOverride: item.qStartOverride ?? null,
 				}),
 			),
+			...ownerInserts,
 		];
 		await db.batch(statements);
 		return { ok: true, data: { id: testId } };
 	}
 
-	const [created] = await db
+	const insertTest = db
 		.insert(assignmentTest)
 		.values({
 			id: testId,
@@ -1893,6 +1906,7 @@ export async function createAssignmentTest(
 			status: "draft",
 		})
 		.returning({ id: assignmentTest.id });
+	const [[created]] = await db.batch([insertTest, ...ownerInserts]);
 	if (!created) {
 		return { ok: false, status: 500, error: "test write conflict" };
 	}
