@@ -5,7 +5,7 @@ import {
 	type McpTokenCreate,
 	type McpTokenSummary,
 } from "@teacher-os/api/mcp-token-contracts";
-import { canPublishGrade, resolveUserRole } from "@teacher-os/auth/role";
+import { canUseMcp, resolveUserRole } from "@teacher-os/auth/role";
 import { user as authUser } from "@teacher-os/db/schema/auth";
 import { mcpToken } from "@teacher-os/db/schema/mcp-token";
 import { membership } from "@teacher-os/db/schema/membership";
@@ -263,7 +263,7 @@ export async function verifyMcpBearerToken(
 			and(eq(membership.orgId, row.orgId), eq(membership.userId, row.userId)),
 		)
 		.limit(1);
-	if (!member || !canPublishGrade(member.role)) {
+	if (!member || !canUseMcp(member.role)) {
 		return { ok: false, status: 403, error: "forbidden_membership" };
 	}
 
