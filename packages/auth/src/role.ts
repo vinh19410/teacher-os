@@ -18,8 +18,12 @@ export function resolveUserRole(role: string | null | undefined): AppRole {
 	return "teacher";
 }
 
+/** App giáo viên và khu chủ trung tâm: hai khu cùng dành cho `user.role = teacher`. */
+export const TEACHER_PORTAL_PATH = "/teacher";
+export const CENTER_PORTAL_PATH = "/admin";
+
 export const ROLE_HOME_PATH: Record<AppRole, string> = {
-	teacher: "/teacher",
+	teacher: TEACHER_PORTAL_PATH,
 	student: "/student",
 	admin: "/platform",
 };
@@ -28,22 +32,41 @@ export function roleHomePath(role: string | null | undefined): string {
 	return ROLE_HOME_PATH[resolveUserRole(role)];
 }
 
-/**
- * Địa chỉ trước đây của cổng quản trị. `returnUrl` lưu từ trước (bookmark, tab
- * mở từ bản cũ) vẫn mang tiền tố này nên được đổi sang địa chỉ hiện tại.
- */
-const FORMER_ADMIN_HOME_PATH = "/admin";
+function isUnderPrefix(pathname: string, prefix: string): boolean {
+	return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
 
-function toCurrentPortalPath(pathname: string): string {
-	return pathname === FORMER_ADMIN_HOME_PATH ||
-		pathname.startsWith(`${FORMER_ADMIN_HOME_PATH}/`)
-		? `${ROLE_HOME_PATH.admin}${pathname.slice(FORMER_ADMIN_HOME_PATH.length)}`
-		: pathname;
+/** Đoạn đầu của các trang mà cổng quản trị từng có dưới `/admin`. */
+export const FORMER_CONSOLE_SEGMENTS: readonly string[] = [
+	"",
+	"centers",
+	"feedback",
+	"library",
+	"teacher-ui",
+	"zoom",
+];
+
+/**
+ * `/admin` là khu chủ trung tâm của tài khoản `teacher`; khu đó tự xét tiếp theo
+ * `membership.role`. Với mọi vai trò khác, đây là địa chỉ trước đây của cổng
+ * quản trị (bookmark, `returnUrl` lưu từ trước): trang cổng quản trị còn có thì
+ * giữ đường dẫn, trang chỉ có ở khu trung tâm (`/admin` tự mở `/dashboard`) thì
+ * về trang đầu.
+ */
+function toCurrentPortalPath(pathname: string, role: AppRole): string {
+	if (role === "teacher" || !isUnderPrefix(pathname, CENTER_PORTAL_PATH)) {
+		return pathname;
+	}
+	return FORMER_CONSOLE_SEGMENTS.includes(pathname.split("/")[2] ?? "")
+		? `${ROLE_HOME_PATH.admin}${pathname.slice(CENTER_PORTAL_PATH.length)}`
+		: ROLE_HOME_PATH.admin;
 }
 
 export function isPathForRole(pathname: string, role: AppRole): boolean {
-	const prefix = ROLE_HOME_PATH[role];
-	return pathname === prefix || pathname.startsWith(`${prefix}/`);
+	return (
+		isUnderPrefix(pathname, ROLE_HOME_PATH[role]) ||
+		(role === "teacher" && isUnderPrefix(pathname, CENTER_PORTAL_PATH))
+	);
 }
 
 const REDIRECT_SCHEME_PREFIX_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
@@ -141,7 +164,7 @@ export function resolvePostAuthRedirectWithNotice(
 		return { target: fallback, deniedArea: null };
 	}
 
-	const pathname = toCurrentPortalPath(parsed.pathname);
+	const pathname = toCurrentPortalPath(parsed.pathname, resolvedRole);
 	if (isPathForRole(pathname, resolvedRole)) {
 		return {
 			target: `${pathname}${parsed.search}${parsed.hash}`,

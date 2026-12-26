@@ -7,6 +7,7 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
+import { PORTAL_BASE_PATH } from "@/lib/portal";
 
 interface VerifyEmailViewProps {
 	verified?: string;
@@ -81,7 +82,7 @@ export default function VerifyEmailView({
 				</p>
 				<div className="mt-6 flex justify-center">
 					<Button
-						onClick={() => window.location.assign("/teacher")}
+						onClick={() => window.location.assign(PORTAL_BASE_PATH)}
 						className="w-full"
 					>
 						Go to workspace

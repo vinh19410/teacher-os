@@ -13,7 +13,7 @@ import {
 	settleLoadFailure,
 	settleLoadSuccess,
 	shouldSettle,
-	toTeacherReturnUrl,
+	toPortalReturnUrl,
 	validateReturnUrl,
 } from "./kernel-load-state";
 
@@ -230,32 +230,32 @@ describe("validateReturnUrl", () => {
 	});
 });
 
-describe("toTeacherReturnUrl", () => {
+describe("toPortalReturnUrl", () => {
 	test("prefixes unprefixed paths with /teacher", () => {
-		expect(toTeacherReturnUrl("/grading")).toBe("/teacher/grading");
-		expect(toTeacherReturnUrl("/grading?tab=1#top")).toBe(
+		expect(toPortalReturnUrl("/grading")).toBe("/teacher/grading");
+		expect(toPortalReturnUrl("/grading?tab=1#top")).toBe(
 			"/teacher/grading?tab=1#top",
 		);
-		expect(toTeacherReturnUrl("/")).toBe("/teacher");
-		expect(toTeacherReturnUrl("/?tab=1")).toBe("/teacher?tab=1");
-		expect(toTeacherReturnUrl("/#sec")).toBe("/teacher#sec");
-		expect(toTeacherReturnUrl("/teachers")).toBe("/teacher/teachers");
+		expect(toPortalReturnUrl("/")).toBe("/teacher");
+		expect(toPortalReturnUrl("/?tab=1")).toBe("/teacher?tab=1");
+		expect(toPortalReturnUrl("/#sec")).toBe("/teacher#sec");
+		expect(toPortalReturnUrl("/teachers")).toBe("/teacher/teachers");
 	});
 
 	test("keeps already /teacher-prefixed paths without double-prefixing", () => {
-		expect(toTeacherReturnUrl("/teacher")).toBe("/teacher");
-		expect(toTeacherReturnUrl("/teacher/")).toBe("/teacher/");
-		expect(toTeacherReturnUrl("/teacher/grading?a=1")).toBe(
+		expect(toPortalReturnUrl("/teacher")).toBe("/teacher");
+		expect(toPortalReturnUrl("/teacher/")).toBe("/teacher/");
+		expect(toPortalReturnUrl("/teacher/grading?a=1")).toBe(
 			"/teacher/grading?a=1",
 		);
-		expect(toTeacherReturnUrl("/teacher?tab=1")).toBe("/teacher?tab=1");
+		expect(toPortalReturnUrl("/teacher?tab=1")).toBe("/teacher?tab=1");
 	});
 
 	test("falls back to /teacher for unsafe or empty values", () => {
-		expect(toTeacherReturnUrl("")).toBe("/teacher");
-		expect(toTeacherReturnUrl("//evil.com")).toBe("/teacher");
-		expect(toTeacherReturnUrl("/\\evil.com")).toBe("/teacher");
-		expect(toTeacherReturnUrl("https://evil.com")).toBe("/teacher");
-		expect(toTeacherReturnUrl("/\t/evil.com")).toBe("/teacher");
+		expect(toPortalReturnUrl("")).toBe("/teacher");
+		expect(toPortalReturnUrl("//evil.com")).toBe("/teacher");
+		expect(toPortalReturnUrl("/\\evil.com")).toBe("/teacher");
+		expect(toPortalReturnUrl("https://evil.com")).toBe("/teacher");
+		expect(toPortalReturnUrl("/\t/evil.com")).toBe("/teacher");
 	});
 });

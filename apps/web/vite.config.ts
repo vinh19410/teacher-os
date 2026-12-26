@@ -5,6 +5,11 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { type Connect, defineConfig, type Plugin } from "vite";
 import { changelogRawPlugin } from "./src/lib/changelog-plugin";
+import {
+	PORTAL_BASE_PATHS,
+	parsePortal,
+	splitPortalPath,
+} from "./src/lib/portal";
 import { resolvePreconnectOrigin } from "./src/lib/preconnect-origin";
 import {
 	isDotFilePath,
@@ -12,13 +17,7 @@ import {
 	isValidAppRoute,
 } from "./src/routes-matcher";
 
-function stripTeacherBase(pathname: string): string {
-	if (pathname === "/teacher") return "/";
-	if (pathname.startsWith("/teacher/")) {
-		return pathname.slice("/teacher".length);
-	}
-	return pathname;
-}
+const portal = parsePortal(process.env.VITE_PORTAL);
 
 function spa404Plugin(): Plugin {
 	const createMiddleware =
@@ -29,7 +28,7 @@ function spa404Plugin(): Plugin {
 		async (req, res, next) => {
 			const url = req.url ?? "/";
 			const pathname = new URL(url, "http://localhost").pathname;
-			const normalizedPathname = stripTeacherBase(pathname);
+			const normalizedPathname = splitPortalPath(pathname)?.subPath ?? pathname;
 
 			// 1. Vite dev internals pass through first
 			if (
@@ -145,8 +144,14 @@ const rootPkg = JSON.parse(
 ) as { version?: string };
 
 export default defineConfig({
-	base: "/teacher/",
+	base: `${PORTAL_BASE_PATHS[portal]}/`,
+	build: {
+		// Mỗi khu một thư mục, để bản build này không ghi đè bản build kia.
+		outDir: portal === "center" ? "dist-center" : "dist",
+	},
 	define: {
+		// Bundle và `base` luôn lấy khu từ cùng một biến của tiến trình build.
+		"import.meta.env.VITE_PORTAL": JSON.stringify(portal),
 		__APP_VERSION__: JSON.stringify(rootPkg.version ?? "0.0.0"),
 	},
 	server: {

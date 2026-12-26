@@ -1,5 +1,5 @@
 import { authClient } from "@/lib/auth-client";
-import { toTeacherReturnUrl, validateReturnUrl } from "@/lib/kernel-load-state";
+import { toPortalReturnUrl, validateReturnUrl } from "@/lib/kernel-load-state";
 
 const REAUTH_SIGNOUT_TIMEOUT_MS = 2_000;
 
@@ -59,7 +59,7 @@ export function reauth(): void {
 	const epoch = reauthEpoch;
 	authClient.clearSessionCache?.();
 	const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-	const returnUrl = toTeacherReturnUrl(validateReturnUrl(current));
+	const returnUrl = toPortalReturnUrl(validateReturnUrl(current));
 	const targetUrl = `/login?returnUrl=${encodeURIComponent(returnUrl)}`;
 
 	let signOutPromise: Promise<unknown>;

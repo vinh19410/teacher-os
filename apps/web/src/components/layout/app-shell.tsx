@@ -18,9 +18,11 @@ import { isCenterOnlyPath, useClassScopeRedirect } from "@/lib/class-scope";
 import { cn } from "@/lib/cn";
 import { DataProvider, useData } from "@/lib/data-store";
 import { initialsFromName } from "@/lib/initials";
+import { PORTAL } from "@/lib/portal";
 import { readCollapsedPref, writeCollapsedPref } from "@/lib/sidebar-prefs";
 import { useTeacherUiMode } from "@/lib/use-teacher-ui-mode";
 import { AccountMenu } from "./account-menu";
+import { PortalGate } from "./portal-gate";
 import {
 	extractUserPlan,
 	TeacherShellLink,
@@ -162,15 +164,17 @@ export function AppShell() {
 			key={user.id}
 			loadingFallback={<WorkspaceLoadingSkeleton collapsed={collapsed} />}
 		>
-			<AppShellFrame
-				routeCrumbs={ROUTE_CRUMBS[lastRouteId ?? ""] ?? []}
-				user={shellUser}
-				onSignOut={signOut}
-				collapsed={collapsed}
-				onToggleCollapse={() => setCollapsed((v) => !v)}
-				pathname={pathname}
-				mountedPath={(lastRouteId ?? "").replace(/^\/_auth/, "")}
-			/>
+			<PortalGate fallback={<WorkspaceLoadingSkeleton collapsed={collapsed} />}>
+				<AppShellFrame
+					routeCrumbs={ROUTE_CRUMBS[lastRouteId ?? ""] ?? []}
+					user={shellUser}
+					onSignOut={signOut}
+					collapsed={collapsed}
+					onToggleCollapse={() => setCollapsed((v) => !v)}
+					pathname={pathname}
+					mountedPath={(lastRouteId ?? "").replace(/^\/_auth/, "")}
+				/>
+			</PortalGate>
 		</DataProvider>
 	);
 }
@@ -297,7 +301,13 @@ function AppShellFrame({
 				orgName,
 				...(simple ? simpleTeacherCrumbs(pathname, routeCrumbs) : routeCrumbs),
 			]}
-			team={{ name: orgName, sub: "Bảng điều khiển giáo viên" }}
+			team={{
+				name: orgName,
+				sub:
+					PORTAL === "center"
+						? "Khu chủ trung tâm"
+						: "Bảng điều khiển giáo viên",
+			}}
 			user={footerUser}
 			actions={<TopbarActions />}
 			linkComponent={TeacherShellLink}

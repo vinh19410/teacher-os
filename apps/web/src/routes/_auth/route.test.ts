@@ -232,6 +232,25 @@ describe("_auth route beforeLoad guard", () => {
 		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("teacher");
 	});
 
+	it.each([
+		// `/admin` tự mở `/dashboard`, trang mà cổng quản trị không có.
+		["/admin/dashboard", "/platform"],
+		["/admin/feedback?tab=new", "/platform/feedback?tab=new"],
+	])(
+		"sends an admin at the old console address %s to %s without a wrong-role notice",
+		async (href, target) => {
+			mockGetCachedSession.mockResolvedValue({
+				data: { user: { id: "u-a1", role: "admin" }, session: { id: "s-a1" } },
+			});
+			await expect(
+				callBeforeLoad({
+					location: { href } as unknown as BeforeLoadContext["location"],
+				}),
+			).rejects.toMatchObject({ options: { href: target } });
+			expect(noticeStore.has(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(false);
+		},
+	);
+
 	it("forwards allowStale: true on preload and avoids clearing cache on preload failure", async () => {
 		mockGetCachedSession.mockResolvedValueOnce({ data: null });
 

@@ -481,22 +481,46 @@ describe("resolvePostAuthRedirect", () => {
 		).toBe("/teacher/leads?status=new");
 	});
 
-	test("moves a returnUrl saved under the former /admin address to /platform", () => {
-		expect(resolvePostAuthRedirect("admin", "/admin")).toBe("/platform");
-		expect(resolvePostAuthRedirect("admin", "/admin/")).toBe("/platform/");
-		expect(
-			resolvePostAuthRedirect("admin", "/admin/library/packs?q=ab#top"),
-		).toBe("/platform/library/packs?q=ab#top");
+	test("sends a super admin's old /admin links to /platform", () => {
+		for (const [returnUrl, target] of [
+			["/admin", "/platform"],
+			["/admin/", "/platform/"],
+			["/admin/library/packs?q=ab#top", "/platform/library/packs?q=ab#top"],
+			["/admin/feedback", "/platform/feedback"],
+			["/admin/centers/c1", "/platform/centers/c1"],
+			["/admin/dashboard", "/platform"],
+			["/admin/tuition/inv-1", "/platform"],
+		] as const) {
+			expect(
+				resolvePostAuthRedirectWithNotice("admin", returnUrl),
+				returnUrl,
+			).toEqual({ target, deniedArea: null });
+		}
 		expect(resolvePostAuthRedirect("admin", "/administrator")).toBe(
 			"/platform",
 		);
-		expect(
-			resolvePostAuthRedirectWithNotice("teacher", "/admin/library"),
-		).toEqual({ target: "/teacher", deniedArea: "admin" });
-		expect(
-			resolvePostAuthRedirectWithNotice("teacher", "/administrator"),
-		).toEqual({ target: "/teacher", deniedArea: null });
 	});
+
+	test.each([
+		["teacher", "/teacher/tuition?q=a#b", "/teacher/tuition?q=a#b", null],
+		["teacher", "/admin", "/admin", null],
+		["teacher", "/admin/tuition?q=a#b", "/admin/tuition?q=a#b", null],
+		["teacher", "/platform/centers", "/teacher", "admin"],
+		["teacher", "/student/classes", "/teacher", "student"],
+		["teacher", "/administrator", "/teacher", null],
+		["student", "/admin", "/student", "admin"],
+		["student", "/admin/tuition", "/student", "admin"],
+		["student", "/teacher/tuition", "/student", "teacher"],
+		["admin", "/teacher/tuition", "/platform", "teacher"],
+	] as const)(
+		"role %s with returnUrl %s goes to %s",
+		(role, returnUrl, target, deniedArea) => {
+			expect(resolvePostAuthRedirectWithNotice(role, returnUrl)).toEqual({
+				target,
+				deniedArea,
+			});
+		},
+	);
 
 	test("falls back to role home when returnUrl is empty or belongs to another role", () => {
 		expect(resolvePostAuthRedirect("teacher", null)).toBe("/teacher");
