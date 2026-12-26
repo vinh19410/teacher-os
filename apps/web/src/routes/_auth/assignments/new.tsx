@@ -49,6 +49,10 @@ import {
 	type ComposerValue,
 	PromptComposer,
 } from "@/components/assignments/prompt-composer";
+import {
+	AuthoringClassField,
+	useAuthoringClass,
+} from "@/components/content/authoring-class-field";
 import { BANK_SEARCH } from "@/components/homework-hub/homework-hub-search";
 import { KernelSubmitNotice } from "@/components/modals/kernel-submit-notice";
 import { Button } from "@/components/ui/button";
@@ -69,6 +73,7 @@ import {
 	takePreviewDraft,
 } from "@/lib/assignment-preview-draft";
 import { canonicalJson } from "@/lib/canonical-json";
+import { useCanEditContent } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import type { AssignmentPrompt } from "@/lib/mock-data";
 import type { KernelCommandResult } from "@/lib/repos/kernel";
@@ -273,6 +278,8 @@ function NewAssignmentRoute() {
 		(promptId ? rawRestored.promptId === promptId : !rawRestored.promptId)
 			? rawRestored
 			: null;
+	const canEditContent = useCanEditContent();
+	const authoringClass = useAuthoringClass(classId, restored?.classId);
 	const [bannerDraft] = useState<StoredAssignmentDraft | null>(() =>
 		restored || promptId ? null : readAssignmentDraft(),
 	);
@@ -750,6 +757,7 @@ function NewAssignmentRoute() {
 								},
 							}
 						: {}),
+					...authoringClass.payload,
 				},
 			});
 		}
@@ -877,6 +885,44 @@ function NewAssignmentRoute() {
 		);
 	}
 
+	if (existingPrompt && !canEditContent(existingPrompt)) {
+		return (
+			<div>
+				<PageHead
+					title={existingPrompt.title}
+					lead="Đề này nằm trong kho chung nên bạn chỉ xem và giao được."
+				/>
+				<Card variant="white" className="mx-auto max-w-xl p-8 text-center">
+					<h2 className="font-semibold text-lg">Bạn không sửa được đề này</h2>
+					<p className="mx-auto mt-2 max-w-md text-muted-foreground text-sm">
+						Muốn đổi nội dung cho lớp mình, hãy bấm “Nhân bản” ở danh sách đề
+						rồi sửa trên bản sao.
+					</p>
+					<div className="mt-6 flex flex-wrap justify-center gap-2">
+						<Button
+							variant="secondary"
+							onClick={() =>
+								navigate({ to: "/assignments", search: BANK_SEARCH })
+							}
+						>
+							Quay lại danh sách
+						</Button>
+						<Button
+							onClick={() =>
+								navigate({
+									to: "/assignments/preview",
+									search: { id: existingPrompt.id },
+								})
+							}
+						>
+							Xem trước
+						</Button>
+					</div>
+				</Card>
+			</div>
+		);
+	}
+
 	return (
 		<div>
 			<nav
@@ -943,6 +989,14 @@ function NewAssignmentRoute() {
 				</>
 			) : (
 				<form onSubmit={handleSubmit} noValidate>
+					{!isEditing && authoringClass.enabled && (
+						<div className="mb-5 max-w-sm">
+							<AuthoringClassField
+								value={authoringClass}
+								disabled={submit.saving}
+							/>
+						</div>
+					)}
 					<PromptComposer
 						value={value}
 						errors={fieldErrors}
@@ -1029,6 +1083,9 @@ function NewAssignmentRoute() {
 												isEditing && existingPrompt
 													? existingPrompt.id
 													: undefined,
+											...(authoringClass.enabled
+												? { classId: authoringClass.classId }
+												: {}),
 										});
 										navigate({ to: "/assignments/preview" });
 									}}

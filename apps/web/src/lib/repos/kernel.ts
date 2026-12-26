@@ -1263,7 +1263,10 @@ export function applyKernelWritePatch(
 			const assignmentPrompts = snapshot.assignmentPrompts.map((row) => {
 				if (row.id !== patch.prompt.id) return row;
 				found = true;
-				return patch.prompt;
+				// Phản hồi sửa đề không kèm người soạn; giữ lại từ snapshot.
+				return row.ownership && !patch.prompt.ownership
+					? { ...patch.prompt, ownership: row.ownership }
+					: patch.prompt;
 			});
 			if (!found) return null;
 			return { ...snapshot, assignmentPrompts };

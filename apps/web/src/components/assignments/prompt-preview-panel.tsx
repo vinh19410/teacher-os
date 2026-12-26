@@ -21,10 +21,12 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { ShareToBankButton } from "@/components/content/share-to-bank-button";
 import { Button } from "@/components/ui/button";
 import { Tag } from "@/components/ui/tag";
 import { formatSessionDate } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
+import { contentOwnershipLabel } from "@/lib/content-ownership";
 import type {
 	AssignmentPrompt,
 	ClassAssignment,
@@ -63,6 +65,8 @@ export interface PromptPreviewPanelProps {
 	drawerOpen: boolean;
 	onCloseDrawer: () => void;
 	canManage: boolean;
+	/** Sửa, đổi trạng thái và xóa đề đang xem; mặc định là được. */
+	canEdit?: boolean;
 	duplicating: boolean;
 	togglingStatus?: boolean;
 	onAssign: (prompt: AssignmentPrompt) => void;
@@ -70,6 +74,8 @@ export interface PromptPreviewPanelProps {
 	onPreviewFull: (prompt: AssignmentPrompt) => void;
 	onDuplicate: (prompt: AssignmentPrompt) => void;
 	onDeleteDraft: (prompt: AssignmentPrompt) => void;
+	/** Tải lại ngân hàng sau khi đưa đề vào kho chung. */
+	onShared?: () => Promise<unknown>;
 	onToggleStatus?: (
 		prompt: AssignmentPrompt,
 		nextStatus: "ready" | "draft",
@@ -90,6 +96,7 @@ export function PromptPreviewPanel({
 	drawerOpen,
 	onCloseDrawer,
 	canManage,
+	canEdit = true,
 	duplicating,
 	togglingStatus = false,
 	onAssign,
@@ -97,6 +104,7 @@ export function PromptPreviewPanel({
 	onPreviewFull,
 	onDuplicate,
 	onDeleteDraft,
+	onShared,
 	onToggleStatus,
 	onEditDeadline,
 	onRecallAssignment,
@@ -297,6 +305,7 @@ export function PromptPreviewPanel({
 					{[
 						prompt.source.trim() || "Tự soạn",
 						createdLabel ? `thêm ${createdLabel}` : null,
+						contentOwnershipLabel(prompt.ownership),
 					]
 						.filter(Boolean)
 						.join(" · ")}
@@ -506,9 +515,17 @@ export function PromptPreviewPanel({
 
 			{/* Footer */}
 			<div className="grid gap-2 border-border border-t px-5 py-4">
+				{onShared && (
+					<ShareToBankButton
+						kind="prompt"
+						item={prompt}
+						className="w-full"
+						onShared={onShared}
+					/>
+				)}
 				{isDraft ? (
 					<>
-						{canManage && onToggleStatus ? (
+						{!canEdit ? null : canManage && onToggleStatus ? (
 							<>
 								<Button
 									type="button"
@@ -568,7 +585,7 @@ export function PromptPreviewPanel({
 								<Copy aria-hidden="true" className="size-4" />
 								Nhân bản
 							</Button>
-							{canManage && (
+							{canManage && canEdit && (
 								<Button
 									type="button"
 									variant="ghost"
@@ -602,15 +619,17 @@ export function PromptPreviewPanel({
 							>
 								Xem trước
 							</Button>
-							<Button
-								type="button"
-								variant="outline"
-								className="flex-1"
-								onClick={() => onEdit(prompt)}
-							>
-								<Pencil aria-hidden="true" className="size-4" />
-								Sửa
-							</Button>
+							{canEdit && (
+								<Button
+									type="button"
+									variant="outline"
+									className="flex-1"
+									onClick={() => onEdit(prompt)}
+								>
+									<Pencil aria-hidden="true" className="size-4" />
+									Sửa
+								</Button>
+							)}
 							<Button
 								type="button"
 								variant="outline"
@@ -622,7 +641,7 @@ export function PromptPreviewPanel({
 								Nhân bản
 							</Button>
 						</div>
-						{canManage && onToggleStatus && (
+						{canManage && canEdit && onToggleStatus && (
 							<Button
 								type="button"
 								variant="ghost"

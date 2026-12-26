@@ -4,6 +4,7 @@ import type {
 	KernelVocabGroupRow,
 } from "@teacher-os/api/contracts";
 import { formatVocabLessonDeckTitle } from "@teacher-os/api/lib/vocab-csv";
+import { isClassScopedRole } from "@teacher-os/auth/role";
 import {
 	Check,
 	ChevronDown,
@@ -22,6 +23,7 @@ import { Card } from "@/components/ui/card";
 import { Input, Select } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { SectionLabel } from "@/components/ui/section-label";
+import { defaultAuthoringClassId } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import {
 	useVocabCopyLink,
@@ -39,6 +41,7 @@ import {
 	resolveTeacherVocabSourceScope,
 	resolveVocabBulkDeleteContext,
 } from "./vocab-deck-folders";
+import { VocabDeckWordsDialog } from "./vocab-deck-words-dialog";
 import {
 	VocabGroupManagerModal,
 	type VocabGroupManagerModalProps,
@@ -209,9 +212,11 @@ function DeckListRow({
 	pendingCount,
 	copied,
 	selected,
+	readOnly,
 	onToggleSelect,
 	onCopyLink,
 	onSuggest,
+	onView,
 	onRename,
 	onEdit,
 	onDelete,
@@ -222,9 +227,12 @@ function DeckListRow({
 	pendingCount: number;
 	copied: boolean;
 	selected: boolean;
+	/** Bộ từ của kho chung: giáo viên đứng lớp xem, gợi ý và gán, không sửa. */
+	readOnly: boolean;
 	onToggleSelect: (deckId: string) => void;
 	onCopyLink?: (deck: { id: string; title: string }) => void;
 	onSuggest: (deck: { id: string; title: string }) => void;
+	onView: (deck: { id: string; title: string }) => void;
 	onRename: (deck: KernelVocabDeckRow) => void;
 	onEdit: (deckId: string) => void;
 	onDelete: (deck: {
@@ -243,14 +251,16 @@ function DeckListRow({
 			}`}
 		>
 			<div className="flex min-w-0 max-w-full flex-1 items-start gap-3">
-				<input
-					type="checkbox"
-					checked={selected}
-					data-testid={`vocab-deck-select-${deck.id}`}
-					aria-label={`Chọn bộ từ ${deck.title}`}
-					onChange={() => onToggleSelect(deck.id)}
-					className="mt-1 size-4 flex-none cursor-pointer rounded accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-				/>
+				{!readOnly && (
+					<input
+						type="checkbox"
+						checked={selected}
+						data-testid={`vocab-deck-select-${deck.id}`}
+						aria-label={`Chọn bộ từ ${deck.title}`}
+						onChange={() => onToggleSelect(deck.id)}
+						className="mt-1 size-4 flex-none cursor-pointer rounded accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+					/>
+				)}
 				<div className="min-w-0 max-w-full flex-1">
 					<div className="flex flex-wrap items-center gap-2">
 						<p className="truncate font-medium text-foreground text-sm">
@@ -330,32 +340,49 @@ function DeckListRow({
 				>
 					Gợi ý
 				</Button>
-				<Button
-					size="sm"
-					variant="secondary"
-					data-testid={`vocab-rename-deck-${deck.id}`}
-					onClick={() => onRename(deck)}
-				>
-					Sửa
-				</Button>
-				<Button
-					size="sm"
-					variant="secondary"
-					data-testid={`vocab-edit-deck-${deck.id}`}
-					onClick={() => onEdit(deck.id)}
-				>
-					Soạn từ vựng
-				</Button>
-				<Button
-					size="sm"
-					variant="ghost"
-					data-testid={`vocab-delete-deck-${deck.id}`}
-					onClick={() =>
-						onDelete({ id: deck.id, title: deck.title, classId: deck.classId })
-					}
-				>
-					Xoá
-				</Button>
+				{readOnly ? (
+					<Button
+						size="sm"
+						variant="secondary"
+						data-testid={`vocab-view-deck-${deck.id}`}
+						onClick={() => onView({ id: deck.id, title: deck.title })}
+					>
+						Xem từ
+					</Button>
+				) : (
+					<>
+						<Button
+							size="sm"
+							variant="secondary"
+							data-testid={`vocab-rename-deck-${deck.id}`}
+							onClick={() => onRename(deck)}
+						>
+							Sửa
+						</Button>
+						<Button
+							size="sm"
+							variant="secondary"
+							data-testid={`vocab-edit-deck-${deck.id}`}
+							onClick={() => onEdit(deck.id)}
+						>
+							Soạn từ vựng
+						</Button>
+						<Button
+							size="sm"
+							variant="ghost"
+							data-testid={`vocab-delete-deck-${deck.id}`}
+							onClick={() =>
+								onDelete({
+									id: deck.id,
+									title: deck.title,
+									classId: deck.classId,
+								})
+							}
+						>
+							Xoá
+						</Button>
+					</>
+				)}
 			</div>
 		</div>
 	);
@@ -392,13 +419,25 @@ export function VocabDeckList({
 	const targetClassId =
 		typeof classId === "string" && classId.length > 0 ? classId : null;
 	const isHubMode = targetClassId === null;
+	const isClassScoped = isClassScopedRole(data.viewer?.role);
+	const isReadOnlyDeck = (deck: KernelVocabDeckRow) =>
+		isClassScoped && !hasClassId(deck);
+	const deckSourceLabel = (deck: KernelVocabDeckRow) =>
+		deck.classId === null
+			? isClassScoped
+				? "Kho chung"
+				: "Riêng"
+			: `Lớp ${classNameById.get(deck.classId) ?? deck.classId}`;
 	const normalizedLockedGroupId =
 		typeof lockedGroupId === "string" && lockedGroupId.trim().length > 0
 			? lockedGroupId.trim()
 			: null;
 	const isLockedGroup = normalizedLockedGroupId !== null;
+	// Bộ từ của giáo viên đứng lớp luôn thuộc một lớp: mặc định chỉ xem kho chung
+	// thì bộ vừa tạo sẽ không hiện ra.
 	const resolvedDefaultSource: "independent" | "all" =
-		defaultSourceFilter ?? (isLockedGroup ? "all" : "independent");
+		defaultSourceFilter ??
+		(isLockedGroup || isClassScoped ? "all" : "independent");
 
 	const allScopedDecks = useMemo(() => {
 		return data.vocabDecks.filter((deck) => {
@@ -460,6 +499,7 @@ export function VocabDeckList({
 				isHubMode,
 				sourceFilter: activeSourceFilter,
 				defaultSourceFilter: resolvedDefaultSource,
+				independentLabel: isClassScoped ? "Kho chung" : undefined,
 			}),
 		[
 			allScopedDecks,
@@ -467,8 +507,26 @@ export function VocabDeckList({
 			isHubMode,
 			activeSourceFilter,
 			resolvedDefaultSource,
+			isClassScoped,
 		],
 	);
+
+	// Bộ từ do giáo viên đứng lớp tạo luôn thuộc một lớp của họ. Ở trang chung,
+	// họ chọn lớp trước; các vai trò khác tạo thẳng vào ngân hàng của trung tâm.
+	const [pickedClassId, setPickedClassId] = useState("");
+	const sourceClassId = effectiveSourceFilter.startsWith("class:")
+		? effectiveSourceFilter.slice("class:".length)
+		: null;
+	const authoringClassId = isHubMode
+		? isClassScoped
+			? (data.classes.find((cls) => cls.id === pickedClassId)?.id ??
+				defaultAuthoringClassId(data.classes, sourceClassId) ??
+				null)
+			: null
+		: targetClassId;
+	const canCreate = !isClassScoped || authoringClassId !== null;
+	const showAuthoringClassSelect =
+		isHubMode && isClassScoped && data.classes.length > 0;
 
 	const pendingCountByDeckId = useMemo(() => {
 		const map = new Map<string, number>();
@@ -581,6 +639,10 @@ export function VocabDeckList({
 	const [renameGroupId, setRenameGroupId] = useState("");
 	const [renameSaving, setRenameSaving] = useState(false);
 	const [editingDeckId, setEditingDeckId] = useState<string | null>(null);
+	const [viewingDeck, setViewingDeck] = useState<{
+		id: string;
+		title: string;
+	} | null>(null);
 	const [suggestingDeck, setSuggestingDeck] = useState<{
 		id: string;
 		title: string;
@@ -682,6 +744,7 @@ export function VocabDeckList({
 		setRenamingDeck(null);
 		setEditingDeckId(null);
 		setSuggestingDeck(null);
+		setViewingDeck(null);
 		setDeletingDeck(null);
 		setDeleteSaving(false);
 	}, [targetClassId, normalizedLockedGroupId]);
@@ -760,6 +823,8 @@ export function VocabDeckList({
 		});
 	};
 
+	const selectableDecks = filteredDecks.filter((d) => !isReadOnlyDeck(d));
+
 	const handleToggleFolderSelect = (
 		folderDecks: readonly KernelVocabDeckRow[],
 	) => {
@@ -777,7 +842,7 @@ export function VocabDeckList({
 	};
 
 	const handleSelectAllFiltered = () => {
-		setSelectedDeckIds(new Set(filteredDecks.map((d) => d.id)));
+		setSelectedDeckIds(new Set(selectableDecks.map((d) => d.id)));
 	};
 
 	const handleClearSelection = () => {
@@ -1109,7 +1174,7 @@ export function VocabDeckList({
 			const result = await dispatch({
 				type: "create-vocab-deck",
 				payload: {
-					classId: targetClassId,
+					classId: authoringClassId,
 					title: createDraft.effectiveTitle,
 					...(effectiveNewGroupId.length > 0
 						? { groupId: effectiveNewGroupId }
@@ -1230,7 +1295,25 @@ export function VocabDeckList({
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<SectionLabel>Từ vựng SRS</SectionLabel>
 				<div className="flex flex-wrap items-center gap-2">
-					{!isLockedGroup ? (
+					{showAuthoringClassSelect ? (
+						<Select
+							data-testid="vocab-authoring-class"
+							aria-label="Tạo bộ từ cho lớp"
+							value={authoringClassId ?? ""}
+							onChange={(e) => setPickedClassId(e.target.value)}
+							className="h-8 w-full min-w-0 max-w-full sm:w-56"
+						>
+							{authoringClassId === null ? (
+								<option value="">Chọn lớp để tạo bộ từ</option>
+							) : null}
+							{data.classes.map((cls) => (
+								<option key={cls.id} value={cls.id}>
+									Tạo cho lớp {cls.name}
+								</option>
+							))}
+						</Select>
+					) : null}
+					{!isLockedGroup && !isClassScoped ? (
 						<Button
 							size="sm"
 							variant="secondary"
@@ -1247,6 +1330,7 @@ export function VocabDeckList({
 						size="sm"
 						variant="secondary"
 						data-testid="vocab-import-csv-btn"
+						disabled={!canCreate}
 						onClick={() => setCsvImportOpen(true)}
 					>
 						Import CSV
@@ -1256,6 +1340,7 @@ export function VocabDeckList({
 							size="sm"
 							variant="secondary"
 							data-testid="vocab-add-from-library"
+							disabled={!canCreate}
 							onClick={() => setLibraryOpen(true)}
 						>
 							Thêm từ thư viện
@@ -1263,6 +1348,7 @@ export function VocabDeckList({
 					) : null}
 					<Button
 						size="sm"
+						disabled={!canCreate}
 						onClick={() => openCreateModal(activeFilterGroupId)}
 					>
 						Tạo bộ từ
@@ -1370,7 +1456,7 @@ export function VocabDeckList({
 						Đã chọn {selectedDeckIds.size} bộ từ
 					</span>
 					<div className="flex flex-wrap items-center gap-2">
-						{selectedDeckIds.size < filteredDecks.length ? (
+						{selectedDeckIds.size < selectableDecks.length ? (
 							<Button
 								type="button"
 								size="sm"
@@ -1379,7 +1465,7 @@ export function VocabDeckList({
 								data-testid="vocab-bulk-select-all"
 								onClick={handleSelectAllFiltered}
 							>
-								Chọn tất cả ({filteredDecks.length})
+								Chọn tất cả ({selectableDecks.length})
 							</Button>
 						) : null}
 						<Button
@@ -1429,6 +1515,7 @@ export function VocabDeckList({
 							size="sm"
 							variant="outline"
 							data-testid="vocab-empty-group-add-deck"
+							disabled={!canCreate}
 							onClick={() => openCreateModal(normalizedLockedGroupId ?? "")}
 						>
 							<Plus aria-hidden="true" className="size-3.5" />
@@ -1496,6 +1583,7 @@ export function VocabDeckList({
 								size="sm"
 								variant="outline"
 								data-testid="vocab-empty-group-add-deck"
+								disabled={!canCreate}
 								onClick={() => openCreateModal(activeFilterGroupId)}
 							>
 								<Plus aria-hidden="true" className="size-3.5" />
@@ -1510,13 +1598,14 @@ export function VocabDeckList({
 						(sum, d) => sum + d.wordCount,
 						0,
 					);
-					const selectedCount = filteredDecks.filter((d) =>
+					const selectedCount = selectableDecks.filter((d) =>
 						selectedDeckIds.has(d.id),
 					).length;
 					const allSelected =
-						filteredDecks.length > 0 && selectedCount === filteredDecks.length;
+						selectableDecks.length > 0 &&
+						selectedCount === selectableDecks.length;
 					const someSelected =
-						selectedCount > 0 && selectedCount < filteredDecks.length;
+						selectedCount > 0 && selectedCount < selectableDecks.length;
 					return (
 						<div className="mt-4 overflow-hidden rounded-lg border border-border bg-card">
 							<div className="flex flex-wrap items-center justify-between gap-2 border-border bg-muted/40 px-3.5 py-2.5">
@@ -1531,7 +1620,8 @@ export function VocabDeckList({
 										checked={allSelected}
 										data-testid="vocab-group-detail-select-all"
 										aria-label="Chọn tất cả bộ từ trong nhóm"
-										onChange={() => handleToggleFolderSelect(filteredDecks)}
+										onChange={() => handleToggleFolderSelect(selectableDecks)}
+										disabled={selectableDecks.length === 0}
 										className="size-4 flex-none cursor-pointer rounded accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 									/>
 									<span className="font-mono text-muted-foreground text-xs tabular-nums">
@@ -1541,16 +1631,14 @@ export function VocabDeckList({
 							</div>
 							<div className="divide-y divide-border border-border border-t">
 								{filteredDecks.map((deck) => {
-									const sourceBadgeLabel =
-										deck.classId === null
-											? "Riêng"
-											: `Lớp ${classNameById.get(deck.classId) ?? deck.classId}`;
 									const canCopyStudentLink = hasClassId(deck);
 									return (
 										<DeckListRow
 											key={deck.id}
 											deck={deck}
-											sourceBadgeLabel={sourceBadgeLabel}
+											sourceBadgeLabel={deckSourceLabel(deck)}
+											readOnly={isReadOnlyDeck(deck)}
+											onView={setViewingDeck}
 											groupName={null}
 											pendingCount={pendingCountByDeckId.get(deck.id) ?? 0}
 											copied={copiedDeckId === deck.id}
@@ -1578,14 +1666,18 @@ export function VocabDeckList({
 						const isExpanded =
 							effectiveGroupFilter !== "all" ||
 							!collapsedFolders.has(folder.key);
-						const selectedInFolder = folder.decks.filter((d) =>
+						const selectableInFolder = folder.decks.filter(
+							(d) => !isReadOnlyDeck(d),
+						);
+						const selectedInFolder = selectableInFolder.filter((d) =>
 							selectedDeckIds.has(d.id),
 						).length;
 						const allFolderSelected =
-							folder.decks.length > 0 &&
-							selectedInFolder === folder.decks.length;
+							selectableInFolder.length > 0 &&
+							selectedInFolder === selectableInFolder.length;
 						const someFolderSelected =
-							selectedInFolder > 0 && selectedInFolder < folder.decks.length;
+							selectedInFolder > 0 &&
+							selectedInFolder < selectableInFolder.length;
 						const panelId = `vocab-folder-panel-${folder.key}`;
 						const folderGroupId =
 							!folder.isUngrouped && folder.groupId ? folder.groupId : null;
@@ -1610,19 +1702,23 @@ export function VocabDeckList({
 							>
 								<div className="flex flex-col gap-2 border-border bg-muted/40 px-3.5 py-2.5 lg:flex-row lg:items-center lg:justify-between">
 									<div className="flex min-w-0 items-center gap-2.5 lg:flex-1">
-										<input
-											type="checkbox"
-											ref={(el) => {
-												if (el) {
-													el.indeterminate = someFolderSelected;
+										{selectableInFolder.length > 0 && (
+											<input
+												type="checkbox"
+												ref={(el) => {
+													if (el) {
+														el.indeterminate = someFolderSelected;
+													}
+												}}
+												checked={allFolderSelected}
+												data-testid={`vocab-folder-select-${folder.key}`}
+												aria-label={`Chọn tất cả bộ từ trong thư mục ${folder.name}`}
+												onChange={() =>
+													handleToggleFolderSelect(selectableInFolder)
 												}
-											}}
-											checked={allFolderSelected}
-											data-testid={`vocab-folder-select-${folder.key}`}
-											aria-label={`Chọn tất cả bộ từ trong thư mục ${folder.name}`}
-											onChange={() => handleToggleFolderSelect(folder.decks)}
-											className="size-4 flex-none cursor-pointer rounded accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-										/>
+												className="size-4 flex-none cursor-pointer rounded accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+											/>
+										)}
 										<button
 											type="button"
 											aria-expanded={isExpanded}
@@ -1727,13 +1823,14 @@ export function VocabDeckList({
 											size="sm"
 											variant="secondary"
 											data-testid={`vocab-folder-add-deck-${folder.key}`}
+											disabled={!canCreate}
 											aria-label={`Thêm bộ từ vào ${folder.name}`}
 											onClick={() => openCreateModal(folder.groupId ?? "")}
 										>
 											<Plus aria-hidden="true" className="size-3.5" />
 											Thêm bộ từ
 										</Button>
-										{folderGroupId ? (
+										{folderGroupId && !isClassScoped ? (
 											<>
 												<Button
 													type="button"
@@ -1777,10 +1874,6 @@ export function VocabDeckList({
 										className="divide-y divide-border border-border border-t"
 									>
 										{folder.decks.map((deck) => {
-											const sourceBadgeLabel =
-												deck.classId === null
-													? "Riêng"
-													: `Lớp ${classNameById.get(deck.classId) ?? deck.classId}`;
 											const groupName = deck.groupId
 												? (groupNameById.get(deck.groupId) ?? null)
 												: null;
@@ -1789,7 +1882,9 @@ export function VocabDeckList({
 												<DeckListRow
 													key={deck.id}
 													deck={deck}
-													sourceBadgeLabel={sourceBadgeLabel}
+													sourceBadgeLabel={deckSourceLabel(deck)}
+													readOnly={isReadOnlyDeck(deck)}
+													onView={setViewingDeck}
 													groupName={groupName}
 													pendingCount={pendingCountByDeckId.get(deck.id) ?? 0}
 													copied={copiedDeckId === deck.id}
@@ -1844,7 +1939,7 @@ export function VocabDeckList({
 				}
 			>
 				<p className="text-muted-foreground text-sm">
-					{isHubMode
+					{authoringClassId === null
 						? "Bộ từ vựng độc lập thuộc trung tâm — bạn có thể gợi ý cho từng học viên bất kỳ lúc nào."
 						: "Học sinh trong lớp sẽ thấy bộ từ này trên cổng học viên."}
 				</p>
@@ -2116,6 +2211,13 @@ export function VocabDeckList({
 					onClose={() => setEditingDeckId(null)}
 				/>
 			) : null}
+			{viewingDeck ? (
+				<VocabDeckWordsDialog
+					deckId={viewingDeck.id}
+					deckTitle={viewingDeck.title}
+					onClose={() => setViewingDeck(null)}
+				/>
+			) : null}
 			{suggestingDeck ? (
 				<VocabSuggestDialog
 					deckId={suggestingDeck.id}
@@ -2125,13 +2227,13 @@ export function VocabDeckList({
 			) : null}
 			<VocabLibraryDialog
 				open={libraryOpen}
-				classId={targetClassId}
+				classId={authoringClassId}
 				onClose={() => setLibraryOpen(false)}
 			/>
 			<VocabCsvImportDialog
 				open={csvImportOpen}
 				mode="create-decks"
-				classId={targetClassId}
+				classId={authoringClassId}
 				defaultGroupId={activeFilterGroupId}
 				onClose={() => setCsvImportOpen(false)}
 			/>

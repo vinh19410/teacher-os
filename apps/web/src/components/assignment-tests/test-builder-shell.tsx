@@ -42,6 +42,10 @@ import {
 	type ComposerValue,
 	PromptComposer,
 } from "@/components/assignments/prompt-composer";
+import {
+	AuthoringClassField,
+	useAuthoringClass,
+} from "@/components/content/authoring-class-field";
 import { KernelSubmitNotice } from "@/components/modals/kernel-submit-notice";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -57,6 +61,7 @@ import {
 } from "@/lib/assignment-test-draft-store";
 import { saveTestPreviewDraft } from "@/lib/assignment-test-preview-draft";
 import { canonicalJson } from "@/lib/canonical-json";
+import { useCanEditContent } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import type { AssignmentPrompt } from "@/lib/mock-data";
 import {
@@ -101,6 +106,10 @@ export function TestBuilderShell({
 	const navigate = useNavigate();
 	const submit = useKernelFormSubmit();
 	const { data } = useData();
+	const canEditContent = useCanEditContent();
+	// Part soạn mới trong bộ đề dùng cùng lớp với bộ đề, để ai thấy bộ đề cũng
+	// thấy đủ part.
+	const authoringClass = useAuthoringClass(test?.ownership?.classId);
 
 	// Draft restore (create only): phiên soạn dở được đưa thẳng vào state,
 	// banner chỉ quyết giữ hay bỏ — mirror `/assignments/new` (FR6).
@@ -246,8 +255,9 @@ export function TestBuilderShell({
 					type: slot.prompt?.type ?? slot.prompt?.genre ?? "",
 					optionBank: slot.prompt?.optionBank ?? [],
 					questions: slot.prompt?.questions ?? [],
+					readOnly: slot.prompt ? !canEditContent(slot.prompt) : false,
 				})),
-		[slotViews, assigned],
+		[slotViews, assigned, canEditContent],
 	);
 
 	const collections = useMemo(
@@ -500,7 +510,7 @@ export function TestBuilderShell({
 		const payload = composerToPromptPayload(composer.value, composer.status);
 		const result = await submit.run({
 			type: "create-assignment-prompt",
-			payload,
+			payload: { ...payload, ...authoringClass.payload },
 		});
 		if (result?.kind === "refreshed") {
 			const promptId = result.id;
@@ -524,7 +534,10 @@ export function TestBuilderShell({
 						testId: test.id,
 						payload: built.payload,
 					}
-				: { type: "create-assignment-test", payload: built.payload },
+				: {
+						type: "create-assignment-test",
+						payload: { ...built.payload, ...authoringClass.payload },
+					},
 		);
 		// Write có thể đã lưu (refreshed/committed/outcome-unknown) — draft
 		// không được hồi sinh; definite-failure chắc CHƯA lưu → giữ draft.
@@ -730,6 +743,12 @@ export function TestBuilderShell({
 						onSkillChange={handleSkillChange}
 						onChange={handleHeaderChange}
 					/>
+					{mode === "create" && (
+						<AuthoringClassField
+							value={authoringClass}
+							disabled={submit.saving}
+						/>
+					)}
 				</Card>
 				<Card variant="white" className="flex flex-col gap-3 py-4">
 					<SectionLabel>{`Parts (${slots.length} slot)`}</SectionLabel>
@@ -745,7 +764,11 @@ export function TestBuilderShell({
 							busy={submit.saving}
 							onPick={() => setPickerPart(slot.part)}
 							onCompose={() => openComposeNew(slot.part)}
-							onEdit={() => openEditAssigned(slot.part)}
+							onEdit={
+								slot.prompt && !canEditContent(slot.prompt)
+									? undefined
+									: () => openEditAssigned(slot.part)
+							}
 							onRemove={() => handleRemoveSlot(slot.part)}
 						/>
 					))}

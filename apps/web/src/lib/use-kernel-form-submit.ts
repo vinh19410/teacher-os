@@ -3,6 +3,7 @@ import {
 	ASSIGNMENT_TEST_ERROR_CODES,
 	CLASS_ASSIGNMENT_ERROR_CODES,
 	CLASS_ERROR_CODES,
+	CLASS_SCOPE_FORBIDDEN_CODE,
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import { useCallback, useState } from "react";
@@ -47,6 +48,8 @@ function lockFailureMessage(error: unknown): string {
 			return "Lớp đã đến ngày khai giảng hoặc đã có buổi học thực tế nên không sửa được lịch học hoặc số buổi. Dữ liệu lớp đã được tải lại.";
 		case CLASS_ERROR_CODES.START_DATE_LOCKED:
 			return "Lớp đã bắt đầu học hoặc lịch không hỗ trợ dời tự động nên không sửa được ngày khai giảng. Dữ liệu lớp đã được tải lại.";
+		case CLASS_SCOPE_FORBIDDEN_CODE:
+			return "Bạn không còn quyền với lớp hoặc nội dung này. Có thể chủ trung tâm vừa đổi phân công lớp; hãy tải lại trang.";
 		case CLASS_ERROR_CODES.CLASS_PAUSED:
 			return "Lớp đang tạm dừng — mở lại lớp để tiếp tục thao tác này.";
 		case CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS:

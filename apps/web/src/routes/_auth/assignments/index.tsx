@@ -70,7 +70,13 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { inputCls } from "@/components/ui/field";
 import { PageHead } from "@/components/ui/page-head";
+import { useIsClassScoped } from "@/lib/class-scope";
 import { cn } from "@/lib/cn";
+import {
+	contentOwnershipLabel,
+	defaultAuthoringClassId,
+	useCanEditContent,
+} from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import type { AssignmentPrompt, ClassAssignment } from "@/lib/mock-data";
 import { useTeacherUiMode } from "@/lib/use-teacher-ui-mode";
@@ -189,7 +195,9 @@ function AssignmentBank({
 	hubClassId?: string;
 }) {
 	const navigate = useNavigate();
-	const { data, dispatch } = useData();
+	const { data, dispatch, refresh } = useData();
+	const isClassScoped = useIsClassScoped();
+	const canEditContent = useCanEditContent();
 	const searchParams = useSearch({ from: "/_auth/assignments/" });
 
 	const filters = useMemo(
@@ -497,7 +505,15 @@ function AssignmentBank({
 		try {
 			const res = await dispatch({
 				type: "create-assignment-prompt",
-				payload: built.payload,
+				payload: isClassScoped
+					? {
+							...built.payload,
+							classId: defaultAuthoringClassId(
+								classes,
+								hubClassId ?? prompt.ownership?.classId,
+							),
+						}
+					: built.payload,
 			});
 			if (res.kind === "refreshed" && res.id) {
 				pendingSelectAfterDupRef.current = res.id;
@@ -521,7 +537,7 @@ function AssignmentBank({
 		prompt: AssignmentPrompt,
 		nextStatus: "ready" | "draft",
 	) {
-		if (togglingStatusId || !canManage) return;
+		if (togglingStatusId || !canManage || !canEditContent(prompt)) return;
 		if (nextStatus === "ready") {
 			const missing = missingRequirementsForPrompt(prompt, "ready");
 			if (missing.length > 0) {
@@ -1042,10 +1058,13 @@ function AssignmentBank({
 															: "draft";
 												const isSelected = activePrompt?.id === prompt.id;
 												const isDraft = prompt.status === "draft";
+												const canEdit = canEditContent(prompt);
 												const bandDisplay = fmtBandDisplay(prompt.band);
 												const titleId = `prompt-title-${prompt.id}`;
 												const createdDM = fmtDayMonth(prompt.createdAt);
 												const subParts = [
+													// Đứng đầu để không bị cắt khi dòng dài.
+													contentOwnershipLabel(prompt.ownership),
 													type?.label ?? "Chưa chọn dạng",
 													prompt.source.trim() || null,
 													createdDM ? `thêm ${createdDM}` : null,
@@ -1137,7 +1156,7 @@ function AssignmentBank({
 																	<Send aria-hidden="true" className="size-4" />
 																</button>
 															)}
-															{!isDraft && canManage && (
+															{!isDraft && canManage && canEdit && (
 																<button
 																	type="button"
 																	aria-label="Hạ về bản nháp"
@@ -1169,7 +1188,7 @@ function AssignmentBank({
 																	)}
 																</button>
 															)}
-															{isDraft && canManage && (
+															{isDraft && canManage && canEdit && (
 																<button
 																	type="button"
 																	aria-label="Chuyển sang Sẵn sàng"
@@ -1201,7 +1220,7 @@ function AssignmentBank({
 																	)}
 																</button>
 															)}
-															{isDraft && (
+															{isDraft && canEdit && (
 																<button
 																	type="button"
 																	aria-label="Hoàn thiện bản nháp"
@@ -1277,6 +1296,8 @@ function AssignmentBank({
 							drawerOpen={effectiveDrawerOpen}
 							onCloseDrawer={handleCloseDrawer}
 							canManage={canManage}
+							canEdit={activePrompt ? canEditContent(activePrompt) : false}
+							onShared={refresh}
 							duplicating={duplicatingId !== null}
 							togglingStatus={togglingStatusId === activePrompt?.id}
 							onAssign={(p) => setAssignModalPrompt(p)}
@@ -1346,6 +1367,7 @@ function AssignmentBank({
 					key={deleteModalPrompt.id}
 					prompt={deleteModalPrompt}
 					prompts={data.assignmentPrompts}
+					canReplaceInUse={!isClassScoped}
 					onClose={() => setDeleteModalPrompt(null)}
 					onDeleted={(deletedId) => {
 						const currentIndex = filteredPrompts.findIndex(

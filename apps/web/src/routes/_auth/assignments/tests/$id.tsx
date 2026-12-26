@@ -4,9 +4,14 @@ import {
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
 import { TestBuilderShell } from "@/components/assignment-tests/test-builder-shell";
+import { ShareToBankButton } from "@/components/content/share-to-bank-button";
 import { BANK_SEARCH } from "@/components/homework-hub/homework-hub-search";
 import { Card } from "@/components/ui/card";
 import { PageHead } from "@/components/ui/page-head";
+import {
+	contentOwnershipLabel,
+	useCanEditContent,
+} from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 
 export const Route = createFileRoute("/_auth/assignments/tests/$id")({
@@ -28,9 +33,12 @@ export const Route = createFileRoute("/_auth/assignments/tests/$id")({
 
 function EditAssignmentTestRoute() {
 	const { id } = Route.useParams();
-	const { data } = useData();
+	const { data, refresh } = useData();
+	const canEditContent = useCanEditContent();
 	const test = data.assignmentTests.find((row) => row.id === id);
 	if (!test) throw notFound();
+	const canEdit = canEditContent(test);
+	const ownershipLabel = contentOwnershipLabel(test.ownership);
 	return (
 		<div>
 			<nav
@@ -50,9 +58,35 @@ function EditAssignmentTestRoute() {
 			</nav>
 			<PageHead
 				title={test.title}
-				lead="Chỉnh sửa thông tin bộ đề và các part đã gán. Kỹ năng cố định theo parts đã có; thay đổi part lưu ngay vào bộ đề."
+				lead={
+					canEdit
+						? "Chỉnh sửa thông tin bộ đề và các part đã gán. Kỹ năng cố định theo parts đã có; thay đổi part lưu ngay vào bộ đề."
+						: "Bộ đề này nằm trong kho chung nên bạn chỉ xem được."
+				}
+				action={
+					<ShareToBankButton kind="test" item={test} onShared={refresh} />
+				}
 			/>
-			<TestBuilderShell mode="edit" test={test} />
+			{ownershipLabel && (
+				<p className="-mt-2 mb-4 text-muted-foreground text-sm">
+					{ownershipLabel}
+				</p>
+			)}
+			{canEdit ? (
+				<TestBuilderShell mode="edit" test={test} />
+			) : (
+				<Card variant="white" className="max-w-2xl">
+					<h2 className="font-semibold text-base">Các phần trong bộ đề</h2>
+					<ol className="mt-2 divide-y divide-border">
+						{test.parts.map((part) => (
+							<li key={part.part} className="py-2 text-sm">
+								{data.assignmentPrompts.find((p) => p.id === part.promptId)
+									?.title ?? "Đề không còn trong kho"}
+							</li>
+						))}
+					</ol>
+				</Card>
+			)}
 		</div>
 	);
 }
