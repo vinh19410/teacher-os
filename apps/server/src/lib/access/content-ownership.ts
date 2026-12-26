@@ -6,7 +6,7 @@ import {
 } from "@teacher-os/db/schema/prompt-owner";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db, KernelCtx } from "../../app";
-import { type ClassScope, classScopeOf, idListSql } from "./class-scope";
+import { type ClassScope, canEditOwnedSql, classScopeOf } from "./class-scope";
 
 export interface ContentOwnerRow {
 	kind: PromptOwnerKind;
@@ -15,33 +15,52 @@ export interface ContentOwnerRow {
 	ownerName: string | null;
 	classId: string | null;
 	sharedAt: Date | null;
+	/** Quyền sửa của người xem bị giới hạn theo lớp; luôn sai với vai trò khác. */
+	editableInScope: boolean;
+}
+
+/**
+ * Cột sở hữu, đọc từ `prompt_owner` nối với `user`. Quyền sửa tính bằng đúng điều
+ * kiện mà route sửa kiểm, để nút sửa trên màn hình không lệch với máy chủ.
+ */
+export function contentOwnerColumns(
+	scope: ClassScope | null,
+	kinds: readonly PromptOwnerKind[],
+) {
+	const editable = scope
+		? sql.join(
+				kinds.map(
+					(kind) =>
+						sql`(${promptOwner.kind} = ${kind} AND ${canEditOwnedSql(scope, kind, promptOwner.itemId)})`,
+				),
+				sql` OR `,
+			)
+		: sql`0`;
+	return {
+		kind: promptOwner.kind,
+		itemId: promptOwner.itemId,
+		ownerUserId: promptOwner.ownerUserId,
+		ownerName: user.name,
+		classId: promptOwner.classId,
+		sharedAt: promptOwner.sharedAt,
+		editableInScope: sql<boolean>`(${editable})`
+			.mapWith((value) => Number(value) === 1)
+			.as("owner_editable_in_scope"),
+	};
 }
 
 export function buildContentOwnersQuery(
 	db: Db,
 	orgId: string,
 	kinds: readonly PromptOwnerKind[],
-	itemIds?: readonly string[],
+	scope: ClassScope | null,
 ) {
 	return db
-		.select({
-			kind: promptOwner.kind,
-			itemId: promptOwner.itemId,
-			ownerUserId: promptOwner.ownerUserId,
-			ownerName: user.name,
-			classId: promptOwner.classId,
-			sharedAt: promptOwner.sharedAt,
-		})
+		.select(contentOwnerColumns(scope, kinds))
 		.from(promptOwner)
 		.leftJoin(user, eq(user.id, promptOwner.ownerUserId))
 		.where(
-			and(
-				eq(promptOwner.orgId, orgId),
-				inArray(promptOwner.kind, [...kinds]),
-				itemIds
-					? sql`${promptOwner.itemId} IN ${idListSql(itemIds)}`
-					: undefined,
-			),
+			and(eq(promptOwner.orgId, orgId), inArray(promptOwner.kind, [...kinds])),
 		);
 }
 
@@ -58,19 +77,12 @@ export function toContentOwnership(
 	row: ContentOwnerRow,
 	viewer: OwnershipViewer,
 ): ContentOwnership {
-	const isMine = row.ownerUserId === viewer.userId;
-	const shared = row.sharedAt !== null;
 	return {
 		ownerName: row.ownerName,
-		isMine,
+		isMine: row.ownerUserId === viewer.userId,
 		classId: row.classId,
-		shared,
-		canEdit: viewer.scope
-			? !shared &&
-				(isMine ||
-					(row.classId !== null &&
-						viewer.scope.assignedClassIds.includes(row.classId)))
-			: viewer.canEditBank,
+		shared: row.sharedAt !== null,
+		canEdit: viewer.scope ? row.editableInScope : viewer.canEditBank,
 	};
 }
 

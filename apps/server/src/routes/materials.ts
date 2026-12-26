@@ -41,6 +41,7 @@ import {
 	canWriteMaterials,
 	isClassScopedRole,
 } from "@teacher-os/auth/role";
+import { user } from "@teacher-os/db/schema/auth";
 import { classTable } from "@teacher-os/db/schema/class";
 import { classSession } from "@teacher-os/db/schema/class-session";
 import { lesson } from "@teacher-os/db/schema/lesson";
@@ -52,13 +53,15 @@ import {
 	syllabusLessonMaterial,
 } from "@teacher-os/db/schema/material";
 import { holidaySessionShift } from "@teacher-os/db/schema/organization-holiday";
+import { promptOwner } from "@teacher-os/db/schema/prompt-owner";
 import { and, asc, desc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../app";
 import { canReadMaterialSql, classScopeOf } from "../lib/access/class-scope";
 import {
-	buildContentOwnersQuery,
+	type ContentOwnerRow,
+	contentOwnerColumns,
 	contentOwnerInserts,
 	newContentOwner,
 	toContentOwnership,
@@ -91,6 +94,19 @@ function materialError(
 ): Response {
 	return c.json({ error: code, code, ...extra }, status);
 }
+
+/** Cột người soạn sau LEFT JOIN: rỗng với tài liệu thuộc kho chung. */
+type MaterialOwnerColumns = {
+	[K in keyof ContentOwnerRow]: K extends "editableInScope"
+		? boolean
+		: ContentOwnerRow[K] | null;
+};
+
+const materialOwnerJoin = and(
+	eq(promptOwner.kind, "material"),
+	eq(promptOwner.itemId, material.id),
+	eq(promptOwner.orgId, material.orgId),
+);
 
 /** Số buổi đang gắn tài liệu — cột tính, dùng chung cho list/detail. */
 const usageCountColumn = sql<number>`(select count(*) from ${lessonMaterial} where ${lessonMaterial.materialId} = ${material.id})`;
@@ -219,32 +235,23 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 	routes.use("/classes/:classId/sessions/:date/materials", classGate);
 	routes.use("/classes/:classId/sessions/:date/materials/*", classGate);
 
-	/** Gắn thông tin người soạn vào tài liệu do giáo viên đứng lớp thêm. */
-	async function withOwnership<T extends MaterialView>(
-		db: Db,
+	/** Chỉ tài liệu do giáo viên đứng lớp thêm mới có thông tin người soạn. */
+	function ownershipOf(
 		ctx: KernelCtx,
-		items: T[],
-	): Promise<T[]> {
-		if (items.length === 0) return items;
-		const viewer = {
-			userId: ctx.userId,
-			scope: classScopeOf(ctx),
-			canEditBank: canWriteMaterials(ctx.role),
+		owner: MaterialOwnerColumns,
+	): Pick<MaterialView, "ownership"> {
+		const { kind, itemId } = owner;
+		if (kind === null || itemId === null) return {};
+		return {
+			ownership: toContentOwnership(
+				{ ...owner, kind, itemId },
+				{
+					userId: ctx.userId,
+					scope: classScopeOf(ctx),
+					canEditBank: canWriteMaterials(ctx.role),
+				},
+			),
 		};
-		const owners = await buildContentOwnersQuery(
-			db,
-			ctx.orgId,
-			["material"],
-			items.map((item) => item.id),
-		);
-		if (owners.length === 0) return items;
-		const byId = new Map(owners.map((row) => [row.itemId, row]));
-		return items.map((item) => {
-			const owner = byId.get(item.id);
-			return owner
-				? { ...item, ownership: toContentOwnership(owner, viewer) }
-				: item;
-		});
 	}
 
 	async function materialDetailResponse(
@@ -253,12 +260,14 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 		ctx: KernelCtx,
 		id: string,
 	): Promise<Response> {
-		const found = await loadMaterial(db, ctx.orgId, id);
+		const found = await loadMaterial(db, ctx, id);
 		if (!found) return materialError(c, 404, "MATERIAL_NOT_FOUND");
-		const [view] = await withOwnership(db, ctx, [
-			toMaterialView(found.row, found.usageCount, found.classUsageCount),
-		]);
-		return c.json({ material: view });
+		return c.json({
+			material: {
+				...toMaterialView(found.row, found.usageCount, found.classUsageCount),
+				...ownershipOf(ctx, found.owner),
+			},
+		});
 	}
 
 	async function readBody<S extends z.ZodType>(
@@ -337,10 +346,11 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 
 	async function loadMaterial(
 		db: Db,
-		orgId: string,
+		ctx: KernelCtx,
 		id: string,
 	): Promise<{
 		row: MaterialRow;
+		owner: MaterialOwnerColumns;
 		usageCount: number;
 		classUsageCount: number;
 	} | null> {
@@ -349,13 +359,17 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 				row: material,
 				usageCount: usageCountColumn,
 				classUsageCount: classUsageCountColumn,
+				owner: contentOwnerColumns(classScopeOf(ctx), ["material"]),
 			})
 			.from(material)
-			.where(and(eq(material.id, id), eq(material.orgId, orgId)))
+			.leftJoin(promptOwner, materialOwnerJoin)
+			.leftJoin(user, eq(user.id, promptOwner.ownerUserId))
+			.where(and(eq(material.id, id), eq(material.orgId, ctx.orgId)))
 			.limit(1);
 		return found
 			? {
 					row: found.row,
+					owner: found.owner,
 					usageCount: Number(found.usageCount),
 					classUsageCount: Number(found.classUsageCount),
 				}
@@ -762,6 +776,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 				row: material,
 				usageCount: usageCountColumn,
 				classUsageCount: classUsageCountColumn,
+				owner: contentOwnerColumns(classScopeOf(ctx), ["material"]),
 				position: lessonMaterial.position,
 				attachedAt: lessonMaterial.createdAt,
 				category: lessonMaterial.category,
@@ -777,6 +792,8 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 					eq(material.orgId, orgId),
 				),
 			)
+			.leftJoin(promptOwner, materialOwnerJoin)
+			.leftJoin(user, eq(user.id, promptOwner.ownerUserId))
 			.where(
 				and(
 					eq(lessonMaterial.orgId, orgId),
@@ -789,8 +806,9 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 				asc(lessonMaterial.createdAt),
 				asc(material.id),
 			);
-		const items = rows.map((r) => ({
+		return rows.map((r) => ({
 			...toMaterialView(r.row, r.usageCount, r.classUsageCount),
+			...ownershipOf(ctx, r.owner),
 			position: r.position,
 			attachedAt: r.attachedAt.toISOString(),
 			category: isLessonMaterialCategory(r.category) ? r.category : "lecture",
@@ -798,7 +816,6 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 			sourcePageStart: r.sourcePageStart ?? null,
 			sourcePageEnd: r.sourcePageEnd ?? null,
 		}));
-		return withOwnership(db, ctx, items);
 	}
 
 	async function loadClassMaterials(
@@ -812,6 +829,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 				row: material,
 				usageCount: usageCountColumn,
 				classUsageCount: classUsageCountColumn,
+				owner: contentOwnerColumns(classScopeOf(ctx), ["material"]),
 				position: classMaterial.position,
 				attachedAt: classMaterial.createdAt,
 				pinnedAt: classMaterial.pinnedAt,
@@ -824,6 +842,8 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 					eq(material.orgId, orgId),
 				),
 			)
+			.leftJoin(promptOwner, materialOwnerJoin)
+			.leftJoin(user, eq(user.id, promptOwner.ownerUserId))
 			.where(
 				and(eq(classMaterial.orgId, orgId), eq(classMaterial.classId, classId)),
 			)
@@ -833,14 +853,14 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 				asc(classMaterial.createdAt),
 				asc(material.id),
 			);
-		const items = rows.map((r) => ({
+		return rows.map((r) => ({
 			...toMaterialView(r.row, r.usageCount, r.classUsageCount),
+			...ownershipOf(ctx, r.owner),
 			position: r.position,
 			attachedAt: r.attachedAt.toISOString(),
 			pinned: r.pinnedAt !== null,
 			pinnedAt: r.pinnedAt ? r.pinnedAt.toISOString() : null,
 		}));
-		return withOwnership(db, ctx, items);
 	}
 
 	/** Vị trí kế tiếp trong buổi — tính trong chính câu INSERT. */
@@ -1198,8 +1218,11 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 				row: material,
 				usageCount: usageCountColumn,
 				classUsageCount: classUsageCountColumn,
+				owner: contentOwnerColumns(classScope, ["material"]),
 			})
 			.from(material)
+			.leftJoin(promptOwner, materialOwnerJoin)
+			.leftJoin(user, eq(user.id, promptOwner.ownerUserId))
 			.where(
 				and(
 					eq(material.orgId, ctx.orgId),
@@ -1225,10 +1248,12 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 							fold(v).includes(needle),
 						),
 					);
-		const items = matched.map((r) =>
-			toMaterialView(r.row, r.usageCount, r.classUsageCount),
-		);
-		return c.json({ items: await withOwnership(db, ctx, items) });
+		return c.json({
+			items: matched.map((r) => ({
+				...toMaterialView(r.row, r.usageCount, r.classUsageCount),
+				...ownershipOf(ctx, r.owner),
+			})),
+		});
 	});
 
 	routes.get("/materials/:id", async (c) => {
@@ -1330,7 +1355,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 		const ctx = c.get("kernelCtx");
 		const db = deps.getDb();
 		const id = c.req.param("id");
-		const found = await loadMaterial(db, ctx.orgId, id);
+		const found = await loadMaterial(db, ctx, id);
 		if (!found) return materialError(c, 404, "MATERIAL_NOT_FOUND");
 		// Đếm mức dùng trên cả ba bảng: buổi học thật, bài học giáo trình và
 		// tài liệu chung cấp lớp; 409 nêu đầy đủ cả ba bộ đếm.
@@ -1392,11 +1417,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 		const ctx = c.get("kernelCtx");
 		const store = deps.getMaterialsStore?.();
 		if (!store) return materialError(c, 503, "MATERIALS_DISABLED");
-		const found = await loadMaterial(
-			deps.getDb(),
-			ctx.orgId,
-			c.req.param("id"),
-		);
+		const found = await loadMaterial(deps.getDb(), ctx, c.req.param("id"));
 		if (!found || found.row.objectKey === null) {
 			return materialError(c, 404, "MATERIAL_NOT_FOUND");
 		}
@@ -1463,7 +1484,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 		if (await isShiftedHolidayBucket(db, ctx.orgId, classId, date)) {
 			return materialError(c, 409, "SESSION_HOLIDAY");
 		}
-		if (!(await loadMaterial(db, ctx.orgId, materialId))) {
+		if (!(await loadMaterial(db, ctx, materialId))) {
 			return materialError(c, 404, "MATERIAL_NOT_FOUND");
 		}
 		// #645: guard CASE trên cột NOT NULL `date` chặn race giữa resolveSession
@@ -1499,7 +1520,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 				return materialError(c, 409, "SESSION_HOLIDAY");
 			}
 			// Tài liệu bị xoá giữa lúc kiểm và lúc ghi → FK lỗi, trả 404 nghiệp vụ.
-			if (!(await loadMaterial(db, ctx.orgId, materialId))) {
+			if (!(await loadMaterial(db, ctx, materialId))) {
 				return materialError(c, 404, "MATERIAL_NOT_FOUND");
 			}
 			throw error;
@@ -1819,7 +1840,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 		if (!resolved.ok) return resolved.response;
 		const { classId } = resolved;
 		const { materialId } = body.data;
-		if (!(await loadMaterial(db, ctx.orgId, materialId))) {
+		if (!(await loadMaterial(db, ctx, materialId))) {
 			return materialError(c, 404, "MATERIAL_NOT_FOUND");
 		}
 		let inserted: { materialId: string }[];
@@ -1839,7 +1860,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 			if (!(await classExists(db, ctx.orgId, classId))) {
 				return materialError(c, 404, "CLASS_NOT_FOUND");
 			}
-			if (!(await loadMaterial(db, ctx.orgId, materialId))) {
+			if (!(await loadMaterial(db, ctx, materialId))) {
 				return materialError(c, 404, "MATERIAL_NOT_FOUND");
 			}
 			throw error;

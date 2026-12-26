@@ -121,8 +121,9 @@ export function inScopeAttempt(
 }
 
 /**
- * Nội dung riêng của người này hoặc của lớp được phân công. Mục không có dòng
- * sở hữu thuộc kho chung của trung tâm, kể cả khi chính người này từng thêm.
+ * Nội dung riêng mà người này xem được: tự soạn hoặc thuộc lớp được phân công.
+ * Mục không có dòng sở hữu thuộc kho chung của trung tâm, kể cả khi chính người
+ * này từng thêm. Quyền sửa hẹp hơn, xem `canEditOwnedSql`.
  */
 function ownedIds(scope: ClassScope, kind: PromptOwnerKind): SQL {
 	return sql`(
@@ -184,13 +185,98 @@ export function canReadPromptSql(scope: ClassScope, promptId: SQLWrapper): SQL {
 	)`;
 }
 
-/** Sửa được: của mình hoặc của lớp mình, và chưa được đưa vào kho chung. */
+/** Đề đang giao cho lớp ngoài phạm vi, hoặc nằm trong bộ đề của lớp đó. */
+function promptUsedOutsideSql(scope: ClassScope, promptId: SQL): SQL {
+	return sql`(
+		EXISTS (
+			SELECT 1 FROM ${classAssignment} oca
+			WHERE oca.prompt_id = ${promptId}
+				AND oca.org_id = ${scope.orgId}
+				AND oca.class_id NOT IN ${scope.classIds}
+		)
+		OR EXISTS (
+			SELECT 1 FROM ${assignmentTestPart} otp
+			JOIN ${promptOwner} oto ON oto.kind = 'test' AND oto.item_id = otp.test_id
+			WHERE otp.prompt_id = ${promptId}
+				AND oto.org_id = ${scope.orgId}
+				AND oto.class_id NOT IN ${scope.classIds}
+		)
+	)`;
+}
+
+/**
+ * Bộ đề được giao bằng cách giao từng đề trong bộ. Chỉ xét đề riêng, vì đề kho
+ * chung vốn được giao cho nhiều lớp mà không làm bộ đề thuộc các lớp đó.
+ */
+function testUsedOutsideSql(scope: ClassScope, testId: SQL): SQL {
+	return sql`EXISTS (
+		SELECT 1 FROM ${assignmentTestPart} otp
+		JOIN ${classAssignment} oca ON oca.prompt_id = otp.prompt_id
+		WHERE otp.test_id = ${testId}
+			AND otp.prompt_id IN ${privateIds(scope.orgId, "prompt")}
+			AND oca.org_id = ${scope.orgId}
+			AND oca.class_id NOT IN ${scope.classIds}
+	)`;
+}
+
+/** Tài liệu đang gắn vào lớp, buổi học hoặc giáo trình của lớp ngoài phạm vi. */
+function materialUsedOutsideSql(scope: ClassScope, materialId: SQL): SQL {
+	return sql`(
+		EXISTS (
+			SELECT 1 FROM ${classMaterial} ocm
+			WHERE ocm.material_id = ${materialId}
+				AND ocm.org_id = ${scope.orgId}
+				AND ocm.class_id NOT IN ${scope.classIds}
+		)
+		OR EXISTS (
+			SELECT 1 FROM ${lessonMaterial} olm
+			WHERE olm.material_id = ${materialId}
+				AND olm.org_id = ${scope.orgId}
+				AND olm.class_id NOT IN ${scope.classIds}
+		)
+		OR EXISTS (
+			SELECT 1 FROM ${syllabusLessonMaterial} osm
+			JOIN ${syllabusLesson} osl ON osl.id = osm.syllabus_lesson_id
+			JOIN ${syllabusModule} omo ON omo.id = osl.module_id
+			JOIN ${syllabus} osy ON osy.id = omo.syllabus_id
+			WHERE osm.material_id = ${materialId}
+				AND osy.org_id = ${scope.orgId}
+				AND osy.class_id NOT IN ${scope.classIds}
+		)
+	)`;
+}
+
+const USED_OUTSIDE_SQL: Record<
+	PromptOwnerKind,
+	(scope: ClassScope, itemId: SQL) => SQL
+> = {
+	prompt: promptUsedOutsideSql,
+	test: testUsedOutsideSql,
+	material: materialUsedOutsideSql,
+};
+
+/**
+ * Sửa, xóa, đổi trạng thái được: nội dung riêng của mình hoặc của lớp mình, và
+ * mọi lớp mà nội dung thuộc về hay đang được giao đều là lớp được phân công. Rời
+ * một lớp thì vẫn xem được bài mình soạn, nhưng không sửa được bài lớp đó đang
+ * dùng.
+ */
 export function canEditOwnedSql(
 	scope: ClassScope,
 	kind: PromptOwnerKind,
 	itemId: SQLWrapper,
 ): SQL {
-	return sql`${itemId} IN ${ownedIds(scope, kind)}`;
+	return sql`${itemId} IN (
+		SELECT eo.item_id FROM ${promptOwner} eo
+		WHERE eo.org_id = ${scope.orgId}
+			AND eo.kind = ${kind}
+			AND eo.shared_at IS NULL
+			AND (
+				eo.class_id IN ${scope.classIds}
+				OR (eo.class_id IS NULL AND eo.owner_user_id = ${scope.userId})
+			)
+			AND NOT ${USED_OUTSIDE_SQL[kind](scope, sql`eo.item_id`)}
+	)`;
 }
 
 /**
@@ -203,7 +289,7 @@ export function canReadMaterialSql(
 ): SQL {
 	return sql`(
 		${materialId} NOT IN ${privateIds(scope.orgId, "material")}
-		OR ${canEditOwnedSql(scope, "material", materialId)}
+		OR ${materialId} IN ${ownedIds(scope, "material")}
 		OR ${materialId} IN (
 			SELECT cm.material_id FROM ${classMaterial} cm
 			WHERE cm.org_id = ${scope.orgId} AND cm.class_id IN ${scope.classIds}

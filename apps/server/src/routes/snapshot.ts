@@ -914,7 +914,7 @@ export async function loadSnapshot(
 			.select({ mode: teacherUiMode.mode })
 			.from(teacherUiMode)
 			.where(eq(teacherUiMode.userId, viewer.userId)),
-		buildContentOwnersQuery(db, orgId, ["prompt", "test"]),
+		buildContentOwnersQuery(db, orgId, ["prompt", "test"], scope),
 	] as const;
 
 	// Vai trò theo lớp nhận nhãn đóng phí, vai trò tài chính nhận hóa đơn; không
