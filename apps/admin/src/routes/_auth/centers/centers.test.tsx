@@ -98,8 +98,10 @@ let root: Root;
 let centers: AdminCenterRow[];
 let members: AdminCenterMember[];
 let invitations: AdminStaffInvitation[];
-/** Câu trả lời cho từng lượt ghi, theo thứ tự. */
-let writeReplies: Reply[];
+/** Câu trả lời cho từng lượt ghi, theo thứ tự; hàm thì tự quyết định kết cục. */
+let writeReplies: Array<Reply | (() => Reply)>;
+/** Mọi lượt đọc đều mất mạng. */
+let readsFail: boolean;
 let writes: Array<{ method: string; path: string; body: unknown }>;
 
 beforeEach(() => {
@@ -110,10 +112,12 @@ beforeEach(() => {
 	members = [memberRow()];
 	invitations = [];
 	writeReplies = [];
+	readsFail = false;
 	writes = [];
 	vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
 		const path = String(input).split("/api/admin/centers")[1] ?? "";
 		if (!init?.method) {
+			if (readsFail) throw new TypeError("offline");
 			const body = path.endsWith("/members")
 				? { members }
 				: path.endsWith("/invitations")
@@ -129,7 +133,8 @@ beforeEach(() => {
 			path,
 			body: JSON.parse(String(init.body)),
 		});
-		const reply = writeReplies.shift();
+		const next = writeReplies.shift();
+		const reply = typeof next === "function" ? next() : next;
 		if (!reply) throw new Error(`unexpected write ${path}`);
 		return new Response(JSON.stringify(reply.body), {
 			status: reply.status,
@@ -148,16 +153,13 @@ afterEach(() => {
 	routerState.orgId = "org-1";
 });
 
-function renderPage(page: ReactNode) {
+const newClient = () =>
+	new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+function renderPage(page: ReactNode, client = newClient()) {
 	act(() => {
 		root.render(
-			<QueryClientProvider
-				client={
-					new QueryClient({ defaultOptions: { queries: { retry: false } } })
-				}
-			>
-				{page}
-			</QueryClientProvider>,
+			<QueryClientProvider client={client}>{page}</QueryClientProvider>,
 		);
 	});
 }
@@ -201,6 +203,12 @@ const refusal = (
 		| keyof typeof STAFF_INVITATION_ERROR_MESSAGES,
 	retryAfter?: number,
 ): Reply => ({ status, body: { error: "server text", code }, retryAfter });
+
+/** Máy chủ đã ghi xong nhưng câu trả lời không về tới trình duyệt. */
+const lostAfter = (write: () => void) => (): Reply => {
+	write();
+	throw new TypeError("offline");
+};
 
 describe("center list", () => {
 	it("shows counts and the current default intake", async () => {
@@ -326,6 +334,38 @@ describe("center detail", () => {
 			{ method: "PATCH", path: "/org-1", body: { displayName: "Tên Khác" } },
 			{ method: "PATCH", path: "/org-1", body: { isDefaultIntake: true } },
 		]);
+	});
+
+	it("says the data may be old when it cannot be read again after a write", async () => {
+		writeReplies = [
+			() => {
+				readsFail = true;
+				return {
+					status: 200,
+					body: { suspensionId: "s-1", suspendedAt: DAY },
+				};
+			},
+		];
+		await openDetail();
+		expect(container.textContent).not.toContain("có thể đã cũ");
+		await click("Ngưng Người Một");
+		await type("textarea", "Nghỉ việc");
+		await click("Ngưng", dialog());
+		await vi.waitFor(() => expect(dialog()).toBeNull());
+		await seen("có thể đã cũ");
+		expect(container.textContent).toContain("Người Một");
+
+		// Thông báo hiện ra hay mất đi không được dựng lại hộp thoại đang mở.
+		await click("Ngưng Người Một");
+		await type("textarea", "Lý do đang gõ dở");
+		readsFail = false;
+		while (container.textContent?.includes("có thể đã cũ")) {
+			await click("Thử lại");
+			await vi.waitFor(() =>
+				expect(container.textContent).not.toContain("Đang tải lại…"),
+			);
+		}
+		expect(dialog()?.querySelector("textarea")?.value).toBe("Lý do đang gõ dở");
 	});
 
 	it("suspends the last owner only after a second confirmation", async () => {

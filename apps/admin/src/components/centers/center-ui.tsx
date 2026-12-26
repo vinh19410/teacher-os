@@ -138,7 +138,10 @@ export function CenterCounts({ center }: { center: AdminCenterRow }) {
 	);
 }
 
-/** Một khối dữ liệu đang tải, tải lỗi, hoặc đã có. */
+/**
+ * Một khối dữ liệu đang tải, tải lỗi, hoặc đã có. Đọc lại bị lỗi thì giữ dữ liệu
+ * đang hiện nhưng nói rõ là nó có thể đã cũ.
+ */
 export function QuerySection<T>({
 	query,
 	loadingText,
@@ -148,13 +151,37 @@ export function QuerySection<T>({
 	query: {
 		data: T | undefined;
 		error: unknown;
+		isFetching: boolean;
 		refetch: () => Promise<unknown>;
 	};
 	loadingText: string;
 	errorText: string;
 	children: (data: T) => ReactNode;
 }) {
-	if (query.data !== undefined) return children(query.data);
+	if (query.data !== undefined) {
+		// Giữ nguyên vị trí của `children`: hộp thoại đang mở nằm trong đó.
+		return (
+			<>
+				{query.error ? (
+					<Card className="flex flex-wrap items-center justify-between gap-3 border-warn/50 bg-warn-soft px-4 py-3 text-sm">
+						<span role="status" className="min-w-0 flex-1 basis-56">
+							Chưa tải lại được dữ liệu mới nhất, nên thông tin đang hiện có thể
+							đã cũ.
+						</span>
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={query.isFetching}
+							onClick={() => void query.refetch()}
+						>
+							{query.isFetching ? "Đang tải lại…" : "Thử lại"}
+						</Button>
+					</Card>
+				) : null}
+				{children(query.data)}
+			</>
+		);
+	}
 	if (query.error) {
 		return (
 			<Card className="flex flex-wrap items-center justify-between gap-3 border-destructive/30 bg-destructive/5 p-5 text-sm">

@@ -59,7 +59,9 @@ export function AdminCenterDetailRoute() {
 						/>
 					) : (
 						<Card className="p-6 text-sm">
-							{CENTER_ERROR_MESSAGES.CENTER_NOT_FOUND}
+							{query.error
+								? "Chưa xem được trung tâm này vì danh sách chưa tải lại được."
+								: CENTER_ERROR_MESSAGES.CENTER_NOT_FOUND}
 						</Card>
 					);
 				}}
