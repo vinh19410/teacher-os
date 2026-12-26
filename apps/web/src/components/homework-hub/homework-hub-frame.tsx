@@ -6,7 +6,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { PageHead } from "@/components/ui/page-head";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
-import { gradingQueueQueryOptions } from "@/lib/repos/grading";
+import { liveGradingQueueQueryOptions } from "@/lib/repos/grading";
 import {
 	countAwaitingGrade,
 	type HomeworkHubView,
@@ -57,7 +57,7 @@ export function HomeworkHubFrame({
 	children: ReactNode;
 }) {
 	const { data } = useData();
-	const { data: queue } = useQuery(gradingQueueQueryOptions());
+	const { data: queue } = useQuery(liveGradingQueueQueryOptions());
 	const canManage =
 		data.viewer?.role === undefined || canPublishGrade(data.viewer.role);
 	const classSearch = classId ? { classId } : {};

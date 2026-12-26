@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 
-import type { KernelSnapshot } from "@teacher-os/api/contracts";
+import type {
+	GradingQueueItemV2,
+	KernelSnapshot,
+} from "@teacher-os/api/contracts";
 import {
 	cleanup,
 	fireEvent,
@@ -37,7 +40,33 @@ const NO_REMINDERS = {
 	attendance: { pending: 0, today: 0, overdue: 0, items: [] },
 	overdueGrading: { count: 0, writing: 0, speaking: 0 },
 	tuition: { students: 3, outstanding: 1_500_000 },
+	studyPackClassIds: [] as string[],
 };
+
+const HOURS_AGO = (hours: number) =>
+	new Date(
+		new Date(`${TODAY}T10:00:00+07:00`).getTime() - hours * 3_600_000,
+	).toISOString();
+
+function submission(
+	attemptId: string,
+	overrides: Partial<GradingQueueItemV2> = {},
+): GradingQueueItemV2 {
+	return {
+		attemptId,
+		mode: "assignment",
+		classId: "cl-1",
+		className: "Lớp sáng",
+		title: "Bài viết",
+		due: "2099-01-01",
+		student: { id: "st-1", name: "Học viên Một" },
+		skill: "writing",
+		part: "task2",
+		submittedAt: HOURS_AGO(2),
+		grade: null,
+		...overrides,
+	};
+}
 
 function lessonAt(
 	id: string,
@@ -70,12 +99,19 @@ function twoSessions(overrides: Partial<KernelSnapshot> = {}) {
 async function openToday(
 	snapshot: KernelSnapshot,
 	reminders: { status?: number; body?: unknown } = {},
+	grading: { status?: number; items?: GradingQueueItemV2[] } = {},
 ) {
 	const server = startKernelServer(snapshot, (req) => {
 		if (req.path.startsWith("/api/dashboard/reminders")) {
 			return {
 				status: reminders.status ?? 200,
 				body: reminders.body ?? NO_REMINDERS,
+			};
+		}
+		if (req.path.startsWith("/api/grading")) {
+			return {
+				status: grading.status ?? 200,
+				body: { items: grading.items ?? [] },
 			};
 		}
 		return undefined;
@@ -284,7 +320,6 @@ describe("Hôm nay — việc cần làm", () => {
 						},
 					],
 				},
-				overdueGrading: { count: 2, writing: 1, speaking: 1 },
 			},
 		});
 		const attendance = await screen.findByTestId("today-task-attendance");
@@ -294,12 +329,137 @@ describe("Hôm nay — việc cần làm", () => {
 				within(attendance).getByRole("link", { name: /05\/10.*Lớp sáng/ }),
 			),
 		).toBe("/classes/cl-1?session=2026-10-05&action=attendance");
-		const grading = screen.getByTestId("today-task-grading");
-		expect(within(grading).getByText("2 bài chờ chấm")).toBeTruthy();
-		expect(hrefOf(within(grading).getByRole("link"))).toBe(
+		expect(screen.queryByText(/[Hh]ọc phí|công nợ/)).toBeNull();
+	});
+
+	it("counts waiting submissions exactly like the homework hub", async () => {
+		await openToday(
+			twoSessions(),
+			{
+				// Bộ đếm nhắc việc chỉ tính bài quá 24 giờ của lớp đang học.
+				body: {
+					...NO_REMINDERS,
+					overdueGrading: { count: 9, writing: 9, speaking: 0 },
+				},
+			},
+			{
+				items: [
+					submission("fresh"),
+					submission("paused-class", { classId: "cl-paused" }),
+					submission("practice", {
+						mode: "practice",
+						classId: "",
+						className: "",
+						submittedAt: HOURS_AGO(30),
+					}),
+					submission("auto", { skill: "reading", submittedAt: HOURS_AGO(30) }),
+				],
+			},
+		);
+		const task = await screen.findByTestId("today-task-grading");
+		expect(within(task).getByText("3 bài chờ chấm")).toBeTruthy();
+		expect(within(task).getByText("1 bài đã chờ hơn 24 giờ")).toBeTruthy();
+		expect(hrefOf(within(task).getByRole("link"))).toBe(
 			"/grading?status=awaiting",
 		);
-		expect(screen.queryByText(/[Hh]ọc phí|công nợ/)).toBeNull();
+	});
+
+	it("does not claim everything is done when the grading queue fails", async () => {
+		await openToday(twoSessions({ lessons: [] }), {}, { status: 500 });
+		const alert = await screen.findByRole("alert");
+		expect(within(alert).getByText(/số bài chờ chấm/)).toBeTruthy();
+		expect(screen.queryByText("Không còn việc nào đang chờ.")).toBeNull();
+	});
+
+	it("leaves out classes on a study plan and stays silent when the server cannot tell", async () => {
+		await openToday(twoSessions(), {
+			body: { ...NO_REMINDERS, studyPackClassIds: ["cl-1"] },
+		});
+		const task = await screen.findByTestId("today-task-homework");
+		expect(within(task).getByText("1 lớp chưa giao bài")).toBeTruthy();
+		expect(within(task).queryByText("Lớp sáng")).toBeNull();
+
+		cleanup();
+		const { studyPackClassIds: _, ...olderServer } = NO_REMINDERS;
+		await openToday(twoSessions(), { body: olderServer });
+		await screen.findByText("Không còn việc nào đang chờ.");
+		expect(screen.queryByTestId("today-task-homework")).toBeNull();
+	});
+
+	it("expands a long list in place", async () => {
+		const ids = ["cl-1", "cl-2", "cl-3", "cl-4", "cl-5"];
+		await openToday(
+			twoSessions({
+				classes: ids.map((id) => classRow({ id, name: `Lớp ${id}` })),
+				enrollments: ids.map((id) =>
+					enrollmentRow({ id: `en-${id}`, classId: id }),
+				),
+				lessons: ids.map((id) =>
+					lessonAt(id, {
+						classId: id,
+						enrollmentId: `en-${id}`,
+						time: "19:00",
+					}),
+				),
+			}),
+		);
+		const task = await screen.findByTestId("today-task-homework");
+		expect(within(task).getAllByRole("link")).toHaveLength(3);
+		const more = within(task).getByRole("button", { name: "Xem thêm 2" });
+		fireEvent.click(more);
+		expect(within(task).getAllByRole("link")).toHaveLength(5);
+		expect(more.textContent).toBe("Thu gọn");
+		expect(more.getAttribute("aria-expanded")).toBe("true");
+	});
+
+	it("opens the details of a student who needs checking and returns focus", async () => {
+		await openToday(
+			twoSessions({
+				students: [studentRow({ id: "st-1", name: "Học viên Một" })],
+				lessons: [lessonAt("missed", { date: "2026-10-05", day: 1 })],
+			}),
+		);
+		const task = await screen.findByTestId("today-task-risk");
+		expect(within(task).getByText("1 học viên cần kiểm tra")).toBeTruthy();
+		const row = within(task).getByRole("button", {
+			name: /Học viên Một.*Chưa điểm danh/,
+		});
+		fireEvent.click(row);
+		const drawer = screen.getByRole("dialog", { name: "Chi tiết học viên" });
+		expect(within(drawer).getByText(/05\/10.*Lớp sáng/)).toBeTruthy();
+		expect(within(drawer).queryByText(/[Hh]ọc phí|công nợ/)).toBeNull();
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(document.activeElement).toBe(row);
+	});
+
+	it("refreshes sessions, reminders and the grading queue with one button", async () => {
+		const server = await openToday(twoSessions());
+		await screen.findByTestId("today-task-homework");
+		const loads = (path: string) =>
+			server.writes.filter((w) => w.path.startsWith(path)).length;
+		const before = [loads("/api/dashboard/reminders"), loads("/api/grading")];
+		fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
+		await waitFor(() => {
+			expect(server.snapshotLoads).toBe(2);
+			expect(loads("/api/dashboard/reminders")).toBeGreaterThan(before[0] ?? 0);
+			expect(loads("/api/grading")).toBeGreaterThan(before[1] ?? 0);
+		});
+		await waitFor(() =>
+			expect(
+				screen
+					.getByRole("button", { name: "Làm mới" })
+					.hasAttribute("disabled"),
+			).toBe(false),
+		);
+
+		server.snapshotReply = () => ({ status: 503, body: {} });
+		fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
+		await waitFor(() =>
+			expect(toast.error).toHaveBeenCalledWith(
+				expect.stringContaining("Không làm mới được"),
+			),
+		);
 	});
 
 	it("lists classes with sessions ahead but no open homework", async () => {

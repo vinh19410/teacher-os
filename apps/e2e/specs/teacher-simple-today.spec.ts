@@ -112,6 +112,15 @@ test("giao diện gọn: từ Hôm nay bấm một lần tới đúng buổi và
 	const focus = page.getByTestId("today-focus");
 	await expect(focus).toContainText("Lớp dạy hôm nay");
 	await expect(page.getByTestId("today-task-homework")).toBeVisible();
+	// Buổi tuần trước chưa điểm danh nên cả hai học viên đều cần kiểm tra.
+	await page
+		.getByTestId("today-task-risk")
+		.getByRole("button", { name: /Học viên An/ })
+		.click();
+	await expect(
+		page.getByRole("dialog", { name: "Chi tiết học viên" }),
+	).toContainText(dayMonth(lastWeek));
+	await page.keyboard.press("Escape");
 	for (const viewport of VIEWPORTS) {
 		await page.setViewportSize(viewport);
 		await expectNoHorizontalOverflow(page, `Hôm nay ${viewport.name}`);
@@ -212,7 +221,11 @@ test("giao diện gọn: trang lớp có 4 tab, link tab cũ mở đúng nội d
 	).toBeVisible();
 	await shoot(page, "class-more-menu-mobile");
 	await page.getByRole("menuitem", { name: "Chỉnh sửa" }).click();
-	await expect(page.getByRole("dialog")).toBeVisible();
+	const editDialog = page.getByRole("dialog");
+	await expect(editDialog.locator(":focus")).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(editDialog).toBeHidden();
+	await expect(page.getByTestId("class-more-actions")).toBeFocused();
 });
 
 test("giao diện đầy đủ: trang đầu giữ nguyên và link tới buổi vẫn mở đúng", async ({

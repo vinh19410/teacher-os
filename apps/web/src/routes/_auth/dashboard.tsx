@@ -4,21 +4,19 @@ import {
 	useRouteContext,
 } from "@tanstack/react-router";
 import { AlertTriangle, RefreshCw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 import { FocusSessionCard } from "@/components/dashboard/focus-session-card";
 import { MonthCalendarSection } from "@/components/dashboard/month-calendar-section";
 import { OrgStatsSection } from "@/components/dashboard/org-stats-section";
 import { ReminderCards } from "@/components/dashboard/reminder-cards";
 import { RiskStudentsSection } from "@/components/dashboard/risk-students-section";
-import { StudentRiskDrawer } from "@/components/dashboard/student-risk-drawer";
 import { TodayScheduleSection } from "@/components/dashboard/today-schedule-section";
 import { useDashboardReminders } from "@/components/dashboard/use-dashboard-reminders";
+import { useRiskStudents } from "@/components/dashboard/use-risk-students";
 import { TodayPage } from "@/components/today/today-page";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
 import {
-	atRiskRows,
 	formatDashboardGreeting,
 	groupLessonsByClassSession,
 	groupUpcomingByDay,
@@ -26,7 +24,6 @@ import {
 	overdueUnsubmittedSummary,
 	resolveDashboardFocus,
 	sessionTimelineState,
-	studentRiskDetails,
 	ungradedAssignmentsCount,
 	upcomingLessonsThisWeek,
 	vietnamNowMinutes,
@@ -35,7 +32,6 @@ import { useData } from "@/lib/data-store";
 import { getAppQueryClient } from "@/lib/query-client";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
 import { dashboardRemindersQueryOptions } from "@/lib/repos/dashboard-reminders";
-import { classesByStudent } from "@/lib/repos/enrollments";
 import { tuitionTotals } from "@/lib/tuition-from-kernel";
 import { useTeacherUiMode } from "@/lib/use-teacher-ui-mode";
 
@@ -57,20 +53,8 @@ function ClassicDashboard() {
 	const { session } = useRouteContext({ from: "/_auth" });
 	const { data, classById } = useData();
 	const { now, todayIso, reminders } = useDashboardReminders();
-	const [selectedStudentId, setSelectedStudentId] = useState<string | null>(
-		null,
-	);
-	const drawerTriggerRef = useRef<HTMLButtonElement | null>(null);
-	const riskHeadingRef = useRef<HTMLHeadingElement | null>(null);
+	const risk = useRiskStudents(now);
 
-	const risk = atRiskRows(
-		data.students,
-		data.lessons,
-		now,
-		data.classes,
-		data.classAssignments,
-		data.assignments,
-	);
 	const overdueUnsubmitted = overdueUnsubmittedSummary(
 		data.students,
 		data.lessons,
@@ -79,17 +63,6 @@ function ClassicDashboard() {
 		data.classAssignments,
 		data.assignments,
 	);
-	const selectedRiskRow = selectedStudentId
-		? (risk.find((r) => r.student.id === selectedStudentId) ?? null)
-		: null;
-
-	// Xóa selectedStudentId ngay khi học viên hết rủi ro sau refresh để tránh
-	// drawer tự bật lại ngoài ý muốn khi dữ liệu đổi về sau.
-	useEffect(() => {
-		if (selectedStudentId !== null && selectedRiskRow === null) {
-			setSelectedStudentId(null);
-		}
-	}, [selectedStudentId, selectedRiskRow]);
 
 	if (!session?.data?.user) {
 		throw redirect({ href: "/login", reloadDocument: true });
@@ -143,22 +116,6 @@ function ClassicDashboard() {
 		data.assignmentPrompts,
 	);
 
-	const selectedRiskIssues = selectedRiskRow
-		? studentRiskDetails(
-				selectedRiskRow.student.id,
-				data.lessons,
-				now,
-				data.classes,
-				data.classAssignments,
-				data.assignments,
-			)
-		: [];
-	const selectedActiveClasses = selectedRiskRow
-		? classesByStudent(data, selectedRiskRow.student.id)
-				.filter((c) => c.status !== "paused" && c.enrollmentStatus === "active")
-				.map((c) => c.name)
-		: [];
-
 	return (
 		<div>
 			<div className="mb-8 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,400px)] lg:items-end">
@@ -205,11 +162,11 @@ function ClassicDashboard() {
 										</strong>{" "}
 										đang chờ bạn xử lý.
 									</>
-								) : risk.length > 0 ? (
+								) : risk.rows.length > 0 ? (
 									<>
 										Còn{" "}
 										<strong className="font-semibold text-foreground">
-											{`${risk.length} học viên`}
+											{`${risk.rows.length} học viên`}
 										</strong>{" "}
 										cần kiểm tra.
 									</>
@@ -315,12 +272,9 @@ function ClassicDashboard() {
 						todayIso={todayIso}
 					/>
 					<RiskStudentsSection
-						rows={risk}
-						headingRef={riskHeadingRef}
-						onSelectStudent={(row, trigger) => {
-							drawerTriggerRef.current = trigger;
-							setSelectedStudentId(row.student.id);
-						}}
+						rows={risk.rows}
+						headingRef={risk.headingRef}
+						onSelectStudent={risk.onSelect}
 					/>
 					<OrgStatsSection
 						studentCount={data.students.length}
@@ -332,14 +286,7 @@ function ClassicDashboard() {
 				</div>
 			</div>
 
-			<StudentRiskDrawer
-				row={selectedRiskRow}
-				issues={selectedRiskIssues}
-				classNames={selectedActiveClasses}
-				onClose={() => setSelectedStudentId(null)}
-				returnFocusTo={drawerTriggerRef.current}
-				fallbackFocusRef={riskHeadingRef}
-			/>
+			{risk.drawer}
 		</div>
 	);
 }

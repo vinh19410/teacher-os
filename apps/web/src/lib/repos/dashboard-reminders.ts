@@ -29,10 +29,13 @@ export async function fetchDashboardReminders(
 	baseUrl: string = getApiBaseUrl(),
 	signal?: AbortSignal,
 ): Promise<DashboardReminders> {
-	const res = await fetch(`${baseUrl}/api/dashboard/reminders?v=2`, {
-		credentials: "include",
-		signal,
-	});
+	const res = await fetch(
+		`${baseUrl}/api/dashboard/reminders?v=2&studyPacks=1`,
+		{
+			credentials: "include",
+			signal,
+		},
+	);
 	if (!res.ok) {
 		throw new HttpError(
 			res.status,

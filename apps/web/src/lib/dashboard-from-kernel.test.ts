@@ -1865,6 +1865,7 @@ describe("classesWithoutOpenHomework", () => {
 					classAssignment({ classId: "expired", due: "2026-08-18" }),
 					classAssignment({ classId: "open", due: "2026-08-19" }),
 				],
+				[],
 				wednesday,
 			).map((c) => c.id),
 		).toEqual(["none", "expired"]);
@@ -1884,8 +1885,21 @@ describe("classesWithoutOpenHomework", () => {
 					{ ...ahead("finished"), date: "2026-08-18" },
 				],
 				[],
+				[],
 				wednesday,
 			),
 		).toEqual([]);
+	});
+
+	test("leaves out a class running a study plan the snapshot does not list", () => {
+		expect(
+			classesWithoutOpenHomework(
+				[cls("plan"), cls("none")],
+				[ahead("plan"), ahead("none")],
+				[],
+				["plan"],
+				wednesday,
+			).map((c) => c.id),
+		).toEqual(["none"]);
 	});
 });

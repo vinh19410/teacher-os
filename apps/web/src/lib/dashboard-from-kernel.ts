@@ -635,7 +635,9 @@ export function nearestUpcomingGroup(
 
 /**
  * Lớp đang học còn buổi phía trước mà không có bài nào còn hạn làm. Lớp tạm
- * dừng, chưa có học viên hoặc đã học hết buổi không bị nhắc.
+ * dừng, chưa có học viên hoặc đã học hết buổi không bị nhắc. Bài của Self Study
+ * Plan không có trong `classAssignments` nên lớp đang chạy kế hoạch phải được
+ * truyền riêng qua `studyPackClassIds`.
  */
 export function classesWithoutOpenHomework(
 	classes: readonly Pick<ClassGroup, "id" | "name" | "status" | "studentIds">[],
@@ -644,6 +646,7 @@ export function classesWithoutOpenHomework(
 		ClassAssignment,
 		"classId" | "due" | "dueAt"
 	>[],
+	studyPackClassIds: readonly string[],
 	now = new Date(),
 ): { id: string; name: string }[] {
 	const todayIso = todayISOVietnam(now);
@@ -659,7 +662,7 @@ export function classesWithoutOpenHomework(
 		}
 		classesWithLessonsAhead.add(lesson.classId);
 	}
-	const classesWithOpenHomework = new Set<string>();
+	const classesWithOpenHomework = new Set<string>(studyPackClassIds);
 	for (const ca of classAssignments) {
 		const { isOverdue } = evaluateAssignmentDeadline({
 			due: ca.due,
