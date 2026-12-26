@@ -621,6 +621,9 @@ describe("apps/lms worker fetch handler", () => {
 			expect(res.headers.get("content-security-policy")).toContain(
 				"form-action 'self' https://accounts.google.com",
 			);
+			expect(res.headers.get("content-security-policy"), path).toContain(
+				"script-src 'self' https://static.cloudflareinsights.com;",
+			);
 		}
 
 		// Trang nhận lời mời: không để địa chỉ của nó đi theo bất kỳ request nào.
@@ -633,6 +636,9 @@ describe("apps/lms worker fetch handler", () => {
 		expect(invitation.headers.get("referrer-policy")).toBe("no-referrer");
 		expect(invitation.headers.get("cache-control")).toContain("no-store");
 		expect(invitation.headers.get("etag")).toBeNull();
+		expect(invitation.headers.get("content-security-policy")).toContain(
+			"script-src 'self';",
+		);
 
 		const html404 = await handleLmsRequest(
 			new Request("https://lms.msmy.io.vn/unknown-root-page", {

@@ -57,10 +57,14 @@ export function buildContentSecurityPolicy(
 ): string {
 	const apiOrigin = resolveApiOrigin(rawApiUrl);
 	const isStudent = isPrefixPath(pathname, "/student");
+	// Trang giữ token của lời mời thì không chạy script của bên thứ ba nào.
+	const analyticsSource = isStaffInvitationPath(pathname)
+		? ""
+		: " https://static.cloudflareinsights.com";
 
 	const directives = [
 		"default-src 'self'",
-		"script-src 'self' https://static.cloudflareinsights.com",
+		`script-src 'self'${analyticsSource}`,
 		...(isStudent ? ["worker-src 'self'"] : []),
 		"style-src 'self' 'unsafe-inline'",
 		"img-src 'self' data: blob: https:",
