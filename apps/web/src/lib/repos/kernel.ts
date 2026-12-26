@@ -7,6 +7,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import {
 	ACCOUNT_ERROR_CODES,
+	CLASS_SCOPE_FORBIDDEN_CODE,
 	type KernelAssignmentPromptRow,
 	type KernelSnapshot,
 	type KernelWritePatch,
@@ -1243,6 +1244,13 @@ export function kernelQueryOptions(baseUrl: string) {
 		queryFn: ({ signal }) =>
 			consumeSpeculativeKernelFetch(baseUrl, signal) ??
 			fetchKernelSnapshot(baseUrl, signal),
+		// Người vừa đổi khỏi vai trò giáo viên đứng lớp bị từ chối đúng một lần vì
+		// cookie ngữ cảnh cũ; máy chủ xóa cookie ngay trong lần từ chối đó.
+		retry: (failureCount, error) =>
+			failureCount < 1 &&
+			isHttpError(error) &&
+			error.code === CLASS_SCOPE_FORBIDDEN_CODE,
+		retryDelay: 0,
 	});
 }
 

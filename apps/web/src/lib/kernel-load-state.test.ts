@@ -41,7 +41,7 @@ describe("classifyLoadError", () => {
 		const failure = classifyLoadError(
 			new HttpError(403, "x", { code: "CLASS_SCOPE_FORBIDDEN" }),
 		);
-		expect(failure.kind).toBe("fatal");
+		expect(failure.kind).toBe("retryable");
 		expect(failure.message).toContain("không còn là giáo viên của trung tâm");
 	});
 

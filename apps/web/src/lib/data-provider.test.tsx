@@ -242,6 +242,50 @@ describe("DataProvider writes", () => {
 		expect(toast.success).not.toHaveBeenCalled();
 	});
 
+	describe("a stale class-teacher context", () => {
+		const refused = {
+			status: 403,
+			body: { error: "forbidden", code: "CLASS_SCOPE_FORBIDDEN" },
+		};
+
+		it("loads by itself when only the first request is refused", async () => {
+			const server = startKernelServer(oneStudent());
+			server.snapshotReply = () => {
+				server.snapshotReply = undefined;
+				return refused;
+			};
+			renderWithKernel(<Workspace />);
+			expect(await screen.findByText("Học viên Một")).toBeTruthy();
+			expect(server.snapshotLoads).toBe(2);
+			expect(screen.queryByRole("alert")).toBeNull();
+		});
+
+		it("explains a second refusal and lets the person try again", async () => {
+			vi.spyOn(console, "error").mockImplementation(() => {});
+			const server = startKernelServer(oneStudent());
+			server.snapshotReply = () => refused;
+			renderWithKernel(<Workspace />);
+			const alert = await screen.findByRole("alert");
+			expect(alert.textContent).toContain(
+				"Bạn không còn là giáo viên của trung tâm này",
+			);
+			expect(server.snapshotLoads).toBe(2);
+			server.snapshotReply = undefined;
+			fireEvent.click(screen.getByRole("button", { name: "Thử lại" }));
+			expect(await screen.findByText("Học viên Một")).toBeTruthy();
+		});
+
+		it("does not retry other refusals", async () => {
+			vi.spyOn(console, "error").mockImplementation(() => {});
+			const server = startKernelServer(oneStudent());
+			server.snapshotReply = () => ({ status: 403, body: {} });
+			renderWithKernel(<Workspace />);
+			await screen.findByRole("alert");
+			expect(server.snapshotLoads).toBe(1);
+			expect(screen.queryByRole("button", { name: "Thử lại" })).toBeNull();
+		});
+	});
+
 	it("refresh() pulls the latest snapshot on demand", async () => {
 		const server = startKernelServer(oneStudent());
 		renderWithKernel(<Workspace />);

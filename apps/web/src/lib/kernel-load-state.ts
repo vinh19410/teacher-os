@@ -138,7 +138,7 @@ export function classifyLoadError(error: unknown): LoadFailure {
 		}
 		if (error.code === CLASS_SCOPE_FORBIDDEN_CODE) {
 			return {
-				kind: "fatal",
+				kind: "retryable",
 				reason: "http-client-error",
 				message:
 					"Bạn không còn là giáo viên của trung tâm này. Hãy liên hệ chủ trung tâm nếu đây là nhầm lẫn.",
