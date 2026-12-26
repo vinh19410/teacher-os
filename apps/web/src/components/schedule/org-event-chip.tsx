@@ -17,6 +17,7 @@ import { formatDayMonth } from "@/lib/week-grid";
 export function OrgEventChip({
 	event,
 	compact = false,
+	canDelete = true,
 }: {
 	event: Pick<
 		KernelEventRow,
@@ -24,6 +25,8 @@ export function OrgEventChip({
 	>;
 	/** Biến thể thu gọn cho ô lưới Tháng (cùng cỡ với month-item). */
 	compact?: boolean;
+	/** Giáo viên đứng lớp chỉ xem sự kiện của trung tâm. */
+	canDelete?: boolean;
 }) {
 	const queryClient = useQueryClient();
 	const [open, setOpen] = useState(false);
@@ -103,42 +106,44 @@ export function OrgEventChip({
 				onClose={close}
 				title={event.title}
 				footer={
-					<div className="flex justify-between gap-2">
-						{confirming ? (
-							<>
-								<Button
-									type="button"
-									variant="outline"
-									onClick={() => setConfirming(false)}
-								>
-									Hủy
-								</Button>
-								<Button
-									type="button"
-									variant="destructive"
-									onClick={() => void remove()}
-									disabled={deleting}
-									data-testid="org-event-delete-confirm"
-								>
-									<Trash2 aria-hidden className="size-4" />
-									{deleting ? "Đang xóa…" : "Xóa sự kiện"}
-								</Button>
-							</>
-						) : (
-							<>
-								<span />
-								<Button
-									type="button"
-									variant="destructive"
-									onClick={() => setConfirming(true)}
-									data-testid="org-event-delete"
-								>
-									<Trash2 aria-hidden className="size-4" />
-									Xóa
-								</Button>
-							</>
-						)}
-					</div>
+					canDelete && (
+						<div className="flex justify-between gap-2">
+							{confirming ? (
+								<>
+									<Button
+										type="button"
+										variant="outline"
+										onClick={() => setConfirming(false)}
+									>
+										Hủy
+									</Button>
+									<Button
+										type="button"
+										variant="destructive"
+										onClick={() => void remove()}
+										disabled={deleting}
+										data-testid="org-event-delete-confirm"
+									>
+										<Trash2 aria-hidden className="size-4" />
+										{deleting ? "Đang xóa…" : "Xóa sự kiện"}
+									</Button>
+								</>
+							) : (
+								<>
+									<span />
+									<Button
+										type="button"
+										variant="destructive"
+										onClick={() => setConfirming(true)}
+										data-testid="org-event-delete"
+									>
+										<Trash2 aria-hidden className="size-4" />
+										Xóa
+									</Button>
+								</>
+							)}
+						</div>
+					)
 				}
 			>
 				<div className="space-y-2 text-sm">

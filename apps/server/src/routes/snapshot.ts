@@ -8,6 +8,7 @@ import {
 	ASSIGNMENT_WORD_BANK_MAX,
 	CLASS_TYPES,
 	type ClassType,
+	type EnrollmentPaymentStatus,
 	type KernelLessonRow,
 	type KernelSnapshot,
 	normalizeClassLevel,
@@ -50,6 +51,7 @@ import {
 	holidaySessionCancel,
 	holidaySessionShift,
 	organizationHoliday,
+	organizationHolidayClass,
 } from "@teacher-os/db/schema/organization-holiday";
 import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
 import { sessionPackage } from "@teacher-os/db/schema/session-package";
@@ -66,8 +68,34 @@ import {
 	vocabSuggestion,
 	vocabWord,
 } from "@teacher-os/db/schema/vocab";
-import { and, asc, desc, eq, inArray, isNull, notLike, sql } from "drizzle-orm";
-import type { Db } from "../app";
+import {
+	and,
+	asc,
+	desc,
+	eq,
+	inArray,
+	isNull,
+	notLike,
+	type SQL,
+	type SQLWrapper,
+	sql,
+} from "drizzle-orm";
+import type { Db, KernelCtx } from "../app";
+import {
+	type ClassScope,
+	canReadDeckSql,
+	canReadMaterialSql,
+	canReadPromptSql,
+	canReadSuggestionSql,
+	canReadTestSql,
+	classScopeOf,
+	inScopeClass,
+	inScopeStudent,
+} from "../lib/access/class-scope";
+import {
+	buildContentOwnersQuery,
+	toContentOwnership,
+} from "../lib/access/content-ownership";
 import { isOpeningStudentNotified } from "../lib/notifications/templates";
 import { toQuizAttemptGrade } from "../lib/quiz-grade";
 import { resolveTeacherUiMode } from "../lib/teacher-ui-mode";
@@ -317,15 +345,79 @@ export function parseWordBank(
 /** DB text column guard: unknown type values fall back to "ielts". */
 const knownClassTypes = new Set<string>(CLASS_TYPES);
 
+/**
+ * Người đang xem snapshot. `role` và `userId` bắt buộc: thiếu vai trò mà đoán
+ * là giáo viên thì một lời gọi quên truyền sẽ trả dữ liệu cả trung tâm.
+ */
+export interface SnapshotViewer {
+	role: string;
+	userId: string;
+	classScope?: ClassScope;
+	now?: Date;
+}
+
+export function snapshotViewer(ctx: KernelCtx, now?: Date): SnapshotViewer {
+	return {
+		role: ctx.role ?? "",
+		userId: ctx.userId,
+		...(ctx.classScope ? { classScope: ctx.classScope } : {}),
+		...(now ? { now } : {}),
+	};
+}
+
+/**
+ * Nhãn đóng phí của từng cặp học viên–lớp, không kèm số tiền. Còn một hóa đơn
+ * chưa đóng đủ thì là `unpaid`; cặp không có hóa đơn nào thì không có dòng.
+ */
+function buildPaymentStatusQuery(db: Db, scope: ClassScope) {
+	return db
+		.select({
+			classId: enrollment.classId,
+			studentId: enrollment.studentId,
+			unpaidCount: sql<number>`sum(${invoice.status} <> 'paid')`
+				.mapWith(Number)
+				.as("unpaid_count"),
+		})
+		.from(invoice)
+		.innerJoin(
+			enrollment,
+			and(
+				eq(enrollment.id, invoice.enrollmentId),
+				eq(enrollment.orgId, invoice.orgId),
+			),
+		)
+		.where(
+			and(
+				eq(invoice.orgId, scope.orgId),
+				inScopeClass(scope, enrollment.classId),
+			),
+		)
+		.groupBy(enrollment.classId, enrollment.studentId);
+}
+
 /** Shared by the kernel routes and the assignments sub-router. */
 export async function loadSnapshot(
 	db: Db,
 	orgId: string,
-	opts?: { role?: string; userId?: string; now?: Date },
+	viewer: SnapshotViewer,
 ): Promise<KernelSnapshot> {
-	const viewerRole = opts?.role ?? "teacher";
+	const viewerRole = viewer.role;
 	const financeAllowed = canAccessFinance(viewerRole);
-	const now = opts?.now ?? new Date();
+	const now = viewer.now ?? new Date();
+	const scope = classScopeOf({ orgId, ...viewer });
+	/** Không có phạm vi lớp thì không thêm điều kiện nào vào câu truy vấn. */
+	const scoped = (condition: (scope: ClassScope) => SQL): SQL | undefined =>
+		scope ? condition(scope) : undefined;
+	const inClasses = (classId: SQLWrapper) =>
+		scoped((s) => inScopeClass(s, classId));
+	const ofStudents = (studentId: SQLWrapper) =>
+		scoped((s) => inScopeStudent(s, studentId));
+	/** Giáo trình gốc là kho chung; bản sao của lớp chỉ hiện với lớp được phân công. */
+	const visibleSyllabusIds = (s: ClassScope) => sql`(
+		SELECT vs.id FROM ${syllabus} vs
+		WHERE vs.org_id = ${orgId}
+			AND (vs.class_id IS NULL OR vs.class_id IN ${s.classIds})
+	)`;
 	// #960: gộp toàn bộ query đọc snapshot vào 1 db.batch([...]) duy nhất
 	// để giảm D1 HTTP round-trips từ 31 xuống 1. ClassAssignment header nằm
 	// trước target & submittedAttemptRows trong cùng batch để giữ đúng thứ tự
@@ -335,18 +427,22 @@ export async function loadSnapshot(
 			.select()
 			.from(student)
 			.where(
-				and(eq(student.orgId, orgId), notLike(student.id, "demo-student:%")),
+				and(
+					eq(student.orgId, orgId),
+					notLike(student.id, "demo-student:%"),
+					ofStudents(student.id),
+				),
 			)
 			.orderBy(asc(student.createdAt)),
 		db
 			.select()
 			.from(classTable)
-			.where(eq(classTable.orgId, orgId))
+			.where(and(eq(classTable.orgId, orgId), inClasses(classTable.id)))
 			.orderBy(asc(classTable.createdAt)),
 		db
 			.select()
 			.from(enrollment)
-			.where(eq(enrollment.orgId, orgId))
+			.where(and(eq(enrollment.orgId, orgId), inClasses(enrollment.classId)))
 			.orderBy(asc(enrollment.createdAt)),
 		db
 			.select({
@@ -374,32 +470,57 @@ export async function loadSnapshot(
 					eq(enrollment.orgId, sessionPackage.orgId),
 				),
 			)
-			.where(eq(sessionPackage.orgId, orgId))
+			.where(
+				and(eq(sessionPackage.orgId, orgId), inClasses(enrollment.classId)),
+			)
 			.orderBy(asc(sessionPackage.createdAt)),
 		db
 			.select()
 			.from(syllabus)
-			.where(eq(syllabus.orgId, orgId))
+			.where(
+				and(
+					eq(syllabus.orgId, orgId),
+					scoped((s) => sql`${syllabus.id} IN ${visibleSyllabusIds(s)}`),
+				),
+			)
 			.orderBy(asc(syllabus.createdAt)),
 		db
 			.select()
 			.from(syllabusModule)
-			.where(eq(syllabusModule.orgId, orgId))
+			.where(
+				and(
+					eq(syllabusModule.orgId, orgId),
+					scoped(
+						(s) =>
+							sql`${syllabusModule.syllabusId} IN ${visibleSyllabusIds(s)}`,
+					),
+				),
+			)
 			.orderBy(asc(syllabusModule.position), asc(syllabusModule.createdAt)),
 		db
 			.select()
 			.from(syllabusLesson)
-			.where(eq(syllabusLesson.orgId, orgId))
+			.where(
+				and(
+					eq(syllabusLesson.orgId, orgId),
+					scoped(
+						(s) => sql`${syllabusLesson.moduleId} IN (
+				SELECT vm.id FROM ${syllabusModule} vm
+				WHERE vm.syllabus_id IN ${visibleSyllabusIds(s)}
+			)`,
+					),
+				),
+			)
 			.orderBy(asc(syllabusLesson.position), asc(syllabusLesson.createdAt)),
 		db
 			.select()
 			.from(lesson)
-			.where(eq(lesson.orgId, orgId))
+			.where(and(eq(lesson.orgId, orgId), inClasses(lesson.classId)))
 			.orderBy(asc(lesson.day), asc(lesson.time), asc(lesson.createdAt)),
 		db
 			.select()
 			.from(assignment)
-			.where(eq(assignment.orgId, orgId))
+			.where(and(eq(assignment.orgId, orgId), ofStudents(assignment.studentId)))
 			.orderBy(asc(assignment.createdAt)),
 		db
 			.select()
@@ -409,11 +530,12 @@ export async function loadSnapshot(
 					eq(assignmentPrompt.orgId, orgId),
 					notLike(assignmentPrompt.id, "demo-prompt:%"),
 					sql`likely(${assignmentPrompt.libraryRef} IS NULL)`,
+					scoped((s) => canReadPromptSql(s, assignmentPrompt.id)),
 				),
 			)
 			.orderBy(asc(assignmentPrompt.createdAt), asc(assignmentPrompt.id)),
-		buildReportsQuery(db, orgId),
-		buildNotifsQuery(db, orgId),
+		buildReportsQuery(db, orgId, scope),
+		buildNotifsQuery(db, orgId, scope),
 		buildCommentBankQuery(db, orgId),
 		db
 			.select()
@@ -422,6 +544,7 @@ export async function loadSnapshot(
 				and(
 					eq(assignmentTest.orgId, orgId),
 					notLike(assignmentTest.id, "demo-test:%"),
+					scoped((s) => canReadTestSql(s, assignmentTest.id)),
 				),
 			)
 			.orderBy(asc(assignmentTest.createdAt), asc(assignmentTest.id)),
@@ -445,6 +568,7 @@ export async function loadSnapshot(
 				and(
 					eq(assignmentTest.orgId, orgId),
 					notLike(assignmentTest.id, "demo-test:%"),
+					scoped((s) => canReadTestSql(s, assignmentTest.id)),
 				),
 			)
 			.orderBy(asc(assignmentTestPart.position)),
@@ -456,7 +580,12 @@ export async function loadSnapshot(
 		db
 			.select()
 			.from(vocabDeck)
-			.where(eq(vocabDeck.orgId, orgId))
+			.where(
+				and(
+					eq(vocabDeck.orgId, orgId),
+					scoped((s) => canReadDeckSql(s, vocabDeck.classId)),
+				),
+			)
 			.orderBy(asc(vocabDeck.createdAt), asc(vocabDeck.id)),
 		db
 			.select({
@@ -465,7 +594,12 @@ export async function loadSnapshot(
 			})
 			.from(vocabWord)
 			.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
-			.where(eq(vocabDeck.orgId, orgId))
+			.where(
+				and(
+					eq(vocabDeck.orgId, orgId),
+					scoped((s) => canReadDeckSql(s, vocabDeck.classId)),
+				),
+			)
 			.groupBy(vocabWord.deckId),
 		db
 			.select({
@@ -480,6 +614,7 @@ export async function loadSnapshot(
 				and(
 					eq(vocabSuggestion.orgId, orgId),
 					eq(vocabSuggestion.status, "pending"),
+					scoped((s) => canReadSuggestionSql(s, vocabSuggestion)),
 				),
 			)
 			.orderBy(asc(vocabSuggestion.createdAt), asc(vocabSuggestion.id)),
@@ -493,7 +628,20 @@ export async function loadSnapshot(
 				mode: organizationHoliday.mode,
 			})
 			.from(organizationHoliday)
-			.where(eq(organizationHoliday.orgId, orgId))
+			.where(
+				and(
+					eq(organizationHoliday.orgId, orgId),
+					scoped(
+						(s) => sql`(
+							${organizationHoliday.scope} <> 'classes'
+							OR ${organizationHoliday.id} IN (
+								SELECT hc.holiday_id FROM ${organizationHolidayClass} hc
+								WHERE hc.class_id IN ${s.classIds}
+							)
+						)`,
+					),
+				),
+			)
 			.orderBy(asc(organizationHoliday.fromDate)),
 		db
 			.select({
@@ -503,7 +651,12 @@ export async function loadSnapshot(
 				makeupDate: holidaySessionShift.makeupDate,
 			})
 			.from(holidaySessionShift)
-			.where(eq(holidaySessionShift.orgId, orgId)),
+			.where(
+				and(
+					eq(holidaySessionShift.orgId, orgId),
+					inClasses(holidaySessionShift.classId),
+				),
+			),
 		db
 			.select({
 				holidayId: holidaySessionCancel.holidayId,
@@ -511,17 +664,29 @@ export async function loadSnapshot(
 				date: holidaySessionCancel.date,
 			})
 			.from(holidaySessionCancel)
-			.where(eq(holidaySessionCancel.orgId, orgId)),
+			.where(
+				and(
+					eq(holidaySessionCancel.orgId, orgId),
+					inClasses(holidaySessionCancel.classId),
+				),
+			),
 		buildEventsQuery(db, orgId),
 		db
 			.select()
 			.from(classSession)
-			.where(eq(classSession.orgId, orgId))
+			.where(
+				and(eq(classSession.orgId, orgId), inClasses(classSession.classId)),
+			)
 			.orderBy(asc(classSession.date)),
 		db
 			.select()
 			.from(classSessionMeeting)
-			.where(eq(classSessionMeeting.orgId, orgId))
+			.where(
+				and(
+					eq(classSessionMeeting.orgId, orgId),
+					inClasses(classSessionMeeting.classId),
+				),
+			)
 			.orderBy(asc(classSessionMeeting.date)),
 		// #655: links tài liệu ngân hàng trên bài học giáo trình — đọc một lần
 		// cho cả template lẫn copy của lớp, projection teacher-safe.
@@ -546,7 +711,19 @@ export async function loadSnapshot(
 					eq(material.orgId, orgId),
 				),
 			)
-			.where(eq(syllabusLessonMaterial.orgId, orgId))
+			.where(
+				and(
+					eq(syllabusLessonMaterial.orgId, orgId),
+					scoped((s) => canReadMaterialSql(s, material.id)),
+					scoped(
+						(s) => sql`${syllabusLessonMaterial.syllabusLessonId} IN (
+							SELECT vl.id FROM ${syllabusLesson} vl
+							JOIN ${syllabusModule} vlm ON vlm.id = vl.module_id
+							WHERE vlm.syllabus_id IN ${visibleSyllabusIds(s)}
+						)`,
+					),
+				),
+			)
 			.orderBy(
 				asc(syllabusLessonMaterial.syllabusLessonId),
 				asc(syllabusLessonMaterial.position),
@@ -564,6 +741,7 @@ export async function loadSnapshot(
 					eq(notificationRecord.orgId, orgId),
 					eq(notificationRecord.eventType, "class_opening_confirmed"),
 					eq(notificationRecord.refType, "class"),
+					inClasses(notificationRecord.refId),
 				),
 			),
 		// #977: leftJoin assignmentPrompt (không lọc libraryRef) với projection tường
@@ -595,6 +773,7 @@ export async function loadSnapshot(
 				and(
 					eq(classAssignment.orgId, orgId),
 					isNull(classAssignment.classStudyPackId),
+					inClasses(classAssignment.classId),
 				),
 			)
 			.orderBy(desc(classAssignment.createdAt), desc(classAssignment.id)),
@@ -613,6 +792,7 @@ export async function loadSnapshot(
 					eq(classAssignment.id, classAssignmentTarget.assignmentId),
 					eq(classAssignment.orgId, orgId),
 					isNull(classAssignment.classStudyPackId),
+					inClasses(classAssignment.classId),
 				),
 			)
 			.where(
@@ -662,6 +842,7 @@ export async function loadSnapshot(
 					eq(classAssignment.id, quizAttempt.assignmentId),
 					eq(classAssignment.orgId, orgId),
 					isNull(classAssignment.classStudyPackId),
+					inClasses(classAssignment.classId),
 				),
 			)
 			.innerJoin(
@@ -690,7 +871,12 @@ export async function loadSnapshot(
 				makeupDate: attendanceAbsenceShift.makeupDate,
 			})
 			.from(attendanceAbsenceShift)
-			.where(eq(attendanceAbsenceShift.orgId, orgId)),
+			.where(
+				and(
+					eq(attendanceAbsenceShift.orgId, orgId),
+					inClasses(attendanceAbsenceShift.classId),
+				),
+			),
 		db
 			.select({
 				assignmentId: quizAttempt.assignmentId,
@@ -703,6 +889,7 @@ export async function loadSnapshot(
 					eq(classAssignment.id, quizAttempt.assignmentId),
 					eq(classAssignment.orgId, orgId),
 					isNull(classAssignment.classStudyPackId),
+					inClasses(classAssignment.classId),
 				),
 			)
 			.innerJoin(
@@ -726,12 +913,21 @@ export async function loadSnapshot(
 		db
 			.select({ mode: teacherUiMode.mode })
 			.from(teacherUiMode)
-			.where(eq(teacherUiMode.userId, opts?.userId ?? "")),
+			.where(eq(teacherUiMode.userId, viewer.userId)),
+		buildContentOwnersQuery(db, orgId, ["prompt", "test"], scope),
 	] as const;
 
-	const batchResult = financeAllowed
-		? await db.batch([...baseQueries, buildInvoicesQuery(db, orgId)])
-		: await db.batch([...baseQueries]);
+	// Vai trò theo lớp nhận nhãn đóng phí, vai trò tài chính nhận hóa đơn; không
+	// lần gọi nào đọc cả hai.
+	const scopedBatch = scope
+		? await db.batch([...baseQueries, buildPaymentStatusQuery(db, scope)])
+		: null;
+	const financeBatch =
+		!scope && financeAllowed
+			? await db.batch([...baseQueries, buildInvoicesQuery(db, orgId)])
+			: null;
+	const batchResult =
+		scopedBatch ?? financeBatch ?? (await db.batch([...baseQueries]));
 
 	const [
 		studentRows,
@@ -767,11 +963,43 @@ export async function loadSnapshot(
 		absenceShiftRows,
 		inProgressAttemptCounts,
 		uiModeRows,
+		contentOwnerRows,
 	] = batchResult;
-	const invoiceRows = (batchResult[baseQueries.length] ?? []).map(
+	const invoiceRows = (financeBatch?.[baseQueries.length] ?? []).map(
 		mapInvoiceRow,
 	);
-	const eventRows = rawEventRows.map(mapEventRow);
+	const paymentStatusByPair = new Map<string, EnrollmentPaymentStatus>(
+		(scopedBatch?.[baseQueries.length] ?? []).map((row) => [
+			`${row.classId}:${row.studentId}`,
+			row.unpaidCount > 0 ? "unpaid" : "paid",
+		]),
+	);
+	const ownershipByItem = new Map(
+		contentOwnerRows.map((row) => [
+			`${row.kind}:${row.itemId}`,
+			toContentOwnership(row, {
+				userId: viewer.userId,
+				scope,
+				// Route sửa đề và bộ đề không phân biệt vai trò trong trung tâm.
+				canEditBank: true,
+			}),
+		]),
+	);
+	const paymentStatusOf = (row: { classId: string; studentId: string }) => {
+		const paymentStatus = paymentStatusByPair.get(
+			`${row.classId}:${row.studentId}`,
+		);
+		return paymentStatus ? { paymentStatus } : {};
+	};
+	/** Trường `ownership` chỉ xuất hiện trên nội dung do giáo viên đứng lớp thêm. */
+	const ownershipOf = (kind: "prompt" | "test", itemId: string) => {
+		const ownership = ownershipByItem.get(`${kind}:${itemId}`);
+		return ownership ? { ownership } : {};
+	};
+	// Ghi chú sự kiện là chữ tự do của trung tâm, có thể kèm số tiền.
+	const eventRows = rawEventRows
+		.map(mapEventRow)
+		.map((event) => (scope ? { ...event, note: "" } : event));
 	const vocabWordCountByDeck = new Map(
 		vocabWordCounts.map((row) => [row.deckId, row.wordCount]),
 	);
@@ -965,7 +1193,7 @@ export async function loadSnapshot(
 				status:
 					row.status === "paused" ? ("paused" as const) : ("active" as const),
 				startDate: row.startDate,
-				tuitionFee: row.tuitionFee ?? null,
+				tuitionFee: scope ? null : (row.tuitionFee ?? null),
 				schedulingMode: row.schedulingMode ?? "auto",
 				notes: row.notes,
 				openingConfirmedAt: row.openingConfirmedAt
@@ -983,6 +1211,7 @@ export async function loadSnapshot(
 			status: row.status,
 			removedAt: row.removedAt ? row.removedAt.toISOString() : null,
 			createdAt: row.createdAt.toISOString(),
+			...paymentStatusOf(row),
 		})),
 		packages: packageRows.map((row) => ({
 			id: row.id,
@@ -990,7 +1219,7 @@ export async function loadSnapshot(
 			classId: row.classId,
 			studentId: row.studentId,
 			total: row.total,
-			price: row.price,
+			price: scope ? 0 : row.price,
 			mode: row.mode,
 			start: row.start,
 			expiry: row.expiry,
@@ -1123,6 +1352,7 @@ export async function loadSnapshot(
 						}
 					: null,
 				createdAt: createdAt.toISOString(),
+				...ownershipOf("prompt", id),
 			}),
 		),
 		notifs: notifRows,
@@ -1157,6 +1387,7 @@ export async function loadSnapshot(
 			testGroup: row.testGroup ?? null,
 			status: row.status,
 			parts: partsByTest.get(row.id) ?? [],
+			...ownershipOf("test", row.id),
 		})),
 		vocabGroups: vocabGroupRows.map((row) => ({
 			id: row.id,

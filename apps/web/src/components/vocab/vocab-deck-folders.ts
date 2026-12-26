@@ -33,6 +33,8 @@ export function resolveTeacherVocabSourceScope(opts: {
 	isHubMode: boolean;
 	sourceFilter?: string;
 	defaultSourceFilter?: "independent" | "all";
+	/** Tên gọi của các bộ từ không thuộc lớp nào. */
+	independentLabel?: string;
 }): TeacherVocabSourceScope {
 	const {
 		scopedDecks,
@@ -40,6 +42,7 @@ export function resolveTeacherVocabSourceScope(opts: {
 		isHubMode,
 		sourceFilter,
 		defaultSourceFilter = "independent",
+		independentLabel = "Ngân hàng riêng",
 	} = opts;
 
 	if (!isHubMode) {
@@ -85,7 +88,7 @@ export function resolveTeacherVocabSourceScope(opts: {
 		});
 		sourceOptions.push({
 			value: "independent",
-			label: `Ngân hàng riêng (${independent})`,
+			label: `${independentLabel} (${independent})`,
 		});
 		if (inClasses > 0) {
 			sourceOptions.push({
@@ -102,7 +105,7 @@ export function resolveTeacherVocabSourceScope(opts: {
 	} else {
 		sourceOptions.push({
 			value: "independent",
-			label: `Ngân hàng riêng (${independent})`,
+			label: `${independentLabel} (${independent})`,
 		});
 		if (inClasses > 0) {
 			sourceOptions.push({

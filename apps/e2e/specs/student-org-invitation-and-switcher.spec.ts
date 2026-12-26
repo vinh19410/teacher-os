@@ -206,6 +206,20 @@ test.describe("Single-Org Student Auto-Join & UI Cleanup (#716)", () => {
 					.filter({ visible: true }),
 			).toContainText(orgName, { timeout: 10_000 });
 
+			// Spec khác chạy chung DB có thể đã xuất bản bài test đầu vào; hộp mời
+			// làm bài khi đó che nút chuông.
+			await studentPage.addLocatorHandler(
+				studentPage.getByTestId("placement-prompt-modal"),
+				async (modal) => {
+					await expect(async () => {
+						if (await modal.isVisible()) {
+							await modal
+								.getByRole("button", { name: "Để sau" })
+								.click({ timeout: 1_000 });
+						}
+					}).toPass({ timeout: 15_000 });
+				},
+			);
 			const bellButton = studentPage.getByRole("button", {
 				name: /^Thông báo/,
 			});

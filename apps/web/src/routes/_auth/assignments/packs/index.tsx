@@ -9,7 +9,7 @@ import {
 	STUDY_PACK_LEVELS,
 	type StudyPackSummaryView,
 } from "@teacher-os/api/contracts";
-import { canPublishGrade } from "@teacher-os/auth/role";
+import { canManageContentBank } from "@teacher-os/auth/role";
 import {
 	BackButtonIcon,
 	backButtonVariants,
@@ -58,7 +58,7 @@ function StudyPacksRoute() {
 	const queryClient = useQueryClient();
 	const searchParams = useSearch({ from: "/_auth/assignments/packs/" });
 	const { data } = useData();
-	const canManagePacks = canPublishGrade(data.viewer?.role);
+	const canManagePacks = canManageContentBank(data.viewer?.role);
 
 	const packsQuery = useQuery(studyPacksQueryOptions());
 	const packs = packsQuery.data?.packs ?? [];

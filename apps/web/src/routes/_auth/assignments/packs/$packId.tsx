@@ -10,7 +10,7 @@ import type {
 	StudyPackItemView,
 	StudyPackSummaryView,
 } from "@teacher-os/api/contracts";
-import { canPublishGrade } from "@teacher-os/auth/role";
+import { canManageContentBank, canPublishGrade } from "@teacher-os/auth/role";
 import {
 	BackButton,
 	BackButtonIcon,
@@ -106,7 +106,7 @@ function StudyPackDetailRoute() {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const { data } = useData();
-	const canManagePacks = canPublishGrade(data.viewer?.role);
+	const canManagePacks = canManageContentBank(data.viewer?.role);
 
 	const {
 		data: packRes,
@@ -409,7 +409,9 @@ function StudyPackDetailRoute() {
 	}
 
 	const canAssign =
-		canManagePacks && pack.status === "ready" && pack.dayCount > 0;
+		canPublishGrade(data.viewer?.role) &&
+		pack.status === "ready" &&
+		pack.dayCount > 0;
 	const selectedSkillChipValue =
 		skillFilter === "all" ? ALL_SKILL_LABEL : formatPackSkillLabel(skillFilter);
 	const hasActiveFilters = query.trim() !== "" || skillFilter !== "all";
@@ -457,7 +459,7 @@ function StudyPackDetailRoute() {
 						)}
 					</div>
 
-					{canManagePacks && (
+					{(canManagePacks || canAssign) && (
 						<div className="flex shrink-0 flex-wrap items-center gap-2">
 							{canAssign && (
 								<Button onClick={() => setAssignOpen(true)}>
@@ -465,20 +467,24 @@ function StudyPackDetailRoute() {
 									Gán cho lớp
 								</Button>
 							)}
-							<Button variant="outline" onClick={() => setEditorOpen(true)}>
-								<Pencil className="size-4" />
-								Chỉnh sửa
-							</Button>
-							<Button
-								variant="danger"
-								onClick={() => {
-									setDeleteError(null);
-									setDeleteOpen(true);
-								}}
-							>
-								<Trash2 className="size-4" />
-								Xoá
-							</Button>
+							{canManagePacks && (
+								<>
+									<Button variant="outline" onClick={() => setEditorOpen(true)}>
+										<Pencil className="size-4" />
+										Chỉnh sửa
+									</Button>
+									<Button
+										variant="danger"
+										onClick={() => {
+											setDeleteError(null);
+											setDeleteOpen(true);
+										}}
+									>
+										<Trash2 className="size-4" />
+										Xoá
+									</Button>
+								</>
+							)}
 						</div>
 					)}
 				</div>

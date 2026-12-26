@@ -23,6 +23,7 @@ import {
 	proxyAllowedLibraryMedia,
 	serveStoredVocabAudio,
 } from "../lib/vocab/vocab-media";
+import { studentCanLookUpDeckCondition } from "../lib/vocab-provision";
 import { createStudentGuard, type StudentEnv } from "./student";
 
 export interface StudentDictionaryRouteDeps
@@ -73,7 +74,7 @@ export function studentDictionaryRoutes(deps: StudentDictionaryRouteDeps) {
 			);
 		}
 
-		const { userId, orgId } = c.get("studentCtx");
+		const { student: s, userId, orgId } = c.get("studentCtx");
 		const rl = rateLimiter.consume(userId);
 		if (!rl.allowed) {
 			c.header("Retry-After", String(rl.retryAfterSeconds));
@@ -89,6 +90,7 @@ export function studentDictionaryRoutes(deps: StudentDictionaryRouteDeps) {
 		const result = await lookupStudentDictionaryWord({
 			db: deps.getDb(),
 			orgId,
+			studentId: s.id,
 			word: normalized,
 			upstream,
 			now: nowMs,
@@ -105,7 +107,7 @@ export function studentDictionaryRoutes(deps: StudentDictionaryRouteDeps) {
 	});
 
 	router.get("/dictionary/audio/:wordId", async (c) => {
-		const { orgId } = c.get("studentCtx");
+		const { student: s, orgId } = c.get("studentCtx");
 		const wordId = c.req.param("wordId");
 		const rangeHeader = c.req.header("Range");
 		const db = deps.getDb();
@@ -119,7 +121,12 @@ export function studentDictionaryRoutes(deps: StudentDictionaryRouteDeps) {
 				})
 				.from(vocabWord)
 				.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
-				.where(and(eq(vocabWord.id, wordId), eq(vocabDeck.orgId, orgId)))
+				.where(
+					and(
+						eq(vocabWord.id, wordId),
+						studentCanLookUpDeckCondition(s.id, orgId),
+					),
+				)
 				.limit(1);
 
 			if (row) {

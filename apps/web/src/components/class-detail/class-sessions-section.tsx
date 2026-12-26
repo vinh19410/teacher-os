@@ -82,7 +82,7 @@ import type {
 } from "@/lib/mock-data";
 import { makeupDateForShift } from "@/lib/repos/holidays";
 import type { KernelCommandResult } from "@/lib/repos/kernel";
-import { useCanWriteMaterials } from "@/lib/repos/materials";
+import { useCanWriteClassMaterials } from "@/lib/repos/materials";
 import {
 	createClassZoomBulk,
 	sessionRecordingVideoUrl,
@@ -189,7 +189,7 @@ export function ClassSessionsSection({
 	isPending: (key: string) => boolean;
 	busy: boolean;
 }) {
-	const canWriteMaterials = useCanWriteMaterials();
+	const canWriteMaterials = useCanWriteClassMaterials();
 	const [bulkCreatingZoom, setBulkCreatingZoom] = useState(false);
 	const [modalDateISO, setModalDateISO] = useState<string | null>(null);
 	// Identity-keyed (N4): a numeric index would dangle once a successful
@@ -227,6 +227,9 @@ export function ClassSessionsSection({
 	const copySeqRef = useRef(0);
 	const mountedRef = useRef(true);
 	const prevClassIdRef = useRef(cls.id);
+	const shownSessionRef = useRef<{ classId: string; dateISO: string } | null>(
+		null,
+	);
 
 	const clearCopyFeedback = () => {
 		copySeqRef.current += 1;
@@ -592,10 +595,19 @@ export function ClassSessionsSection({
 	});
 	// Giữ lựa chọn của giáo viên khi buổi đó còn tồn tại; nếu không thì mở buổi
 	// đáng xem nhất: hôm nay, buổi vừa qua chưa điểm danh, rồi buổi sắp tới.
+	// Buổi mở sẵn cũng được giữ nguyên sau khi ghi: điểm danh xong mà khung tự
+	// sang buổi chưa điểm danh kế tiếp thì cú bấm sau sẽ ghi nhầm buổi.
+	const shownDateISO =
+		shownSessionRef.current?.classId === cls.id
+			? shownSessionRef.current.dateISO
+			: null;
+	const itemOf = (dateISO: string | null) =>
+		pickerItems.find((item) => item.session.dateISO === dateISO);
 	const inGroup = (g: SessionPickerItem["group"]) =>
 		pickerItems.filter((item) => item.group === g);
 	const selectedItem =
-		pickerItems.find((item) => item.session.dateISO === selectedDateISO) ??
+		itemOf(selectedDateISO) ??
+		itemOf(shownDateISO) ??
 		inGroup("today")[0] ??
 		inGroup("unmarked").at(-1) ??
 		inGroup("upcoming").find(
@@ -604,6 +616,7 @@ export function ClassSessionsSection({
 		inGroup("past").at(-1) ??
 		pickerItems[0];
 	const selected = selectedItem.session;
+	shownSessionRef.current = { classId: cls.id, dateISO: selected.dateISO };
 	const hasClassTools =
 		showWeeklyTemplateBtn ||
 		showAddSessionBtn ||

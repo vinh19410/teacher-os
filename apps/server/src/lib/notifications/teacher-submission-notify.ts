@@ -1,13 +1,30 @@
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
-import { canAccessFinance, canPublishGrade } from "@teacher-os/auth/role";
 import {
+	CLASS_SCOPED_ROLE,
+	canAccessFinance,
+	canPublishGrade,
+} from "@teacher-os/auth/role";
+import {
+	classAssignment,
+	classTeacherAssignment,
+	enrollment,
 	membership,
 	type NotifDot,
+	quizAttempt,
 	type TeacherNotificationEventType,
 	teacherNotification,
 	user,
 } from "@teacher-os/db/schema/index";
-import { and, eq, isNull, notInArray, or } from "drizzle-orm";
+import {
+	and,
+	eq,
+	isNull,
+	ne,
+	notInArray,
+	or,
+	type SQL,
+	sql,
+} from "drizzle-orm";
 import type { Db } from "../../app";
 import { renderHtml, renderText, sanitizeDeliveryError } from "./deliver";
 import { resolveMailer, resolveNotificationSendIntervalMs } from "./emit";
@@ -237,6 +254,27 @@ function isRecipientAuthorizedForEvent(
 }
 
 /**
+ * Lớp mà sự kiện thuộc về: lớp của lượt giao, hoặc mọi lớp học viên đang học
+ * hay từng học với bài test đầu vào. Giáo viên đứng lớp chỉ nhận email khi được
+ * phân công một trong các lớp này.
+ */
+function eventClassIds(input: TeacherSubmissionNotifyInput): SQL {
+	if (input.refType === "quiz_attempt") {
+		return sql`(
+			SELECT eca.class_id FROM ${quizAttempt} ea
+			JOIN ${classAssignment} eca ON eca.id = ea.assignment_id
+			WHERE ea.id = ${input.refId} AND ea.org_id = ${input.orgId}
+				AND eca.org_id = ${input.orgId}
+		)`;
+	}
+	return sql`(
+		SELECT ee.class_id FROM ${enrollment} ee
+		WHERE ee.student_id = ${input.studentId ?? ""}
+			AND ee.org_id = ${input.orgId}
+	)`;
+}
+
+/**
  * Ghi 1 thông báo vào `teacher_notification` (idempotent theo `(org_id, idempotency_key)`),
  * rồi phát email không PII tuần tự tới các thành viên hợp lệ của org khi dòng được tạo mới.
  * Fail-open hoàn toàn: lỗi DB hoặc lỗi mailer không làm hỏng thao tác nộp bài gốc.
@@ -293,6 +331,15 @@ export async function emitTeacherSubmissionNotification(
 				and(
 					eq(membership.orgId, input.orgId),
 					or(isNull(user.role), notInArray(user.role, ["student", "admin"])),
+					or(
+						ne(membership.role, CLASS_SCOPED_ROLE),
+						sql`EXISTS (
+							SELECT 1 FROM ${classTeacherAssignment} rcta
+							WHERE rcta.org_id = ${input.orgId}
+								AND rcta.user_id = ${membership.userId}
+								AND rcta.class_id IN ${eventClassIds(input)}
+						)`,
+					),
 				),
 			);
 

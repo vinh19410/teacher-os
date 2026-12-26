@@ -237,6 +237,7 @@ describe("manual zoom reset contracts (.strict())", () => {
 				warning: "Cảnh báo",
 				warnings: ["Cảnh báo"],
 				scopeMissing: true,
+				outOfScopeLiveCount: 2,
 			}).success,
 		).toBe(true);
 

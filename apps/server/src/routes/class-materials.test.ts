@@ -467,6 +467,12 @@ describe("class shared materials routes (teacher and student)", () => {
 			{ ...CLASS_BASE, id: "class-with-session", name: "IELTS Sessions" },
 			{ ...CLASS_BASE, id: "class-org2", orgId: "org-2", name: "Org 2 Class" },
 		]);
+		await db.insert(schema.classTeacherAssignment).values({
+			id: "cta-1",
+			orgId: "org-1",
+			classId: "class-no-lessons",
+			userId: "ct-1",
+		});
 		await db.insert(schema.enrollment).values([
 			{
 				id: "enr-active-1",
@@ -693,7 +699,7 @@ describe("class shared materials routes (teacher and student)", () => {
 			expect(((await res.json()) as { code?: string }).code).toBe("FORBIDDEN");
 		}
 
-		// class_teacher has full read/write permissions on class materials.
+		// class_teacher reads and writes materials of an assigned class.
 		const ctAttach = await json(
 			classPath(),
 			"POST",
@@ -752,9 +758,11 @@ describe("class shared materials routes (teacher and student)", () => {
 		expect(
 			(await del(`${classPath()}/${ctUploadItem.id}`, "ct-1")).status,
 		).toBe(200);
+		// Bank items stay read-only for class_teacher; own items can be deleted.
 		expect((await del(`/api/materials/${bankLink.id}`, "ct-1")).status).toBe(
-			200,
+			403,
 		);
+		expect((await del(`/api/materials/${bankLink.id}`)).status).toBe(200);
 		expect((await del(`/api/materials/${ctLinkItem.id}`, "ct-1")).status).toBe(
 			200,
 		);

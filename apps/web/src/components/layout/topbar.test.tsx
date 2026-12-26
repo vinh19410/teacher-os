@@ -460,7 +460,13 @@ describe("TopbarActions quick Zoom button (RBAC fail-closed)", () => {
 		expect(screen.queryByTestId("topbar-quick-zoom-btn")).toBeNull();
 	});
 
-	it.each(["teacher", "owner", "admin", "class_teacher"])(
+	it("hides the pool-wide Zoom reset from a class teacher", () => {
+		store.viewer = { role: "class_teacher" };
+		renderActions();
+		expect(screen.queryByTestId("topbar-quick-zoom-btn")).toBeNull();
+	});
+
+	it.each(["teacher", "owner", "admin"])(
 		"shows the quick Zoom button for allowed role %s",
 		(role) => {
 			store.viewer = { role };

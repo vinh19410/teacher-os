@@ -13,9 +13,11 @@ import {
 	DEFAULT_ASSIGNMENT_BAND,
 	isImageBasedType,
 	PRACTICE_SKILLS,
+	PRIVATE_PROMPTS_CODE,
 } from "@teacher-os/api/contracts";
 import * as z from "zod/v4";
 import {
+	type AssignmentServiceFailure,
 	createAssignmentPrompt,
 	createAssignmentTest,
 	getAssignmentPromptDetail,
@@ -58,7 +60,17 @@ function formatPromptServiceError(
 	return `Error: ${error}.`;
 }
 
-function formatTestServiceError(error: string, code?: string): string {
+function formatTestServiceError({
+	error,
+	code,
+	privatePrompts,
+}: AssignmentServiceFailure): string {
+	if (code === PRIVATE_PROMPTS_CODE) {
+		const titles = (privatePrompts ?? [])
+			.map((prompt) => JSON.stringify(prompt.title))
+			.join(", ");
+		return `Error (${PRIVATE_PROMPTS_CODE}): These prompts are private to a class teacher and cannot be part of a test in the shared bank: ${titles}. Share them to the bank in the web app first, then retry.`;
+	}
 	if (code === "TEST_PARTS_LOCKED") {
 		return "Error (TEST_PARTS_LOCKED): This full test already has student quiz attempts, so its parts cannot be changed or removed. Create a new test or update only test metadata.";
 	}
@@ -1012,7 +1024,7 @@ export function buildTeacherMcpServer(
 				parsedParts,
 			);
 			if (!created.ok) {
-				return toolError(formatTestServiceError(created.error, created.code));
+				return toolError(formatTestServiceError(created));
 			}
 			return jsonToolResult({
 				id: created.data.id,
@@ -1073,7 +1085,7 @@ export function buildTeacherMcpServer(
 				parsed.data,
 			);
 			if (!updated.ok) {
-				return toolError(formatTestServiceError(updated.error, updated.code));
+				return toolError(formatTestServiceError(updated));
 			}
 			return jsonToolResult({
 				id: updated.data.id,
@@ -1120,7 +1132,7 @@ export function buildTeacherMcpServer(
 				parsed.data,
 			);
 			if (!result.ok) {
-				return toolError(formatTestServiceError(result.error, result.code));
+				return toolError(formatTestServiceError(result));
 			}
 			return jsonToolResult({
 				id: result.data.id,

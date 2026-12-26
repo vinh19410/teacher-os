@@ -10,7 +10,8 @@ import type {
 	StudyPackUpdateInput,
 } from "@teacher-os/api/contracts";
 import { LIBRARY_AUDIO_MIME } from "@teacher-os/api/library-contracts";
-import { HttpError } from "@/lib/kernel-load-state";
+import { HttpError, type HttpErrorOptions } from "@/lib/kernel-load-state";
+import { parsePrivatePromptsError } from "@/lib/private-prompts-error";
 import { getApiBaseUrl } from "./api-base-url";
 
 export const STUDY_PACK_STALE_TIME_MS = 60_000;
@@ -37,11 +38,12 @@ export class StudyPackApiError extends HttpError {
 	constructor(
 		status: number,
 		errorCode: string,
-		options?: { code?: string; reason?: string },
+		options?: Pick<HttpErrorOptions, "code" | "reason" | "privatePrompts">,
 	) {
 		super(status, errorCode, {
 			code: options?.code ?? errorCode,
 			reason: options?.reason ?? options?.code ?? errorCode,
+			privatePrompts: options?.privatePrompts,
 		});
 		this.name = "StudyPackApiError";
 		this.studyPackErrorCode = errorCode;
@@ -79,7 +81,11 @@ async function requestJson<T>(
 			record && typeof record.code === "string" ? record.code : error;
 		const reason =
 			record && typeof record.reason === "string" ? record.reason : code;
-		throw new StudyPackApiError(res.status, error, { code, reason });
+		throw new StudyPackApiError(res.status, error, {
+			code,
+			reason,
+			privatePrompts: parsePrivatePromptsError(raw),
+		});
 	}
 	return raw as T;
 }

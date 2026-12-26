@@ -17,9 +17,16 @@ Quy ước khi cập nhật:
 - **Chọn giao diện cho từng giáo viên (`apps/admin`, `apps/server`, `apps/web`, `packages/db`, `packages/api`):** quản trị viên bật hoặc tắt giao diện gọn cho từng tài khoản, hoặc tắt cho tất cả, không cần phát hành lại. Thay đổi áp dụng ở lần tải trang kế tiếp; trang đang mở giữ nguyên giao diện cùng nội dung đang gõ, và nhắc tải lại sau lần đồng bộ dữ liệu kế tiếp. Bản này mới có công tắc; giao diện gọn sẽ có ở bản sau. (#1362)
 - **Giao diện gọn cho giáo viên (`apps/web`, `packages/ui`, `apps/server`):** chỉ hiện với tài khoản được quản trị viên bật và với giáo viên đứng lớp. Menu còn 5 mục (Hôm nay, Lịch dạy, Lớp học, Học viên, Bài tập & chấm bài), các mục khác nằm trong nhóm "Quản lý". Trang Hôm nay mở thẳng đúng buổi, phòng Zoom và điểm danh bằng một lần bấm, kèm việc cần làm. Trang lớp còn 4 tab. Bài tập và chấm bài gộp thành một khu, lọc được theo lớp. Mọi đường dẫn cũ vẫn dùng được. (#1362)
 - **Đường dẫn tới một buổi học (`apps/web`):** link buổi học tải lại hoặc chia sẻ được, và có thể mở sẵn hộp điểm danh; dùng được ở cả hai giao diện. (#1362)
+- **Vai trò giáo viên đứng lớp (`apps/server`, `apps/web`, `packages/auth`, `packages/api`, `packages/db`):** chỉ thấy và thao tác trên lớp được phân công. Không thấy số tiền, chỉ thấy nhãn "Đã đóng phí" hoặc "Chưa đóng phí". Bài tự soạn là của riêng lớp cho tới khi trung tâm bấm "Đưa vào kho chung"; đề riêng phải được đưa vào kho trước khi vào bộ đề chung. Chưa ai được gán vai trò này. (#1362)
+
+### Changed
+- **Tên giáo viên trong app học viên (`apps/student`, `apps/server`):** hiện đủ giáo viên được phân công của lớp. (#1362)
+- **Tạo lại phòng Zoom (`apps/server`):** chủ trung tâm chỉ kết thúc phòng của trung tâm mình. (#1362)
 
 ### Fixed
 - **Ghi chú lớp (`apps/web`):** ghi chú đang gõ dở ở một lớp không còn theo sang lớp khác khi chuyển lớp, tránh lưu đè nhầm. (#1362)
+- **Từ điển của học viên (`apps/server`):** không còn tra ra bộ từ của lớp mà học viên không học. (#1362)
+- **Tạo bộ đề mới (`apps/web`):** khi gán phần thi bị từ chối, lý do hiện ra thay vì biến mất. (#1362)
 
 ### CI/Infra
 - **Kiểm tra sẵn sàng chấp nhận cơ sở dữ liệu mới hơn bản đang chạy (`apps/server`):** `/readyz` so số cột theo từng bảng thay vì so tổng, nên deploy lại một bản cũ không còn báo lỗi chỉ vì bản mới đã thêm cột; thiếu bảng, index hoặc cột vẫn báo 503. (#1362)

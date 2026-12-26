@@ -2,6 +2,7 @@ import {
 	type KernelVocabGroupRow,
 	VOCAB_ERROR_CODES,
 } from "@teacher-os/api/contracts";
+import { isClassScopedRole } from "@teacher-os/auth/role";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -25,7 +26,9 @@ export function VocabGroupSelectField({
 	id,
 	testIdPrefix = "vocab-group-select",
 }: VocabGroupSelectFieldProps) {
-	const { dispatch } = useData();
+	const { data, dispatch } = useData();
+	// Nhóm bộ từ dùng chung cho cả trung tâm.
+	const canCreateGroup = !isClassScopedRole(data?.viewer?.role);
 	const fallbackId = useId();
 	const selectId = id ?? fallbackId;
 
@@ -133,7 +136,7 @@ export function VocabGroupSelectField({
 						</option>
 					))}
 				</Select>
-				{!creatingOpen ? (
+				{canCreateGroup && !creatingOpen ? (
 					<Button
 						type="button"
 						size="sm"

@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Textarea } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
+import { useIsClassScoped } from "@/lib/class-scope";
 import { useData } from "@/lib/data-store";
 import type { KernelFormNotice } from "@/lib/use-kernel-form-submit";
 import { KernelSubmitNotice } from "./kernel-submit-notice";
@@ -26,6 +27,8 @@ export function GradeModal({
 	assignmentId: string;
 }) {
 	const { assignmentById, dispatch, refresh } = useData();
+	// Nhận xét ở đây được lưu vào kho nhận xét chung của trung tâm.
+	const canWriteCommentBank = !useIsClassScoped();
 	const assignment = assignmentById(assignmentId);
 	const [task, setTask] = useState(DEFAULT_SCORE);
 	const [coherence, setCoherence] = useState(DEFAULT_SCORE);
@@ -217,15 +220,17 @@ export function GradeModal({
 						/>
 					</Field>
 				</div>
-				<Field label="Nhận xét">
-					<Textarea
-						value={feedback}
-						onChange={(e) => setFeedback(e.target.value)}
-						disabled={inputsDisabled}
-						maxLength={2000}
-						placeholder="Nhập nhận xét…"
-					/>
-				</Field>
+				{canWriteCommentBank && (
+					<Field label="Nhận xét">
+						<Textarea
+							value={feedback}
+							onChange={(e) => setFeedback(e.target.value)}
+							disabled={inputsDisabled}
+							maxLength={2000}
+							placeholder="Nhập nhận xét…"
+						/>
+					</Field>
+				)}
 				{error && (
 					<p role="alert" className="text-danger text-xs">
 						{error}

@@ -64,8 +64,18 @@ export interface ForceEndTargetMeeting {
 	zoomAccountId: string | null;
 }
 
+/**
+ * Phòng nào được phép kết thúc:
+ * - `pool`: mọi phòng đang chạy trên các tài khoản đang bật.
+ * - `org`: chỉ phòng đã ghim cho buổi học của chính trung tâm này. Tài khoản
+ *   Zoom dùng chung nhiều trung tâm nên không được đụng phòng của nơi khác.
+ * - `session`: chỉ phòng đã ghim của đúng buổi học (`targetMeeting`).
+ */
+export type ForceEndReach = "pool" | "org" | "session";
+
 export interface ForceEndLiveMeetingsInput {
 	orgId: string;
+	reach: ForceEndReach;
 	targetMeeting?: ForceEndTargetMeeting | null;
 	monotonicNow?: () => number;
 }
@@ -78,6 +88,12 @@ export interface ForceEndLiveMeetingsResult {
 	accountsScanned: number;
 	/** Số tài khoản gặp lỗi tạm thời/decrypt/timeout ở Pha 1 (không làm fail toàn cục). */
 	failedAccountCount: number;
+	/**
+	 * Số phòng đang chạy được để yên vì nằm ngoài `reach: "org"`. Tài khoản
+	 * không liệt kê được phòng thì không tính, nên đây là số tối thiểu. Tầm một
+	 * buổi học không liệt kê phòng để khỏi làm chậm việc tạo phòng mới, nên là 0.
+	 */
+	outOfScopeLiveCount: number;
 }
 
 export function nextUtcMidnightMs(nowMs: number): number {
@@ -496,6 +512,27 @@ interface ForceEndSource {
 	resolveClient: () => Promise<ZoomClient | null>;
 }
 
+/** Giữ lại các phòng đang chạy đã được ghim cho một buổi học của trung tâm. */
+async function keepMeetingsOfOrg<T extends { meetingId: string }>(
+	deps: ZoomPoolDeps,
+	orgId: string,
+	live: readonly T[],
+): Promise<T[]> {
+	const ids = live.map((item) => item.meetingId.trim()).filter(Boolean);
+	if (ids.length === 0) return [];
+	const rows = await deps.db
+		.select({ meetingId: classSessionMeeting.zoomMeetingId })
+		.from(classSessionMeeting)
+		.where(
+			and(
+				eq(classSessionMeeting.orgId, orgId),
+				sql`${classSessionMeeting.zoomMeetingId} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+			),
+		);
+	const pinned = new Set(rows.map((row) => row.meetingId?.trim()));
+	return live.filter((item) => pinned.has(item.meetingId.trim()));
+}
+
 async function queryDbFallbackMeetingIds(
 	deps: ZoomPoolDeps,
 	orgId: string,
@@ -567,7 +604,21 @@ export async function forceEndLiveMeetingsAcrossPool(
 	const targetMeetingId = input.targetMeeting?.zoomMeetingId?.trim() || "";
 	const targetAccountId = input.targetMeeting?.zoomAccountId ?? null;
 
-	if (deps.getZoomClient) {
+	if (input.reach === "session") {
+		if (targetMeetingId) {
+			const hookClient = deps.getZoomClient;
+			sources.push({
+				key: "target",
+				dbAccountId: targetAccountId,
+				targetOnly: true,
+				targetMeetingId,
+				resolveClient: async () =>
+					hookClient
+						? hookClient()
+						: resolveZoomClientForMeeting(deps, targetAccountId),
+			});
+		}
+	} else if (deps.getZoomClient) {
 		const hookClient = deps.getZoomClient;
 		sources.push({
 			key: "__hook__",
@@ -645,6 +696,7 @@ export async function forceEndLiveMeetingsAcrossPool(
 	const attemptedKeys = new Set<string>();
 	let endedMeetingsCount = 0;
 	let endCallsUsed = 0;
+	let outOfScopeLiveCount = 0;
 	let accountsScanned = 0;
 	let failedAccountCount = 0;
 	let scopeMissing = false;
@@ -689,10 +741,23 @@ export async function forceEndLiveMeetingsAcrossPool(
 			}
 		} else if (client.listLiveMeetings) {
 			try {
-				const live = await client.listLiveMeetings();
+				const listed = await client.listLiveMeetings();
+				const live =
+					input.reach === "org"
+						? await keepMeetingsOfOrg(deps, input.orgId, listed)
+						: listed;
 				const ordered = new Set<string>();
 				if (source.targetMeetingId) {
 					ordered.add(source.targetMeetingId);
+				}
+				if (input.reach === "org") {
+					const kept = new Set([
+						...live.map((item) => item.meetingId),
+						targetMeetingId,
+					]);
+					outOfScopeLiveCount += listed.filter(
+						(item) => !kept.has(item.meetingId),
+					).length;
 				}
 				for (const item of live) {
 					const id = item.meetingId.trim();
@@ -824,5 +889,6 @@ export async function forceEndLiveMeetingsAcrossPool(
 		warnings,
 		accountsScanned,
 		failedAccountCount,
+		outOfScopeLiveCount,
 	};
 }

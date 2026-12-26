@@ -501,8 +501,8 @@ describe("ClassRosterTab soft removal of active students", () => {
 		return { run };
 	}
 
-	it("renders 'Xóa khỏi lớp' for allowed roles (and omitted viewer) even when paused, and hides removal buttons for ta", () => {
-		setupActiveRoster({ viewerRole: "class_teacher", paused: true });
+	it("renders 'Xóa khỏi lớp' for allowed roles (and omitted viewer) even when paused, and hides removal buttons for ta and class_teacher", () => {
+		setupActiveRoster({ viewerRole: "teacher", paused: true });
 		const activeRow = screen
 			.getByText("Nguyễn An")
 			.closest("tr") as HTMLElement;
@@ -515,10 +515,12 @@ describe("ClassRosterTab soft removal of active students", () => {
 		setupActiveRoster({ omitViewer: true });
 		expect(screen.getByRole("button", { name: "Xóa khỏi lớp" })).toBeTruthy();
 
-		cleanup();
-		setupActiveRoster({ viewerRole: "ta" });
-		expect(screen.queryByRole("button", { name: "Xóa khỏi lớp" })).toBeNull();
-		expect(screen.queryByRole("button", { name: "Hủy lời mời" })).toBeNull();
+		for (const viewerRole of ["ta", "class_teacher"] as const) {
+			cleanup();
+			setupActiveRoster({ viewerRole });
+			expect(screen.queryByRole("button", { name: "Xóa khỏi lớp" })).toBeNull();
+			expect(screen.queryByRole("button", { name: "Hủy lời mời" })).toBeNull();
+		}
 	});
 
 	it("stops click and Enter/Space propagation on 'Xóa khỏi lớp' and opens modal with debt warning when outstanding > 0", async () => {

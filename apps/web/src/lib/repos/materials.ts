@@ -8,7 +8,6 @@
  * hoá và X-File-Name đã encodeURIComponent; client chặn trước loại/dung
  * lượng bằng đúng hàm server dùng (`checkMaterialUpload`).
  */
-import { useQueryClient } from "@tanstack/react-query";
 import {
 	type ClassMaterialLinkCreateInput,
 	type ClassMaterialListResponse,
@@ -31,13 +30,15 @@ import {
 	resolveMaterialMimeType,
 	type SyllabusBankMaterialRef,
 } from "@teacher-os/api/material-contracts";
-import { canWriteMaterials } from "@teacher-os/auth/role";
+import {
+	canWriteClassMaterials,
+	canWriteMaterials,
+} from "@teacher-os/auth/role";
 import { isPreviewableContentType } from "@teacher-os/ui/components/document-preview/inline-document-preview";
-import { useCallback, useSyncExternalStore } from "react";
 import { HttpError } from "@/lib/kernel-load-state";
 import { reauth } from "@/lib/reauth";
+import { useViewerRole } from "@/lib/viewer-role";
 import { getApiBaseUrl } from "./api-base-url";
-import { kernelQueryKey } from "./kernel";
 
 export class MaterialRequestError extends HttpError {
 	readonly materialCode: MaterialErrorCode | null;
@@ -695,24 +696,20 @@ export async function detachClassMaterial(
 	);
 }
 
-/**
- * #646: Quyền ghi Ngân hàng tài liệu của người dùng hiện tại, đọc từ cache
- * `kernelQueryKey` (tự cập nhật khi snapshot refetch; fallback `"teacher"` để
- * tương thích test mount `QueryClientProvider` thuần không bọc `DataProvider`).
- */
+/** Test mount `QueryClientProvider` thuần không có snapshot: coi là giáo viên. */
+function useMaterialsViewerRole(): string {
+	return useViewerRole() ?? "teacher";
+}
+
+/** #646: Quyền ghi Ngân hàng tài liệu dùng chung của trung tâm. */
 export function useCanWriteMaterials(): boolean {
-	const queryClient = useQueryClient();
-	const subscribe = useCallback(
-		(onStoreChange: () => void) =>
-			queryClient.getQueryCache().subscribe(onStoreChange),
-		[queryClient],
-	);
-	const role = useSyncExternalStore(
-		subscribe,
-		() =>
-			queryClient.getQueryData<{ viewer?: { role?: string } }>(kernelQueryKey)
-				?.viewer?.role ?? "teacher",
-		() => "teacher",
-	);
-	return canWriteMaterials(role);
+	return canWriteMaterials(useMaterialsViewerRole());
+}
+
+/**
+ * Quyền gắn, tải lên và gỡ tài liệu ở lớp và buổi học. Rộng hơn quyền ghi kho
+ * chung: giáo viên đứng lớp thêm được tài liệu cho lớp mình.
+ */
+export function useCanWriteClassMaterials(): boolean {
+	return canWriteClassMaterials(useMaterialsViewerRole());
 }

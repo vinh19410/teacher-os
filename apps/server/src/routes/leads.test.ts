@@ -250,7 +250,7 @@ describe("GET /api/leads (#506 phase 3)", () => {
 		expect(res.status).toBe(400);
 	});
 
-	test("role gate canAccessFinance (#524): ta và class_teacher bị 403 leads-forbidden; owner và admin được 200", async () => {
+	test("role gate canAccessFinance (#524): ta và class_teacher bị 403; owner và admin được 200", async () => {
 		const instance = app();
 		for (const userHeader of ["ta-1", "ct-1"]) {
 			const res = await instance.request("/api/leads", {
@@ -258,7 +258,9 @@ describe("GET /api/leads (#506 phase 3)", () => {
 			});
 			expect(res.status, userHeader).toBe(403);
 			const body = (await res.json()) as { error?: string; code?: string };
-			expect(body.code).toBe("leads-forbidden");
+			expect(body.code).toBe(
+				userHeader === "ct-1" ? "CLASS_SCOPE_FORBIDDEN" : "leads-forbidden",
+			);
 		}
 		for (const userHeader of ["owner-1", "admin-1"]) {
 			const res = await instance.request("/api/leads", {
@@ -342,7 +344,7 @@ describe("PATCH /api/leads/:id (#506 phase 3)", () => {
 		expect(body.error).toBe("invalid body");
 	});
 
-	test("role gate canAccessFinance trên PATCH (#524): ta và class_teacher bị 403 leads-forbidden; owner và admin được 200", async () => {
+	test("role gate canAccessFinance trên PATCH (#524): ta và class_teacher bị 403; owner và admin được 200", async () => {
 		const instance = app();
 		for (const userHeader of ["ta-1", "ct-1"]) {
 			const res = await instance.request("/api/leads/lead-1", {
@@ -352,7 +354,9 @@ describe("PATCH /api/leads/:id (#506 phase 3)", () => {
 			});
 			expect(res.status, userHeader).toBe(403);
 			const body = (await res.json()) as { code?: string };
-			expect(body.code).toBe("leads-forbidden");
+			expect(body.code).toBe(
+				userHeader === "ct-1" ? "CLASS_SCOPE_FORBIDDEN" : "leads-forbidden",
+			);
 		}
 		for (const userHeader of ["owner-1", "admin-1"]) {
 			const res = await instance.request("/api/leads/lead-1", {

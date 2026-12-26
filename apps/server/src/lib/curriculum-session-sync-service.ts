@@ -15,7 +15,7 @@ import {
 	sha256Hex,
 } from "@teacher-os/api/curriculum-session-sync";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
-import { canManageClassStatus } from "@teacher-os/auth/role";
+import { canManageClassSessions } from "@teacher-os/auth/role";
 import { classTable } from "@teacher-os/db/schema/class";
 import { classAssignment } from "@teacher-os/db/schema/class-assignment";
 import { classSession } from "@teacher-os/db/schema/class-session";
@@ -99,7 +99,7 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
 }
 
 function canManageInKernel(role: string | undefined): boolean {
-	return role === undefined ? true : canManageClassStatus(role);
+	return role === undefined ? true : canManageClassSessions(role);
 }
 
 function normalizeSyllabusStatus(raw: string): SyllabusLessonStatus {

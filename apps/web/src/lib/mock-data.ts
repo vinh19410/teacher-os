@@ -6,6 +6,7 @@ import type {
 	ClassAssignmentTargetScope,
 	ClassStatus,
 	ClassType,
+	ContentOwnership,
 	GradingScale,
 	KernelAssignmentTestRow,
 	KernelEnrollmentRow,
@@ -120,6 +121,8 @@ export interface AssignmentPrompt {
 	writing?: AssignmentWritingSection | null;
 	/** ISO datetime (#208) — bank sort mới nhất trước + meta `Thêm {date}`. */
 	createdAt: string;
+	/** Có khi giáo viên đứng lớp soạn; vắng mặt là đề của kho chung. */
+	ownership?: ContentOwnership;
 }
 
 /** One lượt giao (#208) — mirror KernelClassAssignmentRow. `title` là snapshot

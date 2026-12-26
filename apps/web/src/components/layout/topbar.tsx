@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { TeacherNotificationItem } from "@teacher-os/api/contracts";
-import { canManageZoomMeetings } from "@teacher-os/auth/role";
+import { canResetZoomPool } from "@teacher-os/auth/role";
 import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import { Bell, Video } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -34,7 +34,7 @@ const BELL_REFETCH_MIN_AGE_MS = 5_000;
 export function TopbarActions() {
 	const { data } = useData();
 	const uiMode = useTeacherUiMode();
-	const canManageZoom = canManageZoomMeetings(data?.viewer?.role);
+	const canResetPool = canResetZoomPool(data?.viewer?.role);
 	const [notifOpen, setNotifOpen] = useState(false);
 	const [quickZoomOpen, setQuickZoomOpen] = useState(false);
 	const bellWrapRef = useRef<HTMLDivElement>(null);
@@ -138,7 +138,7 @@ export function TopbarActions() {
 	return (
 		<>
 			<CommandSearch data={data} uiMode={uiMode} />
-			{canManageZoom && (
+			{canResetPool && (
 				<Button
 					type="button"
 					variant="outline"
@@ -198,7 +198,7 @@ export function TopbarActions() {
 				)}
 			</div>
 			<ThemeToggle />
-			{canManageZoom && (
+			{canResetPool && (
 				<QuickManualZoomModal
 					open={quickZoomOpen}
 					onClose={() => setQuickZoomOpen(false)}

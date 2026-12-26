@@ -284,7 +284,12 @@ describe("requireFinanceRole & snapshot viewer (TOS-17 #451)", () => {
 					res.status,
 					`${ep.method} ${ep.path(h.invoiceId)} for role=${blockedRole}`,
 				).toBe(403);
-				expect(await res.json()).toEqual({ error: "finance-forbidden" });
+				// Giáo viên đứng lớp bị chặn sớm hơn, ở lớp kiểm phạm vi route.
+				expect(await res.json()).toEqual(
+					blockedRole === "class_teacher"
+						? { error: "forbidden", code: "CLASS_SCOPE_FORBIDDEN" }
+						: { error: "finance-forbidden" },
+				);
 			}
 
 			const snapRes = await h.call("/api/kernel", { session: member });

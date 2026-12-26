@@ -34,5 +34,6 @@ export function mapAssignmentPrompts(
 		status: row.status === "ready" ? "ready" : "draft",
 		writing: row.writing ?? null,
 		createdAt: row.createdAt,
+		...(row.ownership ? { ownership: row.ownership } : {}),
 	}));
 }

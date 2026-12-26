@@ -5,6 +5,11 @@
  * return-URL guard are unit-testable in the node Vitest environment.
  */
 
+import {
+	CLASS_SCOPE_FORBIDDEN_CODE,
+	type PrivatePromptsErrorResponse,
+} from "@teacher-os/api/contracts";
+
 /**
  * Transport failure with an HTTP status (`!res.ok` from the kernel API).
  * `reason` (#98) carries the server's machine-readable `{reason}` body field
@@ -14,6 +19,8 @@
 export interface HttpErrorOptions {
 	reason?: string;
 	code?: string;
+	/** Nội dung kho chung bị từ chối vì còn chứa các đề riêng này. */
+	privatePrompts?: PrivatePromptsErrorResponse;
 	existingStudentId?: string;
 	existingStudentName?: string;
 	portalLinked?: boolean;
@@ -34,6 +41,7 @@ export class HttpError extends Error {
 	readonly status: number;
 	readonly reason?: string;
 	readonly code?: string;
+	readonly privatePrompts?: PrivatePromptsErrorResponse;
 	readonly existingStudentId?: string;
 	readonly existingStudentName?: string;
 	readonly portalLinked?: boolean;
@@ -55,6 +63,7 @@ export class HttpError extends Error {
 		this.status = status;
 		this.reason = options?.reason;
 		this.code = options?.code;
+		this.privatePrompts = options?.privatePrompts;
 		this.existingStudentId = options?.existingStudentId;
 		this.existingStudentName = options?.existingStudentName;
 		this.portalLinked = options?.portalLinked;
@@ -125,6 +134,14 @@ export function classifyLoadError(error: unknown): LoadFailure {
 				kind: "retryable",
 				reason: "server",
 				message: "Máy chủ gặp sự cố. Vui lòng thử lại sau ít phút.",
+			};
+		}
+		if (error.code === CLASS_SCOPE_FORBIDDEN_CODE) {
+			return {
+				kind: "retryable",
+				reason: "http-client-error",
+				message:
+					"Bạn không còn là giáo viên của trung tâm này. Hãy liên hệ chủ trung tâm nếu đây là nhầm lẫn.",
 			};
 		}
 		return {

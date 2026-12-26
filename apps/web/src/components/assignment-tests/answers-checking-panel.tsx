@@ -50,6 +50,8 @@ export interface AnswersPanelSlot {
 	type?: string;
 	optionBank?: string[];
 	questions: AssignmentQuestion[];
+	/** Đề của kho chung mà người đang xem không được sửa. */
+	readOnly?: boolean;
 }
 
 const KIND_LABEL: Record<TestAnswerKind, string> = {
@@ -125,10 +127,17 @@ export function AnswersCheckingPanel({
 	);
 	const summary = summarizeAnswerKeyDiff(diffs);
 	const changes = useMemo(
-		() => answerKeyPartChanges(diffs, slots),
+		() =>
+			answerKeyPartChanges(
+				diffs,
+				slots.filter((slot) => !slot.readOnly),
+			),
 		[diffs, slots],
 	);
 	const labelByPart = new Map(slots.map((slot) => [slot.part, slot.label]));
+	const lockedLabels = slots
+		.filter((slot) => slot.readOnly)
+		.map((slot) => slot.label);
 	const changingCount = changes.reduce(
 		(sum, change) => sum + change.numbers.length,
 		0,
@@ -266,6 +275,11 @@ export function AnswersCheckingPanel({
 						))}
 					</ul>
 
+					{lockedLabels.length > 0 && (
+						<p className="text-muted-foreground text-xs">
+							{`Chỉ đối chiếu, không ghi đáp án vào đề của kho chung: ${lockedLabels.join(", ")}.`}
+						</p>
+					)}
 					{changes.length > 0 ? (
 						<div className="flex flex-col gap-2 rounded-md border border-border bg-muted p-3">
 							{/* Confirm preview: chỉ câu thực sự khác actual. */}

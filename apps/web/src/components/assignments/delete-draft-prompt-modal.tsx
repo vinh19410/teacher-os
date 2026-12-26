@@ -30,6 +30,9 @@ export interface DeleteDraftPromptModalProps {
 	prompts: readonly AssignmentPrompt[];
 	onClose: () => void;
 	onDeleted: (promptId: string) => void;
+	/** Giáo viên đứng lớp không xem được nơi dùng và không thay bài hàng loạt:
+	 * chỉ xác nhận rồi xóa, máy chủ vẫn từ chối nếu bản nháp đang được dùng. */
+	canReplaceInUse?: boolean;
 }
 
 interface UsageRow {
@@ -118,10 +121,14 @@ export function DeleteDraftPromptModal({
 	prompts,
 	onClose,
 	onDeleted,
+	canReplaceInUse = true,
 }: DeleteDraftPromptModalProps) {
 	const queryClient = useQueryClient();
 	const submit = useKernelFormSubmit();
-	const usageQuery = useQuery(promptUsageQueryOptions(prompt.id));
+	const usageQuery = useQuery({
+		...promptUsageQueryOptions(prompt.id),
+		enabled: canReplaceInUse,
+	});
 	const [search, setSearch] = useState("");
 	const [replacementId, setReplacementId] = useState("");
 	const fieldId = useId();
@@ -151,6 +158,10 @@ export function DeleteDraftPromptModal({
 		(item) => item.id === replacementId,
 	);
 
+	function refetchUsage() {
+		if (canReplaceInUse) void usageQuery.refetch();
+	}
+
 	function handleRequestClose() {
 		if (submit.saving) return;
 		onClose();
@@ -176,7 +187,7 @@ export function DeleteDraftPromptModal({
 			toast.success("Đã xóa bản nháp");
 			onDeleted(prompt.id);
 		} else if (res?.kind === "definite-failure") {
-			void usageQuery.refetch();
+			refetchUsage();
 		}
 	}
 
@@ -209,7 +220,7 @@ export function DeleteDraftPromptModal({
 		});
 		if (!res) return;
 		if (res.kind === "definite-failure") {
-			void usageQuery.refetch();
+			refetchUsage();
 			return;
 		}
 		if (res.kind === "outcome-unknown") return;
@@ -235,7 +246,7 @@ export function DeleteDraftPromptModal({
 			submit.setError(
 				"Bản nháp vẫn còn trong ngân hàng đề. Hãy xem lại nơi đang dùng trước khi thử lại.",
 			);
-			void usageQuery.refetch();
+			refetchUsage();
 			return;
 		}
 		toast.success("Đã đồng bộ dữ liệu ngân hàng đề");
@@ -243,7 +254,8 @@ export function DeleteDraftPromptModal({
 	}
 
 	const quotedTitle = `“${prompt.title}”`;
-	const description = usageQuery.isPending
+	const checkingUsage = canReplaceInUse && usageQuery.isPending;
+	const description = checkingUsage
 		? `${quotedTitle} sẽ bị xóa khỏi ngân hàng đề. Đang kiểm tra nơi đang dùng…`
 		: !usage
 			? `${quotedTitle} sẽ bị xóa khỏi ngân hàng đề.`
@@ -287,7 +299,7 @@ export function DeleteDraftPromptModal({
 							type="button"
 							variant="destructive"
 							onClick={() => void handleDelete()}
-							disabled={busy || usageQuery.isPending}
+							disabled={busy || checkingUsage}
 						>
 							{submit.saving ? "Đang xóa…" : "Xóa bản nháp"}
 						</Button>

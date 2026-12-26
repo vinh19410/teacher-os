@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { useData } from "@/lib/data-store";
+import { privatePromptsMessage } from "@/lib/private-prompts-error";
 import {
 	createStudyPack,
 	STUDY_PACK_STALE_TIME_MS,
@@ -466,11 +467,16 @@ export function StudyPackEditorModal({
 			} catch {
 				// Save already succeeded; parent query/cache refresh handles retry.
 			}
-		} catch {
+		} catch (error) {
+			const privatePrompts = privatePromptsMessage(error);
 			setFormError(
-				"Không lưu được Self Study Plan. Vui lòng kiểm tra lại dữ liệu.",
+				privatePrompts ??
+					"Không lưu được Self Study Plan. Vui lòng kiểm tra lại dữ liệu.",
 			);
-			toast.error("Không lưu được Self Study Plan.");
+			// Ở màn hẹp, dòng lỗi cuối form nằm ngoài khung nhìn của hộp thoại.
+			toast.error("Không lưu được Self Study Plan.", {
+				description: privatePrompts ?? undefined,
+			});
 		} finally {
 			setSaving(false);
 		}

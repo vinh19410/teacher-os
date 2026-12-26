@@ -47,6 +47,11 @@ import {
 } from "drizzle-orm";
 import type { Db } from "../app";
 import { parseQuizQuestions } from "../routes/student";
+import {
+	type ClassScope,
+	inScopeClass,
+	inScopeStudent,
+} from "./access/class-scope";
 
 export const D1_IN_ARRAY_CHUNK = 50;
 
@@ -330,6 +335,7 @@ async function loadActiveStudentClassNames(
 	db: Db,
 	orgId: string,
 	studentIds: readonly string[],
+	classScope: ClassScope | null,
 ): Promise<Map<string, string[]>> {
 	const result = new Map<string, Set<string>>();
 	const uniqueIds = [...new Set(studentIds)];
@@ -351,6 +357,7 @@ async function loadActiveStudentClassNames(
 					eq(enrollment.orgId, orgId),
 					eq(enrollment.status, "active"),
 					inArray(enrollment.studentId, chunk),
+					classScope ? inScopeClass(classScope, enrollment.classId) : undefined,
 				),
 			),
 	);
@@ -385,9 +392,16 @@ export async function loadQuestionTypeStats(
 	db: Db,
 	orgId: string,
 	query: QuestionTypeStatsQuery,
-	options?: { now?: Date; maxAttemptsScan?: number },
+	options?: {
+		now?: Date;
+		maxAttemptsScan?: number;
+		/** Có giá trị thì bài giao chỉ tính lớp được phân công, bài tự luyện chỉ
+		 * tính học viên của các lớp đó. */
+		classScope?: ClassScope | null;
+	},
 ): Promise<LoadQuestionTypeStatsResult> {
 	const now = options?.now ?? new Date();
+	const classScope = options?.classScope ?? null;
 	const scanLimit = options?.maxAttemptsScan ?? MAX_ATTEMPTS_SCAN;
 	const fetchLimit = scanLimit + 1;
 
@@ -562,6 +576,9 @@ export async function loadQuestionTypeStats(
 				and(
 					...submittedConds,
 					eq(quizAttempt.mode, "assignment"),
+					classScope
+						? inScopeClass(classScope, classAssignment.classId)
+						: undefined,
 					inArray(assignmentPrompt.skill, skillFilterList),
 					...(query.classId
 						? [eq(classAssignment.classId, query.classId)]
@@ -603,6 +620,9 @@ export async function loadQuestionTypeStats(
 				and(
 					...submittedConds,
 					eq(quizAttempt.mode, "practice"),
+					classScope
+						? inScopeStudent(classScope, quizAttempt.studentId)
+						: undefined,
 					or(
 						isNull(quizAttempt.testId),
 						inArray(assignmentTest.skill, skillFilterList),
@@ -761,7 +781,11 @@ export async function loadQuestionTypeStats(
 			className: row.mode === "assignment" ? row.className : null,
 			submittedAt: row.submittedAt.toISOString(),
 			skill: evalResult.skill,
-			canOpenReview: !(row.mode === "practice" && row.testId === null),
+			// Bài tự luyện không thuộc lớp nào nên phạm vi theo lớp không mở được.
+			canOpenReview: !(
+				row.mode === "practice" &&
+				(row.testId === null || classScope !== null)
+			),
 			questions: evalResult.questionEntries,
 		});
 	}
@@ -778,6 +802,7 @@ export async function loadQuestionTypeStats(
 			db,
 			orgId,
 			atRiskStudents.map((item) => item.studentId),
+			classScope,
 		);
 		atRiskStudents = atRiskStudents.map((item) => ({
 			...item,

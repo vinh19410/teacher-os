@@ -206,7 +206,10 @@ describe("publishExamImportToBank & mergeReviewedDraft (TOS-26 #472)", () => {
 			.where(eq(assignmentTestPart.testId, "test-import-job-1"));
 		expect(parts.map((p) => p.part)).toEqual(["p1", "p2"]);
 
-		const snapshot = await loadSnapshot(db, "org-1");
+		const snapshot = await loadSnapshot(db, "org-1", {
+			role: "teacher",
+			userId: "t-1",
+		});
 		expect(snapshot.assignmentPrompts).toHaveLength(2);
 		const p1 = snapshot.assignmentPrompts.find((p) => p.part === "p1");
 		expect(p1?.source).toBe("AI import: cambridge-18-test-1.pdf");

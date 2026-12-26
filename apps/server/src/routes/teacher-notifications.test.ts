@@ -149,6 +149,13 @@ async function createTestHarness(opts?: {
 		startDate: "2026-01-01",
 	});
 
+	await db.insert(schema.classTeacherAssignment).values({
+		id: "cta-ct",
+		orgId: "org-1",
+		classId: "cls-1",
+		userId: "u-ct",
+	});
+
 	await db.insert(schema.enrollment).values({
 		id: "enr-1",
 		orgId: "org-1",

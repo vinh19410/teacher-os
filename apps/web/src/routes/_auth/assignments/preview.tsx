@@ -20,6 +20,7 @@ import {
 	readPreviewDraft,
 } from "@/lib/assignment-preview-draft";
 import { buildQuizSim } from "@/lib/assignment-quiz-sim";
+import { useCanEditContent } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import type { AssignmentPrompt } from "@/lib/mock-data";
 import {
@@ -93,6 +94,7 @@ function PreviewAssignmentRoute() {
 	const navigate = useNavigate();
 	const { id } = Route.useSearch();
 	const { data } = useData();
+	const canEditContent = useCanEditContent();
 	// Bank mode (?id=) resolves a saved prompt from the snapshot; an explicit
 	// id must win over a stale composer draft still in sessionStorage.
 	const bankPrompt = id
@@ -241,16 +243,18 @@ function PreviewAssignmentRoute() {
 						>
 							Quay lại danh sách
 						</Button>
-						<Button
-							onClick={() =>
-								navigate({
-									to: "/assignments/new",
-									search: { promptId: bankPrompt.id },
-								})
-							}
-						>
-							Chỉnh sửa
-						</Button>
+						{canEditContent(bankPrompt) && (
+							<Button
+								onClick={() =>
+									navigate({
+										to: "/assignments/new",
+										search: { promptId: bankPrompt.id },
+									})
+								}
+							>
+								Chỉnh sửa
+							</Button>
+						)}
 					</div>
 				) : (
 					<Button

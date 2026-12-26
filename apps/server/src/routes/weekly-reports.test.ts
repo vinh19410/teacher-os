@@ -198,8 +198,19 @@ describe("/api/weekly-reports", () => {
 			).status,
 		).toBe(403);
 
-		// Read-only roles (class_teacher, ta): config & preview redacted; mutations & runs forbidden
-		for (const roleKey of ["class-teacher-1", "ta-1"]) {
+		// Weekly reports cover every class, so class_teacher cannot read them at all
+		for (const path of ["config", "preview", "runs"]) {
+			expect(
+				(
+					await app.request(`/api/weekly-reports/${path}`, {
+						headers: hdr("class-teacher-1"),
+					})
+				).status,
+			).toBe(403);
+		}
+
+		// Read-only role (ta): config & preview redacted; mutations & runs forbidden
+		for (const roleKey of ["ta-1"]) {
 			const cfgRes = await app.request("/api/weekly-reports/config", {
 				headers: hdr(roleKey),
 			});

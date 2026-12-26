@@ -6,7 +6,11 @@ import {
 	zoomManualResetRequestSchema,
 } from "@teacher-os/api/contracts";
 import { parseStartDateStrict } from "@teacher-os/api/skeleton";
-import { canManageZoomMeetings } from "@teacher-os/auth/role";
+import {
+	canManageZoomMeetings,
+	canResetZoomPool,
+	isClassScopedRole,
+} from "@teacher-os/auth/role";
 import { classTable } from "@teacher-os/db/schema/class";
 import { classSessionMeeting } from "@teacher-os/db/schema/class-session-meeting";
 import { and, eq } from "drizzle-orm";
@@ -65,6 +69,14 @@ export async function runZoomSyncTask(
 	}
 }
 
+/**
+ * Chủ trung tâm chỉ kết thúc phòng của trung tâm mình. Giáo viên một-trung-tâm
+ * giữ tầm với cũ, vì phòng tạo thủ công không có dòng nào để biết thuộc nơi nào.
+ */
+function centerForceEndReach(role: string | undefined): "pool" | "org" {
+	return role === "owner" ? "org" : "pool";
+}
+
 export function zoomMeetingRoutes(deps: AppDeps) {
 	const router = new Hono<{ Variables: { kernelCtx: KernelCtx } }>();
 	const allowedOrigins = Array.isArray(deps.corsOrigin)
@@ -93,7 +105,7 @@ export function zoomMeetingRoutes(deps: AppDeps) {
 	router.post("/zoom/manual-reset", setNoStore, requireWriteCsrf, async (c) => {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return c.json({ error: "unauthorized" }, 401);
-		if (!canManageZoomMeetings(ctx.role)) {
+		if (!canResetZoomPool(ctx.role)) {
 			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
 		}
 
@@ -115,6 +127,7 @@ export function zoomMeetingRoutes(deps: AppDeps) {
 		try {
 			const res = await forceCreateManualZoomMeeting(zoomDepsFrom(deps), {
 				orgId: ctx.orgId,
+				reach: centerForceEndReach(ctx.role),
 				actorUserId: ctx.userId,
 				topic: parsed.data.topic,
 				durMinutes: parsed.data.durMinutes,
@@ -184,6 +197,9 @@ export function zoomMeetingRoutes(deps: AppDeps) {
 					orgId: ctx.orgId,
 					classId,
 					dateISO,
+					reach: isClassScopedRole(ctx.role)
+						? "session"
+						: centerForceEndReach(ctx.role),
 					actorUserId: ctx.userId,
 				});
 				return c.json(res);

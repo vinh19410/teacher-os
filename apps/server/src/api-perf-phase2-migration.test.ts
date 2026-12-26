@@ -808,7 +808,10 @@ describe("migration 0137: quiz_attempt.total_questions backfill & 5 perf indexes
 				],
 			});
 
-			const snap = await loadSnapshot(libsql as unknown as Db, "org-sc");
+			const snap = await loadSnapshot(libsql as unknown as Db, "org-sc", {
+				role: "teacher",
+				userId: "t-1",
+			});
 			const targets = snap.classAssignments[0]?.targets ?? [];
 			expect(targets.find((t) => t.studentId === "stu-1")?.totalQuestions).toBe(
 				7,

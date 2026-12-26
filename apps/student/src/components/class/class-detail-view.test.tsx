@@ -119,6 +119,14 @@ describe("ClassDetailView — lớp tạm dừng (#694)", () => {
 		expect(screen.getByText("Đã học")).toBeTruthy();
 	});
 
+	it("shows every assigned teacher in full", () => {
+		const detail = makeDetail("active");
+		const names = "Thầy Nguyễn Hoàng Minh, Cô Trần Thị Phương Thảo, Cô Lan";
+		detail.class.teacher = { name: names, email: "", image: null };
+		render(<ClassDetailView detail={detail} todayISO={TODAY} now={NOW} />);
+		expect(screen.getByText(names).className).not.toContain("truncate");
+	});
+
 	it("omits footer, Khoá, and Số buổi đã học from ClassInfoCard while keeping RingStat and Hành trình học intact for active class", () => {
 		render(
 			<ClassDetailView

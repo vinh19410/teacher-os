@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ZOOM_ERROR_CODES } from "@teacher-os/api/contracts";
 import {
 	act,
@@ -11,6 +12,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "@/lib/kernel-load-state";
+import { kernelQueryKey } from "@/lib/repos/kernel";
 
 const zoomRepo = vi.hoisted(() => ({
 	forceCreateManualZoom: vi.fn(),
@@ -59,6 +61,34 @@ describe("QuickManualZoomModal", () => {
 		expect(input.maxLength).toBe(120);
 		expect(input.placeholder).toMatch(
 			/^Phòng học Zoom thủ công — \d{2}\/\d{2} \d{2}:\d{2}$/,
+		);
+	});
+
+	it("tells an owner that only the center's rooms end, and how many others stay", async () => {
+		zoomRepo.forceCreateManualZoom.mockResolvedValue({
+			joinUrl: "https://zoom.us/j/1",
+			zoomMeetingId: "1",
+			endedMeetingsCount: 1,
+			outOfScopeLiveCount: 2,
+			warning: null,
+		});
+		clipboardMod.copyTextToClipboard.mockResolvedValue("copied");
+		const client = new QueryClient();
+		client.setQueryData(kernelQueryKey, { viewer: { role: "owner" } });
+		render(
+			<QueryClientProvider client={client}>
+				<QuickManualZoomModal open={true} onClose={vi.fn()} />
+			</QueryClientProvider>,
+		);
+		const text = screen.getByRole("dialog").textContent ?? "";
+		expect(text).toContain("mọi buổi học trong trung tâm");
+		expect(text).not.toMatch(/toàn bộ phòng Zoom/i);
+
+		fireEvent.click(screen.getByTestId("quick-zoom-submit-btn"));
+		expect(
+			(await screen.findByTestId("quick-zoom-out-of-scope-hint")).textContent,
+		).toBe(
+			"Còn 2 phòng Zoom khác đang chạy ngoài phạm vi của bạn nên không bị đóng.",
 		);
 	});
 

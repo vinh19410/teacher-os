@@ -41,6 +41,7 @@ import { and, asc, count, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { type Context, Hono } from "hono";
 import type { Db } from "../app";
+import { isSharedTestSql } from "../lib/access/class-scope";
 import { isConstraintError } from "../lib/assignments/class-assignment-service";
 import {
 	type AttemptMediaRow,
@@ -74,7 +75,8 @@ type PracticeRouteDeps = StudentRouteDeps;
 /** Đề luyện tập + các part đã ghép (prompt theo position) — nguồn của cả
  * catalog lẫn take screen. `status='ready'` + cùng org là điều kiện bắt
  * buộc: đề draft là bản nháp riêng tư của giáo viên, học viên không thấy
- * (404 như đề lạ, không lộ sự tồn tại). */
+ * (404 như đề lạ, không lộ sự tồn tại). Nội dung riêng chưa chia sẻ cũng vậy,
+ * dù đã "ready". */
 type PracticeTestWithParts = {
 	test: typeof assignmentTest.$inferSelect;
 	parts: {
@@ -208,18 +210,26 @@ function buildPracticeFacets(
 	};
 }
 
+/** Bộ đề học viên được tự luyện: đã soạn xong và thuộc kho chung của trung tâm. */
+function openPracticeTestConditions(orgId: string): SQL[] {
+	return [
+		eq(assignmentTest.status, "ready"),
+		isSharedTestSql(orgId, assignmentTest.id),
+	];
+}
+
 async function loadPracticeTestWithParts(
 	db: Db,
 	orgId: string,
 	testId: string,
-	options?: { allowDraft?: boolean },
+	options?: { forReview?: boolean },
 ): Promise<PracticeTestWithParts | null> {
 	const testConditions: SQL[] = [
 		eq(assignmentTest.id, testId),
 		eq(assignmentTest.orgId, orgId),
 	];
-	if (!options?.allowDraft) {
-		testConditions.push(eq(assignmentTest.status, "ready"));
+	if (!options?.forReview) {
+		testConditions.push(...openPracticeTestConditions(orgId));
 	}
 	const [test] = await db
 		.select()
@@ -250,19 +260,20 @@ async function loadPracticeTestWithParts(
 	return { test, parts: partRows };
 }
 
-/** Tải đề cho các route đọc (`/quiz`, `/audio`): ưu tiên đề `ready`; nếu đề
- * đã bị hạ `draft` (vd khử trùng đề thư viện) nhưng học viên hiện tại đã từng
- * nộp lượt tự luyện cho đúng đề đó thì vẫn cho đọc để màn xem chi tiết bài
- * làm và phát audio lịch sử không bị 404. Học viên chưa từng nộp bài và
- * `POST /attempts` vẫn bị chặn 404 như đề nháp riêng tư của giáo viên. */
+/** Tải đề cho các route đọc (`/quiz`, `/audio`): ưu tiên đề đang mở tự luyện.
+ * Đề đã bị hạ `draft` (vd khử trùng đề thư viện) hoặc là nội dung riêng chỉ đọc
+ * được khi học viên hiện tại đã từng nộp lượt tự luyện cho đúng đề đó, để màn xem
+ * chi tiết bài làm và phát audio lịch sử không bị 404. Khi đó `openForPractice`
+ * là false và không trả lượt đang làm. Học viên chưa từng nộp bài và
+ * `POST /attempts` vẫn nhận 404. */
 async function loadPracticeTestForRead(
 	db: Db,
 	orgId: string,
 	studentId: string,
 	testId: string,
-): Promise<PracticeTestWithParts | null> {
-	const ready = await loadPracticeTestWithParts(db, orgId, testId);
-	if (ready) return ready;
+): Promise<(PracticeTestWithParts & { openForPractice: boolean }) | null> {
+	const open = await loadPracticeTestWithParts(db, orgId, testId);
+	if (open) return { ...open, openForPractice: true };
 
 	const [submitted] = await db
 		.select({ id: quizAttempt.id })
@@ -279,7 +290,10 @@ async function loadPracticeTestForRead(
 		.limit(1);
 	if (!submitted) return null;
 
-	return loadPracticeTestWithParts(db, orgId, testId, { allowDraft: true });
+	const reviewed = await loadPracticeTestWithParts(db, orgId, testId, {
+		forReview: true,
+	});
+	return reviewed && { ...reviewed, openForPractice: false };
 }
 
 /** Gộp questions của mọi part thành MỘT snapshot theo thứ tự position —
@@ -564,7 +578,7 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 
 		const testHeaderFilters: SQL[] = [
 			eq(assignmentTest.orgId, orgId),
-			eq(assignmentTest.status, "ready"),
+			...openPracticeTestConditions(orgId),
 			eq(assignmentTest.skill, skill),
 		];
 		const validPartExists = sql`exists (
@@ -799,23 +813,22 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 			return c.json({ error: "test not found" }, 404);
 		}
 
-		const [attempt] =
-			loaded.test.status === "ready"
-				? await db
-						.select()
-						.from(quizAttempt)
-						.where(
-							and(
-								eq(quizAttempt.orgId, orgId),
-								eq(quizAttempt.studentId, s.id),
-								eq(quizAttempt.testId, testId),
-								eq(quizAttempt.mode, "practice"),
-								eq(quizAttempt.status, "in_progress"),
-							),
-						)
-						.orderBy(asc(quizAttempt.startedAt), asc(quizAttempt.id))
-						.limit(1)
-				: [];
+		const [attempt] = loaded.openForPractice
+			? await db
+					.select()
+					.from(quizAttempt)
+					.where(
+						and(
+							eq(quizAttempt.orgId, orgId),
+							eq(quizAttempt.studentId, s.id),
+							eq(quizAttempt.testId, testId),
+							eq(quizAttempt.mode, "practice"),
+							eq(quizAttempt.status, "in_progress"),
+						),
+					)
+					.orderBy(asc(quizAttempt.startedAt), asc(quizAttempt.id))
+					.limit(1)
+			: [];
 
 		const questions = attempt
 			? parseQuizQuestions(attempt.questionsSnapshot, attempt.id)

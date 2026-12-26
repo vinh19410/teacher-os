@@ -82,6 +82,11 @@ import {
 import { type Context, Hono } from "hono";
 import type { ZodType } from "zod";
 import type { Db, KernelCtx } from "../app";
+import {
+	type ClassScope,
+	classScopeOf,
+	inScopeClass,
+} from "../lib/access/class-scope";
 import type { AiGrader } from "../lib/ai-grading/grader";
 import {
 	releaseStaleGradings,
@@ -208,26 +213,28 @@ export async function loadGradingQueue(
 	db: Db,
 	orgId: string,
 	branchLimit?: number,
+	opts?: { includeAuto?: false; classScope?: ClassScope | null },
 ): Promise<GradingQueueItem[]>;
 export async function loadGradingQueue(
 	db: Db,
 	orgId: string,
 	branchLimit: number,
-	opts: { includeAuto: true },
+	opts: { includeAuto: true; classScope?: ClassScope | null },
 ): Promise<GradingQueueItemV2[]>;
 export async function loadGradingQueue(
 	db: Db,
 	orgId: string,
 	branchLimit?: number,
-	opts?: { includeAuto?: boolean },
+	opts?: { includeAuto?: boolean; classScope?: ClassScope | null },
 ): Promise<GradingQueueItem[] | GradingQueueItemV2[]>;
 export async function loadGradingQueue(
 	db: Db,
 	orgId: string,
 	branchLimit: number = GRADING_QUEUE_BRANCH_LIMIT,
-	opts?: { includeAuto?: boolean },
+	opts?: { includeAuto?: boolean; classScope?: ClassScope | null },
 ): Promise<GradingQueueItem[] | GradingQueueItemV2[]> {
 	const includeAuto = opts?.includeAuto === true;
+	const classScope = opts?.classScope ?? null;
 	const allSkills: readonly string[] = [
 		"writing",
 		"speaking",
@@ -333,6 +340,9 @@ export async function loadGradingQueue(
 					eq(quizAttempt.orgId, orgId),
 					eq(quizAttempt.status, "submitted"),
 					eq(quizAttempt.mode, "assignment"),
+					classScope
+						? inScopeClass(classScope, classAssignment.classId)
+						: undefined,
 					includeAuto
 						? inArray(assignmentPrompt.skill, [...allSkills])
 						: or(
@@ -383,6 +393,8 @@ export async function loadGradingQueue(
 					eq(quizAttempt.orgId, orgId),
 					eq(quizAttempt.status, "submitted"),
 					eq(quizAttempt.mode, "practice"),
+					// Bài tự luyện không gắn lớp nào nên không vào phạm vi theo lớp.
+					classScope ? sql`0` : undefined,
 					inArray(
 						assignmentTest.skill,
 						includeAuto ? [...allSkills] : ["writing", "speaking"],
@@ -1210,17 +1222,23 @@ export function gradingRoutes(
 			sweepStalePostPublishAudioDrafts(db, ctx.orgId),
 		);
 		const includeAuto = c.req.query("includeAuto") === "1";
+		const classScope = classScopeOf(ctx);
 		if (includeAuto) {
 			const items = await loadGradingQueue(
 				db,
 				ctx.orgId,
 				GRADING_QUEUE_BRANCH_LIMIT,
-				{ includeAuto: true },
+				{ includeAuto: true, classScope },
 			);
 			const response: GradingQueueV2Response = { items };
 			return c.json(response);
 		}
-		const items = await loadGradingQueue(db, ctx.orgId);
+		const items = await loadGradingQueue(
+			db,
+			ctx.orgId,
+			GRADING_QUEUE_BRANCH_LIMIT,
+			{ classScope },
+		);
 		const response: GradingQueueResponse = { items };
 		return c.json(response);
 	});

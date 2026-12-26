@@ -1,4 +1,5 @@
 import type { KernelHolidaySummary } from "@teacher-os/api/contracts";
+import { isClassScopedRole } from "@teacher-os/auth/role";
 import { useState } from "react";
 import { classBlockClass } from "@/components/schedule/class-block";
 import type { ClassSessionModalRef } from "@/components/schedule/class-session-modal";
@@ -40,6 +41,7 @@ export function ScheduleWeekView({
 	showEmptyWeekNotice?: boolean;
 }) {
 	const todayIso = todayISOVietnam();
+	const canManageCenterCalendar = !isClassScopedRole(data.viewer?.role);
 	const [undoHoliday, setUndoHoliday] = useState<KernelHolidaySummary | null>(
 		null,
 	);
@@ -258,13 +260,19 @@ export function ScheduleWeekView({
 												holiday={fullHoliday}
 												showUndoAction={isFirstVisibleDay}
 												todayISO={todayIso}
-												onRequestUndo={setUndoHoliday}
+												onRequestUndo={
+													canManageCenterCalendar ? setUndoHoliday : undefined
+												}
 											/>
 										</div>
 									);
 								})}
 								{dayEvents.map((event) => (
-									<OrgEventChip key={event.id} event={event} />
+									<OrgEventChip
+										key={event.id}
+										event={event}
+										canDelete={canManageCenterCalendar}
+									/>
 								))}
 							</div>
 						</div>

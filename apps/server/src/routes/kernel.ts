@@ -207,6 +207,7 @@ import {
 import type { ZoomClient, ZoomConfig } from "../lib/zoom/zoom-client";
 import { assignmentRoutes } from "./assignments";
 import { bankLinkRoutes } from "./bank-link";
+import { contentBankRoutes } from "./content-bank";
 import { courseRoutes } from "./courses";
 import { dailyAttendanceRoutes } from "./daily-attendance";
 import {
@@ -230,7 +231,7 @@ import { paymentTransactionRoutes } from "./payment-transactions";
 import { placementTestRoutes } from "./placement-test";
 import { questionTypeStatsRoutes } from "./question-type-stats";
 import { commentBankRoutes, notifRoutes, reportRoutes } from "./reporting";
-import { loadInvoices, loadSnapshot } from "./snapshot";
+import { loadInvoices, loadSnapshot, snapshotViewer } from "./snapshot";
 import { studyPackRoutes } from "./study-pack";
 import { backfillStuckEnrollments, syllabusRoutes } from "./syllabus";
 import { teacherNotificationRoutes } from "./teacher-notifications";
@@ -651,18 +652,22 @@ export function kernelRoutes(deps: {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return unauthorized(c);
 		return c.json(
-			await loadSnapshot(deps.getDb(), ctx.orgId, {
-				role: ctx.role,
-				userId: ctx.userId,
-				...(deps.now ? { now: deps.now() } : {}),
-			}),
+			await loadSnapshot(
+				deps.getDb(),
+				ctx.orgId,
+				snapshotViewer(ctx, deps.now?.()),
+			),
 		);
 	});
 
 	kernel.get("/students", async (c) => {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return unauthorized(c);
-		const snapshot = await loadSnapshot(deps.getDb(), ctx.orgId);
+		const snapshot = await loadSnapshot(
+			deps.getDb(),
+			ctx.orgId,
+			snapshotViewer(ctx),
+		);
 		return c.json(snapshot.students);
 	});
 
@@ -2637,7 +2642,11 @@ export function kernelRoutes(deps: {
 	kernel.get("/classes", async (c) => {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return unauthorized(c);
-		const snapshot = await loadSnapshot(deps.getDb(), ctx.orgId);
+		const snapshot = await loadSnapshot(
+			deps.getDb(),
+			ctx.orgId,
+			snapshotViewer(ctx),
+		);
 		return c.json(snapshot.classes);
 	});
 
@@ -5603,7 +5612,7 @@ export function kernelRoutes(deps: {
 		const body = await readBody(c, sessionAttendanceSaveSchema);
 		if (!body.ok) return body.response;
 
-		const scope = resolveReminderScope();
+		const scope = resolveReminderScope(ctx);
 		if (scope.kind === "assigned" && !scope.classIds.includes(classId)) {
 			return c.json({ error: "class not found", reason: "not-found" }, 404);
 		}
@@ -5657,7 +5666,7 @@ export function kernelRoutes(deps: {
 		if (!row) {
 			return c.json({ error: "lesson not found" }, 404);
 		}
-		const scope = resolveReminderScope();
+		const scope = resolveReminderScope(ctx);
 		if (scope.kind === "assigned" && !scope.classIds.includes(row.classId)) {
 			return c.json({ error: "lesson not found" }, 404);
 		}
@@ -6585,6 +6594,8 @@ export function kernelRoutes(deps: {
 	kernel.route("/", studyPackRoutes(deps));
 	kernel.route("/", materialRoutes(deps));
 	kernel.route("/assignments", assignmentRoutes(deps));
+	// Đưa nội dung riêng của giáo viên đứng lớp vào kho chung — /api/content-bank.
+	kernel.route("/content-bank", contentBankRoutes(deps));
 	kernel.route("/mcp-tokens", mcpTokenRoutes(deps));
 	kernel.route("/reports", reportRoutes(deps));
 	kernel.route("/notifs", notifRoutes(deps));

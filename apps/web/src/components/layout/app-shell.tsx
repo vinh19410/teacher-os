@@ -14,6 +14,7 @@ import { LogOut } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Avatar } from "@/components/ui/avatar";
 import { authClient } from "@/lib/auth-client";
+import { isCenterOnlyPath, useClassScopeRedirect } from "@/lib/class-scope";
 import { cn } from "@/lib/cn";
 import { DataProvider, useData } from "@/lib/data-store";
 import { initialsFromName } from "@/lib/initials";
@@ -167,6 +168,7 @@ export function AppShell() {
 				collapsed={collapsed}
 				onToggleCollapse={() => setCollapsed((v) => !v)}
 				pathname={pathname}
+				mountedPath={(lastRouteId ?? "").replace(/^\/_auth/, "")}
 			/>
 		</DataProvider>
 	);
@@ -231,6 +233,7 @@ function AppShellFrame({
 	collapsed,
 	onToggleCollapse,
 	pathname,
+	mountedPath,
 }: {
 	routeCrumbs: string[];
 	user: ShellUser;
@@ -238,9 +241,16 @@ function AppShellFrame({
 	collapsed: boolean;
 	onToggleCollapse: () => void;
 	pathname: string;
+	/** Trang mà `Outlet` đang dựng; còn là trang cũ khi `pathname` vừa đổi. */
+	mountedPath: string;
 }) {
 	const { data } = useData();
 	const simple = useTeacherUiMode() === "simple";
+	// Xét cả hai: lúc đang rời trang, địa chỉ đã là trang mới nhưng `Outlet` vẫn
+	// dựng trang cũ và trang đó sẽ kịp gửi request.
+	const refused = useClassScopeRedirect(
+		isCenterOnlyPath(pathname) || isCenterOnlyPath(mountedPath),
+	);
 	const canAccessFinance = data.viewer?.canAccessFinance ?? true;
 	const footerUser: ShellUser = simple
 		? {
@@ -302,7 +312,7 @@ function AppShellFrame({
 		>
 			<WrongRoleNotice storageKey={WRONG_ROLE_NOTICE_STORAGE_KEY} />
 			<UiModeChangedNotice />
-			<Outlet />
+			{refused ? null : <Outlet />}
 		</Shell>
 	);
 }

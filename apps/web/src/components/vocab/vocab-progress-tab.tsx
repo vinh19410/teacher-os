@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { isClassScopedRole } from "@teacher-os/auth/role";
 import { AlertTriangle } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { Avatar } from "@/components/ui/avatar";
@@ -107,7 +108,10 @@ export function VocabProgressTab({
 		[data.students],
 	);
 
+	// Giáo viên đứng lớp chỉ xem tiến độ của lớp mình, không có mục chưa xếp lớp.
+	const isClassScoped = isClassScopedRole(data.viewer?.role);
 	const unassignedCount = useMemo(() => {
+		if (isClassScoped) return 0;
 		const activeEnrolled = new Set<string>();
 		for (const c of data.classes) {
 			for (const sid of c.studentIds) {
@@ -115,7 +119,7 @@ export function VocabProgressTab({
 			}
 		}
 		return realStudents.filter((s) => !activeEnrolled.has(s.id)).length;
-	}, [data.classes, realStudents]);
+	}, [data.classes, isClassScoped, realStudents]);
 
 	const scopeOptions = useMemo(() => {
 		const opts = data.classes.map((c) => ({
@@ -126,7 +130,10 @@ export function VocabProgressTab({
 					: `${c.name} · Tạm dừng (${c.studentIds.length} HV)`,
 			shortName: c.name,
 		}));
-		if (unassignedCount > 0 || search.classId === UNASSIGNED_CLASS_SCOPE) {
+		if (
+			!isClassScoped &&
+			(unassignedCount > 0 || search.classId === UNASSIGNED_CLASS_SCOPE)
+		) {
 			opts.push({
 				id: UNASSIGNED_CLASS_SCOPE,
 				label: `Chưa xếp lớp (${unassignedCount} HV)`,
@@ -134,7 +141,7 @@ export function VocabProgressTab({
 			});
 		}
 		return opts;
-	}, [data.classes, unassignedCount, search.classId]);
+	}, [data.classes, isClassScoped, unassignedCount, search.classId]);
 
 	const activeScopeId = useMemo(() => {
 		if (
@@ -205,7 +212,9 @@ export function VocabProgressTab({
 					Tiến độ học từ vựng
 				</h2>
 				<p className="mt-2 text-muted-foreground text-sm">
-					Chưa có học viên nào trong trung tâm để theo dõi tiến độ.
+					{isClassScoped
+						? "Lớp của bạn chưa có học viên nào để theo dõi tiến độ."
+						: "Chưa có học viên nào trong trung tâm để theo dõi tiến độ."}
 				</p>
 			</Card>
 		);

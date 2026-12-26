@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ZOOM_ERROR_CODES } from "@teacher-os/api/contracts";
 import {
 	cleanup,
@@ -11,6 +12,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "@/lib/kernel-load-state";
+import { kernelQueryKey } from "@/lib/repos/kernel";
 
 const toast = vi.hoisted(() => ({
 	success: vi.fn(),
@@ -865,5 +867,55 @@ describe("SessionZoomPanel", () => {
 			/>,
 		);
 		expect(screen.queryByRole("link", { name: /Mở Zoom/i })).toBeNull();
+	});
+
+	it.each([
+		["class_teacher", /phòng Zoom của buổi học này/],
+		["owner", /mọi buổi học trong trung tâm/],
+		["teacher", /toàn bộ phòng Zoom đang hoạt động/],
+		["admin", /toàn bộ phòng Zoom đang hoạt động/],
+	])("says which rooms a reset ends for %s", async (role, effect) => {
+		const outOfScope = role === "class_teacher" || role === "owner";
+		zoomRepo.forceResetSessionZoom.mockResolvedValue({
+			joinUrl: "https://zoom.us/j/2",
+			zoomMeetingId: "2",
+			endedMeetingsCount: 1,
+			warning: null,
+			...(outOfScope ? { outOfScopeLiveCount: 3 } : {}),
+		});
+		const client = new QueryClient();
+		client.setQueryData(kernelQueryKey, { viewer: { role } });
+		render(
+			<QueryClientProvider client={client}>
+				<SessionZoomPanel
+					classId="cls-1"
+					dateISO="2026-11-20"
+					zoom="https://zoom.us/j/123456789"
+					status="upcoming"
+					canResetZoom={true}
+					onRefreshed={vi.fn().mockResolvedValue(true)}
+				/>
+			</QueryClientProvider>,
+		);
+		const trigger = screen.getByTestId("session-zoom-reset-btn");
+		fireEvent.click(trigger);
+		const confirm = screen.getByTestId("session-zoom-reset-confirm");
+		expect(confirm.textContent).toMatch(effect);
+		expect(confirm.textContent).toContain("Link cũ của buổi sẽ bị thay thế.");
+		for (const text of [trigger.title, confirm.textContent ?? ""]) {
+			expect(/(mọi|toàn bộ) phòng Zoom/i.test(text)).toBe(!outOfScope);
+		}
+
+		fireEvent.click(
+			within(confirm).getByTestId("session-zoom-reset-confirm-btn"),
+		);
+		await waitFor(() => expect(toast.success).toHaveBeenCalled());
+		expect(
+			screen.queryByTestId("session-zoom-out-of-scope-hint")?.textContent,
+		).toBe(
+			outOfScope
+				? "Còn 3 phòng Zoom khác đang chạy ngoài phạm vi của bạn nên không bị đóng."
+				: undefined,
+		);
 	});
 });

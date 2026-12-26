@@ -52,6 +52,7 @@ import {
 	materialsAllQueryKey,
 	setClassMaterialPinned,
 	uploadClassMaterial,
+	useCanWriteClassMaterials,
 	useCanWriteMaterials,
 } from "@/lib/repos/materials";
 import { buildStudentClassMaterialUrl } from "@/lib/student-portal-url";
@@ -204,7 +205,8 @@ export function ClassSharedMaterialsTab({
 	picker?: { open: boolean; onOpenChange: (open: boolean) => void };
 }) {
 	const queryClient = useQueryClient();
-	const canWrite = useCanWriteMaterials();
+	const canWrite = useCanWriteClassMaterials();
+	const canWriteBank = useCanWriteMaterials();
 	const copyLink = useClassMaterialCopyLink(classId);
 	const [ownPickerOpen, setOwnPickerOpen] = useState(false);
 	const pickerOpen = picker?.open ?? ownPickerOpen;
@@ -426,7 +428,9 @@ export function ClassSharedMaterialsTab({
 							</Button>
 						</div>
 						<p className="text-muted-foreground text-xs">
-							{`${UPLOAD_HELP} File tải lên và liên kết mới được lưu vào Ngân hàng tài liệu (Chưa xếp thư mục).`}
+							{canWriteBank
+								? `${UPLOAD_HELP} File tải lên và liên kết mới được lưu vào Ngân hàng tài liệu (Chưa xếp thư mục).`
+								: `${UPLOAD_HELP} File tải lên và liên kết mới chỉ dùng cho lớp này.`}
 						</p>
 						{uploadQueue.items.length > 0 && (
 							<MaterialUploadQueueList

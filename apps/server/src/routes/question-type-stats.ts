@@ -2,6 +2,7 @@ import { questionTypeStatsQuerySchema } from "@teacher-os/api/question-type-stat
 import { canReadAnalytics } from "@teacher-os/auth/role";
 import { type Context, Hono } from "hono";
 import type { Db, KernelCtx } from "../app";
+import { classScopeOf } from "../lib/access/class-scope";
 import { loadQuestionTypeStats } from "../lib/question-type-stats-service";
 
 type Env = { Variables: { kernelCtx: KernelCtx } };
@@ -47,7 +48,10 @@ export function questionTypeStatsRoutes(deps: {
 			deps.getDb(),
 			ctx.orgId,
 			parsed.data,
-			{ now: deps.now ? deps.now() : new Date() },
+			{
+				now: deps.now ? deps.now() : new Date(),
+				classScope: classScopeOf(ctx),
+			},
 		);
 		c.header("Cache-Control", "private, no-store");
 		if (!result.ok) {

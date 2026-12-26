@@ -1,3 +1,4 @@
+import { isClassScopedRole } from "@teacher-os/auth/role";
 import { useMemo } from "react";
 import {
 	classBlockClass,
@@ -141,6 +142,7 @@ export function ScheduleMonthView({
 									<OrgEventChip
 										key={item.id}
 										event={eventOf(data, item.id)}
+										canDelete={!isClassScopedRole(data.viewer?.role)}
 										compact
 									/>
 								),

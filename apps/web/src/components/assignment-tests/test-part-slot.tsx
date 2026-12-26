@@ -36,7 +36,8 @@ export function TestPartSlot({
 	busy: boolean;
 	onPick: () => void;
 	onCompose: () => void;
-	onEdit: () => void;
+	/** Vắng mặt khi đề thuộc kho chung mà người xem không được sửa. */
+	onEdit?: () => void;
 	onRemove: () => void;
 }) {
 	if (!prompt) {
@@ -104,9 +105,16 @@ export function TestPartSlot({
 				</Badge>
 			</div>
 			<div className="flex justify-end gap-2">
-				<Button variant="secondary" size="sm" disabled={busy} onClick={onEdit}>
-					Chỉnh sửa
-				</Button>
+				{onEdit && (
+					<Button
+						variant="secondary"
+						size="sm"
+						disabled={busy}
+						onClick={onEdit}
+					>
+						Chỉnh sửa
+					</Button>
+				)}
 				{/* Chỉ gỡ khỏi test — prompt vẫn nằm trong ngân hàng (không phá
 				hủy dữ liệu → hover cam, không đỏ destructive). */}
 				<Button

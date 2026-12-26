@@ -76,6 +76,7 @@ import {
 	sessionMaterialsQueryKey,
 	updateSessionMaterialCategory,
 	uploadSessionMaterial,
+	useCanWriteClassMaterials,
 	useCanWriteMaterials,
 } from "@/lib/repos/materials";
 import {
@@ -142,7 +143,8 @@ export function SessionMaterialsModal({
 	const assignedHeadingId = useId();
 	const queryClient = useQueryClient();
 	const { data } = useData();
-	const canWrite = useCanWriteMaterials();
+	const canWrite = useCanWriteClassMaterials();
+	const canWriteBank = useCanWriteMaterials();
 	const canManageAssignments =
 		data.viewer?.role === undefined || canPublishGrade(data.viewer.role);
 	const currentClass = (data.classes ?? []).find((c) => c.id === classId);
@@ -659,7 +661,9 @@ export function SessionMaterialsModal({
 									<p className="text-muted-foreground text-xs">
 										{activeTab === "homework"
 											? `Có thể tải lên hoặc gắn tài liệu mở rộng trước hoặc sau buổi học. ${UPLOAD_HELP}`
-											: `${UPLOAD_HELP} File tải lên được lưu vào ngân hàng tài liệu (Chưa xếp thư mục).`}
+											: canWriteBank
+												? `${UPLOAD_HELP} File tải lên được lưu vào ngân hàng tài liệu (Chưa xếp thư mục).`
+												: `${UPLOAD_HELP} File tải lên chỉ dùng cho lớp này.`}
 									</p>
 									{activeQueue.items.length > 0 && (
 										<MaterialUploadQueueList

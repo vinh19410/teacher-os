@@ -31,6 +31,8 @@ export interface PreviewDraft {
 	items?: QuestionItem[];
 	writing?: AssignmentWritingSection | null;
 	promptId?: string;
+	/** Lớp đã chọn cho đề mới; quay lại soạn không được đổi người xem đề. */
+	classId?: string;
 }
 function isPreviewDraft(value: unknown): value is PreviewDraft {
 	if (!value || typeof value !== "object") return false;
@@ -48,6 +50,7 @@ function isPreviewDraft(value: unknown): value is PreviewDraft {
 				typeof (v.writing as Record<string, unknown>).type === "string" &&
 				typeof (v.writing as Record<string, unknown>).prompt === "string")) &&
 		(v.promptId === undefined || typeof v.promptId === "string") &&
+		(v.classId === undefined || typeof v.classId === "string") &&
 		(v.audioFileId === undefined ||
 			v.audioFileId === null ||
 			typeof v.audioFileId === "string") &&

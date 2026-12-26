@@ -11,6 +11,7 @@ import { DataTable } from "@/components/ui/data-table";
 import { PageHead } from "@/components/ui/page-head";
 import { Tag } from "@/components/ui/tag";
 
+import { useIsClassScoped } from "@/lib/class-scope";
 import { useData } from "@/lib/data-store";
 import { classMeta } from "@/lib/mock-data";
 import { classesByStudent } from "@/lib/repos/enrollments";
@@ -23,7 +24,8 @@ export const Route = createFileRoute("/_auth/students/")({
 	component: StudentsRoute,
 });
 
-const FILTERS = ["Tất cả", "Sắp hết buổi", "Nợ học phí", "Viết", "Nói"];
+const DEBT_FILTER = "Nợ học phí";
+const FILTERS = ["Tất cả", "Sắp hết buổi", DEBT_FILTER, "Viết", "Nói"];
 const FILTER_TAGS: Record<string, string[]> = {
 	Viết: ["IELTS Writing", "Writing", "Viết"],
 	Nói: ["IELTS Speaking", "Speaking", "Nói"],
@@ -36,10 +38,17 @@ function StudentsRoute() {
 	const [filter, setFilter] = useState("Tất cả");
 	const [addModalOpen, setAddModalOpen] = useState(false);
 	const attention = summarizeStudentAttention(students, data.invoices);
+	// Giáo viên đứng lớp không nhận hóa đơn, nên không được suy ra "không ai nợ".
+	const isClassScoped = useIsClassScoped();
+	const lead = isClassScoped
+		? attention.endingSoonCount > 0
+			? `${attention.endingSoonCount} sắp hết gói`
+			: "Học viên của các lớp bạn được phân công"
+		: attention.lead;
 
 	const list = students.filter((s) => {
 		if (filter === "Tất cả") return true;
-		if (filter === "Nợ học phí") return attention.debtStudentIds.has(s.id);
+		if (filter === DEBT_FILTER) return attention.debtStudentIds.has(s.id);
 		if (filter === "Sắp hết buổi") return isPackageEndingSoon(s);
 		const tags = FILTER_TAGS[filter] ?? [filter];
 		return s.tags.some((t) => tags.includes(t));
@@ -49,17 +58,27 @@ function StudentsRoute() {
 			<PageHead
 				kicker={`${students.length} học viên`}
 				title="Học viên"
-				lead={attention.lead}
+				lead={lead}
 				action={
-					<Button variant="primary" onClick={() => setAddModalOpen(true)}>
-						<Plus className="h-4 w-4" />
-						Thêm học viên
-					</Button>
+					isClassScoped ? undefined : (
+						<Button variant="primary" onClick={() => setAddModalOpen(true)}>
+							<Plus className="h-4 w-4" />
+							Thêm học viên
+						</Button>
+					)
 				}
 			/>
 
 			<div className="mb-6">
-				<ChipFilter options={FILTERS} value={filter} onChange={setFilter} />
+				<ChipFilter
+					options={
+						isClassScoped
+							? FILTERS.filter((option) => option !== DEBT_FILTER)
+							: FILTERS
+					}
+					value={filter}
+					onChange={setFilter}
+				/>
 			</div>
 
 			{students.length === 0 ? (
@@ -70,16 +89,18 @@ function StudentsRoute() {
 				>
 					<h2 className="font-semibold text-lg">Chưa có học viên nào</h2>
 					<p className="mx-auto mt-2 max-w-md text-muted-foreground text-sm">
-						Thêm học viên thủ công để quản lý lớp học, học phí, bài tập ngay lập
-						tức, hoặc học viên tự đăng ký trên student portal sẽ tự động xuất
-						hiện tại đây.
+						{isClassScoped
+							? "Học viên hiện ở đây sau khi chủ trung tâm phân công lớp cho bạn và xếp học viên vào lớp."
+							: "Thêm học viên thủ công để quản lý lớp học, học phí, bài tập ngay lập tức, hoặc học viên tự đăng ký trên student portal sẽ tự động xuất hiện tại đây."}
 					</p>
-					<div className="mt-4 flex justify-center">
-						<Button variant="primary" onClick={() => setAddModalOpen(true)}>
-							<Plus className="h-4 w-4" />
-							Thêm học viên
-						</Button>
-					</div>
+					{!isClassScoped && (
+						<div className="mt-4 flex justify-center">
+							<Button variant="primary" onClick={() => setAddModalOpen(true)}>
+								<Plus className="h-4 w-4" />
+								Thêm học viên
+							</Button>
+						</div>
+					)}
 				</Card>
 			) : list.length === 0 ? (
 				<Card variant="white" className="p-8 text-center">
@@ -158,10 +179,12 @@ function StudentsRoute() {
 				</Card>
 			)}
 
-			<AddStudentModal
-				open={addModalOpen}
-				onClose={() => setAddModalOpen(false)}
-			/>
+			{!isClassScoped && (
+				<AddStudentModal
+					open={addModalOpen}
+					onClose={() => setAddModalOpen(false)}
+				/>
+			)}
 		</div>
 	);
 }

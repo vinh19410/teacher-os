@@ -5,6 +5,7 @@ import {
 	useSearch,
 } from "@tanstack/react-router";
 import type {
+	KernelSnapshot,
 	NotificationEventGroup,
 	NotificationEventType,
 	NotificationLogQuery,
@@ -12,6 +13,7 @@ import type {
 	NotificationResendResponse,
 	NotificationStatus,
 } from "@teacher-os/api/contracts";
+import { isClassScopedRole } from "@teacher-os/auth/role";
 import { Eye, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -32,6 +34,7 @@ import { isHttpError } from "@/lib/kernel-load-state";
 import { formatDeliveryError } from "@/lib/notification-error";
 import { getAppQueryClient } from "@/lib/query-client";
 import { reauth } from "@/lib/reauth";
+import { kernelQueryKey } from "@/lib/repos/kernel";
 import {
 	NOTIFICATION_LOGS_PAGE_SIZE,
 	notificationLogsAllQueryKey,
@@ -95,6 +98,11 @@ export const Route = createFileRoute("/_auth/notifications/")({
 	}),
 	loader: ({ preload, deps }) => {
 		if (preload || typeof window === "undefined") return;
+		const queryClient = getAppQueryClient();
+		// Chưa có snapshot thì chưa biết vai trò; trang tự tải sau khi đã biết.
+		const viewer =
+			queryClient.getQueryData<KernelSnapshot>(kernelQueryKey)?.viewer;
+		if (!viewer || isClassScopedRole(viewer.role)) return;
 		const queryParams: NotificationLogQuery = {
 			...(deps.q ? { q: deps.q } : {}),
 			...(deps.event ? { event: deps.event } : {}),
@@ -103,7 +111,7 @@ export const Route = createFileRoute("/_auth/notifications/")({
 				? { page: deps.page }
 				: {}),
 		};
-		void getAppQueryClient()
+		void queryClient
 			.prefetchQuery(notificationLogsQueryOptions(queryParams))
 			.catch(() => undefined);
 	},

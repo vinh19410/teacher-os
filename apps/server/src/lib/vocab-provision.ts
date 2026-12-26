@@ -18,7 +18,7 @@ import {
 	vocabSuggestion,
 	vocabWord,
 } from "@teacher-os/db/schema/index";
-import { and, asc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Db } from "../app";
 
 /**
@@ -110,6 +110,23 @@ export function studentCanAccessDeckCondition(
 				  AND ${vocabSuggestion.studentId} = ${studentId}
 				  AND ${vocabSuggestion.status} = 'accepted'
 			)`,
+		),
+	);
+}
+
+/**
+ * Bộ từ mà từ điển của học viên được tra: kho chung của trung tâm, hoặc bộ gắn
+ * lớp mà học viên học được. Từ của lớp khác không hiện qua từ điển.
+ */
+export function studentCanLookUpDeckCondition(
+	studentId: string,
+	orgId: string,
+) {
+	return and(
+		eq(vocabDeck.orgId, orgId),
+		or(
+			isNull(vocabDeck.classId),
+			studentCanAccessDeckCondition(studentId, orgId),
 		),
 	);
 }

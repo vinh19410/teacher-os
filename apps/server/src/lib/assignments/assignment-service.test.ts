@@ -511,7 +511,10 @@ describe("assignment-service speaking wordBank round-trip", () => {
 		);
 		expect(detail?.wordBank).toEqual(["I am a big fan of ...", "wind down"]);
 
-		const snap = await loadSnapshot(db, "org-wb");
+		const snap = await loadSnapshot(db, "org-wb", {
+			role: "teacher",
+			userId: "t-1",
+		});
 		const snapPrompt = snap.assignmentPrompts.find(
 			(p) => p.id === created.data.id,
 		);
@@ -644,7 +647,10 @@ describe("assignment-service speaking wordBank round-trip", () => {
 		);
 		expect(revertRes.ok).toBe(true);
 
-		const snapAfterRevert = await loadSnapshot(db, "org-status");
+		const snapAfterRevert = await loadSnapshot(db, "org-status", {
+			role: "teacher",
+			userId: "t-1",
+		});
 		expect(
 			snapAfterRevert.assignmentPrompts.find(
 				(p) => p.id === readingDraft.data.id,

@@ -738,7 +738,10 @@ describe("study pack routes & student scheduled visibility (#533)", () => {
 
 		// Snapshot & 200-cap isolation:
 		// loadSnapshot must NOT include study pack assignments or materialized library prompts
-		const snapshot = await loadSnapshot(db, "org-1");
+		const snapshot = await loadSnapshot(db, "org-1", {
+			role: "teacher",
+			userId: "t-1",
+		});
 		expect(
 			snapshot.classAssignments.some(
 				(ca) =>
