@@ -11,6 +11,8 @@ export const WEB_ORIGIN = LMS_ORIGIN;
 export const STUDENT_ORIGIN = LMS_ORIGIN;
 export const ADMIN_ORIGIN = LMS_ORIGIN;
 export const TEACHER_BASE_URL = `${LMS_ORIGIN}/teacher`;
+// Khu chủ trung tâm: bản build thứ hai của apps/web.
+export const CENTER_BASE_URL = `${LMS_ORIGIN}/admin`;
 export const STUDENT_BASE_URL = `${LMS_ORIGIN}/student`;
 export const ADMIN_BASE_URL = `${LMS_ORIGIN}/platform`;
 // Trang profile cô Mỹ (plan #506) — gửi form đăng ký học tới /public/leads.
