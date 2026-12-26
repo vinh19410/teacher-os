@@ -135,11 +135,25 @@ afterEach(() => {
 describe("payment label", () => {
 	it("shows paid or unpaid in the class roster and never an amount", async () => {
 		await openClass("roster");
-		const badges = await screen.findAllByTestId("payment-status-badge");
-		expect(badges.map((badge) => badge.textContent)).toEqual([
-			"Đã đóng phí",
-			"Chưa đóng phí",
-		]);
+		await screen.findByText("Học viên Một");
+		// Hai vị trí của nhãn loại trừ nhau bằng `display: none` ở cùng một mốc
+		// màn hình, nên mỗi màn hình chỉ thấy và chỉ đọc một nhãn.
+		const labels = screen.getAllByTestId("payment-status-badge");
+		const besideName = labels.filter((label) => label.closest(".md\\:hidden"));
+		const inColumn = labels.filter((label) =>
+			label.closest("td.hidden.md\\:table-cell"),
+		);
+		expect(besideName.length + inColumn.length).toBe(labels.length);
+		for (const shown of [besideName, inColumn]) {
+			expect(shown.map((label) => label.textContent)).toEqual([
+				"Đã đóng phí",
+				"Chưa đóng phí",
+			]);
+		}
+		expect(besideName[0]?.closest("td")?.textContent).toContain("Học viên Một");
+		expect(
+			screen.getByText("Học phí").closest("th.hidden.md\\:table-cell"),
+		).toBeTruthy();
 		expect(screen.queryByText("Chưa lập phiếu")).toBeNull();
 		expect(document.body.textContent).not.toMatch(/\d\s?[₫đ]\b/);
 	});

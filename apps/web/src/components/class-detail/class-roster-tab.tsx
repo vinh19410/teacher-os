@@ -118,6 +118,14 @@ export function ClassRosterTab({
 		"Học phí",
 		...(isClassScoped ? [] : ["Thao tác"]),
 	];
+	// Cột học phí nằm ngoài khung nhìn ở điện thoại, nên nhãn đóng phí chuyển sang
+	// cạnh tên. `display: none` ở nơi còn lại giữ cho trình đọc màn hình chỉ đọc
+	// nhãn một lần.
+	const columnClassNames = isClassScoped
+		? headers.map((header) =>
+				header === "Học phí" ? "hidden md:table-cell" : undefined,
+			)
+		: undefined;
 	const hasOtherActiveClass = (studentId: string) =>
 		data.enrollments.some(
 			(e) =>
@@ -142,6 +150,7 @@ export function ClassRosterTab({
 			<Card className="p-0">
 				<DataTable
 					headers={headers}
+					columnClassNames={columnClassNames}
 					emptyMessage="Chưa có học viên nào trong lớp."
 					rows={rosterEntries.map(({ student: s, isInvited }) => {
 						const targetStatus = isInvited ? "invited" : "active";
@@ -248,7 +257,16 @@ export function ClassRosterTab({
 							cells: [
 								<div key="s" className="flex items-center gap-2">
 									<Avatar text={s.avatar} size="sm" />
-									{s.name}
+									{isClassScoped ? (
+										<div className="flex flex-col items-start gap-1">
+											{s.name}
+											<span className="md:hidden">
+												<PaymentStatusBadge status={en?.paymentStatus} />
+											</span>
+										</div>
+									) : (
+										s.name
+									)}
 								</div>,
 								// #391: cột "Đăng ký" gộp trạng thái + số buổi còn lại
 								// (design: Enrollment); band/skills xem ở hồ sơ học viên.
