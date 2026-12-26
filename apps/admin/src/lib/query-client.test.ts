@@ -29,11 +29,11 @@ describe("admin reauth", () => {
 		});
 	});
 
-	it("preserves /admin returnUrl when redirecting to unified /login", async () => {
+	it("preserves /platform returnUrl when redirecting to unified /login", async () => {
 		Object.defineProperty(window, "location", {
 			configurable: true,
 			value: {
-				pathname: "/admin/library/tests",
+				pathname: "/platform/library/tests",
 				search: "?page=2",
 				hash: "#top",
 				assign: assignMock,
@@ -46,12 +46,12 @@ describe("admin reauth", () => {
 		expect(signOutMock).toHaveBeenCalledTimes(1);
 		await vi.waitFor(() => {
 			expect(assignMock).toHaveBeenCalledWith(
-				"/login?returnUrl=%2Fadmin%2Flibrary%2Ftests%3Fpage%3D2%23top",
+				"/login?returnUrl=%2Fplatform%2Flibrary%2Ftests%3Fpage%3D2%23top",
 			);
 		});
 	});
 
-	it("falls back to /admin returnUrl if current pathname is outside /admin", async () => {
+	it("falls back to /platform returnUrl if current pathname is outside /platform", async () => {
 		Object.defineProperty(window, "location", {
 			configurable: true,
 			value: {
@@ -66,7 +66,7 @@ describe("admin reauth", () => {
 		reauth();
 
 		await vi.waitFor(() => {
-			expect(assignMock).toHaveBeenCalledWith("/login?returnUrl=%2Fadmin");
+			expect(assignMock).toHaveBeenCalledWith("/login?returnUrl=%2Fplatform");
 		});
 	});
 
@@ -74,7 +74,7 @@ describe("admin reauth", () => {
 		Object.defineProperty(window, "location", {
 			configurable: true,
 			value: {
-				pathname: "/admin/library/tests",
+				pathname: "/platform/library/tests",
 				search: "",
 				hash: "",
 				assign: assignMock,
@@ -102,7 +102,7 @@ describe("admin reauth", () => {
 			expect(assignMock).toHaveBeenCalledTimes(1);
 		});
 		expect(assignMock).toHaveBeenCalledWith(
-			"/login?returnUrl=%2Fadmin%2Flibrary%2Ftests",
+			"/login?returnUrl=%2Fplatform%2Flibrary%2Ftests",
 		);
 	});
 
@@ -110,7 +110,7 @@ describe("admin reauth", () => {
 		Object.defineProperty(window, "location", {
 			configurable: true,
 			value: {
-				pathname: "/admin/library/tests",
+				pathname: "/platform/library/tests",
 				search: "",
 				hash: "",
 				assign: assignMock,
@@ -150,7 +150,7 @@ describe("admin reauth", () => {
 		Object.defineProperty(window, "location", {
 			configurable: true,
 			value: {
-				pathname: "/admin/library/tests",
+				pathname: "/platform/library/tests",
 				search: "",
 				hash: "",
 				assign: assignMock,
@@ -186,7 +186,7 @@ describe("admin reauth", () => {
 		Object.defineProperty(window, "location", {
 			configurable: true,
 			value: {
-				pathname: "/admin/library/packs",
+				pathname: "/platform/library/packs",
 				search: "",
 				hash: "",
 				assign: (url: string) => {
@@ -218,7 +218,7 @@ describe("admin reauth", () => {
 		expect(clearSpy).toHaveBeenCalledTimes(1);
 		expect(callOrder).toEqual([
 			"clear",
-			"assign:/login?returnUrl=%2Fadmin%2Flibrary%2Fpacks",
+			"assign:/login?returnUrl=%2Fplatform%2Flibrary%2Fpacks",
 		]);
 		clearSpy.mockRestore();
 	});

@@ -168,7 +168,7 @@ describe("Unified /login route", () => {
 		routerState.search = {
 			blocked: 1,
 			error: "NOT_ADMIN",
-			returnUrl: "/admin",
+			returnUrl: "/platform",
 		};
 
 		render(<LoginPage />);
@@ -287,7 +287,7 @@ describe("Unified /login route", () => {
 			data: { user: { id: "u4", role: "admin" } },
 			error: null,
 		});
-		routerState.search = { returnUrl: "/admin/library" };
+		routerState.search = { returnUrl: "/platform/library" };
 
 		render(<LoginPage />);
 		fireEvent.change(requireElement("#signin-email"), {
@@ -305,7 +305,7 @@ describe("Unified /login route", () => {
 				rememberMe: true,
 			});
 			expect(authMock.getSession).toHaveBeenCalledTimes(1);
-			expect(navMock.redirectAssign).toHaveBeenCalledWith("/admin/library");
+			expect(navMock.redirectAssign).toHaveBeenCalledWith("/platform/library");
 		});
 	});
 

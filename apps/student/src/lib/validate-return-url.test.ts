@@ -51,7 +51,7 @@ describe("validate-return-url", () => {
 			"/student//evil.example/foo",
 			"/student/\\evil.example/foo",
 			"/teacher/classes/cls-1",
-			"/admin/library",
+			"/platform/library",
 			"/student/../teacher/classes",
 			"/student/%2e%2e/teacher",
 			"/student/classes/c\u0000/materials/m",

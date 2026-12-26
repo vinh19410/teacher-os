@@ -79,7 +79,7 @@ import founGt1DisciplineB67FilmsAndEntertainmentUrl from "../assets/study-pack-i
 
 /**
  * Bản đồ ánh xạ đường dẫn ảnh tĩnh chuẩn hoá trong DB (`/study-pack-images/...`)
- * sang asset URL đã đóng gói qua Vite `?url` cho từng portal (`/student/`, `/teacher/`, `/admin/`).
+ * sang asset URL đã đóng gói qua Vite `?url` cho từng portal (`/student/`, `/teacher/`, `/platform/`).
  */
 export const STUDY_PACK_IMAGE_REGISTRY: Readonly<Record<string, string>> = {
 	"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp":

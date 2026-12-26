@@ -9,7 +9,7 @@ import {
 
 /**
  * Pool tài khoản Zoom Workspace Pro (Server-to-Server OAuth) quản lý tập trung
- * tại `/admin/zoom`. `client_secret_encrypted` lưu ở dạng mã hóa AES-256-GCM
+ * tại `/platform/zoom`. `client_secret_encrypted` lưu ở dạng mã hóa AES-256-GCM
  * (`v1:<iv>:<ciphertext>`), tuyệt đối không trả về qua API hay log.
  */
 export const zoomAccount = sqliteTable(

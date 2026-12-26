@@ -38,7 +38,7 @@ describe("validateReturnUrl", () => {
 
 	it("rejects cross-portal paths, traversal, and open-redirect attack vectors", () => {
 		expect(validateReturnUrl("/teacher/classes")).toBe("/student");
-		expect(validateReturnUrl("/admin/library")).toBe("/student");
+		expect(validateReturnUrl("/platform/library")).toBe("/student");
 		expect(validateReturnUrl("/student/../teacher")).toBe("/student");
 		expect(validateReturnUrl("/student-extra")).toBe("/student");
 		expect(validateReturnUrl("//evil.com")).toBe("/student");

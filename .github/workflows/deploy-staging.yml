@@ -300,11 +300,11 @@ jobs:
         run: |
           fail() { echo "::error::$1"; exit 1; }
           check_redirect() {
-            local url="$1" expected="$2" code location
+            local url="$1" expected="$2" expected_code="${3:-301}" code location
             code=$(curl -sS --connect-timeout 5 --max-time 30 \
               -D /tmp/lms-redir-headers.txt -o /dev/null -w '%{http_code}' \
               "$url") || { echo "curl failed for $url"; return 1; }
-            [ "$code" = "301" ] || { echo "GET $url returned HTTP $code, expected 301"; return 1; }
+            [ "$code" = "$expected_code" ] || { echo "GET $url returned HTTP $code, expected $expected_code"; return 1; }
             location=$(grep -i '^location:' /tmp/lms-redir-headers.txt | head -n 1 | sed -E 's/^[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:[[:space:]]*//' | tr -d '\r' || true)
             [ "$location" = "$expected" ] || { echo "GET $url redirected to '$location', expected '$expected'"; return 1; }
             return 0
@@ -370,14 +370,15 @@ jobs:
             check_shell_headers "$LMS_ORIGIN/login" "true" || return 1
             check_shell_headers "$LMS_ORIGIN/teacher/" "true" || return 1
             check_shell_headers "$LMS_ORIGIN/student/" "true" "$practice_flag_regex" || return 1
-            check_shell_headers "$LMS_ORIGIN/admin/" "true" || return 1
+            check_shell_headers "$LMS_ORIGIN/platform/" "true" || return 1
             check_redirect "$LEGACY_APP_ORIGIN/" "$LMS_ORIGIN/teacher" || return 1
             check_redirect "$LEGACY_APP_ORIGIN/classes" "$LMS_ORIGIN/teacher/classes" || return 1
             check_redirect "$LEGACY_APP_ORIGIN/pay/smoke-token" "$LMS_ORIGIN/pay/smoke-token" || return 1
             check_redirect "$LEGACY_STUDENT_ORIGIN/" "$LMS_ORIGIN/student" || return 1
             check_redirect "$LEGACY_STUDENT_ORIGIN/schedule" "$LMS_ORIGIN/student/schedule" || return 1
-            check_redirect "$LEGACY_ADMIN_ORIGIN/" "$LMS_ORIGIN/admin" || return 1
-            check_redirect "$LEGACY_ADMIN_ORIGIN/library/tests" "$LMS_ORIGIN/admin/library/tests" || return 1
+            check_redirect "$LEGACY_ADMIN_ORIGIN/" "$LMS_ORIGIN/platform" || return 1
+            check_redirect "$LEGACY_ADMIN_ORIGIN/library/tests" "$LMS_ORIGIN/platform/library/tests" || return 1
+            check_redirect "$LMS_ORIGIN/admin/library/tests?page=2" "$LMS_ORIGIN/platform/library/tests?page=2" "302" || return 1
             return 0
           }
           ok=""

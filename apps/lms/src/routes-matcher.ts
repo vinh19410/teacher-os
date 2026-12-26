@@ -66,11 +66,54 @@ export const VALID_TEACHER_DYNAMIC_PREFIXES: readonly string[] = [
 	"/vocab/groups/",
 ];
 
+/** Mount prefix of the platform console (`apps/admin`). */
+export const PLATFORM_PREFIX = "/platform";
+
+/**
+ * Prefix the console was served under before `/platform`. Requests are
+ * redirected with a temporary, uncached 302 because `/admin` is going to serve
+ * something else later.
+ */
+const FORMER_ADMIN_PREFIX = "/admin";
+const FORMER_ADMIN_ASSET_PREFIX = "/admin/assets/";
+
+export function matchesSegmentPrefix(
+	pathname: string,
+	prefix: string,
+): boolean {
+	return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+export function isPlatformPath(pathname: string): boolean {
+	return matchesSegmentPrefix(pathname, PLATFORM_PREFIX);
+}
+
+/**
+ * Maps `/admin` and `/admin/*` to the same path under `/platform`; `null` for
+ * every other path, including look-alikes such as `/administrator`.
+ */
+export function resolveFormerAdminPath(pathname: string): string | null {
+	return matchesSegmentPrefix(pathname, FORMER_ADMIN_PREFIX)
+		? `${PLATFORM_PREFIX}${pathname.slice(FORMER_ADMIN_PREFIX.length)}`
+		: null;
+}
+
+/**
+ * Build assets requested by a console tab opened before the move. They must be
+ * answered under the requested URL, never redirected: a redirected ES module
+ * resolves its relative imports against the new URL, which would load a second
+ * copy of React next to the one the open tab already runs.
+ */
+export function isFormerAdminAssetPath(pathname: string): boolean {
+	return pathname.startsWith(FORMER_ADMIN_ASSET_PREFIX);
+}
+
 const STATIC_ASSET_PREFIXES = [
 	"/assets/",
 	"/teacher/assets/",
 	"/student/assets/",
-	"/admin/assets/",
+	`${PLATFORM_PREFIX}/assets/`,
+	FORMER_ADMIN_ASSET_PREFIX,
 ] as const;
 
 const STATIC_ASSET_EXT_REGEX =

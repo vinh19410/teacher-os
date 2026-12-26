@@ -65,7 +65,7 @@ describe("Unified /verify-email route", () => {
 	it("offers role-specific CTA button on verified=ok", () => {
 		const cases = [
 			{ role: "teacher", label: "Vào trang giáo viên", href: "/teacher" },
-			{ role: "admin", label: "Vào trang quản trị", href: "/admin" },
+			{ role: "admin", label: "Vào trang quản trị", href: "/platform" },
 			{ role: "student", label: "Vào cổng học viên", href: "/student" },
 			{ role: null, label: "Vào cổng học viên", href: "/student" },
 		] as const;

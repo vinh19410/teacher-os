@@ -16,7 +16,7 @@ export const LIBRARY_IMAGE_R2_PREFIX = "library-images/";
 /**
  * Public read-only endpoint serving re-hosted library map/diagram images from R2
  * (`LIBRARY_AUDIO` bucket under `library-images/`). Mounted outside `/api/*` so
- * `<img>` elements on every portal (`/admin`, `/teacher`, `/student`) load directly
+ * `<img>` elements on every portal (`/platform`, `/teacher`, `/student`) load directly
  * without cookies or third-party host dependencies.
  */
 export function publicLibraryImagesRoutes(

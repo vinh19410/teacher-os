@@ -135,9 +135,9 @@ describe("LMS root / auto-redirect", () => {
 		);
 	});
 
-	it("redirects authenticated admin to /admin", () => {
+	it("redirects authenticated admin to /platform", () => {
 		sessionMock.data = { user: { id: "u3", role: "admin" } };
 		render(<IndexPage />);
-		expect(navMock.redirectReplace).toHaveBeenCalledWith("/admin");
+		expect(navMock.redirectReplace).toHaveBeenCalledWith("/platform");
 	});
 });

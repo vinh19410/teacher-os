@@ -44,8 +44,8 @@ export function clearAdminGateCache(): void {
 onSessionCacheClear?.(clearAdminGateCache);
 
 /**
- * Chuẩn hoá `location.href` (đã bị TanStack Router tách `basepath: "/admin"`)
- * thành đường dẫn bắt đầu bằng `/admin` để gửi qua `?returnUrl=` về `/login`.
+ * Chuẩn hoá `location.href` (đã bị TanStack Router tách `basepath: "/platform"`)
+ * thành đường dẫn bắt đầu bằng `/platform` để gửi qua `?returnUrl=` về `/login`.
  */
 export function toAdminReturnUrl(href: string): string {
 	if (!href || href === "/") {
@@ -73,12 +73,12 @@ export function toAdminReturnUrl(href: string): string {
 
 /**
  * Guard _auth admin:
- * 1. Chưa có session → redirect sang `/login?returnUrl=/admin...`.
+ * 1. Chưa có session → redirect sang `/login?returnUrl=/platform...`.
  * 2. Đã đăng nhập nhưng role khác `admin` (`teacher`/`student`) → không gọi
  *    `signOut()`, tự redirect thẳng về `roleHomePath(rawRole)`.
  * 3. Xác minh cổng admin qua `GET /api/admin/me` (requireAdmin — role admin +
  *    email đã verify + nằm trong ADMIN_EMAILS):
- *    - 401: session hết hạn → redirect `/login?returnUrl=/admin...`.
+ *    - 401: session hết hạn → redirect `/login?returnUrl=/platform...`.
  *    - 403 / lỗi gate khác: redirect `/login?blocked=1&error=<gateCode>&gateStatus=<status>`
  *      để `/login` hiện thông báo bị chặn + nút đăng xuất, chặn vòng lặp redirect.
  */
