@@ -79,10 +79,17 @@ import {
 	parseQuestions,
 	parseWordBank,
 } from "../../routes/snapshot";
+import { isBankTestSql } from "../access/class-scope";
 import {
 	contentOwnerInserts,
 	type NewContentOwner,
 } from "../access/content-ownership";
+import {
+	findPrivatePrompts,
+	hasPrivatePromptSql,
+	type PrivatePromptRef,
+	privatePromptsFailure,
+} from "../access/private-prompts";
 
 const promptQuestionsSchema = z.array(assignmentQuestionSchema);
 
@@ -97,6 +104,8 @@ export type AssignmentServiceFailure = {
 	error: string;
 	code?: string;
 	question?: number;
+	/** Đề riêng cần chia sẻ trước, đi cùng `PRIVATE_PROMPTS_CODE`. */
+	privatePrompts?: PrivatePromptRef[];
 };
 
 export type AssignmentServiceSuccess<T> = { ok: true; data: T };
@@ -1863,6 +1872,16 @@ export async function createAssignmentTest(
 			initialParts,
 		);
 		if (!check.ok) return check;
+		if (!owner) {
+			const privatePrompts = await findPrivatePrompts(
+				db,
+				orgId,
+				initialParts.map((item) => item.promptId),
+			);
+			if (privatePrompts.length > 0) {
+				return privatePromptsFailure(privatePrompts);
+			}
+		}
 		const { preset } = check.data;
 		const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
 			db.insert(assignmentTest).values({
@@ -2054,20 +2073,45 @@ export async function setAssignmentTestParts(
 		};
 	}
 
-	const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
-		db.delete(assignmentTestPart).where(eq(assignmentTestPart.testId, testId)),
-		...parts.map((item) =>
-			db.insert(assignmentTestPart).values({
-				id: crypto.randomUUID(),
-				testId,
-				promptId: item.promptId,
-				part: item.part,
-				position: preset.slots.findIndex((slot) => slot.part === item.part),
-				qStartOverride: item.qStartOverride ?? null,
-			}),
-		),
-	];
-	await db.batch(statements);
+	const promptIds = parts.map((item) => item.promptId);
+	const inBank = isBankTestSql(orgId, sql`${testId}`);
+	const privatePrompts = await findPrivatePrompts(db, orgId, promptIds, inBank);
+	if (privatePrompts.length > 0) return privatePromptsFailure(privatePrompts);
+
+	// Mỗi câu ghi tự kiểm lại, vì bộ đề có thể vừa được chia sẻ vào kho chung.
+	const allowed = sql`NOT (${inBank} AND ${hasPrivatePromptSql(orgId, promptIds)})`;
+	const [, inserted] = await db.batch([
+		db
+			.delete(assignmentTestPart)
+			.where(and(eq(assignmentTestPart.testId, testId), allowed)),
+		db
+			.insert(assignmentTestPart)
+			.select(
+				sql`SELECT
+					json_extract(item.value, '$.id'),
+					${testId},
+					json_extract(item.value, '$.promptId'),
+					json_extract(item.value, '$.part'),
+					json_extract(item.value, '$.position'),
+					json_extract(item.value, '$.qStartOverride')
+				FROM json_each(${JSON.stringify(
+					parts.map((item) => ({
+						id: crypto.randomUUID(),
+						promptId: item.promptId,
+						part: item.part,
+						position: preset.slots.findIndex((slot) => slot.part === item.part),
+						qStartOverride: item.qStartOverride ?? null,
+					})),
+				)}) item
+				WHERE ${allowed}`,
+			)
+			.returning({ id: assignmentTestPart.id }),
+	]);
+	if (inserted.length < parts.length) {
+		// Bộ đề đã vào kho chung thì không quay lại riêng tư, nên lượt sau hoặc trả
+		// lỗi ở bước kiểm tra, hoặc ghi được vì đề cũng vừa được chia sẻ.
+		return setAssignmentTestParts(db, orgId, testId, parts);
+	}
 	return { ok: true, data: { id: testId } };
 }
 

@@ -13,6 +13,7 @@ import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../../app";
 import { newContentOwner } from "../../lib/access/content-ownership";
+import { failureBody } from "../../lib/access/private-prompts";
 import {
 	createAssignmentTest,
 	setAssignmentTestParts,
@@ -151,13 +152,7 @@ export function testsRoutes(deps: { getDb(): Db }) {
 			body.data,
 		);
 		if (!result.ok) {
-			return c.json(
-				{
-					error: result.error,
-					...(result.code ? { code: result.code } : {}),
-				},
-				result.status,
-			);
+			return c.json(failureBody(result), result.status);
 		}
 		return c.json(result.data satisfies CreatedResponse);
 	});

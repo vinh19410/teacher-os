@@ -9,9 +9,15 @@ import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
 import { assignmentTest } from "@teacher-os/db/schema/assignment-test";
 import { material } from "@teacher-os/db/schema/material";
 import { promptOwner } from "@teacher-os/db/schema/prompt-owner";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, not } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Db, KernelCtx } from "../app";
+import { testHasPrivatePromptSql } from "../lib/access/class-scope";
+import {
+	buildPrivatePromptsOfTestQuery,
+	failureBody,
+	privatePromptsFailure,
+} from "../lib/access/private-prompts";
 
 const SHAREABLE_TABLES = {
 	prompt: assignmentPrompt,
@@ -37,7 +43,8 @@ async function itemExists(
 /**
  * Đưa nội dung riêng của giáo viên đứng lớp vào kho chung của trung tâm. Sau đó
  * mọi giáo viên thấy được, còn người soạn chỉ còn quyền đọc. Mục vốn đã thuộc
- * kho chung thì trả thành công mà không ghi gì.
+ * kho chung thì trả thành công mà không ghi gì. Bộ đề còn chứa đề riêng thì bị từ
+ * chối kèm tên các đề đó, để người dùng chủ động chia sẻ từng đề trước.
  */
 export function contentBankRoutes(deps: { getDb(): Db; now?: () => Date }) {
 	const routes = new Hono<{ Variables: { kernelCtx: KernelCtx } }>();
@@ -68,7 +75,7 @@ export function contentBankRoutes(deps: { getDb(): Db; now?: () => Date }) {
 				404,
 			);
 		}
-		await db
+		const markShared = db
 			.update(promptOwner)
 			.set({
 				sharedAt: deps.now ? deps.now() : new Date(),
@@ -80,8 +87,25 @@ export function contentBankRoutes(deps: { getDb(): Db; now?: () => Date }) {
 					eq(promptOwner.itemId, itemId),
 					eq(promptOwner.orgId, ctx.orgId),
 					isNull(promptOwner.sharedAt),
+					kind === "test"
+						? not(testHasPrivatePromptSql(ctx.orgId, promptOwner.itemId))
+						: undefined,
 				),
 			);
+		if (kind === "test") {
+			// Cùng một batch: đề riêng ghép vào giữa chừng thì hoặc câu ghi thấy nó,
+			// hoặc bộ đề đã là kho chung khi thao tác ghép chạy.
+			const [, privatePrompts] = await db.batch([
+				markShared,
+				buildPrivatePromptsOfTestQuery(db, ctx.orgId, itemId),
+			]);
+			if (privatePrompts.length > 0) {
+				const failure = privatePromptsFailure(privatePrompts);
+				return c.json(failureBody(failure), failure.status);
+			}
+		} else {
+			await markShared;
+		}
 		return c.json<ContentBankShareResponse>({ kind, id: itemId, shared: true });
 	});
 

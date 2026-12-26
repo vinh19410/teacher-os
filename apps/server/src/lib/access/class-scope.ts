@@ -135,10 +135,28 @@ function ownedIds(scope: ClassScope, kind: PromptOwnerKind): SQL {
 	)`;
 }
 
-function privateIds(orgId: string, kind: PromptOwnerKind): SQL {
+/** Nội dung riêng của mọi người trong trung tâm, chưa đưa vào kho chung. */
+export function privateIds(orgId: string, kind: PromptOwnerKind): SQL {
 	return sql`(
 		SELECT po.item_id FROM ${promptOwner} po
 		WHERE po.org_id = ${orgId} AND po.kind = ${kind} AND po.shared_at IS NULL
+	)`;
+}
+
+/** Bộ đề thuộc kho chung: không có dòng sở hữu hoặc đã được chia sẻ. */
+export function isBankTestSql(orgId: string, testId: SQLWrapper): SQL {
+	return sql`${testId} NOT IN ${privateIds(orgId, "test")}`;
+}
+
+/** Bộ đề đang chứa ít nhất một đề riêng. */
+export function testHasPrivatePromptSql(
+	orgId: string,
+	testId: SQLWrapper,
+): SQL {
+	return sql`EXISTS (
+		SELECT 1 FROM ${assignmentTestPart} xtp
+		WHERE xtp.test_id = ${testId}
+			AND xtp.prompt_id IN ${privateIds(orgId, "prompt")}
 	)`;
 }
 
@@ -149,12 +167,8 @@ function privateIds(orgId: string, kind: PromptOwnerKind): SQL {
  */
 export function isSharedTestSql(orgId: string, testId: SQLWrapper): SQL {
 	return sql`(
-		${testId} NOT IN ${privateIds(orgId, "test")}
-		AND NOT EXISTS (
-			SELECT 1 FROM ${assignmentTestPart} xtp
-			WHERE xtp.test_id = ${testId}
-				AND xtp.prompt_id IN ${privateIds(orgId, "prompt")}
-		)
+		${isBankTestSql(orgId, testId)}
+		AND NOT ${testHasPrivatePromptSql(orgId, testId)}
 	)`;
 }
 

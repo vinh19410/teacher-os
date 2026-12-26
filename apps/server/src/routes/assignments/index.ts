@@ -39,6 +39,7 @@ import { bodyLimit } from "hono/body-limit";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../../app";
 import { newContentOwner } from "../../lib/access/content-ownership";
+import { failureBody } from "../../lib/access/private-prompts";
 import {
 	createAssignmentPrompt,
 	deleteAssignmentPrompt,
@@ -320,13 +321,7 @@ export function assignmentRoutes(deps: {
 			},
 		);
 		if (!result.ok) {
-			return c.json(
-				{
-					error: result.error,
-					...(result.code ? { code: result.code } : {}),
-				},
-				result.status,
-			);
+			return c.json(failureBody(result), result.status);
 		}
 		return c.json(result.data satisfies AssignmentPromptReplaceResponse);
 	});
