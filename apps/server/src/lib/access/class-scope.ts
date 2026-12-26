@@ -140,6 +140,22 @@ function privateIds(orgId: string, kind: PromptOwnerKind): SQL {
 	)`;
 }
 
+/**
+ * Bộ đề mở cho mọi học viên tự luyện: không phải nội dung riêng và không chứa đề
+ * riêng nào. Trạng thái "ready" chỉ nói bộ đề đã soạn xong, không nói ai được
+ * thấy, nên mọi chỗ mở đề theo trạng thái phải kèm điều kiện này.
+ */
+export function isSharedTestSql(orgId: string, testId: SQLWrapper): SQL {
+	return sql`(
+		${testId} NOT IN ${privateIds(orgId, "test")}
+		AND NOT EXISTS (
+			SELECT 1 FROM ${assignmentTestPart} xtp
+			WHERE xtp.test_id = ${testId}
+				AND xtp.prompt_id IN ${privateIds(orgId, "prompt")}
+		)
+	)`;
+}
+
 export function canReadTestSql(scope: ClassScope, testId: SQLWrapper): SQL {
 	return sql`(
 		${testId} NOT IN ${privateIds(scope.orgId, "test")}
