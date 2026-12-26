@@ -5,6 +5,7 @@ import {
 } from "@tanstack/react-router";
 import { Toaster } from "@teacher-os/ui/components/sonner";
 import { NotFoundPage } from "@/components/not-found";
+import { PORTAL } from "@/lib/portal";
 
 import "../index.css";
 
@@ -16,7 +17,10 @@ export const Route = createRootRouteWithContext<RouterAppContext>()({
 	head: () => ({
 		meta: [
 			{
-				title: "Cô Mỹ Dạy Tiếng Anh · Quản lý lớp gia sư 1:1",
+				title:
+					PORTAL === "center"
+						? "Cô Mỹ Dạy Tiếng Anh · Khu chủ trung tâm"
+						: "Cô Mỹ Dạy Tiếng Anh · Quản lý lớp gia sư 1:1",
 			},
 			{
 				name: "description",

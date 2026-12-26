@@ -5,8 +5,10 @@ import {
 	useRouteContext,
 	useRouterState,
 } from "@tanstack/react-router";
+import type { KernelViewer } from "@teacher-os/api/contracts";
 import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { AppShell as Shell } from "@teacher-os/ui/components/app-shell/app-shell";
+import type { NavGroup } from "@teacher-os/ui/components/app-shell/nav-group";
 import type { ShellUser } from "@teacher-os/ui/components/app-shell/user-footer";
 import { BrandMark } from "@teacher-os/ui/components/brand-mark";
 import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
@@ -22,6 +24,7 @@ import { PORTAL } from "@/lib/portal";
 import { readCollapsedPref, writeCollapsedPref } from "@/lib/sidebar-prefs";
 import { useTeacherUiMode } from "@/lib/use-teacher-ui-mode";
 import { AccountMenu } from "./account-menu";
+import { CENTER_NAV, centerActiveKey, centerCrumbs } from "./center-nav";
 import { PortalGate } from "./portal-gate";
 import {
 	extractUserPlan,
@@ -227,6 +230,34 @@ function WorkspaceLoadingSkeleton({ collapsed }: { collapsed: boolean }) {
 	);
 }
 
+/** Menu, mục đang sáng và breadcrumb của khu và chế độ giao diện đang dùng. */
+function shellNavigation(
+	viewer: KernelViewer | undefined,
+	simple: boolean,
+	pathname: string,
+	routeCrumbs: string[],
+): { nav: NavGroup[]; activeKey: string; crumbs: string[] } {
+	if (PORTAL === "center") {
+		return {
+			nav: CENTER_NAV,
+			activeKey: centerActiveKey(pathname),
+			crumbs: centerCrumbs(pathname, routeCrumbs),
+		};
+	}
+	if (simple) {
+		return {
+			nav: simpleTeacherNav(viewer),
+			activeKey: simpleTeacherActiveKey(pathname),
+			crumbs: simpleTeacherCrumbs(pathname, routeCrumbs),
+		};
+	}
+	return {
+		nav: teacherNavForViewer(viewer?.canAccessFinance ?? true),
+		activeKey: teacherActiveKey(pathname),
+		crumbs: routeCrumbs,
+	};
+}
+
 /**
  * Mọi phần của khung phụ thuộc chế độ giao diện được tính ở đây, vì chế độ chỉ
  * đọc được bên trong DataProvider.
@@ -256,7 +287,12 @@ function AppShellFrame({
 	const refused = useClassScopeRedirect(
 		isCenterOnlyPath(pathname) || isCenterOnlyPath(mountedPath),
 	);
-	const canAccessFinance = data.viewer?.canAccessFinance ?? true;
+	const { nav, activeKey, crumbs } = shellNavigation(
+		data.viewer,
+		simple,
+		pathname,
+		routeCrumbs,
+	);
 	const orgName = data.viewer?.centerName ?? DEFAULT_ORG_NAME;
 	const footerUser: ShellUser = simple
 		? {
@@ -289,18 +325,9 @@ function AppShellFrame({
 			};
 	return (
 		<Shell
-			nav={
-				simple
-					? simpleTeacherNav(data.viewer)
-					: teacherNavForViewer(canAccessFinance)
-			}
-			activeKey={
-				simple ? simpleTeacherActiveKey(pathname) : teacherActiveKey(pathname)
-			}
-			crumbs={[
-				orgName,
-				...(simple ? simpleTeacherCrumbs(pathname, routeCrumbs) : routeCrumbs),
-			]}
+			nav={nav}
+			activeKey={activeKey}
+			crumbs={[orgName, ...crumbs]}
 			team={{
 				name: orgName,
 				sub:

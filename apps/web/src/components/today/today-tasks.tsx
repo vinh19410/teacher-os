@@ -8,6 +8,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
 import type { DashboardRiskRow } from "@/lib/dashboard-from-kernel";
+import { fmtVND } from "@/lib/mock-data";
 import { formatDayMonth } from "@/lib/week-grid";
 
 const PREVIEW_LIMIT = 3;
@@ -16,22 +17,7 @@ const ITEM_CLASS =
 
 type LoadStatus = "pending" | "error" | "success";
 
-/**
- * Việc cần làm của giáo viên: điểm danh, chấm bài, giao bài và học viên cần kiểm
- * tra. Nợ học phí cố ý không nằm ở đây.
- */
-export function TodayTasks({
-	headingRef,
-	reminders,
-	remindersStatus,
-	grading,
-	gradingStatus,
-	classesWithoutHomework,
-	riskRows,
-	onSelectRisk,
-	onRetry,
-	retrying,
-}: {
+export interface TodayTasksProps {
 	headingRef: RefObject<HTMLHeadingElement | null>;
 	reminders: DashboardReminders | undefined;
 	remindersStatus: LoadStatus;
@@ -44,16 +30,49 @@ export function TodayTasks({
 	onSelectRisk: (row: DashboardRiskRow, trigger: HTMLButtonElement) => void;
 	onRetry: () => void;
 	retrying: boolean;
-}) {
+	/** Việc tuyển sinh và học phí, chỉ Tổng quan của chủ trung tâm truyền vào.
+	 * Trang Hôm nay của giáo viên cố ý không nhắc nợ học phí. */
+	office?: { newLeads: number; leadsStatus: LoadStatus };
+}
+
+/**
+ * Việc cần làm: điểm danh, chấm bài, giao bài và học viên cần kiểm tra; thêm
+ * tuyển sinh và học phí khi có `office`.
+ */
+export function TodayTasks({
+	headingRef,
+	reminders,
+	remindersStatus,
+	grading,
+	gradingStatus,
+	classesWithoutHomework,
+	riskRows,
+	onSelectRisk,
+	onRetry,
+	retrying,
+	office,
+}: TodayTasksProps) {
 	const attendance = reminders?.attendance;
-	const pending = remindersStatus === "pending" || gradingStatus === "pending";
+	const newLeads = office?.newLeads ?? 0;
+	const tuition = office ? reminders?.tuition : undefined;
+	const pending =
+		remindersStatus === "pending" ||
+		gradingStatus === "pending" ||
+		office?.leadsStatus === "pending";
 	const failed = [
-		remindersStatus === "error" ? "số ca chưa điểm danh" : null,
+		office?.leadsStatus === "error" ? "số đăng ký mới" : null,
+		remindersStatus === "error"
+			? office
+				? "số ca chưa điểm danh, số học viên đến hạn học phí"
+				: "số ca chưa điểm danh"
+			: null,
 		gradingStatus === "error" ? "số bài chờ chấm" : null,
 	].filter((name) => name !== null);
 	const nothingToDo =
 		!pending &&
 		failed.length === 0 &&
+		newLeads === 0 &&
+		(tuition?.students ?? 0) === 0 &&
 		attendance?.pending === 0 &&
 		grading.waiting === 0 &&
 		classesWithoutHomework.length === 0 &&
@@ -103,6 +122,36 @@ export function TodayTasks({
 						<Check aria-hidden="true" className="size-4 text-success" />
 						Không còn việc nào đang chờ.
 					</Card>
+				)}
+				{newLeads > 0 && (
+					<Task
+						testId="today-task-leads"
+						title={`${newLeads} đăng ký mới chưa liên hệ`}
+						action={
+							<Link
+								to="/leads"
+								search={{ status: "new" }}
+								className={buttonVariants({ variant: "outline", size: "sm" })}
+							>
+								Xem đăng ký
+							</Link>
+						}
+					/>
+				)}
+				{tuition && tuition.students > 0 && (
+					<Task
+						testId="today-task-tuition"
+						title={`${tuition.students} học viên đến hạn học phí`}
+						note={`Cần thu ${fmtVND(tuition.outstanding)}`}
+						action={
+							<Link
+								to="/debts"
+								className={buttonVariants({ variant: "outline", size: "sm" })}
+							>
+								Xem công nợ
+							</Link>
+						}
+					/>
 				)}
 				{reminders && attendance && attendance.pending > 0 && (
 					<Task

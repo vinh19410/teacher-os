@@ -1,5 +1,6 @@
 import type { TeacherUiMode } from "@teacher-os/api/contracts";
 import type { LucideIcon } from "lucide-react";
+import { CENTER_SEARCH_NAV } from "@/components/layout/center-nav";
 import { teacherNavForViewer } from "@/components/layout/sidebar";
 import { simpleTeacherSearchNav } from "@/components/layout/teacher-nav-simple";
 import {
@@ -16,6 +17,7 @@ import type {
 } from "@/lib/mock-data";
 import { fmtVND } from "@/lib/mock-data";
 import { normalizeVi } from "@/lib/normalize-vi";
+import { PORTAL } from "@/lib/portal";
 
 /**
  * Chỉ mục tìm kiếm cho command palette ⌘K (phase 8) — thay search của topbar
@@ -175,9 +177,11 @@ function navItems(
 	uiMode: TeacherUiMode,
 ): SearchItem[] {
 	const nav =
-		uiMode === "simple"
-			? simpleTeacherSearchNav(viewer)
-			: teacherNavForViewer(viewer?.canAccessFinance ?? true);
+		PORTAL === "center"
+			? CENTER_SEARCH_NAV
+			: uiMode === "simple"
+				? simpleTeacherSearchNav(viewer)
+				: teacherNavForViewer(viewer?.canAccessFinance ?? true);
 	return nav.flatMap((group) =>
 		group.items
 			.filter((item) => item.enabled !== false)
