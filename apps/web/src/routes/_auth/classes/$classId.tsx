@@ -339,7 +339,13 @@ function ClassDetailRoute() {
 	const [editModalOpen, setEditModalOpen] = useState(false);
 	const [statusModalOpen, setStatusModalOpen] = useState(false);
 	const [confirmOpeningOpen, setConfirmOpeningOpen] = useState(false);
-	const [notes, setNotes] = useState<string | null>(null);
+	// Gắn nháp ghi chú với lớp: chuyển lớp mà trang không mount lại thì nháp của
+	// lớp trước không được hiện, càng không được lưu, vào lớp sau.
+	const [notesDraft, setNotesDraft] = useState<{
+		classId: string;
+		text: string;
+	} | null>(null);
+	const notes = notesDraft?.classId === classId ? notesDraft.text : null;
 	const prevClassIdRef = useRef(classId);
 	useEffect(() => {
 		if (prevClassIdRef.current === classId) return;
@@ -351,6 +357,7 @@ function ClassDetailRoute() {
 		setPickedSession(null);
 		setClosedDetailISO(null);
 		setMaterialPickerOpen(false);
+		setNotesDraft(null);
 	}, [classId]);
 	const handlePracticeModeChange = (next: PracticeMode) => {
 		setPracticeMode(next);
@@ -885,7 +892,7 @@ function ClassDetailRoute() {
 	const renderNotes = () => (
 		<ClassNotesCard
 			value={notes ?? cls.notes}
-			onChange={setNotes}
+			onChange={(text) => setNotesDraft({ classId, text })}
 			saving={isPending("class-notes")}
 			disabled={busy}
 			onSave={() =>

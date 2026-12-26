@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+	act,
 	cleanup,
 	fireEvent,
 	screen,
@@ -155,8 +156,10 @@ function serve(uiMode: UiMode, overrides?: { dated?: boolean }): KernelServer {
 
 /** Trang lớp với URL thật: mỗi lần điều hướng, search đi qua `validateSearch`
  * rồi mới tới trang, đúng như router làm. */
+let rerenderPage: () => void = () => {};
 function ClassPage() {
 	const [, bump] = useReducer((n: number) => n + 1, 0);
+	rerenderPage = bump;
 	routerState.navigate = vi.fn((next: { search: Record<string, unknown> }) => {
 		routerState.search = { ...validateClassDetailSearch(next.search) };
 		bump();
@@ -304,6 +307,37 @@ describe("simple class page tabs", () => {
 		fireEvent.click(screen.getByRole("tab", { name: "Buổi học" }));
 		expect(routerState.search).toEqual({});
 	});
+
+	it.each(["simple", "classic"] as const)(
+		"never carries an unsaved note over to another class (%s)",
+		async (uiMode) => {
+			routerState.search = { tab: "notes" };
+			const server = serve(uiMode);
+			server.snapshot.classes.push(
+				classRow({ id: "cl-2", name: "Lớp thứ hai", notes: "Ghi chú lớp hai" }),
+			);
+			renderWithKernel(<ClassPage />);
+			fireEvent.change(await screen.findByDisplayValue("Ghi chú đang có"), {
+				target: { value: "Đang gõ cho lớp một" },
+			});
+
+			// Cùng một route nên trang không mount lại khi chỉ đổi lớp.
+			routerState.params = { classId: "cl-2" };
+			act(() => rerenderPage());
+			await screen.findByRole("heading", { name: "Lớp thứ hai", level: 1 });
+			expect(screen.queryByDisplayValue("Đang gõ cho lớp một")).toBeNull();
+			fireEvent.click(screen.getByRole("button", { name: "Lưu ghi chú" }));
+			await waitFor(() =>
+				expect(
+					server.writes.filter((w) => w.method !== "GET").map((w) => w.body),
+				).toEqual([expect.objectContaining({ notes: "Ghi chú lớp hai" })]),
+			);
+
+			routerState.params = { classId: "cl-1" };
+			act(() => rerenderPage());
+			expect(await screen.findByDisplayValue("Ghi chú đang có")).toBeTruthy();
+		},
+	);
 
 	it("keeps an unsaved note while switching tabs", async () => {
 		await openPage("simple", { tab: "roster" });
