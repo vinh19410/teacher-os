@@ -6,7 +6,7 @@ values** — only secret names, owners, and rotation paths.
 
 ## Topology — single source of truth
 
-The production topology is `APP_DOMAIN=msmy.io.vn`: `msmy.io.vn` (+ `www.`, teacher profile), `lms.<domain>` (unified LMS gateway serving `/login`, `/teacher`, `/student`, `/admin`, `/pay/:token`, with legacy 301 aliases `app.<domain>`, `student.<domain>`, `admin.<domain>`) + `api.<domain>` (API). Landing gets no custom domain on prod (the apex belongs to the profile). The former prod apex `teacheros.io.vn` now hosts staging only. It is
+The production topology is `APP_DOMAIN=msmy.io.vn`: `msmy.io.vn` (+ `www.`, teacher profile), `lms.<domain>` (unified LMS gateway serving `/login`, `/teacher`, `/student`, `/platform`, `/pay/:token`, with legacy 301 aliases `app.<domain>`, `student.<domain>`, `admin.<domain>`) + `api.<domain>` (API). Landing gets no custom domain on prod (the apex belongs to the profile). The former prod apex `teacheros.io.vn` now hosts staging only. It is
 **encoded in runtime configuration, not in this document**: the deploy-time
 variable `APP_DOMAIN` (bare lowercase domain) derives every URL below via
 `packages/infra/src/topology.ts`, wired in `packages/infra/alchemy.run.ts`.
@@ -17,9 +17,9 @@ environment — never editing this runbook.
 | --- | --- | --- |
 | Landing origin | `https://<domain>` (+ `https://www.<domain>`) on staging; none on prod (workers.dev only) | Website.StaticSite `domain: { name: landingHost, aliases: landingAliases }`, skipped when `landingHost` is undefined |
 | Profile origin | `https://msmy.io.vn` (+ `https://www.msmy.io.vn`) on prod (`APP_DOMAIN=msmy.io.vn`), `https://profile.<domain>` elsewhere | Website.StaticSite (`profile`) `domain: { name: profileHost, aliases: profileAliases }` from `packages/infra/src/topology.ts` (#536) |
-| Unified LMS origin | `https://lms.<domain>` (`/login`, `/forgot-password`, `/reset-password`, `/verify-email`, `/pay/:token`, `/teacher/*`, `/student/*`, `/admin/*`) | Single Website.Vite (`lms`) `domain: { name: lmsHost, aliases: lmsAliases }` from `packages/infra/src/topology.ts` |
-| Legacy 301 aliases | `app.<domain>` → `https://lms.<domain>/teacher/*` (`/pay/*` and unified auth routes keep path; `/sw.js` and `/registerSW.js` serve 200 JS self-heal stubs in place); `student.<domain>` → `https://lms.<domain>/student/*`; `admin.<domain>` → `https://lms.<domain>/admin/*` | `lmsAliases` attached to Website.Vite (`lms`) + `apps/lms/src/legacy-redirect.ts` |
-| Portal URLs | Teacher: `https://lms.<domain>/teacher` · Student: `https://lms.<domain>/student` · Admin: `https://lms.<domain>/admin` | `teacherUrl`, `studentPortalUrl`, `adminUrl` in `packages/infra/src/topology.ts` |
+| Unified LMS origin | `https://lms.<domain>` (`/login`, `/forgot-password`, `/reset-password`, `/verify-email`, `/pay/:token`, `/teacher/*`, `/student/*`, `/platform/*`) | Single Website.Vite (`lms`) `domain: { name: lmsHost, aliases: lmsAliases }` from `packages/infra/src/topology.ts` |
+| Legacy 301 aliases | `app.<domain>` → `https://lms.<domain>/teacher/*` (`/pay/*` and unified auth routes keep path; `/sw.js` and `/registerSW.js` serve 200 JS self-heal stubs in place); `student.<domain>` → `https://lms.<domain>/student/*`; `admin.<domain>` → `https://lms.<domain>/platform/*` | `lmsAliases` attached to Website.Vite (`lms`) + `apps/lms/src/legacy-redirect.ts` |
+| Portal URLs | Teacher: `https://lms.<domain>/teacher` · Student: `https://lms.<domain>/student` · Admin: `https://lms.<domain>/platform` | `teacherUrl`, `studentPortalUrl`, `adminUrl` in `packages/infra/src/topology.ts` |
 | API origin | `https://api.<domain>` | Worker `domain: api.<APP_DOMAIN>` |
 | `CORS_ORIGIN` (server binding) | `https://lms.<domain>` | default derived from `APP_DOMAIN`; an explicit value missing `lmsOrigin` fails the run |
 | `STUDENT_ORIGINS` (server binding) | `https://lms.<domain>` | default derived from `APP_DOMAIN`; an explicit value missing `lmsOrigin` fails the run |
@@ -60,7 +60,7 @@ different stages never overlap.
 **Never rehearse against the production or pilot D1 database.** The staging
 database is the only rehearsal target (see "Provision staging").
 
-Staging is the QC browser target: `https://staging.teacheros.io.vn` (landing), `https://profile.staging.teacheros.io.vn` (profile), `https://lms.staging.teacheros.io.vn` (unified LMS: `/login`, `/teacher`, `/student`, `/admin`, with 301 aliases `app/student/admin.staging.teacheros.io.vn`),
+Staging is the QC browser target: `https://staging.teacheros.io.vn` (landing), `https://profile.staging.teacheros.io.vn` (profile), `https://lms.staging.teacheros.io.vn` (unified LMS: `/login`, `/teacher`, `/student`, `/platform`, with 301 aliases `app/student/admin.staging.teacheros.io.vn`),
 and `https://api.staging.teacheros.io.vn` (API). It lives in the same
 Cloudflare zone but in its own Alchemy stage, with its own D1 database, its
 own `BETTER_AUTH_SECRET` value, and cookies scoped to
@@ -246,7 +246,7 @@ round-trip (throwaway unified-LMS sign-up via `Origin: https://lms.staging.teach
 poisoned by a prod-shaped parent-domain session cookie — the exact shape that
 broke QC sign-in before issue #125; unknown emails auto-classify as `student` even when `TEACHER_EMAILS` is set), a check that the removed PWA service
 worker's stubs (`/sw.js`, `/registerSW.js`) are served as JavaScript with
-network-first cache headers on both `lms.` and legacy `app.`, and `Smoke check LMS & legacy 301 redirects` verifying `200 text/html` on `/login` plus `301` redirects from `app.` (`/classes` → `/teacher/classes`, `/pay/smoke-token` → `/pay/smoke-token`), `student.` (`/schedule` → `/student/schedule`), and `admin.` (`/library/tests` → `/admin/library/tests`), as well as verifying the live `/student/` JS bundle embeds `VITE_STUDENT_PRACTICE_ENABLED` = `"true"` (while `deploy.yml` runs the mirror negative check ensuring prod `/student/` never leaks it). Throwaway smoke accounts are accepted junk rows
+network-first cache headers on both `lms.` and legacy `app.`, and `Smoke check LMS & legacy 301 redirects` verifying `200 text/html` on `/login` plus `301` redirects from `app.` (`/classes` → `/teacher/classes`, `/pay/smoke-token` → `/pay/smoke-token`), `student.` (`/schedule` → `/student/schedule`), and `admin.` (`/library/tests` → `/platform/library/tests`), the `302` from `/admin/*` to `/platform/*`, as well as verifying the live `/student/` JS bundle embeds `VITE_STUDENT_PRACTICE_ENABLED` = `"true"` (while `deploy.yml` runs the mirror negative check ensuring prod `/student/` never leaks it). Throwaway smoke accounts are accepted junk rows
 in the staging D1; prod deliberately gets no signup smoke. The manual
 "Provision staging" procedure below remains the path for first provisioning
 or destroy/recreate.
@@ -382,7 +382,14 @@ redeploy past the tag `rollback-floor-readyz`.
 Prefer `git revert` of the one bad release over redeploying an old commit:
 redeploying also removes every unrelated feature shipped after that commit.
 
-**Teacher interface (`/admin/teacher-ui`).** The simple interface is switched
+**Console address (`/platform`).** Builds released before the move serve the
+console at `/admin` and do not know `/platform`. After going back to one of
+them, `/admin` works at once, because the new build sends its redirects to
+`/platform` with `Cache-Control: no-store` and browsers keep no copy. Links and
+open tabs under `/platform` show the LMS "not found" page: open `/admin` (or
+`/login`) instead. Going forward again needs no action.
+
+**Teacher interface (`/platform/teacher-ui`).** The simple interface is switched
 per account in the database, so going back needs no deploy: switch the teacher
 to "Đầy đủ", or use "Tắt giao diện gọn cho tất cả", then have them reload. An
 open page keeps its interface until it is reloaded. The switch never changes
@@ -951,8 +958,9 @@ Tuition transfer matching (#320) uses standard SePay (`my.sepay.vn`) instead of 
 ## Admin console go-live (plan #413)
 
 Cổng quản trị Cô Mỹ Dạy Tiếng Anh (`apps/admin`) được mount tại
-`https://lms.<domain>/admin` (staging: `https://lms.staging.teacheros.io.vn/admin`;
-domain cũ `https://admin.<domain>` trả 301 sang `https://lms.<domain>/admin`;
+`https://lms.<domain>/platform` (staging: `https://lms.staging.teacheros.io.vn/platform`;
+domain cũ `https://admin.<domain>` trả 301 sang `https://lms.<domain>/platform`;
+địa chỉ cũ `https://lms.<domain>/admin/*` trả 302 sang cùng đường dẫn dưới `/platform`;
 dev cục bộ đi qua unified LMS port 8001 hoặc riêng 8004) và API của nó nằm ở `/api/admin` trên Worker API,
 ngoài kernel tree.
 
@@ -975,7 +983,7 @@ ngoài kernel tree.
    không ghi vào file `.env` cho production) rồi deploy.
 2. Người vận hành mở `https://lms.<domain>/login` và đăng nhập bằng **Google OAuth** với đúng email trong `ADMIN_EMAILS`; role `admin` được cấp tự động theo allowlist (trên unified origin, `POST /api/auth/sign-up/email` chặn `403 ROLE_SIGNUP_FORBIDDEN` đối với email thuộc `ADMIN_EMAILS`/`TEACHER_EMAILS` để chống đăng ký chiếm chỗ, và mọi email ngoài danh sách không thể nhận role admin).
 3. Đảm bảo tài khoản có `email_verified = 1` (Google OAuth xác thực sẵn) — `requireAdmin` đòi `email_verified` bên cạnh `role='admin'`.
-4. Smoke: đăng nhập tại `https://lms.<domain>/login` → tự điều hướng sang `https://lms.<domain>/admin`, shell hiện mục
+4. Smoke: đăng nhập tại `https://lms.<domain>/login` → tự điều hướng sang `https://lms.<domain>/platform`, shell hiện mục
    "Thư viện đề" và `GET /api/admin/me` trả 200.
 
 #### Đường B — Tài khoản Email/Mật khẩu không dùng Google OAuth (hoặc không có hộp thư nhận mail)
