@@ -570,6 +570,8 @@ export async function loadBatchViews(
 		string,
 		{ id: string; name: string; orgName: string }
 	>();
+	/** Lớp của trung tâm ngoài phạm vi trong một đợt gửi chung nhiều tổ chức. */
+	const hiddenClassIds = new Set<string>();
 	for (
 		let i = 0;
 		i < allTargetClassIds.length;
@@ -581,19 +583,21 @@ export async function loadBatchViews(
 				id: classTable.id,
 				name: classTable.name,
 				orgName: organization.name,
+				visible: sql<number>`${scope.visible(classTable.orgId)}`,
 			})
 			.from(classTable)
 			.innerJoin(organization, eq(classTable.orgId, organization.id))
-			.where(
-				and(inArray(classTable.id, slice), scope.visible(classTable.orgId)),
-			);
-		for (const cls of clsRows) {
-			classInfoMap.set(cls.id, cls);
+			.where(inArray(classTable.id, slice));
+		for (const { visible, ...cls } of clsRows) {
+			if (visible) classInfoMap.set(cls.id, cls);
+			else hiddenClassIds.add(cls.id);
 		}
 	}
 
 	return rows.map((r) => {
-		const targetClassIds = parseStringArray(r.batch.targetClassIdsJson);
+		const targetClassIds = parseStringArray(r.batch.targetClassIdsJson).filter(
+			(id) => !hiddenClassIds.has(id),
+		);
 		const targetClasses = targetClassIds
 			.map((id) => classInfoMap.get(id))
 			.filter((c): c is { id: string; name: string; orgName: string } =>

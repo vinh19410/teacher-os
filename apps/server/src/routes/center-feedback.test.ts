@@ -7,6 +7,7 @@ import {
 	type AdminFeedbackFormListItem,
 	type AdminFeedbackResponseListItem,
 	type AdminFeedbackRuleBatchCreateResponse,
+	type AdminFeedbackRuleView,
 	type AdminFeedbackSummaryResponse,
 	FEEDBACK_ERROR_CODES,
 } from "@teacher-os/api/feedback-contracts";
@@ -149,8 +150,9 @@ async function dispatch(
 	formId: string,
 	status: "pending" | "submitted",
 	manualBatchId: string | null = null,
+	triggerRuleId: string | null = null,
 ) {
-	const id = `${status}-${formId}-${side}`;
+	const id = `${status}-${formId}-${side}${triggerRuleId ? "-auto" : ""}`;
 	const submittedAt = status === "submitted" ? new Date(h.clock.now) : null;
 	const target = {
 		orgId: `org-${side}`,
@@ -163,6 +165,7 @@ async function dispatch(
 		id,
 		source: "manual",
 		manualBatchId,
+		triggerRuleId,
 		manualDedupeKey: `manual:${id}`,
 		status,
 		submittedAt,
@@ -188,6 +191,35 @@ async function dispatch(
 		questionLabelSnapshot: "Góp ý",
 		textValue: `Ý kiến ${side}`,
 		submittedAt,
+	});
+}
+
+/** Quy tắc của biểu mẫu dùng chung, trỏ tới một tổ chức hoặc toàn hệ thống. */
+async function addSharedRule(id: string, orgId: string | null) {
+	await h.db.insert(schema.feedbackTriggerRule).values({
+		id,
+		formId: "form-shared",
+		triggerType: "course_end",
+		scope: orgId ? "org" : "global",
+		orgId,
+		uniquenessKey: `key-${id}`,
+		effectiveFrom: new Date(0),
+		createdByUserId: "root",
+		createdByEmail: ADMIN_EMAIL,
+	});
+}
+
+/** Biểu mẫu chưa gửi cho ai nên xóa được. */
+async function addUnusedForm(side: Side) {
+	await h.db.insert(schema.feedbackForm).values({
+		id: `unused-${side}`,
+		orgId: `org-${side}`,
+		title: `Chưa gửi ${side}`,
+		status: "draft",
+		createdByUserId: "root",
+		createdByEmail: ADMIN_EMAIL,
+		updatedByUserId: "root",
+		updatedByEmail: ADMIN_EMAIL,
 	});
 }
 
@@ -419,6 +451,18 @@ describe("center A never reaches center B", () => {
 		expect(await rowsOutsideA()).toEqual(before);
 	});
 
+	test("an unused form can be deleted by its own center only", async () => {
+		await addUnusedForm("a");
+		await addUnusedForm("b");
+		const remove = (side: Side) =>
+			call("a", { method: "DELETE", path: `/forms/unused-${side}` });
+		expect((await remove("b")).status).toBe(404);
+		expect((await remove("a")).status).toBe(200);
+		const left = await h.db.select().from(schema.feedbackForm);
+		expect(left.map((row) => row.id)).toContain("unused-b");
+		expect(left.map((row) => row.id)).not.toContain("unused-a");
+	});
+
 	test("own form, but classes, students, filters or batches of B", async () => {
 		const before = await h.db.select().from(schema.feedbackDispatch);
 		const manual = (body: Record<string, unknown>) =>
@@ -565,6 +609,25 @@ describe("shared forms of the platform", () => {
 			expect(res.status, path).toBe(400);
 		}
 		expect(await rowsOutsideA()).toEqual(before);
+	});
+
+	test("a rule of a shared form is out of reach, even one aimed at the center", async () => {
+		await addSharedRule("rule-shared-org", "org-a");
+		await addSharedRule("rule-shared-all", null);
+		const before = await h.db.select().from(schema.feedbackTriggerRule);
+		for (const ruleId of ["rule-shared-org", "rule-shared-all"]) {
+			for (const method of ["PATCH", "DELETE"]) {
+				const res = await call("a", {
+					method,
+					path: `/rules/${ruleId}`,
+					body: method === "PATCH" ? { enabled: false } : undefined,
+				});
+				expect(res.status, `${method} ${ruleId}`).toBe(404);
+			}
+		}
+		expect(await h.db.select().from(schema.feedbackTriggerRule)).toEqual(
+			before,
+		);
 	});
 
 	test("lists published forms with the center's own numbers only", async () => {
@@ -842,6 +905,98 @@ describe("the platform console no longer sees centers", () => {
 			expect(await res.text(), key).not.toMatch(MARK.a);
 		}
 		expect(await snapshot()).toEqual(before);
+	});
+
+	test("an unused form of a center stays, and no form can be moved into one", async () => {
+		await addUnusedForm("a");
+		expect(
+			(await admin({ method: "DELETE", path: "/forms/unused-a" })).status,
+		).toBe(404);
+		for (const formId of ["form-legacy", "form-shared"]) {
+			const moved = await admin({
+				method: "PUT",
+				path: `/forms/${formId}`,
+				body: {
+					expectedVersion: 1,
+					orgId: "org-a",
+					title: "Chuyển",
+					allowSkip: true,
+					questions: [{ ...QUESTION, id: `q-${formId}` }],
+				},
+			});
+			expect(moved.status, formId).toBe(404);
+			expect(await code(moved)).toBe(FEEDBACK_ERROR_CODES.ORG_NOT_FOUND);
+		}
+	});
+
+	test("an old send or rule that spans organizations shows and touches the rest only", async () => {
+		await h.db.insert(schema.feedbackManualBatch).values({
+			id: "batch-mixed",
+			formId: "form-shared",
+			orgId: null,
+			targetType: "class",
+			targetClassIdsJson: JSON.stringify(["cls-a", "cls-legacy", "cls-gone"]),
+			triggeredByUserId: "root",
+			triggeredByEmail: ADMIN_EMAIL,
+		});
+		await addSharedRule("rule-shared-org", "org-a");
+		await addSharedRule("rule-shared-all", null);
+		for (const side of ["a", "legacy"] as const) {
+			await dispatch(side, "form-shared", "pending", "batch-mixed");
+			await dispatch(side, "form-shared", "submitted", null, "rule-shared-all");
+		}
+
+		const batches = (await (
+			await admin({ method: "GET", path: "/batches" })
+		).json()) as { items: AdminFeedbackBatchView[] };
+		expect(
+			batches.items.find((item) => item.id === "batch-mixed"),
+		).toMatchObject({
+			targetClassIds: ["cls-legacy", "cls-gone"],
+			targetClasses: [expect.objectContaining({ id: "cls-legacy" })],
+			pendingCount: 1,
+		});
+
+		const { rules } = (await (
+			await admin({ method: "GET", path: "/forms/form-shared/rules" })
+		).json()) as { rules: AdminFeedbackRuleView[] };
+		expect(rules.map((rule) => [rule.id, rule.triggeredCount])).toEqual([
+			["rule-shared-all", 1],
+		]);
+		const { form } = (await (
+			await admin({ method: "GET", path: "/forms/form-shared" })
+		).json()) as { form: AdminFeedbackFormDetail };
+		expect(form).toMatchObject({
+			activeRuleCount: 1,
+			responseCount: 2,
+			totalDispatches: 3,
+		});
+		for (const method of ["PATCH", "DELETE"]) {
+			const res = await admin({
+				method,
+				path: "/rules/rule-shared-org",
+				body: method === "PATCH" ? { enabled: false } : undefined,
+			});
+			expect(res.status, method).toBe(404);
+		}
+		const patched = await admin({
+			method: "PATCH",
+			path: "/rules/rule-shared-all",
+			body: { enabled: false },
+		});
+		expect(await patched.json()).toMatchObject({ rule: { triggeredCount: 1 } });
+
+		const cancelled = await admin({
+			method: "POST",
+			path: "/batches/batch-mixed/cancel",
+			body: {},
+		});
+		expect(await cancelled.json()).toMatchObject({ cancelledCount: 1 });
+		const [untouched] = await h.db
+			.select({ status: schema.feedbackDispatch.status })
+			.from(schema.feedbackDispatch)
+			.where(eq(schema.feedbackDispatch.id, "pending-form-shared-a"));
+		expect(untouched?.status).toBe("pending");
 	});
 
 	test("a shared form cannot get a single rule for a center either", async () => {

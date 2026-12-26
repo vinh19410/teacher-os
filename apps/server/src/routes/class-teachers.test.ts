@@ -93,7 +93,7 @@ async function suspend(userId: string, orgId = "org-a") {
 	return ((await res.json()) as { suspensionId: string }).suspensionId;
 }
 
-/** Ba bài đã nộp của `cls-a`: chờ chấm, đã chấm và loại tự chấm. */
+/** Bốn bài của `cls-a`: chờ chấm, đã chấm, loại tự chấm và chưa nộp. */
 async function addAttempts() {
 	await h.db.insert(schema.student).values({
 		id: "stu-a",
@@ -105,6 +105,7 @@ async function addAttempts() {
 		["waiting", "writing", false],
 		["graded", "writing", true],
 		["auto", "reading", false],
+		["open", "writing", false],
 	] as const) {
 		await h.db.insert(schema.assignmentPrompt).values({
 			id: `prm-${id}`,
@@ -132,7 +133,7 @@ async function addAttempts() {
 			assignmentId: `ca-${id}`,
 			studentId: "stu-a",
 			mode: "assignment",
-			status: "submitted",
+			status: id === "open" ? "in_progress" : "submitted",
 			questionsSnapshot: "[]",
 			submittedAt: new Date(h.clock.now),
 			...(graded
