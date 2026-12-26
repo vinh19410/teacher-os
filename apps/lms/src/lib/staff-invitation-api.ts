@@ -4,8 +4,11 @@ import {
 	type StaffInvitationAcceptResponse,
 	type StaffInvitationErrorCode,
 	type StaffInvitationLookupResponse,
+	staffInvitationAcceptResponseSchema,
+	staffInvitationLookupResponseSchema,
 } from "@teacher-os/api/center-contracts";
 import { env } from "@teacher-os/env/web";
+import type { z } from "zod";
 import { getServerUrl } from "@/lib/auth-client";
 
 const UNREACHABLE_MESSAGE =
@@ -38,7 +41,11 @@ function errorCodeOf(body: unknown): StaffInvitationErrorCode | null {
 	);
 }
 
-async function post<T>(action: "lookup" | "accept", token: string): Promise<T> {
+async function post<T>(
+	action: "lookup" | "accept",
+	token: string,
+	schema: z.ZodType<T>,
+): Promise<T> {
 	let response: Response;
 	let body: unknown;
 	try {
@@ -66,17 +73,19 @@ async function post<T>(action: "lookup" | "accept", token: string): Promise<T> {
 			seconds > 0 ? seconds : null,
 		);
 	}
-	return body as T;
+	const parsed = schema.safeParse(body);
+	if (!parsed.success) throw new StaffInvitationRequestError();
+	return parsed.data;
 }
 
 export function lookupStaffInvitation(
 	token: string,
 ): Promise<StaffInvitationLookupResponse> {
-	return post("lookup", token);
+	return post("lookup", token, staffInvitationLookupResponseSchema);
 }
 
 export function acceptStaffInvitation(
 	token: string,
 ): Promise<StaffInvitationAcceptResponse> {
-	return post("accept", token);
+	return post("accept", token, staffInvitationAcceptResponseSchema);
 }

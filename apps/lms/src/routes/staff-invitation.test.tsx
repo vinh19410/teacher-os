@@ -7,6 +7,7 @@ import {
 	type StaffInvitationState,
 } from "@teacher-os/api/center-contracts";
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
@@ -66,12 +67,15 @@ const NEXT_SIGN_IN = /hãy dùng Google với đúng email này.*«Quên mật k
 
 type Reply = { status: number; body: unknown; retryAfter?: number };
 
-let replies: Record<"lookup" | "accept", Array<Reply | "offline">>;
+let replies: Record<
+	"lookup" | "accept",
+	Array<Reply | "offline" | Promise<Reply>>
+>;
 const fetchMock = vi.fn(
 	async (input: RequestInfo | URL, init?: RequestInit) => {
 		const action = String(input).split("/").at(-1) as "lookup" | "accept";
 		const queue = replies[action];
-		const reply = queue.length > 1 ? queue.shift() : queue[0];
+		const reply = await (queue.length > 1 ? queue.shift() : queue[0]);
 		if (!reply) throw new Error(`unexpected ${action} ${init?.method}`);
 		if (reply === "offline") throw new TypeError("offline");
 		return new Response(JSON.stringify(reply.body), {
@@ -122,6 +126,15 @@ const accepted: Reply = {
 		signInMethodsCleared: true,
 	},
 };
+
+/** Câu trả lời chỉ tới khi test cho phép. */
+function later() {
+	let send: (reply: Reply) => void = () => {};
+	const reply = new Promise<Reply>((resolve) => {
+		send = resolve;
+	});
+	return { reply, send };
+}
 
 function openLink(token: string | null = TOKEN) {
 	window.history.replaceState(
@@ -395,4 +408,41 @@ describe("/staff-invitation", () => {
 		);
 		expect(window.location.hash).toBe("");
 	});
+
+	it.each([[{}], [[]], [null], [{ centerName: "Trung tâm Thử Nghiệm" }]])(
+		"offers a retry when a lookup answers 200 with %j",
+		async (body) => {
+			replies.lookup = [{ status: 200, body }, found("ready")];
+			openLink();
+			const retry = await screen.findByRole("button", { name: "Thử lại" });
+			expect(
+				screen.getByRole("heading", { name: "Chưa mở được lời mời" }),
+			).toBeTruthy();
+			expect(readStaffInvitationToken()).toBe(TOKEN);
+			fireEvent.click(retry);
+			expect(
+				await screen.findByRole("heading", {
+					name: "Lời mời vào Trung tâm Thử Nghiệm",
+				}),
+			).toBeTruthy();
+		},
+	);
+
+	it.each([[{}], [[]], [null]])(
+		"keeps the token and looks up again when accept answers 200 with %j",
+		async (body) => {
+			signIn();
+			replies.lookup = [found("ready")];
+			replies.accept = [{ status: 200, body }];
+			const { container } = openLink();
+			fireEvent.click(
+				await screen.findByRole("button", { name: "Nhận lời mời" }),
+			);
+			expect(await screen.findByText(/Chưa kết nối được/)).toBeTruthy();
+			await waitFor(() => expect(requestsTo("lookup")).toHaveLength(2));
+			expect(container.textContent).not.toContain("undefined");
+			expect(readStaffInvitationToken()).toBe(TOKEN);
+		},
+	);
+
 });
