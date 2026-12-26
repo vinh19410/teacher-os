@@ -23,6 +23,7 @@ import {
 	WeeklyReportSendAction,
 	WeeklyReportTab,
 } from "@/components/weekly-reports/weekly-report-tab";
+import { useClassScopeRedirect, useIsClassScoped } from "@/lib/class-scope";
 import { useData } from "@/lib/data-store";
 
 export function validateAnalyticsSearch(
@@ -52,6 +53,9 @@ function AnalyticsRoute() {
 	const search = Route.useSearch();
 	const navigate = useNavigate();
 	const { data } = useData();
+	const isClassScoped = useIsClassScoped();
+	// Báo cáo tuần gộp mọi lớp của trung tâm.
+	const refused = useClassScopeRedirect(isWeeklyReportSearch(search));
 	const activeTab: AnalyticsTab = isWeeklyReportSearch(search)
 		? "weekly-report"
 		: "question-types";
@@ -175,6 +179,8 @@ function AnalyticsRoute() {
 		});
 	};
 
+	if (refused) return null;
+
 	return (
 		<div className="min-w-0">
 			<PageHead
@@ -209,11 +215,15 @@ function AnalyticsRoute() {
 							label: "Thống kê dạng bài",
 							testId: "analytics-tab-question-types",
 						},
-						{
-							id: "weekly-report",
-							label: "Báo cáo email tuần",
-							testId: "analytics-tab-weekly-report",
-						},
+						...(isClassScoped
+							? []
+							: [
+									{
+										id: "weekly-report",
+										label: "Báo cáo email tuần",
+										testId: "analytics-tab-weekly-report",
+									},
+								]),
 					]}
 				/>
 			</div>

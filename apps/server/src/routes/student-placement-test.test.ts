@@ -971,7 +971,32 @@ describe("student portal placement test routes (#748)", () => {
 			"PLACEMENT_SUBMISSION_NOT_FOUND",
 		);
 
-		// class_teacher can inspect student placement submission
+		// class_teacher can inspect the submission of a student in an assigned class
+		await db.insert(schema.classTable).values({
+			id: "cls-ct-scope",
+			orgId: "org-1",
+			name: "IELTS 6.5",
+			level: "Band 6.5",
+			type: "ielts",
+			skills: "[]",
+			mode: "Online",
+			schedule: '{"days":[2],"start":"19:00","end":"20:30"}',
+			sessionsTotal: 12,
+			startDate: "2026-01-01",
+		});
+		await db.insert(schema.enrollment).values({
+			id: "enr-ct-scope",
+			orgId: "org-1",
+			classId: "cls-ct-scope",
+			studentId: "stu-hoa",
+			status: "active",
+		});
+		await db.insert(schema.classTeacherAssignment).values({
+			id: "cta-ct-scope",
+			orgId: "org-1",
+			classId: "cls-ct-scope",
+			userId: "u-ct1",
+		});
 		const ctGet = await app.request(
 			"/api/students/stu-hoa/placement-submission",
 			{ headers: { "x-test-user": "ct1" } },
@@ -1454,6 +1479,31 @@ describe("student portal placement test routes (#748)", () => {
 
 	test("POST /placement-test/submissions emits 1 in-app-only placement_submitted notification visible in inbox and markable as read", async () => {
 		await seedPublishedTest("org-1");
+		await db.insert(schema.classTable).values({
+			id: "cls-ct-scope",
+			orgId: "org-1",
+			name: "IELTS 6.5",
+			level: "Band 6.5",
+			type: "ielts",
+			skills: "[]",
+			mode: "Online",
+			schedule: '{"days":[2],"start":"19:00","end":"20:30"}',
+			sessionsTotal: 12,
+			startDate: "2026-01-01",
+		});
+		await db.insert(schema.enrollment).values({
+			id: "enr-ct-scope",
+			orgId: "org-1",
+			classId: "cls-ct-scope",
+			studentId: "stu-hoa",
+			status: "active",
+		});
+		await db.insert(schema.classTeacherAssignment).values({
+			id: "cta-ct-scope",
+			orgId: "org-1",
+			classId: "cls-ct-scope",
+			userId: "u-ct1",
+		});
 
 		const submitRes = await app.request(
 			"/api/student/placement-test/submissions",

@@ -174,6 +174,8 @@ describe("_auth route loaders (#960)", () => {
 			);
 		});
 
+		const qc = getAppQueryClient();
+		qc.setQueryData(kernelQueryKey, { viewer: { role: "teacher" } });
 		getLoader(AttendanceRouteDef)({
 			preload: false,
 			deps: { date: "2026-10-07" },
@@ -185,8 +187,17 @@ describe("_auth route loaders (#960)", () => {
 		});
 		getLoader(TemplatesRouteDef)({ preload: false });
 
-		const qc = getAppQueryClient();
 		await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(5));
 		expect(qc.getQueryState(messageTemplatesQueryKey)).toBeDefined();
+	});
+
+	it("notifications loader waits for the snapshot and never prefetches for a class teacher", async () => {
+		getLoader(NotificationsRouteDef)({ preload: false, deps: {} });
+		getAppQueryClient().setQueryData(kernelQueryKey, {
+			viewer: { role: "class_teacher", canAccessFinance: false },
+		});
+		getLoader(NotificationsRouteDef)({ preload: false, deps: {} });
+		await Promise.resolve();
+		expect(fetchSpy).not.toHaveBeenCalled();
 	});
 });

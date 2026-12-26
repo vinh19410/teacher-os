@@ -37,6 +37,7 @@ export function mapAssignmentTests(
 			position: part.position,
 			qStartOverride: part.qStartOverride ?? null,
 		})),
+		...(row.ownership ? { ownership: row.ownership } : {}),
 	}));
 }
 

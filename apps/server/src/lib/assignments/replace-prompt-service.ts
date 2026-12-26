@@ -35,6 +35,13 @@ import {
 } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../../app";
+import { isBankTestSql } from "../access/class-scope";
+import { deletedContentOwnerCleanup } from "../access/content-ownership";
+import {
+	findPrivatePrompts,
+	hasPrivatePromptSql,
+	privatePromptsFailure,
+} from "../access/private-prompts";
 import type { MediaStore } from "../media-store";
 import {
 	type AssignmentPromptMediaDeps,
@@ -177,6 +184,30 @@ export async function loadPromptUsage(
 	};
 }
 
+/**
+ * Bản nháp đang nằm ở một nơi dùng chung mà lệnh thay thế sẽ chuyển: Self Study
+ * Plan, hoặc bộ đề kho chung chưa có lượt làm.
+ */
+function movesSharedContentSql(orgId: string, promptId: string): SQL {
+	return sql`(
+		EXISTS (
+			SELECT 1 FROM ${studyPackItem} spi_s
+			WHERE spi_s.source_kind = 'org_prompt' AND spi_s.source_id = ${promptId}
+		)
+		OR EXISTS (
+			SELECT 1 FROM ${assignmentTestPart} tp_s
+			JOIN ${assignmentTest} t_s ON t_s.id = tp_s.test_id
+			WHERE tp_s.prompt_id = ${promptId}
+				AND t_s.org_id = ${orgId}
+				AND ${isBankTestSql(orgId, sql`t_s.id`)}
+				AND NOT EXISTS (
+					SELECT 1 FROM ${quizAttempt} qa_ts
+					WHERE qa_ts.org_id = ${orgId} AND qa_ts.test_id = t_s.id
+				)
+		)
+	)`;
+}
+
 function usageTotal(usage: AssignmentPromptUsage): number {
 	return (
 		usage.classAssignments.length + usage.tests.length + usage.studyPacks.length
@@ -277,6 +308,13 @@ async function checkReplaceable(
 			code: CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_OPTION_BANK_INVALID,
 		};
 	}
+	const privatePrompts = await findPrivatePrompts(
+		db,
+		orgId,
+		[replacement.id],
+		movesSharedContentSql(orgId, promptId),
+	);
+	if (privatePrompts.length > 0) return privatePromptsFailure(privatePrompts);
 	const inProgress = openAssignments.reduce(
 		(total, row) => total + row.inProgressCount,
 		0,
@@ -345,6 +383,10 @@ export async function replaceAssignmentPrompt(
 				AND qa_c.status <> 'submitted'
 				AND qa_c.student_id NOT LIKE 'demo-student:%'
 		) <= ${input.confirmedInProgressCount}
+		AND NOT (
+			${hasPrivatePromptSql(orgId, [replacement.id])}
+			AND ${movesSharedContentSql(orgId, promptId)}
+		)
 	)`;
 	const openAttemptIds = db
 		.select({ id: quizAttempt.id })
@@ -421,6 +463,7 @@ export async function replaceAssignmentPrompt(
 				id: assignmentPrompt.id,
 				audioKey: assignmentPrompt.audioKey,
 			}),
+		deletedContentOwnerCleanup(db, orgId, "prompt", promptId),
 	];
 
 	let results: unknown[];

@@ -4,6 +4,7 @@ import {
 	ASSIGNMENT_TEST_ERROR_CODES,
 	CLASS_ASSIGNMENT_ERROR_CODES,
 	CLASS_ERROR_CODES,
+	PRIVATE_PROMPTS_CODE,
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -62,6 +63,32 @@ describe("useKernelFormSubmit — 409 lock messages (#630)", () => {
 
 	afterEach(() => {
 		cleanup();
+	});
+
+	it("names the private prompts behind a refusal and reloads their state", async () => {
+		dataFixture.dispatch.mockResolvedValue({
+			kind: "definite-failure",
+			status: 409,
+			error: new HttpError(409, "refused", {
+				code: PRIVATE_PROMPTS_CODE,
+				privatePrompts: {
+					error: "Hãy chia sẻ các đề đó trước.",
+					code: PRIVATE_PROMPTS_CODE,
+					privatePrompts: [
+						{ id: "p-1", title: "Đề A" },
+						{ id: "p-2", title: "Đề B" },
+					],
+				},
+			}),
+		});
+		const { run } = renderHarness();
+
+		await run();
+
+		expect(screen.getByTestId("error").textContent).toBe(
+			"Hãy chia sẻ các đề đó trước. Đề cần chia sẻ: “Đề A”, “Đề B”.",
+		);
+		expect(dataFixture.refresh).toHaveBeenCalledTimes(1);
 	});
 
 	it("shows the dedicated content-lock message for PROMPT_CONTENT_LOCKED and keeps failureError.code", async () => {

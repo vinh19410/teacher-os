@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	createFileRoute,
 	useNavigate,
@@ -25,6 +25,7 @@ import {
 	Upload,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { ShareToBankButton } from "@/components/content/share-to-bank-button";
 import {
 	DeleteDialog,
 	type DeleteTarget,
@@ -49,7 +50,13 @@ import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
 import { inputCls } from "@/components/ui/field";
 import { PageHead } from "@/components/ui/page-head";
+import { useIsClassScoped } from "@/lib/class-scope";
 import { cn } from "@/lib/cn";
+import {
+	contentOwnershipLabel,
+	contentReadOnlyReason,
+	isLockedOwnContent,
+} from "@/lib/content-ownership";
 import { flattenFolderTree, folderPath } from "@/lib/material-folders";
 import { getAppQueryClient } from "@/lib/query-client";
 import {
@@ -57,6 +64,7 @@ import {
 	fetchMaterials,
 	materialFoldersQueryKey,
 	materialListQueryKey,
+	materialsAllQueryKey,
 	useCanWriteMaterials,
 } from "@/lib/repos/materials";
 
@@ -160,10 +168,21 @@ function MaterialsRoute() {
 	const lastEmittedQuery = useRef(query);
 	const [dialog, setDialog] = useState<DialogState>(null);
 	const canWrite = useCanWriteMaterials();
+	const isClassScoped = useIsClassScoped();
+	const queryClient = useQueryClient();
+	const canEditItem = (item: MaterialView) =>
+		canWrite || item.ownership?.canEdit === true;
+	const dialogAllowed =
+		dialog === null ||
+		canWrite ||
+		(dialog.type === "edit" && canEditItem(dialog.item)) ||
+		(dialog.type === "delete" &&
+			dialog.target.type === "material" &&
+			canEditItem(dialog.target.item));
 
 	useEffect(() => {
-		if (!canWrite) setDialog(null);
-	}, [canWrite]);
+		if (!dialogAllowed) setDialog(null);
+	}, [dialogAllowed]);
 
 	const foldersQuery = useQuery({
 		queryKey: materialFoldersQueryKey,
@@ -248,7 +267,11 @@ function MaterialsRoute() {
 		<div className="min-w-0">
 			<PageHead
 				title="Tài liệu"
-				lead="Ngân hàng tài liệu dùng chung của trung tâm: file, liên kết, audio/video. Gắn vào buổi học từ trang lớp."
+				lead={
+					isClassScoped
+						? "Tài liệu dùng chung của trung tâm và tài liệu của lớp bạn. Thêm tài liệu mới ở trang lớp hoặc trong buổi học."
+						: "Ngân hàng tài liệu dùng chung của trung tâm: file, liên kết, audio/video. Gắn vào buổi học từ trang lớp."
+				}
 				action={
 					canWrite ? (
 						<>
@@ -421,6 +444,7 @@ function MaterialsRoute() {
 										? folderPath(folders, item.folderId)
 										: null;
 								const classUsage = item.classUsageCount ?? 0;
+								const ownershipLabel = contentOwnershipLabel(item.ownership);
 								return (
 									<MaterialItem
 										key={item.id}
@@ -451,12 +475,26 @@ function MaterialsRoute() {
 												{item.usageCount === 0 && classUsage === 0 && (
 													<span>Chưa dùng ở buổi nào</span>
 												)}
+												{ownershipLabel && <span>{ownershipLabel}</span>}
+												{isLockedOwnContent(item) && (
+													<span>{contentReadOnlyReason(item.ownership)}</span>
+												)}
 											</>
 										}
 										actions={
 											<>
 												<MaterialOpenActions item={item} />
-												{canWrite && (
+												<ShareToBankButton
+													kind="material"
+													item={item}
+													compact
+													onShared={() =>
+														queryClient.invalidateQueries({
+															queryKey: materialsAllQueryKey,
+														})
+													}
+												/>
+												{canEditItem(item) && (
 													<>
 														<Button
 															variant="ghost"
@@ -517,14 +555,14 @@ function MaterialsRoute() {
 					onClose={() => setDialog(null)}
 				/>
 			)}
-			{canWrite && dialog?.type === "edit" && (
+			{dialogAllowed && dialog?.type === "edit" && (
 				<EditMaterialDialog
 					item={dialog.item}
 					folders={folders}
 					onClose={() => setDialog(null)}
 				/>
 			)}
-			{canWrite && dialog?.type === "delete" && (
+			{dialogAllowed && dialog?.type === "delete" && (
 				<DeleteDialog
 					target={dialog.target}
 					onClose={() => setDialog(null)}

@@ -306,5 +306,8 @@ test("AC-003 Scenario 2: thành viên role ta và class_teacher bị chặn 403 
 		},
 	});
 	expect(ctCreateRes.status()).toBe(403);
-	expect(await ctCreateRes.json()).toEqual({ error: "finance-forbidden" });
+	expect(await ctCreateRes.json()).toEqual({
+		error: "forbidden",
+		code: "CLASS_SCOPE_FORBIDDEN",
+	});
 });

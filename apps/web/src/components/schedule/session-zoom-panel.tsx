@@ -35,6 +35,11 @@ import {
 	syncSessionRecording,
 	updateSessionRecording,
 } from "@/lib/repos/zoom-meeting";
+import { useViewerRole } from "@/lib/viewer-role";
+import {
+	outOfScopeLiveHint,
+	sessionZoomResetCopy,
+} from "@/lib/zoom-reset-copy";
 
 function mapSessionResetError(err: unknown): string {
 	if (isHttpError(err)) {
@@ -99,6 +104,7 @@ export function SessionZoomPanel({
 	onRefreshed: () => Promise<boolean>;
 }) {
 	const confirmPanelId = useId();
+	const resetCopy = sessionZoomResetCopy(useViewerRole());
 	const [creatingZoom, setCreatingZoom] = useState(false);
 	const [syncingRec, setSyncingRec] = useState(false);
 	const [editingRec, setEditingRec] = useState(false);
@@ -113,6 +119,7 @@ export function SessionZoomPanel({
 		mode: "blocked" | "unsupported";
 	} | null>(null);
 	const [resetWarning, setResetWarning] = useState<string | null>(null);
+	const [liveHint, setLiveHint] = useState<string | null>(null);
 	const [overrideJoinUrl, setOverrideJoinUrl] = useState<string | null>(null);
 
 	const resetTriggerRef = useRef<HTMLButtonElement>(null);
@@ -152,6 +159,7 @@ export function SessionZoomPanel({
 		setResetError(null);
 		setClipboardFallback(null);
 		setResetWarning(null);
+		setLiveHint(null);
 		setOverrideJoinUrl(null);
 	}, [classId, dateISO]);
 
@@ -279,6 +287,7 @@ export function SessionZoomPanel({
 				res.warning?.trim() ||
 				(res.warnings?.filter(Boolean).join(" ").trim() ?? "");
 			setResetWarning(warningText || null);
+			setLiveHint(outOfScopeLiveHint(res.outOfScopeLiveCount));
 
 			const copyRes = await copyTextToClipboard(res.joinUrl);
 			if (
@@ -478,7 +487,7 @@ export function SessionZoomPanel({
 								data-testid="session-zoom-reset-btn"
 								aria-expanded={confirmingReset}
 								aria-controls={confirmingReset ? confirmPanelId : undefined}
-								title="Kết thúc mọi phòng Zoom đang chạy và tạo lại link mới cho buổi học này"
+								title={resetCopy.buttonTitle}
 								disabled={creatingZoom || resettingZoom}
 								onClick={handleOpenResetConfirm}
 							>
@@ -515,7 +524,7 @@ export function SessionZoomPanel({
 									data-testid="session-zoom-reset-btn"
 									aria-expanded={confirmingReset}
 									aria-controls={confirmingReset ? confirmPanelId : undefined}
-									title="Kết thúc mọi phòng Zoom đang chạy và tạo lại link mới cho buổi học này"
+									title={resetCopy.buttonTitle}
 									disabled={creatingZoom || resettingZoom}
 									onClick={handleOpenResetConfirm}
 								>
@@ -537,12 +546,12 @@ export function SessionZoomPanel({
 						className="space-y-2 rounded-md border border-destructive/40 bg-muted/50 p-3"
 					>
 						<p className="font-medium text-foreground text-xs">
-							Kết thúc mọi phòng Zoom đang chạy và tạo lại link mới?
+							{resetCopy.question}
 						</p>
 						<p className="text-muted-foreground text-xs">
 							{effectiveJoinUrl
-								? "Hệ thống sẽ đóng toàn bộ phòng Zoom đang hoạt động, tạo phòng mới cho buổi học này và sao chép link mới. Link cũ của buổi sẽ bị thay thế."
-								: "Hệ thống sẽ đóng toàn bộ phòng Zoom đang hoạt động, tạo phòng mới cho buổi học này và sao chép link mới."}
+								? `${resetCopy.effect} Link cũ của buổi sẽ bị thay thế.`
+								: resetCopy.effect}
 						</p>
 						{resetError && (
 							<p
@@ -632,6 +641,16 @@ export function SessionZoomPanel({
 							</Button>
 						</div>
 					</div>
+				)}
+
+				{liveHint && !isInactive && (
+					<p
+						role="status"
+						data-testid="session-zoom-out-of-scope-hint"
+						className="text-muted-foreground text-xs"
+					>
+						{liveHint}
+					</p>
 				)}
 
 				{resetWarning && !isInactive && (

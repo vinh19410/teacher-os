@@ -306,29 +306,49 @@ export function canReviewGrade(role: string | null | undefined): boolean {
 }
 
 /**
- * #646: vai trò đọc/ghi Ngân hàng tài liệu & tài liệu buổi học — tách độc lập
+ * `class_teacher` là vai trò duy nhất chỉ được làm việc trong các lớp được
+ * phân công. Server chặn mọi route chưa khai báo phạm vi cho vai trò này; giao
+ * diện dùng helper để biết khi nào phải ẩn thao tác cấp trung tâm.
+ */
+export const CLASS_SCOPED_ROLE = "class_teacher";
+
+export function isClassScopedRole(role: string | null | undefined): boolean {
+	return role === CLASS_SCOPED_ROLE;
+}
+
+/**
+ * #646: vai trò đọc/ghi Ngân hàng tài liệu và tài liệu gắn lớp — tách độc lập
  * hoàn toàn khỏi `GRADING_*` để thay đổi chính sách chấm bài không làm trôi
  * quyền học liệu:
- * - `canWriteMaterials`: `teacher`, `owner`, `admin`, `class_teacher`.
+ * - `canWriteMaterials`: sửa kho gốc của trung tâm (thư mục, thêm, sửa, xóa) —
+ *   `teacher`, `owner`, `admin`.
+ * - `canWriteClassMaterials`: gắn, gỡ, thêm tài liệu cho lớp và buổi học — các
+ *   vai trên + `class_teacher` (server giới hạn trong lớp được phân công).
  * - `canReadMaterials`: các vai trên + `ta` (chỉ đọc/mở/chọn từ ngân hàng).
  */
-export const MATERIAL_WRITE_ROLES = [
-	"teacher",
-	"owner",
-	"admin",
+export const MATERIAL_WRITE_ROLES = ["teacher", "owner", "admin"] as const;
+export const CLASS_MATERIAL_WRITE_ROLES = [
+	...MATERIAL_WRITE_ROLES,
 	"class_teacher",
 ] as const;
-export const MATERIAL_READ_ROLES = [...MATERIAL_WRITE_ROLES, "ta"] as const;
+export const MATERIAL_READ_ROLES = [
+	...CLASS_MATERIAL_WRITE_ROLES,
+	"ta",
+] as const;
 
 const MATERIAL_WRITE_ROLE_MAP: Record<string, true> = {
 	teacher: true,
 	owner: true,
 	admin: true,
+};
+
+const CLASS_MATERIAL_WRITE_ROLE_MAP: Record<string, true> = {
+	...MATERIAL_WRITE_ROLE_MAP,
 	class_teacher: true,
 };
 
 const MATERIAL_READ_ROLE_MAP: Record<string, true> = {
-	...MATERIAL_WRITE_ROLE_MAP,
+	...CLASS_MATERIAL_WRITE_ROLE_MAP,
 	ta: true,
 };
 
@@ -336,20 +356,30 @@ export function canWriteMaterials(role: string | null | undefined): boolean {
 	return typeof role === "string" && MATERIAL_WRITE_ROLE_MAP[role] === true;
 }
 
+export function canWriteClassMaterials(
+	role: string | null | undefined,
+): boolean {
+	return (
+		typeof role === "string" && CLASS_MATERIAL_WRITE_ROLE_MAP[role] === true
+	);
+}
+
 export function canReadMaterials(role: string | null | undefined): boolean {
 	return typeof role === "string" && MATERIAL_READ_ROLE_MAP[role] === true;
 }
 
 /**
- * #694: vai trò chuyển trạng thái lớp (Tạm dừng ↔ Đang học) — theo chuẩn
- * `MATERIAL_WRITE_ROLES` (`teacher`, `owner`, `admin`, `class_teacher`); `ta` bị
- * chặn `403`. Khác với wrapper ở `kernel.ts` (giữ `role === undefined` cho test
+ * #694: vai trò quản lý lớp ở cấp trung tâm — tạo, tạm dừng, chốt khai giảng,
+ * đổi lịch gốc, ghi danh và gỡ ghi danh, thay giáo trình: `teacher`, `owner`,
+ * `admin`. Khác với wrapper ở `kernel.ts` (giữ `role === undefined` cho test
  * harness), helper trong `@teacher-os/auth` luôn fail-closed.
  */
-export const CLASS_STATUS_MANAGE_ROLES = MATERIAL_WRITE_ROLES;
+export const CLASS_STATUS_MANAGE_ROLES = ["teacher", "owner", "admin"] as const;
 
 const CLASS_STATUS_MANAGE_ROLE_MAP: Record<string, true> = {
-	...MATERIAL_WRITE_ROLE_MAP,
+	teacher: true,
+	owner: true,
+	admin: true,
 };
 
 export function canManageClassStatus(role: string | null | undefined): boolean {
@@ -359,10 +389,35 @@ export function canManageClassStatus(role: string | null | undefined): boolean {
 }
 
 /**
+ * Vai trò xếp buổi của một lớp đã có: dời, hủy, thêm, sắp xếp buổi, điểm danh
+ * và đồng bộ buổi theo giáo trình của chính lớp đó. Tách khỏi
+ * `canManageClassStatus` để `class_teacher` dạy được lớp mình mà không quản lý
+ * lớp; `ta` vẫn bị chặn.
+ */
+export const CLASS_SESSION_MANAGE_ROLES = [
+	...CLASS_STATUS_MANAGE_ROLES,
+	"class_teacher",
+] as const;
+
+const CLASS_SESSION_MANAGE_ROLE_MAP: Record<string, true> = {
+	...CLASS_STATUS_MANAGE_ROLE_MAP,
+	class_teacher: true,
+};
+
+export function canManageClassSessions(
+	role: string | null | undefined,
+): boolean {
+	return (
+		typeof role === "string" && CLASS_SESSION_MANAGE_ROLE_MAP[role] === true
+	);
+}
+
+/**
  * Vai trò đọc/ghi Ngân hàng mẫu tin nhắn — tách độc lập khỏi `MATERIAL_*`
  * và `GRADING_*`:
- * - `canWriteMessageTemplates`: `teacher`, `owner`, `admin`, `class_teacher`.
- * - `canReadMessageTemplates`: các vai trên + `ta` (chỉ xem và sao chép).
+ * - `canWriteMessageTemplates`: `teacher`, `owner`, `admin`.
+ * - `canReadMessageTemplates`: các vai trên + `class_teacher`, `ta` (chỉ xem và
+ *   sao chép để gửi).
  * Lưu ý: quyền xem/ghi nhóm mẫu `tuition` vẫn chịu ràng buộc riêng bởi
  * `canAccessFinance(role)` (TOS-17).
  */
@@ -370,10 +425,10 @@ export const MESSAGE_TEMPLATE_WRITE_ROLES = [
 	"teacher",
 	"owner",
 	"admin",
-	"class_teacher",
 ] as const;
 export const MESSAGE_TEMPLATE_READ_ROLES = [
 	...MESSAGE_TEMPLATE_WRITE_ROLES,
+	"class_teacher",
 	"ta",
 ] as const;
 
@@ -381,11 +436,11 @@ const MESSAGE_TEMPLATE_WRITE_ROLE_MAP: Record<string, true> = {
 	teacher: true,
 	owner: true,
 	admin: true,
-	class_teacher: true,
 };
 
 const MESSAGE_TEMPLATE_READ_ROLE_MAP: Record<string, true> = {
 	...MESSAGE_TEMPLATE_WRITE_ROLE_MAP,
+	class_teacher: true,
 	ta: true,
 };
 
@@ -435,8 +490,9 @@ export function canReadAnalytics(role: string | null | undefined): boolean {
  * Hai allowlist độc lập, fail-closed theo chuẩn TOS-17:
  * - `canManageWeeklyReports`: chỉ `owner`, `teacher`, `admin` được sửa email
  *   đích, bật/tắt cron, gửi ngay, xem lịch sử gửi và retry.
- * - `canReadWeeklyReports`: các vai trên + `class_teacher`, `ta` (chỉ xem cấu
- *   hình không kèm email đích và xem trước báo cáo học thuật).
+ * - `canReadWeeklyReports`: các vai trên + `ta` (chỉ xem cấu hình không kèm
+ *   email đích và xem trước báo cáo học thuật). Báo cáo gộp mọi lớp của trung
+ *   tâm nên `class_teacher` không đọc được.
  */
 export const WEEKLY_REPORT_MANAGE_ROLES = [
 	"owner",
@@ -448,7 +504,6 @@ export const WEEKLY_REPORT_READ_ROLES = [
 	"owner",
 	"teacher",
 	"admin",
-	"class_teacher",
 	"ta",
 ] as const;
 
@@ -462,7 +517,6 @@ const WEEKLY_REPORT_READ_ROLE_MAP: Record<string, true> = {
 	owner: true,
 	teacher: true,
 	admin: true,
-	class_teacher: true,
 	ta: true,
 };
 
@@ -479,11 +533,10 @@ export function canReadWeeklyReports(role: string | null | undefined): boolean {
 }
 
 /**
- * Vai trò được force-end toàn bộ meeting Zoom đang chạy và tạo lại phòng mới
- * (tác động phá hủy live session toàn pool Zoom Pro của tổ chức).
- * Allowlist độc lập, fail-closed: chỉ `teacher`, `owner`, `admin`,
- * `class_teacher`; `ta`, `student`, `null`, `undefined`, `""` và mọi giá trị
- * lạ đều bị chặn (`false`).
+ * Vai trò tạo lại phòng Zoom của một buổi học. Allowlist độc lập, fail-closed:
+ * chỉ `teacher`, `owner`, `admin`, `class_teacher`; `ta`, `student`, `null`,
+ * `undefined`, `""` và mọi giá trị lạ đều bị chặn (`false`). Với
+ * `class_teacher`, server chỉ kết thúc phòng đã ghim của buổi đó.
  */
 export const ZOOM_MANAGE_ROLES = [
 	"teacher",
@@ -503,4 +556,55 @@ export function canManageZoomMeetings(
 	role: string | null | undefined,
 ): boolean {
 	return typeof role === "string" && ZOOM_MANAGE_ROLE_MAP[role] === true;
+}
+
+/**
+ * Vai trò được đặt lại phòng Zoom khẩn cấp ở cấp trung tâm (kết thúc các phòng
+ * đang chạy rồi tạo phòng mới không gắn buổi học): `teacher`, `owner`, `admin`.
+ */
+export const ZOOM_POOL_RESET_ROLES = ["teacher", "owner", "admin"] as const;
+
+const ZOOM_POOL_RESET_ROLE_MAP: Record<string, true> = {
+	teacher: true,
+	owner: true,
+	admin: true,
+};
+
+export function canResetZoomPool(role: string | null | undefined): boolean {
+	return typeof role === "string" && ZOOM_POOL_RESET_ROLE_MAP[role] === true;
+}
+
+/**
+ * Vai trò được tạo và dùng token MCP: `teacher`, `owner`, `admin`. MCP làm việc
+ * trên dữ liệu cả trung tâm nên `class_teacher` và `ta` bị chặn ở cả bước cấp
+ * lẫn bước dùng token, kể cả token tạo trước khi đổi vai trò.
+ */
+export const MCP_ROLES = ["teacher", "owner", "admin"] as const;
+
+const MCP_ROLE_MAP: Record<string, true> = {
+	teacher: true,
+	owner: true,
+	admin: true,
+};
+
+export function canUseMcp(role: string | null | undefined): boolean {
+	return typeof role === "string" && MCP_ROLE_MAP[role] === true;
+}
+
+/**
+ * Vai trò quản lý kho chung của trung tâm và chọn nội dung riêng của giáo viên
+ * để đưa vào kho: `teacher`, `owner`, `admin`.
+ */
+export const CONTENT_BANK_MANAGE_ROLES = ["teacher", "owner", "admin"] as const;
+
+const CONTENT_BANK_MANAGE_ROLE_MAP: Record<string, true> = {
+	teacher: true,
+	owner: true,
+	admin: true,
+};
+
+export function canManageContentBank(role: string | null | undefined): boolean {
+	return (
+		typeof role === "string" && CONTENT_BANK_MANAGE_ROLE_MAP[role] === true
+	);
 }

@@ -3,7 +3,7 @@ import {
 	MCP_TOKEN_MAX_ACTIVE,
 	mcpTokenCreateSchema,
 } from "@teacher-os/api/mcp-token-contracts";
-import { canPublishGrade } from "@teacher-os/auth/role";
+import { canUseMcp } from "@teacher-os/auth/role";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../app";
@@ -28,7 +28,7 @@ export function mcpTokenRoutes(deps: { getDb(): Db; now?: () => Date }) {
 		if (!ctx) {
 			return { ok: false, response: c.json({ error: "unauthorized" }, 401) };
 		}
-		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+		if (ctx.role !== undefined && !canUseMcp(ctx.role)) {
 			return {
 				ok: false,
 				response: c.json({ error: "forbidden", code: "FORBIDDEN" }, 403),

@@ -21,6 +21,8 @@ import { Field, Input } from "@/components/ui/field";
 import { PageHead } from "@/components/ui/page-head";
 import { SectionLabel } from "@/components/ui/section-label";
 import { authClient } from "@/lib/auth-client";
+import { useIsClassScoped } from "@/lib/class-scope";
+import { cn } from "@/lib/cn";
 
 export const Route = createFileRoute("/_auth/profile")({
 	// Raw passthrough like the schedule route: better-auth appends
@@ -45,6 +47,8 @@ function ProfileRoute() {
 	const { session } = useRouteContext({ from: "/_auth" });
 	const navigate = useNavigate();
 	const { error: oauthError } = Route.useSearch();
+	// Tài khoản ngân hàng và token MCP thuộc về cả trung tâm.
+	const showCenterSettings = !useIsClassScoped();
 
 	useEffect(() => {
 		if (!oauthError) return;
@@ -66,18 +70,31 @@ function ProfileRoute() {
 		<div>
 			<PageHead
 				title="Hồ sơ"
-				lead="Tên hiển thị, ảnh đại diện, liên kết Google, tài khoản ngân hàng nhận học phí và kết nối MCP (Claude Desktop & Antigravity)."
+				lead={
+					showCenterSettings
+						? "Tên hiển thị, ảnh đại diện, liên kết Google, tài khoản ngân hàng nhận học phí và kết nối MCP (Claude Desktop & Antigravity)."
+						: "Tên hiển thị, ảnh đại diện và liên kết Google."
+				}
 			/>
-			<div className="grid gap-5 max-lg:flex max-lg:flex-col lg:grid-cols-[1.4fr_1fr]">
+			<div
+				className={cn(
+					"grid gap-5",
+					showCenterSettings
+						? "max-lg:flex max-lg:flex-col lg:grid-cols-[1.4fr_1fr]"
+						: "max-w-3xl",
+				)}
+			>
 				<div className="flex min-w-0 flex-col gap-5">
 					<ProfileForm user={user} />
 					<AvatarSection user={user} />
 					<GoogleLinkCard />
 				</div>
-				<div className="flex w-full min-w-0 flex-col gap-5 self-start">
-					<BankLinkPanel />
-					<McpTokenCard />
-				</div>
+				{showCenterSettings && (
+					<div className="flex w-full min-w-0 flex-col gap-5 self-start">
+						<BankLinkPanel />
+						<McpTokenCard />
+					</div>
+				)}
 			</div>
 		</div>
 	);

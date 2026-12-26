@@ -16,6 +16,12 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../app";
+import {
+	failureBody,
+	findPrivatePrompts,
+	type PrivatePromptsFailure,
+	privatePromptsFailure,
+} from "../lib/access/private-prompts";
 import type { MediaStore } from "../lib/media-store";
 import {
 	assignStudyPackToClass,
@@ -33,6 +39,7 @@ import {
 	loadStudyPackItemDetail,
 	loadStudyPackItemWithAudio,
 	loadStudyPackSummaries,
+	type StudyPackItemSourceRef,
 	validateStudyPackItems,
 } from "../lib/study-pack-clone";
 
@@ -81,6 +88,22 @@ export function studyPackRoutes(deps: {
 			return { ok: false, response: c.json({ error: "invalid body" }, 400) };
 		}
 		return { ok: true, data: parsed.data };
+	}
+
+	/** Self Study Plan là nội dung chung nên không nhận đề riêng. */
+	async function findPrivatePackPrompts(
+		db: Db,
+		orgId: string,
+		items: readonly StudyPackItemSourceRef[],
+	): Promise<PrivatePromptsFailure | null> {
+		const found = await findPrivatePrompts(
+			db,
+			orgId,
+			items.flatMap((item) =>
+				item.sourceKind === "org_prompt" ? [item.sourceId] : [],
+			),
+		);
+		return found.length > 0 ? privatePromptsFailure(found) : null;
 	}
 
 	routes.get("/study-packs", async (c) => {
@@ -232,6 +255,14 @@ export function studyPackRoutes(deps: {
 		if (!valid.ok) {
 			return c.json({ error: valid.error }, valid.status);
 		}
+		const privatePrompts = await findPrivatePackPrompts(
+			db,
+			ctx.orgId,
+			body.data.items,
+		);
+		if (privatePrompts) {
+			return c.json(failureBody(privatePrompts), privatePrompts.status);
+		}
 
 		const packId = crypto.randomUUID();
 		const now = new Date();
@@ -289,6 +320,14 @@ export function studyPackRoutes(deps: {
 		const valid = await validateStudyPackItems(db, ctx.orgId, body.data.items);
 		if (!valid.ok) {
 			return c.json({ error: valid.error }, valid.status);
+		}
+		const privatePrompts = await findPrivatePackPrompts(
+			db,
+			ctx.orgId,
+			body.data.items,
+		);
+		if (privatePrompts) {
+			return c.json(failureBody(privatePrompts), privatePrompts.status);
 		}
 
 		const existingItemRows = await db

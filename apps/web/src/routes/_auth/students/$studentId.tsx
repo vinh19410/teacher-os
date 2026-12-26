@@ -15,6 +15,7 @@ import {
 	normalizeObjectiveScore,
 } from "@teacher-os/api/lib/objective-score";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
+import { isClassScopedRole } from "@teacher-os/auth/role";
 import {
 	BackButtonIcon,
 	backButtonVariants,
@@ -37,6 +38,7 @@ import {
 import { StatusTag } from "@/components/assignments/status-tag";
 import { PlacementSubmissionPanel } from "@/components/leads/placement-submission-panel";
 import { CreateReportModal } from "@/components/modals/create-report-modal";
+import { PaymentStatusBadge } from "@/components/students/payment-status-badge";
 import { TemplateComposerModal } from "@/components/templates/template-composer-modal";
 import { InvoiceStatusCell } from "@/components/tuition/invoice-status-cell";
 import { StudentTuitionSummary } from "@/components/tuition/student-tuition-summary";
@@ -325,6 +327,14 @@ function StudentDetailRoute() {
 	const todayVN = vietnamTodayISO(new Date(nowMs));
 	const studentClasses = classesByStudent(data, studentId);
 	const canAccessFinance = data.viewer?.canAccessFinance ?? true;
+	const isClassScoped = isClassScopedRole(data.viewer?.role);
+	// Giáo viên đứng lớp chỉ biết đã đóng hay chưa; nhãn đó nằm cạnh tên lớp.
+	const activeTab = isClassScoped && tab === "tuition" ? "profile" : tab;
+	const paymentStatusByClass = new Map(
+		data.enrollments
+			.filter((e) => e.studentId === studentId && e.status !== "removed")
+			.map((e) => [e.classId, e.paymentStatus]),
+	);
 	const defaultClassId =
 		studentClasses.find(
 			(c) => c.status === "active" && c.enrollmentStatus === "active",
@@ -440,7 +450,7 @@ function StudentDetailRoute() {
 				tabs={[
 					{ id: "profile", label: "Hồ sơ" },
 					{ id: "history", label: "Lịch sử buổi" },
-					{ id: "tuition", label: "Học phí" },
+					...(isClassScoped ? [] : [{ id: "tuition", label: "Học phí" }]),
 					{ id: "assign", label: "Bài tập" },
 					{
 						id: "stats",
@@ -448,11 +458,11 @@ function StudentDetailRoute() {
 						testId: "student-tab-stats",
 					},
 				]}
-				active={tab}
+				active={activeTab}
 				onChange={handleTabChange}
 			/>
 
-			{tab === "profile" && (
+			{activeTab === "profile" && (
 				<div className="flex flex-col gap-5">
 					<div className="grid grid-cols-2 gap-5 max-app:grid-cols-1">
 						<Card variant="white">
@@ -489,6 +499,13 @@ function StudentDetailRoute() {
 											<div className="mt-1 text-muted-foreground text-xs">
 												{classMeta(c)}
 											</div>
+											{paymentStatusByClass.get(c.id) && (
+												<div className="mt-1.5">
+													<PaymentStatusBadge
+														status={paymentStatusByClass.get(c.id)}
+													/>
+												</div>
+											)}
 										</div>
 									))}
 								</div>
@@ -568,7 +585,7 @@ function StudentDetailRoute() {
 				</div>
 			)}
 
-			{tab === "history" && (
+			{activeTab === "history" && (
 				<Card variant="white" className="p-0">
 					<DataTable
 						headers={["Thứ", "Giờ", "Loại", "Chủ đề", "Trạng thái"]}
@@ -587,7 +604,7 @@ function StudentDetailRoute() {
 				</Card>
 			)}
 
-			{tab === "tuition" && (
+			{activeTab === "tuition" && (
 				<>
 					<StudentTuitionSummary
 						summary={studentTuitionSummary(
@@ -631,7 +648,7 @@ function StudentDetailRoute() {
 				</>
 			)}
 
-			{tab === "assign" && (
+			{activeTab === "assign" && (
 				<Card variant="white" className="p-0">
 					<DataTable
 						headers={["Bài tập", "Loại", "Hạn", "Điểm", "Trạng thái", ""]}
@@ -652,7 +669,7 @@ function StudentDetailRoute() {
 				</Card>
 			)}
 
-			{tab === "stats" && (
+			{activeTab === "stats" && (
 				<QuestionTypeStatsPanel
 					scope={{ kind: "student", studentId: student.id }}
 					filters={statsFilters}
