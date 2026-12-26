@@ -379,6 +379,11 @@ interface ScopedIdResolver {
 const inIds = (column: SQLWrapper, ids: readonly string[]) =>
 	sql`${column} IN ${idListSql(ids)}`;
 
+/**
+ * Giới hạn đã chấp nhận: `report` và `assignment` kiểu cũ không có cột lớp nên
+ * chỉ phân giải theo học viên. Hai giáo viên đứng lớp cùng dạy một học viên ở hai
+ * lớp khác nhau đều thấy báo cáo và bài tập cũ của học viên đó.
+ */
 const SCOPED_ID_RESOLVERS: Record<ScopedIdKind, ScopedIdResolver> = {
 	class: {
 		result: "allowed",
@@ -644,15 +649,22 @@ function readIds(rows: unknown): string[] {
 	);
 }
 
+export type ScopeResolution =
+	| { status: "ok"; scope: ClassScope }
+	| { status: "denied"; request: ScopedIdRequest }
+	| { status: "not-a-member" };
+
 /**
- * Đọc các lớp được phân công và phân giải mọi ID của request trong một lượt gọi
- * D1. Trả về ID đầu tiên nằm ngoài phạm vi, hoặc `null` khi tất cả đều hợp lệ.
+ * Đọc tư cách thành viên, các lớp được phân công và phân giải mọi ID của request
+ * trong một lượt gọi D1. Vai trò trong phiên có thể cũ vài phút, nên người đã
+ * rời trung tâm hoặc đổi vai trò nhận `not-a-member` thay vì vẫn đọc được kho
+ * chung và bài mình soạn.
  */
 export async function resolveClassScope(
 	db: Db,
 	owner: ScopeOwner,
 	requests: readonly ScopedIdRequest[],
-): Promise<{ scope: ClassScope; denied: ScopedIdRequest | null }> {
+): Promise<ScopeResolution> {
 	const pending: ClassScope = {
 		...buildClassScope(owner, []),
 		classIds: assignedClassIdsSql(owner),
@@ -667,7 +679,17 @@ export async function resolveClassScope(
 	const stored = (kind: ScopedIdKind, id: string) =>
 		SCOPED_ID_RESOLVERS[kind].toStored?.(owner.orgId, id) ?? id;
 
-	const [assignedRows, ...resolvedRows] = await db.batch([
+	const [memberRows, assignedRows, ...resolvedRows] = await db.batch([
+		db
+			.select({ id: membership.id })
+			.from(membership)
+			.where(
+				and(
+					eq(membership.orgId, owner.orgId),
+					eq(membership.userId, owner.userId),
+					eq(membership.role, CLASS_SCOPED_ROLE),
+				),
+			),
 		db
 			.select({ id: classTable.id })
 			.from(classTable)
@@ -687,6 +709,8 @@ export async function resolveClassScope(
 		),
 	]);
 
+	if (readIds(memberRows).length === 0) return { status: "not-a-member" };
+
 	const foundByKind = new Map(
 		kinds.map((kind, index) => [kind, new Set(readIds(resolvedRows[index]))]),
 	);
@@ -694,8 +718,9 @@ export async function resolveClassScope(
 		const found = foundByKind.get(kind)?.has(stored(kind, id)) ?? false;
 		return SCOPED_ID_RESOLVERS[kind].result === "allowed" ? !found : found;
 	});
+	if (denied) return { status: "denied", request: denied };
 	return {
+		status: "ok",
 		scope: buildClassScope(owner, readIds(assignedRows)),
-		denied: denied ?? null,
 	};
 }

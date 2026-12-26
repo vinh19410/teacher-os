@@ -15,8 +15,13 @@ import {
 	routeScopeKey,
 } from "./route-scope-registry";
 
-/** Trường được coi là ID trong query và body: `id`, `ids`, `*Id`, `*Ids`. */
-export const ID_FIELD_PATTERN = /(?:^ids?|Ids?)$/;
+/**
+ * Tên trường luôn được coi là ID trong query và body: `id`, `ids`, `*Id`, `*Ids`,
+ * `*_id`, `*_ids`. Trường mang ID dưới tên khác phải có trong `fields` của route;
+ * test canh đòi mọi trường kiểu chuỗi hoặc được khai báo, hoặc được xác nhận
+ * không phải ID.
+ */
+export const ID_FIELD_PATTERN = /(?:^ids?|Ids?|_ids?)$/;
 
 /** Body JSON lớn nhất mà route phía giáo viên nhận hiện là 1 MB. */
 const MAX_JSON_BODY_BYTES = 4 * 1024 * 1024;
@@ -70,21 +75,24 @@ function pathParams(pattern: string, path: string): Map<string, string> {
 /** Gom mọi giá trị của trường ID trong body, kể cả trường lồng sâu. */
 function collectBodyIds(
 	value: unknown,
+	isIdField: (field: string) => boolean,
 	visit: (field: string, id: unknown) => void,
 	depth = 0,
 ): boolean {
 	if (value === null || typeof value !== "object") return true;
 	if (depth > MAX_JSON_DEPTH) return false;
 	if (Array.isArray(value)) {
-		return value.every((item) => collectBodyIds(item, visit, depth + 1));
+		return value.every((item) =>
+			collectBodyIds(item, isIdField, visit, depth + 1),
+		);
 	}
 	return Object.entries(value).every(([field, child]) => {
-		if (ID_FIELD_PATTERN.test(field)) {
+		if (isIdField(field)) {
 			for (const id of Array.isArray(child) ? child : [child]) {
 				if (id === null || typeof id !== "object") visit(field, id);
 			}
 		}
-		return collectBodyIds(child, visit, depth + 1);
+		return collectBodyIds(child, isIdField, visit, depth + 1);
 	});
 }
 
@@ -104,6 +112,8 @@ function collectIds(
 ): Collected {
 	const requests: ScopedIdRequest[] = [];
 	let reason: string | null = null;
+	const isIdField = (name: string) =>
+		ID_FIELD_PATTERN.test(name) || Object.hasOwn(rule.fields ?? {}, name);
 
 	const add = (
 		source: string,
@@ -128,10 +138,10 @@ function collectIds(
 
 	for (const [name, value] of params) add("path", rule.params, name, value);
 	for (const [name, values] of Object.entries(query)) {
-		if (!ID_FIELD_PATTERN.test(name)) continue;
+		if (!isIdField(name)) continue;
 		for (const value of values) add("query", rule.fields, name, value);
 	}
-	const withinDepth = collectBodyIds(body, (name, value) =>
+	const withinDepth = collectBodyIds(body, isIdField, (name, value) =>
 		add("body", rule.fields, name, value),
 	);
 	if (!withinDepth) reason ??= "body lồng quá sâu";
@@ -181,6 +191,8 @@ async function readJsonBody(
  */
 export function requireRouteScope(deps: {
 	getDb(): Db;
+	/** Vai trò trong phiên không còn đúng; nơi gọi xóa bản lưu tạm của phiên. */
+	onStaleMembership?(c: Context<Env>): void;
 }): MiddlewareHandler<Env> {
 	return async (c, next) => {
 		const ctx: KernelCtx | undefined = c.get("kernelCtx");
@@ -228,13 +240,14 @@ export function requireRouteScope(deps: {
 			return forbid();
 		}
 
-		const { scope, denied } = await resolveClassScope(
+		const resolved = await resolveClassScope(
 			deps.getDb(),
 			ctx,
 			collected.requests,
 		);
-		if (denied) return forbid();
-		c.set("kernelCtx", { ...ctx, classScope: scope });
+		if (resolved.status === "not-a-member") deps.onStaleMembership?.(c);
+		if (resolved.status !== "ok") return forbid();
+		c.set("kernelCtx", { ...ctx, classScope: resolved.scope });
 		return next();
 	};
 }

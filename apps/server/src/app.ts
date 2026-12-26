@@ -968,7 +968,20 @@ export function buildApp(deps: AppDeps) {
 		bootstrapMiddleware(deps, requestStateByHeaders, apiCtxRuntime, getNowMs),
 	);
 	// Chạy sau bootstrap để biết vai trò, trước mọi router để không route nào lọt.
-	app.use("/api/*", requireRouteScope({ getDb: deps.getDb }));
+	app.use(
+		"/api/*",
+		requireRouteScope({
+			getDb: deps.getDb,
+			onStaleMembership: (c) => {
+				const state = requestStateByHeaders.get(c.req.raw.headers);
+				if (!state?.hadRawApiCtx || !apiCtxRuntime) return;
+				state.pendingApiCtxAction = "clear";
+				state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
+					apiCtxRuntime.config,
+				);
+			},
+		}),
+	);
 	app.on(["POST", "GET"], "/api/auth/*", async (c) => {
 		const res = await deps.authHandler(c.req.raw);
 		if (!apiCtxRuntime) {
