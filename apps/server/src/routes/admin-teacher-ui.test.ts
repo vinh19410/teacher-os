@@ -16,7 +16,10 @@ const MIGRATIONS_DIR = fileURLToPath(
 	new URL("../../../../packages/db/src/migrations", import.meta.url).href,
 );
 
-function sessionOf(userId: string, role: string): SessionUser {
+function sessionOf(
+	userId: string,
+	role: "admin" | "teacher" | "student",
+): SessionUser {
 	return {
 		userId,
 		userName: userId,
