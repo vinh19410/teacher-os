@@ -309,10 +309,10 @@ describe("migration 0138: quiz_attempt_media & speaking_transcript_analysis.file
 
 			const probe = (await libsql.get(PROBE_QUERY)) as {
 				present?: number;
-				columns?: number;
+				lacking?: number;
 			};
 			expect(Number(probe.present)).toBeGreaterThan(0);
-			expect(Number(probe.columns)).toBeGreaterThan(0);
+			expect(probe.lacking).toBe(0);
 		} finally {
 			client.close();
 		}

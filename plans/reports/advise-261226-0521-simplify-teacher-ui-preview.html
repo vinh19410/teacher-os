@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><title>Bản xem trước giao diện giáo viên gọn</title>
+<meta name="claude:search" content="Bản mẫu bấm được của giao diện giáo viên rút gọn trong ứng dụng dạy tiếng Anh: menu 5 mục, trang Hôm nay, trang lớp 4 tab, luồng bài tập và chấm bài. Kèm bảng 20 mục menu cũ đi về đâu, mô hình bốn vai trò, và ba đợt triển khai. Là đề xuất, chưa triển khai.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#141414);--ink:light-dark(#171717,#fafafa);--mut:light-dark(#575757,#b0b0b0);--line:light-dark(#e2e2e2,#383838);--soft:light-dark(#f4f4f4,#232323);--pri:light-dark(#1f1f1f,#ececec);--on:light-dark(#fff,#1a1a1a);--ok:light-dark(#0a6245,#4fd6a4);--warn:light-dark(#a04a06,#f3b04c);--warnbg:light-dark(#fdf1e4,#37290f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Be Vietnam Pro",system-ui,sans-serif;overflow-x:clip}
+header,section{max-width:1240px;margin:auto;padding:32px 20px}
+h1{font-size:clamp(30px,5vw,44px);line-height:1.1;margin:0 0 12px;letter-spacing:-.02em;text-wrap:balance}
+h2{font-size:26px;line-height:1.2;margin:0 0 8px}h3{font-size:17px;margin:0 0 4px}p{margin:0 0 12px;max-width:68ch}
+.mut{color:var(--mut)}.tag{display:inline-block;background:var(--warnbg);color:var(--warn);font-weight:600;font-size:14px;padding:4px 10px;border-radius:6px;margin-bottom:14px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;min-height:44px;border-radius:8px;text-align:start}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.seg{display:inline-flex;background:var(--soft);border-radius:10px;padding:4px;margin-bottom:14px}.seg button{padding:0 16px;color:var(--mut)}.seg [aria-pressed=true]{background:var(--bg);color:var(--ink);font-weight:600;box-shadow:0 1px 3px #0003}
+.app{display:grid;grid-template-columns:230px minmax(0,1fr);border:1px solid var(--line);border-radius:14px;overflow:hidden;min-height:600px}
+nav{background:var(--soft);padding:16px 10px;border-inline-end:1px solid var(--line);display:flex;flex-direction:column;gap:2px}
+nav b{padding:0 10px 12px;font-size:15px}nav small{padding:12px 10px 2px;color:var(--mut);font-size:13px}
+nav button{padding:0 12px;width:100%}nav button[aria-current]{background:var(--pri);color:var(--on);font-weight:600}
+nav.old span{padding:3px 12px;font-size:14px}
+nav .foot{margin-top:auto;padding:12px;font-size:14px;color:var(--mut);border-top:1px solid var(--line)}
+main{padding:24px}main h2{font-size:24px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px 0;border-top:1px solid var(--line)}
+.row>div:first-child{flex:1 1 220px}.acts{display:flex;flex-wrap:wrap;gap:8px}
+.b{padding:0 16px;border:1px solid var(--line);background:var(--bg)}.p{background:var(--pri);color:var(--on);border-color:var(--pri);font-weight:600}
+.now{border:2px solid var(--pri);border-radius:12px;padding:18px;margin:16px 0 22px}.now h3{font-size:22px}
+.ok{color:var(--ok);font-weight:600}.w{color:var(--warn);font-weight:600}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--line);margin:14px 0}.tabs button{padding:0 14px;border-radius:0;color:var(--mut)}.tabs [aria-pressed=true]{color:var(--ink);font-weight:600;box-shadow:inset 0 -2px var(--ink)}
+.as{background:var(--warnbg);border-radius:10px;padding:14px 16px;margin-top:16px;font-size:15px}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;margin-top:18px}.cols ul{padding-inline-start:18px;margin:6px 0}.cols>div{border-top:2px solid var(--ink);padding-top:12px}
+table{border-collapse:collapse;width:100%;margin-top:14px}td,th{text-align:start;padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.cols.four{grid-template-columns:repeat(4,minmax(0,1fr))}@media(max-width:760px){.cols.four{grid-template-columns:minmax(0,1fr)}.app,.cols{grid-template-columns:minmax(0,1fr)}nav{border-inline-end:0;border-bottom:1px solid var(--line)}nav:not(.old){flex-direction:row;flex-wrap:wrap}nav:not(.old) button{width:auto}nav:not(.old) b,nav .foot{display:none}main{padding:18px}table{font-size:14px}}
+</style></head><body>
+<header><span class="tag">Đề xuất, chưa triển khai</span>
+<h1>Giáo viên mở app là biết việc tiếp theo</h1>
+<p>Menu giảm từ 20 mục xuống 5. Phần quản lý chuyển sang khu của chủ trung tâm. Bấm thử menu và tab trong khung bên dưới. Tên lớp và học viên là dữ liệu mẫu.</p>
+<div class="seg"><button id="after" aria-pressed="true">Sau</button><button id="before" aria-pressed="false">Hiện tại</button></div>
+<div class="app"><nav id="nav" aria-label="Menu mẫu"></nav><main id="view"></main></div></header>
+<section><h2>20 mục cũ đi về đâu</h2><p class="mut">Không tính năng nào bị xóa. Mục nào rời menu cũng có chỗ mới.</p>
+<table><thead><tr><th>Mục hiện tại</th><th>Chỗ mới</th></tr></thead><tbody id="map"></tbody></table></section>
+<section><h2>Bốn vai trò</h2><p class="mut">Mỗi trung tâm là một khách hàng. Dữ liệu các trung tâm tách biệt nhau.</p><div class="cols four">
+<div><h3>Super admin</h3><p class="mut">Chủ nền tảng, một tài khoản</p><ul><li>Tạo trung tâm, mời chủ trung tâm, tạm khóa trung tâm.</li><li>Quản thư viện đề chung, tài khoản Zoom, khảo sát (khu /admin hiện nay).</li></ul></div>
+<div><h3>Admin</h3><p class="mut">Chủ trung tâm, mỗi người một khách hàng</p><ul><li>Lập lớp; gán giáo viên và học viên vào lớp.</li><li>Mời giáo viên, học viên vào trung tâm.</li><li>Tuyển sinh, học phí, công nợ.</li><li>Kho giáo trình, tài liệu, từ vựng, mẫu tin nhắn, nhật ký.</li></ul></div>
+<div><h3>Giáo viên</h3><p class="mut">Người dùng hằng ngày</p><ul><li>Dạy, điểm danh, giao và chấm bài cho lớp được gán.</li><li>Chọn học liệu từ kho; thêm đề hoặc file riêng cho lớp mình.</li><li>Gửi tin theo mẫu có sẵn.</li><li>Thấy nhãn Đã đóng hoặc Chưa đóng, không thấy số tiền.</li></ul></div>
+<div><h3>Học viên</h3><p class="mut">Người dùng hằng ngày</p><ul><li>Giữ nguyên ứng dụng học viên hiện nay.</li></ul></div></div>
+<p style="margin-top:18px">Server chặn thật, không chỉ ẩn nút: giáo viên không mở được lớp không được gán, không đọc được số tiền, không sửa được kho gốc; admin không đọc được trung tâm khác.</p></section>
+<section><h2>Ba đợt</h2><div class="cols">
+<div><h3>Đợt 1: giảm rối</h3><p>Menu gọn, trang Hôm nay, trang lớp 4 tab, gom bài tập và chấm bài. Mục quản lý, kể cả lập lớp, tạm nằm trong nhóm "Quản lý" đóng sẵn.</p></div>
+<div><h3>Đợt 2: khu admin và super admin</h3><p>Chủ trung tâm lập lớp, gán người, quản học phí, học liệu, tin nhắn, tuyển sinh. Super admin tạo trung tâm và mời chủ trung tâm.</p></div>
+<div><h3>Đợt 3: gộp</h3><p>Chuyển dữ liệu từng giáo viên về trung tâm khách hàng đầu tiên, giữ lịch sử, có sao lưu và hoàn tác. Sau đó gỡ nhóm "Quản lý" tạm.</p></div></div>
+<div class="as"><h3>Tôi đang giả định, bạn sửa giúp nếu sai</h3><ul>
+<li>Lịch dạy vẫn là một mục riêng, vì trang Hôm nay chỉ hiện ngày hôm nay.</li>
+<li>Trang lớp còn 4 tab: Buổi học, Bài tập, Học viên, Học liệu. Thống kê nằm trong Bài tập, Ghi chú nằm trong Học viên.</li>
+<li>Một lớp có thể có nhiều giáo viên.</li>
+<li>Chủ trung tâm dùng địa chỉ /admin. Khu của super admin chuyển sang địa chỉ riêng, ví dụ /platform.</li>
+<li>Super admin thấy danh sách và số lượng của từng trung tâm, không mở được hồ sơ học viên hay học phí của họ.</li>
+<li>Chủ trung tâm muốn trực tiếp dạy thì dùng thêm một tài khoản giáo viên.</li>
+<li>Form đăng ký trên website vẫn chỉ đổ về trung tâm đầu tiên.</li>
+<li>Chưa làm gói cước, thanh toán hay khách tự đăng ký.</li></ul></div></section>
+<script>{
+const $=i=>document.getElementById(i),N=[['today','Hôm nay'],['cal','Lịch dạy'],['cls','Lớp học'],['stu','Học viên'],['hw','Bài tập & chấm bài']];
+const O=[['Giảng dạy',['Tổng quan','Điểm danh ngày','Lớp học','Học viên','Đăng ký mới','Bài test đầu vào','Khóa học','Lịch dạy','Giáo trình','Tài liệu','Nhật ký thông báo','Mẫu tin nhắn']],['IELTS',['Bài tập','Chấm bài','Từ vựng','Thống kê']],['Kinh doanh',['Doanh thu','Công nợ','Hồ sơ','Nhật ký cập nhật']]];
+const row=(t,s,a='')=>`<div class="row"><div><h3>${t}</h3><span class="mut">${s}</span></div><div class="acts">${a}</div></div>`;
+// Chỉ nút có đích mới là <button>; phần còn lại là hình minh họa.
+const b=(t,go,p)=>go?`<button class="b ${p?'p':''}" data-go="${go}">${t}</button>`:`<span class="b ${p?'p':''}" style="border-radius:8px;line-height:42px">${t}</span>`;
+const V={
+today:()=>`<h2>Hôm nay có 2 buổi dạy</h2><div class="now"><span class="mut">Buổi tiếp theo, 18:00 – 19:30</span><h3>IELTS 5.5 Tối 2-4-6</h3><p class="mut">Buổi 12/36 · Matching headings · 8 học viên</p><div class="acts">${b('Vào buổi dạy','cls',1)}${b('Mở Zoom')}${b('Điểm danh')}</div></div><h3>Việc cần làm</h3>${row('5 bài chờ chấm','2 bài đã quá 24 giờ',b('Chấm bài','hw'))}${row('1 buổi hôm qua chưa điểm danh','Giao tiếp A2, 6 học viên',b('Điểm danh'))}${row('3 học viên chưa nộp bài','Hạn hôm qua',b('Xem và nhắc','hw'))}<br><h3>Còn lại hôm nay</h3>${row('20:00 Giao tiếp A2','6 học viên · Online',b('Vào buổi dạy','cls'))}`,
+cal:()=>`<h2>Lịch dạy tuần này</h2>${[['Thứ hai','18:00 IELTS 5.5'],['Thứ ba','20:00 Giao tiếp A2'],['Thứ tư','18:00 IELTS 5.5'],['Thứ sáu','18:00 IELTS 5.5']].map(x=>row(x[0],x[1],b('Mở buổi','cls'))).join('')}`,
+cls:()=>`<h2>IELTS 5.5 Tối 2-4-6</h2><p class="mut">8 học viên · 12/36 buổi</p><div class="acts">${b('Soạn tin cho lớp')}</div><div class="tabs">${['Buổi học','Bài tập','Học viên','Học liệu'].map((t,i)=>`<button data-t="${i}" aria-pressed="${i==0}">${t}</button>`).join('')}</div><div id="tab"></div>`,
+stu:()=>`<h2>Học viên lớp tôi</h2>${[['Minh An','IELTS 5.5',1],['Gia Hân','IELTS 5.5',0],['Quốc Bảo','Giao tiếp A2',1]].map(x=>row(x[0],x[1],`<span class="${x[2]?'ok':'w'}">${x[2]?'Đã đóng':'Chưa đóng'}</span>`)).join('')}<p class="mut">Chỉ có nhãn, không có số tiền.</p>`,
+hw:()=>`<h2>Bài tập & chấm bài</h2><div class="acts">${b('+ Giao bài','',1)}</div><br><h3>Chờ chấm (5)</h3>${row('Writing Task 2, Minh An','Nộp 26 giờ trước',b('Chấm','',1))}${row('Speaking Part 2, Gia Hân','Nộp 3 giờ trước',b('Chấm'))}<br><h3>Đang giao</h3>${row('Reading: The History of Tea','5/8 đã nộp · hạn ngày mai',b('Nhắc 3 bạn'))}<p class="mut">Giao bài: chọn lớp và buổi, chọn đề từ kho, đặt hạn. Có lối phụ "Soạn riêng cho lớp".</p>`,
+old:()=>`<h2>Hiện tại</h2><p>20 mục ngang hàng, chia theo loại dữ liệu chứ không theo việc cần làm.</p>${row('Vào buổi dạy hôm nay','Tổng quan chỉ dẫn sang Lịch dạy. Muốn vào buổi phải đi Lớp học, chọn lớp, chọn buổi.')}${row('Trang lớp','7 tab, tab đầu có thêm 3 chế độ xem, tối đa 4 nút ở đầu trang.')}${row('Mục không có tác dụng với đa số giáo viên','Đăng ký mới, Bài test đầu vào, Khóa học chỉ phục vụ trung tâm nhận đăng ký từ website.')}`};
+const T=[()=>row('Thứ sáu 18:00 · Buổi 12','Matching headings',b('Điểm danh','',1)+b('Mở Zoom')+b('Tài liệu')+b('Giao bài')+b('Gửi cho lớp'))+row('Thứ hai 18:00 · Buổi 13','True, False, Not Given',b('Chuẩn bị')),()=>row('Reading: The History of Tea','5/8 đã nộp',b('Xem'))+row('Thống kê dạng bài','Sai nhiều nhất: Matching headings',b('Xem')),()=>row('Minh An','Vắng 0 buổi','<span class="ok">Đã đóng</span>')+row('Gia Hân','Vắng 2 buổi','<span class="w">Chưa đóng</span>')+row('Ghi chú lớp','Lớp cần luyện thêm Speaking',b('Sửa')),()=>row('Giáo trình','IELTS Foundation, chỉ xem')+row('Tài liệu của lớp','4 file',b('Chọn từ kho')+b('Tải file riêng'))+row('Từ vựng','3 bộ',b('Chọn từ kho'))];
+const tab=i=>{document.querySelectorAll('[data-t]').forEach(e=>e.setAttribute('aria-pressed',e.dataset.t==i));$('tab').innerHTML=T[i]()};
+const go=k=>{const o=k=='old';$('nav').className=o?'old':'';$('nav').innerHTML='<b>Cô Mỹ Dạy Tiếng Anh</b>'+(o?O.map(g=>`<small>${g[0]}</small>`+g[1].map(x=>`<span>${x}</span>`).join('')).join(''):N.map(n=>`<button data-go="${n[0]}" ${n[0]==k?'aria-current="page"':''}>${n[1]}</button>`).join('')+'<div class="foot">Hồ sơ và đăng xuất</div>');$('view').innerHTML=V[k]();if(k=='cls')tab(0);$('after').setAttribute('aria-pressed',!o);$('before').setAttribute('aria-pressed',o)};
+document.addEventListener('click',e=>{const x=e.target.closest('button');if(!x)return;if(x.dataset.go)go(x.dataset.go);else if(x.dataset.t)tab(x.dataset.t);else if(x.id=='after')go('today');else if(x.id=='before')go('old')});
+$('map').innerHTML=[['Tổng quan, Điểm danh ngày','Hôm nay'],['Lịch dạy','Giữ nguyên'],['Lớp học','Giữ, trang lớp còn 4 tab; việc lập lớp chuyển sang admin'],['Học viên','Giữ, chỉ học viên lớp mình'],['Bài tập, Chấm bài','Bài tập & chấm bài'],['Thống kê','Trong trang lớp, tab Bài tập'],['Từ vựng, Giáo trình, Tài liệu','Admin giữ kho gốc; giáo viên chọn dùng trong lớp'],['Mẫu tin nhắn','Admin soạn mẫu; giáo viên gửi từ buổi học'],['Nhật ký thông báo, Nhật ký cập nhật','Khu admin'],['Đăng ký mới, Bài test đầu vào, Khóa học','Khu admin'],['Doanh thu, Công nợ','Khu admin; giáo viên chỉ thấy nhãn'],['Hồ sơ','Tên của bạn ở cuối menu']].map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
+go('today');
+}</script></body></html>

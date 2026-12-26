@@ -83,10 +83,22 @@ describe("/readyz", () => {
 		const { sql: text, params } = new SQLiteSyncDialect().sqlToQuery(
 			PROBE_QUERY,
 		);
-		expect(params.length).toBe(1);
+		expect(params.length).toBe(2);
 		// The whole name list rides in one JSON parameter, so the contract
 		// still covers every table and index (incl. 0006's unique index).
 		expect(text).toContain("json_each(?)");
+		// Statement length must not grow with the schema: no table name is
+		// inlined, the per-table column counts ride in the second parameter.
+		expect(text.length).toBeLessThan(500);
+		const columnCounts = JSON.parse(String(params[1])) as Record<
+			string,
+			number
+		>;
+		expect(Object.keys(columnCounts).length).toBeGreaterThan(80);
+		expect(columnCounts.membership).toBe(5);
+		for (const table of Object.keys(columnCounts)) {
+			expect(text).not.toContain(`'${table}'`);
+		}
 		const names = JSON.parse(String(params[0])) as string[];
 		expect(names).toContain("lesson");
 		expect(names).toContain("weekly_student_report_config");
@@ -247,13 +259,14 @@ describe("/readyz", () => {
 		expect(await resTotalCol.text()).toBe('{"ok":false}');
 	});
 
-	test("notification_record.queued_at column absent reduces PROBE_QUERY column count and is not ready", async () => {
+	test("notification_record.queued_at column absent marks exactly one table as lacking and is not ready", async () => {
 		const t = await createReadinessApp();
-		const before = (await t.db.get(PROBE_QUERY)) as { columns?: number };
+		const before = (await t.db.get(PROBE_QUERY)) as { lacking?: number };
 		await t.db.run(sql`DROP INDEX notification_record_status_queued_idx`);
 		await t.db.run(sql`ALTER TABLE notification_record DROP COLUMN queued_at`);
-		const after = (await t.db.get(PROBE_QUERY)) as { columns?: number };
-		expect(Number(after.columns)).toBe(Number(before.columns) - 1);
+		const after = (await t.db.get(PROBE_QUERY)) as { lacking?: number };
+		expect(before.lacking).toBe(0);
+		expect(after.lacking).toBe(1);
 		const res = await callReadyz(t.app);
 		expect(res.status).toBe(503);
 		expect(await res.text()).toBe('{"ok":false}');
@@ -265,6 +278,27 @@ describe("/readyz", () => {
 		// "no such column" giữa giờ điểm danh.
 		const t = await createReadinessApp();
 		await t.db.run(sql`ALTER TABLE lesson DROP COLUMN attendance`);
+		await t.db.run(sql`ALTER TABLE lesson DROP COLUMN attendance_note`);
+		const res = await callReadyz(t.app);
+		expect(res.status).toBe(503);
+		expect(await res.text()).toBe('{"ok":false}');
+	});
+
+	test("a newer schema (extra table and extra columns) still serves this build", async () => {
+		// Redeploying an older commit runs against a database that later
+		// migrations already extended; extra objects must not fail readiness.
+		const t = await createReadinessApp();
+		await t.db.run(sql`ALTER TABLE lesson ADD COLUMN added_later text`);
+		await t.db.run(sql`CREATE TABLE added_later (id text PRIMARY KEY)`);
+		const res = await callReadyz(t.app);
+		expect(res.status).toBe(200);
+		expect(await res.text()).toBe('{"ok":true}');
+	});
+
+	test("extra columns on one table never hide a missing column on another", async () => {
+		const t = await createReadinessApp();
+		await t.db.run(sql`ALTER TABLE membership ADD COLUMN added_later_a text`);
+		await t.db.run(sql`ALTER TABLE membership ADD COLUMN added_later_b text`);
 		await t.db.run(sql`ALTER TABLE lesson DROP COLUMN attendance_note`);
 		const res = await callReadyz(t.app);
 		expect(res.status).toBe(503);

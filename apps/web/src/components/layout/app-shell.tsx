@@ -25,6 +25,7 @@ import {
 	teacherNavForViewer,
 } from "./sidebar";
 import { TopbarActions } from "./topbar";
+import { UiModeChangedNotice } from "./ui-mode-changed-notice";
 import { VersionBadge } from "./version-badge";
 
 /**
@@ -157,7 +158,10 @@ export function AppShell() {
 	};
 
 	return (
+		// `key`: đổi tài khoản trong cùng một lần tải trang phải dựng lại store,
+		// nếu không người sau giữ chế độ giao diện đã chốt của người trước.
 		<DataProvider
+			key={user.id}
 			loadingFallback={<WorkspaceLoadingSkeleton collapsed={collapsed} />}
 		>
 			<AppShellFrame
@@ -258,6 +262,7 @@ function AppShellFrame({
 			dismissOnKeyChange={pathname}
 		>
 			<WrongRoleNotice storageKey={WRONG_ROLE_NOTICE_STORAGE_KEY} />
+			<UiModeChangedNotice />
 			<Outlet />
 		</Shell>
 	);

@@ -5,6 +5,7 @@ import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
 import {
 	BookOpenText,
 	Images,
+	LayoutPanelLeft,
 	LogOut,
 	MessageSquareText,
 	Video,
@@ -35,10 +36,15 @@ const NAV_ITEMS = [
 		icon: MessageSquareText,
 		testId: "admin-nav-feedback",
 	},
+	{
+		to: "/teacher-ui",
+		label: "Giao diện giáo viên",
+		icon: LayoutPanelLeft,
+	},
 ] as const;
 
 /** Shell admin (DESIGN.md: token packages/ui globals.css, Be Vietnam Pro, light):
- * sidebar gồm "Thư viện đề", "Self Study Plan", "Tài khoản Zoom" và "Khảo sát học viên",
+ * sidebar gồm "Thư viện đề", "Self Study Plan", "Tài khoản Zoom", "Khảo sát học viên" và "Giao diện giáo viên",
  * header tên admin + ThemeToggle + nút đăng xuất. */
 export function AdminShell() {
 	const { admin } = useRouteContext({ from: "/_auth" });
