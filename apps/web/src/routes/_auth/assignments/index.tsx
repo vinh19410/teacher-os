@@ -75,7 +75,7 @@ import { cn } from "@/lib/cn";
 import {
 	CONTENT_FORBIDDEN_MESSAGE,
 	contentOwnershipLabel,
-	defaultAuthoringClassId,
+	copyClassId,
 	useCanEditContent,
 } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
@@ -509,12 +509,7 @@ function AssignmentBank({
 				payload: isClassScoped
 					? {
 							...built.payload,
-							classId: defaultAuthoringClassId(
-								classes,
-								prompt.ownership?.classId === null
-									? null
-									: (hubClassId ?? prompt.ownership?.classId),
-							),
+							classId: copyClassId(classes, prompt.ownership, hubClassId),
 						}
 					: built.payload,
 			});

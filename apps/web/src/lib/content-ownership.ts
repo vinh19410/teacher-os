@@ -87,3 +87,24 @@ export function defaultAuthoringClassId(
 	if (preferred) return preferred.id;
 	return classes.length === 1 ? classes[0]?.id : undefined;
 }
+
+/**
+ * Lớp cho bản sao của một nội dung. Bản sao của nội dung riêng ở lớp mà tác giả
+ * không còn dạy thì chỉ mình họ thấy, không tự chuyển sang lớp khác.
+ */
+export function copyClassId(
+	classes: readonly { id: string }[],
+	ownership: { classId: string | null; shared: boolean } | undefined,
+	currentClassId: string | undefined,
+): string | undefined {
+	const sourceClassId = ownership?.classId;
+	if (sourceClassId === null) return undefined;
+	if (
+		ownership &&
+		!ownership.shared &&
+		!classes.some((cls) => cls.id === sourceClassId)
+	) {
+		return undefined;
+	}
+	return defaultAuthoringClassId(classes, currentClassId ?? sourceClassId);
+}

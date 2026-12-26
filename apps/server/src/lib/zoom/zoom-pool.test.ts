@@ -931,39 +931,6 @@ describe("forceEndLiveMeetingsAcrossPool & excludeMeetingRowId", () => {
 		return { fetchFn, events, endedCalls };
 	}
 
-	it("tầm một buổi học chỉ đóng phòng của buổi, còn phòng khác thì đếm và bỏ qua tài khoản lỗi", async () => {
-		await seedAcc({ id: "z-1", accountId: "acc-1" });
-		await seedAcc({ id: "z-2", accountId: "acc-2" });
-		await seedAcc({ id: "z-3", accountId: "acc-3" });
-		await seedAcc({ id: "z-off", accountId: "acc-off", enabled: false });
-		const live: Record<string, string[]> = {
-			"acc-1": ["101", "102"],
-			"acc-2": ["201"],
-			"acc-off": ["401"],
-		};
-		const { fetchFn, endedCalls } = makeForceEndFetch({
-			onListLive: (accountId) =>
-				accountId === "acc-3"
-					? json({ message: "down" }, 500)
-					: json({ meetings: (live[accountId] ?? []).map((id) => ({ id })) }),
-		});
-		const res = await forceEndLiveMeetingsAcrossPool(
-			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
-			{
-				orgId: "org-1",
-				reach: "session",
-				targetMeeting: { zoomMeetingId: "101", zoomAccountId: "z-1" },
-			},
-		);
-		expect(endedCalls).toEqual([{ accountId: "acc-1", meetingId: "101" }]);
-		expect(res).toMatchObject({
-			endedMeetingsCount: 1,
-			outOfScopeLiveCount: 2,
-			warnings: [],
-			failedAccountCount: 0,
-		});
-	});
-
 	it("quét tất cả enabled = true (kể cả đang cooldown), bỏ qua enabled = false nhưng vẫn đóng targetMeeting trên acc tắt / legacy env", async () => {
 		const futureCooldown = new Date("2026-12-23T00:00:00Z");
 		await seedAcc({ id: "z-en-1", accountId: "acc-en-1", enabled: true });

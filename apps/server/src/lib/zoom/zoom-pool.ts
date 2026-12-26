@@ -89,8 +89,9 @@ export interface ForceEndLiveMeetingsResult {
 	/** Số tài khoản gặp lỗi tạm thời/decrypt/timeout ở Pha 1 (không làm fail toàn cục). */
 	failedAccountCount: number;
 	/**
-	 * Số phòng đang chạy được để yên vì nằm ngoài `reach`. Tài khoản không liệt
-	 * kê được phòng thì không tính, nên đây là số tối thiểu.
+	 * Số phòng đang chạy được để yên vì nằm ngoài `reach: "org"`. Tài khoản
+	 * không liệt kê được phòng thì không tính, nên đây là số tối thiểu. Tầm một
+	 * buổi học không liệt kê phòng để khỏi làm chậm việc tạo phòng mới, nên là 0.
 	 */
 	outOfScopeLiveCount: number;
 }
@@ -532,54 +533,6 @@ async function keepMeetingsOfOrg<T extends { meetingId: string }>(
 	return live.filter((item) => pinned.has(item.meetingId.trim()));
 }
 
-/**
- * Đếm phòng đang chạy trên các tài khoản đang bật, trừ phòng đích. Chỉ để báo
- * cho người dùng nên lỗi ở tài khoản nào thì bỏ qua tài khoản đó.
- */
-async function countOtherLiveMeetings(
-	deps: ZoomPoolDeps,
-	targetMeetingId: string,
-	isBudgetExceeded: () => boolean,
-): Promise<number> {
-	const accounts = deps.getZoomClient
-		? []
-		: await deps.db
-				.select({ id: zoomAccount.id })
-				.from(zoomAccount)
-				.where(eq(zoomAccount.enabled, true));
-	const pending: (string | null)[] =
-		accounts.length > 0 ? accounts.map((account) => account.id) : [null];
-	let count = 0;
-	await Promise.all(
-		Array.from(
-			{ length: Math.min(FORCE_END_CONCURRENCY, pending.length) },
-			async () => {
-				while (pending.length > 0 && !isBudgetExceeded()) {
-					const accountId = pending.shift() ?? null;
-					try {
-						const client = deps.getZoomClient
-							? deps.getZoomClient()
-							: await resolveZoomClientForMeeting(deps, accountId);
-						const live = (await client?.listLiveMeetings?.()) ?? [];
-						count += live.filter(
-							(item) => item.meetingId.trim() !== targetMeetingId,
-						).length;
-					} catch (err) {
-						console.warn("[zoom] count live meetings failed", {
-							zoomAccountId: accountId,
-							errorCode:
-								err instanceof ZoomIntegrationError
-									? err.code
-									: "LIST_LIVE_ERROR",
-						});
-					}
-				}
-			},
-		),
-	);
-	return count;
-}
-
 async function queryDbFallbackMeetingIds(
 	deps: ZoomPoolDeps,
 	orgId: string,
@@ -915,14 +868,6 @@ export async function forceEndLiveMeetingsAcrossPool(
 		}
 	});
 	await Promise.all(workers);
-
-	if (input.reach === "session") {
-		outOfScopeLiveCount = await countOtherLiveMeetings(
-			deps,
-			targetMeetingId,
-			() => monotonicNow() - startedAt >= FORCE_END_WALL_CLOCK_BUDGET_MS,
-		);
-	}
 
 	const warnings: string[] = [];
 	if (scopeMissing) {

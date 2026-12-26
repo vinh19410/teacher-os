@@ -1252,7 +1252,10 @@ describe("tạo lại phòng Zoom", () => {
 	}
 
 	test("giáo viên đứng lớp chỉ kết thúc phòng của đúng buổi đó", async () => {
-		expect(await resetAs("ct")).toEqual({ ended: [PINNED.a], leftRunning: 3 });
+		expect(await resetAs("ct")).toEqual({
+			ended: [PINNED.a],
+			leftRunning: undefined,
+		});
 	});
 
 	test("chủ trung tâm chỉ kết thúc phòng của trung tâm mình", async () => {
@@ -1269,19 +1272,21 @@ describe("tạo lại phòng Zoom", () => {
 		});
 	});
 
-	test("không đếm được phòng khác thì giáo viên đứng lớp vẫn tạo lại được", async () => {
+	test("giáo viên đứng lớp tạo lại phòng mà không liệt kê phòng đang chạy", async () => {
 		const zoom = createFakeZoom();
+		let listed = 0;
 		const h = await setupScopeHarness({
 			getZoomClient: () => ({
 				...zoom.client,
-				listLiveMeetings: () => Promise.reject(new Error("zoom down")),
+				listLiveMeetings: () => {
+					listed += 1;
+					return Promise.resolve([]);
+				},
 			}),
 		});
 		const res = await h.call("ct", RESET, { method: "POST" });
 		expect(res.status, await res.clone().text()).toBe(200);
-		const body = zoomManualResetResponseSchema.parse(await res.json());
-		expect(body.warning).toBeNull();
-		expect(body).not.toHaveProperty("outOfScopeLiveCount");
+		expect(listed).toBe(0);
 	});
 
 	test("chủ trung tâm tạo phòng nhanh cũng biết còn phòng ngoài trung tâm", async () => {
