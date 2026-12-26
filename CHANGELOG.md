@@ -18,12 +18,17 @@ Quy ước khi cập nhật:
 - **Giao diện gọn cho giáo viên (`apps/web`, `packages/ui`, `apps/server`):** chỉ hiện với tài khoản được quản trị viên bật và với giáo viên đứng lớp. Menu còn 5 mục (Hôm nay, Lịch dạy, Lớp học, Học viên, Bài tập & chấm bài), các mục khác nằm trong nhóm "Quản lý". Trang Hôm nay mở thẳng đúng buổi, phòng Zoom và điểm danh bằng một lần bấm, kèm việc cần làm. Trang lớp còn 4 tab. Bài tập và chấm bài gộp thành một khu, lọc được theo lớp. Mọi đường dẫn cũ vẫn dùng được. (#1362)
 - **Đường dẫn tới một buổi học (`apps/web`):** link buổi học tải lại hoặc chia sẻ được, và có thể mở sẵn hộp điểm danh; dùng được ở cả hai giao diện. (#1362)
 - **Vai trò giáo viên đứng lớp (`apps/server`, `apps/web`, `packages/auth`, `packages/api`, `packages/db`):** chỉ thấy và thao tác trên lớp được phân công. Không thấy số tiền, chỉ thấy nhãn "Đã đóng phí" hoặc "Chưa đóng phí". Bài tự soạn là của riêng lớp cho tới khi trung tâm bấm "Đưa vào kho chung"; đề riêng phải được đưa vào kho trước khi vào bộ đề chung. Chưa ai được gán vai trò này. (#1362)
+- **Trung tâm (`apps/admin`, `apps/server`, `packages/db`, `packages/api`):** trang quản trị có mục "Trung tâm" để tạo, đổi tên và chọn trung tâm nhận học viên mới cùng khách đăng ký từ website. Khi chưa chọn trung tâm nào, việc nhận học viên giữ như trước. (#1362)
+- **Lời mời nhân sự (`apps/admin`, `apps/lms`, `apps/server`, `packages/auth`):** quản trị viên mời chủ trung tâm hoặc giáo viên đứng lớp qua email, gửi lại hoặc thu hồi được. Người được mời đăng nhập bằng đúng email đó rồi bấm nhận; các cách đăng nhập cũ của tài khoản được gỡ, lần sau dùng Google với cùng email hoặc "Quên mật khẩu". (#1362)
+- **Ngưng và khôi phục thành viên (`apps/admin`, `apps/server`, `apps/web`):** quản trị viên ngưng một thành viên kèm lý do và khôi phục khi cần, lớp học và dữ liệu giữ nguyên. Người bị ngưng thấy rõ lý do không vào được. (#1362)
 
 ### Changed
+- **Cổng quản trị chuyển sang địa chỉ `/platform` (`apps/admin`, `apps/lms`, `packages/auth`, `packages/infra`):** trang quản trị nền tảng nay ở `lms.<domain>/platform`. Địa chỉ cũ `/admin` và tên miền `admin.<domain>` tự chuyển sang đúng trang tương ứng, giữ nguyên đường dẫn và bộ lọc. API `/api/admin` không đổi. (#1362)
 - **Tên giáo viên trong app học viên (`apps/student`, `apps/server`):** hiện đủ giáo viên được phân công của lớp. (#1362)
 - **Tạo lại phòng Zoom (`apps/server`):** chủ trung tâm chỉ kết thúc phòng của trung tâm mình. (#1362)
 
 ### Fixed
+- **Kho mẫu tin nhắn của trung tâm mới (`apps/server`):** mở được ngay từ lần đầu. (#1362)
 - **Ghi chú lớp (`apps/web`):** ghi chú đang gõ dở ở một lớp không còn theo sang lớp khác khi chuyển lớp, tránh lưu đè nhầm. (#1362)
 - **Từ điển của học viên (`apps/server`):** không còn tra ra bộ từ của lớp mà học viên không học. (#1362)
 - **Tạo bộ đề mới (`apps/web`):** khi gán phần thi bị từ chối, lý do hiện ra thay vì biến mất. (#1362)
