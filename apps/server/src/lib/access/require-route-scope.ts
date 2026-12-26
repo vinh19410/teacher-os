@@ -41,6 +41,7 @@ function isResolvedKind(rule: IdRule): rule is ScopedIdKind {
 		case "value":
 		case "handler":
 		case "never":
+		case "off":
 			return false;
 		default:
 			return true;
@@ -129,6 +130,10 @@ function collectIds(
 			return;
 		}
 		if (raw === null || raw === undefined) return;
+		if (idRule === "off") {
+			if (raw !== false) reason ??= `${source} "${name}" không được bật`;
+			return;
+		}
 		// Nhiều schema cắt khoảng trắng trước khi tra, nên phân giải đúng giá trị đó.
 		const id = String(raw).trim();
 		if (id === "") return;

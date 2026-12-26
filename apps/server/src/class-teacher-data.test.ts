@@ -8,7 +8,7 @@ import type {
 } from "@teacher-os/api/contracts";
 import type { MaterialView } from "@teacher-os/api/material-contracts";
 import * as schema from "@teacher-os/db/schema/index";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import {
 	afterEach,
 	beforeAll,
@@ -1020,6 +1020,107 @@ describe("nội dung riêng và kho chung", () => {
 			expect((await share("owner", "deck", "deck-a")).status).toBe(400);
 		});
 	});
+});
+
+describe("nhóm từ vựng dùng chung của trung tâm", () => {
+	let h: ScopeHarness;
+	beforeEach(async () => {
+		h = await setupScopeHarness();
+		await h.db.insert(schema.vocabGroup).values({
+			id: "grp-1",
+			orgId: "org-1",
+			name: "Giao tiếp",
+			normalizedName: "giao tiếp",
+		});
+		await h.db.insert(schema.vocabLibraryCourse).values({
+			id: "libcourse-1",
+			name: "Khóa thư viện",
+		});
+		await h.db.insert(schema.vocabLibraryDeck).values({
+			id: "libdeck-1",
+			courseId: "libcourse-1",
+			title: "Bài 1",
+		});
+	});
+	const groups = () => h.db.select().from(schema.vocabGroup);
+	const clone = (key: string, extra: Record<string, unknown>) =>
+		h.call(key, "/api/kernel/vocab-library/clone", {
+			body: { classId: "cls-a", deckIds: ["libdeck-1"], ...extra },
+		});
+	const clonedDecks = () =>
+		h.db
+			.select()
+			.from(schema.vocabDeck)
+			.where(eq(schema.vocabDeck.sourceLibraryDeckId, "libdeck-1"));
+
+	test("giáo viên đứng lớp không tạo được nhóm khi lấy bộ từ thư viện", async () => {
+		const before = await groups();
+		const res = await clone("ct", { groupByCourse: true });
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual(DENIED);
+		expect(await clonedDecks()).toEqual([]);
+
+		for (const extra of [{ groupByCourse: false }, {}]) {
+			const ok = await clone("ct", extra);
+			expect(ok.status, await ok.clone().text()).toBe(201);
+		}
+		const decks = await clonedDecks();
+		expect(decks.map((deck) => [deck.classId, deck.groupId])).toEqual([
+			["cls-a", null],
+			["cls-a", null],
+		]);
+		expect(await groups()).toEqual(before);
+	});
+
+	test("vai trò khác vẫn gom được theo khóa", async () => {
+		expect((await clone("teacher", { groupByCourse: true })).status).toBe(201);
+		expect((await groups()).map((row) => row.name).sort()).toEqual([
+			"Giao tiếp",
+			"Khóa thư viện",
+		]);
+	});
+
+	test(
+		"mọi route mở cho giáo viên đứng lớp không đổi danh mục chung",
+		async () => {
+			const catalog = () =>
+				Promise.all([
+					groups(),
+					h.db.select().from(schema.course),
+					h.db.select().from(schema.courseCategory),
+					h.db.select().from(schema.materialFolder),
+					h.db.select().from(schema.commentBank),
+					h.db.select().from(schema.studyPack),
+					h.db
+						.select()
+						.from(schema.syllabus)
+						.where(isNull(schema.syllabus.classId)),
+				]);
+			// Lần đọc đầu tiên tạo danh mục khóa học mặc định, giống nhau với mọi vai trò.
+			expect((await h.call("teacher", "/api/courses")).status).toBe(200);
+			await h.db
+				.insert(schema.materialFolder)
+				.values({ id: "folder-1", orgId: "org-1", name: "Thư mục" });
+			const before = await catalog();
+			expect(before[1].length).toBeGreaterThan(0);
+			for (const [key, rule] of openRoutes) {
+				if (key.startsWith("GET ")) continue;
+				const request = buildRequest(key, rule);
+				await h.call("ct", request.path, request);
+			}
+			for (const [path, body] of [
+				["/api/kernel/vocab/groups", { name: "Nhóm mới" }],
+				["/api/kernel/vocab/groups/rename", { groupId: "grp-1", name: "Khác" }],
+				["/api/kernel/vocab/groups/delete", { groupId: "grp-1" }],
+				["/api/courses/categories", { name: "Nhóm khóa mới" }],
+				["/api/materials/folders", { name: "Thư mục mới" }],
+			] as const) {
+				expect((await h.call("ct", path, { body })).status, path).toBe(403);
+			}
+			expect(await catalog()).toEqual(before);
+		},
+		SWEEP_TIMEOUT_MS,
+	);
 });
 
 describe("tạo lại phòng Zoom", () => {

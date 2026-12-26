@@ -28,6 +28,7 @@ export type RouteScope =
  * - `value`: tham số path không phải ID, ví dụ ngày học.
  * - `handler`: handler tự lọc theo phạm vi, có test riêng.
  * - `never`: giáo viên đứng lớp không được gửi trường này.
+ * - `off`: cờ bật thao tác cấp trung tâm; chỉ được bỏ trống hoặc gửi `false`.
  */
 export type IdRule =
 	| ScopedIdKind
@@ -36,7 +37,8 @@ export type IdRule =
 	| "opaque"
 	| "value"
 	| "handler"
-	| "never";
+	| "never"
+	| "off";
 
 export interface RouteScopeRule {
 	readonly scope: RouteScope;
@@ -489,7 +491,8 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteScopeRule>> = {
 	},
 	"POST /api/kernel/vocab-library/clone": ownContent(
 		{},
-		{ classId: "class", deckIds: "bank" },
+		// Cờ này tạo nhóm từ vựng dùng chung cho cả trung tâm.
+		{ classId: "class", deckIds: "bank", groupByCourse: "off" },
 		{ required: ["classId"] },
 	),
 

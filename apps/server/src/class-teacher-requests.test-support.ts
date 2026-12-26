@@ -156,7 +156,7 @@ export function buildRequest(
 		return validId(rule.params?.[name] ?? "child");
 	});
 	const fields = Object.entries(rule.fields ?? {})
-		.filter(([, idRule]) => idRule !== "never")
+		.filter(([, idRule]) => idRule !== "never" && idRule !== "off")
 		.map(([name, idRule]) => {
 			const id =
 				replaced?.where === "field" && replaced.name === name
