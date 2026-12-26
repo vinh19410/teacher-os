@@ -73,7 +73,10 @@ import {
 	takePreviewDraft,
 } from "@/lib/assignment-preview-draft";
 import { canonicalJson } from "@/lib/canonical-json";
-import { useCanEditContent } from "@/lib/content-ownership";
+import {
+	contentReadOnlyReason,
+	useCanEditContent,
+} from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import type { AssignmentPrompt } from "@/lib/mock-data";
 import type { KernelCommandResult } from "@/lib/repos/kernel";
@@ -890,7 +893,7 @@ function NewAssignmentRoute() {
 			<div>
 				<PageHead
 					title={existingPrompt.title}
-					lead="Đề này nằm trong kho chung nên bạn chỉ xem và giao được."
+					lead={contentReadOnlyReason(existingPrompt.ownership)}
 				/>
 				<Card variant="white" className="mx-auto max-w-xl p-8 text-center">
 					<h2 className="font-semibold text-lg">Bạn không sửa được đề này</h2>

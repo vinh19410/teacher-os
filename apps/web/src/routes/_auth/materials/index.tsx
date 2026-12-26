@@ -52,7 +52,11 @@ import { inputCls } from "@/components/ui/field";
 import { PageHead } from "@/components/ui/page-head";
 import { useIsClassScoped } from "@/lib/class-scope";
 import { cn } from "@/lib/cn";
-import { contentOwnershipLabel } from "@/lib/content-ownership";
+import {
+	contentOwnershipLabel,
+	contentReadOnlyReason,
+	isLockedOwnContent,
+} from "@/lib/content-ownership";
 import { flattenFolderTree, folderPath } from "@/lib/material-folders";
 import { getAppQueryClient } from "@/lib/query-client";
 import {
@@ -472,6 +476,9 @@ function MaterialsRoute() {
 													<span>Chưa dùng ở buổi nào</span>
 												)}
 												{ownershipLabel && <span>{ownershipLabel}</span>}
+												{isLockedOwnContent(item) && (
+													<span>{contentReadOnlyReason(item.ownership)}</span>
+												)}
 											</>
 										}
 										actions={

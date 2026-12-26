@@ -21,6 +21,15 @@ import { resetRouterState, routerState } from "@/test/router-mock";
 vi.mock("@tanstack/react-router", async () =>
 	(await import("@/test/router-mock")).routerMock(),
 );
+// Client đăng nhập giữ `fetch` gốc từ lúc nạp nên không đi qua máy chủ giả.
+vi.mock("@/lib/auth-client", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/auth-client")>()),
+	authClient: {
+		updateUser: async () => ({ data: {}, error: null }),
+		linkSocial: async () => ({ data: {}, error: null }),
+		listAccounts: async () => ({ data: [], error: null }),
+	},
+}));
 vi.mock("sonner", () => ({
 	toast: Object.assign(vi.fn(), {
 		success: vi.fn(),

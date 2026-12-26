@@ -4,12 +4,14 @@ import {
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
 import { TestBuilderShell } from "@/components/assignment-tests/test-builder-shell";
+import { PrivatePartsNotice } from "@/components/content/private-parts-notice";
 import { ShareToBankButton } from "@/components/content/share-to-bank-button";
 import { BANK_SEARCH } from "@/components/homework-hub/homework-hub-search";
 import { Card } from "@/components/ui/card";
 import { PageHead } from "@/components/ui/page-head";
 import {
 	contentOwnershipLabel,
+	contentReadOnlyReason,
 	useCanEditContent,
 } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
@@ -61,7 +63,7 @@ function EditAssignmentTestRoute() {
 				lead={
 					canEdit
 						? "Chỉnh sửa thông tin bộ đề và các part đã gán. Kỹ năng cố định theo parts đã có; thay đổi part lưu ngay vào bộ đề."
-						: "Bộ đề này nằm trong kho chung nên bạn chỉ xem được."
+						: contentReadOnlyReason(test.ownership)
 				}
 				action={
 					<ShareToBankButton kind="test" item={test} onShared={refresh} />
@@ -72,6 +74,7 @@ function EditAssignmentTestRoute() {
 					{ownershipLabel}
 				</p>
 			)}
+			<PrivatePartsNotice test={test} />
 			{canEdit ? (
 				<TestBuilderShell mode="edit" test={test} />
 			) : (

@@ -7,6 +7,7 @@ import {
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import { useCallback, useState } from "react";
+import { CONTENT_FORBIDDEN_MESSAGE } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import { type HttpError, isHttpError } from "@/lib/kernel-load-state";
 import type { KernelAction } from "./data-actions";
@@ -49,7 +50,7 @@ function lockFailureMessage(error: unknown): string {
 		case CLASS_ERROR_CODES.START_DATE_LOCKED:
 			return "Lớp đã bắt đầu học hoặc lịch không hỗ trợ dời tự động nên không sửa được ngày khai giảng. Dữ liệu lớp đã được tải lại.";
 		case CLASS_SCOPE_FORBIDDEN_CODE:
-			return "Bạn không còn quyền với lớp hoặc nội dung này. Có thể chủ trung tâm vừa đổi phân công lớp; hãy tải lại trang.";
+			return CONTENT_FORBIDDEN_MESSAGE;
 		case CLASS_ERROR_CODES.CLASS_PAUSED:
 			return "Lớp đang tạm dừng — mở lại lớp để tiếp tục thao tác này.";
 		case CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS:

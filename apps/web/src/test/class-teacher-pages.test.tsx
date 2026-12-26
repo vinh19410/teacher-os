@@ -21,7 +21,10 @@ import {
 	CLASS_SCOPE_FORBIDDEN_TOAST,
 	isCenterOnlyPath,
 } from "@/lib/class-scope";
-import { contentOwnershipLabel } from "@/lib/content-ownership";
+import {
+	CONTENT_FORBIDDEN_MESSAGE,
+	contentOwnershipLabel,
+} from "@/lib/content-ownership";
 import { resetAppQueryClientForTest } from "@/lib/query-client";
 import {
 	classTeacherSnapshot,
@@ -42,6 +45,15 @@ import { resetRouterState, routerState } from "@/test/router-mock";
 vi.mock("@tanstack/react-router", async () =>
 	(await import("@/test/router-mock")).routerMock(),
 );
+// Client đăng nhập giữ `fetch` gốc từ lúc nạp nên không đi qua máy chủ giả.
+vi.mock("@/lib/auth-client", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/auth-client")>()),
+	authClient: {
+		updateUser: async () => ({ data: {}, error: null }),
+		linkSocial: async () => ({ data: {}, error: null }),
+		listAccounts: async () => ({ data: [], error: null }),
+	},
+}));
 const toast = vi.hoisted(() => ({
 	success: vi.fn(),
 	error: vi.fn(),
@@ -347,6 +359,76 @@ describe("own content", () => {
 	it("refuses to open a bank prompt in the editor", async () => {
 		await open("assignments/new.tsx", { search: { promptId: "pr-bank" } });
 		expect(await screen.findByText("Bạn không sửa được đề này")).toBeTruthy();
+	});
+
+	const leftClass = ownership({ canEdit: false, classId: "cl-left" });
+
+	it("explains why own content used by a class they left is read-only", async () => {
+		const snapshot = classTeacherSnapshot({
+			assignmentPrompts: [
+				promptRow({ id: "pr-left", title: "Đề lớp cũ", ownership: leftClass }),
+			],
+		});
+		await bank({ snapshot });
+		const reason = /một lớp bạn không còn phụ trách/;
+		expect(await screen.findByText(reason)).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Hạ về bản nháp" })).toBeNull();
+		cleanup();
+		await open("assignments/new.tsx", {
+			search: { promptId: "pr-left" },
+			snapshot,
+		});
+		expect(await screen.findByText(reason)).toBeTruthy();
+	});
+
+	it("says the assignment changed when the server refuses a status change", async () => {
+		await bank({
+			snapshot: classTeacherSnapshot({
+				assignmentPrompts: [
+					promptRow({ id: "pr-ready", ownership: ownership() }),
+				],
+			}),
+			reply: (req) =>
+				req.method === "GET"
+					? undefined
+					: { status: 403, body: { code: "CLASS_SCOPE_FORBIDDEN" } },
+		});
+		const lower = await screen.findAllByRole("button", {
+			name: "Hạ về bản nháp",
+		});
+		if (lower[0]) fireEvent.click(lower[0]);
+		await waitFor(() =>
+			expect(toast.error).toHaveBeenCalledWith(CONTENT_FORBIDDEN_MESSAGE),
+		);
+	});
+
+	it("tells the center which private prompts a shared test still needs", async () => {
+		await open("assignments/tests/$id.tsx", {
+			params: { id: "ts-mine" },
+			snapshot: classTeacherSnapshot({
+				viewer: viewerRow("owner"),
+				assignmentTests: classTeacherSnapshot().assignmentTests.map((test) => ({
+					...test,
+					parts: ["pr-bank", "pr-mine"].map((promptId, position) => ({
+						testId: test.id,
+						promptId,
+						part: `task${position + 1}`,
+						position,
+						qStartOverride: null,
+					})),
+				})),
+			}),
+		});
+		const notice = await screen.findByRole("region", {
+			name: "Đề riêng trong bộ đề",
+		});
+		expect(notice.textContent).toContain("không kèm 1 đề riêng");
+		expect(
+			within(notice).getByRole("button", {
+				name: "Đưa vào kho chung: Đề tôi soạn",
+			}),
+		).toBeTruthy();
+		expect(notice.textContent).not.toContain("Đề của trung tâm");
 	});
 
 	it("asks which class a new prompt is for, and only a class teacher", async () => {

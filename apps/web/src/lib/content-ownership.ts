@@ -1,6 +1,10 @@
 import type { ContentOwnership } from "@teacher-os/api/contracts";
 import { useIsClassScoped } from "./class-scope";
 
+/** Máy chủ từ chối vì phân công lớp vừa đổi so với dữ liệu đang hiển thị. */
+export const CONTENT_FORBIDDEN_MESSAGE =
+	"Bạn không còn quyền với lớp hoặc nội dung này. Có thể chủ trung tâm vừa đổi phân công lớp; hãy tải lại trang.";
+
 export interface OwnedContent {
 	/** Vắng mặt nghĩa là nội dung thuộc kho chung của trung tâm. */
 	ownership?: ContentOwnership;
@@ -15,6 +19,23 @@ export function contentOwnershipLabel(
 		? "Của bạn"
 		: `Của ${ownership.ownerName ?? "giáo viên đã rời trung tâm"}`;
 	return ownership.shared ? `${owner} · đã vào kho chung` : owner;
+}
+
+/** Vì sao giáo viên đứng lớp chỉ đọc được nội dung này. */
+export function contentReadOnlyReason(
+	ownership: ContentOwnership | undefined,
+): string {
+	if (!ownership || ownership.shared) {
+		return "Nội dung này nằm trong kho chung nên bạn chỉ xem và giao được.";
+	}
+	return ownership.isMine
+		? "Nội dung này đang được dùng ở một lớp bạn không còn phụ trách nên không sửa hay xóa được."
+		: "Nội dung này do giáo viên khác soạn nên bạn chỉ xem và giao được.";
+}
+
+/** Nội dung của mình nhưng đang bị khóa vì một lớp không còn phụ trách dùng nó. */
+export function isLockedOwnContent({ ownership }: OwnedContent): boolean {
+	return Boolean(ownership?.isMine && !ownership.shared && !ownership.canEdit);
 }
 
 /**

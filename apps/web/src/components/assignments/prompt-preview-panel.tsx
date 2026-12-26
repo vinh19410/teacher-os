@@ -26,7 +26,11 @@ import { Button } from "@/components/ui/button";
 import { Tag } from "@/components/ui/tag";
 import { formatSessionDate } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
-import { contentOwnershipLabel } from "@/lib/content-ownership";
+import {
+	contentOwnershipLabel,
+	contentReadOnlyReason,
+	isLockedOwnContent,
+} from "@/lib/content-ownership";
 import type {
 	AssignmentPrompt,
 	ClassAssignment,
@@ -515,6 +519,11 @@ export function PromptPreviewPanel({
 
 			{/* Footer */}
 			<div className="grid gap-2 border-border border-t px-5 py-4">
+				{!canEdit && isLockedOwnContent(prompt) && (
+					<p className="text-muted-foreground text-xs">
+						{contentReadOnlyReason(prompt.ownership)}
+					</p>
+				)}
 				{onShared && (
 					<ShareToBankButton
 						kind="prompt"

@@ -5,6 +5,8 @@
  * return-URL guard are unit-testable in the node Vitest environment.
  */
 
+import { CLASS_SCOPE_FORBIDDEN_CODE } from "@teacher-os/api/contracts";
+
 /**
  * Transport failure with an HTTP status (`!res.ok` from the kernel API).
  * `reason` (#98) carries the server's machine-readable `{reason}` body field
@@ -125,6 +127,14 @@ export function classifyLoadError(error: unknown): LoadFailure {
 				kind: "retryable",
 				reason: "server",
 				message: "Máy chủ gặp sự cố. Vui lòng thử lại sau ít phút.",
+			};
+		}
+		if (error.code === CLASS_SCOPE_FORBIDDEN_CODE) {
+			return {
+				kind: "fatal",
+				reason: "http-client-error",
+				message:
+					"Bạn không còn là giáo viên của trung tâm này. Hãy liên hệ chủ trung tâm nếu đây là nhầm lẫn.",
 			};
 		}
 		return {

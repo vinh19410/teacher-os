@@ -73,6 +73,7 @@ import { PageHead } from "@/components/ui/page-head";
 import { useIsClassScoped } from "@/lib/class-scope";
 import { cn } from "@/lib/cn";
 import {
+	CONTENT_FORBIDDEN_MESSAGE,
 	contentOwnershipLabel,
 	defaultAuthoringClassId,
 	useCanEditContent,
@@ -582,6 +583,8 @@ function AssignmentBank({
 				toast.info(
 					"Đã cập nhật trạng thái nhưng chưa tải lại được danh sách — hãy tải lại trang.",
 				);
+			} else if (res.kind === "definite-failure" && res.status === 403) {
+				toast.error(CONTENT_FORBIDDEN_MESSAGE);
 			} else {
 				toast.error(
 					nextStatus === "ready"
