@@ -996,7 +996,10 @@ export async function loadSnapshot(
 		const ownership = ownershipByItem.get(`${kind}:${itemId}`);
 		return ownership ? { ownership } : {};
 	};
-	const eventRows = rawEventRows.map(mapEventRow);
+	// Ghi chú sự kiện là chữ tự do của trung tâm, có thể kèm số tiền.
+	const eventRows = rawEventRows
+		.map(mapEventRow)
+		.map((event) => (scope ? { ...event, note: "" } : event));
 	const vocabWordCountByDeck = new Map(
 		vocabWordCounts.map((row) => [row.deckId, row.wordCount]),
 	);
