@@ -33,8 +33,6 @@ const REVIEWED_NON_ID_FIELDS: ReadonlySet<string> = new Set([
 	"autoAnalyze",
 	"category",
 	"coherence",
-	"collection",
-	"content",
 	"correction",
 	"cuePoints",
 	"cueTopic",
@@ -53,11 +51,8 @@ const REVIEWED_NON_ID_FIELDS: ReadonlySet<string> = new Set([
 	"imageUrl",
 	"includeAuto",
 	"includeRefs",
-	"index",
 	"intro",
 	"ipa",
-	"kind",
-	"label",
 	"lang",
 	"length",
 	"level",
@@ -158,6 +153,24 @@ const REVIEWED_NON_ID_FIELDS_BY_ROUTE: Readonly<
 		"POST /api/kernel/vocab/decks/import-csv",
 		"POST /api/kernel/vocab/decks/:deckId/words/import",
 		"POST /api/kernel/vocab/words/upsert",
+	],
+	// Loại tài liệu: link, file hoặc văn bản.
+	kind: ["GET /api/materials"],
+	// Thứ tự cột và nhãn nhóm câu hỏi trong nội dung đề.
+	index: [
+		"POST /api/assignments/prompts",
+		"PATCH /api/assignments/prompts/:id",
+	],
+	label: [
+		"POST /api/assignments/prompts",
+		"PATCH /api/assignments/prompts/:id",
+	],
+	// Nội dung báo cáo gửi phụ huynh.
+	content: ["POST /api/reports"],
+	// Tên bộ sưu tập, chữ tự do.
+	collection: [
+		"POST /api/assignments/tests",
+		"PATCH /api/assignments/tests/:id",
 	],
 	// Một trong vài giá trị cố định.
 	scope: [
