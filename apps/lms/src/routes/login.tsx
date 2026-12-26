@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { LmsAuthShell } from "@/components/auth/auth-shell";
@@ -17,6 +17,9 @@ import {
 import { getLoginToastErrorMessage } from "@/lib/auth-error";
 import { redirectAfterAuth } from "@/lib/post-auth-redirect";
 import { staffInvitationReturnUrl } from "@/lib/staff-invitation";
+
+/** Email đã có tài khoản mà Google không được tự gắn vào. */
+const ACCOUNT_NOT_LINKED = "account_not_linked";
 
 export const Route = createFileRoute("/login")({
 	validateSearch: (
@@ -67,6 +70,7 @@ function LoginRoute() {
 	);
 	const [rememberMe, setRememberMe] = useState(true);
 	const [anySubmitting, setAnySubmitting] = useState(false);
+	const [googleNotLinked, setGoogleNotLinked] = useState(false);
 	const { data: session, isPending } = authClient.useSession();
 	const forInvitation = staffInvitationReturnUrl(returnUrl) !== undefined;
 	const signUpTitle = forInvitation
@@ -91,7 +95,12 @@ function LoginRoute() {
 
 	useEffect(() => {
 		if (isPending || !error || hasBlockedParam) return;
-		toast.error(getLoginToastErrorMessage(error, error_description));
+		// Thử lại Google cũng vậy, nên người được mời cần thấy lối đi khác.
+		if (forInvitation && error === ACCOUNT_NOT_LINKED) {
+			setGoogleNotLinked(true);
+		} else {
+			toast.error(getLoginToastErrorMessage(error, error_description));
+		}
 		void navigate({
 			search: { returnUrl, tab },
 			replace: true,
@@ -101,6 +110,7 @@ function LoginRoute() {
 		error,
 		error_description,
 		hasBlockedParam,
+		forInvitation,
 		returnUrl,
 		tab,
 		navigate,
@@ -145,6 +155,31 @@ function LoginRoute() {
 					Dùng đúng email đã nhận lời mời. Xong bước này, bạn được đưa về trang
 					lời mời.
 				</NoticeInfo>
+			)}
+
+			{googleNotLinked && (
+				<div
+					role="alert"
+					className="grid gap-1 rounded-md border border-warn/50 bg-warn-soft px-3 py-2.5 text-[13px] text-foreground leading-[1.45]"
+				>
+					<p>
+						Email này đã có tài khoản dùng mật khẩu nên chưa đăng nhập bằng
+						Google được.
+					</p>
+					<p>
+						Hãy bấm{" "}
+						<Link
+							to="/forgot-password"
+							search={{ returnUrl: staffInvitationReturnUrl(returnUrl) }}
+							className="font-medium text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+						>
+							Quên mật khẩu
+						</Link>{" "}
+						và nhập đúng email đã nhận lời mời, kể cả khi bạn chưa từng đặt mật
+						khẩu. Link gửi tới hộp thư đó cho bạn đặt mật khẩu mới. Sau đó bạn
+						đăng nhập bằng mật khẩu này để quay lại lời mời.
+					</p>
+				</div>
 			)}
 
 			<AuthTabs mode={mode} onChange={setMode} disabled={anySubmitting} />

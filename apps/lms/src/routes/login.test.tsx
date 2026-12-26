@@ -7,6 +7,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
@@ -569,6 +570,42 @@ describe("Unified /login route", () => {
 			}),
 		);
 	});
+
+	it("shows an invited person how to get in when Google meets an unverified password account", () => {
+		routerState.search = {
+			returnUrl: "/staff-invitation",
+			error: "account_not_linked",
+		};
+		const { rerender } = render(<LoginPage />);
+		// Trang tự xóa lỗi khỏi địa chỉ; hướng dẫn vẫn phải còn.
+		routerState.search = { returnUrl: "/staff-invitation" };
+		rerender(<LoginPage />);
+
+		const notice = screen.getByRole("alert");
+		expect(notice.textContent).toContain("chưa đăng nhập bằng Google được");
+		expect(
+			within(notice)
+				.getByRole("link", { name: "Quên mật khẩu" })
+				.getAttribute("href"),
+		).toBe("/forgot-password?returnUrl=%2Fstaff-invitation");
+		expect(toast.error).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["account_not_linked", undefined],
+		["account_not_linked", "/teacher"],
+		["access_denied", "/staff-invitation"],
+	])(
+		"keeps the usual Google error for %s with returnUrl %s",
+		(error, returnUrl) => {
+			routerState.search = { returnUrl, error };
+			render(<LoginPage />);
+			expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+				"Đăng nhập Google thất bại. Vui lòng thử lại.",
+			);
+			expect(screen.queryByRole("alert")).toBeNull();
+		},
+	);
 
 	it("blocks sign-up when the confirmation does not match or terms are unchecked", async () => {
 		routerState.search = { tab: "signup" };
