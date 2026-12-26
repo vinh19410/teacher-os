@@ -1,10 +1,11 @@
-import type {
-	ContentBankShareResponse,
-	KernelSnapshot,
-	TeacherNotificationInboxResponse,
-	TeacherNotificationReadAllResponse,
-	VocabProgressOverviewResponse,
-	VocabStudentProgressResponse,
+import {
+	type ContentBankShareResponse,
+	type KernelSnapshot,
+	type TeacherNotificationInboxResponse,
+	type TeacherNotificationReadAllResponse,
+	type VocabProgressOverviewResponse,
+	type VocabStudentProgressResponse,
+	zoomManualResetResponseSchema,
 } from "@teacher-os/api/contracts";
 import type { MaterialView } from "@teacher-os/api/material-contracts";
 import * as schema from "@teacher-os/db/schema/index";
@@ -1147,28 +1148,59 @@ describe("tạo lại phòng Zoom", () => {
 		);
 		const res = await h.call(key, RESET, { method: "POST" });
 		expect(res.status, await res.clone().text()).toBe(200);
+		const body = zoomManualResetResponseSchema.parse(await res.json());
 		return {
+			leftRunning: body.outOfScopeLiveCount,
 			ended: zoom.calls
 				.filter((call) => call.method === "end")
 				.map((call) => call.meetingId)
 				.sort(),
-			listed: zoom.calls.some((call) => call.method === "listLive"),
 		};
 	}
 
 	test("giáo viên đứng lớp chỉ kết thúc phòng của đúng buổi đó", async () => {
-		expect(await resetAs("ct")).toEqual({ ended: [PINNED.a], listed: false });
+		expect(await resetAs("ct")).toEqual({ ended: [PINNED.a], leftRunning: 3 });
 	});
 
 	test("chủ trung tâm chỉ kết thúc phòng của trung tâm mình", async () => {
-		expect((await resetAs("owner")).ended).toEqual([PINNED.a, PINNED.b]);
+		expect(await resetAs("owner")).toEqual({
+			ended: [PINNED.a, PINNED.b],
+			leftRunning: 2,
+		});
 	});
 
 	test("vai trò teacher giữ nguyên hành vi trên toàn tài khoản Zoom", async () => {
-		expect((await resetAs("teacher")).ended).toEqual([
-			...Object.values(PINNED),
-			UNPINNED,
-		]);
+		expect(await resetAs("teacher")).toEqual({
+			ended: [...Object.values(PINNED), UNPINNED],
+			leftRunning: undefined,
+		});
+	});
+
+	test("không đếm được phòng khác thì giáo viên đứng lớp vẫn tạo lại được", async () => {
+		const zoom = createFakeZoom();
+		const h = await setupScopeHarness({
+			getZoomClient: () => ({
+				...zoom.client,
+				listLiveMeetings: () => Promise.reject(new Error("zoom down")),
+			}),
+		});
+		const res = await h.call("ct", RESET, { method: "POST" });
+		expect(res.status, await res.clone().text()).toBe(200);
+		const body = zoomManualResetResponseSchema.parse(await res.json());
+		expect(body.warning).toBeNull();
+		expect(body).not.toHaveProperty("outOfScopeLiveCount");
+	});
+
+	test("chủ trung tâm tạo phòng nhanh cũng biết còn phòng ngoài trung tâm", async () => {
+		const zoom = createFakeZoom();
+		const h = await setupScopeHarness({ getZoomClient: () => zoom.client });
+		zoom.setLiveMeetings([{ meetingId: UNPINNED }]);
+		const res = await h.call("owner", "/api/zoom/manual-reset", { body: {} });
+		expect(res.status, await res.clone().text()).toBe(200);
+		expect(await res.json()).toMatchObject({
+			endedMeetingsCount: 0,
+			outOfScopeLiveCount: 1,
+		});
 	});
 });
 

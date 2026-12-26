@@ -8935,6 +8935,8 @@ export const zoomManualResetResponseSchema = z
 		warning: z.string().nullable(),
 		warnings: z.array(z.string()).optional(),
 		scopeMissing: z.boolean().optional(),
+		/** Phòng đang chạy được để yên vì người gọi không được phép đóng. */
+		outOfScopeLiveCount: z.number().int().positive().optional(),
 	})
 	.strict();
 export type ZoomManualResetResponse = z.infer<

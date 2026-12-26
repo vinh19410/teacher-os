@@ -1099,6 +1099,9 @@ export async function forceCreateManualZoomMeeting(
 		warning,
 		...(warnings.length > 0 ? { warnings } : {}),
 		...(endRes.scopeMissing ? { scopeMissing: true } : {}),
+		...(endRes.outOfScopeLiveCount > 0
+			? { outOfScopeLiveCount: endRes.outOfScopeLiveCount }
+			: {}),
 	};
 }
 
@@ -1275,6 +1278,9 @@ export async function forceResetSessionZoomMeeting(
 		warning,
 		...(warnings.length > 0 ? { warnings } : {}),
 		...(endRes.scopeMissing ? { scopeMissing: true } : {}),
+		...(endRes.outOfScopeLiveCount > 0
+			? { outOfScopeLiveCount: endRes.outOfScopeLiveCount }
+			: {}),
 	};
 }
 
