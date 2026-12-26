@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { isClassScopedRole } from "@teacher-os/auth/role";
 import { CalendarPlus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -55,6 +56,8 @@ const VIEW_ORDER: ScheduleView[] = ["month", "week", "day"];
 
 function ScheduleRoute() {
 	const { data, refresh } = useData();
+	// Lịch nghỉ và sự kiện áp dụng cho cả trung tâm.
+	const canManageCenterCalendar = !isClassScopedRole(data.viewer?.role);
 	const search = Route.useSearch();
 	const navigate = useNavigate();
 	const { view, date, scrub } = parseScheduleSearch(search);
@@ -155,20 +158,24 @@ function ScheduleRoute() {
 								className="mb-0"
 							/>
 						</div>
-						<Button
-							variant="outline"
-							onClick={() => setEventModalOpen(true)}
-							data-testid="schedule-add-event"
-						>
-							<CalendarPlus aria-hidden className="size-4" />
-							Sự kiện
-						</Button>
-						<Button
-							data-testid="holiday-open"
-							onClick={() => setHolidayModalOpen(true)}
-						>
-							+ Tạo lịch nghỉ
-						</Button>
+						{canManageCenterCalendar && (
+							<>
+								<Button
+									variant="outline"
+									onClick={() => setEventModalOpen(true)}
+									data-testid="schedule-add-event"
+								>
+									<CalendarPlus aria-hidden className="size-4" />
+									Sự kiện
+								</Button>
+								<Button
+									data-testid="holiday-open"
+									onClick={() => setHolidayModalOpen(true)}
+								>
+									+ Tạo lịch nghỉ
+								</Button>
+							</>
+						)}
 					</div>
 				}
 			/>
@@ -210,15 +217,16 @@ function ScheduleRoute() {
 					<div className="min-w-0">
 						<h2 className="font-semibold text-base">Chưa có lịch dạy nào</h2>
 						<p className="mt-0.5 text-muted-foreground text-sm">
-							Lịch dạy được tự động sắp xếp dựa trên các lớp học đang hoạt động.
-							Hãy tạo lớp học để bắt đầu theo dõi lịch dạy.
+							{canManageCenterCalendar
+								? "Lịch dạy được tự động sắp xếp dựa trên các lớp học đang hoạt động. Hãy tạo lớp học để bắt đầu theo dõi lịch dạy."
+								: "Lịch dạy lấy từ các lớp bạn được phân công. Lịch sẽ hiện ở đây sau khi chủ trung tâm phân công lớp cho bạn."}
 						</p>
 					</div>
 					<Button
 						className="shrink-0 self-start sm:self-center"
 						onClick={() => navigate({ to: "/classes" })}
 					>
-						Quản lý lớp học
+						{canManageCenterCalendar ? "Quản lý lớp học" : "Xem lớp học"}
 					</Button>
 				</Card>
 			)}
@@ -253,24 +261,28 @@ function ScheduleRoute() {
 				sessionRef={openSession}
 				onClose={() => setOpenSession(null)}
 			/>
-			<HolidayModal
-				open={holidayModalOpen}
-				classes={data.classes
-					.filter((cls) => cls.status === "active")
-					.map((cls) => ({ id: cls.id, name: cls.name }))}
-				onClose={() => setHolidayModalOpen(false)}
-				onApplied={() => {
-					void refresh();
-				}}
-				onRefreshClasses={() => {
-					void refresh();
-				}}
-			/>
-			<OrgEventModal
-				open={eventModalOpen}
-				defaultDate={date}
-				onClose={() => setEventModalOpen(false)}
-			/>
+			{canManageCenterCalendar && (
+				<>
+					<HolidayModal
+						open={holidayModalOpen}
+						classes={data.classes
+							.filter((cls) => cls.status === "active")
+							.map((cls) => ({ id: cls.id, name: cls.name }))}
+						onClose={() => setHolidayModalOpen(false)}
+						onApplied={() => {
+							void refresh();
+						}}
+						onRefreshClasses={() => {
+							void refresh();
+						}}
+					/>
+					<OrgEventModal
+						open={eventModalOpen}
+						defaultDate={date}
+						onClose={() => setEventModalOpen(false)}
+					/>
+				</>
+			)}
 		</div>
 	);
 }

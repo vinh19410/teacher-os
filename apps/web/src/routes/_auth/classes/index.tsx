@@ -8,6 +8,7 @@ import { ChipFilter } from "@/components/ui/chip-filter";
 import { PageHead } from "@/components/ui/page-head";
 import { Progress } from "@/components/ui/progress";
 import { classSessionProgress } from "@/lib/class-card-stats";
+import { useClassScopeRedirect, useIsClassScoped } from "@/lib/class-scope";
 import { useData } from "@/lib/data-store";
 import { formatSchedule } from "@/lib/format-schedule";
 import { CLASS_TYPE_LABELS } from "@/lib/mock-data";
@@ -71,6 +72,8 @@ function ClassesRoute() {
 		: "Tất cả";
 	const [filter, setFilter] = useState(urlFilterLabel);
 	const [modalOpen, setModalOpen] = useState(false);
+	const canCreateClass = !useIsClassScoped();
+	const refused = useClassScopeRedirect(searchParams.action === "create");
 
 	useEffect(() => {
 		setFilter(urlFilterLabel);
@@ -109,12 +112,18 @@ function ClassesRoute() {
 					return c.mode === (MODE_MAP[filter] ?? filter);
 				});
 
+	if (refused) return null;
+
 	return (
 		<div>
 			<PageHead
 				kicker={`${activeCount} lớp đang hoạt động`}
 				title="Lớp học"
-				action={<Button onClick={() => setModalOpen(true)}>+ Tạo lớp</Button>}
+				action={
+					canCreateClass ? (
+						<Button onClick={() => setModalOpen(true)}>+ Tạo lớp</Button>
+					) : undefined
+				}
 			/>
 			<div className="mb-6">
 				<ChipFilter
@@ -133,8 +142,9 @@ function ClassesRoute() {
 						Chưa có lớp học nào
 					</h2>
 					<p className="mx-auto mt-2 max-w-md text-muted-foreground text-sm">
-						Bấm "+ Tạo lớp" ở góc trên để xếp lịch, liên kết giáo trình và quản
-						lý danh sách học viên.
+						{canCreateClass
+							? 'Bấm "+ Tạo lớp" ở góc trên để xếp lịch, liên kết giáo trình và quản lý danh sách học viên.'
+							: "Bạn chưa được phân công lớp nào. Lớp sẽ hiện ở đây sau khi chủ trung tâm phân công cho bạn."}
 					</p>
 				</Card>
 			) : list.length === 0 ? (
@@ -200,10 +210,12 @@ function ClassesRoute() {
 					})}
 				</div>
 			)}
-			<AddClassModal
-				open={modalOpen || searchParams.action === "create"}
-				onClose={closeCreateModal}
-			/>
+			{canCreateClass && (
+				<AddClassModal
+					open={modalOpen || searchParams.action === "create"}
+					onClose={closeCreateModal}
+				/>
+			)}
 		</div>
 	);
 }

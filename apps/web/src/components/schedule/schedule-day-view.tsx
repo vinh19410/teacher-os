@@ -1,3 +1,4 @@
+import { isClassScopedRole } from "@teacher-os/auth/role";
 import { Video } from "lucide-react";
 import { useMemo } from "react";
 import { classBlockClass } from "@/components/schedule/class-block";
@@ -201,6 +202,7 @@ export function ScheduleDayView({
 														<OrgEventChip
 															key={item.id}
 															event={eventOf(data, item.id)}
+															canDelete={!isClassScopedRole(data.viewer?.role)}
 														/>
 													);
 												}

@@ -82,7 +82,7 @@ import type {
 } from "@/lib/mock-data";
 import { makeupDateForShift } from "@/lib/repos/holidays";
 import type { KernelCommandResult } from "@/lib/repos/kernel";
-import { useCanWriteMaterials } from "@/lib/repos/materials";
+import { useCanWriteClassMaterials } from "@/lib/repos/materials";
 import {
 	createClassZoomBulk,
 	sessionRecordingVideoUrl,
@@ -189,7 +189,7 @@ export function ClassSessionsSection({
 	isPending: (key: string) => boolean;
 	busy: boolean;
 }) {
-	const canWriteMaterials = useCanWriteMaterials();
+	const canWriteMaterials = useCanWriteClassMaterials();
 	const [bulkCreatingZoom, setBulkCreatingZoom] = useState(false);
 	const [modalDateISO, setModalDateISO] = useState<string | null>(null);
 	// Identity-keyed (N4): a numeric index would dangle once a successful

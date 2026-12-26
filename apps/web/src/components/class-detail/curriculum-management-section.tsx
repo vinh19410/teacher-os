@@ -4,7 +4,10 @@ import {
 	type KernelEnrollmentRow,
 } from "@teacher-os/api/contracts";
 import { computeSessionSyncDrift } from "@teacher-os/api/curriculum-session-sync";
-import { canManageClassStatus } from "@teacher-os/auth/role";
+import {
+	canManageClassSessions,
+	isClassScopedRole,
+} from "@teacher-os/auth/role";
 import { useId, useMemo, useState } from "react";
 
 import { ImportSyllabusModal } from "@/components/modals/import-syllabus-modal";
@@ -105,7 +108,9 @@ export function CurriculumManagementSection({
 
 	const effectiveIsPaused = isPaused ?? cls.status === "paused";
 	const effectiveCanSyncSessions =
-		canSyncSessions ?? canManageClassStatus(data.viewer?.role ?? "teacher");
+		canSyncSessions ?? canManageClassSessions(data.viewer?.role ?? "teacher");
+	// Giáo trình gốc và việc gắn giáo trình cho lớp do chủ trung tâm quản lý.
+	const canManageTemplate = !isClassScopedRole(data.viewer?.role);
 	const effectiveEnrollments = enrollments ?? data.enrollments;
 
 	const activeLessons = useMemo(
@@ -180,7 +185,7 @@ export function CurriculumManagementSection({
 									.filter(Boolean)
 									.join(" · ")}
 							</div>
-							{syncState.kind !== "no-curriculum" ? (
+							{canManageTemplate && syncState.kind !== "no-curriculum" ? (
 								<div className="mt-1 flex items-center gap-1.5 text-muted-foreground text-xs">
 									{syncState.kind === "synced" ? (
 										<>
@@ -211,7 +216,8 @@ export function CurriculumManagementSection({
 							) : null}
 						</div>
 						<div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-							{syncState.kind === "missing-source-template" ? (
+							{!canManageTemplate ? null : syncState.kind ===
+								"missing-source-template" ? (
 								<Button
 									variant="outline"
 									size="sm"
@@ -265,14 +271,16 @@ export function CurriculumManagementSection({
 									Đồng bộ buổi học
 								</Button>
 							) : null}
-							<Button
-								variant="secondary"
-								size="sm"
-								disabled={busy}
-								onClick={() => setConfirmRemoveOpen(true)}
-							>
-								Gỡ giáo trình
-							</Button>
+							{canManageTemplate && (
+								<Button
+									variant="secondary"
+									size="sm"
+									disabled={busy}
+									onClick={() => setConfirmRemoveOpen(true)}
+								>
+									Gỡ giáo trình
+								</Button>
+							)}
 						</div>
 					</div>
 
@@ -324,16 +332,19 @@ export function CurriculumManagementSection({
 			) : (
 				<div className="rounded-lg border border-dashed p-6 text-center">
 					<p className="text-muted-foreground text-sm">
-						Lớp chưa có giáo trình. Nhập một bản sao từ template — chỉnh sửa
-						trên lớp không ảnh hưởng template hay lớp khác.
+						{canManageTemplate
+							? "Lớp chưa có giáo trình. Nhập một bản sao từ template — chỉnh sửa trên lớp không ảnh hưởng template hay lớp khác."
+							: "Lớp chưa có giáo trình. Chủ trung tâm sẽ gắn giáo trình cho lớp."}
 					</p>
-					<Button
-						size="sm"
-						className="mt-4"
-						onClick={() => setImportOpen(true)}
-					>
-						Nhập từ template
-					</Button>
+					{canManageTemplate && (
+						<Button
+							size="sm"
+							className="mt-4"
+							onClick={() => setImportOpen(true)}
+						>
+							Nhập từ template
+						</Button>
+					)}
 				</div>
 			)}
 
