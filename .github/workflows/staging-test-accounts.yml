@@ -12,11 +12,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "apply: tạo tài khoản, đặt lại mật khẩu, đăng xuất phiên cũ; disable: thu hồi mật khẩu, phiên và token MCP (hiệu lực đầy đủ sau tối đa 5 phút)"
+        description: "apply: tạo tài khoản, đặt lại mật khẩu, đăng xuất phiên cũ; disable: thu hồi mật khẩu, phiên và token MCP (hiệu lực đầy đủ sau tối đa 5 phút); invitation-links: đặt lại mã link của lời mời đang chờ gửi tới tài khoản thử"
         type: choice
         options:
           - disable
           - apply
+          - invitation-links
         default: disable
         required: true
 

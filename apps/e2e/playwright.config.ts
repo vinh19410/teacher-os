@@ -24,7 +24,7 @@ const requireService = (name: string) => {
 };
 const lmsSvc = requireService("lms");
 // Preview chạy bản build hợp nhất của apps/lms (tự build & gom /teacher,
-// /student, /admin khi LMS_REBUILD_PORTALS=1) rồi phục vụ qua serve-lms.mjs.
+// /student, /platform khi LMS_REBUILD_PORTALS=1) rồi phục vụ qua serve-lms.mjs.
 // Watchdog restart chỉ cần chạy lại `pnpm --filter lms run serve`.
 const serveLms = ["pnpm", ...(lmsSvc.restartArgs ?? [])].join(" ");
 const lmsCommand =

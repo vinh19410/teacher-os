@@ -21,7 +21,7 @@ async function assertNoHorizontalOverflow(page: Page) {
 	expect(overflow).toBe(false);
 }
 
-test.describe("Admin Zoom account pool (/admin/zoom)", () => {
+test.describe("Admin Zoom account pool (/platform/zoom)", () => {
 	test.setTimeout(90_000);
 
 	test("thêm, kiểm tra kết nối, sửa, bật/tắt, xóa tài khoản Zoom Pro và kiểm tra 3 viewport", async ({

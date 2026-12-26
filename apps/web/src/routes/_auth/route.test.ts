@@ -202,7 +202,7 @@ describe("_auth route beforeLoad guard", () => {
 		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("teacher");
 	});
 
-	it("auto-redirects admin session to /admin without calling signOut", async () => {
+	it("auto-redirects admin session to /platform without calling signOut", async () => {
 		mockGetCachedSession.mockResolvedValue({
 			data: {
 				user: {
@@ -223,7 +223,7 @@ describe("_auth route beforeLoad guard", () => {
 			}),
 		).rejects.toMatchObject({
 			options: {
-				href: "/admin",
+				href: "/platform",
 				reloadDocument: true,
 			},
 		});

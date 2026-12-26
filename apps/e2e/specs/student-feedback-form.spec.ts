@@ -429,7 +429,9 @@ test.describe("Student Feedback Form & Popup Trigger E2E", () => {
 				new RegExp(`^${ADMIN_BASE_URL}/feedback/([0-9a-f-]+)`),
 				{ timeout: 30_000 },
 			);
-			const urlMatch = adminPage.url().match(/\/admin\/feedback\/([0-9a-f-]+)/);
+			const urlMatch = adminPage
+				.url()
+				.match(/\/platform\/feedback\/([0-9a-f-]+)/);
 			const formId = urlMatch?.[1] ?? "";
 			expect(formId).toBeTruthy();
 
@@ -727,7 +729,7 @@ test.describe("Student Feedback Form & Popup Trigger E2E", () => {
 			await student1Page.waitForTimeout(300);
 			await expect(s1Modal).toHaveCount(0);
 
-			// Admin về /admin/feedback kiểm tra danh sách & chụp POT Admin List (3 viewport Light/Dark)
+			// Admin về /platform/feedback kiểm tra danh sách & chụp POT Admin List (3 viewport Light/Dark)
 			await adminPage.goto(`${ADMIN_BASE_URL}/feedback`);
 			await expect(adminPage.getByText(formTitle).first()).toBeVisible();
 			await captureViewportMatrix(adminPage, "student-feedback-admin-list", {
@@ -751,7 +753,7 @@ test.describe("Student Feedback Form & Popup Trigger E2E", () => {
 					.first(),
 			).toBeVisible({ timeout: 15_000 });
 			await expect(
-				teacherPage.locator('a[href*="/admin/feedback"]'),
+				teacherPage.locator('a[href*="/platform/feedback"]'),
 			).toHaveCount(0);
 			await expect(teacherPage.getByText("Khảo sát học viên")).toHaveCount(0);
 		} finally {

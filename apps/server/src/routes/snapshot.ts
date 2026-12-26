@@ -31,6 +31,7 @@ import {
 	assignmentTest,
 	assignmentTestPart,
 } from "@teacher-os/db/schema/assignment-test";
+import { center } from "@teacher-os/db/schema/center";
 import { classTable } from "@teacher-os/db/schema/class";
 import {
 	classAssignment,
@@ -914,6 +915,10 @@ export async function loadSnapshot(
 			.select({ mode: teacherUiMode.mode })
 			.from(teacherUiMode)
 			.where(eq(teacherUiMode.userId, viewer.userId)),
+		db
+			.select({ displayName: center.displayName })
+			.from(center)
+			.where(eq(center.orgId, orgId)),
 		buildContentOwnersQuery(db, orgId, ["prompt", "test"], scope),
 	] as const;
 
@@ -963,6 +968,7 @@ export async function loadSnapshot(
 		absenceShiftRows,
 		inProgressAttemptCounts,
 		uiModeRows,
+		centerRows,
 		contentOwnerRows,
 	] = batchResult;
 	const invoiceRows = (financeBatch?.[baseQueries.length] ?? []).map(
@@ -1447,6 +1453,7 @@ export async function loadSnapshot(
 			role: viewerRole,
 			canAccessFinance: financeAllowed,
 			uiMode: resolveTeacherUiMode(viewerRole, uiModeRows[0]?.mode),
+			...(centerRows[0] ? { centerName: centerRows[0].displayName } : {}),
 		},
 		sessionMeetings: classSessionMeetingRows.map((row) => {
 			const isExpired =

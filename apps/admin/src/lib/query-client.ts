@@ -6,17 +6,24 @@ export class HttpError extends Error {
 	readonly status: number;
 	readonly code?: string;
 	readonly serverMessage?: string;
+	/** Số giây cần chờ, đọc từ header `Retry-After`. */
+	readonly retryAfterSeconds?: number;
 
 	constructor(
 		status: number,
 		message: string,
-		options?: { code?: string; serverMessage?: string },
+		options?: {
+			code?: string;
+			serverMessage?: string;
+			retryAfterSeconds?: number;
+		},
 	) {
 		super(message);
 		this.name = "HttpError";
 		this.status = status;
 		this.code = options?.code;
 		this.serverMessage = options?.serverMessage;
+		this.retryAfterSeconds = options?.retryAfterSeconds;
 	}
 }
 

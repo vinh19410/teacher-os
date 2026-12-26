@@ -12,6 +12,7 @@ import {
 	assemblePortalDists,
 	bundleContainsServerUrl,
 	bundleMatchesStudentPracticeFlag,
+	bundleUsesMountBase,
 	extractViteEnvFromConfig,
 	isValidHttpUrl,
 } from "./assemble-dist.mjs";
@@ -155,7 +156,7 @@ describe("assemblePortalDists", () => {
 		});
 
 		expect(buildPortal).toHaveBeenCalledTimes(3);
-		for (const mount of ["teacher", "student", "admin"]) {
+		for (const mount of ["teacher", "student", "platform"]) {
 			expect(
 				bundleContainsServerUrl(path.join(lmsOutDir, mount), targetApi),
 			).toBe(true);
@@ -204,6 +205,53 @@ describe("assemblePortalDists", () => {
 		expect(buildPortal).toHaveBeenCalledTimes(3);
 		expect(
 			bundleContainsServerUrl(path.join(lmsOutDir, "teacher"), targetApi),
+		).toBe(true);
+	});
+
+	it("rebuilds a prebuilt portal whose asset base is not its mount and refuses to ship one", () => {
+		const repoRoot = createTempDir();
+		const lmsOutDir = path.join(repoRoot, "apps/lms/dist");
+		const targetApi = "https://api.msmy.io.vn";
+		const writeIndex = (cwd: string, pkg: string, base: string) => {
+			writeFileSync(
+				path.join(cwd, "apps", pkg, "dist", "index.html"),
+				`<!doctype html><script type="module" src="/${base}/assets/index-old.js"></script>`,
+			);
+		};
+		for (const [pkg, base] of [
+			["web", "teacher"],
+			["student", "student"],
+			["admin", "admin"],
+		] as const) {
+			const assetsDir = path.join(repoRoot, "apps", pkg, "dist", "assets");
+			mkdirSync(assetsDir, { recursive: true });
+			writeIndex(repoRoot, pkg, base);
+			writeFileSync(
+				path.join(assetsDir, "index-old.js"),
+				`const runtimeEnv={VITE_SERVER_URL:"${targetApi}"};`,
+			);
+		}
+		expect(
+			bundleUsesMountBase(path.join(repoRoot, "apps/admin/dist"), "platform"),
+		).toBe(false);
+
+		const options = {
+			lmsOutDir,
+			repoRoot,
+			rebuildPortals: false,
+			portalEnv: { VITE_SERVER_URL: targetApi },
+		};
+		expect(() =>
+			assemblePortalDists({ ...options, buildPortal: vi.fn() }),
+		).toThrow(/not built for "\/platform\/"/);
+
+		const buildPortal = vi.fn((pkg: string, _env: unknown, cwd: string) =>
+			writeIndex(cwd, pkg, "platform"),
+		);
+		assemblePortalDists({ ...options, buildPortal });
+		expect(buildPortal.mock.calls.map(([pkg]) => pkg)).toEqual(["admin"]);
+		expect(
+			bundleUsesMountBase(path.join(lmsOutDir, "platform"), "platform"),
 		).toBe(true);
 	});
 

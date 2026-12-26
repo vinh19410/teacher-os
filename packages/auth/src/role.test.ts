@@ -429,11 +429,11 @@ describe("ROLE_HOME_PATH, roleHomePath, isPathForRole", () => {
 		expect(ROLE_HOME_PATH).toEqual({
 			teacher: "/teacher",
 			student: "/student",
-			admin: "/admin",
+			admin: "/platform",
 		});
 		expect(roleHomePath("teacher")).toBe("/teacher");
 		expect(roleHomePath("student")).toBe("/student");
-		expect(roleHomePath("admin")).toBe("/admin");
+		expect(roleHomePath("admin")).toBe("/platform");
 		expect(roleHomePath(null)).toBe("/teacher");
 		expect(roleHomePath(undefined)).toBe("/teacher");
 		expect(roleHomePath("unknown")).toBe("/teacher");
@@ -444,13 +444,13 @@ describe("ROLE_HOME_PATH, roleHomePath, isPathForRole", () => {
 		expect(isPathForRole("/teacher/", "teacher")).toBe(true);
 		expect(isPathForRole("/teacher/classes/123", "teacher")).toBe(true);
 		expect(isPathForRole("/student/classes", "student")).toBe(true);
-		expect(isPathForRole("/admin/library", "admin")).toBe(true);
+		expect(isPathForRole("/platform/library", "admin")).toBe(true);
 
 		expect(isPathForRole("/teacher2", "teacher")).toBe(false);
 		expect(isPathForRole("/student-portal", "student")).toBe(false);
 		expect(isPathForRole("/administrator", "admin")).toBe(false);
 		expect(isPathForRole("/student/classes", "teacher")).toBe(false);
-		expect(isPathForRole("/admin/library", "student")).toBe(false);
+		expect(isPathForRole("/platform/library", "student")).toBe(false);
 		expect(isPathForRole("/teacher/leads", "admin")).toBe(false);
 		expect(isPathForRole("/", "teacher")).toBe(false);
 	});
@@ -467,9 +467,9 @@ describe("resolvePostAuthRedirect", () => {
 		expect(resolvePostAuthRedirect("student", "/student/assignments/a-1")).toBe(
 			"/student/assignments/a-1",
 		);
-		expect(resolvePostAuthRedirect("admin", "/admin/library?tab=tests")).toBe(
-			"/admin/library?tab=tests",
-		);
+		expect(
+			resolvePostAuthRedirect("admin", "/platform/library?tab=tests"),
+		).toBe("/platform/library?tab=tests");
 		expect(
 			resolvePostAuthRedirect("student", "%2Fstudent%2Ftuition%3Fpaid%3D0"),
 		).toBe("/student/tuition?paid=0");
@@ -481,17 +481,36 @@ describe("resolvePostAuthRedirect", () => {
 		).toBe("/teacher/leads?status=new");
 	});
 
+	test("moves a returnUrl saved under the former /admin address to /platform", () => {
+		expect(resolvePostAuthRedirect("admin", "/admin")).toBe("/platform");
+		expect(resolvePostAuthRedirect("admin", "/admin/")).toBe("/platform/");
+		expect(
+			resolvePostAuthRedirect("admin", "/admin/library/packs?q=ab#top"),
+		).toBe("/platform/library/packs?q=ab#top");
+		expect(resolvePostAuthRedirect("admin", "/administrator")).toBe(
+			"/platform",
+		);
+		expect(
+			resolvePostAuthRedirectWithNotice("teacher", "/admin/library"),
+		).toEqual({ target: "/teacher", deniedArea: "admin" });
+		expect(
+			resolvePostAuthRedirectWithNotice("teacher", "/administrator"),
+		).toEqual({ target: "/teacher", deniedArea: null });
+	});
+
 	test("falls back to role home when returnUrl is empty or belongs to another role", () => {
 		expect(resolvePostAuthRedirect("teacher", null)).toBe("/teacher");
 		expect(resolvePostAuthRedirect("student", undefined)).toBe("/student");
-		expect(resolvePostAuthRedirect("admin", "")).toBe("/admin");
+		expect(resolvePostAuthRedirect("admin", "")).toBe("/platform");
 		expect(resolvePostAuthRedirect("teacher", "/student/classes")).toBe(
 			"/teacher",
 		);
 		expect(resolvePostAuthRedirect("student", "/teacher/classes")).toBe(
 			"/student",
 		);
-		expect(resolvePostAuthRedirect("admin", "/teacher/leads")).toBe("/admin");
+		expect(resolvePostAuthRedirect("admin", "/teacher/leads")).toBe(
+			"/platform",
+		);
 		expect(resolvePostAuthRedirect("student", "/student2/classes")).toBe(
 			"/student",
 		);
@@ -526,8 +545,8 @@ describe("resolvePostAuthRedirect", () => {
 			"/student/%E0%A4%A",
 			"/student/%ZZ",
 			"/student/../teacher/classes",
-			"/student/%2e%2e/admin/library",
-			"/student/%252e%252e/admin/library",
+			"/student/%2e%2e/platform/library",
+			"/student/%252e%252e/platform/library",
 		];
 
 		for (const payload of malicious) {
@@ -561,7 +580,7 @@ describe("resolvePostAuthRedirectWithNotice", () => {
 			deniedArea: "teacher",
 		});
 		expect(
-			resolvePostAuthRedirectWithNotice("student", "/admin/library"),
+			resolvePostAuthRedirectWithNotice("student", "/platform/library"),
 		).toEqual({
 			target: "/student",
 			deniedArea: "admin",
@@ -575,7 +594,7 @@ describe("resolvePostAuthRedirectWithNotice", () => {
 		expect(
 			resolvePostAuthRedirectWithNotice("admin", "/teacher/leads"),
 		).toEqual({
-			target: "/admin",
+			target: "/platform",
 			deniedArea: "teacher",
 		});
 	});
@@ -611,7 +630,7 @@ describe("resolvePostAuthRedirectWithNotice", () => {
 				"/student/classes/c-1/materials/m-1",
 			),
 		).toEqual({
-			target: "/admin",
+			target: "/platform",
 			deniedArea: "student",
 		});
 	});
@@ -619,7 +638,7 @@ describe("resolvePostAuthRedirectWithNotice", () => {
 	test("keeps deniedArea: null on traversal and backslash payloads, including triple-encoded %2e%2e", () => {
 		const traversalPayloads = [
 			"/student/../teacher/classes",
-			"/student/%2e%2e/admin/library",
+			"/student/%2e%2e/platform/library",
 			"/student/%25252e%25252e/teacher/classes",
 			"/student/%252e.%2Fteacher/classes",
 			"/teacher\\foo",

@@ -2,6 +2,7 @@ import { useSearch } from "@tanstack/react-router";
 import { useState } from "react";
 import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
+import { withStaffInvitationReturn } from "@/lib/staff-invitation";
 
 function GoogleIcon() {
 	return (
@@ -51,7 +52,7 @@ export function GoogleOAuthButton({
 			const { error } = await authClient.signIn.social({
 				provider: "google",
 				callbackURL,
-				errorCallbackURL: `${window.location.origin}/login`,
+				errorCallbackURL: withStaffInvitationReturn("/login", returnUrl),
 				additionalData: { rememberMe },
 			});
 

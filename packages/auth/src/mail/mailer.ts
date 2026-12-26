@@ -134,6 +134,8 @@ export interface Mailer {
 }
 
 const PAY_TOKEN_PATH = /(\/pay\/)[A-Za-z0-9_-]{10,}/g;
+/** Token đứng sau dấu `#` của link lời mời nhân sự; ai có nó là nhận được. */
+const FRAGMENT_TOKEN = /(#token=)[A-Za-z0-9_-]+/g;
 
 export function createLogMailer(): Mailer {
 	return {
@@ -144,7 +146,9 @@ export function createLogMailer(): Mailer {
 				input.subject,
 				input.replyTo ?? "",
 				input.fromName ?? "",
-				input.text.replace(PAY_TOKEN_PATH, "$1[redacted]"),
+				input.text
+					.replace(PAY_TOKEN_PATH, "$1[redacted]")
+					.replace(FRAGMENT_TOKEN, "$1[redacted]"),
 			);
 		},
 	};

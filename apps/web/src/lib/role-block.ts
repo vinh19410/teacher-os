@@ -1,3 +1,5 @@
+import { ACCOUNT_ERROR_CODES } from "@teacher-os/api/contracts";
+
 let blocked = false;
 let blockReason: string | undefined;
 let activeRevalidations = 0;
@@ -7,8 +9,9 @@ const listeners = new Set<() => void>();
 
 /**
  * Role-block exit (plan #260, #513, #524): any 403 carrying
- * `ACCOUNT_STUDENT_ROLE`, `ACCOUNT_TEACHER_NOT_ALLOWED`, or
- * `ACCOUNT_TEACHER_EMAIL_UNVERIFIED` — read or write path — marks the document
+ * `ACCOUNT_STUDENT_ROLE`, `ACCOUNT_TEACHER_NOT_ALLOWED`,
+ * `ACCOUNT_TEACHER_EMAIL_UNVERIFIED`, `ACCOUNT_STAFF_INVITATION_PENDING`, or
+ * `ACCOUNT_MEMBERSHIP_SUSPENDED` — read or write path — marks the document
  * role-blocked exactly once; DataProvider swaps the workspace for the
  * blocked view via `useSyncExternalStore`.
  */
@@ -86,4 +89,22 @@ export function subscribeRoleBlocked(listener: () => void): () => void {
 	return () => {
 		listeners.delete(listener);
 	};
+}
+
+/** Lời giải thích cho người đúng là giáo viên nhưng chưa vào được trung tâm. */
+const MEMBERSHIP_BLOCK_COPY: Record<string, { title: string; body: string }> = {
+	[ACCOUNT_ERROR_CODES.STAFF_INVITATION_PENDING]: {
+		title: "Bạn có lời mời chưa nhận",
+		body: "Bạn được mời vào một trung tâm. Hãy mở link trong email lời mời gần nhất để nhận, rồi quay lại trang này. Nếu không tìm thấy email hoặc link đã hết hạn, hãy nhờ người mời gửi lại.",
+	},
+	[ACCOUNT_ERROR_CODES.MEMBERSHIP_SUSPENDED]: {
+		title: "Tài khoản đang bị tạm ngưng",
+		body: "Tư cách thành viên của bạn ở trung tâm đang bị tạm ngưng nên bạn chưa vào được. Hãy liên hệ người quản lý trung tâm.",
+	},
+};
+
+export function getMembershipBlockCopy(
+	reason: string | undefined,
+): { title: string; body: string } | null {
+	return reason === undefined ? null : (MEMBERSHIP_BLOCK_COPY[reason] ?? null);
 }

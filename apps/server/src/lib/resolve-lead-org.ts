@@ -4,6 +4,7 @@ import {
 } from "@teacher-os/api/placement-test-contracts";
 import { FINANCE_ROLES } from "@teacher-os/auth/role";
 import { user } from "@teacher-os/db/schema/auth";
+import { center } from "@teacher-os/db/schema/center";
 import { membership } from "@teacher-os/db/schema/membership";
 import { placementTest } from "@teacher-os/db/schema/placement-test";
 import {
@@ -32,6 +33,8 @@ export interface LoadedPlacementSnapshot {
 /**
  * Phân giải org đích cho toàn bộ route lead & kiểm tra đầu vào công khai (#742):
  * - Giữ cầu dao fail-closed: `LEAD_ORG_ID` rỗng → `null` (route trả 503).
+ * - Trung tâm được chọn làm nơi nhận mặc định thắng mọi quy tắc còn lại, nên đổi
+ *   vai trò của một giáo viên không làm đổi nơi nhận đăng ký.
  * - Khi `TEACHER_EMAILS` khác rỗng và có thành viên `FINANCE_ROLES`
  *   (`teacher`, `owner`, `admin`, loại trừ `user.role` là `student`/`admin`),
  *   ưu tiên thứ tự `TEACHER_EMAILS`, rồi `membership.createdAt ASC, id ASC`.
@@ -45,6 +48,15 @@ export async function resolveLeadTargetOrg(
 	const configuredLeadOrgId = deps.leadOrgId?.trim() ?? "";
 	if (!configuredLeadOrgId) {
 		return null;
+	}
+
+	const [defaultIntake] = await db
+		.select({ orgId: center.orgId })
+		.from(center)
+		.where(and(eq(center.isDefaultIntake, true), eq(center.status, "active")))
+		.limit(1);
+	if (defaultIntake) {
+		return defaultIntake.orgId;
 	}
 
 	const normalizedEmails = Array.from(

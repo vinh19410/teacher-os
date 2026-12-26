@@ -27,6 +27,8 @@ export interface ApiCtxPayload {
 	ur: "teacher" | "student" | "admin";
 	oid?: string;
 	mr?: string;
+	/** Có mặt khi `oid` là một trung tâm đang hoạt động lúc ký. */
+	ct?: 1;
 	sid?: string;
 	exp: number;
 }
@@ -162,6 +164,7 @@ export async function signApiCtxToken(
 		session: SessionUser;
 		orgId?: string;
 		memberRole?: string;
+		inActiveCenter?: boolean;
 	},
 	rawSessionToken: string,
 	config: ApiCtxCookieConfig,
@@ -184,6 +187,7 @@ export async function signApiCtxToken(
 		ur: input.session.role,
 		...(input.orgId ? { oid: input.orgId } : {}),
 		...(input.memberRole ? { mr: input.memberRole } : {}),
+		...(input.inActiveCenter ? { ct: 1 as const } : {}),
 		...(input.session.sessionId ? { sid: input.session.sessionId } : {}),
 		exp,
 	};
@@ -267,6 +271,7 @@ export async function verifyApiCtxCookie(
 	) {
 		return null;
 	}
+	if (record.ct !== undefined && record.ct !== 1) return null;
 	if (
 		record.sid !== undefined &&
 		(typeof record.sid !== "string" || record.sid.length === 0)
@@ -296,6 +301,7 @@ export async function verifyApiCtxCookie(
 		ur: record.ur,
 		...(record.oid !== undefined ? { oid: record.oid } : {}),
 		...(record.mr !== undefined ? { mr: record.mr } : {}),
+		...(record.ct !== undefined ? { ct: record.ct } : {}),
 		...(record.sid !== undefined ? { sid: record.sid } : {}),
 		exp: record.exp,
 	};
@@ -327,6 +333,7 @@ export async function buildApiCtxSetCookie(
 		session: SessionUser;
 		orgId?: string;
 		memberRole?: string;
+		inActiveCenter?: boolean;
 	},
 	rawSessionToken: string,
 	config: ApiCtxCookieConfig,

@@ -12,6 +12,6 @@ export const STUDENT_ORIGIN = LMS_ORIGIN;
 export const ADMIN_ORIGIN = LMS_ORIGIN;
 export const TEACHER_BASE_URL = `${LMS_ORIGIN}/teacher`;
 export const STUDENT_BASE_URL = `${LMS_ORIGIN}/student`;
-export const ADMIN_BASE_URL = `${LMS_ORIGIN}/admin`;
+export const ADMIN_BASE_URL = `${LMS_ORIGIN}/platform`;
 // Trang profile cô Mỹ (plan #506) — gửi form đăng ký học tới /public/leads.
 export const PROFILE_ORIGIN = `http://localhost:${process.env.E2E_PROFILE_PORT ?? 8105}`;

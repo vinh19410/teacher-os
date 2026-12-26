@@ -13,6 +13,7 @@ import { resetFieldErrors } from "@/components/auth/reset-field-errors";
 import { SubmitButton } from "@/components/auth/submit-button";
 import { authClient } from "@/lib/auth-client";
 import { EMAIL_INVALID, EMAIL_REQUIRED } from "@/lib/auth-schemas";
+import { withStaffInvitationReturn } from "@/lib/staff-invitation";
 
 const RESEND_COOLDOWN_SECONDS = 60;
 const SENT_MESSAGE =
@@ -25,7 +26,7 @@ const forgotPasswordSchema = z.object({
 	email: z.string().trim().min(1, EMAIL_REQUIRED).pipe(z.email(EMAIL_INVALID)),
 });
 
-export function ForgotPasswordForm() {
+export function ForgotPasswordForm({ returnUrl }: { returnUrl?: string }) {
 	const [sent, setSent] = useState(false);
 	const [cooldown, setCooldown] = useState(0);
 
@@ -42,7 +43,7 @@ export function ForgotPasswordForm() {
 			try {
 				const { error } = await authClient.requestPasswordReset({
 					email: value.email.trim(),
-					redirectTo: `${window.location.origin}/reset-password`,
+					redirectTo: withStaffInvitationReturn("/reset-password", returnUrl),
 				});
 				if (error) {
 					toast.error(
@@ -114,7 +115,11 @@ export function ForgotPasswordForm() {
 				)}
 			</form.Subscribe>
 
-			<Link to="/login" className={backButtonVariants({ className: "w-full" })}>
+			<Link
+				to="/login"
+				search={{ returnUrl }}
+				className={backButtonVariants({ className: "w-full" })}
+			>
 				<BackButtonIcon />
 				Quay lại đăng nhập
 			</Link>

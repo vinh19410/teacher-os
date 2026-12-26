@@ -50,7 +50,7 @@ Then, run the development server:
 pnpm run dev
 ```
 
-Open [http://localhost:8001](http://localhost:8001) in your browser to see the unified LMS application (proxies `/teacher`, `/student`, and `/admin` in dev; or run sub-portals standalone).
+Open [http://localhost:8001](http://localhost:8001) in your browser to see the unified LMS application (proxies `/teacher`, `/student`, and `/platform` in dev; or run sub-portals standalone).
 The API is running at [http://localhost:8000](http://localhost:8000).
 The static marketing landing page runs at [http://localhost:8002](http://localhost:8002) (`pnpm run dev:landing`).
 The student portal runs standalone at [http://localhost:8003](http://localhost:8003) (`pnpm run dev:student`). Initial setup: `cp apps/student/.env.example apps/student/.env`.
@@ -142,7 +142,7 @@ pnpm alchemy deploy --stage prod      # production
 
 ### Production topology
 
-Pass `APP_DOMAIN` (bare lowercase domain) inline on the deploy command — `env "APP_DOMAIN=<domain>" pnpm alchemy deploy --stage prod` from `packages/infra` — to serve the unified LMS at `lms.<domain>` (`/teacher`, `/student`, `/admin`, `/login`, `/pay/:token`, with legacy `app.<domain>`, `student.<domain>`, and `admin.<domain>` attached as 301 redirect aliases) and the API at `api.<domain>`; CORS origin, Better Auth base URL, the Google redirect URI, cross-subdomain session cookies, and the auth cookie namespace prefix all derive from it (see `packages/infra/src/topology.ts` — staging, as a non-prod member of the prod cookie zone, gets the `teacheros-staging` namespace so prod's parent-domain cookie cannot shadow its sessions). Never persist `APP_DOMAIN` in `.env`: it would flip `pnpm dev` onto a domain topology. Without `APP_DOMAIN` (local dev), deploys keep their generated `workers.dev` URLs and `alchemy dev` defaults `CORS_ORIGIN` to `http://localhost:8001`. Staging uses the same derivation with `APP_DOMAIN=staging.teacheros.io.vn` (see the runbook's "Provision staging").
+Pass `APP_DOMAIN` (bare lowercase domain) inline on the deploy command — `env "APP_DOMAIN=<domain>" pnpm alchemy deploy --stage prod` from `packages/infra` — to serve the unified LMS at `lms.<domain>` (`/teacher`, `/student`, `/platform`, `/login`, `/pay/:token`, with legacy `app.<domain>`, `student.<domain>`, and `admin.<domain>` attached as 301 redirect aliases) and the API at `api.<domain>`; CORS origin, Better Auth base URL, the Google redirect URI, cross-subdomain session cookies, and the auth cookie namespace prefix all derive from it (see `packages/infra/src/topology.ts` — staging, as a non-prod member of the prod cookie zone, gets the `teacheros-staging` namespace so prod's parent-domain cookie cannot shadow its sessions). Never persist `APP_DOMAIN` in `.env`: it would flip `pnpm dev` onto a domain topology. Without `APP_DOMAIN` (local dev), deploys keep their generated `workers.dev` URLs and `alchemy dev` defaults `CORS_ORIGIN` to `http://localhost:8001`. Staging uses the same derivation with `APP_DOMAIN=staging.teacheros.io.vn` (see the runbook's "Provision staging").
 
 Release preflight, smoke tests, rollback, GO/NO-GO, and support procedure live in the [production release runbook](docs/production-release-runbook.md) — that is the entry point for every release and UAT.
 
@@ -155,10 +155,10 @@ Release preflight, smoke tests, rollback, GO/NO-GO, and support procedure live i
 ```
 teacher-os/
 ├── apps/
-│   ├── lms/         # Unified LMS gateway Worker (/login, /pay/:token, /teacher, /student, /admin + legacy 301s)
+│   ├── lms/         # Unified LMS gateway Worker (/login, /pay/:token, /teacher, /student, /platform + legacy 301s)
 │   ├── web/         # Teacher frontend application (React + TanStack Router, mounted at /teacher)
 │   ├── student/     # Student portal (React + TanStack Router, mounted at /student)
-│   ├── admin/       # Admin console (React + TanStack Router, mounted at /admin)
+│   ├── admin/       # Admin console (React + TanStack Router, mounted at /platform)
 │   ├── profile/     # Static teacher profile & placement-test site
 │   ├── landing/     # Static marketing landing page
 │   ├── server/      # Backend API (Hono)

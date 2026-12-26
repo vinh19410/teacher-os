@@ -6,11 +6,16 @@ import {
 	type McpTokenSummary,
 } from "@teacher-os/api/mcp-token-contracts";
 import { canUseMcp, resolveUserRole } from "@teacher-os/auth/role";
-import { user as authUser } from "@teacher-os/db/schema/auth";
+import { user as authUser, session } from "@teacher-os/db/schema/auth";
+import { center } from "@teacher-os/db/schema/center";
 import { mcpToken } from "@teacher-os/db/schema/mcp-token";
 import { membership } from "@teacher-os/db/schema/membership";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "../../app";
+import {
+	activeCenterOfMembership,
+	teacherGateError,
+} from "../access/teacher-gate";
 
 export interface McpPrincipal {
 	userId: string;
@@ -102,14 +107,19 @@ export async function listMcpTokens(
 	return rows.map(toSummary);
 }
 
+/**
+ * Token không hết hạn theo phiên, nên chỉ được ghi khi người gọi vẫn là thành
+ * viên của org và phiên của họ vẫn còn ngay tại lúc ghi. Không có `sessionId`
+ * thì chỉ xét tư cách thành viên.
+ */
 export async function createMcpToken(
 	db: Db,
-	ctx: { orgId: string; userId: string },
+	ctx: { orgId: string; userId: string; sessionId?: string },
 	input: McpTokenCreate,
 	now: Date = new Date(),
 ): Promise<
 	| { ok: true; token: McpTokenSummary; rawToken: string }
-	| { ok: false; status: 409 | 500; error: string; code?: string }
+	| { ok: false; status: 401 | 409; error: string; code?: string }
 > {
 	const existing = await db
 		.select({
@@ -144,20 +154,27 @@ export async function createMcpToken(
 			? null
 			: new Date(now.getTime() + input.expiresInDays * DAY_MS);
 
+	const callerStillHere = and(
+		sql`EXISTS (
+			SELECT 1 FROM ${membership} m
+			WHERE m.org_id = ${ctx.orgId} AND m.user_id = ${ctx.userId}
+		)`,
+		ctx.sessionId === undefined
+			? undefined
+			: sql`EXISTS (
+				SELECT 1 FROM ${session} s
+				WHERE s.id = ${ctx.sessionId} AND s.user_id = ${ctx.userId}
+			)`,
+	);
+	// Thứ tự cột theo bảng `mcp_token`.
 	const [created] = await db
 		.insert(mcpToken)
-		.values({
-			id: crypto.randomUUID(),
-			orgId: ctx.orgId,
-			userId: ctx.userId,
-			name: input.name,
-			tokenPrefix,
-			tokenHash,
-			expiresAt,
-			lastUsedAt: null,
-			revokedAt: null,
-			createdAt: now,
-		})
+		.select(sql`
+			SELECT ${crypto.randomUUID()}, ${ctx.orgId}, ${ctx.userId}, ${input.name},
+				${tokenPrefix}, ${tokenHash}, ${expiresAt?.getTime() ?? null},
+				NULL, NULL, ${now.getTime()}
+			WHERE ${callerStillHere}
+		`)
 		.returning({
 			id: mcpToken.id,
 			name: mcpToken.name,
@@ -168,7 +185,7 @@ export async function createMcpToken(
 			revokedAt: mcpToken.revokedAt,
 		});
 	if (!created) {
-		return { ok: false, status: 500, error: "failed to create MCP token" };
+		return { ok: false, status: 401, error: "unauthorized" };
 	}
 	return { ok: true, token: toSummary(created), rawToken };
 }
@@ -243,26 +260,26 @@ export async function verifyMcpBearerToken(
 		return { ok: false, status: 403, error: "forbidden_role" };
 	}
 
-	const teacherEmails = deps.teacherEmails ?? [];
-	if (teacherEmails.length > 0) {
-		const normalizedEmail = row.userEmail.trim().toLowerCase();
-		const allowed = teacherEmails.some(
-			(e) => e.trim().toLowerCase() === normalizedEmail,
-		);
-		const isEmailVerified =
-			deps.assumeEmailVerified === true || row.emailVerified === true;
-		if (!normalizedEmail || !allowed || !isEmailVerified) {
-			return { ok: false, status: 403, error: "forbidden_teacher" };
-		}
-	}
-
 	const [member] = await db
-		.select({ role: membership.role })
+		.select({ role: membership.role, centerOrgId: center.orgId })
 		.from(membership)
+		.leftJoin(center, activeCenterOfMembership)
 		.where(
 			and(eq(membership.orgId, row.orgId), eq(membership.userId, row.userId)),
 		)
 		.limit(1);
+	const gateError = teacherGateError(
+		{
+			email: row.userEmail,
+			emailVerified: deps.assumeEmailVerified === true || row.emailVerified,
+		},
+		deps.teacherEmails ?? [],
+		member && {
+			role: member.role,
+			inActiveCenter: member.centerOrgId !== null,
+		},
+	);
+	if (gateError) return { ok: false, status: 403, error: "forbidden_teacher" };
 	if (!member || !canUseMcp(member.role)) {
 		return { ok: false, status: 403, error: "forbidden_membership" };
 	}
