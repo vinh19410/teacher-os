@@ -65,14 +65,14 @@ function requirePassword(password: string | undefined): string {
 	return password;
 }
 
-/** Mã trong link mời của một tài khoản thử. */
+/** Mã trong link mời của một tài khoản thử, cùng dạng với mã thật. */
 export function testInvitationToken(
 	password: string,
 	invitationId: string,
 ): string {
 	return createHmac("sha256", password)
 		.update(`staff-invitation:${invitationId}`)
-		.digest("hex");
+		.digest("base64url");
 }
 
 /** Chỉ đổi mã của lời mời đang chờ gửi tới đúng các email thử. */
