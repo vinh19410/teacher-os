@@ -20,7 +20,7 @@ describe("CENTER_NAV", () => {
 				...group.items.map((item) => item.label),
 			]),
 		).toEqual([
-			["Trung tâm", "Tổng quan", "Lớp học", "Học viên"],
+			["Trung tâm", "Tổng quan", "Lớp học", "Giáo viên", "Học viên"],
 			["Tuyển sinh", "Đăng ký mới", "Bài test đầu vào", "Khóa học"],
 			["Học phí", "Doanh thu", "Công nợ"],
 			["Học liệu", "Giáo trình", "Tài liệu", "Từ vựng", "Đề & bài tập"],
@@ -41,7 +41,7 @@ describe("CENTER_SEARCH_NAV", () => {
 			group.items.filter((item) => item.enabled !== false),
 		).map((item) => item.key);
 		expect(keysOf(CENTER_SEARCH_NAV).sort()).toEqual(
-			[...teacherKeys, "create-class"].sort(),
+			[...teacherKeys, "create-class", "people"].sort(),
 		);
 	});
 });
@@ -63,6 +63,7 @@ describe("centerCrumbs", () => {
 	it.each([
 		["/dashboard", ["Tổng quan"], ["Tổng quan"]],
 		["/debts", ["Công nợ"], ["Học phí", "Công nợ"]],
+		["/people/u-1", [], ["Giáo viên"]],
 		["/materials", [], ["Học liệu", "Tài liệu"]],
 		[
 			"/assignments/new",

@@ -32,7 +32,12 @@ export interface TodayTasksProps {
 	retrying: boolean;
 	/** Việc tuyển sinh và học phí, chỉ Tổng quan của chủ trung tâm truyền vào.
 	 * Trang Hôm nay của giáo viên cố ý không nhắc nợ học phí. */
-	office?: { newLeads: number; leadsStatus: LoadStatus };
+	office?: {
+		newLeads: number;
+		leadsStatus: LoadStatus;
+		classesWithoutTeacher: readonly { id: string; name: string }[];
+		staffStatus: LoadStatus;
+	};
 }
 
 /**
@@ -54,13 +59,16 @@ export function TodayTasks({
 }: TodayTasksProps) {
 	const attendance = reminders?.attendance;
 	const newLeads = office?.newLeads ?? 0;
+	const classesWithoutTeacher = office?.classesWithoutTeacher ?? [];
 	const tuition = office ? reminders?.tuition : undefined;
 	const pending =
 		remindersStatus === "pending" ||
 		gradingStatus === "pending" ||
-		office?.leadsStatus === "pending";
+		office?.leadsStatus === "pending" ||
+		office?.staffStatus === "pending";
 	const failed = [
 		office?.leadsStatus === "error" ? "số đăng ký mới" : null,
+		office?.staffStatus === "error" ? "giáo viên của các lớp" : null,
 		remindersStatus === "error"
 			? office
 				? "số ca chưa điểm danh, số học viên đến hạn học phí"
@@ -73,6 +81,7 @@ export function TodayTasks({
 		failed.length === 0 &&
 		newLeads === 0 &&
 		(tuition?.students ?? 0) === 0 &&
+		classesWithoutTeacher.length === 0 &&
 		attendance?.pending === 0 &&
 		grading.waiting === 0 &&
 		classesWithoutHomework.length === 0 &&
@@ -151,6 +160,34 @@ export function TodayTasks({
 								Xem công nợ
 							</Link>
 						}
+					/>
+				)}
+				{classesWithoutTeacher.length > 0 && (
+					<Task
+						testId="today-task-staffing"
+						title={`${classesWithoutTeacher.length} lớp chưa có giáo viên`}
+						action={
+							<Link
+								to="/people"
+								className={buttonVariants({ variant: "outline", size: "sm" })}
+							>
+								Gán giáo viên
+							</Link>
+						}
+						items={classesWithoutTeacher.map((cls) => ({
+							key: cls.id,
+							node: (
+								<Link
+									to="/classes/$classId"
+									params={{ classId: cls.id }}
+									className={ITEM_CLASS}
+								>
+									<span className="min-w-0 truncate font-medium">
+										{cls.name}
+									</span>
+								</Link>
+							),
+						}))}
 					/>
 				)}
 				{reminders && attendance && attendance.pending > 0 && (

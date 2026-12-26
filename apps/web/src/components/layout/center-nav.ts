@@ -2,7 +2,7 @@ import type {
 	NavGroup,
 	NavItem,
 } from "@teacher-os/ui/components/app-shell/nav-group";
-import { Plus } from "lucide-react";
+import { Plus, UserCheck } from "lucide-react";
 import { TEACHER_NAV, teacherActiveKey } from "./sidebar";
 import { TEACHER_ACCOUNT_ITEMS } from "./teacher-nav-simple";
 
@@ -30,7 +30,12 @@ const HOME_GROUP = "Trung tâm";
 export const CENTER_NAV: NavGroup[] = [
 	{
 		group: HOME_GROUP,
-		items: [pick("dashboard"), pick("classes"), pick("students")],
+		items: [
+			pick("dashboard"),
+			pick("classes"),
+			{ key: "people", label: "Giáo viên", icon: UserCheck, href: "/people" },
+			pick("students"),
+		],
 	},
 	{
 		group: "Tuyển sinh",

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { CenterClassTeachersResponse } from "@teacher-os/api/class-teacher-contracts";
 import type { KernelSnapshot } from "@teacher-os/api/contracts";
 import {
 	cleanup,
@@ -9,6 +10,11 @@ import {
 	within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	classStaffServer,
+	staffingRow,
+	teacherRow,
+} from "@/test/class-staff-fixture";
 import {
 	classRow,
 	enrollmentRow,
@@ -63,8 +69,12 @@ async function open(
 		reminders?: unknown;
 		newLeads?: number;
 		leadsStatus?: number;
+		staff?: CenterClassTeachersResponse;
 	} = {},
 ) {
+	const staff = classStaffServer(
+		replies.staff ?? { teachers: [], classes: [] },
+	);
 	const server = startKernelServer(snapshot, (req) => {
 		if (req.path.startsWith("/api/dashboard/reminders")) {
 			return { status: 200, body: replies.reminders ?? QUIET };
@@ -72,6 +82,8 @@ async function open(
 		if (req.path.startsWith("/api/grading")) {
 			return { status: 200, body: { items: [] } };
 		}
+		const staffReply = staff(req);
+		if (staffReply) return staffReply;
 		if (req.path.startsWith("/api/leads")) {
 			return {
 				status: replies.leadsStatus ?? 200,
@@ -162,6 +174,25 @@ describe("Tổng quan của chủ trung tâm", () => {
 			"Không tải được số đăng ký mới",
 		);
 		expect(screen.queryByText(/Không còn việc nào/)).toBeNull();
+	});
+
+	it("names the classes nobody teaches, unless the center has no teachers at all", async () => {
+		const classes = [
+			staffingRow({ classId: "cl-1", className: "Lớp sáng" }),
+			staffingRow({ classId: "cl-2", classStatus: "paused" }),
+		];
+		await open(running(), {
+			staff: { teachers: [teacherRow({ userId: "lan" })], classes },
+		});
+		const task = await screen.findByTestId("today-task-staffing");
+		expect(task.textContent).toContain("1 lớp chưa có giáo viên");
+		expect(
+			within(task).getByRole("link", { name: "Lớp sáng" }).getAttribute("href"),
+		).toBe("/classes/cl-1");
+		cleanup();
+
+		await open(running(), { staff: { teachers: [], classes } });
+		expect(await screen.findByText(/Không còn việc nào/)).toBeTruthy();
 	});
 
 	it("walks a brand-new center through its first steps", async () => {

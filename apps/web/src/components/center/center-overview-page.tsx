@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import type { CenterClassTeachersResponse } from "@teacher-os/api/class-teacher-contracts";
 import { OrgStatsSection } from "@/components/dashboard/org-stats-section";
 import { TodaySessionList } from "@/components/today/today-session-list";
 import { TodayTasks } from "@/components/today/today-tasks";
@@ -13,9 +14,21 @@ import { Card } from "@/components/ui/card";
 import { PageHead } from "@/components/ui/page-head";
 import { vietnamNowMinutes } from "@/lib/dashboard-from-kernel";
 import { useData } from "@/lib/data-store";
+import { classTeachersQueryOptions } from "@/lib/repos/class-teachers";
 import { leadsQueryOptions } from "@/lib/repos/leads";
 import { tuitionTotals } from "@/lib/tuition-from-kernel";
 import { CenterSetupGuide } from "./center-setup-guide";
+
+/**
+ * Lớp đang học mà chưa ai đứng. Trung tâm chưa có giáo viên nào thì chủ trung tâm
+ * tự dạy, nên không nhắc.
+ */
+function classesWithoutTeacher(staff: CenterClassTeachersResponse | undefined) {
+	if (!staff || staff.teachers.length === 0) return [];
+	return staff.classes
+		.filter((cls) => cls.classStatus === "active" && !cls.teacherIds.length)
+		.map((cls) => ({ id: cls.classId, name: cls.className }));
+}
 
 /**
  * Trang đầu của chủ trung tâm: việc đang chờ trước, rồi tới các buổi trong ngày
@@ -26,7 +39,11 @@ export function CenterOverviewPage() {
 	const { now, todayIso, todaySessions, attendancePending, tasks, riskDrawer } =
 		useTodayWork();
 	// Cùng khóa cache với bộ lọc "Mới" ở màn Đăng ký mới.
-	const newLeads = useQuery(leadsQueryOptions({ status: "new" }));
+	const newLeads = useQuery({
+		...leadsQueryOptions({ status: "new" }),
+		refetchOnMount: "always",
+	});
+	const staff = useQuery(classTeachersQueryOptions());
 	const hasClass = data.classes.length > 0;
 	const hasStudent = data.students.length > 0;
 
@@ -44,7 +61,11 @@ export function CenterOverviewPage() {
 				}
 				action={
 					<RefreshTodayButton
-						onRefresh={async () => (await newLeads.refetch()).isSuccess}
+						onRefresh={async () =>
+							(await Promise.all([newLeads.refetch(), staff.refetch()])).every(
+								(result) => result.isSuccess,
+							)
+						}
 					/>
 				}
 			/>
@@ -58,12 +79,15 @@ export function CenterOverviewPage() {
 						office={{
 							newLeads: newLeads.data?.counts.new ?? 0,
 							leadsStatus: newLeads.status,
+							classesWithoutTeacher: classesWithoutTeacher(staff.data),
+							staffStatus: staff.status,
 						}}
 						onRetry={() => {
 							tasks.onRetry();
 							if (newLeads.isError) void newLeads.refetch();
+							if (staff.isError) void staff.refetch();
 						}}
-						retrying={tasks.retrying || newLeads.isFetching}
+						retrying={tasks.retrying || newLeads.isFetching || staff.isFetching}
 					/>
 				</div>
 				{(hasClass || hasStudent) && (

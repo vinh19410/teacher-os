@@ -1,9 +1,19 @@
+import { QueryClientContext } from "@tanstack/react-query";
 import {
 	type ClassType,
 	classTypeUsesBand,
+	type KernelSnapshot,
 	normalizeClassLevel,
 } from "@teacher-os/api/contracts";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import {
+	type FormEvent,
+	type ReactNode,
+	useContext,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { TemplatePicker } from "@/components/syllabus/template-picker";
 import { Button } from "@/components/ui/button";
 import { ChipMulti } from "@/components/ui/chip-multi";
@@ -21,6 +31,7 @@ import {
 } from "@/lib/date-input";
 import { parseVndAmount } from "@/lib/format-currency";
 import { addMinutes } from "@/lib/format-schedule";
+import { kernelQueryKey } from "@/lib/repos/kernel";
 import { useClasses } from "@/lib/repos/use-classes";
 import { useTemplates } from "@/lib/repos/use-syllabus";
 import { findScheduleConflicts } from "@/lib/schedule-conflicts";
@@ -48,9 +59,18 @@ const DEFAULT_END = SESSION_PRESETS.defaultEnd;
 export function AddClassModal({
 	open,
 	onClose,
+	extraFields,
+	onCreated,
 }: {
 	open: boolean;
 	onClose: () => void;
+	/** Phần khai thêm của nơi gọi, nằm ngay trên hàng nút. */
+	extraFields?: ReactNode;
+	/**
+	 * Lớp đã có trên máy chủ và form đã đóng. Có hàm này thì form chỉ đóng khi
+	 * biết chắc lớp nào vừa được tạo, để nơi gọi làm tiếp trên đúng lớp đó.
+	 */
+	onCreated?: (created: { id: string; name: string }) => void;
 }) {
 	const templates = useTemplates();
 	const [name, setName] = useState("");
@@ -74,6 +94,16 @@ export function AddClassModal({
 	const minimumStartDate = getTomorrowDateInputValue();
 	const { saving, error, setError, notice, submitBlocked, run, reconcile } =
 		useKernelFormSubmit();
+
+	const queryClient = useContext(QueryClientContext);
+	/** Lượt tạo vừa gửi, để nhận ra lớp mới khi câu trả lời bị mất. */
+	const attemptRef = useRef<{
+		name: string;
+		knownIds: ReadonlySet<string>;
+		id?: string;
+	} | null>(null);
+	const snapshotClasses = () =>
+		queryClient?.getQueryData<KernelSnapshot>(kernelQueryKey)?.classes ?? [];
 
 	useEffect(() => {
 		setStartTimeInvalid(false);
@@ -229,6 +259,10 @@ export function AddClassModal({
 		const parsedTotal =
 			templateId.trim() !== "" ? Number.parseInt(total, 10) : 12;
 		const parsedFee = parseVndAmount(fee);
+		attemptRef.current = {
+			name: name.trim(),
+			knownIds: new Set(snapshotClasses().map((cls) => cls.id)),
+		};
 		const result = await run({
 			type: "add-class",
 			payload: {
@@ -245,17 +279,35 @@ export function AddClassModal({
 				tuitionFee: fee.trim() === "" ? null : parsedFee,
 			},
 		});
-		if (result?.kind === "refreshed") {
+		if (result?.kind === "refreshed" || result?.kind === "committed") {
+			attemptRef.current.id = result.id;
+		}
+		if (result?.kind === "refreshed") finish();
+	}
+
+	function finish() {
+		const attempt = attemptRef.current;
+		if (onCreated && attempt) {
+			const id =
+				attempt.id ??
+				snapshotClasses().find(
+					(cls) => !attempt.knownIds.has(cls.id) && cls.name === attempt.name,
+				)?.id;
+			if (!id) {
+				setError("Lớp chưa được tạo. Hãy bấm “Tạo lớp” lần nữa.");
+				return;
+			}
 			resetForm();
 			onClose();
+			onCreated({ id, name: attempt.name });
+			return;
 		}
+		resetForm();
+		onClose();
 	}
 
 	async function reconcileAndFinish() {
-		if (await reconcile()) {
-			resetForm();
-			onClose();
-		}
+		if (await reconcile()) finish();
 	}
 
 	const visibleErrors = showFieldErrors ? collectFieldErrors() : {};
@@ -392,6 +444,7 @@ export function AddClassModal({
 						onInvalidChange={setStartDateInvalid}
 					/>
 				</Field>
+				{extraFields}
 				<div className="flex flex-col gap-2 empty:hidden">
 					{error && (
 						<p role="alert" className="text-danger text-xs">

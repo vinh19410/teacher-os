@@ -240,6 +240,7 @@ const ACTIVE_KEY_BY_PREFIX: Record<string, string> = {
 	"/attendance": "attendance",
 	"/classes": "classes",
 	"/students": "students",
+	"/people": "people",
 	"/leads": "leads",
 	"/placement-test": "placement-test",
 	"/courses": "courses",
