@@ -1,0 +1,160 @@
+import { SESSION_DATE } from "./class-teacher-scope.test-support";
+import type { ScopedIdKind } from "./lib/access/class-scope";
+import {
+	type IdRule,
+	ROUTE_SCOPES,
+	type RouteScopeRule,
+} from "./lib/access/route-scope-registry";
+
+/** ID hợp lệ của mỗi loại, và mọi ID phải bị chặn kèm lý do. */
+export const IDS: Record<
+	ScopedIdKind,
+	{ ok: string; bad: Record<string, string> }
+> = {
+	class: {
+		ok: "cls-a",
+		bad: { "lớp khác": "cls-b", "trung tâm khác": "cls-x" },
+	},
+	student: {
+		ok: "stu-a",
+		bad: { "lớp khác": "stu-b", "trung tâm khác": "stu-x" },
+	},
+	lesson: {
+		ok: "les-a",
+		bad: { "lớp khác": "les-b", "trung tâm khác": "les-x" },
+	},
+	"class-assignment": {
+		ok: "ca-a",
+		bad: { "lớp khác": "ca-b", "trung tâm khác": "ca-x" },
+	},
+	attempt: {
+		ok: "att-a",
+		bad: {
+			"lớp khác": "att-b",
+			"trung tâm khác": "att-x",
+			"bài tự luyện không gắn lớp": "att-practice-a",
+		},
+	},
+	"student-assignment": {
+		ok: "asg-a",
+		bad: { "lớp khác": "asg-b", "trung tâm khác": "asg-x" },
+	},
+	"prompt-read": {
+		ok: "prm-a",
+		bad: { "đề riêng của người khác": "prm-own-b", "trung tâm khác": "prm-x" },
+	},
+	"prompt-edit": {
+		ok: "prm-own-a",
+		bad: {
+			"đề kho chung": "prm-a",
+			"đề riêng của người khác": "prm-own-b",
+			"trung tâm khác": "prm-own-x",
+		},
+	},
+	"test-edit": {
+		ok: "tst-own-a",
+		bad: {
+			"bộ đề kho chung": "tst-a",
+			"bộ đề riêng của người khác": "tst-own-b",
+			"trung tâm khác": "tst-own-x",
+		},
+	},
+	"prompt-audio-file": {
+		ok: "audio-a",
+		bad: { "audio đề riêng của người khác": "audio-b" },
+	},
+	"material-read": {
+		ok: "mat-a",
+		bad: {
+			"tài liệu riêng của người khác": "mat-own-b",
+			"trung tâm khác": "mat-x",
+		},
+	},
+	"material-edit": {
+		ok: "mat-own-a",
+		bad: {
+			"tài liệu kho gốc": "mat-a",
+			"tài liệu riêng của người khác": "mat-own-b",
+			"trung tâm khác": "mat-own-x",
+		},
+	},
+	"deck-read": {
+		ok: "deck-org-a",
+		bad: { "bộ từ lớp khác": "deck-b", "trung tâm khác": "deck-org-x" },
+	},
+	"deck-edit": {
+		ok: "deck-a",
+		bad: {
+			"bộ từ kho chung": "deck-org-a",
+			"bộ từ lớp khác": "deck-b",
+			"trung tâm khác": "deck-x",
+		},
+	},
+	"word-read": {
+		ok: "word-org-a",
+		bad: { "từ của lớp khác": "word-b", "trung tâm khác": "word-org-x" },
+	},
+	"word-edit": {
+		ok: "word-a",
+		bad: {
+			"từ kho chung": "word-org-a",
+			"từ của lớp khác": "word-b",
+			"trung tâm khác": "word-x",
+		},
+	},
+	suggestion: {
+		ok: "sug-a",
+		bad: { "học viên lớp khác": "sug-b", "trung tâm khác": "sug-x" },
+	},
+};
+
+export function isScopedKind(rule: IdRule): rule is ScopedIdKind {
+	return Object.hasOwn(IDS, rule);
+}
+
+function validId(rule: IdRule): string {
+	if (rule === "value") return SESSION_DATE;
+	return isScopedKind(rule) ? IDS[rule].ok : "id-khac";
+}
+
+export const openRoutes = Object.entries(ROUTE_SCOPES).filter(
+	([, rule]) => rule.scope !== "owner-only",
+);
+export const ownerOnlyRoutes = Object.entries(ROUTE_SCOPES).filter(
+	([, rule]) => rule.scope === "owner-only",
+);
+
+/** Dựng request với mọi ID hợp lệ, trừ một ID bị thay. */
+export function buildRequest(
+	key: string,
+	rule: RouteScopeRule,
+	replaced?: { where: "path" | "field"; name: string; id: string },
+): { path: string; method: string; body?: unknown } {
+	const [method = "", pattern = ""] = key.split(" ");
+	const path = pattern.replaceAll(/:(\w+)/g, (_, name: string) => {
+		if (replaced?.where === "path" && replaced.name === name) {
+			return replaced.id;
+		}
+		return validId(rule.params?.[name] ?? "child");
+	});
+	const fields = Object.entries(rule.fields ?? {})
+		.filter(([, idRule]) => idRule !== "never")
+		.map(([name, idRule]) => {
+			const id =
+				replaced?.where === "field" && replaced.name === name
+					? replaced.id
+					: validId(idRule);
+			return [name, id] as const;
+		});
+	if (method === "GET" || rule.binaryBody) {
+		const query = new URLSearchParams(fields.map(([name, id]) => [name, id]));
+		return { method, path: fields.length > 0 ? `${path}?${query}` : path };
+	}
+	return {
+		method,
+		path,
+		body: Object.fromEntries(
+			fields.map(([name, id]) => [name, name.endsWith("Ids") ? [id] : id]),
+		),
+	};
+}
