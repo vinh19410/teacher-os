@@ -33,25 +33,28 @@ const REQUIRED_OBJECTS = [
 ].sort();
 
 /**
- * TOS-7 #440 — tổng số cột mà schema khai báo, lấy từ chính Drizzle config
+ * TOS-7 #440 — số cột tối thiểu của TỪNG bảng, lấy từ chính Drizzle config
  * (same "derived, not hardcoded" rule as REQUIRED_OBJECTS): một migration
  * chỉ ADD COLUMN (như 0045) không đổi bảng/index nào, nên probe
  * sqlite_master đơn thuần vẫn report healthy trên DB đứng trước migration —
- * code mới sẽ 500 "no such column" giữa giờ phục vụ. Required total is the
- * sum over every table; a stale database is missing at least one column and
- * sums lower.
+ * code mới sẽ 500 "no such column" giữa giờ phục vụ.
+ *
+ * So theo từng bảng và chỉ yêu cầu "đủ" chứ không "bằng": khi deploy lại một
+ * bản cũ, DB đã mang thêm cột của bản mới hơn và vẫn phục vụ được code cũ.
+ * Không so tổng, vì cột thừa ở bảng này sẽ che cột thiếu ở bảng kia.
  */
-const TABLE_CONFIGS = Object.values(schema).flatMap((value) => {
-	if (!isSchemaTable(value)) return [];
-	const config = getTableConfig(value);
-	return [{ name: getTableName(value), columns: config.columns.length }];
-});
-const REQUIRED_COLUMN_TOTAL = TABLE_CONFIGS.reduce(
-	(sum, table) => sum + table.columns,
-	0,
+const REQUIRED_COLUMN_COUNTS: Record<string, number> = Object.fromEntries(
+	Object.values(schema).flatMap((value) =>
+		isSchemaTable(value)
+			? [[getTableName(value), getTableConfig(value).columns.length] as const]
+			: [],
+	),
 );
 
-if (REQUIRED_OBJECTS.length === 0 || REQUIRED_COLUMN_TOTAL === 0) {
+if (
+	REQUIRED_OBJECTS.length === 0 ||
+	Object.keys(REQUIRED_COLUMN_COUNTS).length === 0
+) {
 	// An empty contract would make the count trivially match and report
 	// healthy on any database — fail loudly at import instead.
 	throw new Error(
@@ -67,42 +70,40 @@ if (REQUIRED_OBJECTS.length === 0 || REQUIRED_COLUMN_TOTAL === 0) {
  * half-applied migrations that a `SELECT 1` or single-table probe would
  * miss. Table/index names come from the schema, never user input.
  *
- * The name list travels as ONE bound parameter (a JSON array unpacked by
- * `json_each`), never one parameter per name: Cloudflare D1 rejects any
- * statement with more than 100 bound parameters, and the schema already
- * declares ~132 tables + indexes — one-param-per-name made D1 refuse the
- * probe and /readyz answered 503 on a fully migrated database.
+ * The object names and the per-table column counts each travel as ONE bound
+ * JSON parameter unpacked by `json_each`, never one parameter (or one
+ * subquery) per name: Cloudflare D1 rejects any statement with more than 100
+ * bound parameters, and the schema already declares ~132 tables + indexes —
+ * one-param-per-name made D1 refuse the probe and /readyz answered 503 on a
+ * fully migrated database. The SQL text is therefore constant no matter how
+ * many tables the schema declares.
  */
 export const PROBE_QUERY = sql`SELECT (SELECT count(*) FROM sqlite_master WHERE type IN ('table', 'index') AND name IN (SELECT value FROM json_each(${JSON.stringify(
 	REQUIRED_OBJECTS,
-)}))) AS present, (${sql.join(
-	TABLE_CONFIGS.map((table) =>
-		// Table names are schema-controlled identifiers — safe to inline.
-		sql.raw(`(SELECT count(*) FROM pragma_table_info('${table.name}'))`),
-	),
-	sql` + `,
-)}) AS columns`;
+)}))) AS present, (SELECT count(*) FROM json_each(${JSON.stringify(
+	REQUIRED_COLUMN_COUNTS,
+)}) AS required WHERE (SELECT count(*) FROM pragma_table_info(required.key)) < required.value) AS lacking`;
 
 const NO_STORE = { "cache-control": "no-store" };
 
 export function readinessRoute(deps: Pick<AppDeps, "getDb">) {
 	return async (c: Context): Promise<Response> => {
 		let objectsPresent = 0;
-		let columnsPresent = 0;
+		// Fail closed: chưa đọc được kết quả thì coi như còn bảng thiếu cột.
+		let tablesLackingColumns = Number.NaN;
 		try {
 			const db = deps.getDb();
 			const row = (await db.get(PROBE_QUERY)) as
-				| { present?: number | bigint; columns?: number | bigint }
+				| { present?: number | bigint; lacking?: number | bigint }
 				| undefined;
 			objectsPresent = Number(row?.present ?? 0);
-			columnsPresent = Number(row?.columns ?? 0);
+			tablesLackingColumns = Number(row?.lacking ?? Number.NaN);
 		} catch (error) {
 			// Server-side cause for operator logs only; the response stays generic.
 			console.error("readyz probe failed:", error);
 		}
 		const ready =
-			objectsPresent === REQUIRED_OBJECTS.length &&
-			columnsPresent === REQUIRED_COLUMN_TOTAL;
+			objectsPresent === REQUIRED_OBJECTS.length && tablesLackingColumns === 0;
 		// One body shape for both outcomes: every failure mode returns a
 		// byte-identical `{"ok":false}`, so the failure cause stays hidden.
 		return c.json({ ok: ready }, ready ? 200 : 503, NO_STORE);

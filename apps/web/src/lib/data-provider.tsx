@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { KernelSnapshot } from "@teacher-os/api/contracts";
+import type { KernelSnapshot, TeacherUiMode } from "@teacher-os/api/contracts";
 import { env } from "@teacher-os/env/web";
 import {
 	createContext,
@@ -51,6 +51,14 @@ import {
 } from "./role-block";
 
 interface DataStore {
+	/**
+	 * Chế độ giao diện chốt từ snapshot đầu tiên của lần tải trang này. Snapshot
+	 * được nạp lại sau mỗi lần ghi, nên đọc thẳng `viewer.uiMode` sẽ đổi khung
+	 * giao diện giữa phiên và làm mất nội dung đang gõ.
+	 */
+	uiMode: TeacherUiMode;
+	/** Server đã đổi chế độ sau khi trang này tải; tải lại mới áp dụng. */
+	uiModeChanged: boolean;
 	/** Kernel slice — MockData shape plus raw `enrollments` rows (#61). */
 	data: KernelSlice;
 	/**
@@ -116,6 +124,14 @@ export function DataProvider({
 		() => (snapshot ? mapKernelSnapshot(snapshot) : emptyKernelData),
 		[snapshot],
 	);
+
+	const latestUiMode: TeacherUiMode =
+		data.viewer?.uiMode === "simple" ? "simple" : "classic";
+	const latchedUiModeRef = useRef<TeacherUiMode | null>(null);
+	if (snapshot && latchedUiModeRef.current === null) {
+		latchedUiModeRef.current = latestUiMode;
+	}
+	const uiMode = latchedUiModeRef.current ?? "classic";
 
 	// 401 re-auth lives in lib/reauth.ts (single-flight) — the provider and
 	// the command bus share that one exit so concurrent read+write 401s
@@ -204,6 +220,8 @@ export function DataProvider({
 
 	const store = useMemo<DataStore>(() => {
 		return {
+			uiMode,
+			uiModeChanged: latestUiMode !== uiMode,
 			data,
 			dispatch,
 			refresh,
@@ -226,7 +244,7 @@ export function DataProvider({
 					(m) => m.classId === classId && m.date === dateISO,
 				),
 		};
-	}, [data, dispatch, refresh]);
+	}, [data, dispatch, refresh, uiMode, latestUiMode]);
 
 	// Blocking error UI is initial-load-only: once a snapshot exists, a
 	// failed refresh must never unmount the running workspace — the write

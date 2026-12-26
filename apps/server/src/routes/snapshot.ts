@@ -59,6 +59,7 @@ import {
 	syllabusLesson,
 	syllabusModule,
 } from "@teacher-os/db/schema/syllabus";
+import { teacherUiMode } from "@teacher-os/db/schema/teacher-ui-mode";
 import {
 	vocabDeck,
 	vocabGroup,
@@ -69,6 +70,7 @@ import { and, asc, desc, eq, inArray, isNull, notLike, sql } from "drizzle-orm";
 import type { Db } from "../app";
 import { isOpeningStudentNotified } from "../lib/notifications/templates";
 import { toQuizAttemptGrade } from "../lib/quiz-grade";
+import { resolveTeacherUiMode } from "../lib/teacher-ui-mode";
 import {
 	buildCommentBankQuery,
 	buildNotifsQuery,
@@ -319,7 +321,7 @@ const knownClassTypes = new Set<string>(CLASS_TYPES);
 export async function loadSnapshot(
 	db: Db,
 	orgId: string,
-	opts?: { role?: string; now?: Date },
+	opts?: { role?: string; userId?: string; now?: Date },
 ): Promise<KernelSnapshot> {
 	const viewerRole = opts?.role ?? "teacher";
 	const financeAllowed = canAccessFinance(viewerRole);
@@ -721,6 +723,10 @@ export async function loadSnapshot(
 				),
 			)
 			.groupBy(quizAttempt.assignmentId),
+		db
+			.select({ mode: teacherUiMode.mode })
+			.from(teacherUiMode)
+			.where(eq(teacherUiMode.userId, opts?.userId ?? "")),
 	] as const;
 
 	const batchResult = financeAllowed
@@ -760,6 +766,7 @@ export async function loadSnapshot(
 		submittedAttemptRows,
 		absenceShiftRows,
 		inProgressAttemptCounts,
+		uiModeRows,
 	] = batchResult;
 	const invoiceRows = (batchResult[baseQueries.length] ?? []).map(
 		mapInvoiceRow,
@@ -1208,6 +1215,7 @@ export async function loadSnapshot(
 		viewer: {
 			role: viewerRole,
 			canAccessFinance: financeAllowed,
+			uiMode: resolveTeacherUiMode(viewerRole, uiModeRows[0]?.mode),
 		},
 		sessionMeetings: classSessionMeetingRows.map((row) => {
 			const isExpired =
