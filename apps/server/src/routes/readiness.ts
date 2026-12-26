@@ -1,17 +1,8 @@
-import * as schema from "@teacher-os/db/schema/index";
 import { getTableName, sql } from "drizzle-orm";
-import { getTableConfig, type SQLiteTable } from "drizzle-orm/sqlite-core";
+import { getTableConfig } from "drizzle-orm/sqlite-core";
 import type { Context } from "hono";
 import type { AppDeps } from "../app";
-
-/** Registered symbol Drizzle stamps on every table object; its value is the SQLite table name. */
-const DRIZZLE_TABLE_NAME = Symbol.for("drizzle:Name");
-
-function isSchemaTable(value: unknown): value is SQLiteTable {
-	return (
-		typeof value === "object" && value !== null && DRIZZLE_TABLE_NAME in value
-	);
-}
+import { SCHEMA_TABLES } from "../lib/schema-tables";
 
 /**
  * Every table AND named index the Drizzle schema declares — derived, not
@@ -22,13 +13,10 @@ function isSchemaTable(value: unknown): value is SQLiteTable {
  */
 const REQUIRED_OBJECTS = [
 	...new Set(
-		Object.values(schema).flatMap((value) => {
-			if (!isSchemaTable(value)) return [];
-			return [
-				getTableName(value),
-				...getTableConfig(value).indexes.map((idx) => idx.config.name),
-			];
-		}),
+		SCHEMA_TABLES.flatMap((table) => [
+			getTableName(table),
+			...getTableConfig(table).indexes.map((idx) => idx.config.name),
+		]),
 	),
 ].sort();
 
@@ -44,11 +32,10 @@ const REQUIRED_OBJECTS = [
  * Không so tổng, vì cột thừa ở bảng này sẽ che cột thiếu ở bảng kia.
  */
 const REQUIRED_COLUMN_COUNTS: Record<string, number> = Object.fromEntries(
-	Object.values(schema).flatMap((value) =>
-		isSchemaTable(value)
-			? [[getTableName(value), getTableConfig(value).columns.length] as const]
-			: [],
-	),
+	SCHEMA_TABLES.map((table) => [
+		getTableName(table),
+		getTableConfig(table).columns.length,
+	]),
 );
 
 if (

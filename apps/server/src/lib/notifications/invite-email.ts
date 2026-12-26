@@ -1,3 +1,4 @@
+import type { StaffInvitationRole } from "@teacher-os/api/center-contracts";
 import { BRAND_NAME } from "../brand";
 import { renderHtml, renderText } from "./deliver";
 
@@ -80,5 +81,26 @@ export function buildStudentPortalInviteEmail(input: {
 		subject,
 		html: renderHtml(body, portalUrl, "Mở cổng học viên"),
 		text: renderText(body, portalUrl),
+	};
+}
+
+/**
+ * Lời mời làm chủ trung tâm hoặc giáo viên đứng lớp. Thư chỉ mang tên trung tâm
+ * và link nhận lời mời; không kèm tên người mời hay dữ liệu nào khác.
+ */
+export function buildStaffInvitationEmail(input: {
+	centerName: string;
+	role: StaffInvitationRole;
+	acceptUrl: string;
+	ttlDays: number;
+}): BuiltInviteEmail {
+	const centerLabel = cleanInlineText(input.centerName) || BRAND_NAME;
+	const roleLabel =
+		input.role === "owner" ? "chủ trung tâm" : "giáo viên đứng lớp";
+	const body = `Bạn được mời làm ${roleLabel} tại ${centerLabel} trên ${BRAND_NAME}. Hãy mở link bên dưới, đăng nhập hoặc tạo tài khoản bằng đúng địa chỉ email này rồi bấm nhận lời mời. Lời mời có hiệu lực trong ${input.ttlDays} ngày. Khi nhận lời mời, mật khẩu và các phiên đăng nhập cũ của tài khoản sẽ bị gỡ để bảo vệ bạn. Nếu bạn không chờ lời mời này, hãy bỏ qua thư.`;
+	return {
+		subject: `Lời mời làm ${roleLabel} tại ${centerLabel}`,
+		html: renderHtml(body, input.acceptUrl, "Nhận lời mời"),
+		text: renderText(body, input.acceptUrl),
 	};
 }

@@ -179,8 +179,13 @@ const REVIEWED_NON_ID_FIELDS_BY_ROUTE: Readonly<
 	],
 };
 
-/** Ba nhánh không bao giờ có `kernelCtx`: chúng tự gắn guard riêng. */
-const OTHER_PORTALS = ["/api/auth/", "/api/student/", "/api/admin/"];
+/** Các nhánh không bao giờ có `kernelCtx`: chúng tự gắn guard riêng. */
+const OTHER_PORTALS = [
+	"/api/auth/",
+	"/api/student/",
+	"/api/admin/",
+	"/api/staff-invitations/",
+];
 
 function isTeacherSide(path: string): boolean {
 	return (
@@ -198,15 +203,19 @@ function routeKeys(app: Pick<Hono, "routes">): string[] {
 }
 
 function realTeacherRoutes(): string[] {
-	const app = buildApp({
+	return routeKeys(anonymousApp());
+}
+
+function anonymousApp() {
+	return buildApp({
 		getDb: () => {
-			throw new Error("liệt kê route không được chạm DB");
+			throw new Error("người chưa đăng nhập không được chạm DB");
 		},
 		corsOrigin: "http://localhost:8001",
+		adminOrigins: "http://localhost:8001",
 		getSessionUser: async () => null,
 		authHandler: () => new Response(null),
 	});
-	return routeKeys(app);
 }
 
 function scanTeacherRoutes(
@@ -259,6 +268,41 @@ describe("mọi route phía giáo viên phải khai báo phạm vi", () => {
 		const real = realTeacherRoutes();
 		expect(real.length).toBeGreaterThan(200);
 		expect(Object.keys(ROUTE_SCOPES).sort()).toEqual(real);
+	});
+
+	test("mọi route của giáo viên và của super admin từ chối người chưa đăng nhập", async () => {
+		const app = anonymousApp();
+		const open: string[] = [];
+		for (const route of inspectRoutes(app)) {
+			if (route.isMiddleware) continue;
+			if (!isTeacherSide(route.path) && !route.path.startsWith("/api/admin/")) {
+				continue;
+			}
+			const method = route.method === "ALL" ? "POST" : route.method;
+			const res = await app.request(route.path, {
+				method,
+				headers: {
+					Origin: "http://localhost:8001",
+					"Content-Type": "application/json",
+				},
+			});
+			if (res.status !== 401) open.push(`${method} ${route.path}`);
+		}
+		expect(open).toEqual([]);
+	});
+
+	test("nhánh nhận lời mời, nơi không có kernelCtx, chỉ gồm hai route", () => {
+		const keys = inspectRoutes(anonymousApp())
+			.filter(
+				(route) =>
+					!route.isMiddleware &&
+					route.path.startsWith("/api/staff-invitations"),
+			)
+			.map((route) => `${route.method} ${route.path}`);
+		expect(keys.sort()).toEqual([
+			"POST /api/staff-invitations/accept",
+			"POST /api/staff-invitations/lookup",
+		]);
 	});
 
 	test("route khai báo bằng .all() không bị bỏ sót", () => {

@@ -2,7 +2,7 @@ import * as schema from "@teacher-os/db/schema/auth";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware, getOAuthState } from "better-auth/api";
-import { eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import {
 	validateUpdateUserImage,
 	validateUpdateUserName,
@@ -34,11 +34,15 @@ import {
  */
 export type AuthDatabase = Parameters<typeof drizzleAdapter>[0];
 
-/** Minimal structural view of the drizzle instance for the role lookup. */
+/** Minimal structural view of the drizzle instance for the lookups below. */
 interface RoleLookupDb {
-	select: (fields: { role: unknown }) => {
+	select: <K extends string>(
+		fields: Record<K, unknown>,
+	) => {
 		from: (table: unknown) => {
-			where: (condition: unknown) => Promise<Array<{ role?: string | null }>>;
+			where: (
+				condition: unknown,
+			) => Promise<Array<{ [key in K]?: string | null }>>;
 		};
 	};
 }
@@ -284,6 +288,21 @@ export function createAuth(input: CreateAuthInput) {
 			.from(schema.user)
 			.where(eq(schema.user.id, userId));
 		return rows[0]?.role ?? null;
+	}
+
+	async function hasPassword(userId: string): Promise<boolean> {
+		const db = input.db as unknown as RoleLookupDb;
+		const rows = await db
+			.select({ id: schema.account.id })
+			.from(schema.account)
+			.where(
+				and(
+					eq(schema.account.userId, userId),
+					eq(schema.account.providerId, "credential"),
+					isNotNull(schema.account.password),
+				),
+			);
+		return rows.length > 0;
 	}
 
 	/**
@@ -594,6 +613,21 @@ export function createAuth(input: CreateAuthInput) {
 					const sessionRecord = newSession?.session as
 						| (Record<string, unknown> & { token: string })
 						| undefined;
+					// Mật khẩu được kiểm trước khi phiên được ghi. Nếu nó bị gỡ đúng
+					// trong khoảng đó thì phiên vừa tạo không được phép sống tiếp.
+					if (
+						newSession &&
+						sessionRecord &&
+						!(await hasPassword(newSession.user.id))
+					) {
+						await ctx.context.internalAdapter.deleteSession(
+							sessionRecord.token,
+						);
+						throw new APIError("UNAUTHORIZED", {
+							message: "Invalid email or password",
+							code: "INVALID_EMAIL_OR_PASSWORD",
+						});
+					}
 					if (sessionRecord?.rememberMe === true) {
 						await replaceSessionTokenCookie(
 							ctx as unknown as Parameters<typeof replaceSessionTokenCookie>[0],

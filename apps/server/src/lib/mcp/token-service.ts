@@ -7,10 +7,15 @@ import {
 } from "@teacher-os/api/mcp-token-contracts";
 import { canUseMcp, resolveUserRole } from "@teacher-os/auth/role";
 import { user as authUser } from "@teacher-os/db/schema/auth";
+import { center } from "@teacher-os/db/schema/center";
 import { mcpToken } from "@teacher-os/db/schema/mcp-token";
 import { membership } from "@teacher-os/db/schema/membership";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import type { Db } from "../../app";
+import {
+	activeCenterOfMembership,
+	teacherGateError,
+} from "../access/teacher-gate";
 
 export interface McpPrincipal {
 	userId: string;
@@ -243,26 +248,26 @@ export async function verifyMcpBearerToken(
 		return { ok: false, status: 403, error: "forbidden_role" };
 	}
 
-	const teacherEmails = deps.teacherEmails ?? [];
-	if (teacherEmails.length > 0) {
-		const normalizedEmail = row.userEmail.trim().toLowerCase();
-		const allowed = teacherEmails.some(
-			(e) => e.trim().toLowerCase() === normalizedEmail,
-		);
-		const isEmailVerified =
-			deps.assumeEmailVerified === true || row.emailVerified === true;
-		if (!normalizedEmail || !allowed || !isEmailVerified) {
-			return { ok: false, status: 403, error: "forbidden_teacher" };
-		}
-	}
-
 	const [member] = await db
-		.select({ role: membership.role })
+		.select({ role: membership.role, centerOrgId: center.orgId })
 		.from(membership)
+		.leftJoin(center, activeCenterOfMembership)
 		.where(
 			and(eq(membership.orgId, row.orgId), eq(membership.userId, row.userId)),
 		)
 		.limit(1);
+	const gateError = teacherGateError(
+		{
+			email: row.userEmail,
+			emailVerified: deps.assumeEmailVerified === true || row.emailVerified,
+		},
+		deps.teacherEmails ?? [],
+		member && {
+			role: member.role,
+			inActiveCenter: member.centerOrgId !== null,
+		},
+	);
+	if (gateError) return { ok: false, status: 403, error: "forbidden_teacher" };
 	if (!member || !canUseMcp(member.role)) {
 		return { ok: false, status: 403, error: "forbidden_membership" };
 	}

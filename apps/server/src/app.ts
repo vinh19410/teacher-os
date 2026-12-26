@@ -1,12 +1,12 @@
 import {
 	ACCOUNT_ERROR_CODES,
+	type AccountErrorCode,
 	STUDENT_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import { crossSubDomainCookieDomain } from "@teacher-os/auth/topology";
 import { membership } from "@teacher-os/db/schema/membership";
 import { organization } from "@teacher-os/db/schema/organization";
-import { asc, eq } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
@@ -14,6 +14,11 @@ import { logger } from "hono/logger";
 import { secureHeaders } from "hono/secure-headers";
 import type { ClassScope } from "./lib/access/class-scope";
 import { requireRouteScope } from "./lib/access/require-route-scope";
+import {
+	loadMembershipAccess,
+	selfProvisionBlocker,
+	teacherGateError,
+} from "./lib/access/teacher-gate";
 import type { AiGrader } from "./lib/ai-grading/grader";
 import {
 	type ApiCtxCookieConfig,
@@ -54,12 +59,14 @@ import { examImportRoutes } from "./routes/exam-imports";
 import { githubWebhookRoutes } from "./routes/github-webhooks";
 import { kernelRoutes } from "./routes/kernel";
 import { mcpRoutes } from "./routes/mcp";
+import { platformCenterRoutes } from "./routes/platform-centers";
 import { publicLeadRoutes } from "./routes/public-leads";
 import { publicLibraryImagesRoutes } from "./routes/public-library-images";
 import { publicPayRoutes } from "./routes/public-pay";
 import { publicPlacementTestRoutes } from "./routes/public-placement-test";
 import { readinessRoute } from "./routes/readiness";
 import { sepayWebhookRoutes } from "./routes/sepay-webhooks";
+import { staffInvitationRoutes } from "./routes/staff-invitations";
 import { studentRoutes } from "./routes/student";
 import { studentClassmatesRoutes } from "./routes/student-classmates";
 import { studentDictionaryRoutes } from "./routes/student-dictionary";
@@ -404,59 +411,21 @@ function mutateResponseHeaders(
 	}
 }
 
-function checkTeacherBootstrapAccess(
-	c: Context,
-	session: SessionUser,
-	teacherEmails: string[] | undefined,
-): Response | null {
-	// Account-role gate (plan #260): the shared cross-subdomain cookie zone
-	// gives a portal session full API reach here, so a student role must
-	// never bootstrap an org/membership on the teacher app.
+function accountForbidden(c: Context, code: AccountErrorCode): Response {
+	return c.json({ error: code, code }, 403);
+}
+
+/**
+ * Loại tài khoản không bao giờ dùng app giáo viên. Mọi cổng chung một vùng
+ * cookie nên phiên của cổng khác vẫn tới được đây; học viên và quản trị không
+ * được có org hay tư cách thành viên trên kernel.
+ */
+function accountRoleError(session: SessionUser): AccountErrorCode | null {
 	if (session.role === "student") {
-		return c.json(
-			{
-				error: ACCOUNT_ERROR_CODES.STUDENT_ON_TEACHER_APP,
-				code: ACCOUNT_ERROR_CODES.STUDENT_ON_TEACHER_APP,
-			},
-			403,
-		);
+		return ACCOUNT_ERROR_CODES.STUDENT_ON_TEACHER_APP;
 	}
-	// Plan #413: role admin không bao giờ bootstrap org/membership trên
-	// kernel tree — admin chỉ làm việc trên /api/admin (bypass ở trên).
 	if (session.role === "admin") {
-		return c.json(
-			{
-				error: ACCOUNT_ERROR_CODES.ADMIN_ON_TEACHER_APP,
-				code: ACCOUNT_ERROR_CODES.ADMIN_ON_TEACHER_APP,
-			},
-			403,
-		);
-	}
-	// Single-org (#513, #524): khi TEACHER_EMAILS khác rỗng, chỉ email trong
-	// allowlist và đã xác thực mới được truy cập kernel và bootstrap org.
-	if ((teacherEmails ?? []).length > 0) {
-		const email = session.email?.trim().toLowerCase() ?? "";
-		const allow = (teacherEmails ?? []).some(
-			(e) => e.trim().toLowerCase() === email,
-		);
-		if (!email || !allow) {
-			return c.json(
-				{
-					error: ACCOUNT_ERROR_CODES.TEACHER_NOT_ALLOWED,
-					code: ACCOUNT_ERROR_CODES.TEACHER_NOT_ALLOWED,
-				},
-				403,
-			);
-		}
-		if (session.emailVerified !== true) {
-			return c.json(
-				{
-					error: ACCOUNT_ERROR_CODES.TEACHER_EMAIL_UNVERIFIED,
-					code: ACCOUNT_ERROR_CODES.TEACHER_EMAIL_UNVERIFIED,
-				},
-				403,
-			);
-		}
+		return ACCOUNT_ERROR_CODES.ADMIN_ON_TEACHER_APP;
 	}
 	return null;
 }
@@ -464,6 +433,21 @@ function checkTeacherBootstrapAccess(
 /** Better-Auth handles its own session bootstrapping under /api/auth. */
 function isAuthPath(pathname: string): boolean {
 	return pathname === "/api/auth" || pathname.startsWith("/api/auth/");
+}
+
+/** Các nhánh API tự gắn guard riêng và không bao giờ có `kernelCtx`. */
+const SELF_GUARDED_API_PREFIXES = [
+	"/api/auth",
+	"/api/student",
+	"/api/admin",
+	// Người nhận lời mời thường còn là tài khoản học viên.
+	"/api/staff-invitations",
+] as const;
+
+function isSelfGuardedPath(pathname: string): boolean {
+	return SELF_GUARDED_API_PREFIXES.some(
+		(prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+	);
 }
 
 /**
@@ -482,13 +466,7 @@ function bootstrapMiddleware(
 		next: () => Promise<void>,
 	) => {
 		const pathname = c.req.path;
-		if (
-			isAuthPath(pathname) ||
-			pathname === "/api/student" ||
-			pathname.startsWith("/api/student/") ||
-			pathname === "/api/admin" ||
-			pathname.startsWith("/api/admin/")
-		) {
+		if (isSelfGuardedPath(pathname)) {
 			return next();
 		}
 
@@ -571,22 +549,27 @@ function bootstrapMiddleware(
 			}
 		}
 
-		const guardFailure = checkTeacherBootstrapAccess(
-			c,
-			session,
-			deps.teacherEmails,
-		);
-		if (guardFailure) {
+		const deny = (code: AccountErrorCode): Response => {
 			if (state && apiCtxRuntime && rawApiCtx) {
 				state.pendingApiCtxAction = "clear";
 				state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
 					apiCtxRuntime.config,
 				);
 			}
-			return guardFailure;
-		}
+			return accountForbidden(c, code);
+		};
+		const teacherEmails = deps.teacherEmails ?? [];
+		const roleError = accountRoleError(session);
+		if (roleError) return deny(roleError);
 
 		if (hitPayload?.oid && hitPayload?.mr) {
+			// Bản lưu tạm chỉ được ký sau khi đã qua cổng, nên không cần đọc lại
+			// tư cách thành viên; danh sách email vẫn được xét ở mỗi request.
+			const gateError = teacherGateError(session, teacherEmails, {
+				role: hitPayload.mr,
+				inActiveCenter: hitPayload.ct === 1,
+			});
+			if (gateError) return deny(gateError);
 			if (state) {
 				state.timing.membershipMs = 0;
 			}
@@ -600,14 +583,15 @@ function bootstrapMiddleware(
 
 		const memStart = performance.now();
 		const db = deps.getDb();
-		const readMemberships = () =>
-			db
-				.select()
-				.from(membership)
-				.where(eq(membership.userId, session.userId))
-				.orderBy(asc(membership.createdAt), asc(membership.id));
-		let rows = await readMemberships();
+		let rows = await loadMembershipAccess(db, session.userId);
+		if (rows.some((row) => row.suspended)) {
+			return deny(ACCOUNT_ERROR_CODES.MEMBERSHIP_SUSPENDED);
+		}
+		const gateError = teacherGateError(session, teacherEmails, rows[0]);
+		if (gateError) return deny(gateError);
 		if (rows.length === 0) {
+			const blocker = await selfProvisionBlocker(db, session);
+			if (blocker) return deny(blocker);
 			const orgId = crypto.randomUUID();
 			await db.batch([
 				db.insert(organization).values({ id: orgId, name: session.userName }),
@@ -619,7 +603,7 @@ function bootstrapMiddleware(
 				}),
 			]);
 			// Re-read: a racing request may have created an earlier org — first wins.
-			rows = await readMemberships();
+			rows = await loadMembershipAccess(db, session.userId);
 		}
 		if (state) {
 			state.timing.membershipMs = performance.now() - memStart;
@@ -646,6 +630,7 @@ function bootstrapMiddleware(
 					session,
 					orgId: first.orgId,
 					memberRole: first.role,
+					inActiveCenter: first.inActiveCenter,
 				},
 				rawSessionToken,
 				apiCtxRuntime.config,
@@ -659,6 +644,9 @@ function bootstrapMiddleware(
 export function buildApp(deps: AppDeps) {
 	const app = new Hono<{ Variables: { kernelCtx: KernelCtx } }>();
 	const requestStateByHeaders = new WeakMap<Headers, ApiRequestState>();
+	// Middleware giới hạn dung lượng body thay `c.req.raw` bằng một request mới,
+	// nên route phía sau nó phải tra trạng thái theo context.
+	const requestStateByContext = new WeakMap<Context, ApiRequestState>();
 	const getNowMs = () => (deps.now ? deps.now().getTime() : Date.now());
 	const apiCtxRuntime: ApiCtxRuntime | undefined =
 		deps.apiCtxCookie && deps.apiCtxCookie.secret.trim().length > 0
@@ -899,6 +887,7 @@ export function buildApp(deps: AppDeps) {
 				) !== null;
 		}
 		requestStateByHeaders.set(c.req.raw.headers, state);
+		requestStateByContext.set(c, state);
 		await next();
 
 		if (apiCtxRuntime && !isAuthPath(c.req.path)) {
@@ -967,19 +956,20 @@ export function buildApp(deps: AppDeps) {
 		"/api/*",
 		bootstrapMiddleware(deps, requestStateByHeaders, apiCtxRuntime, getNowMs),
 	);
+	const clearApiCtx = (c: Context): void => {
+		const state = requestStateByContext.get(c);
+		if (!state?.hadRawApiCtx || !apiCtxRuntime) return;
+		state.pendingApiCtxAction = "clear";
+		state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
+			apiCtxRuntime.config,
+		);
+	};
 	// Chạy sau bootstrap để biết vai trò, trước mọi router để không route nào lọt.
 	app.use(
 		"/api/*",
 		requireRouteScope({
 			getDb: deps.getDb,
-			onStaleMembership: (c) => {
-				const state = requestStateByHeaders.get(c.req.raw.headers);
-				if (!state?.hadRawApiCtx || !apiCtxRuntime) return;
-				state.pendingApiCtxAction = "clear";
-				state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
-					apiCtxRuntime.config,
-				);
-			},
+			onStaleMembership: clearApiCtx,
 		}),
 	);
 	app.on(["POST", "GET"], "/api/auth/*", async (c) => {
@@ -1138,6 +1128,33 @@ export function buildApp(deps: AppDeps) {
 			getSessionUser: wrappedGetSessionUser,
 			adminEmails: deps.adminEmails ?? [],
 			adminOrigins: deps.adminOrigins ?? [],
+			now: deps.now,
+		}),
+	);
+	app.route(
+		"/api/admin/centers",
+		platformCenterRoutes({
+			getDb: deps.getDb,
+			getSessionUser: wrappedGetSessionUser,
+			adminEmails: deps.adminEmails ?? [],
+			adminOrigins: deps.adminOrigins ?? [],
+			// Mailer thật được dựng khi đọc tới; không dựng nó cho mọi request.
+			get mailer() {
+				return deps.mailer;
+			},
+			appOrigin: deps.appOrigin,
+			inviteResendCooldownMs: deps.inviteResendCooldownMs,
+			now: deps.now,
+		}),
+	);
+	app.route(
+		"/api/staff-invitations",
+		staffInvitationRoutes({
+			getDb: deps.getDb,
+			getSessionUser: deps.getSessionUser,
+			adminEmails: deps.adminEmails ?? [],
+			allowedOrigins: [deps.corsOrigin].flat(),
+			clearCachedContext: clearApiCtx,
 			now: deps.now,
 		}),
 	);

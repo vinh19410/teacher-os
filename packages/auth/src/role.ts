@@ -331,6 +331,22 @@ export function isClassScopedRole(role: string | null | undefined): boolean {
 }
 
 /**
+ * Vai trò được trao qua lời mời của một trung tâm. Người giữ vai trò này trong
+ * một trung tâm đang hoạt động vào được app giáo viên mà không cần nằm trong
+ * `TEACHER_EMAILS`.
+ */
+export const CENTER_STAFF_ROLES = ["owner", CLASS_SCOPED_ROLE] as const;
+
+const CENTER_STAFF_ROLE_MAP: Record<string, true> = {
+	owner: true,
+	class_teacher: true,
+};
+
+export function isCenterStaffRole(role: string | null | undefined): boolean {
+	return typeof role === "string" && CENTER_STAFF_ROLE_MAP[role] === true;
+}
+
+/**
  * #646: vai trò đọc/ghi Ngân hàng tài liệu và tài liệu gắn lớp — tách độc lập
  * hoàn toàn khỏi `GRADING_*` để thay đổi chính sách chấm bài không làm trôi
  * quyền học liệu:
