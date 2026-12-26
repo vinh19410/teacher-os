@@ -187,7 +187,11 @@ export function ResetPasswordForm({
 				)}
 			</form.Subscribe>
 
-			<Link to="/login" className={backButtonVariants({ className: "w-full" })}>
+			<Link
+				to="/login"
+				search={{ returnUrl }}
+				className={backButtonVariants({ className: "w-full" })}
+			>
 				<BackButtonIcon />
 				Quay lại đăng nhập
 			</Link>

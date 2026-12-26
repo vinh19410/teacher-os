@@ -72,14 +72,13 @@ it("returns to the invitation after a new password is set", async () => {
 	// Trang tự xóa query ngay khi mở; dấu hiệu vẫn phải còn.
 	routerState.search = {};
 	rerender(<ResetPage />);
+	const backToLogin = () =>
+		container.querySelector('a[href^="/login"]')?.getAttribute("href");
+	expect(backToLogin()).toBe("/login?returnUrl=%2Fstaff-invitation");
 	for (const input of container.querySelectorAll("input")) {
 		fireEvent.change(input, { target: { value: "Password123!" } });
 	}
 	fireEvent.submit(container.querySelector("form") as HTMLFormElement);
-	await waitFor(() =>
-		expect(
-			container.querySelector('a[href^="/login"]')?.getAttribute("href"),
-		).toBe("/login?returnUrl=%2Fstaff-invitation"),
-	);
 	expect(await screen.findByText("Đã đổi mật khẩu.")).toBeTruthy();
+	expect(backToLogin()).toBe("/login?returnUrl=%2Fstaff-invitation");
 });
