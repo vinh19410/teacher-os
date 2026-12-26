@@ -25,6 +25,7 @@ describe("CENTER_NAV", () => {
 			["Học phí", "Doanh thu", "Công nợ"],
 			["Học liệu", "Giáo trình", "Tài liệu", "Từ vựng", "Đề & bài tập"],
 			["Tin nhắn", "Mẫu tin nhắn", "Nhật ký gửi tin"],
+			["Phản hồi", "Khảo sát học viên"],
 		]);
 	});
 
@@ -41,7 +42,7 @@ describe("CENTER_SEARCH_NAV", () => {
 			group.items.filter((item) => item.enabled !== false),
 		).map((item) => item.key);
 		expect(keysOf(CENTER_SEARCH_NAV).sort()).toEqual(
-			[...teacherKeys, "create-class", "people"].sort(),
+			[...teacherKeys, "create-class", "people", "feedback"].sort(),
 		);
 	});
 });
@@ -64,6 +65,11 @@ describe("centerCrumbs", () => {
 		["/dashboard", ["Tổng quan"], ["Tổng quan"]],
 		["/debts", ["Công nợ"], ["Học phí", "Công nợ"]],
 		["/people/u-1", [], ["Giáo viên"]],
+		[
+			"/feedback/new",
+			["Khảo sát học viên", "Tạo biểu mẫu"],
+			["Phản hồi", "Khảo sát học viên", "Tạo biểu mẫu"],
+		],
 		["/materials", [], ["Học liệu", "Tài liệu"]],
 		[
 			"/assignments/new",

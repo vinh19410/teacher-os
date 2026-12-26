@@ -2,7 +2,7 @@ import type {
 	NavGroup,
 	NavItem,
 } from "@teacher-os/ui/components/app-shell/nav-group";
-import { Plus, UserCheck } from "lucide-react";
+import { MessageSquareText, Plus, UserCheck } from "lucide-react";
 import { TEACHER_NAV, teacherActiveKey } from "./sidebar";
 import { TEACHER_ACCOUNT_ITEMS } from "./teacher-nav-simple";
 
@@ -24,7 +24,7 @@ const HOME_GROUP = "Trung tâm";
 
 /**
  * Menu khu chủ trung tâm, xếp theo việc của người điều hành: người và lớp, tuyển
- * sinh, học phí, học liệu, tin nhắn. Mọi nhóm luôn mở để không phải đi tìm. Bản
+ * sinh, học phí, học liệu, tin nhắn, khảo sát. Mọi nhóm luôn mở để không phải đi tìm. Bản
  * build này chỉ dựng cho chủ trung tâm nên không lọc theo quyền.
  */
 export const CENTER_NAV: NavGroup[] = [
@@ -60,6 +60,17 @@ export const CENTER_NAV: NavGroup[] = [
 		items: [
 			pick("templates"),
 			pick("notifications", { label: "Nhật ký gửi tin" }),
+		],
+	},
+	{
+		group: "Phản hồi",
+		items: [
+			{
+				key: "feedback",
+				label: "Khảo sát học viên",
+				icon: MessageSquareText,
+				href: "/feedback",
+			},
 		],
 	},
 ];
