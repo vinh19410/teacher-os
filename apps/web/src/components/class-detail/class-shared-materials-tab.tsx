@@ -195,11 +195,20 @@ function ClassMaterialLinkDialog({
  * liệu, tải file lên hoặc thêm liên kết mới (đều lưu vào Ngân hàng tài liệu ở
  * mục Chưa xếp thư mục) và gỡ khỏi lớp; trợ giảng chỉ xem/mở/tải xuống.
  */
-export function ClassSharedMaterialsTab({ classId }: { classId: string }) {
+export function ClassSharedMaterialsTab({
+	classId,
+	picker,
+}: {
+	classId: string;
+	/** Trang ngoài giữ trạng thái mở kho tài liệu và tự đặt nút mở. */
+	picker?: { open: boolean; onOpenChange: (open: boolean) => void };
+}) {
 	const queryClient = useQueryClient();
 	const canWrite = useCanWriteMaterials();
 	const copyLink = useClassMaterialCopyLink(classId);
-	const [pickerOpen, setPickerOpen] = useState(false);
+	const [ownPickerOpen, setOwnPickerOpen] = useState(false);
+	const pickerOpen = picker?.open ?? ownPickerOpen;
+	const setPickerOpen = picker?.onOpenChange ?? setOwnPickerOpen;
 	const [linkModalOpen, setLinkModalOpen] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [pickerError, setPickerError] = useState<string | null>(null);
@@ -247,7 +256,7 @@ export function ClassSharedMaterialsTab({ classId }: { classId: string }) {
 			setFocusPinMaterialId(null);
 			clearUploadQueue();
 		}
-	}, [canWrite, clearUploadQueue]);
+	}, [canWrite, clearUploadQueue, setPickerOpen]);
 
 	const itemsQuery = useQuery({
 		queryKey: classMaterialsQueryKey(classId),
@@ -364,19 +373,21 @@ export function ClassSharedMaterialsTab({ classId }: { classId: string }) {
 				{canWrite && (
 					<div className="flex min-w-0 flex-col gap-2">
 						<div className="flex flex-wrap gap-2">
-							<Button
-								variant="outline"
-								size="sm"
-								disabled={busy}
-								onClick={() => {
-									setError(null);
-									setPickerError(null);
-									setPickerOpen(true);
-								}}
-							>
-								<Library aria-hidden="true" />
-								Chọn từ kho tài liệu
-							</Button>
+							{!picker && (
+								<Button
+									variant="outline"
+									size="sm"
+									disabled={busy}
+									onClick={() => {
+										setError(null);
+										setPickerError(null);
+										setPickerOpen(true);
+									}}
+								>
+									<Library aria-hidden="true" />
+									Chọn từ kho tài liệu
+								</Button>
+							)}
 							<Button
 								variant="outline"
 								size="sm"

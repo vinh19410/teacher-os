@@ -107,7 +107,7 @@ test("bank lists prompts with filters, search, and preview", async ({
 	await expect(page.getByText("QC-208 Bank Chart Draft").first()).toBeVisible();
 	await expect(page.getByText("Xem trước phía học viên").first()).toBeVisible();
 	await page.getByRole("button", { name: "Quay lại danh sách" }).click();
-	await expect(page).toHaveURL(/\/teacher\/assignments$/);
+	await expect(page).toHaveURL(/\/teacher\/assignments\?view=bank$/);
 	await expect(
 		page.getByRole("heading", { name: "QC-208 Bank Discuss" }),
 	).toBeVisible();
@@ -248,6 +248,10 @@ test("bank supports direct class assignment (#983), history tab (#979), duplicat
 	await page.reload();
 	await page.getByRole("button", { name: new RegExp(PROMPT_TITLE) }).click();
 	await page.getByRole("button", { name: "Hạ về bản nháp" }).last().click();
+	// Toast nằm đè lên nút "Xóa nháp" cho tới khi tự đóng.
+	const demotedToast = page.getByText(/Đã hạ đề về bản nháp/);
+	await expect(demotedToast).toBeVisible();
+	await expect(demotedToast).toBeHidden({ timeout: 15_000 });
 	await page.getByRole("button", { name: "Xóa nháp" }).click();
 	await expect(
 		deleteDialog.getByRole("list", { name: "Nơi đang dùng bản nháp" }),

@@ -174,6 +174,19 @@ export function teacherNavForViewer(canAccessFinance: boolean): NavGroup[] {
 }
 
 /**
+ * Tách query khỏi href của mục nav: router coi `to` là pathname thuần nên query
+ * phải đi qua `search`.
+ */
+export function splitNavHref(href: string): {
+	to: string;
+	search?: Record<string, string>;
+} {
+	const [to = "", query] = href.split("?");
+	if (!query) return { to };
+	return { to, search: Object.fromEntries(new URLSearchParams(query)) };
+}
+
+/**
  * Adapter TanStack `<Link>` cho shell — nav vẫn điều hướng bằng router thật
  * (không window.location) và TanStack tự đặt `aria-current="page"`; `/` cần
  * match exact nên shell web không dùng (dashboard là /dashboard).
@@ -188,9 +201,11 @@ export function TeacherShellLink({
 	onClick,
 	children,
 }: ShellLinkProps) {
+	const { to, search } = splitNavHref(href);
 	return (
 		<Link
-			to={href}
+			to={to}
+			{...(search ? { search: search as never } : {})}
 			onClick={onClick}
 			className={className}
 			aria-current={ariaCurrent}

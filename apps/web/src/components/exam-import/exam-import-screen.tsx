@@ -20,6 +20,7 @@ import { ExtractedExamPanel } from "@/components/exam-import/extracted-exam-pane
 import { ImportFailedPanel } from "@/components/exam-import/import-failed-panel";
 import { InsufficientCreditsDialog } from "@/components/exam-import/insufficient-credits-dialog";
 import { SourceDocumentViewer } from "@/components/exam-import/source-document-viewer";
+import { BANK_SEARCH } from "@/components/homework-hub/homework-hub-search";
 import { PageHead } from "@/components/ui/page-head";
 import { Progress } from "@/components/ui/progress";
 import { Tabs } from "@/components/ui/tabs";
@@ -329,7 +330,11 @@ export function ExamImportScreen({
 				aria-label="Breadcrumb"
 				className="mb-4 flex flex-wrap items-center gap-2 text-muted-foreground text-sm"
 			>
-				<Link to="/assignments" className={backButtonVariants()}>
+				<Link
+					to="/assignments"
+					search={BANK_SEARCH}
+					className={backButtonVariants()}
+				>
 					<BackButtonIcon />
 					Bài tập
 				</Link>

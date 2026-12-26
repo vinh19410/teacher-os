@@ -18,6 +18,7 @@ import {
 	useMarkTeacherNotificationRead,
 	useTeacherNotifications,
 } from "@/lib/repos/teacher-notifications";
+import { useTeacherUiMode } from "@/lib/use-teacher-ui-mode";
 import { NotifPanel } from "./notif-panel";
 import { QuickManualZoomModal } from "./quick-manual-zoom-modal";
 
@@ -32,6 +33,7 @@ const BELL_REFETCH_MIN_AGE_MS = 5_000;
  */
 export function TopbarActions() {
 	const { data } = useData();
+	const uiMode = useTeacherUiMode();
 	const canManageZoom = canManageZoomMeetings(data?.viewer?.role);
 	const [notifOpen, setNotifOpen] = useState(false);
 	const [quickZoomOpen, setQuickZoomOpen] = useState(false);
@@ -135,7 +137,7 @@ export function TopbarActions() {
 
 	return (
 		<>
-			<CommandSearch data={data} />
+			<CommandSearch data={data} uiMode={uiMode} />
 			{canManageZoom && (
 				<Button
 					type="button"

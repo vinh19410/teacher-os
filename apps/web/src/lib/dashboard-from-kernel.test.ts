@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
 	atRiskRows,
+	classesWithoutOpenHomework,
 	formatClassSessionMeta,
 	formatDashboardGreeting,
 	formatDashboardLead,
@@ -12,9 +13,11 @@ import {
 	hasPendingTodayAttendance,
 	lessonDayFromDate,
 	lessonsToday,
+	nearestUpcomingGroup,
 	overdueUnsubmittedSummary,
 	parseTimeToMinutes,
 	resolveDashboardFocus,
+	sessionDateIso,
 	sessionTimelineState,
 	studentRiskDetails,
 	ungradedAssignmentsCount,
@@ -1771,5 +1774,132 @@ describe("ungradedAssignmentsCount (#977)", () => {
 		expect(ungradedAssignmentsCount(students, classes, mcqOnly, prompts)).toBe(
 			0,
 		);
+	});
+});
+
+describe("nearestUpcomingGroup", () => {
+	const nearest = (lessons: Lesson[], paused: string[] = []) =>
+		nearestUpcomingGroup(
+			lessons,
+			wednesday,
+			paused.map((id) => ({ id, status: "paused" as const })),
+		);
+
+	test("looks past the end of this week and groups every student of the session", () => {
+		const group = nearest([
+			lesson({ id: "far", sid: "s1", day: 1, date: "2026-09-07" }),
+			lesson({ id: "a", sid: "s1", day: 1, date: "2026-08-31" }),
+			lesson({ id: "b", sid: "s2", day: 1, date: "2026-08-31" }),
+			lesson({ id: "past", sid: "s1", day: 1, date: "2026-08-17" }),
+			lesson({ id: "today", sid: "s1", day: 3, date: "2026-08-19" }),
+		]);
+		expect(group?.dateIso).toBe("2026-08-31");
+		expect(group?.day).toBe(1);
+		expect(group?.sessions).toHaveLength(1);
+		expect(group?.sessions[0]?.lessons.map((l) => l.id)).toEqual(["a", "b"]);
+	});
+
+	test("places an undated class on its next weekday without inventing a date", () => {
+		const group = nearest([
+			lesson({ id: "same-weekday", sid: "s1", day: 3 }),
+			lesson({ id: "monday", sid: "s1", day: 1 }),
+			lesson({ id: "dated", sid: "s1", day: 2, date: "2026-08-25" }),
+		]);
+		expect(group?.day).toBe(1);
+		expect(group?.dateIso).toBeNull();
+	});
+
+	test("orders same-day sessions by clock time, not text", () => {
+		const group = nearest([
+			lesson({ id: "late", sid: "s1", day: 4, time: "14:00" }),
+			lesson({ id: "early", sid: "s1", day: 4, time: "9:00" }),
+		]);
+		expect(group?.sessions[0]?.time).toBe("9:00");
+	});
+
+	test("ignores cancelled, holiday, finished and paused-class lessons", () => {
+		const day = { day: 4, date: "2026-08-20" };
+		expect(
+			nearest(
+				[
+					lesson({ id: "c", sid: "s1", status: "cancelled", ...day }),
+					lesson({ id: "h", sid: "s1", status: "holiday", ...day }),
+					lesson({ id: "d", sid: "s1", status: "completed", ...day }),
+					lesson({ id: "p", sid: "s1", classId: "cl-p", ...day }),
+				],
+				["cl-p"],
+			),
+		).toBeNull();
+	});
+});
+
+describe("sessionDateIso", () => {
+	test("reads the lesson date and stays null for undated or corrupt rows", () => {
+		const of = (date: string | null) =>
+			sessionDateIso({
+				lessons: [lesson({ id: "l", sid: "s", day: 3, date })],
+			});
+		expect(of("2026-08-19")).toBe("2026-08-19");
+		expect(of(null)).toBeNull();
+		expect(of("2026-02-30")).toBeNull();
+	});
+});
+
+describe("classesWithoutOpenHomework", () => {
+	const cls = (id: string, overrides: Partial<ClassGroup> = {}) => ({
+		id,
+		name: id,
+		status: "active" as ClassGroup["status"],
+		studentIds: ["s1"],
+		...overrides,
+	});
+	const ahead = (classId: string) =>
+		lesson({ id: classId, sid: "s1", classId, day: 5, date: "2026-08-21" });
+
+	test("names a class whose homework is missing or past its deadline", () => {
+		expect(
+			classesWithoutOpenHomework(
+				[cls("none"), cls("expired"), cls("open")],
+				[ahead("none"), ahead("expired"), ahead("open")],
+				[
+					classAssignment({ classId: "expired", due: "2026-08-18" }),
+					classAssignment({ classId: "open", due: "2026-08-19" }),
+				],
+				[],
+				wednesday,
+			).map((c) => c.id),
+		).toEqual(["none", "expired"]);
+	});
+
+	test("leaves out paused, empty and finished classes", () => {
+		expect(
+			classesWithoutOpenHomework(
+				[
+					cls("paused", { status: "paused" }),
+					cls("empty", { studentIds: [] }),
+					cls("finished"),
+				],
+				[
+					ahead("paused"),
+					ahead("empty"),
+					{ ...ahead("finished"), date: "2026-08-18" },
+				],
+				[],
+				[],
+				wednesday,
+			),
+		).toEqual([]);
+	});
+
+	test("leaves out a class running a study plan the snapshot does not list", () => {
+		expect(
+			classesWithoutOpenHomework(
+				[cls("plan"), cls("none")],
+				[ahead("plan"), ahead("none")],
+				[],
+				["plan"],
+				wednesday,
+			).map((c) => c.id),
+		).toEqual(["none"]);
 	});
 });

@@ -9,7 +9,6 @@ import type { GradingQueueItemV2 } from "@teacher-os/api/contracts";
 import {
 	formatOverallGradeBadge,
 	gradeScaleOf,
-	isGradableSkill,
 } from "@teacher-os/api/lib/ielts-band";
 import { ChevronDown } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -21,6 +20,13 @@ import {
 	AiDraftStatusBadge,
 	AiQuickGradeBadge,
 } from "@/components/grading/ai-draft-panel";
+import { HomeworkHubFrame } from "@/components/homework-hub/homework-hub-frame";
+import {
+	countAwaitingGrade,
+	isAutoGradedItem,
+	parseHubClassId,
+} from "@/components/homework-hub/homework-hub-search";
+import { HubClassFilter } from "@/components/homework-hub/hub-class-filter";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,6 +49,7 @@ import {
 	gradingQueueQueryKey,
 	gradingQueueQueryOptions,
 } from "@/lib/repos/grading";
+import { useTeacherUiMode } from "@/lib/use-teacher-ui-mode";
 
 export type GradingModeFilter = "all" | "assignment" | "practice";
 export type GradingProgramFilter = "all" | "ielts" | "communication";
@@ -67,7 +74,10 @@ export interface GradingSearch {
 		| "listening"
 		| "grammar"
 		| "vocabulary";
-	status?: "awaiting" | "graded" | "auto";
+	/** "all" chỉ có nghĩa trong khu Bài tập & chấm bài, nơi mặc định là chờ chấm. */
+	status?: "awaiting" | "graded" | "auto" | "all";
+	/** Lọc theo lớp, chỉ dùng trong khu Bài tập & chấm bài. */
+	classId?: string;
 }
 
 /**
@@ -80,6 +90,7 @@ export function validateGradingSearch(input: {
 	program?: string;
 	skill?: string;
 	status?: string;
+	classId?: unknown;
 }): GradingSearch {
 	const rawQ =
 		typeof input.q === "string"
@@ -108,15 +119,18 @@ export function validateGradingSearch(input: {
 	const status =
 		input.status === "awaiting" ||
 		input.status === "graded" ||
-		input.status === "auto"
+		input.status === "auto" ||
+		input.status === "all"
 			? input.status
 			: undefined;
+	const classId = parseHubClassId(input.classId);
 	return {
 		q,
 		mode,
 		...(program ? { program } : {}),
 		skill,
 		status,
+		...(classId ? { classId } : {}),
 	};
 }
 
@@ -180,10 +194,6 @@ const STATUS_FILTERS: ReadonlyArray<{
 ];
 const STATUS_OPTIONS = STATUS_FILTERS.map((f) => f.label);
 
-function isAutoGradedItem(item: GradingQueueItemV2): boolean {
-	return !isGradableSkill(item.skill);
-}
-
 const GRADE_LINK_BUTTON_CLASS =
 	"inline-flex items-center whitespace-nowrap rounded-full bg-primary px-[14px] py-[6px] font-medium text-primary-foreground text-xs hover:bg-accent focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none";
 
@@ -204,7 +214,40 @@ function filtersToSearch(
 	};
 }
 
+/**
+ * Trạng thái khi URL không ghi `status` trong khu Bài tập & chấm bài: khung
+ * "Cần chấm" chỉ hiện bài chờ chấm. Link có từ trước mang bộ lọc khác mà không
+ * có `status` (ví dụ `?skill=reading`) vẫn hiện mọi trạng thái như lúc được tạo.
+ */
+function impliedHubStatus(
+	search: Pick<GradingSearch, "q" | "mode" | "program" | "skill">,
+): "awaiting" | "all" {
+	return search.q || search.mode || search.program || search.skill
+		? "all"
+		: "awaiting";
+}
+
+function hubFiltersToSearch(
+	q: string,
+	mode: GradingModeFilter,
+	program: GradingProgramFilter,
+	skill: GradingSkillFilter,
+	status: GradingStatusFilter,
+	classId: string | undefined,
+): GradingSearch {
+	const search = filtersToSearch(q, mode, program, skill, "all");
+	return {
+		...search,
+		...(status !== impliedHubStatus(search) ? { status } : {}),
+		...(classId ? { classId } : {}),
+	};
+}
+
 function GradingQueueRoute() {
+	return <GradingQueue inHub={useTeacherUiMode() === "simple"} />;
+}
+
+function GradingQueue({ inHub }: { inHub: boolean }) {
 	const navigate = useNavigate();
 	const searchParams = useSearch({ from: "/_auth/grading/" });
 	const queryClient = useQueryClient();
@@ -220,7 +263,10 @@ function GradingQueueRoute() {
 	const modeFilter: GradingModeFilter = searchParams.mode ?? "all";
 	const programFilter: GradingProgramFilter = searchParams.program ?? "all";
 	const skillFilter: GradingSkillFilter = searchParams.skill ?? "all";
-	const statusFilter: GradingStatusFilter = searchParams.status ?? "all";
+	const defaultStatus: GradingStatusFilter = inHub ? "awaiting" : "all";
+	const statusFilter: GradingStatusFilter =
+		searchParams.status ?? (inHub ? impliedHubStatus(searchParams) : "all");
+	const classFilter = inHub ? searchParams.classId : undefined;
 
 	const [query, setQuery] = useState(() => searchParams.q ?? "");
 	const lastEmittedQuery = useRef(query);
@@ -229,7 +275,8 @@ function GradingQueueRoute() {
 		(modeFilter !== "all" ? 1 : 0) +
 		(programFilter !== "all" ? 1 : 0) +
 		(skillFilter !== "all" ? 1 : 0) +
-		(statusFilter !== "all" ? 1 : 0) +
+		(statusFilter !== defaultStatus ? 1 : 0) +
+		(classFilter ? 1 : 0) +
 		(query.trim() !== "" ? 1 : 0);
 	const hasActiveFilter = activeFilterCount > 0;
 
@@ -237,7 +284,9 @@ function GradingQueueRoute() {
 		() =>
 			typeof window === "undefined" ||
 			window.innerWidth >= 1024 ||
-			hasActiveFilter,
+			// Trong khu, link từ "Đã giao" luôn kèm bộ lọc: mở sẵn trên màn hẹp sẽ
+			// đẩy danh sách cần chấm xuống dưới cả màn hình.
+			(!inHub && hasActiveFilter),
 	);
 
 	function applyFilters(next: {
@@ -246,17 +295,27 @@ function GradingQueueRoute() {
 		program: GradingProgramFilter;
 		skill: GradingSkillFilter;
 		status: GradingStatusFilter;
+		/** Bỏ trống = giữ lớp đang lọc; `null` = mọi lớp. */
+		classId?: string | null;
 	}) {
 		lastEmittedQuery.current = next.q;
+		const values = [
+			next.q,
+			next.mode,
+			next.program,
+			next.skill,
+			next.status,
+		] as const;
 		void navigate({
 			to: "/grading",
-			search: filtersToSearch(
-				next.q,
-				next.mode,
-				next.program,
-				next.skill,
-				next.status,
-			),
+			search: inHub
+				? hubFiltersToSearch(
+						...values,
+						next.classId === undefined
+							? classFilter
+							: (next.classId ?? undefined),
+					)
+				: filtersToSearch(...values),
 			replace: true,
 		});
 	}
@@ -273,20 +332,32 @@ function GradingQueueRoute() {
 		const timer = setTimeout(() => {
 			if (query === lastEmittedQuery.current) return;
 			lastEmittedQuery.current = query;
+			const values = [
+				query,
+				modeFilter,
+				programFilter,
+				skillFilter,
+				statusFilter,
+			] as const;
 			void navigate({
 				to: "/grading",
-				search: filtersToSearch(
-					query,
-					modeFilter,
-					programFilter,
-					skillFilter,
-					statusFilter,
-				),
+				search: inHub
+					? hubFiltersToSearch(...values, classFilter)
+					: filtersToSearch(...values),
 				replace: true,
 			});
 		}, 300);
 		return () => clearTimeout(timer);
-	}, [query, modeFilter, programFilter, skillFilter, statusFilter, navigate]);
+	}, [
+		query,
+		modeFilter,
+		programFilter,
+		skillFilter,
+		statusFilter,
+		classFilter,
+		inHub,
+		navigate,
+	]);
 
 	const items = data?.items ?? [];
 	const hasDemoSample = useMemo(
@@ -331,6 +402,7 @@ function GradingQueueRoute() {
 		programChipCounts,
 		skillChipCounts,
 		statusChipCounts,
+		classChipCounts,
 		filteredItems,
 	} = useMemo(() => {
 		const modeCounts: Record<string, number> = {
@@ -354,6 +426,7 @@ function GradingQueueRoute() {
 			"Đã chấm": 0,
 			"Tự chấm": 0,
 		};
+		const classCounts = new Map<string, number>();
 		const filtered: GradingQueueItemV2[] = [];
 
 		for (const item of items) {
@@ -378,6 +451,13 @@ function GradingQueueRoute() {
 						? !auto && item.grade !== null
 						: !auto && item.grade === null);
 
+			const matchClass = !classFilter || item.classId === classFilter;
+
+			if (matchMode && matchProgram && matchSkill && matchStatus) {
+				classCounts.set(item.classId, (classCounts.get(item.classId) ?? 0) + 1);
+			}
+			// Các nhóm chip còn lại chỉ đếm trong lớp đang lọc.
+			if (!matchClass) continue;
 			if (matchProgram && matchSkill && matchStatus) {
 				const modeLabel =
 					item.mode === "practice" ? "Luyện tập" : "Bài tập lớp";
@@ -410,14 +490,28 @@ function GradingQueueRoute() {
 			programChipCounts: programCounts,
 			skillChipCounts: skillCounts,
 			statusChipCounts: statusCounts,
+			classChipCounts: classCounts,
 			filteredItems: filtered,
 		};
-	}, [items, qNorm, modeFilter, programFilter, skillFilter, statusFilter]);
+	}, [
+		items,
+		qNorm,
+		modeFilter,
+		programFilter,
+		skillFilter,
+		statusFilter,
+		classFilter,
+	]);
 
-	const awaitingCount = useMemo(
+	const awaitingCount = useMemo(() => countAwaitingGrade(items), [items]);
+	// Bài tự luyện không thuộc lớp nào nên không có chip lớp.
+	const classNamesById = useMemo(
 		() =>
-			items.filter((item) => !isAutoGradedItem(item) && item.grade === null)
-				.length,
+			new Map(
+				items
+					.filter((item) => item.classId !== "")
+					.map((item) => [item.classId, item.className]),
+			),
 		[items],
 	);
 
@@ -429,6 +523,23 @@ function GradingQueueRoute() {
 		SKILL_FILTERS.find((f) => f.id === skillFilter)?.label ?? "Tất cả";
 	const selectedStatusLabel =
 		STATUS_FILTERS.find((f) => f.id === statusFilter)?.label ?? "Tất cả";
+
+	if (inHub && (isPending || error)) {
+		return (
+			<HomeworkHubFrame view="grading" classId={classFilter}>
+				<Card variant="white">
+					<p
+						role={isPending ? "status" : "alert"}
+						className="text-foreground text-sm"
+					>
+						{isPending
+							? "Đang tải danh sách bài nộp…"
+							: "Không tải được hàng chờ chấm. Thử tải lại trang."}
+					</p>
+				</Card>
+			</HomeworkHubFrame>
+		);
+	}
 
 	if (isPending) {
 		return (
@@ -448,397 +559,448 @@ function GradingQueueRoute() {
 		);
 	}
 
+	const nothingAwaiting =
+		inHub &&
+		statusFilter === "awaiting" &&
+		countAwaitingGrade(items, classFilter) === 0;
+	const demoAction = hasDemoSample ? (
+		<Button
+			variant="secondary"
+			size="sm"
+			data-testid="delete-demo-grading-sample"
+			disabled={sampleBusy}
+			onClick={() => void handleDeleteDemoSample()}
+		>
+			Xóa bài nộp mẫu
+		</Button>
+	) : undefined;
+
+	const queue =
+		items.length === 0 ? (
+			<Card
+				variant="white"
+				className="p-8 text-center"
+				data-testid="grading-empty-state"
+			>
+				<h2 className="font-semibold text-foreground text-lg">
+					Chưa có bài nộp cần chấm
+				</h2>
+				<p className="mx-auto mt-2 max-w-md text-muted-foreground text-sm">
+					Khi học viên nộp bài tập từ lớp học hay mục Luyện tập, bài nộp sẽ xuất
+					hiện tại đây để giáo viên chấm điểm hoặc xem lại chi tiết.
+				</p>
+				<div className="mt-4 flex justify-center">
+					<Button
+						variant="secondary"
+						size="sm"
+						data-testid="create-demo-grading-sample"
+						disabled={sampleBusy}
+						onClick={() => void handleCreateDemoSample()}
+					>
+						Tạo bài nộp mẫu dùng thử
+					</Button>
+				</div>
+			</Card>
+		) : (
+			<div className="flex min-w-0 flex-col gap-4">
+				<Card className="flex flex-col gap-4 p-5">
+					<div className="flex items-center justify-between border-border border-b pb-3 lg:hidden">
+						<button
+							type="button"
+							onClick={() => setFiltersOpen((v) => !v)}
+							aria-expanded={filtersOpen}
+							aria-controls="grading-filters-body"
+							className="flex items-center gap-1.5 font-medium text-foreground text-sm"
+						>
+							Bộ lọc
+							{activeFilterCount > 0 && (
+								<span className="rounded-full bg-primary px-1.5 font-mono text-[10px] text-primary-foreground leading-4">
+									{activeFilterCount}
+								</span>
+							)}
+							<ChevronDown
+								aria-hidden="true"
+								className={cn(
+									"size-4 text-muted-foreground motion-safe:transition-transform motion-safe:duration-150",
+									filtersOpen && "rotate-180",
+								)}
+							/>
+						</button>
+						<p aria-hidden="true" className="text-muted-foreground text-xs">
+							{filteredItems.length}/{items.length} bài nộp
+						</p>
+					</div>
+
+					<div
+						id="grading-filters-body"
+						className={cn(
+							"flex flex-col gap-4",
+							!filtersOpen && "hidden lg:flex",
+						)}
+					>
+						<div>
+							<input
+								type="text"
+								value={query}
+								onChange={(e) => setQuery(e.target.value)}
+								placeholder="Tìm theo học viên, tiêu đề đề hoặc lớp…"
+								aria-label="Tìm theo học viên, tiêu đề đề hoặc lớp"
+								className={inputCls}
+							/>
+						</div>
+
+						<div className="flex flex-wrap gap-6">
+							{inHub && (
+								<HubClassFilter
+									classId={classFilter}
+									counts={classChipCounts}
+									namesById={classNamesById}
+									onChange={(next) =>
+										applyFilters({
+											q: query,
+											mode: modeFilter,
+											program: programFilter,
+											skill: skillFilter,
+											status: statusFilter,
+											classId: next ?? null,
+										})
+									}
+								/>
+							)}
+							<div className="flex flex-col gap-1.5">
+								<span className="font-medium text-muted-foreground text-xs">
+									Nguồn bài
+								</span>
+								<ChipFilter
+									options={MODE_OPTIONS}
+									value={selectedModeLabel}
+									onChange={(label) => {
+										const next =
+											MODE_FILTERS.find((f) => f.label === label)?.id ?? "all";
+										applyFilters({
+											q: query,
+											mode: next,
+											program: programFilter,
+											skill: skillFilter,
+											status: statusFilter,
+										});
+									}}
+									ariaLabel="Nguồn bài"
+									counts={modeChipCounts}
+								/>
+							</div>
+
+							<div className="flex flex-col gap-1.5">
+								<span className="font-medium text-muted-foreground text-xs">
+									Phương thức
+								</span>
+								<ChipFilter
+									options={PROGRAM_OPTIONS}
+									value={selectedProgramLabel}
+									onChange={(label) => {
+										const next =
+											PROGRAM_FILTERS.find((f) => f.label === label)?.id ??
+											"all";
+										applyFilters({
+											q: query,
+											mode: modeFilter,
+											program: next,
+											skill: skillFilter,
+											status: statusFilter,
+										});
+									}}
+									ariaLabel="Phương thức"
+									counts={programChipCounts}
+								/>
+							</div>
+
+							<div className="flex flex-col gap-1.5">
+								<span className="font-medium text-muted-foreground text-xs">
+									Kỹ năng
+								</span>
+								<ChipFilter
+									options={SKILL_OPTIONS}
+									value={selectedSkillLabel}
+									onChange={(label) => {
+										const next =
+											SKILL_FILTERS.find((f) => f.label === label)?.id ?? "all";
+										applyFilters({
+											q: query,
+											mode: modeFilter,
+											program: programFilter,
+											skill: next,
+											status: statusFilter,
+										});
+									}}
+									ariaLabel="Kỹ năng"
+									counts={skillChipCounts}
+								/>
+							</div>
+
+							<div className="flex flex-col gap-1.5">
+								<span className="font-medium text-muted-foreground text-xs">
+									Trạng thái
+								</span>
+								<ChipFilter
+									options={STATUS_OPTIONS}
+									value={selectedStatusLabel}
+									onChange={(label) => {
+										const next =
+											STATUS_FILTERS.find((f) => f.label === label)?.id ??
+											"all";
+										applyFilters({
+											q: query,
+											mode: modeFilter,
+											program: programFilter,
+											skill: skillFilter,
+											status: next,
+										});
+									}}
+									ariaLabel="Trạng thái"
+									counts={statusChipCounts}
+								/>
+							</div>
+						</div>
+
+						<div className="flex flex-wrap items-center justify-between gap-2 border-border border-t pt-3">
+							<p
+								aria-live="polite"
+								className="text-muted-foreground text-xs tabular-nums"
+							>
+								Đang hiển thị {filteredItems.length} / {items.length} bài nộp
+							</p>
+							{hasActiveFilter && (
+								<Button
+									variant="secondary"
+									size="sm"
+									onClick={() => {
+										setQuery("");
+										applyFilters({
+											q: "",
+											mode: "all",
+											program: "all",
+											skill: "all",
+											status: defaultStatus,
+											classId: null,
+										});
+									}}
+								>
+									Xóa bộ lọc
+								</Button>
+							)}
+						</div>
+					</div>
+				</Card>
+
+				{filteredItems.length === 0 ? (
+					<Card variant="white" className="p-8 text-center">
+						<p className="text-muted-foreground text-sm">
+							{nothingAwaiting
+								? "Không còn bài nào chờ chấm."
+								: "Không có bài nộp nào phù hợp với bộ lọc."}
+						</p>
+						{nothingAwaiting && (
+							<div className="mt-4 flex justify-center">
+								<Button
+									variant="secondary"
+									size="sm"
+									onClick={() => {
+										setQuery("");
+										applyFilters({
+											q: "",
+											mode: "all",
+											program: "all",
+											skill: "all",
+											status: "all",
+										});
+									}}
+								>
+									Xem các bài đã nộp
+								</Button>
+							</div>
+						)}
+					</Card>
+				) : (
+					<div className="min-w-0" data-testid="grading-queue-table">
+						<DataTable
+							headers={[
+								"Học viên",
+								"Đề bài",
+								"Nguồn / Lớp",
+								"Nộp lúc",
+								"Trạng thái",
+								"",
+							]}
+							emptyMessage="Chưa có bài nộp."
+							rows={filteredItems.map((item) => {
+								const skillMeta = skillOf(item.skill);
+								const partMeta = item.part
+									? (skillMeta.parts.find((p) => p.id === item.part) ?? null)
+									: null;
+								const partSuffix =
+									partMeta && partMeta.label !== skillMeta.name
+										? ` · ${partMeta.label}`
+										: "";
+								const auto = isAutoGradedItem(item);
+								return {
+									cells: [
+										<div
+											key="student"
+											className="flex items-center gap-2.5 whitespace-nowrap"
+										>
+											<Avatar
+												text={initialsFromName(item.student.name)}
+												size="sm"
+											/>
+											<span className="font-medium text-sm">
+												{item.student.name}
+											</span>
+										</div>,
+										<div key="title" className="min-w-[180px]">
+											<div className="font-medium text-sm">{item.title}</div>
+											<div className="text-muted-foreground text-xs">
+												{skillMeta.name}
+												{partSuffix}
+											</div>
+										</div>,
+										<div key="source" className="whitespace-nowrap">
+											{item.mode === "practice" ? (
+												<Tag>Luyện tập</Tag>
+											) : (
+												<div>
+													<div className="flex items-center gap-1.5 font-medium text-sm">
+														<span>{item.className}</span>
+														<Badge
+															variant={
+																item.classType === "communication"
+																	? "secondary"
+																	: "outline"
+															}
+														>
+															{item.classType === "communication"
+																? "Giao tiếp"
+																: "IELTS"}
+														</Badge>
+													</div>
+													{item.due && (
+														<div className="text-muted-foreground text-xs">
+															Hạn {fmtDue(item.due)}
+														</div>
+													)}
+												</div>
+											)}
+										</div>,
+										<span
+											key="submitted"
+											className="whitespace-nowrap text-muted-foreground text-xs tabular-nums"
+										>
+											{fmtWhen(item.submittedAt)}
+										</span>,
+										<div
+											key="status"
+											className="flex items-center gap-1.5 whitespace-nowrap"
+										>
+											{auto ? (
+												<StatusTag tone="ok">
+													{item.autoScore
+														? `Tự chấm · ${item.autoScore.correctCount}/${item.autoScore.totalCount}`
+														: "Tự chấm"}
+												</StatusTag>
+											) : item.grade ? (
+												<StatusTag tone="ok">
+													{item.classType === "communication" &&
+													gradeScaleOf(item.grade) !== "communication_100"
+														? "Đã chấm"
+														: `Đã chấm · ${formatOverallGradeBadge(item.grade.band, gradeScaleOf(item.grade))}`}
+												</StatusTag>
+											) : (
+												<StatusTag tone="warn">Chờ chấm</StatusTag>
+											)}
+											{!auto &&
+												AI_ENABLED &&
+												item.aiStatus !== null &&
+												item.aiStatus !== undefined &&
+												item.aiGradingMode !== null && (
+													<AiDraftStatusBadge status={item.aiStatus} />
+												)}
+											{!auto &&
+												item.grade === null &&
+												item.aiStatus === "teacher_reviewing" &&
+												(!AI_ENABLED || item.aiGradingMode === null) && (
+													<Badge
+														variant="secondary"
+														data-testid="grading-draft-badge"
+													>
+														Đã lưu nháp
+													</Badge>
+												)}
+											{!auto &&
+												AI_ENABLED &&
+												item.aiGradingMode === "quick" && <AiQuickGradeBadge />}
+										</div>,
+										<div key="action" className="whitespace-nowrap text-right">
+											{auto ? (
+												<Link
+													to="/grading/$attemptId"
+													params={{ attemptId: item.attemptId }}
+													search={{ from: "grading" }}
+													aria-label={`Xem bài làm của ${item.student.name}`}
+													className="rounded-xs font-medium text-primary text-xs outline-none hover:text-primary focus-visible:shadow-[var(--focus-ring)]"
+												>
+													Xem bài làm
+												</Link>
+											) : item.grade ? (
+												<Link
+													to="/grading/$attemptId"
+													params={{ attemptId: item.attemptId }}
+													search={{ from: "grading" }}
+													aria-label={`Xem / sửa điểm của ${item.student.name}`}
+													className="rounded-xs font-medium text-primary text-xs outline-none hover:text-primary focus-visible:shadow-[var(--focus-ring)]"
+												>
+													Xem / sửa điểm
+												</Link>
+											) : (
+												<Link
+													to="/grading/$attemptId"
+													params={{ attemptId: item.attemptId }}
+													search={{ from: "grading" }}
+													aria-label={`Chấm bài của ${item.student.name}`}
+													className={GRADE_LINK_BUTTON_CLASS}
+												>
+													Chấm bài
+												</Link>
+											)}
+										</div>,
+									],
+								};
+							})}
+						/>
+					</div>
+				)}
+			</div>
+		);
+
+	if (inHub) {
+		return (
+			<HomeworkHubFrame
+				view="grading"
+				classId={classFilter}
+				action={demoAction}
+			>
+				{queue}
+			</HomeworkHubFrame>
+		);
+	}
+
 	return (
 		<div className="min-w-0">
 			<PageHead
 				kicker={`${awaitingCount} bài chờ chấm · ${items.length} bài đã nộp`}
 				title="Chấm bài"
 				lead="Danh sách bài học viên đã nộp từ lớp học và tự luyện (chấm tay Writing/Speaking và xem lại bài tự chấm)."
-				action={
-					hasDemoSample ? (
-						<Button
-							variant="secondary"
-							size="sm"
-							data-testid="delete-demo-grading-sample"
-							disabled={sampleBusy}
-							onClick={() => void handleDeleteDemoSample()}
-						>
-							Xóa bài nộp mẫu
-						</Button>
-					) : undefined
-				}
+				action={demoAction}
 			/>
-
-			{items.length === 0 ? (
-				<Card
-					variant="white"
-					className="p-8 text-center"
-					data-testid="grading-empty-state"
-				>
-					<h2 className="font-semibold text-foreground text-lg">
-						Chưa có bài nộp cần chấm
-					</h2>
-					<p className="mx-auto mt-2 max-w-md text-muted-foreground text-sm">
-						Khi học viên nộp bài tập từ lớp học hay mục Luyện tập, bài nộp sẽ
-						xuất hiện tại đây để giáo viên chấm điểm hoặc xem lại chi tiết.
-					</p>
-					<div className="mt-4 flex justify-center">
-						<Button
-							variant="secondary"
-							size="sm"
-							data-testid="create-demo-grading-sample"
-							disabled={sampleBusy}
-							onClick={() => void handleCreateDemoSample()}
-						>
-							Tạo bài nộp mẫu dùng thử
-						</Button>
-					</div>
-				</Card>
-			) : (
-				<div className="flex min-w-0 flex-col gap-4">
-					<Card className="flex flex-col gap-4 p-5">
-						<div className="flex items-center justify-between border-border border-b pb-3 lg:hidden">
-							<button
-								type="button"
-								onClick={() => setFiltersOpen((v) => !v)}
-								aria-expanded={filtersOpen}
-								aria-controls="grading-filters-body"
-								className="flex items-center gap-1.5 font-medium text-foreground text-sm"
-							>
-								Bộ lọc
-								{activeFilterCount > 0 && (
-									<span className="rounded-full bg-primary px-1.5 font-mono text-[10px] text-primary-foreground leading-4">
-										{activeFilterCount}
-									</span>
-								)}
-								<ChevronDown
-									aria-hidden="true"
-									className={cn(
-										"size-4 text-muted-foreground motion-safe:transition-transform motion-safe:duration-150",
-										filtersOpen && "rotate-180",
-									)}
-								/>
-							</button>
-							<p aria-hidden="true" className="text-muted-foreground text-xs">
-								{filteredItems.length}/{items.length} bài nộp
-							</p>
-						</div>
-
-						<div
-							id="grading-filters-body"
-							className={cn(
-								"flex flex-col gap-4",
-								!filtersOpen && "hidden lg:flex",
-							)}
-						>
-							<div>
-								<input
-									type="text"
-									value={query}
-									onChange={(e) => setQuery(e.target.value)}
-									placeholder="Tìm theo học viên, tiêu đề đề hoặc lớp…"
-									aria-label="Tìm theo học viên, tiêu đề đề hoặc lớp"
-									className={inputCls}
-								/>
-							</div>
-
-							<div className="flex flex-wrap gap-6">
-								<div className="flex flex-col gap-1.5">
-									<span className="font-medium text-muted-foreground text-xs">
-										Nguồn bài
-									</span>
-									<ChipFilter
-										options={MODE_OPTIONS}
-										value={selectedModeLabel}
-										onChange={(label) => {
-											const next =
-												MODE_FILTERS.find((f) => f.label === label)?.id ??
-												"all";
-											applyFilters({
-												q: query,
-												mode: next,
-												program: programFilter,
-												skill: skillFilter,
-												status: statusFilter,
-											});
-										}}
-										ariaLabel="Nguồn bài"
-										counts={modeChipCounts}
-									/>
-								</div>
-
-								<div className="flex flex-col gap-1.5">
-									<span className="font-medium text-muted-foreground text-xs">
-										Phương thức
-									</span>
-									<ChipFilter
-										options={PROGRAM_OPTIONS}
-										value={selectedProgramLabel}
-										onChange={(label) => {
-											const next =
-												PROGRAM_FILTERS.find((f) => f.label === label)?.id ??
-												"all";
-											applyFilters({
-												q: query,
-												mode: modeFilter,
-												program: next,
-												skill: skillFilter,
-												status: statusFilter,
-											});
-										}}
-										ariaLabel="Phương thức"
-										counts={programChipCounts}
-									/>
-								</div>
-
-								<div className="flex flex-col gap-1.5">
-									<span className="font-medium text-muted-foreground text-xs">
-										Kỹ năng
-									</span>
-									<ChipFilter
-										options={SKILL_OPTIONS}
-										value={selectedSkillLabel}
-										onChange={(label) => {
-											const next =
-												SKILL_FILTERS.find((f) => f.label === label)?.id ??
-												"all";
-											applyFilters({
-												q: query,
-												mode: modeFilter,
-												program: programFilter,
-												skill: next,
-												status: statusFilter,
-											});
-										}}
-										ariaLabel="Kỹ năng"
-										counts={skillChipCounts}
-									/>
-								</div>
-
-								<div className="flex flex-col gap-1.5">
-									<span className="font-medium text-muted-foreground text-xs">
-										Trạng thái
-									</span>
-									<ChipFilter
-										options={STATUS_OPTIONS}
-										value={selectedStatusLabel}
-										onChange={(label) => {
-											const next =
-												STATUS_FILTERS.find((f) => f.label === label)?.id ??
-												"all";
-											applyFilters({
-												q: query,
-												mode: modeFilter,
-												program: programFilter,
-												skill: skillFilter,
-												status: next,
-											});
-										}}
-										ariaLabel="Trạng thái"
-										counts={statusChipCounts}
-									/>
-								</div>
-							</div>
-
-							<div className="flex flex-wrap items-center justify-between gap-2 border-border border-t pt-3">
-								<p
-									aria-live="polite"
-									className="text-muted-foreground text-xs tabular-nums"
-								>
-									Đang hiển thị {filteredItems.length} / {items.length} bài nộp
-								</p>
-								{hasActiveFilter && (
-									<Button
-										variant="secondary"
-										size="sm"
-										onClick={() => {
-											setQuery("");
-											applyFilters({
-												q: "",
-												mode: "all",
-												program: "all",
-												skill: "all",
-												status: "all",
-											});
-										}}
-									>
-										Xóa bộ lọc
-									</Button>
-								)}
-							</div>
-						</div>
-					</Card>
-
-					{filteredItems.length === 0 ? (
-						<Card variant="white" className="p-8 text-center">
-							<p className="text-muted-foreground text-sm">
-								Không có bài nộp nào phù hợp với bộ lọc.
-							</p>
-						</Card>
-					) : (
-						<div className="min-w-0" data-testid="grading-queue-table">
-							<DataTable
-								headers={[
-									"Học viên",
-									"Đề bài",
-									"Nguồn / Lớp",
-									"Nộp lúc",
-									"Trạng thái",
-									"",
-								]}
-								emptyMessage="Chưa có bài nộp."
-								rows={filteredItems.map((item) => {
-									const skillMeta = skillOf(item.skill);
-									const partMeta = item.part
-										? (skillMeta.parts.find((p) => p.id === item.part) ?? null)
-										: null;
-									const partSuffix =
-										partMeta && partMeta.label !== skillMeta.name
-											? ` · ${partMeta.label}`
-											: "";
-									const auto = isAutoGradedItem(item);
-									return {
-										cells: [
-											<div
-												key="student"
-												className="flex items-center gap-2.5 whitespace-nowrap"
-											>
-												<Avatar
-													text={initialsFromName(item.student.name)}
-													size="sm"
-												/>
-												<span className="font-medium text-sm">
-													{item.student.name}
-												</span>
-											</div>,
-											<div key="title" className="min-w-[180px]">
-												<div className="font-medium text-sm">{item.title}</div>
-												<div className="text-muted-foreground text-xs">
-													{skillMeta.name}
-													{partSuffix}
-												</div>
-											</div>,
-											<div key="source" className="whitespace-nowrap">
-												{item.mode === "practice" ? (
-													<Tag>Luyện tập</Tag>
-												) : (
-													<div>
-														<div className="flex items-center gap-1.5 font-medium text-sm">
-															<span>{item.className}</span>
-															<Badge
-																variant={
-																	item.classType === "communication"
-																		? "secondary"
-																		: "outline"
-																}
-															>
-																{item.classType === "communication"
-																	? "Giao tiếp"
-																	: "IELTS"}
-															</Badge>
-														</div>
-														{item.due && (
-															<div className="text-muted-foreground text-xs">
-																Hạn {fmtDue(item.due)}
-															</div>
-														)}
-													</div>
-												)}
-											</div>,
-											<span
-												key="submitted"
-												className="whitespace-nowrap text-muted-foreground text-xs tabular-nums"
-											>
-												{fmtWhen(item.submittedAt)}
-											</span>,
-											<div
-												key="status"
-												className="flex items-center gap-1.5 whitespace-nowrap"
-											>
-												{auto ? (
-													<StatusTag tone="ok">
-														{item.autoScore
-															? `Tự chấm · ${item.autoScore.correctCount}/${item.autoScore.totalCount}`
-															: "Tự chấm"}
-													</StatusTag>
-												) : item.grade ? (
-													<StatusTag tone="ok">
-														{item.classType === "communication" &&
-														gradeScaleOf(item.grade) !== "communication_100"
-															? "Đã chấm"
-															: `Đã chấm · ${formatOverallGradeBadge(item.grade.band, gradeScaleOf(item.grade))}`}
-													</StatusTag>
-												) : (
-													<StatusTag tone="warn">Chờ chấm</StatusTag>
-												)}
-												{!auto &&
-													AI_ENABLED &&
-													item.aiStatus !== null &&
-													item.aiStatus !== undefined &&
-													item.aiGradingMode !== null && (
-														<AiDraftStatusBadge status={item.aiStatus} />
-													)}
-												{!auto &&
-													item.grade === null &&
-													item.aiStatus === "teacher_reviewing" &&
-													(!AI_ENABLED || item.aiGradingMode === null) && (
-														<Badge
-															variant="secondary"
-															data-testid="grading-draft-badge"
-														>
-															Đã lưu nháp
-														</Badge>
-													)}
-												{!auto &&
-													AI_ENABLED &&
-													item.aiGradingMode === "quick" && (
-														<AiQuickGradeBadge />
-													)}
-											</div>,
-											<div
-												key="action"
-												className="whitespace-nowrap text-right"
-											>
-												{auto ? (
-													<Link
-														to="/grading/$attemptId"
-														params={{ attemptId: item.attemptId }}
-														search={{ from: "grading" }}
-														aria-label={`Xem bài làm của ${item.student.name}`}
-														className="rounded-xs font-medium text-primary text-xs outline-none hover:text-primary focus-visible:shadow-[var(--focus-ring)]"
-													>
-														Xem bài làm
-													</Link>
-												) : item.grade ? (
-													<Link
-														to="/grading/$attemptId"
-														params={{ attemptId: item.attemptId }}
-														search={{ from: "grading" }}
-														aria-label={`Xem / sửa điểm của ${item.student.name}`}
-														className="rounded-xs font-medium text-primary text-xs outline-none hover:text-primary focus-visible:shadow-[var(--focus-ring)]"
-													>
-														Xem / sửa điểm
-													</Link>
-												) : (
-													<Link
-														to="/grading/$attemptId"
-														params={{ attemptId: item.attemptId }}
-														search={{ from: "grading" }}
-														aria-label={`Chấm bài của ${item.student.name}`}
-														className={GRADE_LINK_BUTTON_CLASS}
-													>
-														Chấm bài
-													</Link>
-												)}
-											</div>,
-										],
-									};
-								})}
-							/>
-						</div>
-					)}
-				</div>
-			)}
+			{queue}
 		</div>
 	);
 }

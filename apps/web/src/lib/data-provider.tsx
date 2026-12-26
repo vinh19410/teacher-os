@@ -27,6 +27,7 @@ import type {
 import { reauth } from "./reauth";
 import { attendanceBaseQueryKey } from "./repos/daily-attendance";
 import { remindersBaseQueryKey } from "./repos/dashboard-reminders";
+import { gradingQueueQueryKey } from "./repos/grading";
 import {
 	applyKernelWritePatch,
 	createKernelCommandBus,
@@ -151,6 +152,9 @@ export function DataProvider({
 				queryClient.invalidateQueries({
 					queryKey: classStudyPacksAllQueryKey,
 				}),
+				queryClient.invalidateQueries({
+					queryKey: gradingQueueQueryKey,
+				}),
 			]);
 
 		busRef.current ??= createKernelCommandBus({
@@ -177,7 +181,7 @@ export function DataProvider({
 					{ throwOnError: true },
 				);
 				// Invalidate cached daily & overdue attendance, reminders, materials,
-				// and study packs when the write can affect class/lesson/student state (#960).
+				// study packs, and the grading queue when the write can affect class/lesson/student state (#960).
 				if (!isSideQueryExemptAction(action)) {
 					await invalidateSideQueries();
 				}

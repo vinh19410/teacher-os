@@ -13,8 +13,14 @@ export type ShellUser = {
 	href?: string;
 	/** Bấm footer chế độ button khi không có `menu`. */
 	onClick?: () => void;
-	/** Nội dung menu popover mở khi bấm footer (student: Đăng xuất). */
-	menu?: ReactNode;
+	/**
+	 * Nội dung menu popover mở khi bấm footer (student: Đăng xuất). Dạng hàm nhận
+	 * `close` cho menu có link điều hướng — chuyển trang không tự đóng popover.
+	 * `dismiss` cũng đóng nhưng để yên focus, cho lúc focus đã chủ động rời menu.
+	 */
+	menu?:
+		| ReactNode
+		| ((ctx: { close: () => void; dismiss: () => void }) => ReactNode);
 	/** Node hiển thị cạnh tên (web: badge plan). */
 	badge?: ReactNode;
 	/** Node cuối hàng footer (web: nút đăng xuất). */
@@ -83,6 +89,12 @@ export function UserFooter({
 		};
 	}, [open]);
 
+	const dismissMenu = () => setOpen(false);
+	const closeMenu = () => {
+		dismissMenu();
+		triggerRef.current?.focus();
+	};
+
 	const Link = useShellLink();
 	const rowClass =
 		"flex min-w-0 flex-1 items-center gap-2 rounded-md p-2 text-left text-sm transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
@@ -132,8 +144,17 @@ export function UserFooter({
 			{control}
 			{user.trailing}
 			{open && user.menu && (
-				<div className="absolute right-2 bottom-full left-2 z-20 mb-1">
-					{user.menu}
+				<div
+					className={cn(
+						"absolute right-2 bottom-full left-2 z-20 mb-1",
+						// Rail 64px: sidebar cắt phần tràn nên menu phải nằm gọn trong
+						// bề ngang còn lại.
+						collapsed && "lg:right-0 lg:left-0",
+					)}
+				>
+					{typeof user.menu === "function"
+						? user.menu({ close: closeMenu, dismiss: dismissMenu })
+						: user.menu}
 				</div>
 			)}
 		</div>

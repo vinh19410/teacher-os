@@ -134,6 +134,9 @@ export function ClassSessionsSection({
 	onSelectSession,
 	detailOpen = false,
 	onCloseDetail,
+	attendanceRequested = false,
+	onAttendanceClose,
+	manageActionInMenu = false,
 	onRefresh,
 }: {
 	cls: ClassGroup;
@@ -176,6 +179,12 @@ export function ClassSessionsSection({
 	/** Dưới `lg` chỉ hiện một trong hai: danh sách buổi hoặc chi tiết buổi. */
 	detailOpen?: boolean;
 	onCloseDetail: () => void;
+	/** URL yêu cầu mở hộp điểm danh của `selectedDateISO`. */
+	attendanceRequested?: boolean;
+	/** Báo cho trang khi hộp điểm danh đóng, để bỏ yêu cầu khỏi URL. */
+	onAttendanceClose?: () => void;
+	/** Nút "Sắp xếp buổi" của trang nằm trong menu "Thêm" chứ không hiện sẵn. */
+	manageActionInMenu?: boolean;
 	onRefresh?: () => Promise<boolean>;
 	isPending: (key: string) => boolean;
 	busy: boolean;
@@ -321,7 +330,11 @@ export function ClassSessionsSection({
 					<p className="font-semibold text-sm">Chưa có buổi học nào</p>
 					<p className="mt-1 text-muted-foreground text-xs">
 						{syllabus
-							? "Giáo trình của lớp hiện chưa có bài học nào. Nhấn “Sắp xếp buổi” ở góc trên để thêm bài học."
+							? `Giáo trình của lớp hiện chưa có bài học nào. ${
+									manageActionInMenu
+										? "Mở menu “Thêm” ở góc trên rồi chọn “Sắp xếp buổi”"
+										: "Nhấn “Sắp xếp buổi” ở góc trên"
+								} để thêm bài học.`
 							: "Lớp chưa có giáo trình mẫu. Bạn có thể thêm buổi học thủ công hoặc nhập buổi từ giáo trình để bắt đầu giảng dạy."}
 					</p>
 					{!syllabus && (onAddSession || onImportSyllabus) && (
@@ -385,7 +398,24 @@ export function ClassSessionsSection({
 	// Live session behind the roster modal: re-resolved from the derived list
 	// on every render so checked-in rows flip to badges without a snapshot.
 	const isPaused = cls.status === "paused";
-	const modalSession = sessions.find((s) => s.dateISO === modalDateISO) ?? null;
+	const canOpenAttendance = (s: ClassSession) => {
+		const status = sessionStatus(s);
+		return (
+			!isProjected &&
+			status !== "cancelled" &&
+			status !== "holiday" &&
+			s.dateISO <= todayISO &&
+			sessionStudents(s).length > 0
+		);
+	};
+	const modalSession =
+		sessions.find((s) => s.dateISO === modalDateISO) ??
+		(attendanceRequested
+			? sessions.find(
+					(s) => s.dateISO === selectedDateISO && canOpenAttendance(s),
+				)
+			: undefined) ??
+		null;
 	const actionsSession =
 		sessions.find((s) => s.dateISO === actionsDateISO) ?? null;
 	// Tài liệu gắn theo (lớp, ngày) — chỉ buổi đã có dòng lesson mang `date`
@@ -696,7 +726,10 @@ export function ClassSessionsSection({
 				isPending={isPending}
 				busy={busy}
 				readOnly={isPaused}
-				onClose={() => setModalDateISO(null)}
+				onClose={() => {
+					setModalDateISO(null);
+					onAttendanceClose?.();
+				}}
 			/>
 			<SessionActionsModal
 				key={actionsDateISO ?? "no-session-actions"}
@@ -876,12 +909,7 @@ export function ClassSessionsSection({
 		// action trong modal vẫn chặn check-in sớm qua
 		// sessionIsEligibleDate) hoặc đã học. Buổi `holiday` (TOS-11)
 		// không diễn ra — không có CTA điểm danh.
-		const dateArrived =
-			!isProjected &&
-			status !== "cancelled" &&
-			status !== "holiday" &&
-			s.dateISO <= todayISO &&
-			attendees.length > 0;
+		const dateArrived = canOpenAttendance(s);
 		const showGroupAttendanceLink =
 			(status === "completed" || dateArrived || absentCount > 0) &&
 			(isGroupSession || s.mode === "v2") &&
