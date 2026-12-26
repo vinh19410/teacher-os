@@ -15,7 +15,7 @@ interface BlockedAccountCardProps {
 
 /**
  * Thẻ cảnh báo chống vòng lặp khi người dùng đã có phiên đăng nhập nhưng bị
- * chặn bởi gate quyền/allowlist hoặc chưa xác thực email từ `/admin` / `/teacher`.
+ * chặn bởi gate quyền/allowlist hoặc chưa xác thực email từ `/platform` / `/teacher`.
  * Không tự động redirect để người dùng luôn có thể đăng xuất hoặc gửi lại email xác thực.
  */
 export function BlockedAccountCard({ error, email }: BlockedAccountCardProps) {

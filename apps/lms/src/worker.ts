@@ -1,10 +1,14 @@
 import { resolveLegacyHostRedirect } from "./legacy-redirect.ts";
 import {
 	isDotFilePath,
+	isFormerAdminAssetPath,
 	isHashedBuildAssetPath,
+	isPlatformPath,
+	isStaffInvitationPath,
 	isStaticAssetPath,
 	isValidLmsRootRoute,
 	isValidTeacherSubRoute,
+	resolveFormerAdminPath,
 	resolveStaticPublicHtmlPath,
 } from "./routes-matcher.ts";
 import {
@@ -26,18 +30,22 @@ export interface WorkerExecutionContext {
 	waitUntil(promise: Promise<unknown>): void;
 }
 
-type ShellPath = "/" | "/teacher/" | "/student/" | "/admin/";
+type ShellPath = "/" | "/teacher/" | "/student/" | "/platform/";
 
 const NO_CACHE_VALUE = "no-cache, no-store, must-revalidate";
 const IMMUTABLE_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const ROBOTS_TXT_BODY = "User-agent: *\nDisallow: /\n";
 
-function permanentRedirect(location: string): Response {
+function permanentRedirect(
+	location: string,
+	cacheControl?: "no-store",
+): Response {
 	return new Response(null, {
 		status: 301,
 		statusText: "Moved Permanently",
 		headers: {
 			Location: location,
+			...(cacheControl && { "Cache-Control": cacheControl }),
 			"Strict-Transport-Security": HSTS_HEADER_VALUE,
 		},
 	});
@@ -119,6 +127,11 @@ async function serveShell(
 			headers,
 		});
 	}
+	if (isStaffInvitationPath(new URL(request.url).pathname)) {
+		headers.delete("etag");
+		headers.delete("last-modified");
+		headers.set("Cache-Control", NO_CACHE_VALUE);
+	}
 	return new Response(shell.body, {
 		status: shell.status,
 		statusText: shell.statusText,
@@ -137,7 +150,12 @@ export async function handleLmsRequest(
 	// 0a. Legacy subdomain redirects -> canonical https://lms.<domain>
 	const legacyRedirect = resolveLegacyHostRedirect(request);
 	if (legacyRedirect) {
-		return permanentRedirect(legacyRedirect);
+		// Browsers keep a bare 301 forever. Builds older than `/platform` answer
+		// it with 404, so the console redirect must not outlive a code rollback.
+		return permanentRedirect(
+			legacyRedirect,
+			isPlatformPath(new URL(legacyRedirect).pathname) ? "no-store" : undefined,
+		);
 	}
 
 	// 0b. Plain HTTP -> HTTPS redirect (non-local hosts)
@@ -157,6 +175,19 @@ export async function handleLmsRequest(
 	// 1. Block dotfiles and path traversal immediately
 	if (isDotFilePath(pathname)) {
 		return plainTextNotFound(request, env, "no-store");
+	}
+
+	// 1b. Former console address: /admin and /admin/* -> /platform (302, no-store)
+	const formerAdminPath = resolveFormerAdminPath(pathname);
+	const isFormerAdminAsset = isFormerAdminAssetPath(pathname);
+	if (
+		formerAdminPath &&
+		!isFormerAdminAsset &&
+		(request.method === "GET" || request.method === "HEAD")
+	) {
+		const target = new URL(url.href);
+		target.pathname = formerAdminPath;
+		return temporaryRedirect(target.toString());
 	}
 
 	// 2. Serve /robots.txt with guaranteed 200 text/plain
@@ -262,7 +293,17 @@ export async function handleLmsRequest(
 			}
 		}
 
-		const res = await env.ASSETS.fetch(request);
+		// Unchanged chunks keep their content hash across builds, so a console tab
+		// opened under /admin can still load them; the rest is a 404, on which the
+		// router reloads the page and lands on /platform.
+		const assetRequest =
+			formerAdminPath && isFormerAdminAsset
+				? new Request(
+						new URL(`${formerAdminPath}${url.search}`, url.origin),
+						request,
+					)
+				: request;
+		const res = await env.ASSETS.fetch(assetRequest);
 		const headers = applySecurityHeaders(
 			request,
 			res.headers,
@@ -355,10 +396,10 @@ export async function handleLmsRequest(
 		return plainTextNotFound(request, env);
 	}
 
-	// 4c. Admin console: /admin or /admin/*
-	if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+	// 4c. Platform console (apps/admin): /platform or /platform/*
+	if (isPlatformPath(pathname)) {
 		if (isGetOrHead && acceptsHtml) {
-			return serveShell(request, env, "/admin/", 200);
+			return serveShell(request, env, "/platform/", 200);
 		}
 		return plainTextNotFound(request, env);
 	}

@@ -42,6 +42,7 @@ import {
 	validateTriggerRuleInvariants,
 } from "@teacher-os/api/feedback-contracts";
 import {
+	center,
 	classTable,
 	enrollment,
 	feedbackDispatch,
@@ -1620,6 +1621,37 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 		return c.json({ rules });
 	});
 
+	/**
+	 * Biểu mẫu dùng chung không áp dụng cho trung tâm trong bảng `center`, dù gửi
+	 * tay hay gửi tự động. Trả về lỗi khi có ít nhất một org như vậy.
+	 */
+	async function refuseSharedFormForCenters(
+		c: Context,
+		db: Db,
+		formOrgId: string | null,
+		orgIds: readonly (string | null)[],
+	): Promise<Response | null> {
+		const targets = [...new Set(orgIds.filter((id) => id !== null))];
+		if (formOrgId !== null || targets.length === 0) return null;
+		const [found] = await db
+			.select({ orgId: center.orgId })
+			.from(center)
+			.where(
+				sql`${center.orgId} IN (SELECT value FROM json_each(${JSON.stringify(targets)}))`,
+			)
+			.limit(1);
+		return found
+			? c.json(
+					{
+						error:
+							"Biểu mẫu dùng chung không áp dụng cho trung tâm. Hãy tạo biểu mẫu riêng cho trung tâm đó.",
+						code: FEEDBACK_ERROR_CODES.ORG_SCOPE_MISMATCH,
+					},
+					400,
+				)
+			: null;
+	}
+
 	async function validateRuleOrgAndClassScope(
 		db: Db,
 		formOrgId: string | null,
@@ -1952,6 +1984,14 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 			}
 		}
 
+		const sharedFormError = await refuseSharedFormForCenters(
+			c,
+			db,
+			formRow.orgId,
+			scopeTargets.map((target) => target.orgId),
+		);
+		if (sharedFormError) return sharedFormError;
+
 		const milestones: Array<number | null> =
 			input.triggerType === "session_milestone"
 				? [...(input.milestoneSessionNumbers ?? [])]
@@ -2187,6 +2227,14 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 			},
 		);
 		if (scopeError) return scopeError;
+		const sharedFormError = await refuseSharedFormForCenters(
+			c,
+			db,
+			existingRow.formOrgId,
+			// Tắt một quy tắc luôn được, kể cả khi nó trỏ tới trung tâm.
+			nextEnabled ? [nextOrgId] : [],
+		);
+		if (sharedFormError) return sharedFormError;
 
 		const nextUniquenessKey = buildFeedbackRuleUniquenessKey({
 			formId: existing.formId,
@@ -2267,9 +2315,16 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 			.select({ id: organization.id, name: organization.name })
 			.from(organization)
 			.where(
-				searchQ.value
-					? sql`instr(lower(${organization.name}), lower(${searchQ.value})) > 0`
-					: undefined,
+				and(
+					searchQ.value
+						? sql`instr(lower(${organization.name}), lower(${searchQ.value})) > 0`
+						: undefined,
+					// Org rỗng của người bị ngưng không phải nơi nhận khảo sát.
+					sql`NOT EXISTS (
+						SELECT 1 FROM membership_suspension ms
+						WHERE ms.holding_org_id = ${organization.id}
+					)`,
+				),
 			)
 			.orderBy(asc(organization.name), asc(organization.id));
 
@@ -2815,6 +2870,14 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 				});
 			}
 		}
+
+		const sharedFormError = await refuseSharedFormForCenters(
+			c,
+			db,
+			formRow.orgId,
+			targets.map((target) => target.orgId),
+		);
+		if (sharedFormError) return sharedFormError;
 
 		const targetedCount = targets.length;
 		const uniqueStudentCount = new Set(

@@ -4,6 +4,7 @@ import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
 import {
 	BookOpenText,
+	Building2,
 	Images,
 	LayoutPanelLeft,
 	LogOut,
@@ -15,6 +16,11 @@ import { authClient } from "@/lib/auth-client";
 import { adminQueryClient } from "@/lib/query-client";
 
 const NAV_ITEMS = [
+	{
+		to: "/centers",
+		label: "Trung tâm",
+		icon: Building2,
+	},
 	{
 		to: "/library/tests",
 		label: "Thư viện đề",
@@ -44,7 +50,7 @@ const NAV_ITEMS = [
 ] as const;
 
 /** Shell admin (DESIGN.md: token packages/ui globals.css, Be Vietnam Pro, light):
- * sidebar gồm "Thư viện đề", "Self Study Plan", "Tài khoản Zoom", "Khảo sát học viên" và "Giao diện giáo viên",
+ * sidebar gồm "Trung tâm", "Thư viện đề", "Self Study Plan", "Tài khoản Zoom", "Khảo sát học viên" và "Giao diện giáo viên",
  * header tên admin + ThemeToggle + nút đăng xuất. */
 export function AdminShell() {
 	const { admin } = useRouteContext({ from: "/_auth" });

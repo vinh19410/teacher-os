@@ -3507,6 +3507,8 @@ export interface KernelViewer {
 	canAccessFinance: boolean;
 	/** Vắng mặt (server cũ) thì client coi là `classic`. */
 	uiMode?: TeacherUiMode;
+	/** Tên trung tâm; vắng mặt khi giáo viên dùng không gian riêng theo cách cũ. */
+	centerName?: string;
 }
 
 export interface KernelAbsenceShiftRow {
@@ -3660,6 +3662,10 @@ export const ACCOUNT_ERROR_CODES = {
 	TEACHER_NOT_ALLOWED: "ACCOUNT_TEACHER_NOT_ALLOWED",
 	/** Session teacher trong TEACHER_EMAILS nhưng chưa xác thực email (#524). */
 	TEACHER_EMAIL_UNVERIFIED: "ACCOUNT_TEACHER_EMAIL_UNVERIFIED",
+	/** Giáo viên chưa thuộc trung tâm nào và có lời mời: phải nhận lời mời trước. */
+	STAFF_INVITATION_PENDING: "ACCOUNT_STAFF_INVITATION_PENDING",
+	/** Tư cách thành viên đang bị ngưng. */
+	MEMBERSHIP_SUSPENDED: "ACCOUNT_MEMBERSHIP_SUSPENDED",
 } as const;
 export type AccountErrorCode =
 	(typeof ACCOUNT_ERROR_CODES)[keyof typeof ACCOUNT_ERROR_CODES];

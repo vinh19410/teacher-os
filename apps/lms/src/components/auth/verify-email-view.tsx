@@ -8,10 +8,15 @@ import { CircleAlert, Loader2, MailCheck } from "lucide-react";
 import { useState } from "react";
 import { authClient, getSessionUserRole } from "@/lib/auth-client";
 import { redirectAssign, reloadPage } from "@/lib/navigation";
+import {
+	staffInvitationReturnUrl,
+	withStaffInvitationReturn,
+} from "@/lib/staff-invitation";
 
 interface VerifyEmailViewProps {
 	verified?: string;
 	error?: string;
+	returnUrl?: string;
 }
 
 function getRolePortalCta(role: string | null): {
@@ -27,7 +32,11 @@ function getRolePortalCta(role: string | null): {
 	return { href: roleHomePath("student"), label: "Vào cổng học viên" };
 }
 
-export function VerifyEmailView({ verified, error }: VerifyEmailViewProps) {
+export function VerifyEmailView({
+	verified,
+	error,
+	returnUrl,
+}: VerifyEmailViewProps) {
 	const [resendStatus, setResendStatus] = useState<"idle" | "sending" | "sent">(
 		"idle",
 	);
@@ -39,7 +48,10 @@ export function VerifyEmailView({ verified, error }: VerifyEmailViewProps) {
 	const userEmail = user?.email;
 	const canResend = Boolean(userEmail && user?.emailVerified === false);
 	const role = getSessionUserRole(session);
-	const cta = getRolePortalCta(role);
+	const invitation = staffInvitationReturnUrl(returnUrl);
+	const cta = invitation
+		? { href: invitation, label: "Tiếp tục nhận lời mời" }
+		: getRolePortalCta(role);
 
 	const handleResend = async () => {
 		if (!userEmail) return;
@@ -48,7 +60,10 @@ export function VerifyEmailView({ verified, error }: VerifyEmailViewProps) {
 		try {
 			const res = await authClient.sendVerificationEmail({
 				email: userEmail,
-				callbackURL: `${window.location.origin}/verify-email?verified=ok`,
+				callbackURL: withStaffInvitationReturn(
+					"/verify-email?verified=ok",
+					returnUrl,
+				),
 			});
 			if (res.error) {
 				const msg = res.error.message || "";
@@ -80,7 +95,9 @@ export function VerifyEmailView({ verified, error }: VerifyEmailViewProps) {
 					Email đã được xác thực
 				</h2>
 				<p className="mt-2 text-muted-foreground text-sm">
-					Địa chỉ email của bạn đã được xác nhận. Bạn sẵn sàng bắt đầu.
+					{invitation
+						? "Bạn có thể quay lại tab đang mở lời mời, hoặc tiếp tục ngay tại đây."
+						: "Địa chỉ email của bạn đã được xác nhận. Bạn sẵn sàng bắt đầu."}
 				</p>
 				<div className="mt-6 flex justify-center">
 					<button
@@ -139,7 +156,11 @@ export function VerifyEmailView({ verified, error }: VerifyEmailViewProps) {
 				)
 			) : !isPending && !canResend ? (
 				<div className="mt-6">
-					<Link to="/login" className={backButtonVariants()}>
+					<Link
+						to="/login"
+						search={{ returnUrl }}
+						className={backButtonVariants()}
+					>
 						<BackButtonIcon />
 						Về đăng nhập
 					</Link>

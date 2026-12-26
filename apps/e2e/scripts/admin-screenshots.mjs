@@ -19,7 +19,7 @@ const LMS_PORT = Number(
 );
 const API_ORIGIN = `http://localhost:${API_PORT}`;
 const LMS_ORIGIN = `http://localhost:${LMS_PORT}`;
-const ADMIN_BASE_URL = `${LMS_ORIGIN}/admin`;
+const ADMIN_BASE_URL = `${LMS_ORIGIN}/platform`;
 const ADMIN_EMAIL =
 	(process.env.E2E_ADMIN_EMAILS ?? "admin@e2e.local").split(",")[0]?.trim() ??
 	"admin@e2e.local";
@@ -113,7 +113,7 @@ async function main() {
 	await page.locator("#signin-email").fill(ADMIN_EMAIL);
 	await page.locator("#signin-password").fill(ADMIN_PASSWORD);
 	await page.locator("#panel-signin button[type='submit']").click();
-	await page.waitForURL(/\/admin\/library\/tests/, { timeout: 60_000 });
+	await page.waitForURL(/\/platform\/library\/tests/, { timeout: 60_000 });
 
 	// Tạo 1 đề Reading + 1 đề Listening qua API thật cho trang editor.
 	async function createTest(title, skill) {

@@ -390,6 +390,23 @@ describe("Web AppShell v2", () => {
 		expect(breadcrumb.textContent).toContain("Hồ sơ");
 	});
 
+	it.each(["classic", "simple"] as const)(
+		"uses the center's name as the brand in the %s interface",
+		async (uiMode) => {
+			renderWebShell("/_auth/students", "/students", {
+				role: "owner",
+				canAccessFinance: true,
+				uiMode,
+				centerName: "Trung tâm Thử Nghiệm",
+			});
+			const breadcrumb = await screen.findByRole("navigation", {
+				name: "Breadcrumb",
+			});
+			expect(breadcrumb.textContent).toContain("Trung tâm Thử Nghiệm");
+			expect(screen.queryByText("Cô Mỹ Dạy Tiếng Anh")).toBeNull();
+		},
+	);
+
 	it("keeps the v1 e2e hooks in the sidebar footer", async () => {
 		renderWebShell("/_auth/profile", "/profile");
 		const email = await screen.findByTestId("sidebar-user-email");

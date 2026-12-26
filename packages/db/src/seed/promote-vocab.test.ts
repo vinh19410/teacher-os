@@ -1148,6 +1148,29 @@ describe("promote-vocab staging -> prod pipeline", () => {
 				sameAsLeadOrg: false,
 			});
 
+			// Trung tâm nhận mặc định thắng danh sách email, nhưng thua lựa chọn tường minh.
+			await prod.db.insert(schema.center).values({
+				orgId: "org-third-party",
+				displayName: "Default intake",
+				isDefaultIntake: true,
+			});
+			const options = {
+				teacherEmails: ["ms@example.com"],
+				leadOrgId: "org-lead-old",
+			};
+			expect(await resolveTargetTeacherOrgId(prodRunner, options)).toEqual({
+				orgId: "org-third-party",
+				resolvedVia: "default_intake",
+				sameAsLeadOrg: false,
+			});
+			expect(
+				await resolveTargetTeacherOrgId(prodRunner, {
+					...options,
+					explicitTargetOrgId: "org-teacher-real",
+				}),
+			).toMatchObject({ orgId: "org-teacher-real", resolvedVia: "explicit" });
+			await prod.db.update(schema.center).set({ isDefaultIntake: false });
+
 			// Student user role is ignored even if email passed -> falls back to LEAD_ORG_ID
 			const fallback = await resolveTargetTeacherOrgId(prodRunner, {
 				teacherEmails: "student@example.com",

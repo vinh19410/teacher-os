@@ -259,7 +259,7 @@ test.describe("Admin Self Study Plan full edit & R2 audio (#1264)", () => {
 				// Navigate /library/packs -> /library/packs/$packId via UI
 				await page.goto(`${ADMIN_BASE_URL}/library/packs`);
 				const editPackLink = page.locator(
-					`a[href="/admin/library/packs/${isolatedPackId}"], a[href="/library/packs/${isolatedPackId}"]`,
+					`a[href="/platform/library/packs/${isolatedPackId}"], a[href="/library/packs/${isolatedPackId}"]`,
 				);
 				await expect(editPackLink).toBeVisible();
 				await editPackLink.click();

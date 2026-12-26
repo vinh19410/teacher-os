@@ -1472,7 +1472,7 @@ export interface KernelCommandBus {
 }
 
 /**
- * Only the exact account-role / teacher-allowlist codes trigger the blocked
+ * Only the exact account-role / teacher-allowlist / membership codes trigger the blocked
  * exit — never a bare 403 (e.g. the legacy "no membership after bootstrap").
  * Shared with the QueryCache read path (query-client.ts) so both gates stay in
  * lockstep.
@@ -1483,7 +1483,9 @@ export function isStudentRoleRejected(error: unknown): error is HttpError {
 		error.status === 403 &&
 		(error.reason === ACCOUNT_ERROR_CODES.STUDENT_ON_TEACHER_APP ||
 			error.reason === ACCOUNT_ERROR_CODES.TEACHER_NOT_ALLOWED ||
-			error.reason === ACCOUNT_ERROR_CODES.TEACHER_EMAIL_UNVERIFIED)
+			error.reason === ACCOUNT_ERROR_CODES.TEACHER_EMAIL_UNVERIFIED ||
+			error.reason === ACCOUNT_ERROR_CODES.STAFF_INVITATION_PENDING ||
+			error.reason === ACCOUNT_ERROR_CODES.MEMBERSHIP_SUSPENDED)
 	);
 }
 

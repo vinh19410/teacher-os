@@ -39,12 +39,14 @@ export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
 		} catch {
 			// body không phải JSON — bỏ qua, vẫn ném theo status
 		}
+		const retryAfter = Number(res.headers?.get("Retry-After"));
 		throw new HttpError(
 			res.status,
 			serverMessage ?? `API ${res.status} ${path}`,
 			{
 				code,
 				serverMessage,
+				retryAfterSeconds: retryAfter > 0 ? retryAfter : undefined,
 			},
 		);
 	}

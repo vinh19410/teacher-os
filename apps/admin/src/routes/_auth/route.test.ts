@@ -79,31 +79,31 @@ async function expectRedirectHref(
 }
 
 describe("toAdminReturnUrl", () => {
-	it("prefixes router-internal admin paths with /admin", () => {
-		expect(toAdminReturnUrl("/library/tests")).toBe("/admin/library/tests");
+	it("prefixes router-internal admin paths with /platform", () => {
+		expect(toAdminReturnUrl("/library/tests")).toBe("/platform/library/tests");
 		expect(toAdminReturnUrl("/library/tests?page=2#top")).toBe(
-			"/admin/library/tests?page=2#top",
+			"/platform/library/tests?page=2#top",
 		);
-		expect(toAdminReturnUrl("/")).toBe("/admin");
-		expect(toAdminReturnUrl("")).toBe("/admin");
-		expect(toAdminReturnUrl("/?tab=packs")).toBe("/admin?tab=packs");
-		expect(toAdminReturnUrl("/#section")).toBe("/admin#section");
+		expect(toAdminReturnUrl("/")).toBe("/platform");
+		expect(toAdminReturnUrl("")).toBe("/platform");
+		expect(toAdminReturnUrl("/?tab=packs")).toBe("/platform?tab=packs");
+		expect(toAdminReturnUrl("/#section")).toBe("/platform#section");
 	});
 
-	it("preserves paths that already start with /admin", () => {
-		expect(toAdminReturnUrl("/admin")).toBe("/admin");
-		expect(toAdminReturnUrl("/admin/")).toBe("/admin/");
-		expect(toAdminReturnUrl("/admin/library/tests?page=2")).toBe(
-			"/admin/library/tests?page=2",
+	it("preserves paths that already start with /platform", () => {
+		expect(toAdminReturnUrl("/platform")).toBe("/platform");
+		expect(toAdminReturnUrl("/platform/")).toBe("/platform/");
+		expect(toAdminReturnUrl("/platform/library/tests?page=2")).toBe(
+			"/platform/library/tests?page=2",
 		);
-		expect(toAdminReturnUrl("/admin?page=2")).toBe("/admin?page=2");
+		expect(toAdminReturnUrl("/platform?page=2")).toBe("/platform?page=2");
 	});
 
 	it("handles prefix-collision and unsafe URLs safely", () => {
-		expect(toAdminReturnUrl("/administrator")).toBe("/admin/administrator");
-		expect(toAdminReturnUrl("//evil.com/admin")).toBe("/admin");
-		expect(toAdminReturnUrl("/\\evil.com")).toBe("/admin");
-		expect(toAdminReturnUrl("https://evil.com/admin")).toBe("/admin");
+		expect(toAdminReturnUrl("/administrator")).toBe("/platform/administrator");
+		expect(toAdminReturnUrl("//evil.com/admin")).toBe("/platform");
+		expect(toAdminReturnUrl("/\\evil.com")).toBe("/platform");
+		expect(toAdminReturnUrl("https://evil.com/admin")).toBe("/platform");
 	});
 });
 
@@ -135,12 +135,12 @@ describe("admin _auth route beforeLoad", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("redirects unauthenticated user to unified /login with /admin returnUrl", async () => {
+	it("redirects unauthenticated user to unified /login with /platform returnUrl", async () => {
 		authMocks.getCachedSession.mockResolvedValue({ data: null });
 
 		const target = await expectRedirectHref("/library/tests");
 
-		expect(target).toBe("/login?returnUrl=%2Fadmin%2Flibrary%2Ftests");
+		expect(target).toBe("/login?returnUrl=%2Fplatform%2Flibrary%2Ftests");
 		expect(authMocks.getCachedSession).toHaveBeenCalledWith({
 			allowStale: false,
 		});
@@ -149,12 +149,12 @@ describe("admin _auth route beforeLoad", () => {
 		expect(authMocks.signOut).not.toHaveBeenCalled();
 	});
 
-	it("normalizes root href '/' to /admin returnUrl when unauthenticated", async () => {
+	it("normalizes root href '/' to /platform returnUrl when unauthenticated", async () => {
 		authMocks.getCachedSession.mockResolvedValue({ data: null });
 
 		const target = await expectRedirectHref("/");
 
-		expect(target).toBe("/login?returnUrl=%2Fadmin");
+		expect(target).toBe("/login?returnUrl=%2Fplatform");
 	});
 
 	it("redirects to /login if getCachedSession rejects", async () => {
@@ -163,7 +163,7 @@ describe("admin _auth route beforeLoad", () => {
 		const target = await expectRedirectHref("/library/tests?page=2");
 
 		expect(target).toBe(
-			"/login?returnUrl=%2Fadmin%2Flibrary%2Ftests%3Fpage%3D2",
+			"/login?returnUrl=%2Fplatform%2Flibrary%2Ftests%3Fpage%3D2",
 		);
 		expect(authMocks.apiJson).not.toHaveBeenCalled();
 	});
@@ -268,7 +268,7 @@ describe("admin _auth route beforeLoad", () => {
 		const target = await expectRedirectHref("/library/tests", {
 			preload: true,
 		});
-		expect(target).toBe("/login?returnUrl=%2Fadmin%2Flibrary%2Ftests");
+		expect(target).toBe("/login?returnUrl=%2Fplatform%2Flibrary%2Ftests");
 		expect(authMocks.clearSessionCache).not.toHaveBeenCalled();
 	});
 
@@ -356,7 +356,7 @@ describe("admin _auth route beforeLoad", () => {
 		const target = await expectRedirectHref("/library/tests?page=3");
 
 		expect(target).toBe(
-			"/login?returnUrl=%2Fadmin%2Flibrary%2Ftests%3Fpage%3D3",
+			"/login?returnUrl=%2Fplatform%2Flibrary%2Ftests%3Fpage%3D3",
 		);
 		expect(authMocks.clearSessionCache).toHaveBeenCalledTimes(1);
 	});

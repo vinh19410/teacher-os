@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import { verifyPassword } from "better-auth/crypto";
@@ -7,7 +8,9 @@ import { expect, it } from "vitest";
 import {
 	parseMode,
 	runStagingTestAccounts,
+	runTestInvitationLinks,
 	STAGING_TEST_ACCOUNTS,
+	testInvitationToken,
 } from "../scripts/staging-test-accounts";
 import { createLibsqlAdminProvisionRunner } from "./provision-admin";
 
@@ -117,8 +120,53 @@ it("creates, re-keys and disables only the fixed rehearsal accounts", async () =
 	client.close();
 });
 
+it("gives a known link only to pending invitations of the rehearsal accounts", async () => {
+	const client = createClient({ url: "file::memory:" });
+	await migrate(drizzle(client), {
+		migrationsFolder: fileURLToPath(
+			new URL("../../db/src/migrations", import.meta.url).href,
+		),
+	});
+	await client.execute(
+		"INSERT INTO organization (id, name) VALUES ('org', 'Org')",
+	);
+	await client.execute(
+		"INSERT INTO center (org_id, display_name) VALUES ('org', 'Org')",
+	);
+	for (const [id, email, status] of [
+		["pending", "rehearsal-owner-a@smoke.teacheros.internal", "pending"],
+		["used", "rehearsal-owner-a@smoke.teacheros.internal", "accepted"],
+		["revoked", "rehearsal-owner-b@smoke.teacheros.internal", "revoked"],
+		["real", "real@test.local", "pending"],
+	]) {
+		await client.execute({
+			sql: "INSERT INTO staff_invitation (id, org_id, email, role, token_hash, status, expires_at) VALUES (?, 'org', ?, 'owner', ?, ?, 9999999999999)",
+			args: [id, email, `old-${id}`, status],
+		});
+	}
+	const runner = createLibsqlAdminProvisionRunner(client);
+	await expect(runTestInvitationLinks(runner, "short")).rejects.toThrow(
+		/at least 24/,
+	);
+	expect(await runTestInvitationLinks(runner, PASSWORD)).toEqual({
+		relinked: 1,
+	});
+	const { rows } = await client.execute(
+		"SELECT id, token_hash FROM staff_invitation ORDER BY id",
+	);
+	const token = testInvitationToken(PASSWORD, "pending");
+	expect(rows.map((row) => [row.id, row.token_hash])).toEqual([
+		["pending", createHash("sha256").update(token).digest("hex")],
+		["real", "old-real"],
+		["revoked", "old-revoked"],
+		["used", "old-used"],
+	]);
+	client.close();
+});
+
 it("accepts only an explicit mode and offers no way to choose an environment", () => {
 	expect(parseMode(["--mode", "apply"])).toBe("apply");
+	expect(parseMode(["--mode", "invitation-links"])).toBe("invitation-links");
 	for (const argv of [
 		[],
 		["--mode", "remove"],

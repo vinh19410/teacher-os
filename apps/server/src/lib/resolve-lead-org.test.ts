@@ -6,6 +6,7 @@ import {
 } from "@teacher-os/api/placement-test-contracts";
 import * as schema from "@teacher-os/db/schema/index";
 import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Db } from "../app";
@@ -151,6 +152,45 @@ describe("resolveLeadTargetOrg (#742)", () => {
 				teacherEmails: ["comy@example.com"],
 			}),
 		).toBeNull();
+	});
+
+	test("trung tâm nhận mặc định thắng, và đổi vai trò giáo viên không làm đổi nơi nhận", async () => {
+		await db.insert(schema.user).values([
+			{ id: "u1", name: "U1", email: "u1@example.com", role: "teacher" },
+			{ id: "u2", name: "U2", email: "u2@example.com", role: "teacher" },
+		]);
+		await db.insert(schema.organization).values([
+			{ id: "org-u1", name: "U1" },
+			{ id: "org-u2", name: "U2" },
+			{ id: "org-center", name: "Center" },
+		]);
+		await db.insert(schema.membership).values([
+			{ id: "m1", orgId: "org-u1", userId: "u1", role: "teacher" },
+			{ id: "m2", orgId: "org-u2", userId: "u2", role: "teacher" },
+		]);
+		const resolve = (leadOrgId = "org-lead") =>
+			resolveLeadTargetOrg(db, {
+				leadOrgId,
+				teacherEmails: ["u1@example.com", "u2@example.com"],
+			});
+		await db
+			.insert(schema.center)
+			.values({ orgId: "org-center", displayName: "Center" });
+		// Có trung tâm nhưng chưa chọn nơi nhận mặc định: giữ nguyên cách cũ.
+		expect(await resolve()).toBe("org-u1");
+
+		await db.update(schema.center).set({ isDefaultIntake: true });
+		expect(await resolve()).toBe("org-center");
+		await db
+			.update(schema.membership)
+			.set({ role: "class_teacher" })
+			.where(eq(schema.membership.id, "m1"));
+		expect(await resolve()).toBe("org-center");
+		// Cầu dao `LEAD_ORG_ID` rỗng vẫn tắt nhận đăng ký.
+		expect(await resolve(" ")).toBeNull();
+
+		await db.update(schema.center).set({ status: "inactive" });
+		expect(await resolve()).toBe("org-u2");
 	});
 
 	test("trả leadOrgId khi teacherEmails rỗng hoặc chưa có thành viên khớp", async () => {

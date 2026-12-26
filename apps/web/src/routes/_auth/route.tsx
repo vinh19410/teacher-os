@@ -155,7 +155,7 @@ export const Route = createFileRoute("/_auth")({
 		}
 
 		// Cross-role auto-redirect: giữ nguyên cookie session (không gọi signOut)
-		// và chuyển sang đúng cổng (`/student` hoặc `/admin`).
+		// và chuyển sang đúng cổng (`/student` hoặc `/platform`).
 		const role = (session.data.user as { role?: string | null } | undefined)
 			?.role;
 		if (role && resolveUserRole(role) !== "teacher") {

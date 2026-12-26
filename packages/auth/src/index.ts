@@ -18,6 +18,7 @@ import {
 	resolveRequestApp,
 	resolveUserRole,
 } from "./role";
+import { createSessionCredentialGuard } from "./session-credential-guard";
 import { provisionStudentForUser } from "./student-provisioning";
 import {
 	authBaseURL,
@@ -34,11 +35,15 @@ import {
  */
 export type AuthDatabase = Parameters<typeof drizzleAdapter>[0];
 
-/** Minimal structural view of the drizzle instance for the role lookup. */
+/** Minimal structural view of the drizzle instance for the lookups below. */
 interface RoleLookupDb {
-	select: (fields: { role: unknown }) => {
+	select: <K extends string>(
+		fields: Record<K, unknown>,
+	) => {
 		from: (table: unknown) => {
-			where: (condition: unknown) => Promise<Array<{ role?: string | null }>>;
+			where: (
+				condition: unknown,
+			) => Promise<Array<{ [key in K]?: string | null }>>;
 		};
 	};
 }
@@ -138,6 +143,16 @@ const ROLE_MISMATCH_ADMIN_MESSAGE =
  */
 const UNIFIED_PRIVILEGED_SIGNUP_FORBIDDEN_MESSAGE =
 	'Email này không thể tự đăng ký bằng mật khẩu. Nếu đây là tài khoản của bạn, vui lòng chọn "Tiếp tục với Google" để đăng nhập.';
+
+/**
+ * Không app nào dùng đường đổi mật khẩu khi đang đăng nhập; người dùng đặt mật
+ * khẩu mới qua email. Tắt hẳn để nó không cấp phiên mới dựa trên mật khẩu cũ.
+ */
+const DISABLED_AUTH_PATHS = ["/change-password"];
+
+/** Cách đăng nhập vừa bị gỡ trong lúc request đang chạy. */
+const SIGN_IN_METHOD_REMOVED_MESSAGE =
+	"Cách đăng nhập của tài khoản vừa thay đổi. Vui lòng đăng nhập lại.";
 
 export function createAuth(input: CreateAuthInput) {
 	const cookieDomain = crossSubDomainCookieDomain(input.cookieDomain);
@@ -391,7 +406,10 @@ export function createAuth(input: CreateAuthInput) {
 		);
 	}
 
+	const credentialGuard = createSessionCredentialGuard(input.db as object);
+
 	return betterAuth({
+		disabledPaths: DISABLED_AUTH_PATHS,
 		database: drizzleAdapter(input.db, {
 			provider: "sqlite",
 
@@ -508,6 +526,7 @@ export function createAuth(input: CreateAuthInput) {
 		hooks: {
 			before: createAuthMiddleware(async (ctx) => {
 				if (ctx.path === "/sign-in/email") {
+					credentialGuard.begin(ctx);
 					// Ghi nhớ lựa chọn của người dùng theo request, nhưng luôn báo
 					// rememberMe=true cho Better-Auth để không bị rơi vào đường
 					// dont_remember 24h / session-only cookie khi bỏ tích (giữ 30d).
@@ -774,8 +793,44 @@ export function createAuth(input: CreateAuthInput) {
 					},
 				},
 			},
+			// Đăng ký, đăng nhập bằng Google và liên kết đều ghi một dòng `account`
+			// trước khi ghi phiên; phiên chỉ hợp lệ khi dòng đó còn.
+			account: {
+				create: {
+					after: async (created, ctx) =>
+						credentialGuard.noteAccount(created?.id, ctx),
+				},
+				update: {
+					after: async (updated, ctx) =>
+						credentialGuard.noteAccount(updated?.id, ctx),
+				},
+			},
 			session: {
 				create: {
+					after: async (created, ctx) => {
+						if (!(await credentialGuard.discardIfRevoked(created, ctx))) return;
+						if (ctx?.path === "/sign-in/email") {
+							throw new APIError("UNAUTHORIZED", {
+								message: "Invalid email or password",
+								code: "INVALID_EMAIL_OR_PASSWORD",
+							});
+						}
+						const callbackURL = ctx?.query?.callbackURL;
+						if (
+							ctx?.path === "/verify-email" &&
+							typeof callbackURL === "string"
+						) {
+							const separator = callbackURL.includes("?") ? "&" : "?";
+							throw ctx.redirect(
+								`${callbackURL}${separator}error=SESSION_EXPIRED`,
+							);
+						}
+						// Route Google chuyển mã này về trang đăng nhập.
+						throw new APIError("UNAUTHORIZED", {
+							message: SIGN_IN_METHOD_REMOVED_MESSAGE,
+							code: "SESSION_EXPIRED",
+						});
+					},
 					before: async (session, ctx) => {
 						let wantEmailRememberMe = false;
 						if (ctx?.path === "/sign-in/email") {

@@ -208,24 +208,32 @@ describe("resolveLegacyHostRedirect", () => {
 		const cases = [
 			{
 				from: "https://admin.msmy.io.vn/",
-				to: "https://lms.msmy.io.vn/admin",
+				to: "https://lms.msmy.io.vn/platform",
 			},
 			{
 				from: "https://www.admin.msmy.io.vn/",
-				to: "https://lms.msmy.io.vn/admin",
+				to: "https://lms.msmy.io.vn/platform",
 			},
 			{
 				from: "https://admin.staging.teacheros.io.vn/library/tests?page=2",
-				to: "https://lms.staging.teacheros.io.vn/admin/library/tests?page=2",
+				to: "https://lms.staging.teacheros.io.vn/platform/library/tests?page=2",
 			},
 			// No double prefix
 			{
 				from: "https://admin.msmy.io.vn/admin",
-				to: "https://lms.msmy.io.vn/admin",
+				to: "https://lms.msmy.io.vn/platform",
 			},
 			{
 				from: "https://admin.msmy.io.vn/admin/library/tests",
-				to: "https://lms.msmy.io.vn/admin/library/tests",
+				to: "https://lms.msmy.io.vn/platform/library/tests",
+			},
+			{
+				from: "https://admin.msmy.io.vn/platform/library/tests",
+				to: "https://lms.msmy.io.vn/platform/library/tests",
+			},
+			{
+				from: "https://admin.msmy.io.vn/administrator",
+				to: "https://lms.msmy.io.vn/platform/administrator",
 			},
 			// Unified auth paths stay at root
 			{
@@ -300,7 +308,7 @@ describe("resolveLegacyHostRedirect", () => {
 			},
 			{
 				from: "https://admin.msmy.io.vn/login?returnUrl=/library/tests?page=2",
-				to: "https://lms.msmy.io.vn/login?returnUrl=%2Fadmin%2Flibrary%2Ftests%3Fpage%3D2",
+				to: "https://lms.msmy.io.vn/login?returnUrl=%2Fplatform%2Flibrary%2Ftests%3Fpage%3D2",
 			},
 		];
 
@@ -323,11 +331,26 @@ describe("resolveLegacyHostRedirect", () => {
 		);
 	});
 
+	it("moves a /admin returnUrl on legacy /login to /platform from any legacy host", () => {
+		for (const host of ["app", "student", "admin"]) {
+			expect(
+				resolveLegacyHostRedirect(
+					new Request(
+						`https://${host}.msmy.io.vn/login?returnUrl=%2Fadmin%2Flibrary%3Fpage%3D2`,
+					),
+				),
+				host,
+			).toBe(
+				"https://lms.msmy.io.vn/login?returnUrl=%2Fplatform%2Flibrary%3Fpage%3D2",
+			);
+		}
+	});
+
 	it("keeps already-prefixed portal, pay, and unified-auth returnUrl unchanged on legacy /login", () => {
 		const unchangedCases = [
 			"https://app.msmy.io.vn/login?returnUrl=%2Fteacher%2Fclasses",
 			"https://app.msmy.io.vn/login?returnUrl=%2Fstudent%2Fclasses",
-			"https://app.msmy.io.vn/login?returnUrl=%2Fadmin%2Flibrary",
+			"https://app.msmy.io.vn/login?returnUrl=%2Fplatform%2Flibrary",
 			"https://app.msmy.io.vn/login?returnUrl=%2Fpay%2Ftok-1",
 			"https://app.msmy.io.vn/login?returnUrl=%2Flogin",
 		];

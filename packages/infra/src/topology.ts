@@ -22,7 +22,7 @@ export interface DomainTopology {
 	teacherUrl: string;
 	/** Canonical student portal URL: https://lms.<domain>/student */
 	studentPortalUrl: string;
-	/** Canonical admin console URL: https://lms.<domain>/admin */
+	/** Canonical admin console URL: https://lms.<domain>/platform */
 	adminUrl: string;
 	/** Legacy web app hostname (redirected via lmsAliases): app.<domain> */
 	appHost: string;
@@ -153,7 +153,7 @@ export function resolveDomainTopology(appDomain: string): DomainTopology {
 		lmsAliases,
 		teacherUrl: `${lmsOrigin}/teacher`,
 		studentPortalUrl: `${lmsOrigin}/student`,
-		adminUrl: `${lmsOrigin}/admin`,
+		adminUrl: `${lmsOrigin}/platform`,
 		appHost,
 		apiHost: `api.${domain}`,
 		appOrigin: `https://${appHost}`,

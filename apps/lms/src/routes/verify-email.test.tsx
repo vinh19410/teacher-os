@@ -65,7 +65,7 @@ describe("Unified /verify-email route", () => {
 	it("offers role-specific CTA button on verified=ok", () => {
 		const cases = [
 			{ role: "teacher", label: "Vào trang giáo viên", href: "/teacher" },
-			{ role: "admin", label: "Vào trang quản trị", href: "/admin" },
+			{ role: "admin", label: "Vào trang quản trị", href: "/platform" },
 			{ role: "student", label: "Vào cổng học viên", href: "/student" },
 			{ role: null, label: "Vào cổng học viên", href: "/student" },
 		] as const;
@@ -84,6 +84,19 @@ describe("Unified /verify-email route", () => {
 			cleanup();
 			vi.clearAllMocks();
 		}
+	});
+
+	it("continues to the invitation instead of the student portal", () => {
+		routerState.search = { verified: "ok", returnUrl: "/staff-invitation" };
+		authMock.session = {
+			user: { id: "u1", role: "student", emailVerified: true },
+		};
+		render(<VerifyEmailPage />);
+		expect(screen.getByText(/quay lại tab đang mở lời mời/)).toBeTruthy();
+		fireEvent.click(
+			screen.getByRole("button", { name: "Tiếp tục nhận lời mời" }),
+		);
+		expect(navMock.redirectAssign).toHaveBeenCalledWith("/staff-invitation");
 	});
 
 	it("allows resending verification email when link fails for signed-in unverified user", async () => {

@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 export const PORTAL_MOUNTS = [
 	{ pkg: "web", mount: "teacher" },
 	{ pkg: "student", mount: "student" },
-	{ pkg: "admin", mount: "admin" },
+	{ pkg: "admin", mount: "platform" },
 ];
 
 const DEFAULT_LMS_OUT_DIR = path.resolve(import.meta.dirname, "../dist");
@@ -142,8 +142,24 @@ export function bundleMatchesStudentPracticeFlag(portalDir, expectedEnabled) {
 }
 
 /**
+ * Verifies that every `assets/` reference in `<portalDir>/index.html` lives
+ * under `/<mount>/`. Catches a prebuilt portal left over from when it was
+ * served at another address, whose router would not match its own URL.
+ *
+ * @param {string} portalDir
+ * @param {string} mount
+ * @returns {boolean}
+ */
+export function bundleUsesMountBase(portalDir, mount) {
+	const html = readFileSync(path.join(portalDir, "index.html"), "utf8");
+	return [
+		...html.matchAll(/(?:src|href)="(\/(?:[^"]*\/)?assets\/[^"]+)"/g),
+	].every(([, ref]) => ref.startsWith(`/${mount}/assets/`));
+}
+
+/**
  * Assemble built sub-portal bundles (`apps/web`, `apps/student`, `apps/admin`)
- * under `<lmsOutDir>/teacher`, `<lmsOutDir>/student`, and `<lmsOutDir>/admin`.
+ * under `<lmsOutDir>/teacher`, `<lmsOutDir>/student`, and `<lmsOutDir>/platform`.
  *
  * @param {{
  *   lmsOutDir?: string;
@@ -185,17 +201,18 @@ export function assemblePortalDists(options = {}) {
 		const portalDist = path.join(repoRoot, "apps", pkg, "dist");
 		const portalIndex = path.join(portalDist, "index.html");
 
-		const staleOrMissingEnv =
+		const isStale =
 			existsSync(portalIndex) &&
-			((isValidHttpUrl(expectedServerUrl) &&
-				!bundleContainsServerUrl(portalDist, expectedServerUrl)) ||
+			(!bundleUsesMountBase(portalDist, mount) ||
+				(isValidHttpUrl(expectedServerUrl) &&
+					!bundleContainsServerUrl(portalDist, expectedServerUrl)) ||
 				(pkg === "student" &&
 					!bundleMatchesStudentPracticeFlag(
 						portalDist,
 						expectedStudentPractice,
 					)));
 
-		if (rebuildPortals || !existsSync(portalIndex) || staleOrMissingEnv) {
+		if (rebuildPortals || !existsSync(portalIndex) || isStale) {
 			if (!isValidHttpUrl(expectedServerUrl)) {
 				throw new Error(
 					`[lms:assemble] Refusing to build portal "${pkg}" without a valid VITE_SERVER_URL (received "${expectedServerUrl}")`,
@@ -207,6 +224,12 @@ export function assemblePortalDists(options = {}) {
 		if (!existsSync(portalIndex)) {
 			throw new Error(
 				`[lms:assemble] Missing built portal entrypoint at ${portalIndex}`,
+			);
+		}
+
+		if (!bundleUsesMountBase(portalDist, mount)) {
+			throw new Error(
+				`[lms:assemble] Built portal "${pkg}" is not built for "/${mount}/" — refusing to assemble a bundle with another asset base`,
 			);
 		}
 

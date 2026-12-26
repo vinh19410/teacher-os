@@ -3,7 +3,10 @@ import { createRouter, RouterProvider } from "@tanstack/react-router";
 import ReactDOM from "react-dom/client";
 import Loader from "./components/loader";
 import NotFoundPage from "./components/not-found";
+import { captureStaffInvitationToken } from "./lib/staff-invitation";
 import { routeTree } from "./routeTree.gen";
+
+captureStaffInvitationToken();
 
 const queryClient = new QueryClient({
 	defaultOptions: {

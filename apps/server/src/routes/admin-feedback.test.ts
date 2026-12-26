@@ -710,6 +710,91 @@ describe("Admin feedback API (/api/admin/feedback/*)", () => {
 		).toHaveLength(2);
 	});
 
+	test("a shared form cannot be aimed at a center, by rule or by hand", async () => {
+		await db
+			.insert(schema.center)
+			.values({ orgId: "org-2", displayName: "English Hub" });
+		const createForm = async (orgId: string | null) => {
+			const res = await adminReq("/forms", {
+				method: "POST",
+				body: JSON.stringify({
+					orgId,
+					title: "Survey",
+					status: "active",
+					questions: [
+						{
+							id: `q-${orgId ?? "shared"}`,
+							type: "textarea",
+							label: "Góp ý",
+							required: false,
+							placeholder: "",
+							maxLength: 500,
+						},
+					],
+				}),
+			});
+			expect(res.status).toBe(201);
+			const { form } = (await res.json()) as { form: AdminFeedbackFormDetail };
+			return form.id;
+		};
+		const shared = await createForm(null);
+		const own = await createForm("org-2");
+		const addRule = (formId: string, target: Record<string, unknown>) =>
+			adminReq(`/forms/${formId}/rules/batch`, {
+				method: "POST",
+				body: JSON.stringify({
+					triggerType: "session_milestone",
+					milestoneSessionNumbers: [3],
+					...target,
+				}),
+			});
+		const send = (formId: string, target: Record<string, unknown>) =>
+			adminReq("/triggers/manual", {
+				method: "POST",
+				body: JSON.stringify({ formId, ...target }),
+			});
+		const toCenterClass = {
+			scopeType: "specific_classes",
+			classIds: ["cls-org2"],
+		};
+		const refused = [
+			await addRule(shared, { scopeType: "all_classes", orgId: "org-2" }),
+			await addRule(shared, toCenterClass),
+			await send(shared, { targetType: "class", classIds: ["cls-org2"] }),
+			await send(shared, { targetType: "students", studentIds: ["stu-org2"] }),
+		];
+		for (const res of refused) {
+			expect(res.status).toBe(400);
+			expect(((await res.json()) as { code: string }).code).toBe(
+				FEEDBACK_ERROR_CODES.ORG_SCOPE_MISMATCH,
+			);
+		}
+		expect(await db.select().from(feedbackDispatch)).toEqual([]);
+
+		// Biểu mẫu của chính trung tâm và các org thường vẫn dùng được.
+		expect((await addRule(own, toCenterClass)).status).toBe(201);
+		const legacy = await addRule(shared, {
+			scopeType: "all_classes",
+			orgId: "org-1",
+		});
+		expect(legacy.status).toBe(201);
+		expect(
+			(await send(shared, { targetType: "class", classIds: ["cls-1"] })).status,
+		).toBe(201);
+
+		// Không chuyển được một quy tắc đang có sang trung tâm; tắt thì luôn được.
+		const [rule] = (
+			(await legacy.json()) as AdminFeedbackRuleBatchCreateResponse
+		).rules;
+		const patch = (body: Record<string, unknown>) =>
+			adminReq(`/rules/${rule?.id}`, {
+				method: "PATCH",
+				body: JSON.stringify(body),
+			});
+		expect((await patch({ orgId: "org-2" })).status).toBe(400);
+		expect((await patch({ enabled: false })).status).toBe(200);
+	});
+
 	test("manual trigger dryRun, multi-class context (EC-13), 65-student class chunking, re-trigger snooze reset, and batch cancel", async () => {
 		const formRes = await adminReq("/forms", {
 			method: "POST",

@@ -193,7 +193,7 @@ async function getSessionWithCookie(token: string) {
 
 /**
  * Khi session sai vai trò vào `/student/*`, app phải tự động chuyển hướng sang
- * đúng cổng của role đó (`/teacher/dashboard` hoặc `/admin/library/tests`)
+ * đúng cổng của role đó (`/teacher/dashboard` hoặc `/platform/library/tests`)
  * mà không gọi sign-out, không hiện màn hình chặn và không lặp redirect.
  */
 async function expectCleanPortalRedirect(
@@ -244,7 +244,7 @@ test.describe("Student Portal Wrong-Role Auto-Redirect", () => {
 		);
 	});
 
-	test("admin session cookie vào /student tự chuyển về /admin/library/tests không gọi sign-out", async ({
+	test("admin session cookie vào /student tự chuyển về /platform/library/tests không gọi sign-out", async ({
 		page,
 		request,
 	}) => {
@@ -256,7 +256,7 @@ test.describe("Student Portal Wrong-Role Auto-Redirect", () => {
 		await page.goto(`${STUDENT_BASE_URL}/`);
 		await expectCleanPortalRedirect(
 			page,
-			/\/admin\/library\/tests/,
+			/\/platform\/library\/tests/,
 			signOutRequests,
 		);
 	});

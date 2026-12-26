@@ -1,3 +1,8 @@
+import {
+	matchesSegmentPrefix,
+	PLATFORM_PREFIX,
+	resolveFormerAdminPath,
+} from "./routes-matcher.ts";
 import { isLocalHost } from "./security-headers.ts";
 
 const UNIFIED_AUTH_PATHS = new Set([
@@ -14,7 +19,7 @@ const UNIFIED_AUTH_PATHS = new Set([
 
 const SW_PASSTHROUGH_PATHS = new Set(["/sw.js", "/registerSW.js"]);
 
-const PORTAL_PREFIXES = ["/teacher", "/student", "/admin"] as const;
+const PORTAL_PREFIXES = ["/teacher", "/student", PLATFORM_PREFIX] as const;
 const REDIRECT_SCHEME_PREFIX_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const ENCODED_CONTROL_CHAR_RE = /%(?:25)*(?:0[0-9a-f]|1[0-9a-f]|7f)/i;
 const REDIRECT_BASE_ORIGIN = "https://lms.invalid";
@@ -26,10 +31,6 @@ function isUnifiedAuthPath(pathname: string): boolean {
 
 function isPayPath(pathname: string): boolean {
 	return pathname === "/pay" || pathname.startsWith("/pay/");
-}
-
-function matchesSegmentPrefix(pathname: string, prefix: string): boolean {
-	return pathname === prefix || pathname.startsWith(`${prefix}/`);
 }
 
 function prefixPath(pathname: string, prefix: string): string {
@@ -147,6 +148,7 @@ function rewriteLegacyLoginSearch(
 	}
 
 	const parsed = new URL(raw, REDIRECT_BASE_ORIGIN);
+	const formerAdminPath = resolveFormerAdminPath(parsed.pathname);
 	if (
 		PORTAL_PREFIXES.some((p) => matchesSegmentPrefix(parsed.pathname, p)) ||
 		isPayPath(parsed.pathname) ||
@@ -155,7 +157,7 @@ function rewriteLegacyLoginSearch(
 		return url.search;
 	}
 
-	const rewritten = `${prefixPath(parsed.pathname, portalPrefix)}${parsed.search}${parsed.hash}`;
+	const rewritten = `${formerAdminPath ?? prefixPath(parsed.pathname, portalPrefix)}${parsed.search}${parsed.hash}`;
 	const nextParams = new URLSearchParams(url.searchParams);
 	nextParams.set("returnUrl", rewritten);
 	return `?${nextParams.toString()}`;
@@ -240,8 +242,13 @@ export function resolveLegacyHostRedirect(request: Request): string | null {
 	if (adminDomain) {
 		const targetPath = isUnifiedAuthPath(pathname)
 			? pathname
-			: prefixPath(pathname, "/admin");
-		const targetSearch = rewriteLegacyLoginSearch(pathname, url, "/admin");
+			: (resolveFormerAdminPath(pathname) ??
+				prefixPath(pathname, PLATFORM_PREFIX));
+		const targetSearch = rewriteLegacyLoginSearch(
+			pathname,
+			url,
+			PLATFORM_PREFIX,
+		);
 		return `https://lms.${adminDomain}${targetPath}${targetSearch}`;
 	}
 
