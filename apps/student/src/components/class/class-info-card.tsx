@@ -25,7 +25,9 @@ function InfoItem({
 				<Icon aria-hidden="true" className="size-3.5 shrink-0" />
 				{label}
 			</dt>
-			<dd className="mt-1 truncate font-medium text-foreground">{children}</dd>
+			<dd className="mt-1 break-words font-medium text-foreground">
+				{children}
+			</dd>
 		</div>
 	);
 }
@@ -59,7 +61,7 @@ export function ClassInfoCard({ detail }: { detail: StudentClassDetail }) {
 				)}
 				<InfoItem icon={UserRound} label="Giáo viên">
 					{teacher ? (
-						<span className="block break-words">{teacher.name}</span>
+						teacher.name
 					) : (
 						<span className="font-normal text-muted-foreground text-sm">
 							Chưa có thông tin giáo viên.
