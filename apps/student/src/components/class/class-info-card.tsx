@@ -59,7 +59,7 @@ export function ClassInfoCard({ detail }: { detail: StudentClassDetail }) {
 				)}
 				<InfoItem icon={UserRound} label="Giáo viên">
 					{teacher ? (
-						<span className="block truncate">{teacher.name}</span>
+						<span className="block break-words">{teacher.name}</span>
 					) : (
 						<span className="font-normal text-muted-foreground text-sm">
 							Chưa có thông tin giáo viên.
