@@ -1,5 +1,14 @@
 import { account, session, staffInvitation } from "@teacher-os/db/schema/index";
-import { and, eq, isNotNull, lte, notExists, type SQL, sql } from "drizzle-orm";
+import {
+	and,
+	eq,
+	isNotNull,
+	lte,
+	notExists,
+	or,
+	type SQL,
+	sql,
+} from "drizzle-orm";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 
 type GuardDb = BaseSQLiteDatabase<"async", unknown, Record<string, never>>;
@@ -59,15 +68,23 @@ export function createSessionCredentialGuard(rawDb: object) {
 				.where(and(eq(account.userId, userId), condition));
 			return sql`EXISTS ${query}`;
 		};
+		const neverAccepted = notExists(
+			db
+				.select({ one: sql`1` })
+				.from(staffInvitation)
+				.where(eq(staffInvitation.acceptedBy, userId)),
+		);
 		switch (ctx?.path) {
-			// Mật khẩu phải là mật khẩu đã có từ trước request này; mật khẩu đặt lại
-			// trong lúc đang đăng nhập không phải là mật khẩu vừa được kiểm.
+			// Với người đã nhận lời mời, mật khẩu phải có từ trước request này: mật khẩu
+			// đặt lại trong lúc đang đăng nhập không phải là mật khẩu vừa được kiểm.
+			// Người khác không so giờ, vì nơi ghi mật khẩu có thể chạy nhanh hơn đồng hồ
+			// ở đây và mật khẩu đúng sẽ bị báo sai.
 			case "/sign-in/email":
 				return ownAccount(
 					and(
 						eq(account.providerId, "credential"),
 						isNotNull(account.password),
-						lte(account.updatedAt, use.startedAt),
+						or(lte(account.updatedAt, use.startedAt), neverAccepted),
 					),
 				);
 			case "/sign-up/email":
@@ -78,12 +95,7 @@ export function createSessionCredentialGuard(rawDb: object) {
 			// còn nhận lời mời thì đòi email đã xác minh. Đã nhận lời mời nghĩa là việc
 			// đó xảy ra trong lúc request này đang chạy.
 			case "/verify-email":
-				return notExists(
-					db
-						.select({ one: sql`1` })
-						.from(staffInvitation)
-						.where(eq(staffInvitation.acceptedBy, userId)),
-				);
+				return neverAccepted;
 			// Route tạo phiên mới phải khai báo ở đây trước khi dùng được.
 			default:
 				return null;
@@ -123,7 +135,13 @@ export function createSessionCredentialGuard(rawDb: object) {
 					),
 				)
 				.returning({ id: session.id });
-			return removed.length > 0;
+			if (removed.length === 0) return false;
+			// Người dùng chỉ thấy lỗi đăng nhập chung; dòng này để lần ra lý do.
+			console.warn("[auth] session discarded: sign-in method no longer valid", {
+				route: ctx?.path ?? "unknown",
+				userId: created.userId,
+			});
+			return true;
 		},
 	};
 }
