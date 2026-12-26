@@ -1015,7 +1015,8 @@ ngoài kernel tree.
 
 1. Thêm email quản trị và giáo viên thử vào cuối `ADMIN_EMAILS` / `TEACHER_EMAILS` của Environment `staging`, đặt secret `STAGING_TEST_ACCOUNT_PASSWORD` (ít nhất 24 ký tự ngẫu nhiên), rồi deploy lại staging để Worker nhận danh sách mới.
 2. Chạy `gh workflow run staging-test-accounts.yml --ref develop -f mode=apply`. File phải có trên `main` thì GitHub mới cho chạy; Environment `staging` chỉ nhận ref `develop` và `staging`.
-3. Khi xong: chạy `-f mode=disable`, xóa secret, gỡ email thử khỏi hai biến rồi deploy lại staging.
+3. Diễn tập lời mời nhân sự: email thử không nhận được thư, nên sau khi mời hoặc gửi lại, chạy `-f mode=invitation-links`. Mã trong link của lời mời đang chờ được thay bằng `HMAC-SHA256(mật khẩu thử, "staff-invitation:<id lời mời>")` dạng hex. Mã không xuất hiện trong log.
+4. Khi xong: chạy `-f mode=disable`, xóa secret, gỡ email thử khỏi hai biến rồi deploy lại staging.
 
 ### Single-org allowlist giáo viên (`TEACHER_EMAILS`, #513)
 
