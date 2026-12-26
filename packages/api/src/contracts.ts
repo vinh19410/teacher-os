@@ -3472,6 +3472,24 @@ export const CONTENT_BANK_ERROR_CODES = {
 	ITEM_NOT_FOUND: "CONTENT_BANK_ITEM_NOT_FOUND",
 } as const;
 
+/**
+ * Mã lỗi 409 khi nội dung của kho chung (bộ đề, Self Study Plan) sẽ chứa đề
+ * riêng của giáo viên. Các đề được liệt kê phải vào kho chung trước.
+ */
+export const PRIVATE_PROMPTS_CODE = "PRIVATE_PROMPTS_NOT_SHARED";
+
+export interface PrivatePromptRef {
+	id: string;
+	title: string;
+}
+
+export interface PrivatePromptsErrorResponse {
+	error: string;
+	code: typeof PRIVATE_PROMPTS_CODE;
+	/** Không bao giờ rỗng, xếp theo tên. */
+	privatePrompts: PrivatePromptRef[];
+}
+
 /** Mã lỗi 403 khi giáo viên đứng lớp chạm vào dữ liệu ngoài lớp được phân công. */
 export const CLASS_SCOPE_FORBIDDEN_CODE = "CLASS_SCOPE_FORBIDDEN";
 

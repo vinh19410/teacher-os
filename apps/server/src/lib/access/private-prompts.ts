@@ -1,27 +1,23 @@
+import {
+	PRIVATE_PROMPTS_CODE,
+	type PrivatePromptRef,
+	type PrivatePromptsErrorResponse,
+} from "@teacher-os/api/contracts";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
 import { assignmentTestPart } from "@teacher-os/db/schema/assignment-test";
 import { and, eq, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../../app";
 import { idListSql, privateIds } from "./class-scope";
 
-/**
+/*
  * Nội dung của kho chung không được chứa đề riêng: người soạn vẫn sửa được đề
  * riêng nên sẽ sửa được nội dung chung, còn học viên thì mất bộ đề đó khỏi phần
  * tự luyện. Đề riêng nằm trong bộ đề riêng thì không sao.
  */
-export const PRIVATE_PROMPTS_CODE = "PRIVATE_PROMPTS_NOT_SHARED";
 
-export interface PrivatePromptRef {
-	id: string;
-	title: string;
-}
-
-export interface PrivatePromptsFailure {
+export interface PrivatePromptsFailure extends PrivatePromptsErrorResponse {
 	ok: false;
 	status: 409;
-	error: string;
-	code: typeof PRIVATE_PROMPTS_CODE;
-	privatePrompts: PrivatePromptRef[];
 }
 
 export function privatePromptsFailure(

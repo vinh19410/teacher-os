@@ -13,9 +13,9 @@ import {
 	DEFAULT_ASSIGNMENT_BAND,
 	isImageBasedType,
 	PRACTICE_SKILLS,
+	PRIVATE_PROMPTS_CODE,
 } from "@teacher-os/api/contracts";
 import * as z from "zod/v4";
-import { PRIVATE_PROMPTS_CODE } from "../access/private-prompts";
 import {
 	type AssignmentServiceFailure,
 	createAssignmentPrompt,

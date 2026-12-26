@@ -26,6 +26,7 @@ import {
 	optionBankKindFor,
 	otherPartImageIssue,
 	otherTypeOptionsIssue,
+	type PrivatePromptRef,
 } from "@teacher-os/api/contracts";
 import {
 	CLASSIFY_COLUMN_MAX,
@@ -87,7 +88,6 @@ import {
 import {
 	findPrivatePrompts,
 	hasPrivatePromptSql,
-	type PrivatePromptRef,
 	privatePromptsFailure,
 } from "../access/private-prompts";
 
