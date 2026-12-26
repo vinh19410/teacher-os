@@ -207,6 +207,23 @@ export const CENTER_ERROR_MESSAGES: Record<CenterErrorCode, string> = {
 		"Không khôi phục được vì tư cách thành viên đã thay đổi trong lúc ngưng.",
 };
 
+/** Lý do 403 của các route chỉ dành cho chủ một trung tâm đang hoạt động. */
+export const CENTER_ACCESS_ERROR_CODES = {
+	OWNER_ONLY: "CENTER_OWNER_ONLY",
+	/** Tổ chức của người gọi không phải trung tâm đang hoạt động. */
+	CENTER_REQUIRED: "CENTER_REQUIRED",
+} as const;
+export type CenterAccessErrorCode =
+	(typeof CENTER_ACCESS_ERROR_CODES)[keyof typeof CENTER_ACCESS_ERROR_CODES];
+
+export const CENTER_ACCESS_ERROR_MESSAGES: Record<
+	CenterAccessErrorCode,
+	string
+> = {
+	CENTER_OWNER_ONLY: "Chỉ chủ trung tâm mới dùng được chức năng này.",
+	CENTER_REQUIRED: "Chức năng này chỉ có ở trung tâm đang hoạt động.",
+};
+
 export const STAFF_INVITATION_ERROR_CODES = {
 	// Phía người mời
 	NOT_FOUND: "STAFF_INVITATION_NOT_FOUND",

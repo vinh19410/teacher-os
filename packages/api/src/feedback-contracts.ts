@@ -254,10 +254,10 @@ export const feedbackQuestionInputSchema = z
 	});
 export type FeedbackQuestionInput = z.infer<typeof feedbackQuestionInputSchema>;
 
-function validateQuestionsList(
-	questions: Array<{ id: string }>,
+export function validateFeedbackQuestionIds(
+	{ questions }: { questions: Array<{ id: string }> },
 	ctx: z.RefinementCtx,
-) {
+): void {
 	const seen = new Set<string>();
 	for (const [idx, q] of questions.entries()) {
 		if (seen.has(q.id)) {
@@ -274,49 +274,64 @@ function validateQuestionsList(
 export const FEEDBACK_EMPTY_ACTIVE_FORM_MESSAGE =
 	"Form cần ít nhất 1 câu hỏi hợp lệ trước khi kích hoạt.";
 
+/*
+ * Các trường và điều kiện dưới đây dùng chung cho hai bên gọi: super admin gửi
+ * kèm `orgId`, còn chủ trung tâm thì không (xem `center-feedback-contracts`).
+ */
+
+export const feedbackFormCreateFields = {
+	title: singleLineText(FEEDBACK_LIMITS.TITLE_MAX),
+	description: multiLineText(FEEDBACK_LIMITS.DESCRIPTION_MAX, 0).default(""),
+	allowSkip: z.boolean().default(true),
+	status: z.enum(["draft", "active"]).default("draft"),
+	questions: z
+		.array(feedbackQuestionInputSchema)
+		.max(FEEDBACK_LIMITS.QUESTIONS_MAX)
+		.default([]),
+};
+
+export function validateFeedbackFormCreate(
+	val: { status: "draft" | "active"; questions: Array<{ id: string }> },
+	ctx: z.RefinementCtx,
+): void {
+	validateFeedbackQuestionIds(val, ctx);
+	if (
+		val.status === "active" &&
+		val.questions.length < FEEDBACK_LIMITS.QUESTIONS_MIN
+	) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["questions"],
+			message: FEEDBACK_EMPTY_ACTIVE_FORM_MESSAGE,
+		});
+	}
+}
+
 export const adminFeedbackFormCreateSchema = z
 	.object({
 		orgId: idSchema.nullable().default(null),
-		title: singleLineText(FEEDBACK_LIMITS.TITLE_MAX),
-		description: multiLineText(FEEDBACK_LIMITS.DESCRIPTION_MAX, 0).default(""),
-		allowSkip: z.boolean().default(true),
-		status: z.enum(["draft", "active"]).default("draft"),
-		questions: z
-			.array(feedbackQuestionInputSchema)
-			.max(FEEDBACK_LIMITS.QUESTIONS_MAX)
-			.default([]),
+		...feedbackFormCreateFields,
 	})
 	.strict()
-	.superRefine((val, ctx) => {
-		validateQuestionsList(val.questions, ctx);
-		if (
-			val.status === "active" &&
-			val.questions.length < FEEDBACK_LIMITS.QUESTIONS_MIN
-		) {
-			ctx.addIssue({
-				code: "custom",
-				path: ["questions"],
-				message: FEEDBACK_EMPTY_ACTIVE_FORM_MESSAGE,
-			});
-		}
-	});
+	.superRefine(validateFeedbackFormCreate);
 export type AdminFeedbackFormCreateInput = z.infer<
 	typeof adminFeedbackFormCreateSchema
 >;
 
+export const feedbackFormUpdateFields = {
+	expectedVersion: z.number().int().min(1),
+	title: singleLineText(FEEDBACK_LIMITS.TITLE_MAX),
+	description: multiLineText(FEEDBACK_LIMITS.DESCRIPTION_MAX, 0).default(""),
+	allowSkip: z.boolean(),
+	questions: z
+		.array(feedbackQuestionInputSchema)
+		.max(FEEDBACK_LIMITS.QUESTIONS_MAX),
+};
+
 export const adminFeedbackFormUpdateSchema = z
-	.object({
-		expectedVersion: z.number().int().min(1),
-		orgId: idSchema.nullable(),
-		title: singleLineText(FEEDBACK_LIMITS.TITLE_MAX),
-		description: multiLineText(FEEDBACK_LIMITS.DESCRIPTION_MAX, 0).default(""),
-		allowSkip: z.boolean(),
-		questions: z
-			.array(feedbackQuestionInputSchema)
-			.max(FEEDBACK_LIMITS.QUESTIONS_MAX),
-	})
+	.object({ orgId: idSchema.nullable(), ...feedbackFormUpdateFields })
 	.strict()
-	.superRefine((val, ctx) => validateQuestionsList(val.questions, ctx));
+	.superRefine(validateFeedbackQuestionIds);
 export type AdminFeedbackFormUpdateInput = z.infer<
 	typeof adminFeedbackFormUpdateSchema
 >;
@@ -400,176 +415,185 @@ export function validateTriggerRuleInvariants(
 	}
 }
 
+const milestoneSessionNumberSchema = z
+	.number()
+	.int()
+	.min(FEEDBACK_LIMITS.MILESTONE_MIN)
+	.max(FEEDBACK_LIMITS.MILESTONE_MAX);
+
+export const feedbackRuleCreateFields = {
+	triggerType: z.enum(FEEDBACK_TRIGGER_TYPES),
+	milestoneSessionNumber: milestoneSessionNumberSchema.nullable(),
+	classId: idSchema.nullable(),
+	classType: z.enum(FEEDBACK_RULE_CLASS_TYPES).nullable().default(null),
+	enabled: z.boolean().default(true),
+};
+
 export const adminFeedbackRuleCreateSchema = z
 	.object({
-		triggerType: z.enum(FEEDBACK_TRIGGER_TYPES),
-		milestoneSessionNumber: z
-			.number()
-			.int()
-			.min(FEEDBACK_LIMITS.MILESTONE_MIN)
-			.max(FEEDBACK_LIMITS.MILESTONE_MAX)
-			.nullable(),
 		scope: z.enum(FEEDBACK_RULE_SCOPES),
 		orgId: idSchema.nullable(),
-		classId: idSchema.nullable(),
-		classType: z.enum(FEEDBACK_RULE_CLASS_TYPES).nullable().default(null),
-		enabled: z.boolean().default(true),
+		...feedbackRuleCreateFields,
 	})
 	.strict()
-	.superRefine((val, ctx) => validateTriggerRuleInvariants(val, ctx));
+	.superRefine(validateTriggerRuleInvariants);
 export type AdminFeedbackRuleCreateInput = z.infer<
 	typeof adminFeedbackRuleCreateSchema
 >;
 
-export const adminFeedbackRuleBatchCreateSchema = z
-	.object({
-		triggerType: z.enum(FEEDBACK_TRIGGER_TYPES),
-		milestoneSessionNumbers: z
-			.array(
-				z
-					.number()
-					.int()
-					.min(FEEDBACK_LIMITS.MILESTONE_MIN)
-					.max(FEEDBACK_LIMITS.MILESTONE_MAX),
-			)
-			.max(FEEDBACK_LIMITS.MILESTONES_PER_BATCH_MAX)
-			.optional(),
-		scopeType: z.enum(FEEDBACK_RULE_BATCH_SCOPE_TYPES),
-		orgId: idSchema.nullable().default(null),
-		classTypes: z
-			.array(z.enum(FEEDBACK_RULE_CLASS_TYPES))
-			.max(FEEDBACK_RULE_CLASS_TYPES.length)
-			.optional(),
-		classIds: z
-			.array(idSchema)
-			.max(FEEDBACK_LIMITS.RULE_BATCH_MAX_CLASSES)
-			.optional(),
-		enabled: z.boolean().default(true),
-	})
-	.strict()
-	.superRefine((val, ctx) => {
-		const milestones = val.milestoneSessionNumbers ?? [];
-		if (val.triggerType === "session_milestone") {
-			if (milestones.length === 0) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["milestoneSessionNumbers"],
-					message: "Cần chọn ít nhất 1 mốc buổi học.",
-				});
-			} else if (new Set(milestones).size !== milestones.length) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["milestoneSessionNumbers"],
-					message: "Các mốc buổi học không được trùng nhau.",
-				});
-			}
-		} else if (milestones.length > 0) {
+export const feedbackRuleBatchCreateFields = {
+	triggerType: z.enum(FEEDBACK_TRIGGER_TYPES),
+	milestoneSessionNumbers: z
+		.array(milestoneSessionNumberSchema)
+		.max(FEEDBACK_LIMITS.MILESTONES_PER_BATCH_MAX)
+		.optional(),
+	scopeType: z.enum(FEEDBACK_RULE_BATCH_SCOPE_TYPES),
+	classTypes: z
+		.array(z.enum(FEEDBACK_RULE_CLASS_TYPES))
+		.max(FEEDBACK_RULE_CLASS_TYPES.length)
+		.optional(),
+	classIds: z
+		.array(idSchema)
+		.max(FEEDBACK_LIMITS.RULE_BATCH_MAX_CLASSES)
+		.optional(),
+	enabled: z.boolean().default(true),
+};
+
+export function validateFeedbackRuleBatch(
+	val: {
+		triggerType: FeedbackTriggerType;
+		milestoneSessionNumbers?: number[];
+		scopeType: FeedbackRuleBatchScopeType;
+		classTypes?: FeedbackRuleClassType[];
+		classIds?: string[];
+	},
+	ctx: z.RefinementCtx,
+): void {
+	const milestones = val.milestoneSessionNumbers ?? [];
+	if (val.triggerType === "session_milestone") {
+		if (milestones.length === 0) {
 			ctx.addIssue({
 				code: "custom",
 				path: ["milestoneSessionNumbers"],
-				message: "Rule cuối khóa không nhận milestoneSessionNumbers.",
+				message: "Cần chọn ít nhất 1 mốc buổi học.",
+			});
+		} else if (new Set(milestones).size !== milestones.length) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["milestoneSessionNumbers"],
+				message: "Các mốc buổi học không được trùng nhau.",
 			});
 		}
+	} else if (milestones.length > 0) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["milestoneSessionNumbers"],
+			message: "Rule cuối khóa không nhận milestoneSessionNumbers.",
+		});
+	}
 
-		const classTypes = val.classTypes ?? [];
-		const classIds = val.classIds ?? [];
+	const classTypes = val.classTypes ?? [];
+	const classIds = val.classIds ?? [];
 
-		if (val.scopeType === "all_classes") {
-			if (classTypes.length > 0) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["classTypes"],
-					message: "Phạm vi tất cả lớp không chọn classTypes.",
-				});
-			}
-			if (classIds.length > 0) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["classIds"],
-					message: "Phạm vi tất cả lớp không chọn classIds.",
-				});
-			}
-		} else if (val.scopeType === "class_type") {
-			if (classTypes.length === 0) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["classTypes"],
-					message: "Cần chọn ít nhất 1 loại lớp.",
-				});
-			} else if (new Set(classTypes).size !== classTypes.length) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["classTypes"],
-					message: "Loại lớp không được trùng lặp.",
-				});
-			}
-			if (classIds.length > 0) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["classIds"],
-					message: "Phạm vi loại lớp không chọn classIds.",
-				});
-			}
-		} else if (val.scopeType === "specific_classes") {
-			if (classIds.length === 0) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["classIds"],
-					message: "Cần chọn ít nhất 1 lớp học cụ thể.",
-				});
-			} else if (new Set(classIds).size !== classIds.length) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["classIds"],
-					message: "Danh sách lớp không được trùng lặp.",
-				});
-			}
-			if (classTypes.length > 0) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["classTypes"],
-					message: "Phạm vi lớp cụ thể không chọn classTypes.",
-				});
-			}
+	if (val.scopeType === "all_classes") {
+		if (classTypes.length > 0) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["classTypes"],
+				message: "Phạm vi tất cả lớp không chọn classTypes.",
+			});
 		}
-	});
+		if (classIds.length > 0) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["classIds"],
+				message: "Phạm vi tất cả lớp không chọn classIds.",
+			});
+		}
+	} else if (val.scopeType === "class_type") {
+		if (classTypes.length === 0) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["classTypes"],
+				message: "Cần chọn ít nhất 1 loại lớp.",
+			});
+		} else if (new Set(classTypes).size !== classTypes.length) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["classTypes"],
+				message: "Loại lớp không được trùng lặp.",
+			});
+		}
+		if (classIds.length > 0) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["classIds"],
+				message: "Phạm vi loại lớp không chọn classIds.",
+			});
+		}
+	} else if (val.scopeType === "specific_classes") {
+		if (classIds.length === 0) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["classIds"],
+				message: "Cần chọn ít nhất 1 lớp học cụ thể.",
+			});
+		} else if (new Set(classIds).size !== classIds.length) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["classIds"],
+				message: "Danh sách lớp không được trùng lặp.",
+			});
+		}
+		if (classTypes.length > 0) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["classTypes"],
+				message: "Phạm vi lớp cụ thể không chọn classTypes.",
+			});
+		}
+	}
+}
+
+export const adminFeedbackRuleBatchCreateSchema = z
+	.object({
+		orgId: idSchema.nullable().default(null),
+		...feedbackRuleBatchCreateFields,
+	})
+	.strict()
+	.superRefine(validateFeedbackRuleBatch);
 export type AdminFeedbackRuleBatchCreateInput = z.infer<
 	typeof adminFeedbackRuleBatchCreateSchema
 >;
 
+export const feedbackRuleUpdateFields = {
+	enabled: z.boolean().optional(),
+	triggerType: z.enum(FEEDBACK_TRIGGER_TYPES).optional(),
+	milestoneSessionNumber: milestoneSessionNumberSchema.nullable().optional(),
+	classId: idSchema.nullable().optional(),
+	classType: z.enum(FEEDBACK_RULE_CLASS_TYPES).nullable().optional(),
+};
+
+export function validateFeedbackRuleUpdate(
+	val: Record<string, unknown>,
+	ctx: z.RefinementCtx,
+): void {
+	if (Object.values(val).every((value) => value === undefined)) {
+		ctx.addIssue({
+			code: "custom",
+			message: "Cần ít nhất một trường để cập nhật quy tắc.",
+		});
+	}
+}
+
 export const adminFeedbackRuleUpdateSchema = z
 	.object({
-		enabled: z.boolean().optional(),
-		triggerType: z.enum(FEEDBACK_TRIGGER_TYPES).optional(),
-		milestoneSessionNumber: z
-			.number()
-			.int()
-			.min(FEEDBACK_LIMITS.MILESTONE_MIN)
-			.max(FEEDBACK_LIMITS.MILESTONE_MAX)
-			.nullable()
-			.optional(),
 		scope: z.enum(FEEDBACK_RULE_SCOPES).optional(),
 		orgId: idSchema.nullable().optional(),
-		classId: idSchema.nullable().optional(),
-		classType: z.enum(FEEDBACK_RULE_CLASS_TYPES).nullable().optional(),
+		...feedbackRuleUpdateFields,
 	})
 	.strict()
-	.superRefine((val, ctx) => {
-		if (
-			val.enabled === undefined &&
-			val.triggerType === undefined &&
-			val.milestoneSessionNumber === undefined &&
-			val.scope === undefined &&
-			val.orgId === undefined &&
-			val.classId === undefined &&
-			val.classType === undefined
-		) {
-			ctx.addIssue({
-				code: "custom",
-				message: "Cần ít nhất một trường để cập nhật quy tắc.",
-			});
-		}
-	});
+	.superRefine(validateFeedbackRuleUpdate);
 export type AdminFeedbackRuleUpdateInput = z.infer<
 	typeof adminFeedbackRuleUpdateSchema
 >;
