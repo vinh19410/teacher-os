@@ -958,6 +958,7 @@ describe("forceEndLiveMeetingsAcrossPool & excludeMeetingRowId", () => {
 			},
 			{
 				orgId: "org-1",
+				reach: "pool",
 				targetMeeting: { zoomMeetingId: "target-off", zoomAccountId: "z-off" },
 			},
 		);
@@ -995,6 +996,7 @@ describe("forceEndLiveMeetingsAcrossPool & excludeMeetingRowId", () => {
 			},
 			{
 				orgId: "org-1",
+				reach: "pool",
 				targetMeeting: { zoomMeetingId: "legacy-999", zoomAccountId: null },
 			},
 		);
@@ -1010,6 +1012,7 @@ describe("forceEndLiveMeetingsAcrossPool & excludeMeetingRowId", () => {
 			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
 			{
 				orgId: "org-1",
+				reach: "pool",
 				targetMeeting: {
 					zoomMeetingId: "gone-meeting",
 					zoomAccountId: "z-nonexistent",
@@ -1033,7 +1036,7 @@ describe("forceEndLiveMeetingsAcrossPool & excludeMeetingRowId", () => {
 					clientSecret: "sec-e",
 				},
 			},
-			{ orgId: "org-1" },
+			{ orgId: "org-1", reach: "pool" },
 		);
 		expect(envRes.endedMeetingsCount).toBe(1);
 		expect(endedCalls).toEqual([
@@ -1059,7 +1062,7 @@ describe("forceEndLiveMeetingsAcrossPool & excludeMeetingRowId", () => {
 					},
 				}),
 			},
-			{ orgId: "org-1" },
+			{ orgId: "org-1", reach: "pool" },
 		);
 		expect(hookRes.endedMeetingsCount).toBe(1);
 		expect(hookCalls).toEqual(["h-1"]);
@@ -1168,6 +1171,7 @@ describe("forceEndLiveMeetingsAcrossPool & excludeMeetingRowId", () => {
 			},
 			{
 				orgId: "org-1",
+				reach: "pool",
 				targetMeeting: {
 					zoomMeetingId: "target-first",
 					zoomAccountId: "z-s1",
@@ -1224,7 +1228,7 @@ describe("forceEndLiveMeetingsAcrossPool & excludeMeetingRowId", () => {
 
 		await forceEndLiveMeetingsAcrossPool(
 			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
-			{ orgId: "org-1" },
+			{ orgId: "org-1", reach: "pool" },
 		);
 		await createMeetingWithPool(
 			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
@@ -1273,7 +1277,7 @@ describe("forceEndLiveMeetingsAcrossPool & excludeMeetingRowId", () => {
 
 		const res = await forceEndLiveMeetingsAcrossPool(
 			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
-			{ orgId: "org-1" },
+			{ orgId: "org-1", reach: "pool" },
 		);
 
 		expect(res.endedMeetingsCount).toBe(1);
@@ -1293,7 +1297,7 @@ describe("forceEndLiveMeetingsAcrossPool & excludeMeetingRowId", () => {
 
 		const capRes = await forceEndLiveMeetingsAcrossPool(
 			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
-			{ orgId: "org-1" },
+			{ orgId: "org-1", reach: "pool" },
 		);
 		expect(endedCalls).toHaveLength(MAX_END_CALLS_TOTAL);
 		expect(capRes.endedMeetingsCount).toBe(MAX_END_CALLS_TOTAL);
@@ -1305,6 +1309,7 @@ describe("forceEndLiveMeetingsAcrossPool & excludeMeetingRowId", () => {
 			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
 			{
 				orgId: "org-1",
+				reach: "pool",
 				monotonicNow: () => {
 					const val = mono;
 					mono += FORCE_END_WALL_CLOCK_BUDGET_MS;
@@ -1379,7 +1384,7 @@ describe("forceEndLiveMeetingsAcrossPool & excludeMeetingRowId", () => {
 		});
 		const res = await forceEndLiveMeetingsAcrossPool(
 			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
-			{ orgId: "org-1" },
+			{ orgId: "org-1", reach: "pool" },
 		);
 		expect(res.scopeMissing).toBe(false);
 		expect(res.failedAccountCount).toBe(1);

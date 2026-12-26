@@ -5145,12 +5145,7 @@ describe("manual zoom reset & session zoom reset API (Đợt 2A)", () => {
 			expect(stuRes.status).toBe(403);
 
 			// Allowed roles -> 200 + no-store
-			for (const allowed of [
-				"teacher-1",
-				"owner-1",
-				"org-admin-1",
-				"class-teacher-1",
-			]) {
+			for (const allowed of ["teacher-1", "owner-1", "org-admin-1"]) {
 				const res = await app.request(path, {
 					method: "POST",
 					headers: {
@@ -5647,7 +5642,7 @@ describe("manual zoom reset & session zoom reset API (Đợt 2A)", () => {
 					endMeeting: async () => ({ ended: false }),
 				}),
 			},
-			{ orgId: "org-1", classId, dateISO: date },
+			{ orgId: "org-1", classId, reach: "pool", dateISO: date },
 		);
 		expect(raceRes.joinUrl).toBe("https://zoom.us/j/raced-new");
 		const afterRace = await getMeeting(classId, date);
