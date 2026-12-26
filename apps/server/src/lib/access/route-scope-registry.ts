@@ -382,6 +382,10 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteScopeRule>> = {
 	"DELETE /api/materials/:id": ownContent({ id: "material-edit" }),
 	"POST /api/content-bank/share": OWNER_ONLY,
 
+	// Phân công giáo viên: chỉ chủ trung tâm
+	"GET /api/class-teachers": OWNER_ONLY,
+	"PATCH /api/classes/:id/teachers": OWNER_ONLY,
+
 	// Từ vựng: chỉ sửa bộ từ gắn lớp được phân công
 	"POST /api/kernel/vocab/decks": ownContent(
 		{},

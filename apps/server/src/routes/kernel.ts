@@ -207,6 +207,7 @@ import {
 import type { ZoomClient, ZoomConfig } from "../lib/zoom/zoom-client";
 import { assignmentRoutes } from "./assignments";
 import { bankLinkRoutes } from "./bank-link";
+import { classTeacherRoutes } from "./class-teachers";
 import { contentBankRoutes } from "./content-bank";
 import { courseRoutes } from "./courses";
 import { dailyAttendanceRoutes } from "./daily-attendance";
@@ -6596,6 +6597,8 @@ export function kernelRoutes(deps: {
 	kernel.route("/assignments", assignmentRoutes(deps));
 	// Đưa nội dung riêng của giáo viên đứng lớp vào kho chung — /api/content-bank.
 	kernel.route("/content-bank", contentBankRoutes(deps));
+	// Chủ trung tâm: phân công giáo viên đứng lớp.
+	kernel.route("/", classTeacherRoutes(deps));
 	kernel.route("/mcp-tokens", mcpTokenRoutes(deps));
 	kernel.route("/reports", reportRoutes(deps));
 	kernel.route("/notifs", notifRoutes(deps));
