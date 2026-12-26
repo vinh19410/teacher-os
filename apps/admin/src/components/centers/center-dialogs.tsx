@@ -369,6 +369,46 @@ export function DefaultIntakeDialog({
 	);
 }
 
+export function CenterPortalDialog({
+	center,
+	onClose,
+}: DialogProps & { center: AdminCenterRow }) {
+	const enable = !center.portalEnabled;
+	const mutation = useCenterMutation(() =>
+		updateCenter(center.orgId, { portalEnabled: enable }),
+	);
+	return (
+		<ConfirmActionDialog
+			open
+			title={enable ? "Bật khu chủ trung tâm?" : "Tắt khu chủ trung tâm?"}
+			description={
+				enable
+					? `Từ lần tải trang kế tiếp, các chủ của ${center.displayName} làm việc ở địa chỉ /admin thay cho /teacher. Link cũ tự chuyển sang đúng trang. Quyền và dữ liệu giữ nguyên. Giáo viên đứng lớp và học viên không thấy gì thay đổi.`
+					: `Từ lần tải trang kế tiếp, các chủ của ${center.displayName} quay lại làm việc ở địa chỉ /teacher. Quyền và dữ liệu giữ nguyên.`
+			}
+			confirmLabel={enable ? "Bật" : "Tắt"}
+			busy={mutation.isPending}
+			error={
+				mutation.error &&
+				centerErrorMessage(mutation.error, "Không đổi được khu chủ trung tâm.")
+			}
+			onCancel={onClose}
+			onConfirm={() =>
+				mutation.mutate(undefined, {
+					onSuccess: () => {
+						toast.success(
+							enable
+								? "Đã bật khu chủ trung tâm."
+								: "Đã tắt khu chủ trung tâm.",
+						);
+						onClose();
+					},
+				})
+			}
+		/>
+	);
+}
+
 export function InviteStaffDialog({
 	center,
 	onClose,
