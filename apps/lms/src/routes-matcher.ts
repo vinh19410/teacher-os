@@ -23,7 +23,7 @@ export const VALID_LMS_EXACT_ROUTES: Record<string, true> = {
 export const VALID_LMS_DYNAMIC_PREFIXES: readonly string[] = ["/pay/"];
 
 /**
- * Known exact application routes mounted under `/teacher` (mirrored from `apps/web`).
+ * Known exact routes of `apps/web`, served under both `/teacher` and `/admin`.
  */
 export const VALID_TEACHER_EXACT_ROUTES: Record<string, true> = {
 	"/": true,
@@ -60,7 +60,7 @@ export const VALID_TEACHER_EXACT_ROUTES: Record<string, true> = {
 };
 
 /**
- * Known dynamic single-segment route prefixes under `/teacher`.
+ * Known dynamic single-segment route prefixes of `apps/web`.
  */
 export const VALID_TEACHER_DYNAMIC_PREFIXES: readonly string[] = [
 	"/assignments/",
@@ -77,13 +77,34 @@ export const VALID_TEACHER_DYNAMIC_PREFIXES: readonly string[] = [
 /** Mount prefix of the platform console (`apps/admin`). */
 export const PLATFORM_PREFIX = "/platform";
 
+/** Mount prefix of the teacher app (`apps/web`). */
+export const TEACHER_PREFIX = "/teacher";
+
 /**
- * Prefix the console was served under before `/platform`. Requests are
- * redirected with a temporary, uncached 302 because `/admin` is going to serve
- * something else later.
+ * Mount prefix of the center owner's portal: the second build of `apps/web`.
+ * The platform console was served here before it moved to `/platform`.
  */
-const FORMER_ADMIN_PREFIX = "/admin";
-const FORMER_ADMIN_ASSET_PREFIX = "/admin/assets/";
+export const CENTER_PREFIX = "/admin";
+
+/**
+ * Who owns each first path segment the console once had under `/admin`. Old
+ * links to a `platform` route are redirected; a `center` route belongs to the
+ * owner's portal, which itself sends super admins on to `/platform`.
+ */
+export const FORMER_CONSOLE_ROUTE_OWNERS: Readonly<
+	Record<string, "platform" | "center">
+> = {
+	"": "center",
+	login: "center",
+	"forgot-password": "center",
+	"reset-password": "center",
+	feedback: "center",
+	register: "platform",
+	centers: "platform",
+	library: "platform",
+	"teacher-ui": "platform",
+	zoom: "platform",
+};
 
 export function matchesSegmentPrefix(
 	pathname: string,
@@ -98,30 +119,35 @@ export function isPlatformPath(pathname: string): boolean {
 
 /**
  * Maps `/admin` and `/admin/*` to the same path under `/platform`; `null` for
- * every other path, including look-alikes such as `/administrator`.
+ * every other path, including look-alikes such as `/administrator`. Only for
+ * the legacy `admin.<domain>` host, where every path meant the console.
  */
 export function resolveFormerAdminPath(pathname: string): string | null {
-	return matchesSegmentPrefix(pathname, FORMER_ADMIN_PREFIX)
-		? `${PLATFORM_PREFIX}${pathname.slice(FORMER_ADMIN_PREFIX.length)}`
+	return matchesSegmentPrefix(pathname, CENTER_PREFIX)
+		? `${PLATFORM_PREFIX}${pathname.slice(CENTER_PREFIX.length)}`
 		: null;
 }
 
 /**
- * Build assets requested by a console tab opened before the move. They must be
- * answered under the requested URL, never redirected: a redirected ES module
- * resolves its relative imports against the new URL, which would load a second
- * copy of React next to the one the open tab already runs.
+ * Maps an old console link on the LMS host to `/platform`; `null` when the
+ * path belongs to the center portal or is not under `/admin`.
  */
-export function isFormerAdminAssetPath(pathname: string): boolean {
-	return pathname.startsWith(FORMER_ADMIN_ASSET_PREFIX);
+export function resolveFormerConsolePath(pathname: string): string | null {
+	const target = resolveFormerAdminPath(pathname);
+	const segment = pathname.split("/")[2] ?? "";
+	return target !== null &&
+		Object.hasOwn(FORMER_CONSOLE_ROUTE_OWNERS, segment) &&
+		FORMER_CONSOLE_ROUTE_OWNERS[segment] === "platform"
+		? target
+		: null;
 }
 
 const STATIC_ASSET_PREFIXES = [
 	"/assets/",
-	"/teacher/assets/",
+	`${TEACHER_PREFIX}/assets/`,
+	`${CENTER_PREFIX}/assets/`,
 	"/student/assets/",
 	`${PLATFORM_PREFIX}/assets/`,
-	FORMER_ADMIN_ASSET_PREFIX,
 ] as const;
 
 const STATIC_ASSET_EXT_REGEX =
@@ -230,7 +256,7 @@ export function isHashedBuildAssetPath(pathname: string): boolean {
 }
 
 /**
- * Checks whether a sub-path (with `/teacher` stripped) is a valid teacher SPA route.
+ * Checks whether a sub-path (with the mount prefix stripped) is a route of `apps/web`.
  */
 export function isValidTeacherSubRoute(subPath: string): boolean {
 	if (isDotFilePath(subPath)) {

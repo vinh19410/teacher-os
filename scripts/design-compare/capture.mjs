@@ -560,7 +560,7 @@ async function main() {
 	const needApp = side === "app" || side === "both";
 	if (needApp) {
 		// #939: giữ chỗ API_PORT trong lúc build bundle để đóng cửa sổ TOCTOU;
-		// build tuần tự lms → web → student vào .state/lms-dist (không chạm
+		// build tuần tự lms → web (hai khu) → student vào .state/lms-dist (không chạm
 		// apps/<portal>/dist), sau đó mới probe LMS_PORT và boot api + lms sát nhau.
 		apiPortHold = await reserveFreePort();
 		API_PORT = apiPortHold.port;
@@ -577,6 +577,13 @@ async function main() {
 				name: "web-build",
 				pkg: "web",
 				outDir: path.join(LMS_DIST, "teacher"),
+				extraEnv: { VITE_PORTAL: "teacher" },
+			},
+			{
+				name: "web-center-build",
+				pkg: "web",
+				outDir: path.join(LMS_DIST, "admin"),
+				extraEnv: { VITE_PORTAL: "center" },
 			},
 			{
 				name: "student-build",
@@ -585,7 +592,7 @@ async function main() {
 			},
 		];
 		for (const spec of buildSpecs) {
-			console.log(`[harness] build ${spec.pkg} (VITE_SERVER_URL=${API})…`);
+			console.log(`[harness] ${spec.name} (VITE_SERVER_URL=${API})…`);
 			let built;
 			try {
 				built = await spawnAsync(
@@ -615,7 +622,7 @@ async function main() {
 			}
 			if (built.code !== 0) {
 				console.error(
-					`[harness] build ${spec.pkg} thất bại (code=${built.code} signal=${built.signal}):\n${redactLog(
+					`[harness] ${spec.name} thất bại (code=${built.code} signal=${built.signal}):\n${redactLog(
 						built.log,
 					)}`,
 				);
@@ -662,6 +669,12 @@ async function main() {
 		await waitUrl(`http://127.0.0.1:${LMS_PORT}/teacher/dashboard`, {
 			timeoutMs: 15_000,
 			name: "lms/teacher",
+			child: lmsChild,
+			headers: { Accept: "text/html" },
+		});
+		await waitUrl(`http://127.0.0.1:${LMS_PORT}/admin/dashboard`, {
+			timeoutMs: 15_000,
+			name: "lms/admin",
 			child: lmsChild,
 			headers: { Accept: "text/html" },
 		});

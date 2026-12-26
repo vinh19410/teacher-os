@@ -1,4 +1,8 @@
-import { isStaffInvitationPath } from "./routes-matcher.ts";
+import {
+	CENTER_PREFIX,
+	isStaffInvitationPath,
+	TEACHER_PREFIX,
+} from "./routes-matcher.ts";
 
 export const HSTS_HEADER_VALUE = "max-age=31536000; includeSubDomains";
 
@@ -92,8 +96,11 @@ export function applySecurityHeaders(
 	const out = new Headers(headers);
 	const url = new URL(request.url);
 	const isStudent = isPrefixPath(url.pathname, "/student");
-	const isTeacher = isPrefixPath(url.pathname, "/teacher");
-	const allowMicrophone = isStudent || isTeacher;
+	// Teachers and center owners record spoken feedback; students record answers.
+	const allowMicrophone =
+		isStudent ||
+		isPrefixPath(url.pathname, TEACHER_PREFIX) ||
+		isPrefixPath(url.pathname, CENTER_PREFIX);
 
 	out.set("Strict-Transport-Security", HSTS_HEADER_VALUE);
 	out.set("X-Frame-Options", "DENY");

@@ -9,7 +9,7 @@ import {
 	assemblePortalDists,
 	extractViteEnvFromConfig,
 } from "./scripts/assemble-dist.mjs";
-import { resolveFormerAdminPath } from "./src/routes-matcher.ts";
+import { resolveFormerConsolePath } from "./src/routes-matcher.ts";
 
 const rootPkg = JSON.parse(
 	await fs.readFile(
@@ -58,14 +58,14 @@ function assemblePortalsPlugin(): Plugin {
 	};
 }
 
-/** The dev server does not run `worker.ts`; mirror its /admin -> /platform 302. */
-function formerAdminRedirectPlugin(): Plugin {
+/** The dev server does not run `worker.ts`; mirror its old console link 302. */
+function formerConsoleRedirectPlugin(): Plugin {
 	return {
-		name: "lms-former-admin-redirect",
+		name: "lms-former-console-redirect",
 		configureServer(server) {
 			server.middlewares.use((req, res, next) => {
 				const [pathname = "", ...query] = (req.url ?? "").split("?");
-				const target = resolveFormerAdminPath(pathname);
+				const target = resolveFormerConsolePath(pathname);
 				if (!target || (req.method !== "GET" && req.method !== "HEAD")) {
 					next();
 					return;
@@ -93,6 +93,11 @@ export default defineConfig({
 				changeOrigin: false,
 				ws: true,
 			},
+			"/admin": {
+				target: process.env.LMS_CENTER_DEV_URL ?? "http://localhost:8006",
+				changeOrigin: false,
+				ws: true,
+			},
 			"/student": {
 				target: process.env.LMS_STUDENT_DEV_URL ?? "http://localhost:8003",
 				changeOrigin: false,
@@ -116,7 +121,7 @@ export default defineConfig({
 			routeFileIgnorePattern: "\\.test\\.tsx?$",
 		}),
 		react(),
-		formerAdminRedirectPlugin(),
+		formerConsoleRedirectPlugin(),
 		assemblePortalsPlugin(),
 	],
 });

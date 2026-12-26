@@ -433,8 +433,9 @@ export default Alchemy.Stack(
 			rootDir: "../../apps/lms",
 			main: "src/worker.ts",
 			memo: {
-				// Hash all 3 sub-portals and shared packages alongside apps/lms so
-				// edits inside web/student/admin always trigger a fresh composite build.
+				// Hash all sub-portals and shared packages alongside apps/lms so edits
+				// inside web (built for /teacher and /admin), student or admin always
+				// trigger a fresh composite build.
 				workspaces: [
 					{ cwd: "../web" },
 					{ cwd: "../student" },

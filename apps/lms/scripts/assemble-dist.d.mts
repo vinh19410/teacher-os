@@ -1,19 +1,25 @@
+export interface PortalMount {
+	pkg: string;
+	mount: string;
+	/** Output directory of this build, relative to `apps/<pkg>`. */
+	outDir: string;
+	/** Build env that belongs to this portal only. */
+	env: Record<string, string>;
+}
+
 export interface AssemblePortalDistsOptions {
 	lmsOutDir?: string;
 	repoRoot?: string;
 	rebuildPortals?: boolean;
 	portalEnv?: Record<string, string | undefined>;
 	buildPortal?: (
-		pkg: string,
+		portal: PortalMount,
 		env: Record<string, string | undefined>,
 		repoRoot: string,
 	) => void;
 }
 
-export declare const PORTAL_MOUNTS: ReadonlyArray<{
-	pkg: string;
-	mount: string;
-}>;
+export declare const PORTAL_MOUNTS: ReadonlyArray<PortalMount>;
 
 export declare function isValidHttpUrl(
 	value: string | undefined | null,
