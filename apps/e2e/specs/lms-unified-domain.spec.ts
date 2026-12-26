@@ -245,14 +245,14 @@ test.describe("Unified LMS Domain E2E", () => {
 			await expect(page).toHaveURL(/\/student\/schedule$/, { timeout: 30_000 });
 		});
 
-		test("admin đăng nhập ở /login tự chuyển sang /admin/library/tests", async ({
+		test("admin đăng nhập ở /login tự chuyển sang /platform/library/tests", async ({
 			page,
 			request,
 		}) => {
 			await ensureAdminAccount(request);
 
 			await signInViaUnifiedLogin(page, ADMIN_EMAIL, ADMIN_PASSWORD);
-			await expect(page).toHaveURL(/\/admin\/library\/tests/, {
+			await expect(page).toHaveURL(/\/platform\/library\/tests/, {
 				timeout: 30_000,
 			});
 			await expect(
@@ -353,7 +353,7 @@ test.describe("Unified LMS Domain E2E", () => {
 	});
 
 	test.describe("Cross-role prefix auto-redirect (preserve session, no signOut)", () => {
-		test("student vào /teacher/classes, /admin/library/tests, / và /login đều tự chuyển về /student mà không gọi signOut", async ({
+		test("student vào /teacher/classes, /platform/library/tests, / và /login đều tự chuyển về /student mà không gọi signOut", async ({
 			page,
 		}) => {
 			const studentEmail = uniqueEmail("cross-role-student");
@@ -396,7 +396,7 @@ test.describe("Unified LMS Domain E2E", () => {
 			);
 		});
 
-		test("teacher vào /student/schedule, /admin/library/tests, / và /login đều tự chuyển về /teacher/dashboard mà không gọi signOut", async ({
+		test("teacher vào /student/schedule, /platform/library/tests, / và /login đều tự chuyển về /teacher/dashboard mà không gọi signOut", async ({
 			page,
 		}) => {
 			const teacherEmail = uniqueEmail("cross-role-teacher");
@@ -432,13 +432,13 @@ test.describe("Unified LMS Domain E2E", () => {
 			);
 		});
 
-		test("admin vào /teacher/classes, /student/schedule, / và /login đều tự chuyển về /admin/library/tests mà không gọi signOut", async ({
+		test("admin vào /teacher/classes, /student/schedule, / và /login đều tự chuyển về /platform/library/tests mà không gọi signOut", async ({
 			page,
 			request,
 		}) => {
 			await ensureAdminAccount(request);
 			await signInViaUnifiedLogin(page, ADMIN_EMAIL, ADMIN_PASSWORD);
-			await expect(page).toHaveURL(/\/admin\/library\/tests/, {
+			await expect(page).toHaveURL(/\/platform\/library\/tests/, {
 				timeout: 30_000,
 			});
 
@@ -451,7 +451,7 @@ test.describe("Unified LMS Domain E2E", () => {
 				`${LMS_ORIGIN}/login`,
 			]) {
 				await page.goto(target);
-				await expect(page).toHaveURL(/\/admin\/library\/tests/, {
+				await expect(page).toHaveURL(/\/platform\/library\/tests/, {
 					timeout: 30_000,
 				});
 			}
@@ -594,7 +594,7 @@ test.describe("Unified LMS Domain E2E", () => {
 		});
 	});
 
-	test("anti-loop allowlist gate: user role=admin ngoài ADMIN_EMAILS vào /admin dừng sạch ở /login?blocked=1 và cho phép đăng xuất", async ({
+	test("anti-loop allowlist gate: user role=admin ngoài ADMIN_EMAILS vào /platform dừng sạch ở /login?blocked=1 và cho phép đăng xuất", async ({
 		page,
 	}) => {
 		const rogueAdminEmail = uniqueEmail("rogue-admin");
@@ -694,13 +694,13 @@ test.describe("Unified LMS Domain E2E", () => {
 			expect(await getCurrentSession(page)).toBeNull();
 		});
 
-		test("sign-out từ /admin/library/tests xóa session và về /login", async ({
+		test("sign-out từ /platform/library/tests xóa session và về /login", async ({
 			page,
 			request,
 		}) => {
 			await ensureAdminAccount(request);
 			await signInViaUnifiedLogin(page, ADMIN_EMAIL, ADMIN_PASSWORD);
-			await expect(page).toHaveURL(/\/admin\/library\/tests/, {
+			await expect(page).toHaveURL(/\/platform\/library\/tests/, {
 				timeout: 30_000,
 			});
 			await expect(
@@ -759,7 +759,7 @@ test.describe("Unified LMS Domain E2E", () => {
 			{
 				host: "admin.msmy.io.vn",
 				path: "/library/tests",
-				expectedLocation: "https://lms.msmy.io.vn/admin/library/tests",
+				expectedLocation: "https://lms.msmy.io.vn/platform/library/tests",
 			},
 		];
 
@@ -789,6 +789,72 @@ test.describe("Unified LMS Domain E2E", () => {
 			expect(res.status(), `app.msmy.io.vn${swPath} status`).toBe(200);
 			expect(res.headers()["content-type"]).toContain("text/javascript");
 		}
+	});
+
+	test("/admin chuyển tạm thời (302) sang /platform, giữ path và query, một chặng, không bắt nhầm tên khác", async ({
+		request,
+	}) => {
+		for (const [from, to] of [
+			["/admin", "/platform"],
+			["/admin/", "/platform/"],
+			[
+				"/admin/library/tests?page=2&q=a%20b",
+				"/platform/library/tests?page=2&q=a%20b",
+			],
+		]) {
+			const res = await request.get(`${LMS_ORIGIN}${from}`, {
+				headers: { Accept: "text/html" },
+				maxRedirects: 0,
+			});
+			expect(res.status(), from).toBe(302);
+			expect(res.headers().location, from).toBe(`${LMS_ORIGIN}${to}`);
+			expect(res.headers()["cache-control"], from).toBe("no-store");
+
+			const landed = await request.get(`${LMS_ORIGIN}${to}`, {
+				headers: { Accept: "text/html" },
+				maxRedirects: 0,
+			});
+			expect(landed.status(), to).toBe(200);
+			expect(await landed.text(), to).toContain("/platform/assets/");
+		}
+
+		for (const path of ["/administrator", "/admin-tools"]) {
+			const res = await request.get(`${LMS_ORIGIN}${path}`, {
+				headers: { Accept: "text/html" },
+				maxRedirects: 0,
+			});
+			expect(res.status(), path).toBe(404);
+		}
+	});
+
+	test("bookmark /admin cũ khi chưa đăng nhập: đăng nhập xong vào đúng trang dưới /platform", async ({
+		page,
+		request,
+	}) => {
+		await ensureAdminAccount(request);
+		await page.goto(`${LMS_ORIGIN}/admin/library/packs?q=reading`);
+		await expect(page).toHaveURL(
+			(url) =>
+				url.pathname === "/login" &&
+				(url.searchParams.get("returnUrl") ?? "").startsWith(
+					"/platform/library/packs",
+				),
+			{ timeout: 30_000 },
+		);
+		await page.locator("#signin-email").fill(ADMIN_EMAIL);
+		await page.locator("#signin-password").fill(ADMIN_PASSWORD);
+		await page.locator("#panel-signin button[type='submit']").click();
+		await expect(page).toHaveURL(/\/platform\/library\/packs/, {
+			timeout: 30_000,
+		});
+
+		// Link đăng nhập lưu từ bản cũ vẫn mang returnUrl=/admin/...
+		await page.goto(
+			`${LMS_ORIGIN}/login?returnUrl=${encodeURIComponent("/admin/zoom")}`,
+		);
+		await expect(page).toHaveURL(new RegExp(`^${ADMIN_BASE_URL}/zoom/?$`), {
+			timeout: 30_000,
+		});
 	});
 
 	test("trang profile trỏ #studentPortalLink sang cổng học viên hợp nhất /student", async ({

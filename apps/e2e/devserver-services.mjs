@@ -35,7 +35,7 @@ export function parsePorts(env) {
 /**
  * Chế độ phục vụ cổng LMS hợp nhất trong e2e. `preview` (mặc định) chạy bản
  * build production bằng `apps/lms/scripts/serve-lms.mjs` (đóng gói đồng thời
- * root + `/teacher`, `/student`, `/admin`). Đặt `E2E_VITE_MODE=dev` để chạy
+ * root + `/teacher`, `/student`, `/platform`). Đặt `E2E_VITE_MODE=dev` để chạy
  * `vite` dev server khi cần HMR hoặc debug source.
  * @param {Record<string, string | undefined>} env
  * @returns {"dev" | "preview"}

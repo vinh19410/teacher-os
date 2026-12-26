@@ -17,10 +17,10 @@ import {
 /**
  * Admin auth E2E under unified LMS origin:
  * - Admin (role + verified + ∈ ADMIN_EMAILS) đăng nhập ở `/login`, tự chuyển
- *   sang `/admin/library/tests` và qua guard `GET /api/admin/me` vào được shell.
+ *   sang `/platform/library/tests` và qua guard `GET /api/admin/me` vào được shell.
  * - Cookie teacher/student gọi `GET /api/admin/me` vẫn bị từ chối 403
  *   `ACCOUNT_NOT_ADMIN`.
- * - Teacher/student mở `/admin/library/tests` tự động chuyển về cổng của mình
+ * - Teacher/student mở `/platform/library/tests` tự động chuyển về cổng của mình
  *   (`/teacher/dashboard`, `/student`) mà không gọi `signOut`.
  * - Cookie admin gọi `GET /api/kernel` bị chặn 403 `ACCOUNT_ADMIN_ROLE` (không
  *   bao giờ bootstrap org) và gọi `GET /api/student/me` bị chặn 403
@@ -130,7 +130,7 @@ test("cookie teacher và student bị guard admin chặn → 403 ACCOUNT_NOT_ADM
 	}
 });
 
-test("teacher vào /admin/library/tests tự động chuyển sang /teacher/dashboard không gọi sign-out", async ({
+test("teacher vào /platform/library/tests tự động chuyển sang /teacher/dashboard không gọi sign-out", async ({
 	page,
 	request,
 }) => {
@@ -160,7 +160,7 @@ test("teacher vào /admin/library/tests tự động chuyển sang /teacher/dash
 	expect(signOutRequests).toEqual([]);
 });
 
-test("student vào /admin/library/tests tự động chuyển sang /student không gọi sign-out", async ({
+test("student vào /platform/library/tests tự động chuyển sang /student không gọi sign-out", async ({
 	page,
 	request,
 }) => {

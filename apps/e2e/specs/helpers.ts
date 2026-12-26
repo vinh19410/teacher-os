@@ -582,13 +582,15 @@ export async function ensureAdminAccount(
 	});
 }
 
-/** Đăng nhập admin qua form hợp nhất `/login` → tự redirect `/admin/library/tests`. */
+/** Đăng nhập admin qua form hợp nhất `/login` → tự redirect `/platform/library/tests`. */
 export async function adminSignInViaUi(page: Page): Promise<void> {
 	await page.goto(`${LMS_ORIGIN}/login`);
 	await page.locator("#signin-email").fill(ADMIN_EMAIL);
 	await page.locator("#signin-password").fill(ADMIN_PASSWORD);
 	await page.locator("#panel-signin button[type='submit']").click();
-	await expect(page).toHaveURL(/\/admin\/library\/tests/, { timeout: 30_000 });
+	await expect(page).toHaveURL(/\/platform\/library\/tests/, {
+		timeout: 30_000,
+	});
 	await expect(
 		page.getByRole("heading", { name: "Thư viện đề" }),
 	).toBeVisible();
