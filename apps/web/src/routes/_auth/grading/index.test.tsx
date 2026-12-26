@@ -60,6 +60,11 @@ vi.mock("@/lib/features", async (importOriginal) => {
 	};
 });
 
+// Route này dựng ngoài DataProvider; các test ở đây kiểm giao diện đầy đủ.
+vi.mock("@/lib/use-teacher-ui-mode", () => ({
+	useTeacherUiMode: () => "classic",
+}));
+
 vi.mock("@tanstack/react-router", () => ({
 	createFileRoute: () => (options: Record<string, unknown>) => ({
 		...options,

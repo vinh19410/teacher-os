@@ -107,7 +107,7 @@ test("bank lists prompts with filters, search, and preview", async ({
 	await expect(page.getByText("QC-208 Bank Chart Draft").first()).toBeVisible();
 	await expect(page.getByText("Xem trước phía học viên").first()).toBeVisible();
 	await page.getByRole("button", { name: "Quay lại danh sách" }).click();
-	await expect(page).toHaveURL(/\/teacher\/assignments$/);
+	await expect(page).toHaveURL(/\/teacher\/assignments\?view=bank$/);
 	await expect(
 		page.getByRole("heading", { name: "QC-208 Bank Discuss" }),
 	).toBeVisible();

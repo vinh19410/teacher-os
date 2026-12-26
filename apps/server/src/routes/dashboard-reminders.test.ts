@@ -1155,6 +1155,105 @@ describe("computeReminders — overdue attendance", () => {
 		expect(v2Body.attendance.items[0]?.date).toBe("2026-10-20");
 	});
 
+	test("trả lớp có Self Study Plan còn hạn, chỉ khi client yêu cầu", async () => {
+		const HOUR_LATER = new Date(NOW.getTime() + HOUR_MS);
+		const HOUR_AGO = new Date(NOW.getTime() - HOUR_MS);
+		const cases = [
+			{ id: "open", status: "active", due: "2026-10-26", dueAt: HOUR_LATER },
+			{ id: "legacy", status: "active", due: "2026-10-26", dueAt: null },
+			{ id: "ended", status: "active", due: "2026-10-26", dueAt: HOUR_AGO },
+			{ id: "past", status: "active", due: "2026-10-25", dueAt: null },
+			{ id: "off", status: "cancelled", due: "2026-10-30", dueAt: null },
+			{ id: "org2", status: "active", due: "2026-10-30", dueAt: null },
+		];
+		const orgOf = (id: string) => (id === "org2" ? "org-2" : "org-1");
+		await isoDb.insert(schema.studyPack).values({
+			id: "sp-open",
+			orgId: null,
+			title: "Pack",
+			status: "ready",
+		});
+		for (const { id, status, due, dueAt } of cases) {
+			const orgId = orgOf(id);
+			await isoDb.insert(schema.classTable).values({
+				id: `cls-sp-${id}`,
+				orgId,
+				name: `Lớp ${id}`,
+				level: "IELTS 5.0–6.0",
+				mode: "Online",
+				schedule: "T2 18:00–19:30",
+				sessionsDone: 0,
+				sessionsTotal: 20,
+				status: "active",
+			});
+			await isoDb.insert(schema.assignmentPrompt).values({
+				id: `pr-sp-${id}`,
+				orgId,
+				task: "",
+				genre: "",
+				prompt: "",
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "Đề đọc",
+				questions: "[]",
+				status: "ready",
+			});
+			await isoDb.insert(schema.classStudyPack).values({
+				id: `csp-${id}`,
+				orgId,
+				classId: `cls-sp-${id}`,
+				packId: "sp-open",
+				title: "Pack",
+				startDate: "2026-10-01",
+				status,
+			});
+			await isoDb.insert(schema.classAssignment).values(
+				[1, 2].map((n) => ({
+					id: `ca-sp-${id}-${n}`,
+					orgId,
+					classId: `cls-sp-${id}`,
+					promptId: `pr-sp-${id}`,
+					classStudyPackId: `csp-${id}`,
+					title: "Bài tự học",
+					due,
+					dueAt,
+				})),
+			);
+		}
+
+		const isoApp = buildApp({
+			getDb: () => isoDb,
+			now: () => NOW,
+			corsOrigin: ["http://localhost:8001"],
+			getSessionUser: sessionFor,
+			authHandler: () => new Response("auth OK"),
+		});
+		const get = async (query: string) => {
+			const res = await isoApp.request(`/api/dashboard/reminders${query}`, {
+				headers: TEACHER,
+			});
+			expect(res.status).toBe(200);
+			return dashboardRemindersResponseSchema.parse(await res.json());
+		};
+		expect((await get("?v=2&studyPacks=1")).studyPackClassIds?.sort()).toEqual([
+			"cls-sp-legacy",
+			"cls-sp-open",
+		]);
+		// Bundle cũ đọc bằng schema strict: không được nhận khóa lạ.
+		expect("studyPackClassIds" in (await get("?v=2"))).toBe(false);
+		expect("studyPackClassIds" in (await get("?studyPacks=1"))).toBe(false);
+
+		const assigned = await computeReminders(
+			isoDb,
+			"org-1",
+			{ kind: "assigned", classIds: ["cls-sp-legacy"], finance: false },
+			NOW,
+			{ includeStudyPackClasses: true },
+		);
+		expect(assigned.studyPackClassIds).toEqual(["cls-sp-legacy"]);
+	});
+
 	test("computeReminders gom toàn bộ truy vấn vào đúng 1 lời gọi db.batch cho cả org và assigned", async () => {
 		const batchSpy = vi.spyOn(isoDb, "batch");
 		await computeReminders(isoDb, "org-1", { kind: "org", finance: true }, NOW);

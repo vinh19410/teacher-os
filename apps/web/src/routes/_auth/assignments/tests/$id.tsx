@@ -4,6 +4,7 @@ import {
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
 import { TestBuilderShell } from "@/components/assignment-tests/test-builder-shell";
+import { BANK_SEARCH } from "@/components/homework-hub/homework-hub-search";
 import { Card } from "@/components/ui/card";
 import { PageHead } from "@/components/ui/page-head";
 import { useData } from "@/lib/data-store";
@@ -15,6 +16,7 @@ export const Route = createFileRoute("/_auth/assignments/tests/$id")({
 			<p className="mb-2 text-sm">Không tìm thấy bộ đề.</p>
 			<Link
 				to="/assignments"
+				search={BANK_SEARCH}
 				className={backButtonVariants({ className: "mt-4" })}
 			>
 				<BackButtonIcon />
@@ -35,7 +37,11 @@ function EditAssignmentTestRoute() {
 				aria-label="Breadcrumb"
 				className="mb-4 flex flex-wrap items-center gap-2 text-muted-foreground text-sm"
 			>
-				<Link to="/assignments" className={backButtonVariants()}>
+				<Link
+					to="/assignments"
+					search={BANK_SEARCH}
+					className={backButtonVariants()}
+				>
 					<BackButtonIcon />
 					Bài tập
 				</Link>

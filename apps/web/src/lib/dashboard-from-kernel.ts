@@ -571,6 +571,119 @@ export function groupUpcomingByDay(
 	}));
 }
 
+/** Ngày thật của ca dạy; `null` với lớp cũ mà dòng buổi chưa gắn ngày. */
+export function sessionDateIso(
+	session: Pick<DashboardClassSession, "lessons">,
+): string | null {
+	for (const lesson of session.lessons) {
+		if (lesson.date != null && isValidISODate(lesson.date)) return lesson.date;
+	}
+	return null;
+}
+
+/**
+ * Ca dạy gần nhất sau hôm nay, không giới hạn trong tuần này. Lớp cũ chưa gắn
+ * ngày lặp theo thứ nên được tính ở lần tới của thứ đó, nhưng `dateIso` vẫn là
+ * `null` vì không có buổi thật nào mang ngày ấy để mở.
+ */
+export function nearestUpcomingGroup(
+	lessons: readonly Lesson[],
+	now = new Date(),
+	classes?: readonly Pick<ClassGroup, "id" | "status">[],
+): UpcomingDayGroup | null {
+	const todayIso = todayISOVietnam(now);
+	const todayDay = isoDayNumber(todayIso);
+	const pausedIds = pausedClassIdSet(classes);
+	const validDate = (lesson: Lesson) =>
+		lesson.date != null && isValidISODate(lesson.date) ? lesson.date : null;
+
+	let nearest: { lesson: Lesson; occursOn: string } | null = null;
+	for (const lesson of lessons) {
+		if (lesson.status !== "upcoming" || pausedIds?.has(lesson.classId)) {
+			continue;
+		}
+		const occursOn =
+			validDate(lesson) ??
+			addDays(todayIso, (lesson.day - todayDay + 7) % 7 || 7);
+		if (occursOn <= todayIso) continue;
+		if (
+			nearest === null ||
+			occursOn < nearest.occursOn ||
+			(occursOn === nearest.occursOn &&
+				compareLessonTime(lesson.time, nearest.lesson.time) < 0)
+		) {
+			nearest = { lesson, occursOn };
+		}
+	}
+	if (nearest === null) return null;
+
+	const { lesson: head, occursOn } = nearest;
+	const headDate = validDate(head);
+	const sessions = groupLessonsByClassSession(
+		lessons.filter(
+			(lesson) =>
+				lesson.classId === head.classId &&
+				lesson.time === head.time &&
+				lesson.status !== "cancelled" &&
+				lesson.status !== "holiday" &&
+				validDate(lesson) === headDate &&
+				(headDate !== null || lesson.day === head.day),
+		),
+	);
+	return { day: isoDayNumber(occursOn), dateIso: headDate, sessions };
+}
+
+/**
+ * Lớp đang học còn buổi phía trước mà không có bài nào còn hạn làm. Lớp tạm
+ * dừng, chưa có học viên hoặc đã học hết buổi không bị nhắc. Bài của Self Study
+ * Plan không có trong `classAssignments` nên lớp đang chạy kế hoạch phải được
+ * truyền riêng qua `studyPackClassIds`.
+ */
+export function classesWithoutOpenHomework(
+	classes: readonly Pick<ClassGroup, "id" | "name" | "status" | "studentIds">[],
+	lessons: readonly Pick<Lesson, "classId" | "date" | "status">[],
+	classAssignments: readonly Pick<
+		ClassAssignment,
+		"classId" | "due" | "dueAt"
+	>[],
+	studyPackClassIds: readonly string[],
+	now = new Date(),
+): { id: string; name: string }[] {
+	const todayIso = todayISOVietnam(now);
+	const classesWithLessonsAhead = new Set<string>();
+	for (const lesson of lessons) {
+		if (lesson.status !== "upcoming") continue;
+		if (
+			lesson.date != null &&
+			isValidISODate(lesson.date) &&
+			lesson.date < todayIso
+		) {
+			continue;
+		}
+		classesWithLessonsAhead.add(lesson.classId);
+	}
+	const classesWithOpenHomework = new Set<string>(studyPackClassIds);
+	for (const ca of classAssignments) {
+		const { isOverdue } = evaluateAssignmentDeadline({
+			due: ca.due,
+			dueAt: ca.dueAt,
+			submittedAt: null,
+			todayISO: todayIso,
+			nowMs: now.getTime(),
+		});
+		if (!isOverdue) classesWithOpenHomework.add(ca.classId);
+	}
+	return classes
+		.filter(
+			(cls) =>
+				cls.status !== "paused" &&
+				cls.studentIds.length > 0 &&
+				classesWithLessonsAhead.has(cls.id) &&
+				!classesWithOpenHomework.has(cls.id),
+		)
+		.map((cls) => ({ id: cls.id, name: cls.name }));
+}
+
 export type DashboardFocusState =
 	| {
 			kind: "live";

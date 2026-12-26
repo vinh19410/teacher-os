@@ -7,6 +7,7 @@ import {
 	type MouseEvent,
 	type ReactNode,
 	useContext,
+	useId,
 	useState,
 } from "react";
 
@@ -31,7 +32,17 @@ export type NavItem = {
 };
 
 /** Một nhóm nav có nhãn (vd. "Giảng dạy", "Học tập"). */
-export type NavGroup = { group: string; items: NavItem[] };
+export type NavGroup = {
+	group: string;
+	items: NavItem[];
+	/**
+	 * true = nhãn nhóm thành nút đóng/mở, mặc định đóng và tự mở khi mục đang
+	 * active nằm trong nhóm. Không truyền → nhóm luôn hiện đủ mục.
+	 */
+	collapsible?: boolean;
+	/** Icon của nút đóng/mở — thứ duy nhất còn thấy ở rail thu gọn. */
+	icon?: LucideIcon;
+};
 
 /** Props link nhận từ shell — app-side component chịu trách nhiệm render <a>. */
 export type ShellLinkProps = {
@@ -105,6 +116,10 @@ const itemCls = (active: boolean, collapsed = false) =>
 		collapsed && "lg:justify-center lg:px-0",
 	);
 
+/** Đang ở đúng mục này hoặc ở trang con của nó. */
+const isInSection = (activeKey: string, key: string) =>
+	activeKey === key || activeKey.startsWith(`${key}/`);
+
 function NavEntry({
 	item,
 	activeKey,
@@ -119,7 +134,7 @@ function NavEntry({
 	const Link = useContext(ShellLinkContext);
 	const { key, label, icon: Icon, href, badge, children } = item;
 	// Đang trong mục này (kể cả đang ở trang con) → highlight cha + mở nhóm.
-	const inSection = activeKey === key || activeKey.startsWith(`${key}/`);
+	const inSection = isInSection(activeKey, key);
 	const [open, setOpen] = useState(inSection);
 	const labelCls = collapsed ? "lg:sr-only" : undefined;
 
@@ -197,6 +212,99 @@ function NavEntry({
 	);
 }
 
+function NavItemList({
+	id,
+	items,
+	activeKey,
+	onSelect,
+	collapsed,
+}: {
+	id?: string;
+	items: NavItem[];
+	activeKey: string;
+	onSelect?: (key: string) => void;
+	collapsed: boolean;
+}) {
+	return (
+		<ul id={id} className="grid gap-1">
+			{items
+				.filter((item) => item.enabled !== false)
+				.map((item) => (
+					<NavEntry
+						key={item.key}
+						item={item}
+						activeKey={activeKey}
+						onSelect={onSelect}
+						collapsed={collapsed}
+					/>
+				))}
+		</ul>
+	);
+}
+
+function CollapsibleNavGroup({
+	navGroup,
+	activeKey,
+	onSelect,
+	collapsed,
+}: {
+	navGroup: NavGroup;
+	activeKey: string;
+	onSelect?: (key: string) => void;
+	collapsed: boolean;
+}) {
+	const { group, items, icon: Icon } = navGroup;
+	const listId = useId();
+	const containsActive = items.some(
+		(item) => item.enabled !== false && isInSection(activeKey, item.key),
+	);
+	const [open, setOpen] = useState(containsActive);
+	// Chỉ tự mở lúc chuyển mục, nên người dùng vẫn đóng được nhóm đang chứa
+	// mục active mà không bị mở lại ở lần render sau.
+	const [seenKey, setSeenKey] = useState(activeKey);
+	if (seenKey !== activeKey) {
+		setSeenKey(activeKey);
+		if (containsActive) setOpen(true);
+	}
+
+	return (
+		<div className="py-2">
+			<button
+				type="button"
+				aria-expanded={open}
+				aria-controls={open ? listId : undefined}
+				title={collapsed ? group : undefined}
+				onClick={() => setOpen(!open)}
+				className={cn(itemCls(false, collapsed), open && "mb-1")}
+			>
+				{Icon && <Icon aria-hidden="true" />}
+				<span className={cn("truncate", collapsed && "lg:sr-only")}>
+					{group}
+				</span>
+				<ChevronDown
+					aria-hidden="true"
+					className={cn(
+						"ml-auto transition-transform motion-reduce:transition-none",
+						!open && "-rotate-90",
+						// Có icon thì rail chỉ giữ icon; không có thì chevron là dấu
+						// hiệu duy nhất của nút nên phải ở lại.
+						collapsed && (Icon ? "lg:hidden" : "lg:ml-0"),
+					)}
+				/>
+			</button>
+			{open && (
+				<NavItemList
+					id={listId}
+					items={items}
+					activeKey={activeKey}
+					onSelect={onSelect}
+					collapsed={collapsed}
+				/>
+			)}
+		</div>
+	);
+}
+
 /** Danh sách nhóm nav có nhãn — phần thân sidebar dùng chung web + student. */
 export function NavGroups({
 	groups,
@@ -213,31 +321,34 @@ export function NavGroups({
 }) {
 	return (
 		<div className={className}>
-			{groups.map((navGroup) => (
-				<div key={navGroup.group} className="py-2">
-					<div
-						className={cn(
-							"flex h-8 items-center px-2 font-medium text-sidebar-foreground/70 text-xs",
-							collapsed && "lg:hidden",
-						)}
-					>
-						{navGroup.group}
+			{groups.map((navGroup) =>
+				navGroup.collapsible ? (
+					<CollapsibleNavGroup
+						key={navGroup.group}
+						navGroup={navGroup}
+						activeKey={activeKey}
+						onSelect={onSelect}
+						collapsed={collapsed}
+					/>
+				) : (
+					<div key={navGroup.group} className="py-2">
+						<div
+							className={cn(
+								"flex h-8 items-center px-2 font-medium text-sidebar-foreground/70 text-xs",
+								collapsed && "lg:hidden",
+							)}
+						>
+							{navGroup.group}
+						</div>
+						<NavItemList
+							items={navGroup.items}
+							activeKey={activeKey}
+							onSelect={onSelect}
+							collapsed={collapsed}
+						/>
 					</div>
-					<ul className="grid gap-1">
-						{navGroup.items
-							.filter((item) => item.enabled !== false)
-							.map((item) => (
-								<NavEntry
-									key={item.key}
-									item={item}
-									activeKey={activeKey}
-									onSelect={onSelect}
-									collapsed={collapsed}
-								/>
-							))}
-					</ul>
-				</div>
-			))}
+				),
+			)}
 		</div>
 	);
 }

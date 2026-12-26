@@ -11,6 +11,7 @@ import {
 	assignmentPrompt,
 	assignmentTest,
 	classAssignment,
+	classStudyPack,
 	classTable,
 	enrollment,
 	invoice,
@@ -21,6 +22,8 @@ import {
 import {
 	and,
 	eq,
+	gt,
+	gte,
 	inArray,
 	isNotNull,
 	isNull,
@@ -238,6 +241,7 @@ export async function computeReminders(
 	orgId: string,
 	scope: ReminderScope,
 	now: Date,
+	options: { includeStudyPackClasses?: boolean } = {},
 ): Promise<DashboardReminders> {
 	const today = vietnamTodayISO(now);
 	const todayWeekday = lessonWeekdayOf(today);
@@ -249,6 +253,7 @@ export async function computeReminders(
 			date: today,
 			attendance: { pending: 0, today: 0, overdue: 0, items: [] },
 			overdueGrading: { count: 0, writing: 0, speaking: 0 },
+			...(options.includeStudyPackClasses ? { studyPackClassIds: [] } : {}),
 		};
 	}
 
@@ -368,12 +373,44 @@ export async function computeReminders(
 					)
 			: null;
 
+	// Lớp đang có Self Study Plan còn bài chưa hết hạn. Kế hoạch đã hết bài vẫn
+	// mang status "active" nên phải xét cả hạn nộp.
+	const studyPackQuery = options.includeStudyPackClasses
+		? db
+				.selectDistinct({ classId: classStudyPack.classId })
+				.from(classStudyPack)
+				.innerJoin(
+					classAssignment,
+					and(
+						eq(classAssignment.classStudyPackId, classStudyPack.id),
+						eq(classAssignment.orgId, orgId),
+					),
+				)
+				.where(
+					and(
+						eq(classStudyPack.orgId, orgId),
+						eq(classStudyPack.status, "active"),
+						or(
+							gt(classAssignment.dueAt, now),
+							and(
+								isNull(classAssignment.dueAt),
+								gte(classAssignment.due, today),
+							),
+						),
+					),
+				)
+		: null;
+
 	type BatchQuery = Parameters<Db["batch"]>[0][number];
 	const allQueries: BatchQuery[] = [...attendanceQueries, ...assignmentQueries];
 	const practiceOffset = practiceQuery
 		? allQueries.push(practiceQuery) - 1
 		: -1;
 	const tuitionOffset = tuitionQuery ? allQueries.push(tuitionQuery) - 1 : -1;
+
+	const studyPackOffset = studyPackQuery
+		? allQueries.push(studyPackQuery) - 1
+		: -1;
 
 	const [firstQuery, ...restQueries] = allQueries;
 	const batchResults = firstQuery
@@ -402,6 +439,15 @@ export async function computeReminders(
 					amount: number;
 					paidAmount: number;
 				}>) ?? [])
+			: null;
+
+	const allowedClassIds =
+		scope.kind === "assigned" ? new Set(scope.classIds) : null;
+	const studyPackClassIds =
+		studyPackOffset >= 0
+			? ((batchResults[studyPackOffset] as Array<{ classId: string }>) ?? [])
+					.map((row) => row.classId)
+					.filter((id) => !allowedClassIds || allowedClassIds.has(id))
 			: null;
 
 	// Gom ca-lớp: lớp dated gom theo (classId, date) khớp bucket vật lý của
@@ -501,6 +547,7 @@ export async function computeReminders(
 		},
 		// Scope không có quyền tài chính: bỏ hẳn key (không trả null/0).
 		...(tuition ? { tuition } : {}),
+		...(studyPackClassIds ? { studyPackClassIds } : {}),
 	};
 }
 
@@ -523,16 +570,20 @@ export function dashboardReminderRoutes(deps: {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return c.json({ error: "unauthorized" }, 401);
 		const now = deps.now ? deps.now() : new Date();
+		const isV2 = c.req.query("v") === "2";
 		const data = await computeReminders(
 			deps.getDb(),
 			ctx.orgId,
 			resolveReminderScope(ctx.role),
 			now,
+			{
+				includeStudyPackClasses: isV2 && c.req.query("studyPacks") === "1",
+			},
 		);
 		// Opt-in `?v=2` cho bundle web mới; client `.strict()` cũ không gửi `?v=2`
 		// vẫn nhận `pending = today + overdue` đúng shape v1 để không vỡ ZodError
 		// khi `serverWorker` deploy trước `lmsWorker`.
-		if (c.req.query("v") === "2") {
+		if (isV2) {
 			const response = dashboardRemindersResponseSchema.parse(data);
 			return c.json(response);
 		}

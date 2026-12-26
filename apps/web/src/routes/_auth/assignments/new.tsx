@@ -1,6 +1,7 @@
 // Đọc thẳng context thay vì useQueryClient(): không có provider (test host
 // bare-render) thì undefined — reconcile rơi vào nhánh "chưa xác nhận được
 // lưu" an toàn thay vì crash. App luôn có provider (main.tsx).
+
 import { QueryClientContext } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -48,6 +49,7 @@ import {
 	type ComposerValue,
 	PromptComposer,
 } from "@/components/assignments/prompt-composer";
+import { BANK_SEARCH } from "@/components/homework-hub/homework-hub-search";
 import { KernelSubmitNotice } from "@/components/modals/kernel-submit-notice";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -863,7 +865,9 @@ function NewAssignmentRoute() {
 					<div className="mt-6 flex justify-center">
 						<Button
 							variant="secondary"
-							onClick={() => navigate({ to: "/assignments" })}
+							onClick={() =>
+								navigate({ to: "/assignments", search: BANK_SEARCH })
+							}
 						>
 							Quay lại danh sách
 						</Button>
@@ -879,7 +883,11 @@ function NewAssignmentRoute() {
 				aria-label="Breadcrumb"
 				className="mb-4 flex flex-wrap items-center gap-2 text-muted-foreground text-sm"
 			>
-				<Link to="/assignments" className={backButtonVariants()}>
+				<Link
+					to="/assignments"
+					search={BANK_SEARCH}
+					className={backButtonVariants()}
+				>
 					<BackButtonIcon />
 					Bài tập
 				</Link>
@@ -1032,7 +1040,7 @@ function NewAssignmentRoute() {
 									variant="secondary"
 									onClick={() => {
 										if (isEditing) {
-											navigate({ to: "/assignments" });
+											navigate({ to: "/assignments", search: BANK_SEARCH });
 											return;
 										}
 										if (composerDraftHasContent(value) || bannerOpen) {
