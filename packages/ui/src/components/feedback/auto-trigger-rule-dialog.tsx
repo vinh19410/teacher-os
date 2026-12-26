@@ -732,7 +732,7 @@ export function AutoTriggerRuleDialog({
 										Cuối khóa học
 									</span>
 									<span className="block text-muted-foreground text-xs leading-relaxed">
-										Kích hoạt khi lớp hoàn thành buổi cuối cùng của lộ trình.
+										Kích hoạt khi lớp hoàn thành buổi cuối cùng của lộ trình.{" "}
 										{isCenter ? (
 											"Lớp tự thêm buổi bằng tay thì chỉ gửi cho học viên có gói với số buổi cố định."
 										) : (

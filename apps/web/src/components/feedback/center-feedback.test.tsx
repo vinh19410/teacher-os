@@ -242,6 +242,22 @@ describe("Khảo sát học viên của trung tâm", () => {
 			await screen.findByText(/Máy chủ chưa xử lý được yêu cầu/),
 		).toBeTruthy();
 	});
+
+	it("explains that surveys belong to the center owner", async () => {
+		serve({
+			override: (req) =>
+				req.path.startsWith("/api/center-feedback/forms")
+					? {
+							status: 403,
+							body: { error: "Forbidden", code: "CENTER_OWNER_ONLY" },
+						}
+					: undefined,
+		});
+		open(ListRoute);
+		expect(
+			await screen.findByText(/Chỉ chủ trung tâm mới dùng được chức năng này/),
+		).toBeTruthy();
+	});
 });
 
 describe("Biểu mẫu của nền tảng", () => {

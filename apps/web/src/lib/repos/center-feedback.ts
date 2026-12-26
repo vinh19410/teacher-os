@@ -3,6 +3,10 @@ import {
 	useMutation,
 	useQueryClient,
 } from "@tanstack/react-query";
+import {
+	CENTER_ACCESS_ERROR_MESSAGES,
+	type CenterAccessErrorCode,
+} from "@teacher-os/api/center-contracts";
 import type { CenterPlatformFormListResponse } from "@teacher-os/api/center-feedback-contracts";
 import type { AdminFeedbackFormDetail } from "@teacher-os/api/feedback-contracts";
 import { ADMIN_FEEDBACK_KEY } from "@teacher-os/ui/components/feedback/feedback-api";
@@ -24,7 +28,10 @@ class CenterFeedbackError extends HttpError {
 			options,
 		);
 		this.name = "CenterFeedbackError";
-		this.serverMessage = options?.reason;
+		// Quyền chủ trung tâm có câu riêng trong hợp đồng; mã khác dùng câu của máy chủ.
+		this.serverMessage =
+			CENTER_ACCESS_ERROR_MESSAGES[options?.code as CenterAccessErrorCode] ??
+			options?.reason;
 	}
 }
 
