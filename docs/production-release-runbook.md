@@ -6,7 +6,7 @@ values** — only secret names, owners, and rotation paths.
 
 ## Topology — single source of truth
 
-The production topology is `APP_DOMAIN=msmy.io.vn`: `msmy.io.vn` (+ `www.`, teacher profile), `lms.<domain>` (unified LMS gateway serving `/login`, `/teacher`, `/student`, `/platform`, `/pay/:token`, with legacy 301 aliases `app.<domain>`, `student.<domain>`, `admin.<domain>`) + `api.<domain>` (API). Landing gets no custom domain on prod (the apex belongs to the profile). The former prod apex `teacheros.io.vn` now hosts staging only. It is
+The production topology is `APP_DOMAIN=msmy.io.vn`: `msmy.io.vn` (+ `www.`, teacher profile), `lms.<domain>` (unified LMS gateway serving `/login`, `/teacher`, `/admin`, `/student`, `/platform`, `/pay/:token`, with legacy 301 aliases `app.<domain>`, `student.<domain>`, `admin.<domain>`) + `api.<domain>` (API). Landing gets no custom domain on prod (the apex belongs to the profile). The former prod apex `teacheros.io.vn` now hosts staging only. It is
 **encoded in runtime configuration, not in this document**: the deploy-time
 variable `APP_DOMAIN` (bare lowercase domain) derives every URL below via
 `packages/infra/src/topology.ts`, wired in `packages/infra/alchemy.run.ts`.
@@ -17,9 +17,9 @@ environment — never editing this runbook.
 | --- | --- | --- |
 | Landing origin | `https://<domain>` (+ `https://www.<domain>`) on staging; none on prod (workers.dev only) | Website.StaticSite `domain: { name: landingHost, aliases: landingAliases }`, skipped when `landingHost` is undefined |
 | Profile origin | `https://msmy.io.vn` (+ `https://www.msmy.io.vn`) on prod (`APP_DOMAIN=msmy.io.vn`), `https://profile.<domain>` elsewhere | Website.StaticSite (`profile`) `domain: { name: profileHost, aliases: profileAliases }` from `packages/infra/src/topology.ts` (#536) |
-| Unified LMS origin | `https://lms.<domain>` (`/login`, `/forgot-password`, `/reset-password`, `/verify-email`, `/pay/:token`, `/teacher/*`, `/student/*`, `/platform/*`) | Single Website.Vite (`lms`) `domain: { name: lmsHost, aliases: lmsAliases }` from `packages/infra/src/topology.ts` |
+| Unified LMS origin | `https://lms.<domain>` (`/login`, `/forgot-password`, `/reset-password`, `/verify-email`, `/pay/:token`, `/teacher/*`, `/admin/*`, `/student/*`, `/platform/*`) | Single Website.Vite (`lms`) `domain: { name: lmsHost, aliases: lmsAliases }` from `packages/infra/src/topology.ts` |
 | Legacy 301 aliases | `app.<domain>` → `https://lms.<domain>/teacher/*` (`/pay/*` and unified auth routes keep path; `/sw.js` and `/registerSW.js` serve 200 JS self-heal stubs in place); `student.<domain>` → `https://lms.<domain>/student/*`; `admin.<domain>` → `https://lms.<domain>/platform/*` | `lmsAliases` attached to Website.Vite (`lms`) + `apps/lms/src/legacy-redirect.ts` |
-| Portal URLs | Teacher: `https://lms.<domain>/teacher` · Student: `https://lms.<domain>/student` · Admin: `https://lms.<domain>/platform` | `teacherUrl`, `studentPortalUrl`, `adminUrl` in `packages/infra/src/topology.ts` |
+| Portal URLs | Teacher: `https://lms.<domain>/teacher` · Center owner: `https://lms.<domain>/admin` · Student: `https://lms.<domain>/student` · Admin: `https://lms.<domain>/platform` | `teacherUrl`, `centerUrl`, `studentPortalUrl`, `adminUrl` in `packages/infra/src/topology.ts` |
 | API origin | `https://api.<domain>` | Worker `domain: api.<APP_DOMAIN>` |
 | `CORS_ORIGIN` (server binding) | `https://lms.<domain>` | default derived from `APP_DOMAIN`; an explicit value missing `lmsOrigin` fails the run |
 | `STUDENT_ORIGINS` (server binding) | `https://lms.<domain>` | default derived from `APP_DOMAIN`; an explicit value missing `lmsOrigin` fails the run |
@@ -388,6 +388,13 @@ them, `/admin` works at once, because the new build sends its redirects to
 `/platform` with `Cache-Control: no-store` and browsers keep no copy. Links and
 open tabs under `/platform` show the LMS "not found" page: open `/admin` (or
 `/login`) instead. Going forward again needs no action.
+
+**Center owner's portal (`/admin`).** It is a second build of `apps/web` and is
+switched per center in the database, so going back needs no deploy: open the
+center in `/platform/centers` and choose "Tắt khu chủ trung tâm". Owners return
+to `/teacher` at their next page load with the same rights and data. Going back
+to a build without this portal needs no change either: `/admin` leads teachers
+to `/teacher` there, and the switch has no effect.
 
 **Teacher interface (`/platform/teacher-ui`).** The simple interface is switched
 per account in the database, so going back needs no deploy: switch the teacher
@@ -978,7 +985,7 @@ Tuition transfer matching (#320) uses standard SePay (`my.sepay.vn`) instead of 
 Cổng quản trị Cô Mỹ Dạy Tiếng Anh (`apps/admin`) được mount tại
 `https://lms.<domain>/platform` (staging: `https://lms.staging.teacheros.io.vn/platform`;
 domain cũ `https://admin.<domain>` trả 301 sang `https://lms.<domain>/platform`;
-địa chỉ cũ `https://lms.<domain>/admin/*` trả 302 sang cùng đường dẫn dưới `/platform`;
+link cũ tới các trang của cổng quản trị dưới `https://lms.<domain>/admin/*` trả 302 sang cùng đường dẫn dưới `/platform`, danh sách ở `FORMER_CONSOLE_ROUTE_OWNERS` trong `apps/lms/src/routes-matcher.ts`; phần còn lại của `/admin` là khu chủ trung tâm;
 dev cục bộ đi qua unified LMS port 8001 hoặc riêng 8004) và API của nó nằm ở `/api/admin` trên Worker API,
 ngoài kernel tree.
 
