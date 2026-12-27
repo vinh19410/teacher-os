@@ -680,6 +680,24 @@ try {
 					ownerId,
 				],
 			},
+			// Một biểu mẫu của trung tâm và một biểu mẫu nền tảng để sao chép.
+			...[
+				{ formOrgId: orgId, title: "Khảo sát sau buổi 3" },
+				{ formOrgId: null, title: "Khảo sát giữa khóa" },
+			].map(({ formOrgId, title }) => ({
+				sql: `INSERT INTO feedback_form (id, org_id, title, description, status, question_count,
+						created_by_user_id, created_by_email, updated_by_user_id, updated_by_email)
+					VALUES (?, ?, ?, 'Câu trả lời giúp lớp học tốt hơn.', 'active', 4, ?, ?, ?, ?)`,
+				args: [
+					crypto.randomUUID(),
+					formOrgId,
+					title,
+					ownerId,
+					ownerEmail,
+					ownerId,
+					ownerEmail,
+				],
+			})),
 		],
 		"write",
 	);
