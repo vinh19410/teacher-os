@@ -42,6 +42,8 @@ async function finishElsewhere(
 	request: Parameters<typeof afterTheWait>[0],
 	name: string,
 	done: RegExp,
+	/** Việc phải làm giữa lần bấm Hoàn tất và lúc xong. */
+	stopped?: (admin: Page) => Promise<void>,
 ): Promise<Page> {
 	const admin = await openMerges(browser);
 	await afterTheWait(request, async () => {
@@ -52,6 +54,7 @@ async function finishElsewhere(
 		await expect(finish).toBeEnabled();
 		await checkViewports(admin, name);
 		await finish.click();
+		await stopped?.(admin);
 		await expect(admin.getByText(done)).toBeVisible();
 	});
 	await expect(admin.getByTestId("locked-merge")).toHaveCount(0);
@@ -75,12 +78,16 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		});
 		const sourceOrgId = await seedMergeSource(unique("Lớp riêng"));
 		const teacherName = unique("Cô Hoa");
-		const { page: teacher } = await signedInPage(browser, request, {
-			role: "teacher",
-			orgId: sourceOrgId,
-			memberRole: "teacher",
-			name: teacherName,
-		});
+		const { page: teacher, userId: teacherId } = await signedInPage(
+			browser,
+			request,
+			{
+				role: "teacher",
+				orgId: sourceOrgId,
+				memberRole: "teacher",
+				name: teacherName,
+			},
+		);
 
 		// Một học viên đã có hồ sơ ở cả hai nơi, một học viên chỉ học với cô giáo.
 		const className = unique("IELTS tối");
@@ -100,15 +107,17 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 			essay: "Some people think that studying online is better.",
 			submittedAtMs: Date.now() - 60 * 60_000,
 		});
-		await seedQuizFixture({
+		const centerClass = unique("Lớp của trung tâm");
+		const center = await seedQuizFixture({
 			orgId: targetOrgId,
 			orgName: "",
-			className: unique("Lớp của trung tâm"),
+			className: centerClass,
 			studentName: "Minh Trần",
 			studentEmail: sharedEmail,
 			prompts: [],
 		});
 		const minhId = crypto.randomUUID();
+		const deletedCommentId = crypto.randomUUID();
 		await writeDb([
 			{
 				sql: "INSERT INTO student (id, org_id, name, email) VALUES (?, ?, ?, ?)",
@@ -117,6 +126,23 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 			{
 				sql: "INSERT INTO enrollment (id, org_id, class_id, student_id, status) VALUES (?, ?, ?, ?, 'active')",
 				args: [crypto.randomUUID(), sourceOrgId, classId, minhId],
+			},
+			...[deletedCommentId, crypto.randomUUID()].map((id) => ({
+				sql: "INSERT INTO comment_bank (id, org_id, operation_id, text) VALUES (?, ?, ?, 'Cần thêm ví dụ.')",
+				args: [id, sourceOrgId, id],
+			})),
+			{
+				sql: "INSERT INTO invoice (id, org_id, student_id, enrollment_id, amount, type) SELECT ?, org_id, student_id, id, 900000, 'Học phí' FROM enrollment WHERE student_id = ?",
+				args: [crypto.randomUUID(), studentId],
+			},
+			{
+				sql: "INSERT INTO mcp_token (id, org_id, user_id, name, token_prefix, token_hash) VALUES (?, ?, ?, 'Claude', 'e2e', ?)",
+				args: [
+					crypto.randomUUID(),
+					sourceOrgId,
+					teacherId,
+					crypto.randomUUID(),
+				],
 			},
 		]);
 
@@ -169,11 +195,35 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		await expect(feedback).toHaveValue(comment);
 		await checkViewports(teacher, "write-refused");
 
+		// Trung tâm xóa một nhận xét mẫu vừa chuyển sang trong lúc chờ.
+		await writeDb([
+			{
+				sql: "DELETE FROM comment_bank WHERE id = ?",
+				args: [deletedCommentId],
+			},
+		]);
 		const second = await finishElsewhere(
 			browser,
 			request,
 			"merge-to-verify",
 			/Đã gộp xong/,
+			async (page) => {
+				const changed = page
+					.getByTestId("locked-merge")
+					.getByTestId("merge-changed");
+				await expect(changed).toContainText(
+					"Số dòng khác lúc vừa chuyển: Nhận xét mẫu",
+				);
+				await expect(changed).toContainText("1 dòng");
+				await expect(page.getByTestId("merge-damaged")).toHaveCount(0);
+				const accept = changed.getByRole("button", {
+					name: "Xác nhận và hoàn tất",
+				});
+				await expect(accept).toBeDisabled();
+				await changed.getByRole("checkbox").check();
+				await checkViewports(page, "merge-changed-while-waiting");
+				await accept.click();
+			},
 		);
 		const merged = second.getByTestId("merge-card").filter({
 			hasText: teacherName,
@@ -189,15 +239,53 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		await owner.goto(`${CENTER_BASE_URL}/classes`);
 		await expect(owner.getByText(className).first()).toBeVisible();
 
+		// Sau khi gộp: một học viên mới vào lớp, một học viên cũ học thêm lớp khác.
+		const newStudent = unique("Lan");
+		const newStudentId = crypto.randomUUID();
+		const crossedId = crypto.randomUUID();
+		await writeDb([
+			{
+				sql: "INSERT INTO student (id, org_id, name) VALUES (?, ?, ?)",
+				args: [newStudentId, targetOrgId, newStudent],
+			},
+			{
+				sql: "INSERT INTO enrollment (id, org_id, class_id, student_id, status) VALUES (?, ?, ?, ?, 'active')",
+				args: [crypto.randomUUID(), targetOrgId, classId, newStudentId],
+			},
+			{
+				sql: "INSERT INTO enrollment (id, org_id, class_id, student_id, status) VALUES (?, ?, ?, ?, 'active')",
+				args: [crossedId, targetOrgId, center.classId, studentId],
+			},
+		]);
 		await merged.getByRole("button", { name: "Hoàn tác" }).click();
 		const undo = second.getByRole("dialog");
+		await expect(undo).toContainText("Chưa hoàn tác được");
+		await expect(undo).toContainText("Học viên đang học ở cả hai bên");
+		await expect(undo).toContainText(`${className}: về cùng giáo viên`);
+		await expect(undo).toContainText(`${centerClass}: ở lại trung tâm`);
+		await checkViewports(second, "undo-both-places");
+		await writeDb([
+			{
+				sql: "UPDATE enrollment SET status = 'removed' WHERE id = ?",
+				args: [crossedId],
+			},
+		]);
+		await undo.getByRole("button", { name: "Kiểm tra lại" }).click();
+
 		await expect(undo).toContainText(`Trả dữ liệu về cho ${teacherName}?`);
+		await expect(undo).toContainText("1 kết nối ứng dụng AI (MCP) đã tắt");
+		await expect(undo).toContainText("Học viên mới rời trung tâm (1)");
+		await expect(undo).toContainText(newStudent);
+		await expect(undo).toContainText("còn 900.000 đ");
 		await checkViewports(second, "undo-confirm");
 		await undo.getByRole("button", { name: "Hoàn tác" }).click();
 		await expect(second.getByTestId("locked-merge")).toContainText(
 			"Dữ liệu đã trả về nơi cũ, chưa đối chiếu.",
 		);
 		await checkViewports(second, "undo-waiting");
+		await expect(second.getByTestId("undone-limits")).toContainText(
+			"phải tạo kết nối mới",
+		);
 		await second.context().close();
 
 		await finishElsewhere(
