@@ -1,5 +1,11 @@
 /** Gộp một giáo viên vào trung tâm từ màn hình quản trị rồi trả về như cũ. */
-import { type Browser, expect, type Page, test } from "@playwright/test";
+import {
+	type Browser,
+	expect,
+	type Locator,
+	type Page,
+	test,
+} from "@playwright/test";
 import { adminSignInViaUi, ensureAdminAccount } from "./helpers";
 import {
 	checkViewports,
@@ -37,6 +43,17 @@ async function openMerges(browser: Browser): Promise<Page> {
 		}),
 	).toBeVisible();
 	return page;
+}
+
+/** Trên điện thoại, cột cuối của bảng phải thấy được mà không cần cuộn ngang. */
+async function fitsOnPhone(page: Page, table: Locator): Promise<void> {
+	const before = page.viewportSize();
+	await page.setViewportSize({ width: 375, height: 812 });
+	const hidden = await table.evaluate(
+		(el) => el.scrollWidth - (el.parentElement?.clientWidth ?? 0),
+	);
+	expect(hidden).toBeLessThanOrEqual(0);
+	if (before) await page.setViewportSize(before);
 }
 
 /** Chờ hết giờ rồi bấm Hoàn tất ở một máy khác với máy đã bắt đầu. */
@@ -122,6 +139,7 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		const minhId = crypto.randomUUID();
 		const deletedEventId = crypto.randomUUID();
 		const invoiceId = crypto.randomUUID();
+		const otherInvoiceId = crypto.randomUUID();
 		await writeDb([
 			{
 				sql: "INSERT INTO student (id, org_id, name, email) VALUES (?, ?, ?, ?)",
@@ -135,7 +153,7 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 				sql: "INSERT INTO org_event (id, org_id, title, date, start_time, end_time, created_by_user_id) VALUES (?, ?, 'Họp phụ huynh', '2027-01-10', '09:00', '10:00', ?)",
 				args: [id, sourceOrgId, teacherId],
 			})),
-			...[invoiceId, crypto.randomUUID()].map((id) => ({
+			...[invoiceId, otherInvoiceId].map((id) => ({
 				sql: "INSERT INTO invoice (id, org_id, student_id, enrollment_id, amount, type) SELECT ?, org_id, student_id, id, 900000, 'Học phí' FROM enrollment WHERE student_id = ?",
 				args: [id, studentId],
 			})),
@@ -204,11 +222,17 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		await expect(feedback).toHaveValue(comment);
 		await checkViewports(teacher, "write-refused");
 
-		// Trong lúc chờ, trung tâm xóa một sự kiện vừa chuyển sang. Một hóa đơn mang dấu
+		const setAmount = (id: string, amount: number) => ({
+			sql: "UPDATE invoice SET amount = ? WHERE id = ?",
+			args: [amount, id],
+		});
+		// Trong lúc chờ, trung tâm xóa một sự kiện vừa chuyển sang và sửa tiền hai hóa đơn. Một hóa đơn mang dấu
 		// đã thu mà chưa có khoản thu nào; tiền của nó đã vào ngân hàng nhưng chưa gán.
 		const transferId = crypto.randomUUID();
 		await writeDb([
 			{ sql: "DELETE FROM org_event WHERE id = ?", args: [deletedEventId] },
+			setAmount(invoiceId, 1_000_000),
+			setAmount(otherInvoiceId, 800_000),
 			{
 				sql: "UPDATE invoice SET status = 'paid' WHERE id = ?",
 				args: [invoiceId],
@@ -229,10 +253,12 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 				const damaged = card.getByTestId("merge-damaged");
 				await expect(damaged).toContainText("1 hóa đơn");
 				await expect(damaged).toContainText("mục Giao dịch chưa khớp");
+				await expect(damaged).toContainText("2 hóa đơn có tăng có giảm");
 				await expect(
 					card.getByTestId("merge-changed").getByRole("checkbox"),
 				).toHaveCount(0);
 				await checkViewports(page, "merge-paid-while-waiting");
+				await fitsOnPhone(page, damaged.getByRole("table"));
 				await card
 					.getByRole("button", { name: "Mở khóa khi chưa đối chiếu…" })
 					.click();
@@ -288,6 +314,10 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 			.click();
 		await expect(releasing.locator("li:focus")).toContainText(teacherName);
 
+		await writeDb([
+			setAmount(invoiceId, 900_000),
+			setAmount(otherInvoiceId, 900_000),
+		]);
 		// Chủ trung tâm gán khoản tiền vào hóa đơn, đúng như cách xử lý đã hiện.
 		await owner.goto(`${CENTER_BASE_URL}/tuition`);
 		await owner
