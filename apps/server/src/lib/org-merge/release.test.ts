@@ -508,6 +508,8 @@ describe("damage while the teacher is locked at home", () => {
 		...one,
 		acceptable: true,
 		seen: expect.any(String),
+		// Dòng đã bị xóa thì không còn tên để nêu.
+		...(one.check === BANK ? { examples: ["Số tài khoản"] } : {}),
 	}));
 
 	/** Các lần mở khóa, và cách bắt đầu hoàn tác. */
@@ -572,6 +574,7 @@ describe("damage while the teacher is locked at home", () => {
 					direction: "fewer",
 					acceptable: true,
 					seen: expect.any(String),
+					examples: [expect.stringMatching(/^\S.* \(.+\)$/)],
 				},
 			]);
 			const seenBefore = JSON.parse((await batchOf(id)).countsJson).refused

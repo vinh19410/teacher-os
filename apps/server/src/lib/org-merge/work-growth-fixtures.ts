@@ -439,6 +439,18 @@ export async function workAtCenter(
 	]);
 }
 
+/** Người của trung tâm tự đổi những ô mà bước đối chiếu theo dõi, hoặc đổi lại. */
+export async function changeWatchedCells(
+	h: MergeHarness,
+	change: "off" | "on",
+): Promise<void> {
+	const off = change === "off";
+	await h.client.migrate([
+		`UPDATE enrollment AS t SET status = '${off ? "removed" : "active"}' WHERE ${rowsLike("enrollment", `${HOME}s`)} AND t.status = '${off ? "active" : "removed"}'`,
+		`UPDATE feedback_trigger_rule AS t SET enabled = ${off ? 0 : 1} WHERE ${rowsLike("feedback_trigger_rule", `${HOME}s`)} AND t.enabled = ${off ? 1 : 0}`,
+	]);
+}
+
 /** Trong lúc chờ đối chiếu lần hoàn tác: yêu cầu cũ còn ghi vào trung tâm. */
 export async function writeLateAtCenter(
 	h: MergeHarness,

@@ -18,6 +18,11 @@ export interface FoundDifference
 	rowsBehind?: SQL;
 	/** Lúc này họ có thể đã đổi, nên xác nhận được. Chỉ dùng cùng `rowsBehind`. */
 	acceptable?: boolean;
+	/**
+	 * Nhãn của vài dòng trong `rowsBehind`. Chỉ được đọc đúng các dòng đó theo khóa
+	 * chính, nên không phụ thuộc số dòng của trung tâm.
+	 */
+	examplesOf?(db: Db, rowIds: readonly string[]): Promise<string[]>;
 }
 
 /** Một chỗ lệch không xác nhận được, lưu trong lô; `seen` như trong hợp đồng API. */
@@ -40,6 +45,8 @@ const refusedByStageSchema = z.object({
 const REFUSED_MAX = 100;
 
 const PAGE = 5_000;
+const EXAMPLES = 5;
+const EXAMPLE_LENGTH = 120;
 
 async function sha256(text: string): Promise<string> {
 	const digest = await crypto.subtle.digest(
@@ -51,10 +58,17 @@ async function sha256(text: string): Promise<string> {
 	).join("");
 }
 
-/** Dấu của một danh sách dòng: thêm, bớt hay thay một dòng thì dấu khác đi. */
-async function fingerprint(db: Db, rowsBehind: SQL): Promise<string> {
+/**
+ * Dấu của một danh sách dòng: thêm, bớt hay thay một dòng thì dấu khác đi. Kèm vài
+ * dòng đầu để làm ví dụ.
+ */
+async function fingerprint(
+	db: Db,
+	rowsBehind: SQL,
+): Promise<{ seen: string; first: string[] }> {
 	let seen = "";
 	let last = "";
+	let first: string[] | undefined;
 	for (;;) {
 		const page = await db
 			.select({ id: sql<string>`behind.id` })
@@ -62,11 +76,25 @@ async function fingerprint(db: Db, rowsBehind: SQL): Promise<string> {
 			.where(sql`behind.id > ${last}`)
 			.orderBy(sql`behind.id`)
 			.limit(PAGE);
-		seen = await sha256(seen + JSON.stringify(page.map(({ id }) => id)));
+		const ids = page.map(({ id }) => id);
+		first ??= ids.slice(0, EXAMPLES);
+		seen = await sha256(seen + JSON.stringify(ids));
 		const end = page.at(-1);
-		if (!end || page.length < PAGE) return seen;
+		if (!end || page.length < PAGE) return { seen, first };
 		last = end.id;
 	}
+}
+
+async function readExamples(
+	db: Db,
+	{ examplesOf }: FoundDifference,
+	rowIds: readonly string[],
+): Promise<{ examples?: string[] }> {
+	if (!examplesOf || rowIds.length === 0) return {};
+	const examples = (await examplesOf(db, rowIds))
+		.map((label) => label.trim().slice(0, EXAMPLE_LENGTH))
+		.filter((label) => label !== "");
+	return examples.length > 0 ? { examples } : {};
 }
 
 export interface Settlement {
@@ -96,21 +124,29 @@ export async function settle(
 	const differences: OrgMergeDifference[] = [];
 	const confirmed: OrgMergeAcceptedChange[] = [];
 	const refused: RefusedDifference[] = [];
-	for (const { rowsBehind, acceptable, check, rows, direction } of found) {
+	for (const one of found) {
+		const { rowsBehind, acceptable, check, rows, direction } = one;
 		if (!rowsBehind) {
 			differences.push({ check, rows, direction });
 			refused.push({ check, rows });
 			continue;
 		}
-		const seen = await fingerprint(db, rowsBehind);
-		const isSame = (one: RefusedDifference) =>
-			one.check === check && one.rows === rows && one.seen === seen;
+		const { seen, first } = await fingerprint(db, rowsBehind);
+		const isSame = (other: RefusedDifference) =>
+			other.check === check && other.rows === rows && other.seen === seen;
 		if (!acceptable || refusedBefore.some(isSame)) {
 			differences.push({ check, rows, direction });
 			refused.push({ check, rows, seen });
 			continue;
 		}
-		differences.push({ check, rows, direction, acceptable: true, seen });
+		differences.push({
+			check,
+			rows,
+			direction,
+			acceptable: true,
+			seen,
+			...(await readExamples(db, one, first)),
+		});
 		if (accepted.some(isSame)) confirmed.push({ check, rows, seen });
 	}
 	return {

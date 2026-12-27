@@ -580,6 +580,14 @@ export async function countRowsNotReturned(
 	})).filter(({ rows }) => rows > 0);
 }
 
+/** Các ô của liên kết ngân hàng phải trở về như trước khi gộp, và tên để hiện. */
+const BANK_CELLS: Readonly<Record<string, string>> = {
+	status: "Trạng thái liên kết",
+	account_number: "Số tài khoản",
+	va_code: "Mã tài khoản ảo",
+	past_bank_account_xids: "Danh sách tài khoản cũ",
+};
+
 export async function verifySplit(
 	db: Db,
 	batch: MergeBatch,
@@ -594,12 +602,10 @@ export async function verifySplit(
 	const metrics = metricsOf(ctx, "split");
 	const { added } = await readBankReturn(db, batchId, targetOrgId);
 	const changedBankCells = sql.join(
-		["status", "account_number", "va_code", "past_bank_account_xids"].map(
-			(field) => {
-				const now = sql`(SELECT l.${sql.identifier(field)} FROM org_bank_link l WHERE l.org_id = ${sourceOrgId})`;
-				return sql`SELECT ${literal(field)} || '=' || coalesce(${now}, '') AS id WHERE ${inLedger(batchId, "org_bank_link", sql`${sourceOrgId}`, field)} AND ${now} IS NOT ${ledgerValue(batchId, "org_bank_link", sql`${sourceOrgId}`, field, "old_value")}`;
-			},
-		),
+		Object.keys(BANK_CELLS).map((field) => {
+			const now = sql`(SELECT l.${sql.identifier(field)} FROM org_bank_link l WHERE l.org_id = ${sourceOrgId})`;
+			return sql`SELECT ${literal(field)} || '=' || coalesce(${now}, '') AS id WHERE ${inLedger(batchId, "org_bank_link", sql`${sourceOrgId}`, field)} AND ${now} IS NOT ${ledgerValue(batchId, "org_bank_link", sql`${sourceOrgId}`, field, "old_value")}`;
+		}),
 		sql` UNION ALL `,
 	);
 	const values = await readScalars(db, {
@@ -677,6 +683,10 @@ export async function verifySplit(
 							...difference,
 							rowsBehind: changedBankCells,
 							acceptable: isInUse(ctx, "split"),
+							examplesOf: async (_db: Db, rowIds: readonly string[]) =>
+								rowIds.map(
+									(id) => BANK_CELLS[id.slice(0, id.indexOf("="))] ?? "",
+								),
 						}
 					: difference,
 			),

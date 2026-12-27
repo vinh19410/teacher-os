@@ -10,6 +10,7 @@ import {
 import { releaseStep, resumeStep } from "./release";
 import { checkRollback } from "./rollback-run";
 import {
+	changeWatchedCells,
 	seedForGrowth,
 	workAtCenter,
 	writeLateAtCenter,
@@ -85,6 +86,24 @@ async function measure(size: number, withPairs: boolean): Promise<Measured[]> {
 		h.clock.now += SETTLE_MS;
 	};
 	await release("merge");
+	// Một lần đối chiếu thấy lệch ở nhiều dòng, và nêu vài dòng làm ví dụ.
+	await changeWatchedCells(h, "off");
+	await step("finish-refused", async () => {
+		const result = await finishStep(h.db, batchId, at());
+		const named =
+			"verification" in result
+				? result.verification.differences.map((one) => [
+						one.check,
+						one.examples?.length,
+					])
+				: [];
+		expect(named).toEqual([
+			["students:active", 5],
+			["surveys:enabled-rules", 5],
+		]);
+		return { ok: true };
+	});
+	await changeWatchedCells(h, "on");
 	await step("finish", () => finishStep(h.db, batchId, at()));
 	await workAtCenter(h, size);
 	const { checkId, report } = await step("undo-check", () =>

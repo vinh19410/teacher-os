@@ -539,6 +539,11 @@ export interface OrgMergeDifference {
 	 * nguyên vẹn trong `acceptedChanges`; các dòng đó khác đi thì dấu cũng khác.
 	 */
 	seen?: string;
+	/**
+	 * Tối đa 5 dòng làm ví dụ, để người duyệt biết phải hỏi ai. Có tên học viên, nên chỉ
+	 * hiện trên màn hình. Vắng mặt khi không nêu được, ví dụ khi dòng đã bị xóa.
+	 */
+	examples?: string[];
 }
 
 /** Dòng ghi muộn chưa chuyển được. `ids` có tối đa 10 mã, để tra trong dữ liệu. */

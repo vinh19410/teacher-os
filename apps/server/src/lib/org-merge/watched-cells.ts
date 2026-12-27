@@ -29,7 +29,12 @@ interface WatchedCell {
 	wrong?: "more" | "fewer";
 	/** Người dùng của nơi nhận tự đổi được trong lúc chờ; xem `isInUse`. */
 	byCenter?: boolean;
+	/** Tên để người duyệt nhận ra dòng, viết với tên thật của bảng. */
+	label?: SQL<string>;
 }
+
+const inClass = (table: string): SQL =>
+	sql`coalesce(' (' || (SELECT k.name FROM class k WHERE k.id = ${tableName(table)}.class_id) || ')', '')`;
 
 /** Hóa đơn có số đã thu hoặc trạng thái không khớp các giao dịch đã khớp. */
 export const paymentIsWrong = sql`(paid_amount <> ${LEDGER_SUM} OR (status <> 'paid' AND amount > 0 AND ${LEDGER_SUM} >= amount))`;
@@ -63,11 +68,13 @@ const WATCHED: Readonly<Record<string, WatchedCell>> = {
 		table: "enrollment",
 		value: sql`(status <> 'removed')`,
 		byCenter: true,
+		label: sql`(SELECT s.name FROM student s WHERE s.id = enrollment.student_id) || ${inClass("enrollment")}`,
 	},
 	"surveys:enabled-rules": {
 		table: "feedback_trigger_rule",
 		value: sql`enabled`,
 		byCenter: true,
+		label: sql`(SELECT f.title FROM feedback_form f WHERE f.id = feedback_trigger_rule.form_id) || ${inClass("feedback_trigger_rule")}`,
 	},
 };
 
@@ -118,6 +125,25 @@ export const watchedCellQueries = (
 		]),
 	);
 
+/** `rowIds` có dạng `mã=giá trị` như trong `rowsBehind`. */
+async function readLabels(
+	db: Db,
+	{ table, label }: WatchedCell,
+	rowIds: readonly string[],
+): Promise<string[]> {
+	if (!label) return [];
+	const t = tableName(table);
+	const ids = rowIds.map((id) => id.slice(0, id.lastIndexOf("=")));
+	const rows = await db
+		.select({ label: sql<string | null>`${label}` })
+		.from(sql`${t}`)
+		.where(
+			sql`${t}.id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+		)
+		.orderBy(sql`${t}.id`);
+	return rows.map((row) => row.label ?? "");
+}
+
 export function watchedCellDifferences(
 	input: IntegrityScope,
 	stage: Stage,
@@ -136,6 +162,8 @@ export function watchedCellDifferences(
 					? {
 							rowsBehind: sql`SELECT note.row_id || '=' || ${cell.value} AS id ${changedRows(input, stage, name, cell)}`,
 							acceptable: isInUse(input, stage),
+							examplesOf: (db: Db, rowIds: readonly string[]) =>
+								readLabels(db, cell, rowIds),
 						}
 					: {}),
 			},

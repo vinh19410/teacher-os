@@ -571,6 +571,47 @@ describe("a run that died", () => {
 		).toMatchObject({ phase: "merged", teacherLocked: false });
 	});
 
+	test("names a few rows for the admin who has to ask, not for the log", async () => {
+		const names = Array.from({ length: 7 }, (_, i) => `Học viên ví dụ ${i}`);
+		await h.db
+			.insert(schema.student)
+			.values(
+				names.map((name, i) => ({ id: `example-${i}`, orgId: SOURCE, name })),
+			);
+		await h.db.insert(schema.enrollment).values(
+			names.map((_, i) => ({
+				id: `example-${i}`,
+				orgId: SOURCE,
+				studentId: `example-${i}`,
+				classId: CLASS,
+			})),
+		);
+		const batchId = await checked();
+		await ok("apply", { batchId });
+		h.clock.now += SETTLE_MS;
+		const remove = (count: number) =>
+			h.client.execute(
+				`UPDATE enrollment SET status = CASE WHEN CAST(substr(id, 9) AS INTEGER) < ${count} THEN 'removed' ELSE 'active' END WHERE id LIKE 'example-%'`,
+			);
+		const examples = async () => {
+			const { differences = [] } = await refused("finish", { batchId });
+			expect(differences.map(({ check }) => check)).toEqual([
+				"students:active",
+			]);
+			return differences[0]?.examples;
+		};
+		await remove(2);
+		expect(await examples()).toEqual([
+			"Học viên ví dụ 0 (Lớp tối thứ Hai)",
+			"Học viên ví dụ 1 (Lớp tối thứ Hai)",
+		]);
+		await remove(7);
+		expect(await examples()).toHaveLength(5);
+		expect(logs.join("\n")).not.toContain("ví dụ");
+		const [batch] = await h.db.select().from(schema.orgMergeBatch);
+		expect(JSON.stringify(batch)).not.toContain("ví dụ");
+	});
+
 	test("a late row that cannot follow is named to the admin, not to the log", async () => {
 		const batchId = await merged();
 		await ok("undo", undoBody(await undoCheck(batchId)));

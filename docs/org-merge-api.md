@@ -177,6 +177,11 @@ with `{ check, rows, seen }` of every entry in `acceptedChanges`.
   complete list again, also the entries whose confirmation matched, with fresh
   `seen` values. Ask for all of them again: nothing is remembered between calls.
 - An entry for a difference that is gone is ignored.
+- `examples` names at most five of the rows, so that the admin knows whom to ask:
+  students with their class for `students:active`, survey forms with their class for
+  `surveys:enabled-rules`, and the changed fields for `bank:sourceLink`. It is absent
+  when nothing can be named, which is always so for `rows:*`: those rows are gone.
+  It can hold names, is never logged or stored, and is not part of the confirmation.
 - A difference without `acceptable` is damage and cannot be accepted. That holds
   for everything about payments, invoices and students, and after a take-back for
   everything except recordings that students deleted, unless the teacher was
