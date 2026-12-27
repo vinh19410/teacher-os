@@ -480,9 +480,11 @@ teacher. It locks nobody and moves nothing.
    student has an open attempt or has just submitted one.
 5. The teacher's MCP tokens are revoked for good. Taking the merge back does not
    return them; the teacher creates new ones.
-6. Tell the center what to leave alone until `finish`: do not mark invoices as
-   paid by hand, do not change or cancel invoices, and do not give the teacher's
-   classes to somebody else. Each of these stops `finish`.
+6. Tell the center what to leave alone until `finish`: do not use "Đã nhận" on an
+   invoice, which marks it as paid and cannot be undone in the app, and do not
+   give the teacher's classes to somebody else. Each of these stops `finish`. To
+   note money that came in, use "Thu học phí": it records a payment and does not
+   stop `finish`.
 7. Choose the hour. Scheduled jobs do not read the write lock. Avoid 05:50 to
    06:20 Vietnam time, when the daily homework reminder runs, and Saturday, when
    the weekly reports go out. The jobs that run every ten minutes are short, and
@@ -556,8 +558,7 @@ other way out passes the check. If `finish` answers `VERIFICATION_FAILED`, its
 those rows, or after a merge take it back, and call `finish` again. A difference
 marked `acceptable` may be the work of the center itself, for example an owner who
 deleted an assignment during the wait: ask them, then accept it. Money is never
-acceptable. `money:paid-without-payment` means that somebody marked an invoice as
-paid during the wait: set its status back, or after a merge take it back.
+acceptable.
 `people:classesWithoutTeacher` after a merge, and `CLASS_HAS_OTHER_TEACHER` when
 taking back, mean that a class was given to another teacher: assign it to the
 merged teacher again, and before taking back remove the other one.
@@ -568,6 +569,24 @@ through the app, and call `finish` again. Never delete
 the row in `user_write_lock` or change `org_merge_batch.status` by hand: the
 teacher could then write into half-moved data, and later steps would trust a
 check that never passed.
+
+### An invoice was marked as paid during the wait
+
+`finish` answers `money:paid-without-payment`. It cannot be accepted: "Đã nhận"
+leaves no time and no name, so the check cannot tell it from damage. The app has
+no way to set the status back. What works:
+
+1. **The money came through the bank.** The invoice still has an open amount, so
+   it is in the list of invoices at "Giao dịch chưa khớp" on the tuition page.
+   The center matches the payment to it there. When the payments cover the
+   amount, call `finish` again.
+2. **There is no such payment** (cash, or marked by mistake). After a merge, take
+   the merge back. The invoice returns to the teacher's own workspace still marked
+   as paid; the later merge treats that as the state from before and does not
+   stop. While taking back this cannot happen through the app, because nobody can
+   write in the teacher's workspace.
+
+Do not change the invoice in D1 by hand.
 
 ### Taking back stops with a list
 

@@ -93,8 +93,15 @@ for `OUTCOME_UNKNOWN`, 409 for the rest. An invalid body answers 400 without a
 
 `differences` is always the complete current list. Each entry has `check`, `rows`
 and `direction`: `more` or `fewer` than when the data moved, or `changed` when the
-rows are in a wrong state or changed both ways. For a `money:*` check `rows` is
-the number of invoices or payments that changed, never an amount.
+rows are in a wrong state or changed both ways. `rows` is always positive, and its
+unit depends on the check:
+
+| `check` | `rows` counts |
+| --- | --- |
+| `total:invoiceAmount`, `total:transactionAmount` | money, in VND |
+| `money:wallet-source`, `money:wallet-center` | credits in the wallet |
+| every other `money:*` | invoices or payments |
+| everything else | rows |
 
 An entry with `acceptable: true` can come from people of the center who deleted or
 edited something during the wait. It also has `seen`, a fingerprint of exactly the
@@ -109,6 +116,10 @@ with `{ check, rows, seen }` of every entry in `acceptedChanges`.
 - A difference without `acceptable` is damage and cannot be accepted. That holds
   for everything about payments, invoices and students, and after a take-back for
   everything except recordings that students deleted.
+- That includes `money:paid-without-payment`, an invoice marked as paid by hand
+  during the wait. Marking writes only the status and the method, not who did it
+  or when, so the check cannot tell it from damage. The way out is in
+  [the runbook](production-release-runbook.md#an-invoice-was-marked-as-paid-during-the-wait).
 - The accepted entries of the merge and of the take-back are both kept with the
   batch.
 

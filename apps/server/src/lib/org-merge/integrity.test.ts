@@ -339,6 +339,84 @@ describe.each(["merge", "take-back"] as const)(
 	},
 );
 
+describe("an invoice of the center during the wait", () => {
+	const asOwner = async (path: string, body: object) => {
+		const res = await h.request("center-owner", path, { body });
+		expect(res.ok, await res.clone().text()).toBe(true);
+	};
+	const waitingInvoice = async () => {
+		const batchId = await applyMerge(h);
+		h.clock.now += SETTLE_MS;
+		return batchId;
+	};
+	const invoiceRow = async () =>
+		(await run("SELECT * FROM invoice WHERE id = 'invoice:a2'")).rows[0];
+	const markPaid = () =>
+		asOwner("/api/invoices/invoice:a2/mark-paid", { method: "CK" });
+	const REFUSED = [
+		{ check: "money:paid-without-payment", rows: 1, direction: "more" },
+	];
+
+	test("marking it as paid leaves nothing that tells it from damage", async () => {
+		const batchId = await waitingInvoice();
+		const before = await invoiceRow();
+		await markPaid();
+		// Không có giờ, không có người: chỉ hai chữ mà bất kỳ lệnh ghi nào cũng ghi được.
+		expect(await invoiceRow()).toEqual({
+			...before,
+			status: "paid",
+			method: "CK",
+		});
+		expect(await differencesOf(batchId)).toEqual(REFUSED);
+		expect(
+			await differencesOf(batchId, [
+				{ check: "money:paid-without-payment", rows: 1, seen: "any" },
+			]),
+		).toEqual(REFUSED);
+	});
+
+	test("matching the payment that came in lets the merge finish", async () => {
+		const batchId = await waitingInvoice();
+		await markPaid();
+		await h.db.insert(schema.paymentTransaction).values({
+			id: "arrived",
+			orgId: TARGET,
+			provider: "sepay",
+			providerTxnId: "arrived",
+			amount: 900,
+			transactionDate: "2026-06-01 09:00:00",
+		});
+		await asOwner("/api/payment-transactions/arrived/assign", {
+			invoiceId: "invoice:a2",
+		});
+		expect(await finish(batchId)).toEqual({ ok: true });
+	});
+
+	test("recording a receipt instead never stands in the way", async () => {
+		const batchId = await waitingInvoice();
+		await asOwner("/api/invoices/invoice:a2/payments", {
+			clientRequestId: "6f0c2f0e-6f0a-4c39-9c50-3f1d0f2f9a11",
+			amount: 900,
+			method: "cash",
+			note: "",
+		});
+		expect(await finish(batchId)).toEqual({ ok: true });
+	});
+
+	test("without a payment, taking the merge back is the way out", async () => {
+		const batchId = await waitingInvoice();
+		await markPaid();
+		expect(await differencesOf(batchId)).toEqual(REFUSED);
+		await takeBack(h, batchId);
+		h.clock.now += SETTLE_MS;
+		expect(await finish(batchId)).toEqual({ ok: true });
+		expect(await invoiceRow()).toMatchObject({
+			org_id: SOURCE,
+			status: "paid",
+		});
+	});
+});
+
 describe("confirming several changes", () => {
 	const at = async () => {
 		const batchId = await applyMerge(h);

@@ -46,7 +46,9 @@ const WATCHED: Readonly<Record<string, WatchedCell>> = {
 		value: paymentIsWrong,
 		wrong: "more",
 	},
-	// Hóa đơn đã được đánh dấu tay từ trước khi gộp thì không tính.
+	// Hóa đơn đã được đánh dấu tay từ trước khi gộp thì không tính. Đánh dấu tay trong
+	// lúc chờ thì không xác nhận được: nút đó chỉ ghi `status` và `method`, không ghi ai
+	// bấm hay lúc nào, nên không phân biệt được với dữ liệu hỏng.
 	"money:paid-without-payment": {
 		table: "invoice",
 		value: sql`(status = 'paid' AND amount > ${LEDGER_SUM})`,

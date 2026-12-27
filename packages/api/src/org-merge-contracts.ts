@@ -419,7 +419,14 @@ export type OrgMergeStepErrorCode = keyof typeof ORG_MERGE_STEP_MESSAGES;
  */
 export interface OrgMergeDifference {
 	check: string;
-	/** Số dòng bị lệch; với tiền là số hóa đơn hoặc số giao dịch, không phải số tiền. */
+	/**
+	 * Mức lệch, luôn là số dương. Đơn vị tùy phép kiểm:
+	 *
+	 * - `total:invoiceAmount`, `total:transactionAmount`: số tiền (đồng).
+	 * - `money:wallet-source`, `money:wallet-center`: số credit trong ví.
+	 * - `money:*` còn lại: số hóa đơn hoặc số giao dịch.
+	 * - Mọi phép kiểm khác: số dòng.
+	 */
 	rows: number;
 	/**
 	 * `fewer`: thiếu dòng, hoặc giá trị giảm. `more`: thừa dòng, hoặc giá trị tăng.
