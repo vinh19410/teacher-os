@@ -77,7 +77,7 @@ function pausedBeforeWriting(db: Db, between: () => Promise<unknown>): Db {
 	});
 }
 
-const pay = (db: Db, accountNumber: string) =>
+const pay = (db: Db, accountNumber: string, orgId?: string) =>
 	ingestTransaction(
 		db,
 		{
@@ -90,6 +90,7 @@ const pay = (db: Db, accountNumber: string) =>
 			referenceCode: "ref-1",
 			transactionDate: "2026-06-01 10:00:00",
 			rawJson: "{}",
+			orgId,
 		},
 		{ saveNoCode: true },
 	);
@@ -113,6 +114,28 @@ describe("a payment that arrives while the data moves", () => {
 		expect(
 			await rowOf("payment_transaction", "txn-1", "provider_txn_id"),
 		).toMatchObject({ org_id: TARGET, match_status: "matched" });
+	});
+
+	test("a reconciliation that started before the merge still finds the invoice", async () => {
+		await applyMerge(h);
+		expect(await pay(h.db, "1111111111", SOURCE)).toBe("matched");
+		expect(await rowOf("invoice", "live-invoice")).toMatchObject(PAID);
+		expect(
+			await rowOf("payment_transaction", "txn-1", "provider_txn_id"),
+		).toMatchObject({ org_id: TARGET, unmatched_reason: "" });
+	});
+
+	test("a reconciliation keeps money of its own account that names a foreign code", async () => {
+		await run(
+			`UPDATE org_bank_link SET va_code = 'MMY' WHERE org_id = '${SOURCE}'`,
+		);
+		await run(
+			`UPDATE org_bank_link SET account_number = '1111111111' WHERE org_id = '${TARGET}'`,
+		);
+		expect(await pay(h.db, "1111111111", TARGET)).toBe("unmatched");
+		expect(
+			await rowOf("payment_transaction", "txn-1", "provider_txn_id"),
+		).toMatchObject({ org_id: TARGET, unmatched_reason: "foreign_code" });
 	});
 
 	test("the invoice is paid after the take-back", async () => {

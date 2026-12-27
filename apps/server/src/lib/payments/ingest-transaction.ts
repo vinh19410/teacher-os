@@ -175,6 +175,14 @@ async function resolveOrgIdByAccount(
 	return undefined;
 }
 
+async function isLinked(db: Db, orgId: string): Promise<boolean> {
+	const rows = await runRows<{ org_id: string }>(
+		db,
+		sql`SELECT org_id FROM org_bank_link WHERE org_id = ${orgId} AND status = 'linked'`,
+	);
+	return rows.length > 0;
+}
+
 /**
  * Single write path for every inbound transaction (SePay Webhook and API v2
  * reconciliation). One D1 batch: the ledger insert decides match status with
@@ -244,9 +252,14 @@ export async function ingestTransaction(
 		return own[0]?.id ?? null;
 	};
 	let invoiceId = await findInvoice(orgId);
-	if (scannedCode && !invoiceId && !input.orgId) {
+	if (
+		scannedCode &&
+		!invoiceId &&
+		!(input.orgId && (await isLinked(db, input.orgId)))
+	) {
 		// Hóa đơn và số tài khoản có thể vừa cùng chuyển trung tâm, ngay giữa hai lần
-		// đọc ở trên.
+		// đọc ở trên. Đối soát đã nêu trung tâm thì chỉ hỏi lại khi nơi đó không còn
+		// giữ tài khoản nào: tài khoản dùng chung vẫn thuộc nơi đang đối soát.
 		const orgIdNow = await findReceivingOrg();
 		if (orgIdNow && orgIdNow !== orgId) {
 			orgId = orgIdNow;
