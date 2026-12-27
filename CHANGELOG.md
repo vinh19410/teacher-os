@@ -18,13 +18,18 @@ Quy ước khi cập nhật:
 - **Trang Giáo viên (`apps/web`, `apps/server`, `packages/api`):** chủ trung tâm xem ai đang đứng lớp nào, còn bao nhiêu bài chờ chấm, rồi gán hoặc gỡ giáo viên. Lớp chủ trung tâm tự dạy thì không cần gán ai. Gỡ người cuối cùng của một lớp thì được nhắc trước; bài đã nộp vẫn ở lớp và chủ trung tâm chấm tiếp được. (#1362)
 - **Tạo lớp trọn gói (`apps/web`):** tạo lớp, gán giáo viên và thêm học viên trong một lần ở khu chủ trung tâm, có đếm số học viên đã thêm và hỏi lại nếu rời trang giữa chừng. Hết phiên đăng nhập giữa chừng thì được báo còn bao nhiêu học viên chưa thêm, và đăng nhập xong về thẳng trang của lớp mới. Bước nào chưa xong thì chỉ làm lại đúng bước đó, lớp đã tạo giữ nguyên. (#1362)
 - **Khảo sát học viên cho từng trung tâm (`apps/web`, `apps/server`, `packages/ui`, `packages/api`):** chủ trung tâm tự soạn biểu mẫu hoặc sao chép biểu mẫu có sẵn của nền tảng, gửi ngay hoặc gửi tự động theo buổi học, và xem câu trả lời của học viên trung tâm mình. (#1362)
+- **Gộp một giáo viên vào trung tâm (`apps/admin`, `apps/server`, `packages/api`, `packages/db`):** ở `/platform/org-merge`, quản trị viên chuyển lớp, học viên và học liệu từ không gian riêng của một giáo viên sang một trung tâm. Xem trước cho biết cái gì chuyển, cái gì ở lại, việc nào phải xử lý trước và học viên nào đã có hồ sơ ở cả hai nơi để duyệt ghép. Trong lúc chuyển, giáo viên chỉ xem được, còn học viên vẫn học bình thường; màn hình đếm giờ chờ, mở lại ở máy nào cũng thấy đúng chỗ đang dở, và người quản trị bấm Hoàn tất thì giáo viên lưu lại được. (#1362)
+- **Hoàn tác lần gộp (`apps/admin`, `apps/server`):** kiểm tra trước rồi trả lớp, học viên, học liệu, vai trò và tài khoản nhận học phí về như cũ, kể cả bài làm và nhận xét phát sinh sau khi gộp. Còn việc phải xử lý thì màn hình nêu rõ là việc gì và ai làm. (#1362)
+- **Học liệu riêng của giáo viên đứng lớp (`apps/web`, `apps/server`, `packages/api`, `packages/db`):** Self Study Plan, giáo trình mẫu và bộ từ vựng của giáo viên đứng lớp giờ là của riêng họ, như đề và tài liệu trước đây; đồng nghiệp không thấy. Họ nhân bản nội dung của trung tâm thành bản riêng rồi sửa, và có nhóm menu Học liệu ở `/teacher`. Chủ trung tâm thấy ai soạn nội dung nào và bấm Đưa vào kho chung để mọi giáo viên dùng được; đề hay tài liệu riêng nằm bên trong thì được nhắc đưa vào trước. Tài khoản giáo viên hiện có không thay đổi gì. (#1362)
 
 ### Changed
 - **Khảo sát ở cổng quản trị nền tảng (`apps/admin`, `apps/server`):** `/platform/feedback` chỉ còn biểu mẫu dùng chung và khảo sát của các tổ chức chưa phải trung tâm; khảo sát của mỗi trung tâm do trung tâm đó quản lý. (#1362)
+- **Lưu dữ liệu khi tài khoản đang được chuyển (`apps/web`):** giáo viên được báo rõ là tạm thời chưa lưu được và nên thử lại sau ít phút. Nội dung đang nhập giữ nguyên trên trang; bản chấm đang soạn tự lưu lại khi chuyển xong. (#1362)
 
 ### Fixed
 - **Hộp thoại bật, tắt khu chủ trung tâm (`apps/admin`):** luôn giữ đúng thao tác đã chọn khi dữ liệu được tải lại lúc hộp thoại đang mở. (#1362)
 - **Tạo lớp khi mạng chập chờn (`apps/web`):** nếu chưa rõ lớp đã được tạo hay chưa mà lại có lớp trùng tên nhưng khác lịch, loại lớp hoặc ngày bắt đầu, form cho xem lớp đó và hỏi trước khi tiếp tục. (#1362)
+- **Hộp thoại xác nhận trên màn hình thấp (`packages/ui`):** nội dung dài thì cuộn được, không còn che mất nút bấm. (#1362)
 
 ## 2026-12-26
 
