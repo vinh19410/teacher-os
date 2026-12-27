@@ -8,6 +8,7 @@ import { planOrgMerge, SETTLE_MS } from "./merge-run";
 import {
 	CLASS,
 	ORG_RULE,
+	PENDING,
 	SURVEYED,
 	seedLiveClass,
 } from "./merge-scenario-fixtures";
@@ -509,6 +510,8 @@ describe("damage while the teacher is locked at home", () => {
 		direction,
 	});
 	const REFUSED = [refused(BANK, "changed"), refused(ATTEMPT, "fewer")];
+	/** Như trên sau khi mở khóa, khi lần đối chiếu trước đó đã thấy chúng. */
+	const OLDER = REFUSED.map((one) => ({ ...one, refusedBefore: 1 }));
 	const ACCEPTABLE = REFUSED.map((one) => ({
 		...one,
 		acceptable: true,
@@ -572,7 +575,7 @@ describe("damage while the teacher is locked at home", () => {
 			wait();
 			const differences = await found(id);
 			expect(differences).toEqual([
-				...REFUSED,
+				...OLDER,
 				{
 					check: "students:active",
 					rows: 1,
@@ -613,7 +616,7 @@ describe("damage while the teacher is locked at home", () => {
 		await relink("7777777777");
 		succeeded(await resume(id));
 		wait();
-		expect(await found(id)).toEqual([ACCEPTABLE[0], REFUSED[1]]);
+		expect(await found(id)).toEqual([ACCEPTABLE[0], OLDER[1]]);
 	});
 
 	test("a release during the merge says nothing about the take-back", async () => {
@@ -688,6 +691,153 @@ describe("damage while the teacher is locked at home", () => {
 		expect(one).toMatchObject({ check: BANK, rows, direction: "changed" });
 		expect(one?.acceptable).toBe(acceptable ? true : undefined);
 	});
+
+	/** Hỏng khi còn khóa, rồi việc của giáo viên trên cùng loại dữ liệu sau khi mở khóa. */
+	interface Masked {
+		check: string;
+		/** Việc có từ trước khi gộp, và việc của trung tâm trước khi hoàn tác. */
+		before?: () => Promise<unknown>;
+		atCenter?: () => Promise<unknown>;
+		damage: () => Promise<unknown>;
+		work: () => Promise<unknown>;
+		repair: () => Promise<unknown>;
+		rows: { together: number; before: number; left: number };
+	}
+	const QUESTION = {
+		formId: "extra-form",
+		type: "textarea" as const,
+		label: "Câu hỏi",
+	};
+	const questions = [0, 1, 2].map((position) => ({
+		...QUESTION,
+		id: `extra-${position}`,
+		position,
+	}));
+	const dropQuestion = (position: number) =>
+		h.db
+			.delete(schema.feedbackQuestion)
+			.where(eq(schema.feedbackQuestion.id, `extra-${position}`));
+	const dropLesson = (number: number) =>
+		h.db
+			.delete(schema.lesson)
+			.where(eq(schema.lesson.id, `lesson-${SURVEYED}-${number}`));
+	const setStatus = (studentId: string, status: "active" | "removed") =>
+		h.db
+			.update(schema.enrollment)
+			.set({ status })
+			.where(eq(schema.enrollment.studentId, studentId));
+	let kept: (typeof schema.lesson.$inferSelect)[] = [];
+	const MASKED: [string, Masked][] = [
+		[
+			"rows with an entry in the ledger",
+			{
+				check: "rows:lesson",
+				before: async () => {
+					kept = await h.db.select().from(schema.lesson);
+				},
+				// Trung tâm tự xóa một buổi trước khi hoàn tác: buổi đó không về và
+				// không phải là lệch, nhưng vẫn nằm trong danh sách dòng không còn.
+				atCenter: () => dropLesson(1),
+				damage: () => dropLesson(2),
+				work: () => dropLesson(3),
+				repair: async () => {
+					const lost = kept.find(({ id }) => id === `lesson-${SURVEYED}-2`);
+					if (!lost) throw new Error("no lesson");
+					await h.db.insert(schema.lesson).values(lost);
+				},
+				rows: { together: 2, before: 1, left: 1 },
+			},
+		],
+		[
+			"rows that follow their parent",
+			{
+				check: "rows:feedback_question",
+				before: async () => {
+					await h.db.insert(schema.feedbackForm).values({
+						id: QUESTION.formId,
+						orgId: SOURCE,
+						title: "Khảo sát thêm",
+						createdByUserId: TEACHER,
+						createdByEmail: "",
+						updatedByUserId: TEACHER,
+						updatedByEmail: "",
+					});
+					await h.db.insert(schema.feedbackQuestion).values(questions);
+				},
+				damage: () => dropQuestion(0),
+				work: () => dropQuestion(1),
+				repair: () =>
+					h.db.insert(schema.feedbackQuestion).values(questions.slice(0, 1)),
+				rows: { together: 2, before: 1, left: 1 },
+			},
+		],
+		[
+			"values of rows",
+			{
+				check: "students:active",
+				damage: () => setStatus(SURVEYED, "removed"),
+				work: () => setStatus(PENDING, "removed"),
+				repair: () => setStatus(SURVEYED, "active"),
+				rows: { together: 2, before: 1, left: 1 },
+			},
+		],
+	];
+	test.each(MASKED)(
+		"what was lost before the release is not hidden by later work: %s",
+		async (_, { check, before, atCenter, damage, work, repair, rows }) => {
+			await before?.();
+			const id = await merge(h);
+			await atCenter?.();
+			await takeBack(h, id);
+			wait();
+			await damage();
+			expect(await found(id)).toEqual([
+				{ check, rows: rows.before, direction: expect.any(String) },
+			]);
+			// Mở khóa thêm lần nữa không làm chỗ hỏng cũ thành việc của giáo viên, và
+			// không làm việc của giáo viên thành chỗ hỏng cũ.
+			for (const doWork of [work, async () => undefined]) {
+				succeeded(await release(id));
+				await doWork();
+				succeeded(await resume(id));
+				wait();
+				expect(await found(id)).toEqual([
+					{
+						check,
+						rows: rows.together,
+						direction: expect.any(String),
+						refusedBefore: rows.before,
+					},
+				]);
+			}
+			await repair();
+			const [one, ...rest] = await found(id);
+			expect(rest).toEqual([]);
+			expect(one).toMatchObject({ check, rows: rows.left, acceptable: true });
+			expect(one).not.toHaveProperty("refusedBefore");
+			const { seen = "" } = one ?? {};
+			expect(
+				await finishStep(h.db, id, now(), [{ check, rows: rows.left, seen }]),
+			).toEqual({ ok: true });
+		},
+	);
+
+	test.each([
+		["null", null],
+		["without a stage", "{}"],
+	])(
+		"details of the release that are %s are replaced by releasing again",
+		async (_, releaseJson) => {
+			const id = await workedAtHome(() => dropLesson(3));
+			await h.db.update(schema.orgMergeBatch).set({ releaseJson });
+			succeeded(await release(id));
+			succeeded(await resume(id));
+			wait();
+			expect(await found(id)).toEqual([
+				expect.objectContaining({ check: "rows:lesson", acceptable: true }),
+			]);
+		},
+	);
 
 	const PACKAGES: [string, string, boolean, boolean][] = [
 		["price", "price = price + 7", false, true],
@@ -784,7 +934,7 @@ describe("damage while the teacher is locked at home", () => {
 		});
 		succeeded(await resume(id));
 		wait();
-		expect(await found(id)).toEqual(REFUSED);
+		expect(await found(id)).toEqual(OLDER);
 	});
 
 	test("a failure without a check says that nothing was compared", async () => {

@@ -4,7 +4,12 @@ import { z } from "zod";
 import type { Db } from "../../app";
 import { readBankHandover } from "./bank-accounts";
 import { type FoundDifference, type Settlement, settle } from "./differences";
-import { exposedPrompts, metricsOf, unownedContent } from "./integrity";
+import {
+	exposedPrompts,
+	isInUse,
+	metricsOf,
+	unownedContent,
+} from "./integrity";
 import { inLedger, tableName } from "./ledger-statements";
 import type { MergeBatch } from "./merge-batch";
 import { readScalars, type ScalarQueries } from "./read-scalars";
@@ -166,6 +171,7 @@ export async function verifyMerged(
 			}),
 		],
 		accepted,
+		{ inUse: isInUse(input, "merge"), held: [] },
 	);
 	return { ...settlement, totals: { before, after } };
 }

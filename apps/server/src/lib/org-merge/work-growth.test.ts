@@ -1,3 +1,4 @@
+import type { OrgMergeDifference } from "@teacher-os/api/org-merge-contracts";
 import { expect, test, vi } from "vitest";
 import type { StatementRun } from "../d1-test-client";
 import { finishStep, startMerge, startUndo } from "./merge-control";
@@ -112,27 +113,33 @@ async function measure(size: number, withPairs: boolean): Promise<Measured[]> {
 		);
 		h.clock.now += SETTLE_MS;
 	};
+	const refused = (
+		name: string,
+		detail: (difference: OrgMergeDifference) => unknown,
+		expected: [string, unknown][],
+	) =>
+		step(name, async () => {
+			const result = await finishStep(h.db, batchId, at());
+			const named =
+				"verification" in result
+					? result.verification.differences.map((one) => [
+							one.check,
+							detail(one),
+						])
+					: [];
+			expect(named).toEqual(expected);
+			return { ok: true };
+		});
 	await release("merge");
 	// Một lần đối chiếu thấy lệch ở nhiều dòng, và nêu vài dòng làm ví dụ.
-	await changeWatchedCells(h, "off");
-	await step("finish-refused", async () => {
-		const result = await finishStep(h.db, batchId, at());
-		const named =
-			"verification" in result
-				? result.verification.differences.map((one) => [
-						one.check,
-						one.examples?.length,
-					])
-				: [];
-		expect(named).toEqual([
-			["students:active", 5],
-			["surveys:enabled-rules", 5],
-			["packages:changed", 5],
-			["packages:price", undefined],
-		]);
-		return { ok: true };
-	});
-	await changeWatchedCells(h, "on");
+	await changeWatchedCells(h, "off", size);
+	await refused("finish-refused", ({ examples }) => examples?.length, [
+		["students:active", 5],
+		["surveys:enabled-rules", 5],
+		["packages:changed", 5],
+		["packages:price", undefined],
+	]);
+	await changeWatchedCells(h, "on", size);
 	await step("finish", () => finishStep(h.db, batchId, at()));
 	await workAtCenter(h, size);
 	const { checkId, report } = await step("undo-check", () =>
@@ -141,7 +148,21 @@ async function measure(size: number, withPairs: boolean): Promise<Measured[]> {
 	if (!checkId) throw new Error(JSON.stringify(report));
 	await step("undo", () => startUndo(h.db, { batchId, checkId, ...by }, at()));
 	await writeLateAtCenter(h, size);
+	h.clock.now += SETTLE_MS;
+	// Lần đối chiếu trước khi mở khóa nhớ các dòng lệch, lần sau so lại với chúng.
+	await changeWatchedCells(h, "off", size / 2);
+	const rowsNow = ({ rows, refusedBefore }: OrgMergeDifference) =>
+		refusedBefore === undefined ? "new" : refusedBefore === rows;
+	const older = (detail: unknown): [string, unknown][] => [
+		["students:active", detail],
+		["surveys:enabled-rules", detail],
+		["packages:changed", detail],
+		["packages:price", "new"],
+	];
+	await refused("undo-finish-refused", rowsNow, older("new"));
 	await release("undo");
+	await refused("undo-finish-refused-again", rowsNow, older(true));
+	await changeWatchedCells(h, "on", size / 2);
 	await step("undo-finish", () => finishStep(h.db, batchId, at()));
 	h.close();
 	return measured;

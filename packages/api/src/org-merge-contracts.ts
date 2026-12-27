@@ -550,6 +550,12 @@ export interface OrgMergeDifference {
 	 */
 	seen?: string;
 	/**
+	 * Lần đối chiếu cuối trước khi mở khóa đã thấy lệch chừng này dòng, và chúng chưa
+	 * được sửa hết. Có mặt khi chính vì vậy mà chỗ lệch này không xác nhận được; `rows`
+	 * còn gồm cả những dòng lệch thêm về sau. Sửa xong thì phần còn lại xác nhận được.
+	 */
+	refusedBefore?: number;
+	/**
 	 * Tối đa 5 dòng làm ví dụ, để người duyệt biết phải hỏi ai. Có tên học viên, nên chỉ
 	 * hiện trên màn hình. Vắng mặt khi không nêu được, ví dụ khi dòng đã bị xóa.
 	 */

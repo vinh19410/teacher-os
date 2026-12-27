@@ -32,6 +32,7 @@ interface Metric {
 	/** Xem `FoundDifference`. */
 	rowsBehind?: SQL;
 	acceptable?: boolean;
+	listsWhatIsLeft?: boolean;
 	/** Giá trị đúng khi thứ được đo chỉ ra đời sau lô, lúc đó sổ ghi `null`. */
 	whenCreatedLater?: number;
 }
@@ -189,6 +190,7 @@ export function metricsOf(input: IntegrityScope, stage: Stage): Metrics {
 			...(DELETED_BY_THE_CENTER.has(table)
 				? {
 						rowsBehind: rowsBehindCount(input, stage, table),
+						listsWhatIsLeft: ruleOf(table).action.type === "follow",
 						acceptable:
 							isInUse(input, stage) || DELETABLE_TABLES[stage].has(table),
 					}
@@ -300,7 +302,7 @@ export function compareMetrics(
 ): FoundDifference[] {
 	const before = recordedSchema.parse(JSON.parse(String(recorded)));
 	return Object.entries(metrics).flatMap(([check, metric]) => {
-		const { keep, rowsBehind, acceptable } = metric;
+		const { keep, rowsBehind, acceptable, listsWhatIsLeft } = metric;
 		const value = found[check];
 		// Khi đó chưa có gì để giữ: ví của nơi cũ có thể ra đời sau, lúc màn hình còn
 		// mở hỏi tới nó.
@@ -313,7 +315,7 @@ export function compareMetrics(
 				check,
 				rows: Math.abs(change),
 				direction: change > 0 ? "more" : "fewer",
-				...(rowsBehind ? { rowsBehind, acceptable } : {}),
+				...(rowsBehind ? { rowsBehind, acceptable, listsWhatIsLeft } : {}),
 			},
 		];
 	});

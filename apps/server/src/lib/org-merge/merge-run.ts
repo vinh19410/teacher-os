@@ -98,11 +98,11 @@ const approvedMoney = ({ notices }: OrgMergeDryRun): string =>
 export async function rememberRefused(
 	db: Db,
 	batch: MergeBatch,
-	{ refused }: Settlement,
+	settlement: Settlement,
 ): Promise<void> {
 	await db
 		.update(orgMergeBatch)
-		.set(refusedInto(stageOf(batch.status), refused))
+		.set(refusedInto(stageOf(batch.status), settlement))
 		.where(
 			and(
 				eq(orgMergeBatch.id, batch.id),

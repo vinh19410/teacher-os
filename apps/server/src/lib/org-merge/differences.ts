@@ -23,26 +23,39 @@ export interface FoundDifference
 	 * chính, nên không phụ thuộc số dòng của trung tâm.
 	 */
 	examplesOf?(db: Db, rowIds: readonly string[]): Promise<string[]>;
+	/** `rowsBehind` là các dòng còn lại, vì không biết từng dòng đã mất; xem `isRepaired`. */
+	listsWhatIsLeft?: boolean;
 }
 
-/** Một chỗ lệch không xác nhận được, lưu trong lô; `seen` như trong hợp đồng API. */
-const refusedSchema = z.object({
-	check: z.string(),
-	rows: z.number(),
-	seen: z.string().optional(),
-});
+/** Một chỗ lệch không xác nhận được, lưu trong lô cho màn hình. */
+const refusedSchema = z.object({ check: z.string(), rows: z.number() });
 type RefusedDifference = z.infer<typeof refusedSchema>;
-const refusedByStageSchema = z.object({
-	refused: z
+
+/**
+ * Chỗ lệch đã có từ trước khi giáo viên được mở khóa, nên không phải việc của họ.
+ * `ids` là các dòng mà `rowsBehind` trả về lúc đó; vắng mặt khi nhiều quá để giữ.
+ */
+const heldSchema = refusedSchema.extend({
+	ids: z.array(z.string()).optional(),
+});
+export type HeldDifference = z.infer<typeof heldSchema>;
+
+const byStage = <T extends z.ZodType>(schema: T) =>
+	z
 		.object({
-			merge: z.array(refusedSchema).optional(),
-			split: z.array(refusedSchema).optional(),
+			merge: z.array(schema).optional(),
+			split: z.array(schema).optional(),
 		})
-		.optional(),
+		.optional();
+const notesSchema = z.object({
+	refused: byStage(refusedSchema),
+	held: byStage(heldSchema),
 });
 
 /** Đủ để màn hình cho biết có gì hỏng; mỗi phép kiểm có nhiều nhất một mục. */
 const REFUSED_MAX = 100;
+/** Tổng số mã giữ trong một lô, khoảng 200 KB; một ô của D1 chứa được 2 MB. */
+export const HELD_IDS_MAX = 5_000;
 
 const PAGE = 5_000;
 const EXAMPLES = 5;
@@ -58,17 +71,31 @@ async function sha256(text: string): Promise<string> {
 	).join("");
 }
 
-/**
- * Dấu của một danh sách dòng: thêm, bớt hay thay một dòng thì dấu khác đi. Kèm vài
- * dòng đầu để làm ví dụ.
- */
-async function fingerprint(
+interface RowsBehind {
+	/** Dấu của danh sách: thêm, bớt hay thay một dòng thì dấu khác đi. */
+	seen: string;
+	/** Vài dòng đầu để làm ví dụ. */
+	first: string[];
+	/** `undefined` khi nhiều hơn mức giữ được. */
+	ids?: string[];
+	total: number;
+	/** Bao nhiêu dòng có trong `known`. */
+	known: number;
+}
+
+async function readRowsBehind(
 	db: Db,
 	rowsBehind: SQL,
-): Promise<{ seen: string; first: string[] }> {
-	let seen = "";
+	known: ReadonlySet<string>,
+): Promise<RowsBehind> {
+	const found: RowsBehind = {
+		seen: "",
+		first: [],
+		ids: [],
+		total: 0,
+		known: 0,
+	};
 	let last = "";
-	let first: string[] | undefined;
 	for (;;) {
 		const page = await db
 			.select({ id: sql<string>`behind.id` })
@@ -77,12 +104,34 @@ async function fingerprint(
 			.orderBy(sql`behind.id`)
 			.limit(PAGE);
 		const ids = page.map(({ id }) => id);
-		first ??= ids.slice(0, EXAMPLES);
-		seen = await sha256(seen + JSON.stringify(ids));
+		if (found.total === 0) found.first = ids.slice(0, EXAMPLES);
+		found.total += ids.length;
+		found.known += ids.filter((id) => known.has(id)).length;
+		if (found.total > HELD_IDS_MAX) found.ids = undefined;
+		else found.ids?.push(...ids);
+		found.seen = await sha256(found.seen + JSON.stringify(ids));
 		const end = page.at(-1);
-		if (!end || page.length < PAGE) return { seen, first };
+		if (!end || page.length < PAGE) return found;
 		last = end.id;
 	}
+}
+
+/**
+ * Mọi dòng lệch từ trước khi mở khóa đã được sửa, nên phần còn lại là của giáo viên.
+ *
+ * Danh sách dòng mất có thể gồm cả dòng mà trung tâm đã xóa từ trước khi hoàn tác, vốn
+ * không trở lại và không tính là lệch. Vì vậy đếm số dòng đã trở lại rồi so với mức lệch,
+ * không đòi cả danh sách phải trở lại. Khi chỉ có danh sách dòng còn lại thì dòng mới
+ * thêm được tính là dòng đã trả, đúng như chính phép đếm của các bảng đó.
+ */
+function isRepaired(
+	held: HeldDifference,
+	{ rows, listsWhatIsLeft }: FoundDifference,
+	{ total, known }: RowsBehind,
+): boolean {
+	if (!held.ids) return rows < held.rows;
+	const returned = listsWhatIsLeft ? total - known : held.ids.length - known;
+	return returned >= held.rows;
 }
 
 async function readExamples(
@@ -106,24 +155,39 @@ export interface Settlement {
 	confirmed: OrgMergeAcceptedChange[];
 	/** Những chỗ không xác nhận được; lưu lại khi đối chiếu bị từ chối. */
 	refused: RefusedDifference[];
+	/** Điều phải nhớ qua lần mở khóa; `null` khi phải giữ nguyên điều đã nhớ. */
+	held: HeldDifference[] | null;
+}
+
+/** Danh sách ngắn được giữ trước, để càng nhiều chỗ lệch có danh sách càng tốt. */
+function withinBudget(held: readonly HeldDifference[]): HeldDifference[] {
+	let left = HELD_IDS_MAX;
+	return held
+		.toSorted((a, b) => (a.ids?.length ?? 0) - (b.ids?.length ?? 0))
+		.map(({ ids, ...one }) => {
+			if (!ids || ids.length > left) return one;
+			left -= ids.length;
+			return { ...one, ids };
+		});
 }
 
 /**
  * Một xác nhận chỉ có giá trị cho đúng chỗ lệch đã đọc: cùng phép kiểm, cùng số dòng
  * và cùng các dòng đó. Xác nhận cho chỗ lệch không còn nữa thì bỏ qua.
  *
- * `refusedBefore`: chỗ lệch mà lần đối chiếu trước không cho xác nhận. Vẫn đúng như cũ
- * thì vẫn là hỏng, dù từ đó giáo viên đã được mở khóa: họ không gây ra nó.
+ * `inUse`: giáo viên hoặc trung tâm đang làm việc với dữ liệu này. Chỉ lần đối chiếu
+ * trước đó mới biết chắc điều gì không phải do họ, nên `held` không đổi từ lúc ấy.
  */
 export async function settle(
 	db: Db,
 	found: readonly FoundDifference[],
 	accepted: readonly OrgMergeAcceptedChange[],
-	refusedBefore: readonly RefusedDifference[] = [],
+	{ inUse, held }: { inUse: boolean; held: readonly HeldDifference[] },
 ): Promise<Settlement> {
 	const differences: OrgMergeDifference[] = [];
 	const confirmed: OrgMergeAcceptedChange[] = [];
 	const refused: RefusedDifference[] = [];
+	const toHold: HeldDifference[] = [];
 	for (const one of found) {
 		const { rowsBehind, acceptable, check, rows, direction } = one;
 		if (!rowsBehind) {
@@ -131,14 +195,21 @@ export async function settle(
 			refused.push({ check, rows });
 			continue;
 		}
-		const { seen, first } = await fingerprint(db, rowsBehind);
-		const isSame = (other: RefusedDifference) =>
-			other.check === check && other.rows === rows && other.seen === seen;
-		if (!acceptable || refusedBefore.some(isSame)) {
-			differences.push({ check, rows, direction });
-			refused.push({ check, rows, seen });
+		const before = inUse ? held.find((old) => old.check === check) : undefined;
+		const behind = await readRowsBehind(db, rowsBehind, new Set(before?.ids));
+		const isOlder = before !== undefined && !isRepaired(before, one, behind);
+		if (!acceptable || isOlder) {
+			differences.push({
+				check,
+				rows,
+				direction,
+				...(isOlder ? { refusedBefore: before.rows } : {}),
+			});
+			refused.push({ check, rows });
+			toHold.push({ check, rows, ids: behind.ids });
 			continue;
 		}
+		const { seen, first } = behind;
 		differences.push({
 			check,
 			rows,
@@ -147,6 +218,8 @@ export async function settle(
 			seen,
 			...(await readExamples(db, one, first)),
 		});
+		const isSame = (other: OrgMergeAcceptedChange) =>
+			other.check === check && other.rows === rows && other.seen === seen;
 		if (accepted.some(isSame)) confirmed.push({ check, rows, seen });
 	}
 	return {
@@ -154,6 +227,7 @@ export async function settle(
 		differences,
 		confirmed,
 		refused,
+		held: inUse ? null : withinBudget(toHold),
 	};
 }
 
@@ -165,19 +239,21 @@ export const refusedIn = (
 	countsJson: string,
 	stage: Stage,
 ): RefusedDifference[] | null =>
-	readNote(refusedByStageSchema, countsJson)?.refused?.[stage] ?? null;
+	readNote(notesSchema, countsJson)?.refused?.[stage] ?? null;
+
+export const heldIn = (countsJson: string, stage: Stage): HeldDifference[] =>
+	readNote(notesSchema, countsJson)?.held?.[stage] ?? [];
 
 export function refusedInto(
 	stage: Stage,
-	refused: readonly RefusedDifference[],
+	{ refused, held }: Pick<Settlement, "refused" | "held">,
 ) {
-	// Chỗ có `seen` đứng trước: chỉ những chỗ đó có thể thành xác nhận được về sau.
-	const kept = [
-		...refused.filter(({ seen }) => seen !== undefined),
-		...refused.filter(({ seen }) => seen === undefined),
-	].slice(0, REFUSED_MAX);
+	const notes = {
+		refused: { [stage]: refused.slice(0, REFUSED_MAX) },
+		...(held ? { held: { [stage]: held } } : {}),
+	};
 	return {
-		countsJson: sql`json_patch(counts_json, ${JSON.stringify({ refused: { [stage]: kept } })})`,
+		countsJson: sql`json_patch(counts_json, ${JSON.stringify(notes)})`,
 	};
 }
 

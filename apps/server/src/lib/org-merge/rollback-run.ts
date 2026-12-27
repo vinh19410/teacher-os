@@ -15,12 +15,7 @@ import { releaseStaleGradings } from "../ai-grading/release-stale";
 import { releaseStaleImports } from "../exam-import/release-stale";
 import { type BankReturn, readBankReturn } from "./bank-accounts";
 import { MAX_TAKE_BACK_LOAD, runningWork, takeBackLoad } from "./blockers";
-import {
-	confirmedInto,
-	refusedIn,
-	type Settlement,
-	settle,
-} from "./differences";
+import { confirmedInto, heldIn, type Settlement, settle } from "./differences";
 import { isInUse, metricsOf } from "./integrity";
 import { findLateRows } from "./late-rows";
 import {
@@ -737,6 +732,9 @@ export async function verifySplit(
 			}),
 		],
 		accepted,
-		refusedIn(batch.countsJson, "split") ?? [],
+		{
+			inUse: isInUse(ctx, "split"),
+			held: heldIn(batch.countsJson, "split"),
+		},
 	);
 }
