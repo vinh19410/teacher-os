@@ -64,7 +64,7 @@ const MODE_MAP: Record<string, string> = {
 // Contract #170: list pages keep their localized Vietnamese labels.
 const SYLLABUS_LABEL = "Giáo trình";
 
-/** Chủ trung tâm lập lớp kèm giáo viên và học viên; khu giáo viên giữ form cũ. */
+/** Chủ trung tâm tạo lớp kèm giáo viên và học viên; khu giáo viên giữ form cũ. */
 const CreateClass = PORTAL === "center" ? CenterClassSetup : AddClassModal;
 
 function ClassesRoute() {
@@ -164,6 +164,8 @@ function ClassesRoute() {
 					{list.map((c, i) => {
 						const sy = curriculumByClassId.get(c.id) ?? null;
 						const progress = classSessionProgress(c);
+						const waiting =
+							PORTAL === "center" ? (c.invitedStudentIds?.length ?? 0) : 0;
 						const pct =
 							c.sessionsTotal > 0
 								? (progress.elapsed / c.sessionsTotal) * 100
@@ -190,8 +192,9 @@ function ClassesRoute() {
 									{formatSchedule(c.schedule)}
 								</div>
 								<div className="text-muted-foreground text-xs">
-									{c.studentIds.length} học viên · {SYLLABUS_LABEL}:{" "}
-									{sy ? sy.name : "chưa gán"}
+									{c.studentIds.length} học viên
+									{waiting > 0 && ` (${waiting} chờ xác nhận)`} ·{" "}
+									{SYLLABUS_LABEL}: {sy ? sy.name : "chưa gán"}
 								</div>
 								{PORTAL === "center" && <ClassTeachersSummary classId={c.id} />}
 								{c.sessionsTotal > 0 && (

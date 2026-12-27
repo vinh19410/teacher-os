@@ -23,8 +23,8 @@ function pick(
 const HOME_GROUP = "Trung tâm";
 
 /**
- * Menu khu chủ trung tâm, xếp theo việc của người điều hành: người và lớp, tuyển
- * sinh, học phí, học liệu, tin nhắn, khảo sát. Mọi nhóm luôn mở để không phải đi tìm. Bản
+ * Menu khu chủ trung tâm, xếp theo việc của người điều hành: người, lớp và khảo
+ * sát, tuyển sinh, học phí, học liệu, tin nhắn. Mọi nhóm luôn mở để không phải đi tìm. Bản
  * build này chỉ dựng cho chủ trung tâm nên không lọc theo quyền.
  */
 export const CENTER_NAV: NavGroup[] = [
@@ -35,6 +35,12 @@ export const CENTER_NAV: NavGroup[] = [
 			pick("classes"),
 			{ key: "people", label: "Giáo viên", icon: UserCheck, href: "/people" },
 			pick("students"),
+			{
+				key: "feedback",
+				label: "Khảo sát học viên",
+				icon: MessageSquareText,
+				href: "/feedback",
+			},
 		],
 	},
 	{
@@ -50,7 +56,7 @@ export const CENTER_NAV: NavGroup[] = [
 			pick("vocab"),
 			// `/assignments` trần tự chọn khung nhìn; từ Học liệu thì mở kho đề.
 			pick("assignments", {
-				label: "Đề & bài tập",
+				label: "Bài tập & chấm bài",
 				href: "/assignments?view=bank",
 			}),
 		],
@@ -60,17 +66,6 @@ export const CENTER_NAV: NavGroup[] = [
 		items: [
 			pick("templates"),
 			pick("notifications", { label: "Nhật ký gửi tin" }),
-		],
-	},
-	{
-		group: "Phản hồi",
-		items: [
-			{
-				key: "feedback",
-				label: "Khảo sát học viên",
-				icon: MessageSquareText,
-				href: "/feedback",
-			},
 		],
 	},
 ];
@@ -91,7 +86,7 @@ export const CENTER_SEARCH_NAV: NavGroup[] = [
 		items: [
 			{
 				key: "create-class",
-				label: "Lập lớp mới",
+				label: "Tạo lớp mới",
 				icon: Plus,
 				href: "/classes?action=create",
 			},

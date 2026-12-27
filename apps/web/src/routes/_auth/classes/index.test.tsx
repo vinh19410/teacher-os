@@ -17,6 +17,14 @@ vi.mock("@tanstack/react-router", async () =>
 	(await import("@/test/router-mock")).routerMock(),
 );
 
+const build = vi.hoisted(() => ({ portal: "teacher" as "teacher" | "center" }));
+vi.mock("@/lib/portal", async (original) => ({
+	...(await original<typeof import("@/lib/portal")>()),
+	get PORTAL() {
+		return build.portal;
+	},
+}));
+
 import { Route as ClassesRouteDef, validateClassesSearch } from "./index";
 
 const ClassesRoute =
@@ -57,6 +65,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	build.portal = "teacher";
 	cleanup();
 	vi.unstubAllGlobals();
 });
@@ -78,6 +87,32 @@ describe("classes list", () => {
 		expect(speaking).toContain("0 học viên");
 		expect(speaking).toContain("chưa gán");
 	});
+
+	it.each([
+		["center", "1 học viên (2 chờ xác nhận) · Giáo trình: chưa gán"],
+		["teacher", "1 học viên · Giáo trình: chưa gán"],
+	] as const)(
+		"counts who is still to confirm only in the %s app",
+		async (portal, line) => {
+			build.portal = portal;
+			startKernelServer(
+				snapshotFixture({
+					classes: [classRow({ id: "cl-1", name: "Lớp mới" })],
+					enrollments: [
+						enrollmentRow({ id: "e-1", studentId: "st-1" }),
+						enrollmentRow({ id: "e-2", studentId: "st-2", status: "invited" }),
+						enrollmentRow({ id: "e-3", studentId: "st-3", status: "invited" }),
+					],
+				}),
+				(req) =>
+					req.path === "/api/class-teachers"
+						? { status: 200, body: { teachers: [], classes: [] } }
+						: undefined,
+			);
+			renderWithKernel(<ClassesRoute />);
+			expect(await screen.findByText(line)).toBeTruthy();
+		},
+	);
 
 	it("opens the clicked class", async () => {
 		renderWithKernel(<ClassesRoute />);

@@ -20,12 +20,18 @@ describe("CENTER_NAV", () => {
 				...group.items.map((item) => item.label),
 			]),
 		).toEqual([
-			["Trung tâm", "Tổng quan", "Lớp học", "Giáo viên", "Học viên"],
+			[
+				"Trung tâm",
+				"Tổng quan",
+				"Lớp học",
+				"Giáo viên",
+				"Học viên",
+				"Khảo sát học viên",
+			],
 			["Tuyển sinh", "Đăng ký mới", "Bài test đầu vào", "Khóa học"],
 			["Học phí", "Doanh thu", "Công nợ"],
-			["Học liệu", "Giáo trình", "Tài liệu", "Từ vựng", "Đề & bài tập"],
+			["Học liệu", "Giáo trình", "Tài liệu", "Từ vựng", "Bài tập & chấm bài"],
 			["Tin nhắn", "Mẫu tin nhắn", "Nhật ký gửi tin"],
-			["Phản hồi", "Khảo sát học viên"],
 		]);
 	});
 
@@ -68,15 +74,19 @@ describe("centerCrumbs", () => {
 		[
 			"/feedback/new",
 			["Khảo sát học viên", "Tạo biểu mẫu"],
-			["Phản hồi", "Khảo sát học viên", "Tạo biểu mẫu"],
+			["Khảo sát học viên", "Tạo biểu mẫu"],
 		],
 		["/materials", [], ["Học liệu", "Tài liệu"]],
 		[
 			"/assignments/new",
 			["Bài tập", "Tạo bài tập"],
-			["Học liệu", "Đề & bài tập", "Tạo bài tập"],
+			["Học liệu", "Bài tập & chấm bài", "Tạo bài tập"],
 		],
-		["/grading/a-1", ["Chấm bài"], ["Học liệu", "Đề & bài tập", "Chấm bài"]],
+		[
+			"/grading/a-1",
+			["Chấm bài"],
+			["Học liệu", "Bài tập & chấm bài", "Chấm bài"],
+		],
 		["/schedule", ["Lịch dạy"], ["Lớp học", "Lịch dạy"]],
 		["/profile", ["Hồ sơ"], ["Hồ sơ"]],
 	])("names %s the way the menu does", (pathname, routeCrumbs, expected) => {
