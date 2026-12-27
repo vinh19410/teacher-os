@@ -12,7 +12,7 @@ import { NewMerge } from "@/components/org-merge/new-merge";
 import { useMergeControl } from "@/components/org-merge/use-merge-control";
 
 /** Địa chỉ không mang mã nào: lần gộp đang mở chỉ nằm trong trang. */
-export const Route = createFileRoute("/_auth/org-merge/")({
+export const Route = createFileRoute("/_auth/centers/merge")({
 	component: AdminOrgMergeRoute,
 });
 

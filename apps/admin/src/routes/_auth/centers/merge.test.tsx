@@ -36,7 +36,7 @@ import {
 	UNDO_SOLUTIONS,
 } from "@/components/org-merge/merge-texts";
 import { mergePollInterval } from "@/lib/repos/org-merge";
-import { AdminOrgMergeRoute } from ".";
+import { AdminOrgMergeRoute } from "./merge";
 
 const MINUTE = 60_000;
 const at = (offset: number) => new Date(Date.now() + offset).toISOString();
