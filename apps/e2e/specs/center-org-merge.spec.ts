@@ -98,16 +98,16 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		});
 		const sourceOrgId = await seedMergeSource(unique("Lớp riêng"));
 		const teacherName = unique("Cô Hoa");
-		const { page: teacher, userId: teacherId } = await signedInPage(
-			browser,
-			request,
-			{
-				role: "teacher",
-				orgId: sourceOrgId,
-				memberRole: "teacher",
-				name: teacherName,
-			},
-		);
+		const {
+			page: teacher,
+			userId: teacherId,
+			email: teacherEmail,
+		} = await signedInPage(browser, request, {
+			role: "teacher",
+			orgId: sourceOrgId,
+			memberRole: "teacher",
+			name: teacherName,
+		});
 
 		// Một học viên đã có hồ sơ ở cả hai nơi, một học viên chỉ học với cô giáo.
 		const className = unique("IELTS tối");
@@ -186,6 +186,10 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		await plan.getByRole("checkbox", { name: /Minh/ }).check();
 		await plan.getByRole("button", { name: "Xem trước lại" }).click();
 		await expect(plan.getByText("Gộp được", { exact: true })).toBeVisible();
+		await expect(plan.getByTestId("merge-parties")).toContainText(teacherEmail);
+		await expect(plan.getByTestId("merge-summary")).toContainText(
+			"2 chưa thu đủ, còn nợ 1.800.000 đ",
+		);
 		await checkViewports(admin, "merge-ready");
 		// Địa chỉ không mang mã hay tên nào.
 		expect(admin.url()).toBe(MERGE_URL);
@@ -280,6 +284,10 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		});
 		await expect(open).toContainText("Chưa đối chiếu");
 		await expect(open.getByTestId("merge-release")).toContainText(reason);
+		await expect(open.getByTestId("merge-earlier-damage")).toContainText(
+			"2 hóa đơn",
+		);
+		await expect(open).toContainText(teacherEmail);
 		await expect(open.getByTestId("merge-release")).toContainText(
 			/Hoàn tất lúc .*: đối chiếu thấy chỗ lệch/,
 		);
@@ -378,6 +386,7 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 					"Số dòng khác lúc vừa chuyển: Sự kiện trên lịch",
 				);
 				await expect(changed).toContainText("mất 1 dòng");
+				await expect(changed).toContainText("không còn đọc được tên");
 				await expect(card.getByTestId("merge-damaged")).toHaveCount(0);
 				const accept = changed.getByRole("button", {
 					name: "Xác nhận và hoàn tất",
@@ -473,12 +482,24 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		const targetOrgId = await seedMergeTarget(unique("Trung tâm"));
 		const sourceOrgId = await seedMergeSource(unique("Lớp riêng"));
 		const teacherName = unique("Cô Thu");
-		const { userId: teacherId } = await signedInPage(browser, request, {
-			role: "teacher",
-			orgId: sourceOrgId,
-			memberRole: "teacher",
-			name: teacherName,
-		});
+		const { userId: teacherId, email: teacherEmail } = await signedInPage(
+			browser,
+			request,
+			{
+				role: "teacher",
+				orgId: sourceOrgId,
+				memberRole: "teacher",
+				name: teacherName,
+			},
+		);
+		for (let other = 0; other < 7; other += 1) {
+			await signedInPage(browser, request, {
+				role: "teacher",
+				orgId: await seedMergeSource(unique("Lớp riêng")),
+				memberRole: "teacher",
+				name: unique("Thầy Bình"),
+			});
+		}
 		const { classId } = await seedQuizFixture({
 			orgId: sourceOrgId,
 			orgName: "",
@@ -490,6 +511,14 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 
 		const first = await openMerges(browser);
 		await first.getByRole("button", { name: "Gộp một giáo viên" }).click();
+		// Danh sách dài thì tìm được trên máy chủ, gõ không dấu cũng ra.
+		const find = first.getByRole("searchbox", { name: /Tìm giáo viên/ });
+		await find.fill(teacherName.replace("Cô", "co").toLowerCase());
+		await expect(first.getByRole("radio")).toHaveCount(1);
+		await checkViewports(first, "merge-source-search");
+		await find.fill("không ai tên thế này");
+		await expect(first.getByText("Không có giáo viên nào khớp.")).toBeVisible();
+		await find.fill(teacherEmail);
 		await first.getByRole("radio", { name: teacherName }).check();
 		await first.getByLabel("Trung tâm nhận").selectOption(targetOrgId);
 		await first.getByRole("button", { name: "Xem trước", exact: true }).click();
