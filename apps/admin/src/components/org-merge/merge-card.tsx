@@ -31,7 +31,11 @@ import {
 } from "./merge-phase";
 import { ProblemPanel } from "./merge-problem";
 import { UndoDialog } from "./undo-dialog";
-import { type MergeControl, useNow } from "./use-merge-control";
+import {
+	type MergeControl,
+	type MergeProblem,
+	useNow,
+} from "./use-merge-control";
 
 const RECHECK_PHASES: ReadonlySet<OrgMergeState["phase"]> = new Set([
 	"checked",
@@ -64,6 +68,31 @@ function Countdown({ until, now }: { until: number; now: number }) {
 			{formatCountdown(until - now)}
 		</span>
 	);
+}
+
+/** Lời báo riêng của Hoàn tất: bước này luôn bấm lại được và làm tiếp từ chỗ dở. */
+function finishProblem(found: MergeProblem, confirmed: boolean): MergeProblem {
+	if (found.unknown) {
+		return {
+			...found,
+			note: "Hoàn tất có thể đã dừng giữa chừng. Nếu vẫn còn nút Hoàn tất, bấm lại để làm tiếp từ chỗ đang dở.",
+		};
+	}
+	if (found.code === "DATA_CHANGED") {
+		return {
+			...found,
+			message:
+				"Có người khác vừa thao tác trên lần gộp này cùng lúc nên lượt bấm của bạn dừng lại. Trạng thái đang hiện vừa được đọc lại.",
+			note: "Nếu vẫn còn nút Hoàn tất, bấm lại để làm tiếp từ chỗ đang dở.",
+		};
+	}
+	if (confirmed && found.differences) {
+		return {
+			...found,
+			note: "Dữ liệu lại đổi sau khi bạn xác nhận nên lời xác nhận đó không được dùng. Đọc lại cả danh sách mới dưới đây, kể cả chỗ trông như cũ.",
+		};
+	}
+	return found;
 }
 
 export function MergeCard({
@@ -104,12 +133,8 @@ export function MergeCard({
 		setConfirming(null);
 		if (!result) return;
 		if (!result.answer) {
-			const { problem: found } = result;
-			if (accepted.length > 0 && found.differences) {
-				control.showProblem({
-					...found,
-					note: "Số liệu đã đổi sau khi bạn xác nhận nên lời xác nhận đó không được dùng. Đọc lại danh sách mới dưới đây.",
-				});
+			if (name === "finish") {
+				control.showProblem(finishProblem(result.problem, accepted.length > 0));
 			}
 			return;
 		}
@@ -245,6 +270,7 @@ export function MergeCard({
 				<ProblemPanel
 					problem={problem}
 					control={control}
+					canTakeBack={actions.includes("undo-check")}
 					onAccept={
 						actions.includes("finish")
 							? (differences) => void step("finish", differences)

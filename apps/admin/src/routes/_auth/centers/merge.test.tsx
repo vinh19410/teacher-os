@@ -5,6 +5,7 @@ import {
 	ORG_MERGE_BLOCKER_MESSAGES,
 	ORG_MERGE_PHASES,
 	ORG_MERGE_STEP_MESSAGES,
+	type OrgMergeDifference,
 	type OrgMergeDryRun,
 	type OrgMergeState,
 	type OrgMergeStepErrorCode,
@@ -88,6 +89,19 @@ const merged = (patch: Partial<OrgMergeState> = {}) =>
 		...patch,
 	});
 
+/** Chỗ lệch xác nhận được, với dấu riêng của các dòng gây ra nó. */
+const mayAccept = (
+	check: string,
+	rows: number,
+	seen = `seen-secret-${check}-${rows}`,
+): OrgMergeDifference => ({
+	check,
+	rows,
+	direction: "fewer",
+	acceptable: true,
+	seen,
+});
+
 const noNotices = Object.fromEntries(
 	Object.keys(orgMergeNoticesSchema.shape).map((key) => [key, 0]),
 ) as OrgMergeDryRun["notices"];
@@ -113,6 +127,7 @@ function dryRun(patch: Partial<OrgMergeDryRun> = {}): OrgMergeDryRun {
 			maxStatementBytes: 1,
 			ledgerRows: 1,
 			estimatedRowsWritten: 1,
+			takeBackLoad: 1,
 		},
 		...patch,
 	};
@@ -450,8 +465,8 @@ describe("merge list", () => {
 		writeReplies = [
 			refuse("VERIFICATION_FAILED", toVerify(), {
 				differences: [
-					{ check: "misplaced:invoice", rows: 3 },
-					{ check: "rows:lesson", rows: 1, acceptable: true },
+					{ check: "misplaced:invoice", rows: 3, direction: "changed" },
+					mayAccept("rows:lesson", 1),
 				],
 			}),
 		];
@@ -478,8 +493,8 @@ describe("merge list", () => {
 
 	it("sends exactly the changes that were read and confirmed", async () => {
 		const differences = [
-			{ check: "rows:lesson", rows: 1, acceptable: true },
-			{ check: "money:invoice-amount", rows: 1_500_000, acceptable: true },
+			mayAccept("rows:lesson", 1),
+			mayAccept("students:active", 2),
 		];
 		merges = [toVerify()];
 		writeReplies = [
@@ -491,9 +506,9 @@ describe("merge list", () => {
 		await click("Hoàn tất");
 		await seen("Xác nhận và hoàn tất");
 		const changed = cardOf("merge-changed");
-		expect(changed.textContent).toContain("1 dòng");
-		// Số lệch của phép kiểm tiền là đồng, không phải số dòng.
-		expect(changed.textContent).toContain("1.500.000 đ");
+		expect(changed.textContent).toContain("mất 1 dòng");
+		expect(changed.textContent).toContain("2 lượt học rời lớp");
+		expect(document.body.innerHTML).not.toContain("seen-secret");
 		expect(button("Xác nhận và hoàn tất").disabled).toBe(true);
 		await act(async () => changed.querySelector("input")?.click());
 		await click("Xác nhận và hoàn tất");
@@ -503,8 +518,16 @@ describe("merge list", () => {
 			{
 				batchId: "batch-secret-1",
 				acceptedChanges: [
-					{ check: "rows:lesson", rows: 1 },
-					{ check: "money:invoice-amount", rows: 1_500_000 },
+					{
+						check: "rows:lesson",
+						rows: 1,
+						seen: "seen-secret-rows:lesson-1",
+					},
+					{
+						check: "students:active",
+						rows: 2,
+						seen: "seen-secret-students:active-2",
+					},
 				],
 			},
 		]);
@@ -514,16 +537,13 @@ describe("merge list", () => {
 		merges = [toVerify()];
 		writeReplies = [
 			refuse("VERIFICATION_FAILED", toVerify(), {
-				differences: [
-					{ check: "rows:lesson", rows: 1, acceptable: true },
-					{ check: "rows:invoice", rows: 2, acceptable: true },
-				],
+				differences: [mayAccept("rows:lesson", 1), mayAccept("rows:course", 2)],
 			}),
-			// Một chỗ đổi số, một chỗ hết lệch, một chỗ mới: chỉ danh sách này còn đúng.
+			// Một chỗ cùng số nhưng khác dòng, một chỗ hết lệch, một chỗ mới.
 			refuse("VERIFICATION_FAILED", toVerify(), {
 				differences: [
-					{ check: "rows:lesson", rows: 4, acceptable: true },
-					{ check: "rows:material", rows: 1, acceptable: true },
+					mayAccept("rows:lesson", 1, "seen-again"),
+					mayAccept("rows:material", 1),
 				],
 			}),
 			ok(merged()),
@@ -536,11 +556,10 @@ describe("merge list", () => {
 			cardOf("merge-changed").querySelector("input") as HTMLInputElement;
 		await act(async () => box().click());
 		await click("Xác nhận và hoàn tất");
-		await seen("Số liệu đã đổi sau khi bạn xác nhận");
+		await seen("Dữ liệu lại đổi sau khi bạn xác nhận");
 		expect(writes).toHaveLength(2);
-		expect(cardOf("merge-changed").textContent).toContain("4 dòng");
 		expect(cardOf("merge-changed").textContent).toContain("rows:material");
-		expect(cardOf("merge-changed").textContent).not.toContain("rows:invoice");
+		expect(cardOf("merge-changed").textContent).not.toContain("rows:course");
 		expect(box().checked).toBe(false);
 		expect(button("Xác nhận và hoàn tất").disabled).toBe(true);
 
@@ -550,8 +569,12 @@ describe("merge list", () => {
 		expect(writes[2]?.body).toEqual({
 			batchId: "batch-secret-1",
 			acceptedChanges: [
-				{ check: "rows:lesson", rows: 4 },
-				{ check: "rows:material", rows: 1 },
+				{ check: "rows:lesson", rows: 1, seen: "seen-again" },
+				{
+					check: "rows:material",
+					rows: 1,
+					seen: "seen-secret-rows:material-1",
+				},
 			],
 		});
 	});
@@ -559,7 +582,7 @@ describe("merge list", () => {
 	it("never sends an old confirmation with a plain finish", async () => {
 		merges = [toVerify()];
 		const again = refuse("VERIFICATION_FAILED", toVerify(), {
-			differences: [{ check: "rows:lesson", rows: 1, acceptable: true }],
+			differences: [mayAccept("rows:lesson", 1)],
 		});
 		writeReplies = [again, again];
 		renderPage();
@@ -574,6 +597,106 @@ describe("merge list", () => {
 		await seen("Xác nhận và hoàn tất");
 		expect(writes[1]?.body).toEqual({ batchId: "batch-secret-1" });
 		expect(button("Xác nhận và hoàn tất").disabled).toBe(true);
+	});
+
+	it("asks again when other rows are behind the same number", async () => {
+		merges = [toVerify()];
+		writeReplies = ["seen-first", "seen-second"].map((mark) =>
+			refuse("VERIFICATION_FAILED", toVerify(), {
+				differences: [mayAccept("rows:lesson", 1, mark)],
+			}),
+		);
+		renderPage();
+		await seen("Bấm Hoàn tất ngay");
+		await click("Hoàn tất");
+		await seen("Xác nhận và hoàn tất");
+		await act(async () =>
+			cardOf("merge-changed").querySelector("input")?.click(),
+		);
+		await click("Xác nhận và hoàn tất");
+		await seen("kể cả chỗ trông như cũ");
+		expect(cardOf("merge-changed").querySelector("input")?.checked).toBe(false);
+		expect(button("Xác nhận và hoàn tất").disabled).toBe(true);
+	});
+
+	it("names the way out of an invoice marked as paid during the wait", async () => {
+		const differences = [
+			{ check: "money:paid-without-payment", rows: 2, direction: "more" },
+		];
+		merges = [toVerify()];
+		writeReplies = [
+			refuse("VERIFICATION_FAILED", toVerify(), { differences }),
+			refuse("VERIFICATION_FAILED", toVerify(), {
+				differences: [
+					...differences,
+					{ check: "exposed:test", rows: 1, direction: "changed" },
+				],
+			}),
+		];
+		renderPage();
+		await seen("Bấm Hoàn tất ngay");
+		await click("Hoàn tất");
+		await seen("đặt các hóa đơn đó về chưa thu");
+		const damaged = () => cardOf("merge-damaged").textContent ?? "";
+		expect(damaged()).toContain("2 hóa đơn");
+		expect(damaged()).toContain("hoặc bấm Hoàn tác");
+		expect(damaged()).not.toContain("Gửi bảng này");
+		expect(() => button("Xác nhận và hoàn tất")).toThrow();
+		expect(button("Hoàn tác").disabled).toBe(false);
+
+		await click("Hoàn tất");
+		await seen("Bộ đề trong kho chung có chứa đề riêng");
+		expect(damaged()).toContain(
+			"Chỗ nào không ghi cách xử lý thì gửi bảng này",
+		);
+	});
+
+	it("lets both people press again when two of them finish at once", async () => {
+		const returned = settling({
+			phase: "undo-to-verify",
+			actions: ["finish"],
+		});
+		merges = [returned];
+		writeReplies = [
+			refuse("DATA_CHANGED", returned),
+			ok(merged({ phase: "undone", actions: [] })),
+		];
+		renderPage();
+		await seen("dừng giữa chừng thì bấm lại");
+		const before = reads;
+		await click("Hoàn tất");
+		await seen("Có người khác vừa thao tác trên lần gộp này");
+		expect(container.textContent).not.toContain("xem trước lại");
+		expect(reads).toBeGreaterThan(before);
+		await click("Hoàn tất");
+		await seen("Dữ liệu đã trở về không gian riêng");
+		expect(cardOf("merge-problem")).toBeNull();
+	});
+
+	it("says that finishing goes on where it stopped", async () => {
+		const returned = settling({
+			phase: "undo-to-verify",
+			actions: ["finish"],
+		});
+		merges = [returned];
+		writeReplies = [
+			() => ({
+				status: 500,
+				body: {
+					error: ORG_MERGE_STEP_MESSAGES.OUTCOME_UNKNOWN,
+					code: "OUTCOME_UNKNOWN",
+					state: null,
+				},
+			}),
+			ok(merged({ phase: "undone", actions: [] })),
+		];
+		renderPage();
+		await seen("Bấm Hoàn tất ngay");
+		await click("Hoàn tất");
+		await seen("bấm lại để làm tiếp từ chỗ đang dở");
+		await vi.waitFor(() => expect(button("Hoàn tất").disabled).toBe(false));
+		await click("Hoàn tất");
+		await seen("Dữ liệu đã trở về không gian riêng");
 	});
 
 	it("lists the rows written late with the ids an operator needs", async () => {
@@ -665,6 +788,33 @@ describe("new merge", () => {
 		);
 		expect(plan.textContent).toContain("class.syllabus_id");
 		expect(() => button("Gộp vào trung tâm…")).toThrow();
+	});
+
+	it("says how far a merge is over the limit and does not add library sets twice", async () => {
+		writeReplies = [
+			blocked(
+				dryRun({
+					ready: false,
+					blockers: [{ code: "TOO_MANY_ROWS", count: 1_234 }],
+					notices: {
+						...noNotices,
+						privateTests: 5,
+						libraryTestsWithOwnPrompts: 2,
+					},
+				}),
+			),
+		];
+		await openAndCheck();
+		expect(cardOf("merge-blockers").textContent).toContain(
+			`${ORG_MERGE_BLOCKER_MESSAGES.TOO_MANY_ROWS} (vượt khoảng 1.234 dòng)`,
+		);
+		const items = [...cardOf("merge-summary").querySelectorAll("li")].map(
+			(item) => item.textContent,
+		);
+		expect(items).toEqual([
+			"5 bộ đề giữ riêng cho giáo viên.",
+			expect.stringMatching(/^Trong số bộ đề đó, 2 bộ .* bản sạch/),
+		]);
 	});
 
 	it("makes the required pairs approved in a new check before merging", async () => {
@@ -1042,40 +1192,53 @@ it("has words for every reason and notice", () => {
 	}
 });
 
-it.each([
+it.each<[string, OrgMergeDifference["direction"], string | RegExp, string]>([
 	[
 		"rows:comment_bank",
+		"fewer",
 		"Số dòng khác lúc vừa chuyển: Nhận xét mẫu",
-		"lệch 3 dòng",
+		"mất 3 dòng",
 	],
 	[
 		"kept:credit_usage_log",
+		"more",
 		"Số dòng ở nơi cũ khác lúc vừa chuyển: Sổ credit",
-		"lệch 3 dòng",
+		"thêm 3 dòng",
 	],
-	["unowned:prompt", "Mất dấu giữ riêng cho giáo viên: Đề bài", "3 dòng"],
-	["total:attempts", /không bằng nhau: Lượt làm bài$/, "3 dòng"],
-	["total:invoiceAmount", /^Tổng tiền hóa đơn/, "3 đ"],
-	["students:active", /đang học/, "lệch 3 lượt"],
-	["money:matched-transactions", /đã khớp hóa đơn/, "lệch 3 giao dịch"],
-	["notRestored:class.syllabus_id", /^Chưa trả lại.*: Lớp học$/, "3 dòng"],
-	["people:tokensLeftAtCenter", /ở trung tâm chưa tắt/, "3 kết nối"],
-	["new-check:thing", "Chỗ lệch khác", "3 dòng"],
-])("reads the check %s as a sentence", (check, what, value) => {
-	const text = differenceText({ check, rows: 3 });
+	[
+		"unowned:prompt",
+		"changed",
+		"Mất dấu giữ riêng cho giáo viên: Đề bài",
+		"3 dòng",
+	],
+	["exposed:test", "changed", /^Bộ đề trong kho chung.*đề riêng/, "3 bộ đề"],
+	["total:attempts", "fewer", /không bằng nhau: Lượt làm bài$/, "mất 3 dòng"],
+	["total:invoiceAmount", "more", /^Tổng tiền hóa đơn/, "thêm 3 đ"],
+	["students:active", "more", /đang học/, "3 lượt học vào lớp lại"],
+	["surveys:enabled-rules", "fewer", /khảo sát/, "3 quy tắc vừa tắt"],
+	["money:invoice-amount", "fewer", /số tiền/, "3 hóa đơn giảm tiền"],
+	[
+		"money:transaction-amount",
+		"changed",
+		/tiền/,
+		"3 giao dịch có tăng có giảm",
+	],
+	["money:matched-transactions", "fewer", /không còn khớp/, "3 giao dịch"],
+	["money:invoices-not-matching", "more", /không khớp/, "3 hóa đơn"],
+	["money:paid-without-payment", "more", /đánh dấu đã thu/, "3 hóa đơn"],
+	["money:wallet-center", "fewer", /credit/, "mất 3 credit"],
+	// Dòng nằm sai nơi không phải là thêm hay mất.
+	["misplaced:invoice", "changed", "Nằm sai nơi: Hóa đơn", "3 dòng"],
+	[
+		"notRestored:class.syllabus_id",
+		"changed",
+		/^Chưa trả lại.*: Lớp học$/,
+		"3 dòng",
+	],
+	["people:tokensLeftAtCenter", "changed", /ở trung tâm chưa tắt/, "3 kết nối"],
+	["new-check:thing", "changed", "Chỗ lệch khác", "3 dòng"],
+])("reads the check %s (%s) as a sentence", (check, direction, what, value) => {
+	const text = differenceText({ check, rows: 3, direction });
 	expect(text.what).toMatch(what);
 	expect(text.value).toBe(value);
-});
-
-it("never reads a rise, a fall and an edit the same", () => {
-	const value = (
-		check: string,
-		direction: "more" | "fewer" | "changed",
-	): string => differenceText({ check, rows: 2, direction }).value;
-	expect(value("rows:lesson", "more")).toBe("thêm 2 dòng");
-	expect(value("rows:lesson", "fewer")).toBe("mất 2 dòng");
-	expect(value("rows:lesson", "changed")).toBe("đã đổi 2 dòng");
-	expect(value("money:invoice-amount", "fewer")).toBe("mất 2 đ");
-	// Dòng nằm sai nơi không phải là thêm hay mất.
-	expect(value("misplaced:invoice", "more")).toBe("2 dòng");
 });

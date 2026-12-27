@@ -40,10 +40,13 @@ const REASON_SOLUTIONS: Record<string, string> = {
 function TaskItem({
 	message,
 	count,
+	unit,
 	solution,
 }: {
 	message: string;
 	count: number;
+	/** Nói rõ con số là gì khi nó không phải số chỗ phải xử lý. */
+	unit?: (count: string) => string;
 	solution: string;
 }) {
 	return (
@@ -53,7 +56,7 @@ function TaskItem({
 				{count > 1 && (
 					<span className="font-normal text-muted-foreground tabular-nums">
 						{" "}
-						({formatCount(count)})
+						({unit?.(formatCount(count)) ?? formatCount(count)})
 					</span>
 				)}
 			</p>
@@ -77,6 +80,11 @@ export function BlockerList({
 					key={code}
 					message={ORG_MERGE_BLOCKER_MESSAGES[code]}
 					count={count}
+					unit={
+						code === "TOO_MANY_ROWS"
+							? (over) => `vượt khoảng ${over} dòng`
+							: undefined
+					}
 					solution={BLOCKER_SOLUTIONS[code]}
 				/>
 			))}

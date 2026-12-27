@@ -74,7 +74,7 @@ const PHASES: Record<OrgMergePhase, PhaseView> = {
 		tone: "danger",
 		chip: "Cần hoàn tất",
 		happened: "Dữ liệu đã trả về nơi cũ, chưa đối chiếu.",
-		next: "Bấm Hoàn tất ngay để đối chiếu và mở khóa cho giáo viên.",
+		next: "Bấm Hoàn tất ngay để đối chiếu và mở khóa cho giáo viên. Bước này chạy nhiều đợt; dừng giữa chừng thì bấm lại, hệ thống làm tiếp từ chỗ đang dở.",
 	},
 	undone: {
 		tone: "muted",

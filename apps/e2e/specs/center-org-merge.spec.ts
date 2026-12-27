@@ -117,7 +117,8 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 			prompts: [],
 		});
 		const minhId = crypto.randomUUID();
-		const deletedCommentId = crypto.randomUUID();
+		const deletedEventId = crypto.randomUUID();
+		const invoiceId = crypto.randomUUID();
 		await writeDb([
 			{
 				sql: "INSERT INTO student (id, org_id, name, email) VALUES (?, ?, ?, ?)",
@@ -127,13 +128,13 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 				sql: "INSERT INTO enrollment (id, org_id, class_id, student_id, status) VALUES (?, ?, ?, ?, 'active')",
 				args: [crypto.randomUUID(), sourceOrgId, classId, minhId],
 			},
-			...[deletedCommentId, crypto.randomUUID()].map((id) => ({
-				sql: "INSERT INTO comment_bank (id, org_id, operation_id, text) VALUES (?, ?, ?, 'Cần thêm ví dụ.')",
-				args: [id, sourceOrgId, id],
+			...[deletedEventId, crypto.randomUUID()].map((id) => ({
+				sql: "INSERT INTO org_event (id, org_id, title, date, start_time, end_time, created_by_user_id) VALUES (?, ?, 'Họp phụ huynh', '2027-01-10', '09:00', '10:00', ?)",
+				args: [id, sourceOrgId, teacherId],
 			})),
 			{
 				sql: "INSERT INTO invoice (id, org_id, student_id, enrollment_id, amount, type) SELECT ?, org_id, student_id, id, 900000, 'Học phí' FROM enrollment WHERE student_id = ?",
-				args: [crypto.randomUUID(), studentId],
+				args: [invoiceId, studentId],
 			},
 			{
 				sql: "INSERT INTO mcp_token (id, org_id, user_id, name, token_prefix, token_hash) VALUES (?, ?, ?, 'Claude', 'e2e', ?)",
@@ -195,27 +196,39 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		await expect(feedback).toHaveValue(comment);
 		await checkViewports(teacher, "write-refused");
 
-		// Trung tâm xóa một nhận xét mẫu vừa chuyển sang trong lúc chờ.
+		// Trong lúc chờ, trung tâm xóa một sự kiện vừa chuyển sang và đánh dấu tay
+		// một hóa đơn là đã thu.
+		const setInvoice = (status: string) =>
+			writeDb([
+				{
+					sql: "UPDATE invoice SET status = ? WHERE id = ?",
+					args: [status, invoiceId],
+				},
+			]);
 		await writeDb([
-			{
-				sql: "DELETE FROM comment_bank WHERE id = ?",
-				args: [deletedCommentId],
-			},
+			{ sql: "DELETE FROM org_event WHERE id = ?", args: [deletedEventId] },
 		]);
+		await setInvoice("paid");
 		const second = await finishElsewhere(
 			browser,
 			request,
 			"merge-to-verify",
 			/Đã gộp xong/,
 			async (page) => {
-				const changed = page
-					.getByTestId("locked-merge")
-					.getByTestId("merge-changed");
+				const card = page.getByTestId("locked-merge");
+				const changed = card.getByTestId("merge-changed");
+				const damaged = card.getByTestId("merge-damaged");
+				await expect(damaged).toContainText("1 hóa đơn");
+				await expect(damaged).toContainText("về chưa thu");
+				await expect(changed.getByRole("checkbox")).toHaveCount(0);
+				await checkViewports(page, "merge-paid-while-waiting");
+				await setInvoice("unpaid");
+				await card.getByRole("button", { name: "Hoàn tất" }).click();
+				await expect(damaged).toHaveCount(0);
 				await expect(changed).toContainText(
-					"Số dòng khác lúc vừa chuyển: Nhận xét mẫu",
+					"Số dòng khác lúc vừa chuyển: Sự kiện trên lịch",
 				);
-				await expect(changed).toContainText("1 dòng");
-				await expect(page.getByTestId("merge-damaged")).toHaveCount(0);
+				await expect(changed).toContainText("mất 1 dòng");
 				const accept = changed.getByRole("button", {
 					name: "Xác nhận và hoàn tất",
 				});

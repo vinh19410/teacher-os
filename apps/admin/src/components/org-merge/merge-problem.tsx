@@ -4,7 +4,7 @@ import type {
 } from "@teacher-os/api/org-merge-contracts";
 import { Button } from "@teacher-os/ui/components/web-kit/button";
 import { useState } from "react";
-import { differenceText } from "./difference-texts";
+import { differenceFix, differenceText } from "./difference-texts";
 import {
 	BlockerList,
 	CountTable,
@@ -20,9 +20,11 @@ import type { MergeControl, MergeProblem } from "./use-merge-control";
 function DifferenceTable({
 	caption,
 	differences,
+	fixOf,
 }: {
 	caption: string;
 	differences: OrgMergeDifference[];
+	fixOf?: (check: string) => string | null;
 }) {
 	return (
 		<CountTable
@@ -30,9 +32,19 @@ function DifferenceTable({
 			headers={["Chỗ lệch", "Lệch"]}
 			rows={differences.map((difference) => {
 				const { what, value } = differenceText(difference);
+				const fix = fixOf?.(difference.check);
 				return {
 					key: difference.check,
-					name: <TechnicalName label={what} raw={difference.check} />,
+					name: (
+						<>
+							<TechnicalName label={what} raw={difference.check} />
+							{fix && (
+								<p className="mt-1">
+									<span className="font-medium">Cách xử lý:</span> {fix}
+								</p>
+							)}
+						</>
+					),
 					counts: [value],
 				};
 			})}
@@ -41,18 +53,31 @@ function DifferenceTable({
 }
 
 /** Chỗ lệch mà máy chủ không cho xác nhận: phải kiểm tra và sửa trước. */
-function DamagedPart({ differences }: { differences: OrgMergeDifference[] }) {
+function DamagedPart({
+	differences,
+	canTakeBack,
+}: {
+	differences: OrgMergeDifference[];
+	canTakeBack: boolean;
+}) {
+	const fixOf = (check: string) => differenceFix(check, canTakeBack);
+	const unexplained = differences.filter(({ check }) => !fixOf(check)).length;
 	return (
 		<div className="flex flex-col gap-2" data-testid="merge-damaged">
 			<p>
 				<span className="font-medium">Không xác nhận được:</span> các chỗ dưới
-				đây phải được bộ phận kỹ thuật kiểm tra và sửa trước. Gửi bảng này cho
-				họ. Khi họ báo xong, bấm Hoàn tất để đối chiếu lại. Từ giờ tới lúc đó
-				giáo viên vẫn bị khóa.
+				đây phải sửa xong trước.{" "}
+				{unexplained > 0 &&
+					(unexplained < differences.length
+						? "Chỗ nào không ghi cách xử lý thì gửi bảng này cho bộ phận kỹ thuật. "
+						: "Gửi bảng này cho bộ phận kỹ thuật để họ kiểm tra và sửa. ")}
+				Sửa xong, bấm Hoàn tất để đối chiếu lại. Từ giờ tới lúc đó giáo viên vẫn
+				bị khóa.
 			</p>
 			<DifferenceTable
 				caption="Chỗ lệch phải sửa trước"
 				differences={differences}
+				fixOf={fixOf}
 			/>
 		</div>
 	);
@@ -173,10 +198,13 @@ function LateRowsPart({ lateRows }: { lateRows: OrgMergeLateRows[] }) {
 export function ProblemPanel({
 	problem,
 	control,
+	canTakeBack = false,
 	onAccept,
 }: {
 	problem: MergeProblem;
 	control: MergeControl;
+	/** Đang ở lúc còn hoàn tác được. */
+	canTakeBack?: boolean;
 	/** Hoàn tất với đúng các thay đổi vừa đọc; chỉ có khi bước đó đang mở. */
 	onAccept?: (differences: OrgMergeDifference[]) => void;
 }) {
@@ -216,10 +244,12 @@ export function ProblemPanel({
 				</>
 			)}
 			{lateRows.length > 0 && <LateRowsPart lateRows={lateRows} />}
-			{damaged.length > 0 && <DamagedPart differences={damaged} />}
+			{damaged.length > 0 && (
+				<DamagedPart differences={damaged} canTakeBack={canTakeBack} />
+			)}
 			{changed.length > 0 && (
 				<ChangedPart
-					// Số khác đi thì phải đọc và đánh dấu lại từ đầu.
+					// Dòng khác đi, kể cả khi số vẫn thế, thì phải đọc và đánh dấu lại.
 					key={JSON.stringify(changed)}
 					differences={changed}
 					disabled={control.blocked}

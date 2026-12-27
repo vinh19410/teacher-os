@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import type {
+	OrgMergeAcceptedChange,
 	OrgMergeAction,
 	OrgMergeDifference,
 	OrgMergeDryRunRequest,
@@ -78,8 +79,13 @@ export const runMergeStep = (
 	batchId: string,
 ) => post<OrgMergeStepResponse>(step, { batchId });
 
-/** Phần của một chỗ lệch được gửi lại khi xác nhận nó. */
-const acceptanceOf = ({ check, rows }: OrgMergeDifference) => ({ check, rows });
+/** Phần của một chỗ lệch được gửi lại khi xác nhận nó; `seen` không để hiện hay ghi log. */
+const acceptanceOf = ({
+	check,
+	rows,
+	seen,
+}: OrgMergeDifference): OrgMergeAcceptedChange[] =>
+	seen ? [{ check, rows, seen }] : [];
 
 /** `accepted` là đúng những thay đổi người bấm vừa đọc trên màn hình. */
 export const finishMerge = (
@@ -90,7 +96,7 @@ export const finishMerge = (
 		batchId,
 		...(accepted.length > 0
 			? {
-					acceptedChanges: accepted.map(acceptanceOf),
+					acceptedChanges: accepted.flatMap(acceptanceOf),
 				}
 			: {}),
 	};

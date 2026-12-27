@@ -21,7 +21,9 @@ export interface MergeProblem {
 	batchId: string | null;
 	code: OrgMergeStepErrorCode | null;
 	message: string;
-	/** Thêm một câu khi lời xác nhận vừa gửi không còn đúng. */
+	/** Không biết bước vừa bấm đã chạy tới đâu. */
+	unknown?: boolean;
+	/** Thêm một câu cho đúng bước vừa bấm. */
 	note?: string;
 	differences?: OrgMergeDifference[];
 	lateRows?: OrgMergeLateRows[];
@@ -111,6 +113,7 @@ export function useMergeControl() {
 			const found: MergeProblem = {
 				batchId,
 				code: known?.code ?? null,
+				unknown,
 				message: unknown
 					? reloaded
 						? UNKNOWN_RELOADED

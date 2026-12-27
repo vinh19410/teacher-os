@@ -1,34 +1,16 @@
 import type { OrgMergeDifference } from "@teacher-os/api/org-merge-contracts";
 import { knownTableLabel } from "./merge-texts";
 
-/** Nhiều lên, ít đi, hay vẫn từng ấy dòng nhưng nội dung khác. */
-type Direction = "more" | "fewer" | "changed";
-const DIRECTIONS: Record<Direction, string> = {
+type Direction = OrgMergeDifference["direction"];
+type Text = readonly [what: string, unit: string];
+
+/** Phép so tổng lúc sau với tổng lúc trước: có thêm hay đã mất bao nhiêu. */
+const WAYS: Record<Direction, string> = {
 	more: "thêm",
 	fewer: "mất",
 	changed: "đã đổi",
 };
-
-type Text = readonly [what: string, unit: string];
-
-/**
- * Phép so với con số ghi lại lúc vừa chuyển: giá trị phải nói rõ là thêm hay mất.
- * Đơn vị `đ` nghĩa là số lệch là tiền chứ không phải số dòng.
- */
 const COMPARED: Record<string, Text> = {
-	"money:invoice-amount": ["Tổng tiền các hóa đơn khác lúc vừa chuyển", "đ"],
-	"money:transaction-amount": [
-		"Tổng tiền các giao dịch ngân hàng khác lúc vừa chuyển",
-		"đ",
-	],
-	"money:matched-transactions": [
-		"Số giao dịch đã khớp hóa đơn khác lúc vừa chuyển",
-		"giao dịch",
-	],
-	"money:invoices-not-matching": [
-		"Hóa đơn có số đã thu không khớp giao dịch",
-		"hóa đơn",
-	],
 	"money:wallet-source": [
 		"Số dư credit ở nơi cũ không khớp sổ credit",
 		"credit",
@@ -37,22 +19,71 @@ const COMPARED: Record<string, Text> = {
 		"Số dư credit của trung tâm không khớp sổ credit",
 		"credit",
 	],
-	"students:active": [
-		"Số lượt học viên đang học trong lớp khác lúc vừa chuyển",
-		"lượt",
+	"total:invoiceAmount": [
+		"Tổng tiền hóa đơn trước và sau khi chuyển không bằng nhau",
+		"đ",
 	],
-	"surveys:enabled-rules": [
-		"Số quy tắc khảo sát đang bật khác lúc vừa chuyển",
-		"quy tắc",
+	"total:transactionAmount": [
+		"Tổng tiền giao dịch trước và sau khi chuyển không bằng nhau",
+		"đ",
 	],
 };
 const COMPARED_GROUPS: Record<string, string> = {
 	rows: "Số dòng khác lúc vừa chuyển",
 	kept: "Số dòng ở nơi cũ khác lúc vừa chuyển",
+	total: "Số trước và sau khi chuyển không bằng nhau",
 };
 
-/** Các phép kiểm khác chỉ có một tên. */
+/**
+ * Phép so từng dòng với chính nó: con số là số dòng, còn chiều cho biết giá trị của
+ * các dòng đó đổi ra sao.
+ */
+const EACH_ROW: Record<string, readonly [...Text, Record<Direction, string>]> =
+	{
+		"money:invoice-amount": [
+			"Hóa đơn có số tiền khác lúc vừa chuyển",
+			"hóa đơn",
+			{ more: "tăng tiền", fewer: "giảm tiền", changed: "có tăng có giảm" },
+		],
+		"money:transaction-amount": [
+			"Giao dịch ngân hàng có số tiền khác lúc vừa chuyển",
+			"giao dịch",
+			{ more: "tăng tiền", fewer: "giảm tiền", changed: "có tăng có giảm" },
+		],
+		"students:active": [
+			"Học viên đang học trong lớp khác lúc vừa chuyển",
+			"lượt học",
+			{
+				more: "vào lớp lại",
+				fewer: "rời lớp",
+				changed: "vào hoặc rời lớp",
+			},
+		],
+		"surveys:enabled-rules": [
+			"Quy tắc khảo sát bật, tắt khác lúc vừa chuyển",
+			"quy tắc",
+			{ more: "vừa bật", fewer: "vừa tắt", changed: "vừa bật hoặc tắt" },
+		],
+	};
+
+/** Các phép kiểm chỉ đếm số dòng đang sai. */
 const CHECKS: Record<string, Text> = {
+	"money:matched-transactions": [
+		"Giao dịch không còn khớp với hóa đơn",
+		"giao dịch",
+	],
+	"money:invoices-not-matching": [
+		"Hóa đơn có số đã thu không khớp giao dịch",
+		"hóa đơn",
+	],
+	"money:paid-without-payment": [
+		"Hóa đơn được đánh dấu đã thu mà chưa có đủ khoản thu",
+		"hóa đơn",
+	],
+	"exposed:test": [
+		"Bộ đề trong kho chung có chứa đề riêng của giáo viên",
+		"bộ đề",
+	],
 	"people:membership": ["Vai trò của giáo viên chưa đúng", "chỗ"],
 	"people:otherMemberships": ["Giáo viên còn thuộc một nơi khác", "nơi"],
 	"people:classesWithoutTeacher": ["Lớp chưa được phân cho giáo viên", "lớp"],
@@ -74,20 +105,11 @@ const CHECKS: Record<string, Text> = {
 		"Số tài khoản cũ của giáo viên nằm sai nơi",
 		"tài khoản",
 	],
-	"total:invoiceAmount": [
-		"Tổng tiền hóa đơn trước và sau khi chuyển không bằng nhau",
-		"đ",
-	],
-	"total:transactionAmount": [
-		"Tổng tiền giao dịch trước và sau khi chuyển không bằng nhau",
-		"đ",
-	],
 };
 
 /** Các phép kiểm lặp lại cho từng bảng: `<nhóm>:<bảng>` hoặc `<nhóm>:<bảng>.<cột>`. */
 const GROUPS: Record<string, string> = {
 	unowned: "Mất dấu giữ riêng cho giáo viên",
-	total: "Số trước và sau khi chuyển không bằng nhau",
 	"left-behind": "Chưa chuyển hết",
 	misplaced: "Nằm sai nơi",
 	"points-back": "Còn nối về nơi cũ",
@@ -117,15 +139,22 @@ export function differenceText({
 	check,
 	rows,
 	direction,
-}: Pick<OrgMergeDifference, "check" | "rows"> & { direction?: Direction }): {
+}: Pick<OrgMergeDifference, "check" | "rows" | "direction">): {
 	what: string;
 	value: string;
 } {
 	const amount = rows.toLocaleString("vi-VN");
-	const way = direction ? DIRECTIONS[direction] : "lệch";
+	const eachRow = EACH_ROW[check];
+	if (eachRow) {
+		const [what, unit, changes] = eachRow;
+		return { what, value: `${amount} ${unit} ${changes[direction]}` };
+	}
 	const compared = COMPARED[check];
 	if (compared) {
-		return { what: compared[0], value: `${way} ${amount} ${compared[1]}` };
+		return {
+			what: compared[0],
+			value: `${WAYS[direction]} ${amount} ${compared[1]}`,
+		};
 	}
 	const known = CHECKS[check];
 	if (known) return { what: known[0], value: `${amount} ${known[1]}` };
@@ -136,9 +165,30 @@ export function differenceText({
 	const named = (title: string) => (place ? `${title}: ${place}` : title);
 	const comparedGroup = COMPARED_GROUPS[group];
 	return comparedGroup
-		? { what: named(comparedGroup), value: `${way} ${amount} dòng` }
+		? {
+				what: named(comparedGroup),
+				value: `${WAYS[direction]} ${amount} dòng`,
+			}
 		: {
 				what: named(GROUPS[group] ?? "Chỗ lệch khác"),
 				value: `${amount} dòng`,
 			};
+}
+
+/**
+ * Cách gỡ một chỗ lệch không xác nhận được mà nguyên nhân đã rõ; `null` khi phải để
+ * bộ phận kỹ thuật tìm.
+ */
+export function differenceFix(
+	check: string,
+	/** Chỉ sau khi gộp mới còn đường hoàn tác. */
+	canTakeBack: boolean,
+): string | null {
+	if (check === "money:paid-without-payment") {
+		return `Có người ở trung tâm vừa đánh dấu đã thu trong lúc chờ. Nhờ bộ phận kỹ thuật đặt các hóa đơn đó về chưa thu rồi bấm Hoàn tất${canTakeBack ? ", hoặc bấm Hoàn tác để trả lần gộp về như cũ" : ""}.`;
+	}
+	if (check === "people:classesWithoutTeacher") {
+		return "Chủ trung tâm mở từng lớp của giáo viên này, gán lại giáo viên cho lớp rồi bạn bấm Hoàn tất.";
+	}
+	return null;
 }

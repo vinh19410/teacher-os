@@ -54,7 +54,7 @@ export const BLOCKER_SOLUTIONS: Record<OrgMergeBlockerCode, string> = {
 	UNIQUE_KEYS_COLLIDE: ASK_SUPPORT,
 	REFERENCES_LEFT_BEHIND: `Các mục bị vướng nằm trong bảng bên dưới. ${ASK_SUPPORT}`,
 	LINKED_WITH_CENTER: `Các mục đang nối với nhau nằm trong bảng bên dưới. ${ASK_SUPPORT}`,
-	TOO_MANY_ROWS: ASK_SUPPORT,
+	TOO_MANY_ROWS: `Màn hình này không xử lý được. ${ASK_SUPPORT}`,
 	DEFAULT_COURSE_WITHOUT_MATCH:
 		"Chủ trung tâm đích tạo khóa học cùng tên và cùng nhóm với khóa mà giáo viên đang dùng.",
 };
@@ -221,6 +221,9 @@ export const NOTICE_TEXTS: Record<
 		`${n} lời mời học viên trùng ở cả hai nơi; bản ở nơi cũ bị hủy.`,
 	privatePrompts: (n) => `${n} đề bài giữ riêng cho giáo viên.`,
 	privateTests: (n) => `${n} bộ đề giữ riêng cho giáo viên.`,
+	// Đã tính trong số bộ đề ngay trên, nên không nói như một mục cộng thêm.
+	libraryTestsWithOwnPrompts: (n) =>
+		`Trong số bộ đề đó, ${n} bộ lấy từ thư viện nhưng giáo viên đã thay phần bằng đề của mình. Bộ này vẫn là của riêng giáo viên; trung tâm nhận bản sạch từ thư viện.`,
 	privateMaterials: (n) => `${n} tài liệu giữ riêng cho giáo viên.`,
 	privateStudyPacks: (n) => `${n} Self Study Plan giữ riêng cho giáo viên.`,
 	privateSyllabusTemplates: (n) => `${n} giáo trình giữ riêng cho giáo viên.`,
@@ -231,6 +234,7 @@ export const NOTICE_TEXTS: Record<
 export const PRIVATE_NOTICES: ReadonlySet<keyof OrgMergeNotices> = new Set([
 	"privatePrompts",
 	"privateTests",
+	"libraryTestsWithOwnPrompts",
 	"privateMaterials",
 	"privateStudyPacks",
 	"privateSyllabusTemplates",
