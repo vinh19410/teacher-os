@@ -6,6 +6,7 @@ import {
 	CLASS_ERROR_CODES,
 	PRIVATE_PROMPTS_CODE,
 	RECORDING_ERROR_CODES,
+	UNREADABLE_TEST_PARTS_CODE,
 } from "@teacher-os/api/contracts";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -131,6 +132,23 @@ describe("useKernelFormSubmit — 409 lock messages (#630)", () => {
 			expect(dataFixture.refresh).toHaveBeenCalledTimes(refreshes);
 		},
 	);
+
+	it("shows which part of the set the teacher cannot read", async () => {
+		const reason =
+			"Chưa giao được vì có phần đang dùng đề riêng của giáo viên khác: Phần 2 của bộ đề “Bộ A”.";
+		dataFixture.dispatch.mockResolvedValue({
+			kind: "definite-failure",
+			status: 403,
+			reason,
+			error: new HttpError(403, "assign failed: 403", {
+				code: UNREADABLE_TEST_PARTS_CODE,
+				reason,
+			}),
+		});
+		const { run } = renderHarness();
+		await run();
+		expect(screen.getByTestId("error").textContent).toBe(reason);
+	});
 
 	it("shows the dedicated writing-lock message for WRITING_SECTION_LOCKED", async () => {
 		dataFixture.dispatch.mockResolvedValue({

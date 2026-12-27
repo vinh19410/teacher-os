@@ -5,6 +5,7 @@ import {
 	CLASS_ERROR_CODES,
 	CLASS_SCOPE_FORBIDDEN_CODE,
 	RECORDING_ERROR_CODES,
+	UNREADABLE_TEST_PARTS_CODE,
 } from "@teacher-os/api/contracts";
 import { useCallback, useState } from "react";
 import { CONTENT_FORBIDDEN_MESSAGE } from "@/lib/content-ownership";
@@ -55,6 +56,9 @@ export function kernelFailureMessage(error: unknown): string {
 			return WRITE_LOCKED_MESSAGE;
 		case CLASS_SCOPE_FORBIDDEN_CODE:
 			return CONTENT_FORBIDDEN_MESSAGE;
+		// Câu của máy chủ đã nêu tên bộ đề và phần phải thay.
+		case UNREADABLE_TEST_PARTS_CODE:
+			return error.reason ?? CONTENT_FORBIDDEN_MESSAGE;
 		case CLASS_ERROR_CODES.CLASS_PAUSED:
 			return "Lớp đang tạm dừng — mở lại lớp để tiếp tục thao tác này.";
 		case CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS:

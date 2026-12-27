@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
 import {
+	CLASS_SCOPE_FORBIDDEN_CODE,
+	UNREADABLE_TEST_PARTS_CODE,
+} from "@teacher-os/api/contracts";
+import {
 	cleanup,
 	fireEvent,
 	render,
@@ -7,6 +11,7 @@ import {
 	waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { HttpError } from "@/lib/kernel-load-state";
 import type {
 	AssignmentPrompt,
 	ClassAssignment,
@@ -287,6 +292,36 @@ describe("AssignPromptToClassesModal", () => {
 		expect(onClose).not.toHaveBeenCalled();
 		expect(checkboxes[0]?.checked).toBe(false);
 		expect(checkboxes[1]?.checked).toBe(true);
+	});
+
+	test.each([
+		[
+			UNREADABLE_TEST_PARTS_CODE,
+			"Chưa giao được vì có phần đang dùng đề riêng của giáo viên khác: Phần 2 của bộ đề “Bộ A”.",
+			/Phần 2 của bộ đề “Bộ A”/,
+		],
+		[CLASS_SCOPE_FORBIDDEN_CODE, "forbidden", /không còn quyền/],
+	])("explains the refusal %s in words", async (code, reason, message) => {
+		mockDispatch.mockResolvedValueOnce({
+			kind: "definite-failure",
+			status: 403,
+			reason,
+			error: new HttpError(403, "assign failed: 403", { code, reason }),
+		});
+		render(
+			<AssignPromptToClassesModal
+				open
+				prompt={promptFixture}
+				classes={classesFixture}
+				classAssignments={existingAssignments}
+				onClose={vi.fn()}
+				onAssigned={vi.fn()}
+			/>,
+		);
+		fireEvent.click(screen.getAllByRole("checkbox")[0]!);
+		fireEvent.click(screen.getByRole("button", { name: "Giao đề" }));
+		expect(await screen.findByText(message)).toBeTruthy();
+		expect(screen.queryByText(/forbidden/)).toBeNull();
 	});
 
 	test("blocks re-submit when all classes return outcome-unknown and refresh fails until sync succeeds", async () => {
