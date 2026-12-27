@@ -33,6 +33,17 @@ interface ShareToBankButtonProps {
 	onShared: () => Promise<unknown>;
 }
 
+/** Các khung chứa nút, từ gần tới xa. */
+function enclosing(button: HTMLElement | null): HTMLElement[] {
+	const found: HTMLElement[] = [];
+	for (let el = button?.parentElement; el; el = el.parentElement) {
+		if (el.matches("article, li, tr, section, main, [data-slot=card]")) {
+			found.push(el);
+		}
+	}
+	return found;
+}
+
 function ShareButton({
 	kind,
 	item,
@@ -44,12 +55,13 @@ function ShareButton({
 	const canShare = useCanShareToBank();
 	const [asking, setAsking] = useState(false);
 	const button = useRef<HTMLButtonElement>(null);
-	const landing = useRef<HTMLElement | null>(null);
-	// Vào kho chung rồi thì nút này biến mất, nên đưa tiêu điểm về mục chứa nó.
+	const landings = useRef<HTMLElement[]>([]);
+	// Vào kho chung rồi thì nút này biến mất, có khi cùng cả khung chứa nó, nên đưa tiêu
+	// điểm về phần gần nhất còn trên trang.
 	useEffect(
 		() => () => {
-			const target = landing.current;
-			if (!target?.isConnected) return;
+			const target = landings.current.find((el) => el.isConnected);
+			if (!target) return;
 			if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
 			target.focus({ preventScroll: true });
 		},
@@ -58,16 +70,13 @@ function ShareButton({
 	const share = useMutation({
 		mutationFn: async () => {
 			await shareToContentBank({ kind, itemId: item.id });
-			landing.current =
-				button.current?.closest<HTMLElement>(
-					"article, li, tr, section, main, [data-slot=card]",
-				) ?? null;
+			landings.current = enclosing(button.current);
 			toast.success("Đã đưa vào kho chung. Mọi giáo viên đều dùng được.");
 			await onShared();
 		},
 		onSettled: () => setAsking(false),
 		onError: (error) => {
-			landing.current = null;
+			landings.current = [];
 			if (isHttpError(error) && error.status === 401) {
 				reauth();
 				return;
