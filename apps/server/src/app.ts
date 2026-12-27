@@ -20,6 +20,11 @@ import {
 	selfProvisionBlocker,
 	teacherGateError,
 } from "./lib/access/teacher-gate";
+import {
+	admitRequests,
+	admitStaff,
+	admitUploads,
+} from "./lib/access/write-admission";
 import { isReadMethod, isWriteLocked } from "./lib/access/write-lock";
 import type { AiGrader } from "./lib/ai-grading/grader";
 import {
@@ -667,7 +672,34 @@ function bootstrapMiddleware(
 	};
 }
 
-export function buildApp(deps: AppDeps) {
+/** Các kho file mà request ghi vào; mỗi lượt tải lên được xét lại khi ghi xong. */
+const UPLOAD_STORES = [
+	"getMediaStore",
+	"getLibraryAudioStore",
+	"getMaterialsStore",
+	"getExamImportStore",
+] as const;
+
+function withAdmittedUploads(deps: AppDeps): AppDeps {
+	const wrapped = new WeakMap<MediaStore, MediaStore>();
+	const admit = (store: MediaStore | undefined): MediaStore | undefined => {
+		if (!store) return undefined;
+		const known = wrapped.get(store);
+		if (known) return known;
+		const admitted = admitUploads(store, deps.getDb);
+		wrapped.set(store, admitted);
+		return admitted;
+	};
+	// Giữ các getter lười trên `deps` thay vì sao chép.
+	const result: AppDeps = Object.create(deps);
+	for (const name of UPLOAD_STORES) {
+		if (deps[name]) result[name] = () => admit(deps[name]?.());
+	}
+	return result;
+}
+
+export function buildApp(input: AppDeps) {
+	const deps = withAdmittedUploads(input);
 	const app = new Hono<{ Variables: { kernelCtx: KernelCtx } }>();
 	const requestStateByHeaders = new WeakMap<Headers, ApiRequestState>();
 	// Middleware giới hạn dung lượng body thay `c.req.raw` bằng một request mới,
@@ -777,6 +809,7 @@ export function buildApp(deps: AppDeps) {
 	app.use(
 		logger((line, ...rest) => console.log(redactResetToken(line), ...rest)),
 	);
+	app.use(admitRequests(getNowMs));
 	// Các route stream file/media xác thực bằng cookie `SameSite=None` (#305,
 	// #515, #647, #675): đặt `Cross-Origin-Resource-Policy: same-site` để app
 	// cùng site (web/student/admin) đọc/nhúng được nhưng chặn trang ngoài nhúng
@@ -990,6 +1023,11 @@ export function buildApp(deps: AppDeps) {
 			apiCtxRuntime.config,
 		);
 	};
+	app.use("/api/*", async (c, next) => {
+		const ctx: KernelCtx | undefined = c.get("kernelCtx");
+		if (ctx && !isReadMethod(c.req.method)) admitStaff(ctx);
+		return next();
+	});
 	// Chạy sau bootstrap để biết vai trò, trước mọi router để không route nào lọt.
 	app.use(
 		"/api/*",

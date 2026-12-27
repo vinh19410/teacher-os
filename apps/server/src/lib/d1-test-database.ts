@@ -1,6 +1,7 @@
 import type { Client, InValue, ResultSet } from "@libsql/client";
 import * as schema from "@teacher-os/db/schema/index";
 import { type DrizzleD1Database, drizzle } from "drizzle-orm/d1";
+import { admitWrites } from "./access/admitted-d1";
 
 // https://developers.cloudflare.com/d1/platform/limits/
 const MAX_BOUND_PARAMETERS = 100;
@@ -99,7 +100,7 @@ export function createD1TestDatabase(
 				)
 			).map(toD1Result),
 	};
-	return drizzle(database as unknown as D1Database, {
+	return drizzle(admitWrites(database as unknown as D1Database), {
 		schema,
 	}) as unknown as DrizzleD1Database<Record<string, never>>;
 }
