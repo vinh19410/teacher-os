@@ -16,6 +16,7 @@ import {
 	useDuplicateAdminFeedbackFormMutation,
 	usePatchAdminFeedbackFormStatusMutation,
 } from "@teacher-os/ui/components/feedback/feedback-api";
+import { useFeedbackWords } from "@teacher-os/ui/components/feedback/feedback-client";
 import type { FeedbackListSearch } from "@teacher-os/ui/components/feedback/feedback-search";
 import {
 	ConfirmActionDialog,
@@ -65,6 +66,7 @@ type ConfirmIntent =
 	| { kind: "delete"; form: AdminFeedbackFormListItem };
 
 export function FeedbackListPage() {
+	const words = useFeedbackWords();
 	const navigate = useNavigate();
 	const pageClass = useFeedbackPageClass();
 	const sendNowLabel = useSendNowLabel();
@@ -182,7 +184,9 @@ export function FeedbackListPage() {
 			const res = await duplicateMutation.mutateAsync(form.id);
 			toast.success(`Đã nhân bản thành “${res.form.title}”.`);
 		} catch (err) {
-			toast.error(feedbackErrorMessage(err, "Không thể nhân bản form."));
+			toast.error(
+				feedbackErrorMessage(err, `Không thể nhân bản ${words.form}.`, words),
+			);
 		}
 	};
 
@@ -195,14 +199,14 @@ export function FeedbackListPage() {
 					formId: confirmIntent.form.id,
 					status: "active",
 				});
-				toast.success("Đã kích hoạt form khảo sát.");
+				toast.success(`Đã kích hoạt ${words.form} khảo sát.`);
 			} else if (confirmIntent.kind === "archive") {
 				await patchStatusMutation.mutateAsync({
 					formId: confirmIntent.form.id,
 					status: "archived",
 				});
 				toast.success(
-					"Đã lưu trữ form và ngừng các quy tắc / lượt chờ liên quan.",
+					`Đã lưu trữ ${words.form} và ngừng các quy tắc / lượt chờ liên quan.`,
 				);
 			} else {
 				await deleteMutation.mutateAsync(confirmIntent.form.id);
@@ -211,7 +215,7 @@ export function FeedbackListPage() {
 			setConfirmIntent(null);
 		} catch (err) {
 			setDialogError(
-				feedbackErrorMessage(err, "Không thể thực hiện thao tác."),
+				feedbackErrorMessage(err, "Không thể thực hiện thao tác.", words),
 			);
 		}
 	};
@@ -305,8 +309,8 @@ export function FeedbackListPage() {
 						Khảo sát học viên
 					</h1>
 					<p className="mt-1 text-muted-foreground text-sm">
-						Soạn biểu mẫu khảo sát, thiết lập tự động theo buổi học và gửi popup
-						đến học viên.
+						Soạn biểu mẫu khảo sát, thiết lập tự động theo buổi học và gửi{" "}
+						{words.popup} đến học viên.
 					</p>
 				</div>
 
@@ -334,7 +338,7 @@ export function FeedbackListPage() {
 								id="no-active-form-hint"
 								className="mt-1 text-muted-foreground text-xs"
 							>
-								Cần ít nhất 1 form đang hoạt động để gửi khảo sát.
+								Cần ít nhất 1 {words.form} đang hoạt động để gửi khảo sát.
 							</span>
 						)}
 					</div>
@@ -347,7 +351,7 @@ export function FeedbackListPage() {
 						})}
 					>
 						<Plus aria-hidden="true" className="size-4" />
-						Tạo form khảo sát
+						Tạo {words.form} khảo sát
 					</Link>
 				</div>
 			</div>
@@ -365,7 +369,7 @@ export function FeedbackListPage() {
 							data-testid="admin-feedback-search"
 							maxLength={120}
 							value={queryInput}
-							placeholder="Tìm theo tiêu đề hoặc mô tả form…"
+							placeholder={`Tìm theo tiêu đề hoặc mô tả ${words.form}…`}
 							onChange={(event) => setQueryInput(event.target.value)}
 							className="pl-8"
 						/>
@@ -410,7 +414,7 @@ export function FeedbackListPage() {
 											});
 										}
 									}}
-									ariaLabel="Lọc theo trạng thái form"
+									ariaLabel={`Lọc theo trạng thái ${words.form}`}
 									counts={statusCountsRecord}
 								/>
 							</div>
@@ -477,6 +481,7 @@ export function FeedbackListPage() {
 						{feedbackErrorMessage(
 							listQuery.error,
 							"Không tải được danh sách biểu mẫu khảo sát.",
+							words,
 						)}
 					</span>
 					<Button
@@ -512,7 +517,7 @@ export function FeedbackListPage() {
 						</span>
 						<div className="max-w-md space-y-1">
 							<p className="font-semibold text-base text-foreground">
-								Chưa có form khảo sát học viên nào
+								Chưa có {words.form} khảo sát học viên nào
 							</p>
 							<p className="text-muted-foreground text-sm">
 								Tạo biểu mẫu khảo sát đầu tiên để thu thập đánh giá từ học viên
@@ -527,7 +532,7 @@ export function FeedbackListPage() {
 							})}
 						>
 							<Plus aria-hidden="true" className="size-4" />
-							Tạo form khảo sát
+							Tạo {words.form} khảo sát
 						</Link>
 					</Card>
 				)

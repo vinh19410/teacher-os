@@ -14,6 +14,7 @@ import {
 	hasDisallowedMultiLineControlChars,
 	hasFeedbackControlOrBidiChars,
 } from "@teacher-os/api/feedback-contracts";
+import { useFeedbackWords } from "@teacher-os/ui/components/feedback/feedback-client";
 import { FeedbackLivePreview } from "@teacher-os/ui/components/feedback/feedback-live-preview";
 import {
 	QUESTION_TYPE_LABELS,
@@ -444,6 +445,7 @@ export function FeedbackFormBuilder({
 	mobilePreviewOpen = false,
 	onCloseMobilePreview,
 }: FeedbackFormBuilderProps) {
+	const words = useFeedbackWords();
 	const isXl = useMediaQuery("(min-width: 1280px)", true);
 	const [pendingDeleteQuestionId, setPendingDeleteQuestionId] = useState<
 		string | null
@@ -618,7 +620,8 @@ export function FeedbackFormBuilder({
 								className="mt-0.5 size-4 shrink-0 text-warn"
 							/>
 							<p className="leading-relaxed">
-								Form này {formStatus === "active" ? "đang hoạt động và " : ""}
+								{words.formCapitalized} này{" "}
+								{formStatus === "active" ? "đang hoạt động và " : ""}
 								đã có <strong className="tabular-nums">{responseCount}</strong>{" "}
 								phản hồi. Việc thêm, xóa hoặc đổi lựa chọn sẽ áp dụng cho các
 								lượt hiển thị mới; dữ liệu đã nộp trước đó vẫn giữ nguyên và các
@@ -646,7 +649,7 @@ export function FeedbackFormBuilder({
 					</h2>
 
 					<Field
-						label="Tiêu đề form *"
+						label={`Tiêu đề ${words.form} *`}
 						required
 						error={validationErrors?.title}
 						help={`${draft.title.length}/${FEEDBACK_LIMITS.TITLE_MAX} ký tự`}
@@ -713,8 +716,8 @@ export function FeedbackFormBuilder({
 							</label>
 							<p className="text-muted-foreground text-xs leading-relaxed">
 								Khi bật: ngoài nút “Để sau” (nhắc lại vào lần đăng nhập kế
-								tiếp), popup sẽ có thêm nút “Bỏ qua” để học viên đóng hẳn đợt
-								khảo sát này.
+								tiếp), {words.popup} sẽ có thêm nút “Bỏ qua” để học viên đóng
+								hẳn đợt khảo sát này.
 							</p>
 						</div>
 						<button
@@ -761,7 +764,10 @@ export function FeedbackFormBuilder({
 							role="alert"
 							className="rounded-xl border border-destructive/40 bg-destructive-soft px-4 py-3 text-foreground text-sm"
 						>
-							{validationErrors.questionsBanner}
+							{validationErrors.questionsBanner ===
+							FEEDBACK_EMPTY_ACTIVE_FORM_MESSAGE
+								? `${words.formCapitalized} cần ít nhất 1 câu hỏi hợp lệ trước khi kích hoạt.`
+								: validationErrors.questionsBanner}
 						</div>
 					)}
 
@@ -1209,7 +1215,7 @@ export function FeedbackFormBuilder({
 
 			{isXl ? (
 				<aside
-					aria-label="Xem trước popup học viên"
+					aria-label={`Xem trước ${words.popup} học viên`}
 					className="xl:sticky xl:top-6"
 				>
 					<FeedbackLivePreview

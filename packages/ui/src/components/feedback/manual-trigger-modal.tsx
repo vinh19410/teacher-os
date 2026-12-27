@@ -16,7 +16,10 @@ import {
 	useAdminFeedbackTargetStudents,
 	useExecuteAdminFeedbackManualTriggerMutation,
 } from "@teacher-os/ui/components/feedback/feedback-api";
-import { useFeedbackClient } from "@teacher-os/ui/components/feedback/feedback-client";
+import {
+	useFeedbackClient,
+	useFeedbackWords,
+} from "@teacher-os/ui/components/feedback/feedback-client";
 import {
 	CLASS_TYPE_LABELS,
 	FeedbackStatusBadge,
@@ -47,10 +50,13 @@ export function ManualTriggerModal({
 	onClose,
 	onSuccess,
 }: ManualTriggerModalProps) {
+	const words = useFeedbackWords();
 	const titleId = useId();
 	const panelRef = useRef<HTMLDivElement>(null);
 	const client = useFeedbackClient();
 	const multiOrg = orgs.length > 1;
+	// Trung tâm chỉ có lớp và học viên của mình nên tên trung tâm là chữ thừa.
+	const isCenter = client.scope === "center";
 
 	const [selectedFormId, setSelectedFormId] = useState("");
 	const [switchingForm, setSwitchingForm] = useState(false);
@@ -224,7 +230,11 @@ export function ManualTriggerModal({
 				setDryRunPreview(null);
 				setDryRunLoading(false);
 				setSubmitError(
-					feedbackErrorMessage(err, "Không tính được số lượt nhận khảo sát."),
+					feedbackErrorMessage(
+						err,
+						"Không tính được số lượt nhận khảo sát.",
+						words,
+					),
 				);
 			});
 
@@ -307,13 +317,15 @@ export function ManualTriggerModal({
 				);
 			} else {
 				toast.success(
-					`Đã gửi khảo sát cho ${createdCount} lượt học viên. Popup sẽ hiện ở lần đăng nhập kế tiếp.`,
+					`Đã gửi khảo sát cho ${createdCount} lượt học viên. ${words.popupCapitalized} sẽ hiện ở lần đăng nhập kế tiếp.`,
 				);
 			}
 			onSuccess?.(res.batch);
 			onClose();
 		} catch (err) {
-			setSubmitError(feedbackErrorMessage(err, "Không thể gửi khảo sát."));
+			setSubmitError(
+				feedbackErrorMessage(err, "Không thể gửi khảo sát.", words),
+			);
 		}
 	};
 
@@ -360,8 +372,8 @@ export function ManualTriggerModal({
 							Gửi khảo sát đến học viên
 						</h2>
 						<p className="mt-0.5 text-muted-foreground text-xs">
-							Chọn lớp hoặc từng học viên để hiển thị popup vào lần đăng nhập
-							tới.
+							Chọn lớp hoặc từng học viên để hiển thị {words.popup} vào lần đăng
+							nhập tới.
 						</p>
 					</div>
 					<button
@@ -379,7 +391,7 @@ export function ManualTriggerModal({
 					<div className="space-y-2">
 						<div className="flex items-center justify-between gap-2">
 							<span className="font-medium text-foreground text-sm">
-								Form khảo sát *
+								{words.formCapitalized} khảo sát *
 							</span>
 							{allowFormSwitch && currentForm && !switchingForm && (
 								<Button
@@ -389,7 +401,7 @@ export function ManualTriggerModal({
 									onClick={() => setSwitchingForm(true)}
 									className="h-7 px-2 text-xs"
 								>
-									Đổi form
+									Đổi {words.form}
 								</Button>
 							)}
 						</div>
@@ -397,11 +409,11 @@ export function ManualTriggerModal({
 						{switchingForm || !currentForm ? (
 							activeFormsQuery.isLoading ? (
 								<p className="text-muted-foreground text-xs">
-									Đang tải danh sách form đang hoạt động…
+									Đang tải danh sách {words.form} đang hoạt động…
 								</p>
 							) : activeFormList.length === 0 ? (
 								<div className="rounded-lg border border-warn/50 bg-warn-soft p-3 text-foreground text-xs">
-									Chưa có form nào đang hoạt động.{" "}
+									Chưa có {words.form} nào đang hoạt động.{" "}
 									<Link
 										to="/feedback"
 										onClick={onClose}
@@ -409,11 +421,11 @@ export function ManualTriggerModal({
 									>
 										Đi tới danh sách khảo sát
 									</Link>{" "}
-									để kích hoạt ít nhất 1 form.
+									để kích hoạt ít nhất 1 {words.form}.
 								</div>
 							) : (
 								<Select
-									aria-label="Chọn form khảo sát"
+									aria-label={`Chọn ${words.form} khảo sát`}
 									data-testid="manual-trigger-form-select"
 									value={selectedFormId}
 									onChange={(event) => {
@@ -512,7 +524,9 @@ export function ManualTriggerModal({
 											aria-label="Tìm lớp học"
 											data-testid="manual-trigger-search"
 											value={classSearchInput}
-											placeholder="Tìm tên lớp hoặc tổ chức…"
+											placeholder={
+												isCenter ? "Tìm tên lớp…" : "Tìm tên lớp hoặc tổ chức…"
+											}
 											onChange={(event) =>
 												setClassSearchInput(event.target.value)
 											}
@@ -544,7 +558,8 @@ export function ManualTriggerModal({
 												key={cls.id}
 												className="inline-flex items-center gap-1 rounded-full border border-primary bg-primary px-2.5 py-0.5 text-primary-foreground text-xs"
 											>
-												{cls.name} ({cls.orgName}) · {cls.activeStudentCount} HV
+												{isCenter ? cls.name : `${cls.name} (${cls.orgName})`} ·{" "}
+												{cls.activeStudentCount} HV
 												<button
 													type="button"
 													aria-label={`Bỏ chọn lớp ${cls.name}`}
@@ -615,9 +630,11 @@ export function ManualTriggerModal({
 																	{CLASS_TYPE_LABELS[cls.type]}
 																</span>
 															</span>
-															<span className="block text-muted-foreground text-xs">
-																{cls.orgName}
-															</span>
+															{!isCenter && (
+																<span className="block text-muted-foreground text-xs">
+																	{cls.orgName}
+																</span>
+															)}
 														</span>
 													</span>
 													<span className="shrink-0 text-muted-foreground text-xs tabular-nums">
@@ -696,7 +713,7 @@ export function ManualTriggerModal({
 												key={stu.id}
 												className="inline-flex items-center gap-1 rounded-full border border-primary bg-primary px-2.5 py-0.5 text-primary-foreground text-xs"
 											>
-												{stu.name} ({stu.orgName})
+												{isCenter ? stu.name : `${stu.name} (${stu.orgName})`}
 												<button
 													type="button"
 													aria-label={`Bỏ chọn học viên ${stu.name}`}
@@ -768,7 +785,9 @@ export function ManualTriggerModal({
 															</span>
 														</span>
 														<span className="block text-muted-foreground text-xs">
-															{classLabel} · {stu.orgName}
+															{isCenter
+																? classLabel
+																: `${classLabel} · ${stu.orgName}`}
 														</span>
 													</span>
 												</label>
@@ -863,17 +882,18 @@ export function ManualTriggerModal({
 											className="mt-0.5 size-3.5 shrink-0 text-warn"
 										/>
 										<span>
-											{dryRunPreview.skippedExistingCount} học viên hiện đã có
-											popup chờ cho form này nên sẽ không tạo trùng;{" "}
-											{dryRunPreview.netNewCount} học viên sẽ nhận lượt mới.
+											{dryRunPreview.skippedExistingCount} học viên hiện đã có{" "}
+											{words.popup} chờ cho {words.form} này nên sẽ không tạo
+											trùng; {dryRunPreview.netNewCount} học viên sẽ nhận lượt
+											mới.
 										</span>
 									</div>
 								)}
 							</>
 						) : null}
 						<p className="text-muted-foreground text-xs">
-							Popup sẽ tự động hiển thị vào lần đăng nhập kế tiếp của các học
-							viên được chọn.
+							{words.popupCapitalized} sẽ tự động hiển thị vào lần đăng nhập kế
+							tiếp của các học viên được chọn.
 						</p>
 					</div>
 

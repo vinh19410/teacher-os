@@ -21,7 +21,10 @@ import {
 	usePatchAdminFeedbackFormStatusMutation,
 	useUpdateAdminFeedbackFormMutation,
 } from "@teacher-os/ui/components/feedback/feedback-api";
-import { isFeedbackRequestError } from "@teacher-os/ui/components/feedback/feedback-client";
+import {
+	isFeedbackRequestError,
+	useFeedbackWords,
+} from "@teacher-os/ui/components/feedback/feedback-client";
 import {
 	areDraftsEqual,
 	draftFromFormDetail,
@@ -67,6 +70,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 export function FeedbackDetailPage() {
+	const words = useFeedbackWords();
 	const { formId } = useParams({ from: "/_auth/feedback/$formId" });
 	const search = useSearch({ from: "/_auth/feedback/$formId" });
 	const navigate = useNavigate();
@@ -198,7 +202,7 @@ export function FeedbackDetailPage() {
 			) {
 				setVersionConflictBanner(true);
 			}
-			toast.error(feedbackErrorMessage(err, "Không thể lưu thay đổi."));
+			toast.error(feedbackErrorMessage(err, "Không thể lưu thay đổi.", words));
 			return false;
 		}
 	};
@@ -216,7 +220,7 @@ export function FeedbackDetailPage() {
 				}
 			} else if ((draft?.questions.length ?? form.questionCount) < 1) {
 				setStatusDialogError(
-					"Form cần ít nhất 1 câu hỏi hợp lệ trước khi kích hoạt.",
+					`${words.formCapitalized} cần ít nhất 1 câu hỏi hợp lệ trước khi kích hoạt.`,
 				);
 				return;
 			}
@@ -227,13 +231,17 @@ export function FeedbackDetailPage() {
 			await statusMutation.mutateAsync({ formId: form.id, status: nextStatus });
 			toast.success(
 				nextStatus === "active"
-					? "Đã kích hoạt form khảo sát."
-					: "Đã lưu trữ form khảo sát.",
+					? `Đã kích hoạt ${words.form} khảo sát.`
+					: `Đã lưu trữ ${words.form} khảo sát.`,
 			);
 			setStatusDialog(null);
 		} catch (err) {
 			setStatusDialogError(
-				feedbackErrorMessage(err, "Không thể cập nhật trạng thái form."),
+				feedbackErrorMessage(
+					err,
+					`Không thể cập nhật trạng thái ${words.form}.`,
+					words,
+				),
 			);
 		}
 	};
@@ -251,7 +259,9 @@ export function FeedbackDetailPage() {
 				});
 			}
 		} catch (err) {
-			toast.error(feedbackErrorMessage(err, "Không thể nhân bản form."));
+			toast.error(
+				feedbackErrorMessage(err, `Không thể nhân bản ${words.form}.`, words),
+			);
 		}
 	};
 
@@ -291,8 +301,8 @@ export function FeedbackDetailPage() {
 				<Card className="flex flex-col items-start gap-3 p-6">
 					<h1 className="font-semibold text-foreground text-lg">
 						{is404
-							? "Không tìm thấy form khảo sát"
-							: "Không tải được form khảo sát"}
+							? `Không tìm thấy ${words.form} khảo sát`
+							: `Không tải được ${words.form} khảo sát`}
 					</h1>
 					<p className="text-muted-foreground text-sm">
 						{is404
@@ -300,6 +310,7 @@ export function FeedbackDetailPage() {
 							: feedbackErrorMessage(
 									detailQuery.error,
 									"Vui lòng thử tải lại trang.",
+									words,
 								)}
 					</p>
 					{!is404 && (
@@ -391,7 +402,7 @@ export function FeedbackDetailPage() {
 							className="min-h-11 sm:min-h-9"
 						>
 							<Eye aria-hidden="true" className="size-4" />
-							Xem trước popup
+							Xem trước {words.popup}
 						</Button>
 					)}
 
@@ -421,7 +432,7 @@ export function FeedbackDetailPage() {
 							className="min-h-11 sm:min-h-9"
 						>
 							<CheckCircle2 aria-hidden="true" className="size-4" />
-							Kích hoạt form
+							Kích hoạt {words.form}
 						</Button>
 					)}
 
@@ -478,8 +489,8 @@ export function FeedbackDetailPage() {
 					className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warn/60 bg-warn-soft px-4 py-3 text-foreground text-sm"
 				>
 					<span>
-						Form đã được chỉnh sửa ở phiên khác nên không thể ghi đè phiên bản
-						cũ.
+						{words.formCapitalized} đã được chỉnh sửa ở phiên khác nên không thể
+						ghi đè phiên bản cũ.
 					</span>
 					<Button
 						type="button"
@@ -509,7 +520,7 @@ export function FeedbackDetailPage() {
 					tabs={[
 						{
 							id: "builder",
-							label: "Nội dung form",
+							label: `Nội dung ${words.form}`,
 							hasError: hasBuilderErrors,
 						},
 						{
@@ -608,7 +619,7 @@ export function FeedbackDetailPage() {
 				description={
 					form.status === "archived"
 						? `Biểu mẫu “${form.title}” sẽ hoạt động trở lại. Các quy tắc tự động cũ đã tắt vẫn giữ nguyên trạng thái tắt cho đến khi bạn bật lại.`
-						: `Biểu mẫu “${form.title}” sẽ chuyển sang trạng thái Đang hoạt động và sẵn sàng phát popup đến học viên.`
+						: `Biểu mẫu “${form.title}” sẽ chuyển sang trạng thái Đang hoạt động và sẵn sàng phát ${words.popup} đến học viên.`
 				}
 				confirmLabel="Xác nhận kích hoạt"
 				busy={statusMutation.isPending || updateMutation.isPending}

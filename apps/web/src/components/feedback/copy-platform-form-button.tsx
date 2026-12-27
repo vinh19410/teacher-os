@@ -1,5 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import type { CenterPlatformFormItem } from "@teacher-os/api/center-feedback-contracts";
+import { useFeedbackWords } from "@teacher-os/ui/components/feedback/feedback-client";
 import { feedbackErrorMessage } from "@teacher-os/ui/components/feedback/feedback-ui-utils";
 import { Copy } from "lucide-react";
 import { toast } from "sonner";
@@ -14,6 +15,7 @@ export function CopyPlatformFormButton({
 }) {
 	const navigate = useNavigate();
 	const copy = useCopyPlatformForm();
+	const words = useFeedbackWords();
 
 	async function onCopy() {
 		try {
@@ -26,7 +28,11 @@ export function CopyPlatformFormButton({
 			});
 		} catch (error) {
 			toast.error(
-				feedbackErrorMessage(error, "Chưa sao chép được. Vui lòng thử lại."),
+				feedbackErrorMessage(
+					error,
+					"Chưa sao chép được. Vui lòng thử lại.",
+					words,
+				),
 			);
 		}
 	}

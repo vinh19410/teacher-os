@@ -4,6 +4,7 @@ import {
 	BackButtonIcon,
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
+import { useFeedbackWords } from "@teacher-os/ui/components/feedback/feedback-client";
 import { FeedbackResultsPanel } from "@teacher-os/ui/components/feedback/feedback-results-panel";
 import {
 	type FeedbackDetailSearch,
@@ -28,6 +29,7 @@ export const Route = createFileRoute("/_auth/feedback/platform-forms/$formId")({
 
 /** Kết quả cũ của một biểu mẫu nền tảng, chỉ gồm học viên của trung tâm này. */
 function PlatformFormResultsRoute() {
+	const words = useFeedbackWords();
 	const { formId } = Route.useParams();
 	const search = Route.useSearch();
 	const navigate = Route.useNavigate();
@@ -81,7 +83,11 @@ function PlatformFormResultsRoute() {
 					className="flex flex-wrap items-center justify-between gap-3 p-6"
 				>
 					<p className="min-w-0 flex-1 basis-60 text-sm">
-						{feedbackErrorMessage(query.error, "Chưa tải được biểu mẫu.")}
+						{feedbackErrorMessage(
+							query.error,
+							"Chưa tải được biểu mẫu.",
+							words,
+						)}
 					</p>
 					<Button
 						variant="outline"

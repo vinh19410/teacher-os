@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { useFeedbackWords } from "@teacher-os/ui/components/feedback/feedback-client";
 import {
 	FeedbackStatusBadge,
 	feedbackErrorMessage,
@@ -10,6 +11,7 @@ import { CopyPlatformFormButton } from "./copy-platform-form-button";
 
 /** Biểu mẫu nền tảng soạn sẵn; không có biểu mẫu nào thì không hiện gì. */
 export function PlatformFormsSection() {
+	const words = useFeedbackWords();
 	const query = useQuery(platformFormsQueryOptions());
 	if (query.isPending || query.data?.items.length === 0) return null;
 
@@ -82,6 +84,7 @@ export function PlatformFormsSection() {
 						{feedbackErrorMessage(
 							query.error,
 							"Chưa tải được biểu mẫu của nền tảng.",
+							words,
 						)}
 					</p>
 					<Button

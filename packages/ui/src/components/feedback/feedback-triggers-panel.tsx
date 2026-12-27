@@ -10,6 +10,10 @@ import {
 	useCancelAdminFeedbackBatchMutation,
 } from "@teacher-os/ui/components/feedback/feedback-api";
 import {
+	useFeedbackClient,
+	useFeedbackWords,
+} from "@teacher-os/ui/components/feedback/feedback-client";
+import {
 	ConfirmActionDialog,
 	DispatchStatusBadge,
 	feedbackErrorMessage,
@@ -139,8 +143,10 @@ export function FeedbackTriggersPanel({
 	orgs,
 	onViewStudentResponse,
 }: FeedbackTriggersPanelProps) {
+	const words = useFeedbackWords();
 	const isDesktop = useIsDesktop();
 	const multiOrg = orgs.length > 1;
+	const isCenter = useFeedbackClient().scope === "center";
 	const [sourceFilter, setSourceFilter] = useState<SourceFilter>("Tất cả");
 	const [searchText, setSearchText] = useState("");
 	const [manualModalOpen, setManualModalOpen] = useState(false);
@@ -298,7 +304,9 @@ export function FeedbackTriggersPanel({
 			);
 			setCancellingBatch(null);
 		} catch (err) {
-			setCancelError(feedbackErrorMessage(err, "Không thể thu hồi đợt gửi."));
+			setCancelError(
+				feedbackErrorMessage(err, "Không thể thu hồi đợt gửi.", words),
+			);
 		}
 	};
 
@@ -333,7 +341,7 @@ export function FeedbackTriggersPanel({
 					</Button>
 					{!isActiveForm && (
 						<span className="text-muted-foreground text-xs">
-							Chỉ gửi được khi form ở trạng thái Đang hoạt động.
+							Chỉ gửi được khi {words.form} ở trạng thái Đang hoạt động.
 						</span>
 					)}
 				</div>
@@ -358,7 +366,11 @@ export function FeedbackTriggersPanel({
 						type="search"
 						aria-label="Tìm đợt gửi"
 						value={searchText}
-						placeholder="Tìm theo lớp, tổ chức, người gửi…"
+						placeholder={
+							isCenter
+								? "Tìm theo lớp, người gửi…"
+								: "Tìm theo lớp, tổ chức, người gửi…"
+						}
 						onChange={(event) => setSearchText(event.target.value)}
 						className="pl-8"
 					/>
@@ -385,7 +397,7 @@ export function FeedbackTriggersPanel({
 									Loại đợt
 								</th>
 								<th scope="col" className="px-4 py-3 font-medium">
-									Đối tượng &amp; Tổ chức
+									{isCenter ? "Đối tượng" : "Đối tượng & Tổ chức"}
 								</th>
 								<th scope="col" className="px-4 py-3 font-medium">
 									Người tạo
@@ -542,7 +554,7 @@ export function FeedbackTriggersPanel({
 			<ConfirmActionDialog
 				open={cancellingBatch !== null}
 				title="Thu hồi phần đang chờ?"
-				description={`Đợt gửi hiện còn ${cancellingBatch?.pendingCount ?? 0} học viên chưa phản hồi. Các lượt đang chờ sẽ bị hủy và không hiển thị popup nữa; các bài đã nộp hoặc đã bỏ qua vẫn giữ nguyên.`}
+				description={`Đợt gửi hiện còn ${cancellingBatch?.pendingCount ?? 0} học viên chưa phản hồi. Các lượt đang chờ sẽ bị hủy và không hiển thị ${words.popup} nữa; các bài đã nộp hoặc đã bỏ qua vẫn giữ nguyên.`}
 				confirmLabel="Xác nhận thu hồi"
 				confirmVariant="destructive"
 				busy={cancelMutation.isPending}

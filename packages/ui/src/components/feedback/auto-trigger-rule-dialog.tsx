@@ -15,7 +15,10 @@ import {
 	useCreateAdminFeedbackRulesBatchMutation,
 	useUpdateAdminFeedbackRuleMutation,
 } from "@teacher-os/ui/components/feedback/feedback-api";
-import { useFeedbackClient } from "@teacher-os/ui/components/feedback/feedback-client";
+import {
+	useFeedbackClient,
+	useFeedbackWords,
+} from "@teacher-os/ui/components/feedback/feedback-client";
 import {
 	CLASS_TYPE_LABELS,
 	feedbackErrorMessage,
@@ -49,6 +52,7 @@ export function AutoTriggerRuleDialog({
 	onClose,
 	onSuccess,
 }: AutoTriggerRuleDialogProps) {
+	const words = useFeedbackWords();
 	const titleId = useId();
 	const panelRef = useRef<HTMLDivElement>(null);
 	const isEditMode = editingRule !== null;
@@ -430,7 +434,11 @@ export function AutoTriggerRuleDialog({
 				onClose();
 			} catch (err) {
 				setFormError(
-					feedbackErrorMessage(err, "Không thể cập nhật quy tắc tự động."),
+					feedbackErrorMessage(
+						err,
+						"Không thể cập nhật quy tắc tự động.",
+						words,
+					),
 				);
 			}
 			return;
@@ -518,7 +526,9 @@ export function AutoTriggerRuleDialog({
 			onSuccess?.();
 			onClose();
 		} catch (err) {
-			setFormError(feedbackErrorMessage(err, "Không thể tạo quy tắc tự động."));
+			setFormError(
+				feedbackErrorMessage(err, "Không thể tạo quy tắc tự động.", words),
+			);
 		}
 	};
 
@@ -892,7 +902,9 @@ export function AutoTriggerRuleDialog({
 											type="search"
 											aria-label="Tìm tên lớp"
 											value={classSearchInput}
-											placeholder="Tìm tên lớp hoặc tổ chức…"
+											placeholder={
+												isCenter ? "Tìm tên lớp…" : "Tìm tên lớp hoặc tổ chức…"
+											}
 											onChange={(event) =>
 												setClassSearchInput(event.target.value)
 											}
@@ -960,7 +972,8 @@ export function AutoTriggerRuleDialog({
 																{cls.name}
 															</span>
 															<span className="block text-muted-foreground text-xs">
-																{CLASS_TYPE_LABELS[cls.type]} · {cls.orgName}
+																{CLASS_TYPE_LABELS[cls.type]}
+																{isCenter ? "" : ` · ${cls.orgName}`}
 															</span>
 														</span>
 													</span>

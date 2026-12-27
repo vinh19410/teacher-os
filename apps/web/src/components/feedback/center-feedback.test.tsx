@@ -186,6 +186,30 @@ describe("Khảo sát học viên của trung tâm", () => {
 		expect(paths.some((p) => p.includes("/targets/orgs"))).toBe(false);
 	});
 
+	it.each([
+		["the list", ListRoute, {}],
+		["a new form", NewRoute, {}],
+		["the questions of a form", FormRoute, { tab: "builder" }],
+		["the rules of a form", FormRoute, { tab: "rules" }],
+		["the sends of a form", FormRoute, { tab: "triggers" }],
+		["the results of a form", FormRoute, { tab: "results" }],
+	])("speaks plain Vietnamese on %s", async (_name, route, search) => {
+		routerState.params = { formId: "f-1" };
+		routerState.search = search;
+		serve({ forms: [{ ...listItem, status: "draft" }] });
+		const { container } = open(route);
+		await waitFor(() => expect(container.textContent).not.toMatch(/Đang tải/));
+		const labels = [
+			...container.querySelectorAll("[aria-label],[placeholder],[title]"),
+		].flatMap((node) =>
+			["aria-label", "placeholder", "title"].map((name) =>
+				node.getAttribute(name),
+			),
+		);
+		const text = [container.textContent, ...labels].join(" ");
+		expect(text).not.toMatch(/form|popup|trigger|tổ chức/i);
+	});
+
 	it("saves a new form without naming a center", async () => {
 		const server = serve();
 		open(NewRoute);
@@ -243,13 +267,17 @@ describe("Khảo sát học viên của trung tâm", () => {
 		).toBeTruthy();
 	});
 
-	it("explains that surveys belong to the center owner", async () => {
+	it.each([
+		"CENTER_OWNER_ONLY",
+		// Người vừa bị đổi thành giáo viên đứng lớp.
+		"CLASS_SCOPE_FORBIDDEN",
+	])("explains that surveys belong to the center owner (%s)", async (code) => {
 		serve({
 			override: (req) =>
 				req.path.startsWith("/api/center-feedback/forms")
 					? {
 							status: 403,
-							body: { error: "Forbidden", code: "CENTER_OWNER_ONLY" },
+							body: { error: "forbidden", code },
 						}
 					: undefined,
 		});

@@ -7,6 +7,7 @@ import {
 	useAdminFeedbackTargetOrgs,
 	useCreateAdminFeedbackFormMutation,
 } from "@teacher-os/ui/components/feedback/feedback-api";
+import { useFeedbackWords } from "@teacher-os/ui/components/feedback/feedback-client";
 import {
 	areDraftsEqual,
 	createEmptyDraft,
@@ -29,6 +30,7 @@ import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 export function FeedbackNewPage() {
+	const words = useFeedbackWords();
 	const navigate = useNavigate();
 	const pageClass = useFeedbackPageClass();
 	const isXl = useMediaQuery("(min-width: 1280px)", true);
@@ -71,7 +73,7 @@ export function FeedbackNewPage() {
 			);
 			toast.success(
 				status === "active"
-					? "Đã tạo và kích hoạt form khảo sát."
+					? `Đã tạo và kích hoạt ${words.form} khảo sát.`
 					: "Đã lưu bản nháp khảo sát.",
 			);
 			bypassBlockerRef.current = true;
@@ -81,7 +83,13 @@ export function FeedbackNewPage() {
 				search: { tab: "builder" },
 			});
 		} catch (err) {
-			toast.error(feedbackErrorMessage(err, "Không thể tạo form khảo sát."));
+			toast.error(
+				feedbackErrorMessage(
+					err,
+					`Không thể tạo ${words.form} khảo sát.`,
+					words,
+				),
+			);
 		}
 	};
 
@@ -89,7 +97,7 @@ export function FeedbackNewPage() {
 
 	return (
 		<section
-			aria-label="Tạo form khảo sát mới"
+			aria-label={`Tạo ${words.form} khảo sát mới`}
 			data-testid="feedback-builder-page"
 			className={pageClass}
 		>
@@ -107,7 +115,7 @@ export function FeedbackNewPage() {
 				<div className="min-w-0 flex-1 space-y-1">
 					<div className="flex flex-wrap items-center gap-2.5">
 						<h1 className="font-semibold text-2xl text-foreground tracking-tight">
-							Tạo form khảo sát mới
+							Tạo {words.form} khảo sát mới
 						</h1>
 						<FeedbackStatusBadge status="draft" />
 						{isDirty && (
@@ -132,7 +140,7 @@ export function FeedbackNewPage() {
 							className="min-h-11 sm:min-h-9"
 						>
 							<Eye aria-hidden="true" className="size-4" />
-							Xem trước popup
+							Xem trước {words.popup}
 						</Button>
 					)}
 					<Button
@@ -154,7 +162,7 @@ export function FeedbackNewPage() {
 						className="min-h-11 sm:min-h-9"
 					>
 						<CheckCircle2 aria-hidden="true" className="size-4" />
-						Kích hoạt form
+						Kích hoạt {words.form}
 					</Button>
 				</div>
 			</div>

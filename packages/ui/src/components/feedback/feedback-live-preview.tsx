@@ -1,4 +1,5 @@
 import type { FeedbackQuestionView } from "@teacher-os/api/feedback-contracts";
+import { useFeedbackWords } from "@teacher-os/ui/components/feedback/feedback-client";
 import {
 	FeedbackFormFields,
 	type PreviewAnswerDraft,
@@ -30,6 +31,7 @@ export function FeedbackLivePreview({
 	open = true,
 	onCloseModal,
 }: FeedbackLivePreviewProps) {
+	const words = useFeedbackWords();
 	const [viewportMode, setViewportMode] = useState<"desktop" | "mobile">(
 		"desktop",
 	);
@@ -79,7 +81,7 @@ export function FeedbackLivePreview({
 		>
 			<div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
 				<span className="font-semibold text-foreground text-sm">
-					Xem trước popup học viên
+					Xem trước {words.popup} học viên
 				</span>
 				<div className="flex items-center gap-1.5">
 					<fieldset className="m-0 inline-flex rounded-md border-0 bg-muted p-0.5">
@@ -246,7 +248,7 @@ export function FeedbackLivePreview({
 					ref={modalRef}
 					role="dialog"
 					aria-modal="true"
-					aria-label="Xem trước popup học viên"
+					aria-label={`Xem trước ${words.popup} học viên`}
 					tabIndex={-1}
 					className="relative z-10 max-h-[92svh] w-full max-w-lg overflow-y-auto rounded-xl focus-visible:outline-none"
 				>

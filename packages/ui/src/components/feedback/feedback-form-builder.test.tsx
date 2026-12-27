@@ -24,6 +24,7 @@ import {
 	FeedbackFormBuilder,
 	validateFeedbackDraft,
 } from "./feedback-form-builder";
+import { FeedbackTestClient } from "./feedback-test-client";
 
 const ORGS: AdminFeedbackTargetOrgItem[] = [
 	{
@@ -77,16 +78,18 @@ describe("FeedbackFormBuilder + Live Preview", () => {
 		const renderWith = (draft: FeedbackDraftState) => {
 			current = draft;
 			root.render(
-				<FeedbackFormBuilder
-					draft={draft}
-					onChange={(next) => {
-						renderWith(next);
-					}}
-					orgs={ORGS}
-					formStatus={extraProps?.responseCount ? "active" : "draft"}
-					responseCount={extraProps?.responseCount ?? 0}
-					lockedQuestionIds={extraProps?.lockedQuestionIds}
-				/>,
+				<FeedbackTestClient>
+					<FeedbackFormBuilder
+						draft={draft}
+						onChange={(next) => {
+							renderWith(next);
+						}}
+						orgs={ORGS}
+						formStatus={extraProps?.responseCount ? "active" : "draft"}
+						responseCount={extraProps?.responseCount ?? 0}
+						lockedQuestionIds={extraProps?.lockedQuestionIds}
+					/>
+				</FeedbackTestClient>,
 			);
 		};
 		act(() => {

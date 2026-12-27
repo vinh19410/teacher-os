@@ -3,14 +3,11 @@ import {
 	useMutation,
 	useQueryClient,
 } from "@tanstack/react-query";
-import {
-	CENTER_ACCESS_ERROR_MESSAGES,
-	type CenterAccessErrorCode,
-} from "@teacher-os/api/center-contracts";
 import type { CenterPlatformFormListResponse } from "@teacher-os/api/center-feedback-contracts";
 import type { AdminFeedbackFormDetail } from "@teacher-os/api/feedback-contracts";
 import { ADMIN_FEEDBACK_KEY } from "@teacher-os/ui/components/feedback/feedback-api";
 import type { FeedbackClient } from "@teacher-os/ui/components/feedback/feedback-client";
+import { centerAccessMessage } from "@/lib/center-access-message";
 import { HttpError } from "@/lib/kernel-load-state";
 import { getApiBaseUrl } from "./api-base-url";
 import { parseErrorOptions } from "./kernel";
@@ -30,8 +27,11 @@ class CenterFeedbackError extends HttpError {
 		this.name = "CenterFeedbackError";
 		// Quyền chủ trung tâm có câu riêng trong hợp đồng; mã khác dùng câu của máy chủ.
 		this.serverMessage =
-			CENTER_ACCESS_ERROR_MESSAGES[options?.code as CenterAccessErrorCode] ??
-			options?.reason;
+			centerAccessMessage(options?.code) ??
+			// Máy chủ dùng chung câu với nền tảng, nơi biểu mẫu được gọi là "form".
+			options?.reason
+				?.replace(/\bForm\b/g, "Biểu mẫu")
+				.replace(/\bform\b/g, "biểu mẫu");
 	}
 }
 

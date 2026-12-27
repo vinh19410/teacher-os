@@ -4,10 +4,6 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import {
-	CENTER_ACCESS_ERROR_MESSAGES,
-	type CenterAccessErrorCode,
-} from "@teacher-os/api/center-contracts";
-import {
 	type CenterClassTeachersResponse,
 	type CenterTeacherRow,
 	CLASS_TEACHER_ERROR_MESSAGES,
@@ -16,6 +12,7 @@ import {
 	type ClassTeachersUpdateInput,
 	type ClassTeachersUpdateResponse,
 } from "@teacher-os/api/class-teacher-contracts";
+import { centerAccessMessage } from "@/lib/center-access-message";
 import { HttpError } from "@/lib/kernel-load-state";
 import { getApiBaseUrl } from "./api-base-url";
 import { parseErrorOptions } from "./kernel";
@@ -105,7 +102,7 @@ export function classTeachersErrorMessage(
 	const message =
 		code &&
 		(CLASS_TEACHER_ERROR_MESSAGES[code as ClassTeacherErrorCode] ??
-			CENTER_ACCESS_ERROR_MESSAGES[code as CenterAccessErrorCode]);
+			centerAccessMessage(code));
 	if (!message) return fallback;
 	const names =
 		error instanceof ClassTeachersError

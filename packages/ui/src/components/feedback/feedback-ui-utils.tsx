@@ -7,6 +7,7 @@ import {
 	type FeedbackRuleClassType,
 } from "@teacher-os/api/feedback-contracts";
 import {
+	type FeedbackWords,
 	isFeedbackRequestError,
 	useFeedbackClient,
 } from "@teacher-os/ui/components/feedback/feedback-client";
@@ -243,21 +244,25 @@ export function formatViPercentage(value: number): string {
 	return `${str}%`;
 }
 
-export function feedbackErrorMessage(err: unknown, fallback: string): string {
+export function feedbackErrorMessage(
+	err: unknown,
+	fallback: string,
+	words: FeedbackWords,
+): string {
 	if (isFeedbackRequestError(err)) {
 		switch (err.code) {
 			case FEEDBACK_ERROR_CODES.FORM_EMPTY_QUESTIONS:
-				return "Form cần ít nhất 1 câu hỏi hợp lệ trước khi kích hoạt.";
+				return `${words.formCapitalized} cần ít nhất 1 câu hỏi hợp lệ trước khi kích hoạt.`;
 			case FEEDBACK_ERROR_CODES.FORM_QUESTION_TYPE_LOCKED:
 				return "Không thể đổi loại câu hỏi đã có dữ liệu phản hồi. Hãy tạo bản sao nếu muốn đổi cấu trúc.";
 			case FEEDBACK_ERROR_CODES.FORM_VERSION_CONFLICT:
-				return "Form vừa được cập nhật ở phiên khác. Vui lòng tải lại phiên bản mới nhất.";
+				return `${words.formCapitalized} vừa được cập nhật ở phiên khác. Vui lòng tải lại phiên bản mới nhất.`;
 			case FEEDBACK_ERROR_CODES.FORM_IN_USE:
-				return "Form đã có dữ liệu phát hoặc phản hồi nên không thể xóa vĩnh viễn. Vui lòng chuyển sang Lưu trữ.";
+				return `${words.formCapitalized} đã có dữ liệu phát hoặc phản hồi nên không thể xóa vĩnh viễn. Vui lòng chuyển sang Lưu trữ.`;
 			case FEEDBACK_ERROR_CODES.RULE_DUPLICATE:
 				return "Quy tắc này bị trùng với một quy tắc đã tồn tại.";
 			case FEEDBACK_ERROR_CODES.ORG_SCOPE_MISMATCH:
-				return "Phạm vi lựa chọn không khớp với tổ chức của form.";
+				return `Phạm vi lựa chọn không khớp với tổ chức của ${words.form}.`;
 			case FEEDBACK_ERROR_CODES.TARGET_EMPTY:
 				return "Không có học viên đang học (active) nào trong mục tiêu đã chọn.";
 			default:

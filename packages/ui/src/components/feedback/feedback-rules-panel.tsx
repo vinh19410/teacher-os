@@ -9,6 +9,10 @@ import {
 	useUpdateAdminFeedbackRuleMutation,
 } from "@teacher-os/ui/components/feedback/feedback-api";
 import {
+	useFeedbackClient,
+	useFeedbackWords,
+} from "@teacher-os/ui/components/feedback/feedback-client";
+import {
 	buildRuleScopeLabel,
 	buildRuleTriggerLabel,
 	feedbackErrorMessage,
@@ -31,6 +35,7 @@ export function FeedbackRulesPanel({
 	rules,
 	orgs,
 }: FeedbackRulesPanelProps) {
+	const words = useFeedbackWords();
 	const [dialogOpen, setDialogOpen] = useState(false);
 	const [editingRule, setEditingRule] = useState<AdminFeedbackRuleView | null>(
 		null,
@@ -43,6 +48,7 @@ export function FeedbackRulesPanel({
 	const deleteMutation = useDeleteAdminFeedbackRuleMutation();
 
 	const multiOrg = orgs.length > 1;
+	const isCenter = useFeedbackClient().scope === "center";
 	const isArchived = form.status === "archived";
 
 	const handleToggle = async (rule: AdminFeedbackRuleView) => {
@@ -60,7 +66,11 @@ export function FeedbackRulesPanel({
 			);
 		} catch (err) {
 			toast.error(
-				feedbackErrorMessage(err, "Không cập nhật được trạng thái quy tắc."),
+				feedbackErrorMessage(
+					err,
+					"Không cập nhật được trạng thái quy tắc.",
+					words,
+				),
 			);
 		} finally {
 			setTogglingId(null);
@@ -74,7 +84,9 @@ export function FeedbackRulesPanel({
 			toast.success("Đã xóa quy tắc tự động.");
 			setConfirmDeleteId(null);
 		} catch (err) {
-			toast.error(feedbackErrorMessage(err, "Không thể xóa quy tắc tự động."));
+			toast.error(
+				feedbackErrorMessage(err, "Không thể xóa quy tắc tự động.", words),
+			);
 		} finally {
 			setDeletingId(null);
 		}
@@ -93,15 +105,15 @@ export function FeedbackRulesPanel({
 				/>
 				<div className="space-y-1 text-muted-foreground leading-relaxed">
 					<p>
-						Quy tắc chỉ tự động kích hoạt khi form ở trạng thái{" "}
+						Quy tắc chỉ tự động kích hoạt khi {words.form} ở trạng thái{" "}
 						<strong className="text-foreground">“Đang hoạt động”</strong> và quy
 						tắc đang <strong className="text-foreground">Bật</strong>.
 					</p>
 					<p>
 						Mỗi học viên chỉ nhận tối đa{" "}
 						<strong className="text-foreground">1 lần</strong> cho cùng một cặp
-						(form, lớp, mốc) và chỉ áp dụng cho các buổi hoàn thành sau thời
-						điểm bật quy tắc.
+						({words.form}, lớp, mốc) và chỉ áp dụng cho các buổi hoàn thành sau
+						thời điểm bật quy tắc.
 					</p>
 				</div>
 			</div>
@@ -118,14 +130,16 @@ export function FeedbackRulesPanel({
 					<p className="leading-relaxed">
 						{form.status === "draft" ? (
 							<>
-								Form đang ở trạng thái <strong>Nháp</strong> — bạn có thể cấu
-								hình sẵn quy tắc bên dưới, nhưng hệ thống chỉ tự động gửi sau
-								khi bạn bấm <strong>Kích hoạt form</strong>.
+								{words.formCapitalized} đang ở trạng thái <strong>Nháp</strong>{" "}
+								— bạn có thể cấu hình sẵn quy tắc bên dưới, nhưng hệ thống chỉ
+								tự động gửi sau khi bạn bấm{" "}
+								<strong>Kích hoạt {words.form}</strong>.
 							</>
 						) : (
 							<>
-								Form đang ở trạng thái <strong>Lưu trữ</strong> — mọi quy tắc tự
-								động đều đã tắt và ngừng phát sinh lượt gửi mới.
+								{words.formCapitalized} đang ở trạng thái{" "}
+								<strong>Lưu trữ</strong> — mọi quy tắc tự động đều đã tắt và
+								ngừng phát sinh lượt gửi mới.
 							</>
 						)}
 					</p>
@@ -199,7 +213,11 @@ export function FeedbackRulesPanel({
 											</span>
 										</div>
 										<p className="text-muted-foreground text-sm">
-											Phạm vi: {buildRuleScopeLabel(rule, multiOrg)}
+											Phạm vi:{" "}
+											{buildRuleScopeLabel(
+												isCenter ? { ...rule, orgName: null } : rule,
+												multiOrg,
+											)}
 											{rule.triggeredCount > 0 ? (
 												<>
 													{" "}

@@ -21,6 +21,33 @@ export function useFeedbackClient(): FeedbackClient {
 	return client;
 }
 
+/** Cách gọi biểu mẫu và hộp câu hỏi mà học viên thấy. */
+export interface FeedbackWords {
+	form: string;
+	formCapitalized: string;
+	popup: string;
+	popupCapitalized: string;
+}
+
+const PLATFORM_WORDS: FeedbackWords = {
+	form: "form",
+	formCapitalized: "Form",
+	popup: "popup",
+	popupCapitalized: "Popup",
+};
+
+/** Chủ trung tâm không làm kỹ thuật, nên không gặp từ tiếng Anh. */
+const CENTER_WORDS: FeedbackWords = {
+	form: "biểu mẫu",
+	formCapitalized: "Biểu mẫu",
+	popup: "bảng hỏi",
+	popupCapitalized: "Bảng hỏi",
+};
+
+export function useFeedbackWords(): FeedbackWords {
+	return useFeedbackClient().scope === "center" ? CENTER_WORDS : PLATFORM_WORDS;
+}
+
 /** Lỗi HTTP của ứng dụng đang dùng; mỗi ứng dụng có lớp `HttpError` riêng. */
 export interface FeedbackRequestError extends Error {
 	status: number;
