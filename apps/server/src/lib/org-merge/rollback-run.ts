@@ -599,11 +599,16 @@ const BANK_CELLS: Readonly<Record<string, string>> = {
 /**
  * Các ô của liên kết ngân hàng còn y như lần gộp để lại. Khi giáo viên tự hủy hay đổi
  * liên kết, ứng dụng giữ số tài khoản cũ trong danh sách đã dùng; không có dấu đó thì
- * liên kết chưa từng được trả lại, và tiền vào tài khoản ấy không về đúng nơi.
+ * liên kết chưa từng được trả lại, và tiền vào tài khoản ấy không về đúng nơi. Mã tài
+ * khoản ảo thì khác: màn hình cho để trống, nên khi đúng tài khoản cũ đã trở lại thì ô
+ * trống đó là do giáo viên.
  */
 function bankCellsNotReturned({ batchId, scope }: SplitContext): SQL {
-	const oldAccount = sql`(SELECT lower(replace(replace(e.old_value, ' ', ''), '-', '')) FROM org_merge_ledger e WHERE e.batch_id = ${batchId} AND e.table_name = 'org_bank_link' AND e.row_id = ${scope.sourceOrgId} AND e.field = 'account_number')`;
+	const normalized = (account: SQL) =>
+		sql`lower(replace(replace(${account}, ' ', ''), '-', ''))`;
+	const oldAccount = sql`(SELECT ${normalized(sql`e.old_value`)} FROM org_merge_ledger e WHERE e.batch_id = ${batchId} AND e.table_name = 'org_bank_link' AND e.row_id = ${scope.sourceOrgId} AND e.field = 'account_number')`;
 	const givenUp = sql`coalesce(${oldAccount} IN (SELECT lower(past.value) FROM org_bank_link link JOIN json_each(link.past_bank_account_xids) past WHERE link.org_id = ${scope.sourceOrgId}), 0)`;
+	const isOldAccount = sql`${normalized(sql`l.account_number`)} IS ${oldAccount}`;
 	const current = sql.join(
 		Object.keys(BANK_CELLS).map(
 			(field) => sql`WHEN ${literal(field)} THEN l.${sql.identifier(field)}`,
@@ -612,7 +617,7 @@ function bankCellsNotReturned({ batchId, scope }: SplitContext): SQL {
 	);
 	return sql`(SELECT count(*) FROM org_merge_ledger cell LEFT JOIN org_bank_link l ON l.org_id = cell.row_id
 		WHERE cell.batch_id = ${batchId} AND cell.table_name = 'org_bank_link' AND cell.row_id = ${scope.sourceOrgId} AND cell.field IN (${sql.join(Object.keys(BANK_CELLS).map(literal), sql`, `)})
-			AND (l.org_id IS NULL OR (CASE cell.field ${current} END IS cell.new_value AND NOT ${givenUp})))`;
+			AND (l.org_id IS NULL OR (CASE cell.field ${current} END IS cell.new_value AND NOT ${givenUp} AND NOT (cell.field = 'va_code' AND ${isOldAccount}))))`;
 }
 
 export async function verifySplit(
@@ -631,7 +636,13 @@ export async function verifySplit(
 	const changedBankCells = sql.join(
 		Object.keys(BANK_CELLS).map((field) => {
 			const now = sql`(SELECT l.${sql.identifier(field)} FROM org_bank_link l WHERE l.org_id = ${sourceOrgId})`;
-			return sql`SELECT ${literal(field)} || '=' || coalesce(${now}, '') AS id WHERE ${inLedger(batchId, "org_bank_link", sql`${sourceOrgId}`, field)} AND ${now} IS NOT ${ledgerValue(batchId, "org_bank_link", sql`${sourceOrgId}`, field, "old_value")}`;
+			// Mã tài khoản ảo thuộc về một tài khoản: liên kết lại số khác thì là mã khác, dù
+			// ô đó vẫn trống như trước.
+			const owner =
+				field === "va_code"
+					? sql` || '@' || coalesce((SELECT l.account_number FROM org_bank_link l WHERE l.org_id = ${sourceOrgId}), '')`
+					: sql``;
+			return sql`SELECT ${literal(field)} || '=' || coalesce(${now}, '')${owner} AS id WHERE ${inLedger(batchId, "org_bank_link", sql`${sourceOrgId}`, field)} AND ${now} IS NOT ${ledgerValue(batchId, "org_bank_link", sql`${sourceOrgId}`, field, "old_value")}`;
 		}),
 		sql` UNION ALL `,
 	);

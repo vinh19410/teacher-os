@@ -46,7 +46,9 @@ const REASON = "Bước đối chiếu bị dừng nhiều lần";
 let h: MergeHarness;
 
 async function open() {
-	h = await createMergeHarness();
+	h = await createMergeHarness({
+		getSepay: () => ({ webhookSecret: "test" }),
+	});
 	h.clock.now = environment.now.getTime();
 	await openCenter(h);
 	await seedEveryTable(h.db, TARGET, "b");
@@ -692,6 +694,111 @@ describe("damage while the teacher is locked at home", () => {
 		expect(one?.acceptable).toBe(acceptable ? true : undefined);
 	});
 
+	/** Giáo viên sửa liên kết bằng chính màn hình của ứng dụng. */
+	async function bankLink(method: "PUT" | "DELETE", body?: object) {
+		const res = await h.request(TEACHER, "/api/bank-link", {
+			method,
+			...(body
+				? { body: { bankBin: "970436", holderName: "NGUYEN VAN A", ...body } }
+				: {}),
+		});
+		expect(res.status).toBe(200);
+	}
+	const OLD_ACCOUNT = "1111111111";
+	const withVa = () =>
+		h.db
+			.update(schema.orgBankLink)
+			.set({ vaCode: "MMY", pastBankAccountXids: '["5555555555"]' })
+			.where(eq(schema.orgBankLink.orgId, SOURCE));
+	const EDITS: [string, () => Promise<unknown>][] = [
+		[
+			"left the virtual account empty",
+			() => bankLink("PUT", { accountNumber: OLD_ACCOUNT }),
+		],
+		[
+			"changed the virtual account",
+			() => bankLink("PUT", { accountNumber: OLD_ACCOUNT, vaCode: "ABC" }),
+		],
+		[
+			"linked another account",
+			() => bankLink("PUT", { accountNumber: "7777777777" }),
+		],
+		["removed the link", () => bankLink("DELETE")],
+		[
+			"removed the link and made it again",
+			async () => {
+				await bankLink("DELETE");
+				await bankLink("PUT", { accountNumber: OLD_ACCOUNT });
+			},
+		],
+	];
+	test.each(EDITS)("the teacher %s in the app", async (_, edit) => {
+		await withVa();
+		const id = await workedAtHome(edit);
+		const [one, ...rest] = await found(id);
+		expect(rest).toEqual([]);
+		expect(one).toMatchObject({ check: BANK, acceptable: true });
+		const { check = "", rows = 0, seen = "" } = one ?? {};
+		expect(await finishStep(h.db, id, now(), [{ check, rows, seen }])).toEqual({
+			ok: true,
+		});
+	});
+
+	test.each(["before", "after"])(
+		"a link that was not given back, noticed %s the release, needs the old account and list",
+		async (noticed) => {
+			await withVa();
+			const id = await takenBack();
+			await setLink({ ...EMPTY, pastBankAccountXids: "[]" });
+			if (noticed === "before") await found(id);
+			const again = async (work: () => Promise<unknown>) => {
+				succeeded(await release(id));
+				await work();
+				succeeded(await resume(id));
+				wait();
+			};
+			const refusedLink = [
+				expect.not.objectContaining({ acceptable: expect.anything() }),
+			];
+			await again(async () => undefined);
+			expect(await found(id)).toEqual(refusedLink);
+			await again(() => bankLink("PUT", { accountNumber: "7777777777" }));
+			expect(await found(id)).toEqual(refusedLink);
+			await again(() => bankLink("PUT", { accountNumber: OLD_ACCOUNT }));
+			// Ứng dụng không điền lại được danh sách tài khoản cũ.
+			await setLink({ pastBankAccountXids: '["5555555555"]' });
+			expect(await found(id)).toEqual([
+				expect.objectContaining({
+					check: BANK,
+					rows: 1,
+					acceptable: true,
+					examples: ["Mã tài khoản ảo"],
+				}),
+			]);
+		},
+	);
+
+	test("an empty virtual account next to another account is still a link that was not given back", async () => {
+		await h.db
+			.update(schema.orgBankLink)
+			.set({ vaCode: "MMY" })
+			.where(eq(schema.orgBankLink.orgId, SOURCE));
+		const id = await workedAtHome(async () => {
+			await setLink(EMPTY);
+			await bankLink("PUT", { accountNumber: "7777777777" });
+		});
+		expect(await found(id)).toEqual([
+			expect.not.objectContaining({ acceptable: expect.anything() }),
+		]);
+		succeeded(await release(id));
+		await bankLink("PUT", { accountNumber: OLD_ACCOUNT });
+		succeeded(await resume(id));
+		wait();
+		expect(await found(id)).toEqual([
+			expect.objectContaining({ check: BANK, acceptable: true }),
+		]);
+	});
+
 	/** Hỏng khi còn khóa, rồi việc của giáo viên trên cùng loại dữ liệu sau khi mở khóa. */
 	interface Masked {
 		check: string;
@@ -778,6 +885,17 @@ describe("damage while the teacher is locked at home", () => {
 				damage: () => setStatus(SURVEYED, "removed"),
 				work: () => setStatus(PENDING, "removed"),
 				repair: () => setStatus(SURVEYED, "active"),
+				rows: { together: 2, before: 1, left: 1 },
+			},
+		],
+		[
+			"the bank link",
+			{
+				check: BANK,
+				before: withVa,
+				damage: () => relink("6666666666"),
+				work: () => bankLink("PUT", { accountNumber: "6666666666" }),
+				repair: () => relink(OLD_ACCOUNT),
 				rows: { together: 2, before: 1, left: 1 },
 			},
 		],
