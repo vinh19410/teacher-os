@@ -1098,6 +1098,7 @@ const OPTIONAL_SNAPSHOT_COLLECTION_KEYS = [
 	"events",
 	"classSessions",
 	"sessionMeetings",
+	"historyStudents",
 ] as const satisfies ReadonlyArray<keyof KernelSnapshot>;
 
 // Compile-time completeness: every KernelSnapshot collection must appear in

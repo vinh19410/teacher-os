@@ -115,6 +115,8 @@ vi.mock("@/lib/data-store", () => ({
 			syllabi: [],
 			viewer: storeViewer,
 		},
+		studentById: (id: string) =>
+			[studentFixture].find((student) => student.id === id),
 	}),
 }));
 
