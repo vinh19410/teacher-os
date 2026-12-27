@@ -366,6 +366,41 @@ describe("kernelCommand assign-class-prompt & add-class-assignment-targets", () 
 	});
 });
 
+describe("ids of the prompts attached to a test", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	test.each([
+		[{ id: "at-1", promptIds: ["copy", "own"] }, ["copy", "own"]],
+		[{ id: "at-1" }, undefined],
+		[{ id: "at-1", promptIds: ["copy", 1] }, undefined],
+	])("reads %j", async (body, promptIds) => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue(new Response(JSON.stringify(body))),
+		);
+		const bus = createKernelCommandBus({
+			postCommand: (action) =>
+				postKernelCommand("http://localhost:8000", action),
+			refetch: async () => {},
+			onAuthLost: () => {},
+		});
+		const result = await bus.run({
+			type: "set-assignment-test-parts",
+			testId: "at-1",
+			parts: [
+				{ part: "p1", promptId: "colleague" },
+				{ part: "p2", promptId: "own" },
+			],
+		});
+		expect(result.kind).toBe("refreshed");
+		expect("promptIds" in result ? result.promptIds : undefined).toEqual(
+			promptIds,
+		);
+	});
+});
+
 describe("kernelCommand duplicate-syllabus (Gap-3)", () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();

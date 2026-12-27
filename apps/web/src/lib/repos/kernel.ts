@@ -597,6 +597,8 @@ export function mapKernelSnapshot(snapshot: KernelSnapshot): KernelSlice {
  */
 export interface KernelCommandPayload {
 	ids?: string[];
+	/** Đề thật sự được gắn vào bộ đề, đúng thứ tự đã gửi; có thể là bản sao. */
+	promptIds?: string[];
 	count?: number;
 	updated?: number;
 	skipped?: number;
@@ -649,6 +651,8 @@ export function classifyWriteFailure(
 export interface KernelWriteEnvelope {
 	id?: string;
 	ids?: string[];
+	/** Đề thật sự được gắn vào bộ đề, đúng thứ tự đã gửi; có thể là bản sao. */
+	promptIds?: string[];
 	count?: number;
 	updated?: number;
 	skipped?: number;
@@ -888,6 +892,12 @@ function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
 		record.ids.every((item): item is string => typeof item === "string")
 	) {
 		envelope.ids = record.ids;
+	}
+	if (
+		Array.isArray(record.promptIds) &&
+		record.promptIds.every((item): item is string => isNonEmptyString(item))
+	) {
+		envelope.promptIds = record.promptIds;
 	}
 	if (typeof record.count === "number") envelope.count = record.count;
 	if (typeof record.updated === "number") envelope.updated = record.updated;
@@ -1562,6 +1572,7 @@ export function createKernelCommandBus(
 		const {
 			id,
 			ids,
+			promptIds,
 			count,
 			updated,
 			skipped,
@@ -1579,6 +1590,7 @@ export function createKernelCommandBus(
 		const payload: { id?: string } & KernelCommandPayload = {
 			id,
 			...(ids !== undefined ? { ids } : {}),
+			...(promptIds !== undefined ? { promptIds } : {}),
 			...(count !== undefined ? { count } : {}),
 			updated,
 			skipped,

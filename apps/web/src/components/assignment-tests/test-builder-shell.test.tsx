@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const submitFixture = {
 	saving: false,
 	error: undefined as string | undefined,
-	notice: undefined,
+	notice: undefined as { kind: "unknown" } | undefined,
 	submitBlocked: false,
 	run: vi.fn(),
 	reconcile: vi.fn(),
@@ -42,6 +42,9 @@ afterEach(() => {
 	cleanup();
 	submitFixture.run.mockReset();
 	uploadAudioMock.mockReset();
+	submitFixture.reconcile.mockReset();
+	submitFixture.notice = undefined;
+	promptCopies.length = 0;
 });
 
 const questions = (count: number) =>
@@ -111,10 +114,20 @@ const promptL1 = {
 	questions: questions(2),
 };
 
+/** Bản sao mà máy chủ tạo khi gắn đề riêng của đồng nghiệp. */
+const promptCopies: Array<typeof promptP1> = [];
+
 vi.mock("@/lib/data-store", () => ({
 	useData: () => ({
 		data: {
-			assignmentPrompts: [promptP1, promptP2, promptP3, promptEdit, promptL1],
+			assignmentPrompts: [
+				promptP1,
+				promptP2,
+				promptP3,
+				promptEdit,
+				promptL1,
+				...promptCopies,
+			],
 			assignmentTests: [
 				{
 					id: "at-x",
@@ -639,5 +652,226 @@ describe("TestBuilderShell — rollback state khi persistParts thất bại (#63
 		expect(createAction.type).toBe("create-assignment-prompt");
 		expect(createAction.payload.audioFileId).toBe(fileId);
 		expect(createAction.payload.audioName).toBe("slot1.mp3");
+	});
+});
+
+describe("TestBuilderShell — đề của đồng nghiệp được gắn bằng bản sao", () => {
+	type Action = {
+		type: string;
+		promptId?: string;
+		parts?: Array<{ part: string; promptId: string }>;
+	};
+	const actions = () =>
+		submitFixture.run.mock.calls.map(([action]) => action as Action);
+	const sentIds = () =>
+		actions()
+			.filter(({ type }) => type === "set-assignment-test-parts")
+			.map(({ parts }) => parts?.map((item) => item.promptId));
+
+	const copyOf = (id: string, copyId: string) => {
+		const source = [promptP2, promptP3].find((prompt) => prompt.id === id);
+		if (!source) throw new Error(`no prompt ${id}`);
+		promptCopies.push({
+			...source,
+			id: copyId,
+			title: `${source.title} (${copyId})`,
+		});
+		return copyId;
+	};
+	/** Như máy chủ: đề của đồng nghiệp thành bản sao, đề khác giữ nguyên mã. */
+	const attach = (action: Action, mark = "copy") => ({
+		kind: "refreshed" as const,
+		id: "at-1",
+		promptIds: action.parts?.map(({ promptId }) =>
+			promptId === "prompt-p2" || promptId === "prompt-p3"
+				? copyOf(promptId, `${mark}-${promptId}`)
+				: promptId,
+		),
+	});
+	const answerAsServer = () =>
+		submitFixture.run.mockImplementation(async (action: Action) =>
+			action.type === "set-assignment-test-parts"
+				? attach(action)
+				: { kind: "refreshed", id: action.promptId },
+		);
+
+	const pick = async (title: string) => {
+		const empty = screen.getAllByRole("button", { name: "Chọn từ ngân hàng" });
+		// Part 2 rồi tới part 3: part đã gắn không còn nút này.
+		fireEvent.click(
+			empty[title === promptP3.title ? empty.length - 1 : 0] as HTMLElement,
+		);
+		await act(async () => fireEvent.click(screen.getByText(title)));
+	};
+	const editPart = (index: number) =>
+		fireEvent.click(
+			screen.getAllByRole("button", { name: "Chỉnh sửa" })[
+				index
+			] as HTMLElement,
+		);
+	const removeFirst = () =>
+		act(async () =>
+			fireEvent.click(
+				screen.getAllByRole("button", {
+					name: "Gỡ khỏi test",
+				})[0] as HTMLElement,
+			),
+		);
+
+	it("gắn rồi sửa ngay: đề mở ra và đáp án sửa là của bản sao", async () => {
+		answerAsServer();
+		vi.spyOn(window, "confirm").mockReturnValue(true);
+		render(<TestBuilderShell mode="edit" test={editTest} />);
+		await pick(promptP2.title);
+		expect(
+			screen.getAllByText(/Passage 2 — Glass \(copy-prompt-p2\)/).length,
+		).toBeGreaterThan(0);
+
+		editPart(1);
+		fireEvent.click(screen.getByRole("button", { name: "Câu 14: FALSE" }));
+		await act(async () =>
+			fireEvent.click(screen.getByRole("button", { name: "Cập nhật đề" })),
+		);
+		expect(actions().at(-1)).toMatchObject({
+			type: "update-assignment-prompt",
+			promptId: "copy-prompt-p2",
+		});
+
+		fireEvent.click(screen.getByRole("button", { name: "Soát đáp án" }));
+		fireEvent.change(screen.getByLabelText("Nội dung key dán vào"), {
+			target: { value: "14. FALSE" },
+		});
+		await act(async () =>
+			fireEvent.click(screen.getByRole("button", { name: /^Áp dụng 1/ })),
+		);
+		expect(actions().at(-1)).toMatchObject({
+			type: "update-assignment-prompt",
+			promptId: "copy-prompt-p2",
+		});
+	}, 20_000);
+
+	it("gắn hai lần: không gửi lại mã gốc, kể cả sau một lần bị từ chối", async () => {
+		answerAsServer();
+		render(<TestBuilderShell mode="edit" test={editTest} />);
+		await pick(promptP2.title);
+		await pick(promptP3.title);
+		submitFixture.run.mockResolvedValueOnce({
+			kind: "definite-failure",
+			status: 409,
+		});
+		await removeFirst();
+		await removeFirst();
+		expect(sentIds()).toEqual([
+			["prompt-p1", "prompt-p2"],
+			["prompt-p1", "copy-prompt-p2", "prompt-p3"],
+			["copy-prompt-p2", "copy-prompt-p3"],
+			["copy-prompt-p2", "copy-prompt-p3"],
+		]);
+	});
+
+	it("hai lần lưu chồng nhau: chỉ dùng mã của câu trả lời cuối", async () => {
+		const waiting: Array<() => void> = [];
+		submitFixture.run.mockImplementation(
+			(action: Action) =>
+				new Promise((resolve) => {
+					const mark = `save${waiting.length + 1}`;
+					waiting.push(() => resolve(attach(action, mark)));
+				}),
+		);
+		render(<TestBuilderShell mode="edit" test={editTest} />);
+		await pick(promptP2.title);
+		await pick(promptP3.title);
+		await act(async () => waiting[0]?.());
+		expect(screen.queryByText(/save1/)).toBeNull();
+		await act(async () => waiting[1]?.());
+		await removeFirst();
+		expect(sentIds().at(-1)).toEqual(["save2-prompt-p2", "save2-prompt-p3"]);
+	});
+
+	it("đề đang mở để sửa cũng chuyển sang bản sao", async () => {
+		answerAsServer();
+		const withOriginal: KernelAssignmentTestRow = {
+			...editTest,
+			parts: [
+				{
+					testId: "at-1",
+					promptId: "prompt-p2",
+					part: "p2",
+					position: 0,
+					qStartOverride: null,
+				},
+			],
+		};
+		render(<TestBuilderShell mode="edit" test={withOriginal} />);
+		editPart(0);
+		await pick(promptP3.title);
+		fireEvent.click(screen.getByRole("button", { name: "Câu 14: FALSE" }));
+		await act(async () =>
+			fireEvent.click(screen.getByRole("button", { name: "Cập nhật đề" })),
+		);
+		expect(actions().at(-1)?.promptId).toBe("copy-prompt-p2");
+	}, 20_000);
+
+	it("mất câu trả lời: không sửa được cho tới khi tải lại, rồi theo mã của máy chủ", async () => {
+		submitFixture.run.mockImplementationOnce(async () => {
+			submitFixture.notice = { kind: "unknown" };
+			submitFixture.submitBlocked = true;
+			return { kind: "outcome-unknown" };
+		});
+		const { rerender } = render(
+			<TestBuilderShell mode="edit" test={editTest} />,
+		);
+		await pick(promptP2.title);
+		for (const edit of screen.getAllByRole("button", { name: "Chỉnh sửa" })) {
+			expect((edit as HTMLButtonElement).disabled).toBe(true);
+		}
+		submitFixture.reconcile.mockImplementation(async () => {
+			submitFixture.notice = undefined;
+			submitFixture.submitBlocked = false;
+			return true;
+		});
+		await act(async () =>
+			fireEvent.click(screen.getByRole("button", { name: /Tải lại/ })),
+		);
+		copyOf("prompt-p2", "copy-after-reload");
+		rerender(
+			<TestBuilderShell
+				mode="edit"
+				test={{
+					...editTest,
+					parts: [
+						...editTest.parts,
+						{
+							testId: "at-1",
+							promptId: "copy-after-reload",
+							part: "p2",
+							position: 1,
+							qStartOverride: null,
+						},
+					],
+				}}
+			/>,
+		);
+		answerAsServer();
+		await removeFirst();
+		expect(sentIds().at(-1)).toEqual(["copy-after-reload"]);
+	});
+
+	it.each([
+		["không có promptIds", undefined],
+		["promptIds không khớp số part", ["one"]],
+	])("câu trả lời %s: giữ nguyên mã đã chọn", async (_, promptIds) => {
+		submitFixture.run.mockResolvedValue({
+			kind: "refreshed",
+			id: "at-1",
+			promptIds,
+		});
+		render(<TestBuilderShell mode="edit" test={editTest} />);
+		await pick(promptP2.title);
+		await pick(promptP3.title);
+		expect(sentIds()).toEqual([
+			["prompt-p1", "prompt-p2"],
+			["prompt-p1", "prompt-p2", "prompt-p3"],
+		]);
 	});
 });
