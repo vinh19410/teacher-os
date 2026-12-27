@@ -3676,6 +3676,12 @@ export const ACCOUNT_ERROR_CODES = {
 	/** Tư cách thành viên đang bị ngưng. */
 	MEMBERSHIP_SUSPENDED: "ACCOUNT_MEMBERSHIP_SUSPENDED",
 } as const;
+/** Trả kèm mã 423 khi tài khoản đang được chuyển sang trung tâm khác. */
+export const WRITE_LOCKED_ERROR = {
+	code: "WRITE_LOCKED",
+	error:
+		"Dữ liệu của bạn đang được chuyển, tạm thời chưa lưu được. Vui lòng thử lại sau ít phút.",
+} as const;
 export type AccountErrorCode =
 	(typeof ACCOUNT_ERROR_CODES)[keyof typeof ACCOUNT_ERROR_CODES];
 

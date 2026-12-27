@@ -2,6 +2,7 @@ import {
 	ACCOUNT_ERROR_CODES,
 	type AccountErrorCode,
 	STUDENT_ERROR_CODES,
+	WRITE_LOCKED_ERROR,
 } from "@teacher-os/api/contracts";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import { crossSubDomainCookieDomain } from "@teacher-os/auth/topology";
@@ -19,6 +20,7 @@ import {
 	selfProvisionBlocker,
 	teacherGateError,
 } from "./lib/access/teacher-gate";
+import { isReadMethod, isWriteLocked } from "./lib/access/write-lock";
 import type { AiGrader } from "./lib/ai-grading/grader";
 import {
 	type ApiCtxCookieConfig,
@@ -566,6 +568,12 @@ function bootstrapMiddleware(
 		const teacherEmails = deps.teacherEmails ?? [];
 		const roleError = accountRoleError(session);
 		if (roleError) return deny(roleError);
+		if (
+			!isReadMethod(c.req.method) &&
+			(await isWriteLocked(deps.getDb(), session.userId))
+		) {
+			return c.json(WRITE_LOCKED_ERROR, 423);
+		}
 
 		if (hitPayload?.oid && hitPayload?.mr) {
 			// Bản lưu tạm chỉ được ký sau khi đã qua cổng, nên không cần đọc lại

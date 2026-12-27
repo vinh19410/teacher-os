@@ -1,4 +1,3 @@
-import { buildAssignmentAudioKey } from "@teacher-os/api/contracts";
 import { CLASS_SCOPED_ROLE, isClassScopedRole } from "@teacher-os/auth/role";
 import { assignment } from "@teacher-os/db/schema/assignment";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
@@ -24,6 +23,7 @@ import {
 } from "@teacher-os/db/schema/prompt-owner";
 import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
 import { student } from "@teacher-os/db/schema/student";
+import { classStudyPack } from "@teacher-os/db/schema/study-pack";
 import {
 	syllabus,
 	syllabusLesson,
@@ -269,6 +269,34 @@ function materialUsedOutsideSql(scope: ClassScope, materialId: SQL): SQL {
 	)`;
 }
 
+function studyPackUsedOutsideSql(scope: ClassScope, packId: SQL): SQL {
+	return sql`EXISTS (
+		SELECT 1 FROM ${classStudyPack} osp
+		WHERE osp.pack_id = ${packId}
+			AND osp.org_id = ${scope.orgId}
+			AND osp.class_id NOT IN ${scope.classIds}
+	)`;
+}
+
+/** Lớp thường dùng bản sao riêng; chỉ lớp cũ còn trỏ thẳng vào giáo trình mẫu. */
+function syllabusUsedOutsideSql(scope: ClassScope, syllabusId: SQL): SQL {
+	return sql`EXISTS (
+		SELECT 1 FROM ${classTable} osc
+		WHERE osc.syllabus_id = ${syllabusId}
+			AND osc.org_id = ${scope.orgId}
+			AND osc.id NOT IN ${scope.classIds}
+	)`;
+}
+
+function deckUsedOutsideSql(scope: ClassScope, deckId: SQL): SQL {
+	return sql`EXISTS (
+		SELECT 1 FROM ${vocabDeck} odk
+		WHERE odk.id = ${deckId}
+			AND odk.class_id IS NOT NULL
+			AND odk.class_id NOT IN ${scope.classIds}
+	)`;
+}
+
 const USED_OUTSIDE_SQL: Record<
 	PromptOwnerKind,
 	(scope: ClassScope, itemId: SQL) => SQL
@@ -276,6 +304,9 @@ const USED_OUTSIDE_SQL: Record<
 	prompt: promptUsedOutsideSql,
 	test: testUsedOutsideSql,
 	material: materialUsedOutsideSql,
+	study_pack: studyPackUsedOutsideSql,
+	syllabus: syllabusUsedOutsideSql,
+	vocab_deck: deckUsedOutsideSql,
 };
 
 /**
@@ -395,9 +426,10 @@ export type ScopedIdKind =
 interface ScopedIdResolver {
 	result: "allowed" | "denied";
 	query(db: Db, scope: ClassScope, ids: readonly string[]): BatchItem<"sqlite">;
-	/** Giá trị cần tìm trong DB khi khác với id client gửi. */
-	toStored?(orgId: string, id: string): string;
 }
+
+/** Tên file trong khóa `assignment-audio/<org>/<file>`. */
+const promptAudioFileName = sql<string>`substr(${assignmentPrompt.audioKey}, 18 + instr(substr(${assignmentPrompt.audioKey}, 18), '/'))`;
 
 const inIds = (column: SQLWrapper, ids: readonly string[]) =>
 	sql`${column} IN ${idListSql(ids)}`;
@@ -536,18 +568,18 @@ const SCOPED_ID_RESOLVERS: Record<ScopedIdKind, ScopedIdResolver> = {
 	},
 	/**
 	 * File vừa tải lên chưa gắn đề nào nên chỉ người tải biết id (UUID ngẫu
-	 * nhiên). Khi file đã gắn đề thì phải đọc được ít nhất một đề dùng nó.
+	 * nhiên). Khi file đã gắn đề thì phải đọc được ít nhất một đề dùng nó. So
+	 * theo tên file: khóa của file tải lên trước khi gộp vẫn mang mã nơi cũ.
 	 */
 	"prompt-audio-file": {
 		result: "denied",
-		toStored: buildAssignmentAudioKey,
-		query: (db, scope, keys) =>
+		query: (db, scope, fileIds) =>
 			db
-				.select({ id: assignmentPrompt.audioKey })
+				.select({ id: promptAudioFileName })
 				.from(assignmentPrompt)
 				.where(
 					and(
-						inIds(assignmentPrompt.audioKey, keys),
+						inIds(promptAudioFileName, fileIds),
 						sql`NOT EXISTS (
 							SELECT 1 FROM ${assignmentPrompt} visible
 							WHERE visible.org_id = ${scope.orgId}
@@ -699,8 +731,6 @@ export async function resolveClassScope(
 		idsByKind.set(kind, ids);
 	}
 	const kinds = [...idsByKind.keys()];
-	const stored = (kind: ScopedIdKind, id: string) =>
-		SCOPED_ID_RESOLVERS[kind].toStored?.(owner.orgId, id) ?? id;
 
 	const [memberRows, assignedRows, ...resolvedRows] = await db.batch([
 		db
@@ -724,11 +754,9 @@ export async function resolveClassScope(
 			)
 			.orderBy(classTable.id),
 		...kinds.map((kind) =>
-			SCOPED_ID_RESOLVERS[kind].query(
-				db,
-				pending,
-				[...(idsByKind.get(kind) ?? [])].map((id) => stored(kind, id)),
-			),
+			SCOPED_ID_RESOLVERS[kind].query(db, pending, [
+				...(idsByKind.get(kind) ?? []),
+			]),
 		),
 	]);
 
@@ -738,7 +766,7 @@ export async function resolveClassScope(
 		kinds.map((kind, index) => [kind, new Set(readIds(resolvedRows[index]))]),
 	);
 	const denied = requests.find(({ kind, id }) => {
-		const found = foundByKind.get(kind)?.has(stored(kind, id)) ?? false;
+		const found = foundByKind.get(kind)?.has(id) ?? false;
 		return SCOPED_ID_RESOLVERS[kind].result === "allowed" ? !found : found;
 	});
 	if (denied) return { status: "denied", request: denied };

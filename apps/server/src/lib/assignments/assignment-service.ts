@@ -14,7 +14,6 @@ import {
 	allowsOptionBankReuse,
 	answerKindByType,
 	assignmentQuestionSchema,
-	buildAssignmentAudioKey,
 	type CreatedResponse,
 	effectiveAnswerChoices,
 	isImageBasedType,
@@ -91,6 +90,10 @@ import {
 	hasPrivatePromptSql,
 	privatePromptsFailure,
 } from "../access/private-prompts";
+import {
+	locateAssignmentAudioKey,
+	mediaObjectExists,
+} from "./assignment-audio-key";
 
 const promptQuestionsSchema = z.array(assignmentQuestionSchema);
 
@@ -163,20 +166,6 @@ export interface AssignmentTestSummary {
 	partCount: number;
 	slotsTotal: number;
 	slotsFilled: string[];
-}
-
-async function mediaObjectExists(
-	store: MediaStore,
-	key: string,
-): Promise<boolean> {
-	if (store.head) {
-		const head = await store.head(key);
-		return head !== null;
-	}
-	const obj = await store.get(key);
-	if (!obj) return false;
-	await obj.body.cancel().catch(() => undefined);
-	return true;
 }
 
 export function scheduleUnreferencedAudioCleanup(
@@ -384,7 +373,12 @@ export async function createAssignmentPrompt(
 				code: ASSIGNMENT_PROMPT_ERROR_CODES.AUDIO_STORAGE_UNAVAILABLE,
 			};
 		}
-		const key = buildAssignmentAudioKey(orgId, data.audioFileId);
+		const key = await locateAssignmentAudioKey(
+			db,
+			store,
+			orgId,
+			data.audioFileId,
+		);
 		if (!(await mediaObjectExists(store, key))) {
 			return {
 				ok: false,
@@ -942,7 +936,13 @@ export async function updateAssignmentPrompt(
 	const hadRealAudio = Boolean(currentAudioKey || currentAudioUrl);
 	const incomingAudioKey =
 		typeof data.audioFileId === "string" && data.audioFileId.length > 0
-			? buildAssignmentAudioKey(orgId, data.audioFileId)
+			? await locateAssignmentAudioKey(
+					db,
+					deps?.getLibraryAudioStore?.(),
+					orgId,
+					data.audioFileId,
+					currentAudioKey,
+				)
 			: null;
 	const isMissingAudioRepair =
 		row.skill === "listening" && !hadRealAudio && incomingAudioKey !== null;

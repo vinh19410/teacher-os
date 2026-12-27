@@ -134,6 +134,7 @@ import {
 	buildAssignmentSubmissionNotification,
 	emitTeacherSubmissionNotification,
 } from "../lib/notifications/teacher-submission-notify";
+import { chooseStudentProfile } from "../lib/org-merge/linked-orgs";
 import {
 	ensurePaymentRefs,
 	loadPaymentInstructions,
@@ -365,20 +366,19 @@ export function createStudentGuard(deps: StudentRouteDeps) {
 				: undefined;
 		const queryOrgId = rawQueryOrg ? rawQueryOrg : undefined;
 		const requestedOrgId = headerOrgId ?? queryOrgId;
-		let matchedStudent = rows[0];
-
-		if (requestedOrgId) {
-			const found = rows.find((r) => r.orgId === requestedOrgId);
-			if (!found) {
-				return c.json(
-					{
-						error: STUDENT_ERROR_CODES.ORG_MISMATCH,
-						code: STUDENT_ERROR_CODES.ORG_MISMATCH,
-					},
-					403,
-				);
-			}
-			matchedStudent = found;
+		const { matched: matchedStudent } = await chooseStudentProfile(
+			db,
+			rows,
+			requestedOrgId,
+		);
+		if (requestedOrgId && !matchedStudent) {
+			return c.json(
+				{
+					error: STUDENT_ERROR_CODES.ORG_MISMATCH,
+					code: STUDENT_ERROR_CODES.ORG_MISMATCH,
+				},
+				403,
+			);
 		}
 
 		if (!matchedStudent) {
@@ -922,13 +922,15 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			return c.json([]);
 		}
 
-		// Determine active orgId: requestedOrgId if matches, else studentRows[0].orgId
-		const defaultOrgId = studentRows[0]?.orgId ?? "";
-		const activeOrgId =
-			requestedOrgId && studentRows.some((r) => r.orgId === requestedOrgId)
-				? requestedOrgId
-				: defaultOrgId;
-		const orgs: StudentOrgItem[] = studentRows.map((r) => ({
+		// Nơi được yêu cầu nếu khớp (kể cả qua bí danh sau khi gộp), nếu không thì
+		// hồ sơ mới nhất.
+		const { profiles, matched } = await chooseStudentProfile(
+			db,
+			studentRows,
+			requestedOrgId,
+		);
+		const activeOrgId = (matched ?? profiles[0])?.orgId;
+		const orgs: StudentOrgItem[] = profiles.map((r) => ({
 			id: r.orgId,
 			name: r.orgName,
 			isCurrent: r.orgId === activeOrgId,

@@ -7,6 +7,9 @@ import {
 	type PromptOwnerKind,
 	promptOwner,
 } from "@teacher-os/db/schema/prompt-owner";
+import { studyPack } from "@teacher-os/db/schema/study-pack";
+import { syllabus } from "@teacher-os/db/schema/syllabus";
+import { vocabDeck } from "@teacher-os/db/schema/vocab";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db, KernelCtx } from "../../app";
 import { type ClassScope, canEditOwnedSql, classScopeOf } from "./class-scope";
@@ -132,7 +135,10 @@ const OWNED_TABLES = {
 	prompt: assignmentPrompt,
 	test: assignmentTest,
 	material,
-} as const;
+	study_pack: studyPack,
+	syllabus,
+	vocab_deck: vocabDeck,
+} as const satisfies Record<PromptOwnerKind, unknown>;
 
 /**
  * Câu xóa dòng sở hữu, đặt ngay sau câu xóa nội dung trong cùng `db.batch`.

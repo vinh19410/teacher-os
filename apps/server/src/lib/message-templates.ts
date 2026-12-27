@@ -18,6 +18,7 @@ import {
 import { and, asc, eq, lt, sql } from "drizzle-orm";
 import type { Db } from "../app";
 import { isSqliteUniqueError } from "./course-catalog";
+import { isMergedAway } from "./org-merge/linked-orgs";
 
 type MessageTemplateRow = typeof messageTemplate.$inferSelect;
 
@@ -122,6 +123,8 @@ export async function ensureDefaultMessageTemplates(
 	if (seedRow && seedRow.seedVersion >= CURRENT_MESSAGE_TEMPLATE_SEED_VERSION) {
 		return;
 	}
+	// Dữ liệu của nơi này đã chuyển đi; tạo mẫu ở đây chỉ để lại dòng thừa.
+	if (await isMergedAway(db, orgId)) return;
 
 	const now = new Date();
 
