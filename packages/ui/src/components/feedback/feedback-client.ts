@@ -27,6 +27,10 @@ export interface FeedbackWords {
 	formCapitalized: string;
 	popup: string;
 	popupCapitalized: string;
+	/** Câu báo khi phần đã chọn nằm ngoài phạm vi của biểu mẫu. */
+	scopeMismatch: string;
+	/** Câu báo khi không có học viên nào để gửi. */
+	targetEmpty: string;
 }
 
 const PLATFORM_WORDS: FeedbackWords = {
@@ -34,6 +38,9 @@ const PLATFORM_WORDS: FeedbackWords = {
 	formCapitalized: "Form",
 	popup: "popup",
 	popupCapitalized: "Popup",
+	scopeMismatch: "Phạm vi lựa chọn không khớp với tổ chức của form.",
+	targetEmpty:
+		"Không có học viên đang học (active) nào trong mục tiêu đã chọn.",
 };
 
 /** Chủ trung tâm không làm kỹ thuật, nên không gặp từ tiếng Anh. */
@@ -42,6 +49,8 @@ const CENTER_WORDS: FeedbackWords = {
 	formCapitalized: "Biểu mẫu",
 	popup: "bảng hỏi",
 	popupCapitalized: "Bảng hỏi",
+	scopeMismatch: "Lớp hoặc học viên đã chọn không thuộc trung tâm của bạn.",
+	targetEmpty: "Không có học viên nào đang học trong phần đã chọn.",
 };
 
 export function useFeedbackWords(): FeedbackWords {

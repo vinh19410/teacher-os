@@ -3,6 +3,8 @@ import type { CenterPlatformFormItem } from "@teacher-os/api/center-feedback-con
 import type {
 	AdminFeedbackFormDetail,
 	AdminFeedbackFormListItem,
+	AdminFeedbackManualDryRunPreview,
+	AdminFeedbackTargetClassItem,
 } from "@teacher-os/api/feedback-contracts";
 import { FeedbackClientContext } from "@teacher-os/ui/components/feedback/feedback-client";
 import {
@@ -92,6 +94,25 @@ const platformForm = (
 	...overrides,
 });
 
+const targetClass: AdminFeedbackTargetClassItem = {
+	id: "c-1",
+	orgId: "org-1",
+	orgName: "Trung tâm",
+	name: "Lớp tối",
+	level: "",
+	type: "ielts",
+	status: "active",
+	schedulingMode: "auto",
+	sessionsTotal: 12,
+	activeStudentCount: 2,
+};
+const preview: AdminFeedbackManualDryRunPreview = {
+	targetedCount: 2,
+	uniqueStudentCount: 2,
+	netNewCount: 2,
+	skippedExistingCount: 0,
+};
+
 const paged = (items: unknown[]) => ({
 	items,
 	total: items.length,
@@ -103,14 +124,18 @@ const paged = (items: unknown[]) => ({
 function serve({
 	forms = [listItem],
 	platform = [platformForm()],
+	classes = [],
 	override,
 }: {
+	classes?: AdminFeedbackTargetClassItem[];
 	forms?: AdminFeedbackFormListItem[];
 	platform?: CenterPlatformFormItem[];
-	override?: (req: KernelRequest) => KernelReply | undefined;
+	override?: (
+		req: KernelRequest,
+	) => KernelReply | undefined | Promise<KernelReply>;
 } = {}) {
-	return startKernelServer(snapshotFixture(), (req) => {
-		const reply = override?.(req);
+	return startKernelServer(snapshotFixture(), async (req) => {
+		const reply = await override?.(req);
 		if (reply) return reply;
 		const base = "/api/center-feedback";
 		if (!req.path.startsWith(base)) return { status: 404, body: {} };
@@ -131,7 +156,7 @@ function serve({
 			"GET /platform-forms": { items: platform },
 			"GET /forms/f-1": { form: detail, rules: [] },
 			"GET /batches": paged([]),
-			"GET /targets/classes": paged([]),
+			"GET /targets/classes": paged(classes),
 			"GET /forms/p-1/summary": summary,
 			"GET /forms/p-1/responses": paged([]),
 			"POST /forms": { form: { ...detail, id: "f-new" } },
@@ -252,6 +277,90 @@ describe("Khảo sát học viên của trung tâm", () => {
 			},
 		});
 		expect(write(server, "POST")?.body).not.toHaveProperty("orgId");
+	});
+
+	it.each([
+		["dropped", () => Promise.reject(new TypeError("Failed to fetch"))],
+		[
+			"cut off by a proxy",
+			() => ({ status: 500, body: { error: "internal server error" } }),
+		],
+	] as const)(
+		"does not claim a survey was not sent when the answer was %s",
+		async (_how, reply) => {
+			routerState.params = { formId: "f-1" };
+			routerState.search = { tab: "triggers" };
+			serve({
+				classes: [targetClass],
+				override: (req) => {
+					if (!req.path.endsWith("/triggers/manual")) return undefined;
+					return (req.body as { dryRun: boolean }).dryRun
+						? { status: 200, body: { preview } }
+						: reply();
+				},
+			});
+			open(FormRoute);
+			fireEvent.click(
+				await screen.findByTestId("feedback-triggers-open-manual-btn"),
+			);
+			fireEvent.click(
+				await screen.findByTestId("manual-trigger-class-item-c-1"),
+			);
+			const submit = screen.getByTestId("manual-trigger-submit-btn");
+			await waitFor(() =>
+				expect((submit as HTMLButtonElement).disabled).toBe(false),
+			);
+			fireEvent.click(submit);
+			const alert = await screen.findByText(/chưa rõ khảo sát đã được gửi/);
+			expect(alert.textContent).toContain("Gửi thủ công & Lịch sử");
+			expect(toast.success).not.toHaveBeenCalled();
+		},
+	);
+
+	it("does not claim a change was not saved when the answer was lost", async () => {
+		const save = (reply: () => never | KernelReply) => {
+			serve({
+				override: (req) => (req.method === "GET" ? undefined : reply()),
+			});
+			return centerFeedbackClient.request("/rules/r-1", { method: "DELETE" });
+		};
+		const lost = /chưa rõ thay đổi đã được lưu hay chưa/;
+		await expect(
+			save(() => {
+				throw new TypeError("Failed to fetch");
+			}),
+		).rejects.toThrow(lost);
+		await expect(save(() => ({ status: 502 }))).rejects.toThrow(lost);
+		// Máy chủ đã từ chối thì câu của máy chủ là câu trả lời.
+		await expect(
+			save(() => ({
+				status: 422,
+				body: {
+					error:
+						"Lớp học đã chọn không thuộc tổ chức của form (active), hãy chọn lại.",
+				},
+			})),
+		).rejects.toMatchObject({
+			serverMessage:
+				"Lớp học đã chọn không thuộc trung tâm của bạn, hãy chọn lại.",
+		});
+	});
+
+	it("still says a page could not be read when only reading failed", async () => {
+		serve({
+			override: () => {
+				throw new TypeError("Failed to fetch");
+			},
+		});
+		await expect(centerFeedbackClient.request("/forms")).rejects.toThrow(
+			"Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.",
+		);
+		await expect(
+			centerFeedbackClient.request("/triggers/manual", {
+				method: "POST",
+				body: JSON.stringify({ dryRun: true }),
+			}),
+		).rejects.toThrow("Không kết nối được máy chủ");
 	});
 
 	it("says it in plain words when the server refuses", async () => {

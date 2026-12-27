@@ -262,9 +262,9 @@ export function feedbackErrorMessage(
 			case FEEDBACK_ERROR_CODES.RULE_DUPLICATE:
 				return "Quy tắc này bị trùng với một quy tắc đã tồn tại.";
 			case FEEDBACK_ERROR_CODES.ORG_SCOPE_MISMATCH:
-				return `Phạm vi lựa chọn không khớp với tổ chức của ${words.form}.`;
+				return words.scopeMismatch;
 			case FEEDBACK_ERROR_CODES.TARGET_EMPTY:
-				return "Không có học viên đang học (active) nào trong mục tiêu đã chọn.";
+				return words.targetEmpty;
 			default:
 				return err.serverMessage ?? err.message ?? fallback;
 		}

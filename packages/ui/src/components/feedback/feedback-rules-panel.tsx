@@ -111,9 +111,11 @@ export function FeedbackRulesPanel({
 					</p>
 					<p>
 						Mỗi học viên chỉ nhận tối đa{" "}
-						<strong className="text-foreground">1 lần</strong> cho cùng một cặp
-						({words.form}, lớp, mốc) và chỉ áp dụng cho các buổi hoàn thành sau
-						thời điểm bật quy tắc.
+						<strong className="text-foreground">1 lần</strong>{" "}
+						{isCenter
+							? "ở mỗi mốc của một lớp"
+							: `cho cùng một cặp (${words.form}, lớp, mốc)`}{" "}
+						và chỉ áp dụng cho các buổi hoàn thành sau thời điểm bật quy tắc.
 					</p>
 				</div>
 			</div>
