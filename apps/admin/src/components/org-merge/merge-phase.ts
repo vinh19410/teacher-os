@@ -125,16 +125,29 @@ export const UNDONE_LIMITS: {
 	],
 };
 
-/** Dữ liệu đã sang trung tâm nhưng chưa đối chiếu. */
-export const CENTER_WAIT_PHASES: ReadonlySet<OrgMergePhase> = new Set([
-	"settling",
-	"to-verify",
-	"released",
-]);
-
 /** Điều người của trung tâm cần biết cho tới khi Hoàn tất. */
 export const CENTER_WAIT_NOTE =
 	"Nhắc trung tâm: cho tới khi Hoàn tất xong, đừng đổi giáo viên của các lớp vừa chuyển, vì việc đó làm Hoàn tất dừng lại. Cả trung tâm cũng tạm không dùng được nút Đã nhận trên hóa đơn; tiền đã thu thì ghi bằng nút Thu ở trang Công nợ.";
+
+/** Như trên, khi dữ liệu đã trả về cho giáo viên. */
+export const UNDO_WAIT_NOTE =
+	"Nhắc trung tâm và giáo viên: cho tới khi Hoàn tất xong, cả hai bên tạm không dùng được nút Đã nhận trên hóa đơn; tiền đã thu thì ghi bằng nút Thu ở trang Công nợ.";
+
+/** Lời nhắc của lúc dữ liệu đã đổi nơi mà chưa đối chiếu; `null` với các lúc khác. */
+export function waitNote(phase: OrgMergePhase): string | null {
+	switch (phase) {
+		case "settling":
+		case "to-verify":
+		case "released":
+			return CENTER_WAIT_NOTE;
+		case "undo-settling":
+		case "undo-to-verify":
+		case "undo-released":
+			return UNDO_WAIT_NOTE;
+		default:
+			return null;
+	}
+}
 
 /** Dữ liệu đã chuyển, giáo viên đã được mở khóa, nhưng chưa đối chiếu. */
 export const isReleased = ({ phase }: OrgMergeState): boolean =>

@@ -4,7 +4,7 @@ import type {
 } from "@teacher-os/api/org-merge-contracts";
 import { Button } from "@teacher-os/ui/components/web-kit/button";
 import { useState } from "react";
-import { differenceFix, differenceText } from "./difference-texts";
+import { canConfirm, differenceFix, differenceText } from "./difference-texts";
 import {
 	BlockerList,
 	CountTable,
@@ -116,48 +116,64 @@ function ChangedPart({
 	/** Không có khi còn chỗ phải sửa trước. */
 	onAccept?: () => void;
 }) {
-	const [read, setRead] = useState(false);
+	const [read, setRead] = useState<ReadonlySet<string>>(new Set());
 	const { cause, ask, confirmed } =
 		CHANGED_BY[takenBack ? "teacher" : "center"];
+	const toggle = (check: string) =>
+		setRead((current) => {
+			const next = new Set(current);
+			if (!next.delete(check)) next.add(check);
+			return next;
+		});
 	return (
 		<div className="flex flex-col gap-3" data-testid="merge-changed">
 			<p>
 				<span className="font-medium">{cause}</span> {ask} về từng dòng dưới
 				đây.{" "}
 				{onAccept
-					? "Đúng là họ đã làm thì xác nhận để đi tiếp. Không ai làm thì đừng xác nhận, hãy gửi bảng này cho bộ phận kỹ thuật."
+					? `Đánh dấu một dòng là xác nhận thay đổi đó do ${confirmed} làm. Dòng nào không ai làm thì đừng đánh dấu, hãy gửi danh sách này cho bộ phận kỹ thuật.`
 					: "Xác nhận được phần này sau khi các chỗ ở trên đã sửa xong."}
 			</p>
-			<DifferenceTable
-				caption="Thay đổi trong lúc chờ"
-				differences={differences}
-			/>
-			{onAccept && (
-				<>
-					<label className="flex cursor-pointer items-start gap-3">
-						<input
-							type="checkbox"
-							className={checkboxClass}
-							checked={read}
-							disabled={disabled}
-							onChange={(event) => setRead(event.target.checked)}
-						/>
-						<span>
-							Tôi đã đọc và xác nhận{" "}
-							{differences.length === 1
-								? "thay đổi trên"
-								: `cả ${differences.length} thay đổi trên`}{" "}
-							là do {confirmed} làm.
+			<ul className="flex flex-col divide-y rounded-lg border bg-card">
+				{differences.map((difference) => {
+					const { check } = difference;
+					const { what, value } = differenceText(difference);
+					const text = (
+						<span className="min-w-0 flex-1">
+							<TechnicalName label={what} raw={check} />
+							<span className="mt-1 block font-medium tabular-nums">
+								{value}
+							</span>
 						</span>
-					</label>
-					<Button
-						disabled={disabled || !read}
-						className="min-h-11 self-start sm:min-h-9"
-						onClick={onAccept}
-					>
-						Xác nhận và hoàn tất
-					</Button>
-				</>
+					);
+					return (
+						<li key={check} className="px-3 py-2.5">
+							{onAccept ? (
+								<label className="flex cursor-pointer items-start gap-3">
+									<input
+										type="checkbox"
+										className={checkboxClass}
+										checked={read.has(check)}
+										disabled={disabled}
+										onChange={() => toggle(check)}
+									/>
+									{text}
+								</label>
+							) : (
+								text
+							)}
+						</li>
+					);
+				})}
+			</ul>
+			{onAccept && (
+				<Button
+					disabled={disabled || read.size < differences.length}
+					className="min-h-11 self-start sm:min-h-9"
+					onClick={onAccept}
+				>
+					Xác nhận và hoàn tất
+				</Button>
 			)}
 		</div>
 	);
@@ -228,11 +244,13 @@ export function ProblemPanel({
 	onAccept?: (differences: OrgMergeDifference[]) => void;
 }) {
 	const { differences = [], lateRows = [], mergeReport, undoReport } = problem;
-	const damaged = differences.filter(({ acceptable }) => !acceptable);
-	const changed = differences.filter(({ acceptable }) => acceptable);
+	const damaged = differences.filter((difference) => !canConfirm(difference));
+	const changed = differences.filter(canConfirm);
 	return (
 		<div
-			className="flex flex-col gap-3 rounded-lg border border-warn/50 bg-warn-soft px-4 py-3 text-sm"
+			ref={control.problemRef}
+			tabIndex={-1}
+			className="flex flex-col gap-3 rounded-lg border border-warn/50 bg-warn-soft px-4 py-3 text-sm outline-none focus-visible:shadow-[var(--focus-ring)]"
 			data-testid="merge-problem"
 		>
 			<p role="alert" className="font-medium">
@@ -245,7 +263,9 @@ export function ProblemPanel({
 					size="sm"
 					className="self-start"
 					disabled={control.query.isFetching}
-					onClick={() => void control.reload()}
+					onClick={() =>
+						void control.reload().then(() => control.land(problem.batchId))
+					}
 				>
 					{control.query.isFetching ? "Đang tải lại…" : "Tải lại trạng thái"}
 				</Button>

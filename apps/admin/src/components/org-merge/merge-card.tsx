@@ -13,7 +13,7 @@ import { Card } from "@teacher-os/ui/components/web-kit/card";
 import { ArrowRight, Lock } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { StatusChip } from "@/components/centers/center-ui";
+import { DialogAlert, StatusChip } from "@/components/centers/center-ui";
 import { cn } from "@/lib/cn";
 import {
 	checkMergeUndo,
@@ -22,17 +22,18 @@ import {
 	runMergeStep,
 	undoMerge,
 } from "@/lib/repos/org-merge";
+import { ApplyDialog } from "./apply-dialog";
+import { canConfirm } from "./difference-texts";
 import { Bullets } from "./merge-details";
 import {
 	actionLabel,
-	CENTER_WAIT_NOTE,
-	CENTER_WAIT_PHASES,
 	formatCountdown,
 	isReleased,
 	isTakingBack,
 	mergeWait,
 	phaseView,
 	UNDONE_LIMITS,
+	waitNote,
 } from "./merge-phase";
 import { ProblemPanel } from "./merge-problem";
 import { ReleaseDialog, ReleasePanel, ResumeDialog } from "./release-steps";
@@ -76,6 +77,21 @@ function Countdown({ until, now }: { until: number; now: number }) {
 	);
 }
 
+type AskedAction = "apply" | "cancel" | "release" | "resume";
+
+/** Hộp thoại đang hỏi về trạng thái `asked`; trạng thái mới có còn đúng câu đó không. */
+const stillAsks = (
+	action: AskedAction,
+	asked: OrgMergeState,
+	now: OrgMergeState,
+): boolean =>
+	now.actions.includes(action) &&
+	now.teacherLocked === asked.teacherLocked &&
+	isTakingBack(now.phase) === isTakingBack(asked.phase);
+
+const CHANGED_ELSEWHERE =
+	"Trạng thái của lần gộp này vừa đổi ở nơi khác, nên bước này không còn đúng với những gì bạn đang đọc. Đóng lại rồi xem trạng thái mới.";
+
 /** Lời báo riêng của Hoàn tất: bước này luôn bấm lại được và làm tiếp từ chỗ dở. */
 function finishProblem(found: MergeProblem, confirmed: boolean): MergeProblem {
 	if (found.unknown) {
@@ -116,9 +132,12 @@ export function MergeCard({
 	const [undoCheck, setUndoCheck] = useState<OrgMergeUndoCheckResponse | null>(
 		null,
 	);
-	const [confirming, setConfirming] = useState<
-		"apply" | "cancel" | "release" | "resume" | null
-	>(null);
+	// Giữ nguyên trạng thái lúc mở hộp thoại: người bấm đồng ý với những gì họ đã đọc,
+	// không phải với những gì danh sách vừa đọc lại được.
+	const [confirming, setConfirming] = useState<{
+		action: AskedAction;
+		merge: OrgMergeState;
+	} | null>(null);
 	// Bước bị từ chối thì lý do đã gõ vẫn còn khi mở lại hộp thoại.
 	const [reason, setReason] = useState("");
 	const view = phaseView(phase);
@@ -126,10 +145,30 @@ export function MergeCard({
 	const busy = control.running !== null;
 	const problem = control.problem?.batchId === batchId ? control.problem : null;
 
+	const asked = confirming?.merge ?? merge;
+	const outdated =
+		confirming && !busy && !stillAsks(confirming.action, asked, merge)
+			? CHANGED_ELSEWHERE
+			: null;
+	const note = waitNote(phase);
+
 	// Chỉ còn chờ xác nhận thì nút chính nằm trong khung báo lệch.
 	const awaitsAccept =
 		(problem?.differences?.length ?? 0) > 0 &&
-		(problem?.differences ?? []).every(({ acceptable }) => acceptable);
+		(problem?.differences ?? []).every(canConfirm);
+
+	const ask = (action: AskedAction) => setConfirming({ action, merge });
+	const closeAsked = () => {
+		setConfirming(null);
+		// Nút đã mở hộp thoại không còn nữa.
+		if (outdated) control.land(batchId);
+	};
+	/** Đóng hộp thoại của bước vừa chạy xong và đưa tiêu điểm về lần gộp này. */
+	const settle = () => {
+		setConfirming(null);
+		setUndoCheck(null);
+		control.land(batchId);
+	};
 
 	const step = async (
 		name: "apply" | "finish" | "cancel",
@@ -140,8 +179,8 @@ export function MergeCard({
 				? finishMerge(batchId, accepted)
 				: runMergeStep(name, batchId),
 		);
-		setConfirming(null);
 		if (!result) return;
+		settle();
 		if (!result.answer) {
 			if (name === "finish") {
 				control.showProblem(finishProblem(result.problem, accepted.length > 0));
@@ -168,8 +207,9 @@ export function MergeCard({
 		const result = await control.run(`release:${batchId}`, batchId, () =>
 			releaseMerge(batchId, reason),
 		);
-		setConfirming(null);
-		if (!result?.answer) return;
+		if (!result) return;
+		settle();
+		if (!result.answer) return;
 		setReason("");
 		toast.warning("Đã mở khóa cho giáo viên. Dữ liệu chưa được đối chiếu.", {
 			description: "Lần này vẫn còn dở. Nhớ quay lại khóa lại và đối chiếu.",
@@ -179,30 +219,33 @@ export function MergeCard({
 		const result = await control.run(`resume:${batchId}`, batchId, () =>
 			runMergeStep("resume", batchId),
 		);
-		setConfirming(null);
-		if (!result?.answer) return;
+		if (!result) return;
+		settle();
+		if (!result.answer) return;
 		toast.info("Đã khóa lại. Hết giờ chờ, quay lại bấm Hoàn tất.");
 	};
 	const checkUndo = async () => {
 		const result = await control.run(`undo-check:${batchId}`, batchId, () =>
 			checkMergeUndo(batchId),
 		);
-		setUndoCheck(result?.answer ?? null);
+		if (!result) return;
+		if (result.answer) setUndoCheck(result.answer);
+		else settle();
 	};
 	const undo = async (checkId: string) => {
-		await control.run(`undo:${batchId}`, batchId, () =>
+		const result = await control.run(`undo:${batchId}`, batchId, () =>
 			undoMerge(batchId, checkId),
 		);
-		setUndoCheck(null);
+		if (result) settle();
 	};
 
 	const press: Record<Exclude<OrgMergeAction, "undo">, () => void> = {
-		apply: () => setConfirming("apply"),
-		cancel: () => setConfirming("cancel"),
+		apply: () => ask("apply"),
+		cancel: () => ask("cancel"),
 		finish: () => void step("finish"),
 		"undo-check": () => void checkUndo(),
-		release: () => setConfirming("release"),
-		resume: () => setConfirming("resume"),
+		release: () => ask("release"),
+		resume: () => ask("resume"),
 	};
 	// Lần đã xem trước được mở lại để đọc số liệu rồi mới xác nhận; còn `undo` chỉ
 	// có trong hộp thoại, cạnh kết quả vừa kiểm.
@@ -295,9 +338,7 @@ export function MergeCard({
 				</div>
 			)}
 
-			{CENTER_WAIT_PHASES.has(phase) && (
-				<p className="text-sm">{CENTER_WAIT_NOTE}</p>
-			)}
+			{note && <p className="text-sm">{note}</p>}
 
 			{UNDONE_LIMITS.phases.has(phase) && (
 				<div className="text-sm" data-testid="undone-limits">
@@ -377,121 +418,77 @@ export function MergeCard({
 				</div>
 			)}
 
-			{confirming === "release" && (
+			{confirming?.action === "release" && (
 				<ReleaseDialog
-					teacherName={merge.teacherName}
-					targetName={merge.targetName}
-					takenBack={isTakingBack(phase)}
+					teacherName={asked.teacherName}
+					targetName={asked.targetName}
+					takenBack={isTakingBack(asked.phase)}
+					outdated={outdated}
 					reason={reason}
 					busy={busy}
 					onReasonChange={setReason}
-					onClose={() => setConfirming(null)}
+					onClose={closeAsked}
 					onConfirm={() => void release()}
 				/>
 			)}
-			{confirming === "resume" && (
+			{confirming?.action === "resume" && (
 				<ResumeDialog
-					teacherName={merge.teacherName}
+					teacherName={asked.teacherName}
+					outdated={outdated}
 					busy={busy}
-					onClose={() => setConfirming(null)}
+					onClose={closeAsked}
 					onConfirm={() => void resume()}
 				/>
 			)}
-			{confirming === "cancel" && (
+			{confirming?.action === "cancel" && (
 				<ConfirmActionDialog
 					open
 					title={
-						phase === "undo-interrupted" ? "Thôi hoàn tác?" : "Hủy lần gộp này?"
+						asked.phase === "undo-interrupted"
+							? "Thôi hoàn tác?"
+							: "Hủy lần gộp này?"
 					}
 					description={
-						phase === "undo-interrupted"
-							? `Dữ liệu của ${merge.teacherName} tiếp tục ở ${merge.targetName} và giáo viên lưu lại được ngay.`
-							: teacherLocked
-								? `Chưa có dữ liệu nào thay đổi. ${merge.teacherName} lưu lại được ngay.`
+						asked.phase === "undo-interrupted"
+							? `Dữ liệu của ${asked.teacherName} tiếp tục ở ${asked.targetName} và giáo viên lưu lại được ngay.`
+							: asked.teacherLocked
+								? `Chưa có dữ liệu nào thay đổi. ${asked.teacherName} lưu lại được ngay.`
 								: "Chưa có dữ liệu nào thay đổi. Bạn có thể xem trước và gộp lại sau."
 					}
-					confirmLabel={actionLabel("cancel", phase)}
+					confirmLabel={actionLabel("cancel", asked.phase)}
 					cancelLabel="Đóng"
 					busy={busy}
-					onCancel={() => setConfirming(null)}
-					onConfirm={() => void step("cancel")}
-				/>
+					onCancel={closeAsked}
+					onConfirm={outdated ? undefined : () => void step("cancel")}
+				>
+					{outdated && <DialogAlert>{outdated}</DialogAlert>}
+				</ConfirmActionDialog>
 			)}
-			{confirming === "apply" && (
+			{confirming?.action === "apply" && (
 				<ApplyDialog
-					teacherName={merge.teacherName}
-					targetName={merge.targetName}
+					teacherName={asked.teacherName}
+					teacherEmail={null}
+					targetName={asked.targetName}
+					pairs={{
+						approved: control.approvedPairs.current.get(batchId) ?? [],
+						leftApart: null,
+					}}
+					outdated={outdated}
 					busy={busy}
-					onClose={() => setConfirming(null)}
+					onClose={closeAsked}
 					onConfirm={() => void step("apply")}
 				/>
 			)}
 			{undoCheck && (
 				<UndoDialog
 					merge={merge}
-					report={undoCheck.report}
-					details={undoCheck.details}
+					checked={undoCheck}
 					busy={busy}
-					onClose={() => setUndoCheck(null)}
+					onClose={settle}
 					onRecheck={() => void checkUndo()}
 					onConfirm={(checkId) => void undo(checkId)}
 				/>
 			)}
 		</Card>
-	);
-}
-
-/** Nói rõ điều gì đổi với giáo viên trước khi dữ liệu đổi. */
-export function ApplyDialog({
-	teacherName,
-	targetName,
-	busy,
-	onClose,
-	onConfirm,
-}: {
-	teacherName: string;
-	targetName: string;
-	busy: boolean;
-	onClose: () => void;
-	onConfirm: () => void;
-}) {
-	return (
-		<ConfirmActionDialog
-			open
-			title={`Gộp ${teacherName} vào ${targetName}?`}
-			description={`Sau khi bấm, với ${teacherName}:`}
-			warning="Hãy báo trước cho giáo viên, và nhờ bộ phận kỹ thuật lưu một mốc khôi phục của cơ sở dữ liệu ngay trước khi bấm."
-			confirmLabel="Gộp vào trung tâm"
-			busy={busy}
-			onCancel={onClose}
-			onConfirm={onConfirm}
-		>
-			<ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm">
-				<li>
-					<strong className="font-medium">Chỉ xem được, không lưu được</strong>{" "}
-					trong ít nhất khoảng 6 phút, cho tới khi bạn quay lại bấm Hoàn tất.
-				</li>
-				<li>
-					Trở thành <strong className="font-medium">giáo viên đứng lớp</strong>:
-					chỉ thấy lớp của mình, không còn thấy học phí và doanh thu.
-				</li>
-				<li>
-					Học phí từ nay{" "}
-					<strong className="font-medium">vào tài khoản của trung tâm</strong>.
-					Tiền chuyển theo mã QR cũ vẫn được khớp vào hóa đơn.
-				</li>
-				<li>
-					<strong className="font-medium">
-						Kết nối ứng dụng AI (MCP) bị tắt hẳn.
-					</strong>{" "}
-					Hoàn tác cũng không bật lại; khi đó giáo viên phải tạo mới.
-				</li>
-			</ul>
-			<p className="text-sm">{CENTER_WAIT_NOTE}</p>
-			<p className="text-muted-foreground text-sm">
-				Học viên vẫn học và nộp bài bình thường. Bạn hoàn tác được sau này,
-				nhưng lớp và nội dung dùng chung tạo sau khi gộp sẽ ở lại trung tâm.
-			</p>
-		</ConfirmActionDialog>
 	);
 }

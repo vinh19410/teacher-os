@@ -1,12 +1,20 @@
-import type {
-	ORG_MERGE_UNDO_MESSAGES,
-	OrgMergeBlockerCode,
-	OrgMergeDryRun,
-	OrgMergeNotices,
+import {
+	ORG_MERGE_BLOCKER_MESSAGES,
+	type ORG_MERGE_UNDO_MESSAGES,
+	type OrgMergeBlockerCode,
+	type OrgMergeDryRun,
+	type OrgMergeNotices,
 } from "@teacher-os/api/org-merge-contracts";
 
 export const ASK_SUPPORT = "Gửi thông tin này cho bộ phận kỹ thuật.";
 const WAIT = "Chờ vài phút rồi xem trước lại.";
+
+/** Lời của máy chủ, trừ chỗ nhắc tới tên cột mà màn hình không hiện. */
+export const BLOCKER_MESSAGES: Record<OrgMergeBlockerCode, string> = {
+	...ORG_MERGE_BLOCKER_MESSAGES,
+	LINKED_WITH_CENTER:
+		"Dữ liệu của giáo viên này và dữ liệu của trung tâm đang nối với nhau từ trước khi gộp. Phải gỡ các chỗ nối đó rồi xem trước lại.",
+};
 
 /** Việc cần làm cho từng lý do chặn, viết cho người không làm kỹ thuật. */
 export const BLOCKER_SOLUTIONS: Record<OrgMergeBlockerCode, string> = {
@@ -50,7 +58,7 @@ export const BLOCKER_SOLUTIONS: Record<OrgMergeBlockerCode, string> = {
 	ATTEMPTS_ACTIVE:
 		"Chờ học viên nộp bài. Sau khi nộp cần thêm khoảng 10 phút. Chọn giờ không có lớp và không có hạn nộp sẽ dễ hơn.",
 	STUDENT_DUPLICATES_UNRESOLVED:
-		"Duyệt các cặp «Bắt buộc ghép» ở phần Học viên trùng bên dưới, rồi xem trước lại.",
+		"So từng cặp ở phần Học viên trùng bên dưới. Đúng là một người thì duyệt cặp đó. Là hai người khác nhau thì sửa email của một hồ sơ. Xong thì xem trước lại.",
 	STUDENT_PAIRS_INVALID:
 		"Bỏ chọn các cặp vừa duyệt, xem trước lại rồi duyệt theo danh sách mới.",
 	UNIQUE_KEYS_COLLIDE: ASK_SUPPORT,

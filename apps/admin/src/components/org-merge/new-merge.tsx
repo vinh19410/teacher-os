@@ -20,24 +20,17 @@ import {
 	mergeSourcesQueryOptions,
 	runMergeStep,
 } from "@/lib/repos/org-merge";
-import { ApplyDialog } from "./merge-card";
-import {
-	BlockerList,
-	checkboxClass,
-	MergeSummary,
-	ReferenceTable,
-} from "./merge-details";
+import { ApplyDialog } from "./apply-dialog";
+import { BlockerList, MergeSummary, ReferenceTable } from "./merge-details";
 import { isReleased } from "./merge-phase";
 import { ProblemPanel } from "./merge-problem";
+import { PairPicker, pairKey } from "./student-pairs";
 import { type MergeControl, useNow } from "./use-merge-control";
 
 export interface MergeChoice {
 	sourceOrgId: string;
 	targetOrgId: string;
 }
-
-const pairKey = (pair: OrgMergeStudentPairCandidate): string =>
-	JSON.stringify([pair.sourceStudentId, pair.targetStudentId]);
 
 /** Bỏ dấu và hoa thường, để gõ "thu ha" vẫn ra "Thu Hà". */
 function searchKey(text: string): string {
@@ -202,87 +195,47 @@ function CenterPicker({
 	);
 }
 
-/** Hai hồ sơ nghi là một người; người duyệt so tên và email rồi quyết định. */
-function PairPicker({
-	pairs,
-	approved,
-	disabled,
-	onToggle,
-}: {
-	pairs: OrgMergeStudentPairCandidate[];
-	approved: ReadonlySet<string>;
-	disabled: boolean;
-	onToggle: (pair: OrgMergeStudentPairCandidate) => void;
-}) {
-	return (
-		<section className="flex flex-col gap-3" data-testid="merge-pairs">
-			<div>
-				<h3 className="font-semibold text-sm">Học viên trùng</h3>
-				<p className="mt-1 text-sm">
-					Các hồ sơ dưới đây có vẻ là cùng một người ở cả hai nơi. Khi ghép, hồ
-					sơ ở trung tâm được giữ, còn lớp và bài làm của hồ sơ cũ chuyển sang
-					đó. Cặp không bắt buộc mà bạn không ghép thì trung tâm có hai hồ sơ.
-				</p>
-			</div>
-			<ul className="flex flex-col divide-y rounded-lg border">
-				{pairs.map((pair) => {
-					const key = pairKey(pair);
-					return (
-						<li key={key}>
-							<label className="flex cursor-pointer items-start gap-3 px-3 py-3 text-sm hover:bg-muted/40">
-								<input
-									type="checkbox"
-									className={checkboxClass}
-									checked={approved.has(key)}
-									disabled={disabled}
-									onChange={() => onToggle(pair)}
-								/>
-								<span className="grid min-w-0 flex-1 gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]">
-									<span className="sm:max-lg:col-span-2 lg:order-last">
-										<StatusChip tone={pair.required ? "warn" : "muted"}>
-											{pair.required ? "Bắt buộc ghép" : "Có thể ghép"}
-										</StatusChip>
-									</span>
-									<span className="min-w-0">
-										<span className="block text-muted-foreground text-xs">
-											Hồ sơ của giáo viên
-										</span>
-										<span className="block break-words font-medium">
-											{pair.sourceName}
-										</span>
-										<span className="block break-all text-muted-foreground text-xs">
-											{pair.sourceEmail || "Chưa có email"}
-										</span>
-									</span>
-									<span className="min-w-0">
-										<span className="block text-muted-foreground text-xs">
-											Hồ sơ ở trung tâm, được giữ lại
-										</span>
-										<span className="block break-words font-medium">
-											{pair.targetName}
-										</span>
-										<span className="block break-all text-muted-foreground text-xs">
-											{pair.targetEmail || "Chưa có email"}
-										</span>
-									</span>
-								</span>
-							</label>
-						</li>
-					);
-				})}
-			</ul>
-		</section>
-	);
-}
-
 interface CheckedPlan extends OrgMergeDryRunResponse {
 	choice: MergeChoice;
 	/** Các cặp đã gửi đi trong lần xem trước này. */
 	approved: ReadonlySet<string>;
+	/** Cặp đã duyệt nhưng máy chủ không còn thấy trùng. */
+	dropped: OrgMergeStudentPairCandidate[];
 }
 
 const sameKeys = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
 	a.size === b.size && [...a].every((key) => b.has(key));
+
+const REPLACED =
+	"Lần xem trước này đã bị hủy hoặc đã có lần xem trước mới hơn, có thể ở tab hoặc máy khác. Chưa có dữ liệu nào thay đổi. Hãy xem trước lại.";
+
+/** Đang nói về ai. Hai giáo viên có thể trùng tên, nên luôn kèm email. */
+function MergeParties({
+	teacherName,
+	teacherEmail,
+	targetName,
+}: {
+	teacherName: string;
+	teacherEmail: string | null;
+	targetName: string;
+}) {
+	return (
+		<dl
+			className="grid gap-x-6 gap-y-3 rounded-lg bg-muted/50 px-4 py-3 text-sm sm:grid-cols-2"
+			data-testid="merge-parties"
+		>
+			<div className="min-w-0">
+				<dt className="text-muted-foreground text-xs">Giáo viên</dt>
+				<dd className="break-words font-medium">{teacherName}</dd>
+				{teacherEmail && <dd className="break-all text-xs">{teacherEmail}</dd>}
+			</div>
+			<div className="min-w-0">
+				<dt className="text-muted-foreground text-xs">Gộp vào trung tâm</dt>
+				<dd className="break-words font-medium">{targetName}</dd>
+			</div>
+		</dl>
+	);
+}
 
 /**
  * Một lần gộp mới, từ chọn giáo viên tới lúc xác nhận. Nút xác nhận chỉ hiện cho
@@ -307,7 +260,14 @@ export function NewMerge({
 		sourceOrgId: initial?.sourceOrgId ?? "",
 		targetOrgId: initial?.targetOrgId ?? "",
 	});
-	const [approved, setApproved] = useState<ReadonlySet<string>>(new Set());
+	const known = initial
+		? control.approvedPairs.current.get(initial.batchId)
+		: [];
+	const [approved, setApproved] = useState<ReadonlySet<string>>(
+		() => new Set(known?.map(pairKey)),
+	);
+	// Chỉ hỏi lúc mở: duyệt lại trên màn hình này rồi thì không còn gì chưa biết.
+	const [unknownBefore] = useState(known === undefined);
 	const [plan, setPlan] = useState<CheckedPlan | null>(null);
 	const [confirming, setConfirming] = useState(false);
 	const now = useNow(plan?.state != null);
@@ -322,24 +282,35 @@ export function NewMerge({
 	const applying = control.running?.startsWith("apply:") ?? false;
 
 	const check = async () => {
-		const pairs = plan?.studentPairs ?? [];
-		const sent = new Set(pairs.map(pairKey).filter((key) => approved.has(key)));
+		const pairs = (plan?.studentPairs ?? known ?? []).filter((pair) =>
+			approved.has(pairKey(pair)),
+		);
+		const sent = new Set(pairs.map(pairKey));
 		const result = await control.run("dry-run", null, () =>
 			dryRunMerge({
 				...choice,
-				studentPairs: pairs
-					.filter((pair) => sent.has(pairKey(pair)))
-					.map(({ sourceStudentId, targetStudentId }) => ({
-						sourceStudentId,
-						targetStudentId,
-					})),
+				studentPairs: pairs.map(({ sourceStudentId, targetStudentId }) => ({
+					sourceStudentId,
+					targetStudentId,
+				})),
 			}),
 		);
-		if (!result?.answer) return;
+		if (!result) return;
+		if (!result.answer) {
+			control.land(null);
+			return;
+		}
 		// Cặp không còn trong danh sách mới thì cũng không còn được duyệt.
-		const listed = new Set(result.answer.studentPairs.map(pairKey));
+		const { studentPairs, state } = result.answer;
+		const listed = new Set(studentPairs.map(pairKey));
+		if (state) control.approvedPairs.current.set(state.batchId, pairs);
 		setApproved(new Set([...sent].filter((key) => listed.has(key))));
-		setPlan({ ...result.answer, choice, approved: sent });
+		setPlan({
+			...result.answer,
+			choice,
+			approved: sent,
+			dropped: pairs.filter((pair) => !listed.has(pairKey(pair))),
+		});
 	};
 
 	const opened = useRef(false);
@@ -384,14 +355,15 @@ export function NewMerge({
 			state.batchId,
 			() => runMergeStep("apply", state.batchId),
 		);
-		setConfirming(false);
 		if (!result) return;
+		setConfirming(false);
 		if (result.answer) {
 			toast.success("Dữ liệu đã chuyển. Còn bước Hoàn tất sau vài phút.");
-			onClose();
+			onOpenMerge(state.batchId);
 			return;
 		}
-		const { code, mergeReport } = result.problem;
+		control.land(null);
+		const { code, mergeReport, phase } = result.problem;
 		// Chưa có gì đổi và chỉ cần xem trước lại thì ở nguyên đây; còn lại thì
 		// danh sách mới cho biết phải làm gì.
 		if (code === "BLOCKED" && mergeReport) {
@@ -400,6 +372,9 @@ export function NewMerge({
 					current && { ...current, report: mergeReport, state: null },
 			);
 		} else if (code === "DATA_CHANGED" || code === "CHECK_EXPIRED") {
+			setPlan((current) => current && { ...current, state: null });
+		} else if (code === "WRONG_PHASE" && phase === "cancelled") {
+			control.showProblem({ ...result.problem, message: REPLACED });
 			setPlan((current) => current && { ...current, state: null });
 		} else {
 			onClose();
@@ -414,10 +389,24 @@ export function NewMerge({
 	const tooManyPairs = approved.size > ORG_MERGE_STUDENT_PAIRS_MAX;
 	const expiresAt = plan?.state?.check?.expiresAt;
 	const expired = expiresAt !== undefined && Date.parse(expiresAt) <= now;
+	const replaced = control.merges.some(
+		({ batchId, phase }) =>
+			batchId === plan?.state?.batchId && phase === "cancelled",
+	);
 	const ready =
 		plan?.state?.actions.includes("apply") === true &&
 		!expired &&
+		!replaced &&
 		!pairsChanged;
+	const source = sources.data?.sources.find(
+		({ orgId }) => orgId === choice.sourceOrgId,
+	);
+	const center = centers.data?.centers.find(
+		({ orgId }) => orgId === choice.targetOrgId,
+	);
+	const chosenPairs = (plan?.studentPairs ?? []).filter((pair) =>
+		plan?.approved.has(pairKey(pair)),
+	);
 	const canCheck =
 		choice.sourceOrgId !== "" &&
 		choice.targetOrgId !== "" &&
@@ -502,6 +491,21 @@ export function NewMerge({
 							<StatusChip tone="warn">Cần xem trước lại</StatusChip>
 						)}
 					</div>
+					<MergeParties
+						teacherName={
+							source?.teacherName ??
+							plan.state?.teacherName ??
+							initial?.teacherName ??
+							""
+						}
+						teacherEmail={source?.teacherEmail ?? null}
+						targetName={
+							center?.displayName ??
+							plan.state?.targetName ??
+							initial?.targetName ??
+							""
+						}
+					/>
 					{blockerCount > 0 && (
 						<section className="flex flex-col gap-3">
 							<h3 className="font-semibold text-sm">Việc cần xử lý trước</h3>
@@ -529,6 +533,12 @@ export function NewMerge({
 							pairs={plan.studentPairs}
 							approved={approved}
 							disabled={control.blocked}
+							unknownBefore={
+								unknownBefore &&
+								plan.approved.size === 0 &&
+								choice.sourceOrgId === initial?.sourceOrgId &&
+								choice.targetOrgId === initial.targetOrgId
+							}
 							onToggle={toggle}
 						/>
 					)}
@@ -543,8 +553,10 @@ export function NewMerge({
 							</p>
 						) : pairsChanged ? (
 							<p className="text-sm">
+								{plan.dropped.length > 0 &&
+									`Không còn trùng nên không ghép nữa: ${plan.dropped.map(({ sourceName, targetName }) => `${sourceName} với ${targetName}`).join(", ")}. `}
 								{missingPairs > 0
-									? `Còn ${missingPairs} cặp bắt buộc chưa duyệt. Duyệt xong thì xem trước lại.`
+									? `Còn ${missingPairs} cặp trùng email chưa duyệt. Duyệt, hoặc sửa email của một hồ sơ, rồi xem trước lại.`
 									: "Danh sách cặp đã duyệt vừa đổi. Xem trước lại để có số liệu đúng."}
 							</p>
 						) : ready ? (
@@ -558,7 +570,9 @@ export function NewMerge({
 							</p>
 						) : (
 							<p className="text-sm">
-								Kết quả này không còn dùng được. Hãy xem trước lại.
+								{replaced
+									? REPLACED
+									: "Kết quả này không còn dùng được. Hãy xem trước lại."}
 							</p>
 						)}
 						<div className="flex flex-wrap gap-2">
@@ -596,9 +610,25 @@ export function NewMerge({
 			{confirming && plan?.state && (
 				<ApplyDialog
 					teacherName={plan.state.teacherName}
+					teacherEmail={source?.teacherEmail ?? null}
 					targetName={plan.state.targetName}
+					pairs={{
+						approved: chosenPairs,
+						leftApart: plan.studentPairs.length - chosenPairs.length,
+					}}
+					outdated={
+						ready || applying
+							? null
+							: replaced
+								? REPLACED
+								: "Kết quả xem trước đã quá hạn. Đóng lại rồi xem trước lại."
+					}
 					busy={applying}
-					onClose={() => setConfirming(false)}
+					onClose={() => {
+						setConfirming(false);
+						// Nút đã mở hộp thoại không còn nữa.
+						if (!ready) resultRef.current?.focus();
+					}}
 					onConfirm={() => plan.state && void apply(plan.state)}
 				/>
 			)}

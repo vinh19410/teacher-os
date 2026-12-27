@@ -3,8 +3,10 @@ import type {
 	OrgMergeDifference,
 	OrgMergeDryRun,
 	OrgMergeLateRows,
+	OrgMergePhase,
 	OrgMergeState,
 	OrgMergeStepErrorCode,
+	OrgMergeStudentPairCandidate,
 	OrgMergeUndoReport,
 } from "@teacher-os/api/org-merge-contracts";
 import { useEffect, useRef, useState } from "react";
@@ -20,6 +22,10 @@ export interface MergeProblem {
 	/** `null` khi chưa gắn với lần gộp nào. */
 	batchId: string | null;
 	code: OrgMergeStepErrorCode | null;
+	/** Lúc nào lời báo này còn đúng; xem `momentOf`. */
+	moment: string | null;
+	/** Trạng thái máy chủ trả kèm lời từ chối. */
+	phase?: OrgMergePhase;
 	message: string;
 	/** Không biết bước vừa bấm đã chạy tới đâu. */
 	unknown?: boolean;
@@ -31,10 +37,31 @@ export interface MergeProblem {
 	undoReport?: OrgMergeUndoReport;
 }
 
+const NO_MERGES: readonly OrgMergeState[] = [];
+
 const UNKNOWN_RELOADED =
 	"Chưa nhận được câu trả lời của bước vừa bấm. Trạng thái đang hiện vừa được đọc lại từ máy chủ, hãy làm tiếp theo đó.";
 const UNKNOWN_NOT_RELOADED =
 	"Chưa nhận được câu trả lời của bước vừa bấm và cũng chưa đọc lại được trạng thái. Hãy kiểm tra mạng rồi tải lại trạng thái trước khi bấm tiếp.";
+
+/**
+ * Lời báo chỉ đúng khi lần gộp còn ở đúng bước đã sinh ra nó. Khóa lại sau khi mở khóa
+ * đưa về cùng tên bước nhưng là một lượt khác, nên tính cả giờ khóa. Bị một lần khác
+ * chen ngang thì lời báo sống theo lần kia.
+ */
+function momentOf(
+	merges: readonly OrgMergeState[],
+	{ batchId, code }: Pick<MergeProblem, "batchId" | "code">,
+): string | null {
+	const merge = merges.find((item) =>
+		code === "ANOTHER_RUN_ACTIVE"
+			? item.teacherLocked && item.batchId !== batchId
+			: item.batchId === batchId,
+	);
+	return merge
+		? JSON.stringify([merge.batchId, merge.phase, merge.lockedAt])
+		: null;
+}
 
 /** Lời từ chối không có mã: yêu cầu bị chặn trước khi tới công cụ gộp. */
 function refusalMessage(error: unknown): string {
@@ -69,6 +96,20 @@ export function useMergeControl() {
 	const [problem, setProblem] = useState<MergeProblem | null>(null);
 	const [unsureSince, setUnsureSince] = useState<number | null>(null);
 	const unsure = unsureSince !== null && query.dataUpdatedAt <= unsureSince;
+	const merges = query.data?.merges ?? NO_MERGES;
+	const outdated =
+		problem !== null && problem.moment !== momentOf(merges, problem);
+	useEffect(() => {
+		if (outdated) setProblem(null);
+	}, [outdated]);
+
+	const problemRef = useRef<HTMLDivElement>(null);
+	const [landing, setLanding] = useState<{ batchId: string | null } | null>(
+		null,
+	);
+	const approvedPairs = useRef(
+		new Map<string, readonly OrgMergeStudentPairCandidate[]>(),
+	);
 
 	const putState = (state: OrgMergeState) => {
 		queryClient.setQueryData(options.queryKey, (list) => {
@@ -110,9 +151,15 @@ export function useMergeControl() {
 			const unknown = isOutcomeUnknown(error);
 			if (unknown) setUnsureSince(Date.now());
 			const reloaded = await reload();
+			const code = known?.code ?? null;
 			const found: MergeProblem = {
 				batchId,
-				code: known?.code ?? null,
+				code,
+				moment: momentOf(
+					queryClient.getQueryData(options.queryKey)?.merges ?? [],
+					{ batchId, code },
+				),
+				phase: known?.state?.phase,
 				unknown,
 				message: unknown
 					? reloaded
@@ -134,17 +181,28 @@ export function useMergeControl() {
 
 	return {
 		query,
-		merges: query.data?.merges ?? [],
+		merges,
 		/** Tên bước đang gửi. */
 		running,
 		/** Không bấm được bước nào: đang gửi, hoặc chưa biết bước trước ra sao. */
 		blocked: running !== null || unsure,
 		unsure,
-		problem,
+		problem: outdated ? null : problem,
+		/** Khung lời báo đang hiện, để đưa tiêu điểm tới. */
+		problemRef,
 		clearProblem: () => setProblem(null),
 		showProblem: setProblem,
 		reload,
 		run,
+		/** Lần gộp mà tiêu điểm cần về sau bước vừa rồi. */
+		landing,
+		/**
+		 * Gọi cùng lúc với việc đóng hộp thoại: nút vừa bấm thường đã khóa hoặc biến mất,
+		 * nên không gọi thì tiêu điểm bàn phím rơi ra ngoài trang.
+		 */
+		land: (batchId: string | null) => setLanding({ batchId }),
+		/** Các cặp đã duyệt của từng lần xem trước, chỉ nhớ khi trang còn mở. */
+		approvedPairs,
 	};
 }
 

@@ -42,6 +42,22 @@ export function AdminOrgMergeRoute() {
 		(card || headingRef.current)?.focus();
 	}, [preparing]);
 
+	// Xong một bước thì nút vừa bấm thường không còn: về lời báo nếu có, rồi tới lần gộp
+	// đó, rồi mới tới đầu trang.
+	const { landing, problemRef } = control;
+	useEffect(() => {
+		if (!landing) return;
+		const target = landing.batchId
+			? cards.current.get(landing.batchId)
+			: undefined;
+		const hidden = target?.closest("details:not([open])");
+		(
+			problemRef.current ??
+			(hidden ? null : target) ??
+			headingRef.current
+		)?.focus();
+	}, [landing, problemRef]);
+
 	const card = (merge: OrgMergeState) => (
 		<li
 			key={merge.batchId}
@@ -76,11 +92,14 @@ export function AdminOrgMergeRoute() {
 						tabIndex={-1}
 						className="font-semibold text-xl tracking-tight outline-none"
 					>
-						{preparing ? "Gộp một giáo viên" : "Gộp trung tâm"}
+						{preparing ? "Gộp một giáo viên" : "Gộp giáo viên vào trung tâm"}
 					</h1>
 					<p className="mt-1 text-muted-foreground text-sm">
 						Chuyển lớp, học viên và học liệu từ không gian riêng của một giáo
-						viên vào một trung tâm. Hoàn tác được sau khi gộp.
+						viên vào một trung tâm. Hoàn tác được sau khi gộp, trừ vài thứ: lớp
+						và nội dung dùng chung tạo sau khi gộp ở lại trung tâm, credit đã
+						tiêu không trả lại, và giáo viên phải tạo mới kết nối ứng dụng AI
+						(MCP).
 					</p>
 				</div>
 				{preparing ? (

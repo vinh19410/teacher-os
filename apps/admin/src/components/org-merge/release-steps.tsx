@@ -10,12 +10,8 @@ import {
 } from "@teacher-os/ui/components/feedback/feedback-ui-utils";
 import { Field, Textarea } from "@teacher-os/ui/components/web-kit/field";
 import { useRef, useState } from "react";
-import {
-	Bullets,
-	CountTable,
-	formatCount,
-	TechnicalName,
-} from "./merge-details";
+import { DialogAlert } from "@/components/centers/center-ui";
+import { Bullets, CountTable, TechnicalName } from "./merge-details";
 import { referenceLabel } from "./merge-texts";
 
 const STEP_LABELS = { finish: "Hoàn tất", undo: "Hoàn tác" } as const;
@@ -61,7 +57,7 @@ function RowsLeft({ rowsLeft }: Pick<OrgMergeRelease, "rowsLeft">) {
 			rows={rowsLeft.map(({ table, rows }) => ({
 				key: table,
 				name: <TechnicalName label={referenceLabel(table)} raw={table} />,
-				counts: [formatCount(rows)],
+				counts: [rows],
 			}))}
 		/>
 	);
@@ -100,6 +96,7 @@ export function ReleaseDialog({
 	teacherName,
 	targetName,
 	takenBack,
+	outdated,
 	reason,
 	busy,
 	onReasonChange,
@@ -110,6 +107,8 @@ export function ReleaseDialog({
 	targetName: string;
 	/** Dữ liệu đã trả về nơi cũ, không phải đang ở trung tâm. */
 	takenBack: boolean;
+	/** Vì sao không còn được bấm; có giá trị thì nút xác nhận biến mất. */
+	outdated: string | null;
 	reason: string;
 	busy: boolean;
 	onReasonChange: (reason: string) => void;
@@ -135,11 +134,15 @@ export function ReleaseDialog({
 			cancelLabel="Đóng"
 			busy={busy}
 			onCancel={onClose}
-			onConfirm={() => {
-				if (!problem) return onConfirm();
-				setTried(true);
-				field.current?.focus();
-			}}
+			onConfirm={
+				outdated
+					? undefined
+					: () => {
+							if (!problem) return onConfirm();
+							setTried(true);
+							field.current?.focus();
+						}
+			}
 		>
 			<Bullets
 				items={[
@@ -164,17 +167,21 @@ export function ReleaseDialog({
 					onChange={(event) => onReasonChange(event.target.value)}
 				/>
 			</Field>
+			{outdated && <DialogAlert>{outdated}</DialogAlert>}
 		</ConfirmActionDialog>
 	);
 }
 
 export function ResumeDialog({
 	teacherName,
+	outdated,
 	busy,
 	onClose,
 	onConfirm,
 }: {
 	teacherName: string;
+	/** Như ở `ReleaseDialog`. */
+	outdated: string | null;
 	busy: boolean;
 	onClose: () => void;
 	onConfirm: () => void;
@@ -188,7 +195,7 @@ export function ResumeDialog({
 			cancelLabel="Đóng"
 			busy={busy}
 			onCancel={onClose}
-			onConfirm={onConfirm}
+			onConfirm={outdated ? undefined : onConfirm}
 		>
 			<Bullets
 				items={[
@@ -197,6 +204,7 @@ export function ResumeDialog({
 					"Những gì giáo viên đã xóa hay sửa từ lúc mở khóa có thể hiện thành chỗ lệch. Hỏi lại giáo viên rồi mới xác nhận.",
 				]}
 			/>
+			{outdated && <DialogAlert>{outdated}</DialogAlert>}
 		</ConfirmActionDialog>
 	);
 }

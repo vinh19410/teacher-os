@@ -29,7 +29,7 @@ const NAV_ITEMS = [
 	},
 	{
 		to: "/centers/merge",
-		label: "Gộp trung tâm",
+		label: "Gộp giáo viên",
 		icon: Merge,
 	},
 	{
@@ -61,7 +61,7 @@ const NAV_ITEMS = [
 ] as const;
 
 /** Shell admin (DESIGN.md: token packages/ui globals.css, Be Vietnam Pro, light):
- * sidebar gồm "Trung tâm", "Gộp trung tâm", "Thư viện đề", "Self Study Plan", "Tài khoản Zoom", "Khảo sát học viên" và "Giao diện giáo viên",
+ * sidebar gồm "Trung tâm", "Gộp giáo viên", "Thư viện đề", "Self Study Plan", "Tài khoản Zoom", "Khảo sát học viên" và "Giao diện giáo viên",
  * header tên admin + ThemeToggle + nút đăng xuất. */
 export function AdminShell() {
 	const { admin } = useRouteContext({ from: "/_auth" });

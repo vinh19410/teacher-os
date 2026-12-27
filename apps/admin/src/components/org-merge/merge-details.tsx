@@ -1,5 +1,4 @@
 import {
-	ORG_MERGE_BLOCKER_MESSAGES,
 	ORG_MERGE_UNDO_MESSAGES,
 	type OrgMergeBlockerCode,
 	type OrgMergeDryRun,
@@ -7,8 +6,10 @@ import {
 	type OrgMergeUndoReport,
 } from "@teacher-os/api/org-merge-contracts";
 import type { ReactNode } from "react";
+import { cn } from "@/lib/cn";
 import {
 	ASK_SUPPORT,
+	BLOCKER_MESSAGES,
 	BLOCKER_SOLUTIONS,
 	COLLISION_TEXTS,
 	MAIN_TABLES,
@@ -28,7 +29,7 @@ export const checkboxClass =
 
 /** Lý do chưa hoàn tác được có thể là lý do riêng, hoặc một lý do chặn gộp. */
 const REASON_MESSAGES = {
-	...ORG_MERGE_BLOCKER_MESSAGES,
+	...BLOCKER_MESSAGES,
 	...ORG_MERGE_UNDO_MESSAGES,
 };
 const REASON_SOLUTIONS: Record<string, string> = {
@@ -84,7 +85,7 @@ export function BlockerList({
 			{blockers.map(({ code, count }) => (
 				<TaskItem
 					key={code}
-					message={ORG_MERGE_BLOCKER_MESSAGES[code]}
+					message={BLOCKER_MESSAGES[code]}
 					count={count}
 					unit={
 						code === "TOO_MANY_ROWS"
@@ -118,7 +119,10 @@ export function UndoReasonList({
 	);
 }
 
-/** Bảng số nhỏ, cuộn ngang được trong khung hẹp. */
+/**
+ * Bảng nhỏ, cuộn ngang được trong khung hẹp. Chỉ số đứng riêng mới giữ một dòng; con
+ * số kèm chữ thì xuống dòng, nếu không cột đó bị đẩy ra khỏi màn hình điện thoại.
+ */
 export function CountTable({
 	caption,
 	headers,
@@ -155,7 +159,10 @@ export function CountTable({
 							{counts.map((value, index) => (
 								<td
 									key={headers[index + 1]}
-									className="whitespace-nowrap px-3 py-2 text-right tabular-nums"
+									className={cn(
+										"px-3 py-2 text-right tabular-nums",
+										typeof value === "number" && "whitespace-nowrap",
+									)}
 								>
 									{typeof value === "number" ? formatCount(value) : value}
 								</td>

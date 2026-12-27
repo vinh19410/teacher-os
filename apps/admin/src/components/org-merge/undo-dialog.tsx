@@ -2,7 +2,7 @@ import {
 	ORG_MERGE_LOAD_WARNING,
 	type OrgMergeState,
 	type OrgMergeStudentClasses,
-	type OrgMergeUndoDetails,
+	type OrgMergeUndoCheckResponse,
 	type OrgMergeUndoReport,
 } from "@teacher-os/api/org-merge-contracts";
 import {
@@ -22,6 +22,9 @@ import { useNow } from "./use-merge-control";
 
 /** Máy chủ trả tối đa chừng này tên trong mỗi danh sách. */
 const NAMES_MAX = 200;
+
+const MOVED_ON =
+	"Trạng thái của lần gộp này vừa đổi ở nơi khác. Đóng lại rồi xem trạng thái mới.";
 
 /** Những gì đi theo giáo viên về nơi cũ. */
 function comesBack(report: OrgMergeUndoReport): string[] {
@@ -170,29 +173,35 @@ function people(rows: readonly OrgMergeStudentClasses[]) {
  */
 export function UndoDialog({
 	merge,
-	report,
-	details,
+	checked,
 	busy,
 	onClose,
 	onRecheck,
 	onConfirm,
 }: {
+	/** Trạng thái mới nhất trong danh sách, có thể do người khác vừa đổi. */
 	merge: OrgMergeState;
-	report: OrgMergeUndoReport;
-	details: OrgMergeUndoDetails;
+	/** Đúng câu trả lời đã sinh ra những gì đang hiện trong hộp thoại. */
+	checked: OrgMergeUndoCheckResponse;
 	busy: boolean;
 	onClose: () => void;
 	onRecheck: () => void;
 	onConfirm: (checkId: string) => void;
 }) {
 	const now = useNow(true);
-	const { check } = merge;
+	const { report, details } = checked;
+	// Mã phải lấy từ cùng câu trả lời với báo cáo. Lấy từ danh sách thì lần kiểm tra của
+	// một tab khác thế vào, và người bấm đồng ý với một báo cáo họ chưa đọc.
+	const { check } = checked.state;
 	const inBoth = details.studentsInBothPlaces;
 	// Chỉ báo trước, không chặn: chạy quá lâu thì cả lượt bị bỏ và chưa có gì đổi.
 	const warning =
 		report.takeBackLoad > report.maxTakeBackLoad
 			? ORG_MERGE_LOAD_WARNING
 			: undefined;
+	// Trong lúc chờ câu trả lời thì danh sách đổi vì chính bước vừa bấm.
+	const movedOn = !busy && !merge.actions.includes("undo-check");
+	const replaced = !busy && merge.check?.checkId !== check?.checkId;
 	if (report.state === "manual") {
 		return (
 			<ConfirmActionDialog
@@ -204,7 +213,7 @@ export function UndoDialog({
 				cancelLabel="Đóng"
 				busy={busy}
 				onCancel={onClose}
-				onConfirm={onRecheck}
+				onConfirm={movedOn ? undefined : onRecheck}
 			>
 				<UndoReasonList reasons={report.reasons} />
 				<UndoLinkTable links={report.links} />
@@ -217,12 +226,14 @@ export function UndoDialog({
 				>
 					{people(inBoth)}
 				</NameList>
+				{movedOn && <DialogAlert>{MOVED_ON}</DialogAlert>}
 			</ConfirmActionDialog>
 		);
 	}
 	const usable =
 		check !== null &&
-		merge.actions.includes("undo") &&
+		!replaced &&
+		(busy || merge.actions.includes("undo")) &&
 		Date.parse(check.expiresAt) > now;
 	const lost = staysLost(report);
 	return (
@@ -233,16 +244,20 @@ export function UndoDialog({
 			warning={warning}
 			confirmLabel={usable ? "Hoàn tác" : "Kiểm tra lại"}
 			confirmVariant={usable ? "destructive" : "default"}
+			cancelLabel={movedOn ? "Đóng" : undefined}
 			busy={busy}
 			onCancel={onClose}
-			onConfirm={() =>
-				usable && check ? onConfirm(check.checkId) : onRecheck()
+			onConfirm={
+				movedOn
+					? undefined
+					: () => (usable ? onConfirm(check.checkId) : onRecheck())
 			}
 		>
 			<Bullets
 				items={[
 					"Giáo viên chỉ xem được, không lưu được gì trong ít nhất khoảng 6 phút, cho tới khi bạn bấm Hoàn tất.",
 					"Đã bấm thì phải làm tới cùng, không quay lại giữa chừng được.",
+					"Cho tới lúc đó, cả trung tâm không dùng được nút Đã nhận trên hóa đơn; tiền đã thu thì ghi bằng nút Thu ở trang Công nợ.",
 				]}
 			/>
 			<Section title="Về cùng giáo viên">
@@ -289,7 +304,11 @@ export function UndoDialog({
 				</p>
 			) : (
 				<DialogAlert>
-					Kết quả kiểm tra này đã cũ. Hãy kiểm tra lại trước khi hoàn tác.
+					{movedOn
+						? MOVED_ON
+						: replaced
+							? "Có người vừa kiểm tra lại ở nơi khác, nên danh sách bạn đang đọc không còn là mới nhất. Hãy kiểm tra lại rồi đọc danh sách mới trước khi hoàn tác."
+							: "Kết quả kiểm tra này đã cũ. Hãy kiểm tra lại trước khi hoàn tác."}
 				</DialogAlert>
 			)}
 		</ConfirmActionDialog>

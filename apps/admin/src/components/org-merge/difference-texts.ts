@@ -128,6 +128,39 @@ const GROUPS: Record<string, string> = {
 	notRemoved: "Chưa gỡ phần đã thêm",
 };
 
+/** Không bao giờ xác nhận được: mất một dòng nào là phải tìm ra nguyên nhân. */
+const NEVER_CONFIRMED: ReadonlySet<string> = new Set([
+	"credit_usage_log",
+	"credit_wallet",
+	"invoice",
+	"payment_transaction",
+	"student",
+]);
+const CONFIRMABLE: ReadonlySet<string> = new Set([
+	"students:active",
+	"surveys:enabled-rules",
+	"bank:sourceLink",
+]);
+
+/**
+ * Máy chủ cho xác nhận, và màn hình nói được đó là chuyện gì. Người bấm không thể xác
+ * nhận một chỗ lệch mà họ chỉ thấy tên kỹ thuật, và tiền thì không xác nhận bằng mắt.
+ */
+export function canConfirm({
+	check,
+	acceptable,
+	seen,
+}: OrgMergeDifference): boolean {
+	if (!acceptable || !seen) return false;
+	if (CONFIRMABLE.has(check)) return true;
+	const [group, table = ""] = check.split(":");
+	return (
+		group === "rows" &&
+		!NEVER_CONFIRMED.has(table) &&
+		knownTableLabel(table) !== undefined
+	);
+}
+
 /** Tên trong phép kiểm khác tên bảng. */
 const TABLE_OF: Record<string, string> = {
 	prompt: "assignment_prompt",
