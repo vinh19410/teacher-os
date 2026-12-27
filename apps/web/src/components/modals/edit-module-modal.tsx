@@ -21,8 +21,16 @@ export function EditModuleModal({
 	const mod = useTargetSyllabus(target)?.modules.find((m) => m.id === moduleId);
 	const [title, setTitle] = useState("");
 	const [description, setDescription] = useState("");
-	const { saving, error, setError, notice, submitBlocked, run, reconcile } =
-		useKernelFormSubmit();
+	const {
+		saving,
+		error,
+		refused,
+		setError,
+		notice,
+		submitBlocked,
+		run,
+		reconcile,
+	} = useKernelFormSubmit();
 	const [loadedFor, setLoadedFor] = useState<string | null>(null);
 
 	if (moduleId && moduleId !== loadedFor && mod) {
@@ -61,7 +69,7 @@ export function EditModuleModal({
 			title="Sửa module"
 		>
 			<form noValidate onSubmit={submit}>
-				<Field label="Tên module *" error={error}>
+				<Field label="Tên module *" error={refused ? undefined : error}>
 					<Input
 						value={title}
 						onChange={(e) => setTitle(e.target.value)}
@@ -76,7 +84,7 @@ export function EditModuleModal({
 					/>
 				</Field>
 				<div className="flex flex-col gap-2 empty:hidden">
-					{error && (
+					{refused && (
 						<p role="alert" className="text-danger text-xs">
 							{error}
 						</p>

@@ -101,6 +101,8 @@ export type KernelFormNotice =
 export interface KernelFormSubmitState {
 	saving: boolean;
 	error: string | undefined;
+	/** `error` là do máy chủ từ chối cả biểu mẫu, không phải do một ô nhập sai. */
+	refused: boolean;
 	failureError: HttpError | undefined;
 	setError: (error: string | undefined) => void;
 	notice: KernelFormNotice | undefined;
@@ -113,7 +115,12 @@ export interface KernelFormSubmitState {
 export function useKernelFormSubmit(): KernelFormSubmitState {
 	const { dispatch, refresh } = useData();
 	const [saving, setSaving] = useState(false);
-	const [error, setError] = useState<string | undefined>();
+	const [error, setErrorText] = useState<string | undefined>();
+	const [refused, setRefused] = useState(false);
+	const setError = useCallback((next: string | undefined) => {
+		setErrorText(next);
+		setRefused(false);
+	}, []);
 	const [failureError, setFailureError] = useState<HttpError | undefined>();
 	const [notice, setNotice] = useState<KernelFormNotice | undefined>();
 	// A committed/unknown outcome must not offer a blind replay: the write may
@@ -135,6 +142,7 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 					const httpErr = isHttpError(result.error) ? result.error : undefined;
 					setFailureError(httpErr);
 					setError(kernelFailureMessage(result.error));
+					setRefused(true);
 					if (
 						httpErr?.privatePrompts !== undefined ||
 						httpErr?.code === CLASS_ERROR_CODES.CLASS_PAUSED ||
@@ -173,7 +181,7 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 				setSaving(false);
 			}
 		},
-		[dispatch, refresh, saving, notice],
+		[dispatch, refresh, saving, notice, setError],
 	);
 
 	const reconcile = useCallback(async (): Promise<boolean> => {
@@ -192,7 +200,7 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 		} finally {
 			setSaving(false);
 		}
-	}, [refresh, saving]);
+	}, [refresh, saving, setError]);
 
 	/** Clear the submit outcome for a fresh form session. Call when the host
 	 * modal re-opens or switches target (mirror the grade-modal reset) so a
@@ -201,11 +209,12 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 		setError(undefined);
 		setFailureError(undefined);
 		setNotice(undefined);
-	}, []);
+	}, [setError]);
 
 	return {
 		saving,
 		error,
+		refused,
 		failureError,
 		setError,
 		notice,

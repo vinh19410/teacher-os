@@ -264,7 +264,7 @@ describe("AddModuleModal", () => {
 		fireEvent.click(
 			within(dialog).getByRole("button", { name: "Thêm module" }),
 		);
-		expect(await within(dialog).findAllByRole("alert")).not.toHaveLength(0);
+		expect(await within(dialog).findAllByRole("alert")).toHaveLength(1);
 		expect(server.writes).toEqual([]);
 	});
 });
