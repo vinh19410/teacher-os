@@ -61,9 +61,21 @@ describe("center merge migration", () => {
 		const known = new Set(before.map((entry) => entry.name));
 		expect(after.filter((entry) => known.has(entry.name))).toEqual(before);
 		const added = after.filter((entry) => !known.has(entry.name));
-		expect([...new Set(added.map((entry) => entry.table))].sort()).toEqual(
-			NEW_TABLES,
+		// Bảng cũ chỉ được thêm chỉ mục, và không phải chỉ mục duy nhất: dữ liệu đang
+		// có không thể làm migration hỏng.
+		const onOldTables = added.filter(
+			({ table }) => !NEW_TABLES.includes(table),
 		);
+		expect(onOldTables).toMatchObject([
+			{
+				type: "index",
+				name: "assignment_prompt_audio_key_idx",
+				sql: expect.stringMatching(/^CREATE INDEX /),
+			},
+		]);
+		expect(
+			added.filter(({ type }) => type === "table").map(({ name }) => name),
+		).toEqual(NEW_TABLES);
 		const rowsAfter = await client.execute("SELECT * FROM membership");
 		expect(rowsAfter.rows).toEqual(rowsBefore.rows);
 		for (const table of NEW_TABLES) {

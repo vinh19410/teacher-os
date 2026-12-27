@@ -102,6 +102,8 @@ describe("a payment that arrives while the data moves", () => {
 			batchId = await applyMerge(h);
 		});
 		expect(await pay(slow, "1111111111")).toBe("matched");
+		// Phụ huynh thấy "đã đóng" ngay, không phải chờ tới bước đối chiếu.
+		expect(await rowOf("invoice", "live-invoice")).toMatchObject(PAID);
 		h.clock.now += SETTLE_MS;
 		expect(await finish(batchId)).toEqual({ ok: true });
 		expect(await rowOf("invoice", "live-invoice")).toMatchObject({
@@ -117,6 +119,8 @@ describe("a payment that arrives while the data moves", () => {
 		const batchId = await merge(h);
 		const slow = pausedBeforeWriting(h.db, () => takeBack(h, batchId));
 		expect(await pay(slow, "9999999999")).toBe("matched");
+		// Phụ huynh thấy "đã đóng" ngay, không phải chờ tới bước đối chiếu.
+		expect(await rowOf("invoice", "live-invoice")).toMatchObject(PAID);
 		h.clock.now += SETTLE_MS;
 		expect(await finish(batchId)).toEqual({ ok: true });
 		expect(await rowOf("invoice", "live-invoice")).toMatchObject({
