@@ -108,6 +108,14 @@ const byOther = ownership({
 	canEdit: false,
 });
 const sharePath = "/api/content-bank/share";
+/** Bấm nút chia sẻ rồi đồng ý trong hộp thoại xác nhận. */
+async function shareWith(trigger: HTMLElement) {
+	fireEvent.click(trigger);
+	const dialog = await screen.findByRole("dialog", {
+		name: "Đưa vào kho chung?",
+	});
+	fireEvent.click(within(dialog).getByRole("button", { name: "Đưa vào kho" }));
+}
 
 beforeAll(async () => {
 	await Promise.all(Object.values(routes).map((load) => load()));
@@ -296,7 +304,7 @@ describe("study packs", () => {
 		});
 		expect(screen.getByText("Của Giáo viên B")).toBeTruthy();
 		expect(sharePack.disabled).toBe(true);
-		fireEvent.click(
+		await shareWith(
 			within(
 				screen.getByRole("region", { name: "Đề riêng trong Self Study Plan" }),
 			).getByRole("button", { name: "Đưa vào kho chung: Đề riêng bên trong" }),
@@ -321,7 +329,7 @@ describe("study packs", () => {
 					? { status: 409, body: refusal }
 					: packsReply({ ...PACK, ownership: byOther })(req, srv),
 		});
-		fireEvent.click(
+		await shareWith(
 			await screen.findByRole("button", { name: /^Đưa vào kho chung/ }),
 		);
 		await waitFor(() =>
@@ -445,7 +453,7 @@ describe("syllabus templates", () => {
 			name: "Đưa vào kho chung: Giáo trình riêng",
 		});
 		expect(shareSyllabus.disabled).toBe(true);
-		fireEvent.click(within(notice).getByRole("button"));
+		await shareWith(within(notice).getByRole("button"));
 		await waitFor(() => expect(shareSyllabus.disabled).toBe(false));
 		expect(server.writes.find((req) => req.path === sharePath)?.body).toEqual({
 			kind: "material",
@@ -464,7 +472,7 @@ describe("syllabus templates", () => {
 			reply: (req) =>
 				req.path === sharePath ? { status: 409, body: refusal } : undefined,
 		});
-		fireEvent.click(
+		await shareWith(
 			await screen.findByRole("button", {
 				name: "Đưa vào kho chung: Giáo trình riêng",
 			}),
@@ -552,17 +560,46 @@ describe("vocabulary decks", () => {
 				return { status: 200, body: { kind: "vocab_deck", id: "dk-own" } };
 			},
 		});
-		fireEvent.click(
+		await shareWith(
 			await screen.findByRole("button", {
 				name: "Đưa vào kho chung: Bộ từ riêng",
 			}),
 		);
 		await waitFor(() => expect(button(/Đưa vào kho chung/)).toBeNull());
+		// Nút vừa bấm đã biến mất, nên tiêu điểm về mục vừa chia sẻ.
+		await waitFor(() =>
+			expect(document.activeElement?.textContent).toContain("Bộ từ riêng"),
+		);
+		expect(document.activeElement).not.toBe(document.body);
 		expect(badge("dk-own")).toBe("Của Giáo viên B · đã vào kho chung");
 		expect(server.writes.find((req) => req.path === sharePath)?.body).toEqual({
 			kind: "vocab_deck",
 			itemId: "dk-own",
 		});
+	});
+
+	it("names what sharing changes, and shares nothing until it is confirmed", async () => {
+		const server = await open("vocab/index.tsx", {
+			snapshot: snapshot("owner", byOther),
+		});
+		const trigger = await screen.findByRole("button", {
+			name: "Đưa vào kho chung: Bộ từ riêng",
+		});
+		trigger.focus();
+		fireEvent.click(trigger);
+		const dialog = await screen.findByRole("dialog", {
+			name: "Đưa vào kho chung?",
+		});
+		expect(dialog.textContent).toContain("Bộ từ riêng");
+		expect(dialog.textContent).toContain("Mọi giáo viên của trung tâm");
+		expect(dialog.textContent).toContain(
+			"Giáo viên B không sửa hay xóa được nữa",
+		);
+		expect(dialog.textContent).toContain("Không rút lại được");
+		fireEvent.click(within(dialog).getByRole("button", { name: "Hủy" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(server.writes.filter((req) => req.path === sharePath)).toEqual([]);
+		expect(document.activeElement).toBe(trigger);
 	});
 
 	it("changes nothing for a teacher without class teachers", async () => {
@@ -582,6 +619,31 @@ describe("vocabulary decks", () => {
 });
 
 describe("an account that is being moved", () => {
+	it("leaves the refusal of a pack copy to the shared notice", async () => {
+		const server = await open("assignments/packs/index.tsx", {
+			reply: (req) => {
+				if (req.path === "/api/study-packs" && req.method === "GET") {
+					return { status: 200, body: { packs: [PACK] } };
+				}
+				return req.path.endsWith("/clone")
+					? { status: 423, body: WRITE_LOCKED_ERROR }
+					: undefined;
+			},
+		});
+		const copy = await screen.findByRole<HTMLButtonElement>("button", {
+			name: /^Nhân bản/,
+		});
+		fireEvent.click(copy);
+		await waitFor(() =>
+			expect(server.writes.some((req) => req.path.endsWith("/clone"))).toBe(
+				true,
+			),
+		);
+		await waitFor(() => expect(copy.disabled).toBe(false));
+		// Lời báo chung được gắn ở main.tsx, ngoài phạm vi trang này.
+		expect(toast.error).not.toHaveBeenCalled();
+	});
+
 	it("says why a syllabus copy was not saved and keeps the form", async () => {
 		await open("syllabus/index.tsx", {
 			snapshot: classTeacherSnapshot({

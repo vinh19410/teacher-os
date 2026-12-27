@@ -109,6 +109,15 @@ const openClass = (
 		search: { tab },
 		...options,
 	});
+/** Bấm nút chia sẻ rồi đồng ý trong hộp thoại xác nhận. */
+async function shareWith(trigger: HTMLElement) {
+	fireEvent.click(trigger);
+	const dialog = await screen.findByRole("dialog", {
+		name: "Đưa vào kho chung?",
+	});
+	fireEvent.click(within(dialog).getByRole("button", { name: "Đưa vào kho" }));
+}
+
 const button = (name: string | RegExp) =>
 	screen.queryByRole("button", { name });
 
@@ -432,7 +441,7 @@ describe("own content", () => {
 		const share = await screen.findByRole("button", {
 			name: "Đưa vào kho chung: Đề của giáo viên lớp",
 		});
-		fireEvent.click(share);
+		await shareWith(share);
 		await waitFor(() =>
 			expect(button("Đưa vào kho chung: Đề của giáo viên lớp")).toBeNull(),
 		);
@@ -566,7 +575,7 @@ describe("own content", () => {
 			"trước, rồi mới đưa được bộ đề",
 		);
 
-		fireEvent.click(
+		await shareWith(
 			within(notice).getByRole("button", {
 				name: "Đưa vào kho chung: Đề tôi soạn",
 			}),
@@ -589,7 +598,7 @@ describe("own content", () => {
 			srv.snapshot.assignmentTests = testWithParts(["pr-mine"]).assignmentTests;
 			return refusePrivate;
 		});
-		fireEvent.click(await screen.findByRole("button", { name: shareTest }));
+		await shareWith(await screen.findByRole("button", { name: shareTest }));
 		await waitFor(() =>
 			expect(toast.error).toHaveBeenCalledWith(PRIVATE_REFUSAL),
 		);
