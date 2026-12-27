@@ -290,6 +290,30 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 			owner.getByText("Không có giao dịch nào chờ xử lý."),
 		).toBeVisible();
 
+		// Hóa đơn còn lại: «Đã nhận» bị từ chối kèm lý do và hóa đơn vẫn chưa thu.
+		const mark = owner.getByRole("button", { name: "Đã nhận" });
+		await expect(mark).toHaveCount(1);
+		await mark.click();
+		await expect(
+			owner.getByText(/đang chờ đối chiếu nên chưa dùng được «Đã nhận»/),
+		).toBeVisible();
+		await checkViewports(owner, "mark-paid-refused");
+		await owner.reload();
+		await expect(mark).toBeEnabled();
+		await owner.getByRole("button", { name: "Thu học phí" }).click();
+		await expect(
+			owner.getByRole("dialog", { name: "Thu học phí" }),
+		).toBeVisible();
+		// Tiền mặt thì ghi ở Công nợ; khoản này không làm Hoàn tất dừng lại.
+		await owner.goto(`${CENTER_BASE_URL}/debts`);
+		await owner.getByRole("button", { name: "Thu tiền cho Ngọc" }).click();
+		const receipt = owner.getByRole("dialog");
+		await receipt.getByPlaceholder("2,000,000").fill("400000");
+		await receipt
+			.getByRole("button", { name: "Lưu phiếu thu học phí" })
+			.click();
+		await expect(receipt).toBeHidden();
+
 		await open.getByRole("button", { name: "Khóa lại để đối chiếu…" }).click();
 		const resume = releasing.getByRole("dialog");
 		await expect(resume).toContainText("Giờ chờ chạy lại từ đầu");
@@ -372,7 +396,7 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		await expect(undo).toContainText("1 kết nối ứng dụng AI (MCP) đã tắt");
 		await expect(undo).toContainText("Học viên mới rời trung tâm (1)");
 		await expect(undo).toContainText(newStudent);
-		await expect(undo).toContainText("còn 900.000 đ");
+		await expect(undo).toContainText("còn 500.000 đ");
 		await checkViewports(second, "undo-confirm");
 		await undo.getByRole("button", { name: "Hoàn tác" }).click();
 		await expect(second.getByTestId("locked-merge")).toContainText(

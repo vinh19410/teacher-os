@@ -47,7 +47,10 @@ export async function checkViewports(page: Page, name: string): Promise<void> {
 	const before = page.viewportSize();
 	for (const viewport of VIEWPORTS) {
 		await page.setViewportSize(viewport);
-		await expectNoHorizontalOverflow(page, `${name} ${viewport.name}`);
+		// Biểu đồ giữ bề rộng cũ trong chốc lát sau khi đổi cỡ màn hình, nên chờ bố cục yên.
+		await expect(() =>
+			expectNoHorizontalOverflow(page, `${name} ${viewport.name}`),
+		).toPass({ timeout: 3_000 });
 		if (SHOT_DIR) await saveShots(page, `${SHOT_DIR}/${name}-${viewport.name}`);
 	}
 	if (before) await page.setViewportSize(before);
