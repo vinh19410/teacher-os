@@ -72,14 +72,6 @@ const NAME_KEYS: Readonly<Record<string, readonly NameKey[]>> = {
 			matches: (name) => sql`lower(other.name) = lower(${name})`,
 		},
 	],
-	course_org_category_name_uq: [
-		{
-			table: "course",
-			column: "name",
-			matches: (name) =>
-				sql`other.category_id = ${col("course", "category_id")} AND lower(other.name) = lower(${name})`,
-		},
-	],
 	vocab_group_org_normalized_name_uq: [
 		{
 			table: "vocab_group",

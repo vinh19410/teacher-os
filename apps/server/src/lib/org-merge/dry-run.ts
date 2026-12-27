@@ -143,11 +143,21 @@ export async function dryRunOrgMerge(
 				column: name,
 				leftBehind: found.leftBehind ?? 0,
 				pointsAcross: found.pointsAcross ?? 0,
+				intoCenter: found.intoCenter ?? 0,
+				fromCenter: found.fromCenter ?? 0,
 				foreign: found.foreign ?? 0,
 				repointed: reference.type === "repoint",
 			};
 		})
-		.filter((r) => r.leftBehind + r.pointsAcross + r.foreign > 0);
+		.filter(
+			(r) =>
+				r.leftBehind +
+					r.pointsAcross +
+					r.intoCenter +
+					r.fromCenter +
+					r.foreign >
+				0,
+		);
 
 	const found: Partial<Record<OrgMergeBlockerCode, number>> = {
 		...Object.fromEntries(
@@ -175,6 +185,12 @@ export async function dryRunOrgMerge(
 		REFERENCES_LEFT_BEHIND: crossings
 			.filter(({ repointed }) => !repointed)
 			.reduce((total, { leftBehind }) => total + leftBehind, 0),
+		// Tách ngược cắt mọi liên kết giữa hai bên, nên một liên kết có từ trước sẽ
+		// không trở lại đúng như cũ.
+		LINKED_WITH_CENTER: crossings.reduce(
+			(total, { intoCenter, fromCenter }) => total + intoCenter + fromCenter,
+			0,
+		),
 	};
 	const blockers = (Object.entries(found) as [OrgMergeBlockerCode, number][])
 		.filter(([, count]) => count > 0)

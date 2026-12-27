@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { uniqueProbes } from "./dry-run";
 import { inventoryOf } from "./inventory";
 import { readMergeBatch } from "./merge-batch";
+import { planOrgMerge } from "./merge-run";
 import { seedLiveClass } from "./merge-scenario-fixtures";
 import {
 	ACTIVITY_TABLES,
@@ -15,6 +16,7 @@ import {
 	merge,
 	openCenter,
 	SOURCE,
+	scopeOf,
 	seedActivity,
 	seedEveryTable,
 	snapshot,
@@ -73,9 +75,7 @@ describe("undone right away", () => {
 		({ table, key, resolution }) =>
 			resolution !== "block" &&
 			key.columns.includes("org_id") &&
-			table !== "membership" &&
-			// Khóa học chỉ trùng khi hai nơi dùng chung một nhóm; có test riêng.
-			table !== "course",
+			table !== "membership",
 	);
 	test.each(keys.map((probe) => [probe.key.name, probe] as const))(
 		"a value that gave way is back: %s",
@@ -98,31 +98,28 @@ describe("undone right away", () => {
 		},
 	);
 
-	// Ứng dụng không tạo được liên kết này: nhóm khóa học luôn cùng nơi với khóa.
-	// Báo cáo xem trước đếm nó ở cột `foreign`.
-	test("a link that already crossed before the merge comes back as a copy", async () => {
-		await run(
-			"UPDATE course SET category_id = 'course_category:b', name = 'same' WHERE id IN ('course:a', 'course:b')",
-		);
-		const before = await snapshot(h);
-		await undo(h, await merge(h));
-		const after = await snapshot(h);
-		const { changed, added, removed } = compare(before, after);
-		const [copy = ""] = added.course_category ?? [];
-		expect(removed).toEqual({});
-		expect(added).toEqual({ course_category: [copy] });
-		expect(changed).toEqual([
-			{
-				cell: "course.category_id",
-				id: "course:a",
-				from: "course_category:b",
-				to: copy,
-			},
-		]);
-		expect(after.course_category?.find((row) => row.id === copy)?.org_id).toBe(
-			SOURCE,
-		);
-	});
+	test.each([
+		["course:a", "course_category:b"],
+		["course:b", "course_category:a"],
+	])(
+		"a link that crossed before the merge stops it, so nothing changes: %s",
+		async (course, category) => {
+			await run(
+				`UPDATE course SET category_id = '${category}' WHERE id = '${course}'`,
+			);
+			const before = await snapshot(h);
+			const result = await planOrgMerge(
+				h.db,
+				{ scope: scopeOf(), adminUserId: "admin" },
+				environment,
+			);
+			expect(result).toMatchObject({
+				ok: false,
+				report: { blockers: [{ code: "LINKED_WITH_CENTER", count: 1 }] },
+			});
+			expect(compare(before, await snapshot(h))).toEqual(NOTHING);
+		},
+	);
 });
 
 /** Cột của bản sao có quyền khác bản gốc. */

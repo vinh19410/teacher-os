@@ -289,10 +289,12 @@ export function referenceProbes() {
 }
 
 /**
- * Ba số đếm cho một cột tham chiếu, dưới dạng JSON:
+ * Các số đếm cho một cột tham chiếu, dưới dạng JSON:
  * - `leftBehind`: dòng chuyển đi mà dòng nó trỏ tới ở lại;
  * - `pointsAcross`: dòng ở lại mà dòng nó trỏ tới chuyển đi;
- * - `foreign`: dòng chuyển đi vốn đã trỏ sang một trung tâm khác từ trước.
+ * - `intoCenter`: dòng chuyển đi vốn đã trỏ sang trung tâm đích từ trước;
+ * - `fromCenter`: dòng của trung tâm đích vốn đã trỏ sang dòng chuyển đi;
+ * - `foreign`: dòng chuyển đi vốn đã trỏ sang một nơi thứ ba.
  */
 export function referenceCountsSql(
 	table: string,
@@ -313,7 +315,11 @@ export function referenceCountsSql(
 	return sql`(SELECT json_object(
 		'leftBehind', coalesce(sum(child_moves AND parent_org = ${scope.sourceOrgId} AND NOT parent_moves), 0),
 		'pointsAcross', coalesce(sum(NOT child_moves AND parent_moves), 0),
-		'foreign', coalesce(sum(child_moves AND parent_org IS NOT NULL AND parent_org <> ${scope.sourceOrgId}), 0)
+		'intoCenter', coalesce(sum(child_moves AND parent_org = ${scope.targetOrgId}), 0),
+		'fromCenter', (SELECT count(*) FROM ${nameOf(table)} child_row
+			JOIN ${nameOf(parent)} target_row ON target_row.id = ${columnOf(child, column)}
+			WHERE ${rowsOfSource(table, child, { sourceOrgId: scope.targetOrgId })}${when} AND ${parentMoves}),
+		'foreign', coalesce(sum(child_moves AND parent_org IS NOT NULL AND parent_org NOT IN (${scope.sourceOrgId}, ${scope.targetOrgId})), 0)
 	) FROM (
 		SELECT ${childMoves} AS child_moves, ${parentMoves} AS parent_moves, ${parentOrg} AS parent_org
 		FROM ${nameOf(table)} child_row

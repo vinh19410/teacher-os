@@ -47,6 +47,8 @@ export const ORG_MERGE_BLOCKER_MESSAGES = {
 	UNIQUE_KEYS_COLLIDE: "Còn dữ liệu trùng khóa mà công cụ không tự xử lý được.",
 	REFERENCES_LEFT_BEHIND:
 		"Còn dữ liệu được chuyển đi đang trỏ tới dòng phải ở lại.",
+	LINKED_WITH_CENTER:
+		"Dữ liệu của giáo viên này và dữ liệu của trung tâm đang trỏ sang nhau từ trước khi gộp. Gỡ các liên kết ở mục tham chiếu (cột intoCenter và fromCenter) rồi xem trước lại.",
 	TOO_MANY_ROWS:
 		"Dữ liệu của giáo viên này lớn hơn mức đã được đo là chạy trọn trong một lần. Cần đo lại trước khi nâng giới hạn.",
 	DEFAULT_COURSE_WITHOUT_MATCH:
@@ -141,6 +143,10 @@ export const orgMergeDryRunSchema = z
 					column: z.string(),
 					leftBehind: count,
 					pointsAcross: count,
+					/** Dòng chuyển đi đang trỏ sang trung tâm đích, và chiều ngược lại. */
+					intoCenter: count,
+					fromCenter: count,
+					/** Dòng chuyển đi đang trỏ sang một nơi thứ ba. */
 					foreign: count,
 				})
 				.strict(),
@@ -170,7 +176,7 @@ export const ORG_MERGE_UNDO_MESSAGES = {
 	TEACHER_NOT_IN_CENTER:
 		"Giáo viên không còn là thành viên của trung tâm, hoặc đang bị ngưng. Khôi phục thành viên trước.",
 	CLASS_HAS_OTHER_TEACHER:
-		"Có lớp đã được phân cho giáo viên khác. Gỡ phân công của người đó trước.",
+		"Có lớp sẽ trả về đang được phân cho giáo viên khác. Gỡ người đó khỏi lớp rồi chạy lại.",
 	STUDENT_IN_BOTH_PLACES:
 		"Có học viên đang học cả lớp sẽ trả về lẫn lớp ở lại trung tâm, hoặc học viên của nơi khác đã vào lớp sẽ trả về.",
 	DUPLICATE_PROFILE_USED:

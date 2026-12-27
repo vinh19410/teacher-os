@@ -241,7 +241,8 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
 			stays: isUntouchedCourse,
 			note: "Khóa mặc định chưa sửa ở lại; trung tâm đích có bộ mặc định riêng.",
 		},
-		uniques: { course_org_category_name_uq: { probe: "suffix" } },
+		// Chỉ trùng khi khóa ở hai nơi chung một nhóm, tức là đã trỏ sang nhau.
+		uniques: { course_org_category_name_uq: { probe: "block" } },
 		references: { category_id: TOGETHER },
 	},
 	course_catalog_seed: {

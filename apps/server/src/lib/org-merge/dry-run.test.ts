@@ -556,6 +556,8 @@ describe("references", () => {
 				column: "class_assignment.prompt_id",
 				leftBehind: 1,
 				pointsAcross: 0,
+				intoCenter: 0,
+				fromCenter: 0,
 				foreign: 0,
 			},
 		]);
@@ -575,10 +577,42 @@ describe("references", () => {
 				column: "class.syllabus_id",
 				leftBehind: 0,
 				pointsAcross: 0,
+				intoCenter: 0,
+				fromCenter: 0,
 				foreign: 1,
 			},
 		]);
 	});
+
+	test.each([
+		["the teacher uses the center's", "class:a", "syllabus:b", "intoCenter"],
+		["the center uses the teacher's", "class:b", "syllabus:a", "fromCenter"],
+	])(
+		"work that already crosses blocks the merge: %s",
+		async (_, row, to, column) => {
+			await seedEveryTable(h.db, SOURCE, "a");
+			await seedEveryTable(h.db, TARGET, "b");
+			await h.db
+				.update(schema.classTable)
+				.set({ syllabusId: to })
+				.where(eq(schema.classTable.id, row));
+			const report = await dryRun();
+			expect(report.blockers).toEqual([
+				{ code: "LINKED_WITH_CENTER", count: 1 },
+			]);
+			expect(report.references).toEqual([
+				{
+					column: "class.syllabus_id",
+					leftBehind: 0,
+					pointsAcross: 0,
+					intoCenter: 0,
+					fromCenter: 0,
+					foreign: 0,
+					[column]: 1,
+				},
+			]);
+		},
+	);
 });
 
 describe("duplicate student profiles", () => {
