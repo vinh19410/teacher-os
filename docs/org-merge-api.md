@@ -16,8 +16,8 @@ path, because the server logs paths.
 | `GET /sources` | | `sources`: organizations that can be chosen |
 | `POST /dry-run` | `sourceOrgId`, `targetOrgId`, `studentPairs` | `report`, `studentPairs`, `state` |
 | `POST /apply` | `batchId` | `state` |
-| `POST /finish` | `batchId` | `state` |
-| `POST /undo-check` | `batchId` | `report`, `state` |
+| `POST /finish` | `batchId`, `acceptedChanges` (optional) | `state` |
+| `POST /undo-check` | `batchId` | `report`, `details`, `state` |
 | `POST /undo` | `batchId`, `checkId` | `state` |
 | `POST /cancel` | `batchId` | `state` |
 
@@ -42,6 +42,9 @@ merged (or settling, to-verify) -> undo-check -> undo
   stopped before changing any data. Reload after a minute (`lockedAt`); then call
   the same step again or `cancel`.
 - `undo-settling` and `undo-to-verify` offer no way back: finish them.
+- **The 330 seconds start when the data has moved**, not when the button was
+  pressed. If the server stopped right after moving it, the first `finish`
+  answers `TOO_EARLY` and starts the wait.
 
 ## Checks before a run
 
@@ -54,8 +57,14 @@ merged (or settling, to-verify) -> undo-check -> undo
   `required` pair must be approved. Send the approved pairs in a new dry-run.
 - `undo-check` with `report.state = "clean"` gives `state.check.checkId`, also
   good for 15 minutes. With `"manual"`, `report.reasons` says what to do first.
-- Both runs count again under the lock and refuse if any number differs from the
-  one shown.
+- `details` of `undo-check` holds names for the person who decides, at most 200
+  rows per list: students who study on both sides (with their classes), new
+  students who will leave the center, and invoices that are not fully paid. Show
+  them on the screen only. `report` has the counts and no names.
+- Both runs check again under the lock. `apply` compares the blockers, the
+  approved pairs, the conditions about money and the row limit; new rows in a
+  workspace that is in use do not stop it. `undo` also refuses with
+  `DATA_CHANGED` when more students would leave than the list showed.
 
 ## Errors
 
@@ -72,7 +81,19 @@ for `OUTCOME_UNKNOWN`, 409 for the rest. An invalid body answers 400 without a
 | `WRONG_PHASE` | no | show `state` |
 | `TOO_EARLY` | no | wait until `state.continueAt` |
 | `VERIFICATION_FAILED` | earlier step stays | show `differences`; the teacher stays locked |
+| `LATE_ROWS_REFUSED` | earlier step stays | show `lateRows`; the teacher stays locked |
 | `OUTCOME_UNKNOWN` | unknown | reload the list; `phase` tells |
+
+`differences` with `acceptable: true` can come from people of the center who
+deleted or edited something during the wait. After reading them the super admin
+may call `finish` again with exactly those `{ check, rows }` in
+`acceptedChanges`; if a number has changed since, the answer is
+`VERIFICATION_FAILED` again. A difference without that flag is damage and cannot
+be accepted. Accepted differences are kept with the batch.
+
+`lateRows` names a table, or `table.column` for a link that would be cut, with the
+number of rows and at most ten IDs. Show the IDs to the super admin; never log
+them.
 
 Repeating a step after a lost answer is safe: a step that is already done answers
 200 with the current state and changes nothing.

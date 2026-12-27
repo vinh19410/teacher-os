@@ -440,16 +440,30 @@ Do this before the `git commit` above. If the older tree needs its own version o
 run on an old commit uses the old workflow **without** the check: look at the
 merge list yourself first.
 
+The check only sees a deploy that runs this version of the workflows. It does not
+see a run of an older workflow file, a rollback or an upload in the Cloudflare
+dashboard, or `wrangler deploy` and `wrangler rollback` from a machine. For each
+of those, open the merge list first and go on only when no merge is in the center
+and nobody is locked.
+
 If a migration must be undone, that is a **restore**, not a rollback: stop,
 rehearse the restore path on staging first (Phase 2 drill), and only the
 restore authority below may execute it against production.
 
 ## Merging a teacher into a center
 
-A super admin runs the steps in [org-merge-api.md](org-merge-api.md). Until the
-console has a screen for them, call the routes from the browser console of
-`/platform`, as in the staging rehearsal below. IDs go in the body only; do not
-copy answers that contain names, emails or IDs into an issue or a log.
+A super admin works on the screen `/platform/centers/merge`: preview, merge, wait,
+check, and the same to take back. It shows only the steps that work now. If the
+screen fails, call the routes of [org-merge-api.md](org-merge-api.md) from the
+browser console of `/platform` with the `call` helper below; both use the same
+state, so either can continue what the other started. IDs go in the body only; do
+not copy answers that contain names, emails or IDs into an issue or a log.
+
+**A preview can write.** `dry-run` first releases AI jobs of the teacher that died
+halfway. When nothing blocks the merge, it also creates the credit wallet, the
+course catalog and the default message templates of the center if they are
+missing, saves the batch, and cancels an earlier unused batch of the same
+teacher. It locks nobody and moves nothing.
 
 ### Before the first merge in production
 
@@ -462,10 +476,14 @@ copy answers that contain names, emails or IDs into an issue or a log.
 4. Tell the teacher: they can read but not write from `apply` until `finish`, at
    least 330 seconds. Students are not affected. A merge refuses to start while a
    student has an open attempt or has just submitted one.
+5. The teacher's MCP tokens are revoked for good. Taking the merge back does not
+   return them; the teacher creates new ones.
 
 ### Rehearsal on staging
 
-Use test accounts only, never a copy of production data.
+Use test accounts only, never a copy of production data. Do the steps on the
+screen; the browser's network panel shows how long each request took. The helper
+is for step 1, which has no button, and for the fallback:
 
 ```js
 const call = async (step, body) => {
@@ -523,7 +541,13 @@ the `actions` that work now. No other merge can start in the meantime.
 `cancel` works only while no data has changed, so it needs no verification. Every
 other way out passes the check. If `finish` answers `VERIFICATION_FAILED`, its
 `differences` name the check, the table and the number of rows. Find and correct
-those rows, or after a merge take it back, and call `finish` again. Never delete
+those rows, or after a merge take it back, and call `finish` again. A difference
+marked `acceptable` may be the work of the center itself, for example an owner who
+deleted an assignment during the wait: ask them, then accept it.
+`LATE_ROWS_REFUSED` means that rows written just after the move cannot follow it.
+`lateRows` names the table, the count and up to ten IDs. Most collisions are
+resolved without help, so look at those rows, remove the link or the duplicate
+through the app, and call `finish` again. Never delete
 the row in `user_write_lock` or change `org_merge_batch.status` by hand: the
 teacher could then write into half-moved data, and later steps would trust a
 check that never passed.
@@ -532,8 +556,34 @@ check that never passed.
 
 `undo-check` answers `manual` with reasons and changes nothing.
 `CLASS_HAS_OTHER_TEACHER`: remove the other teachers from the teacher's classes,
-then run it again. The other reasons are explained in Vietnamese in
-`ORG_MERGE_UNDO_MESSAGES`.
+then run it again. `STUDENT_IN_BOTH_PLACES`: `details.studentsInBothPlaces` names
+the students and their classes; remove each from the classes on one side. A
+removed enrollment does not count. The other reasons are explained in Vietnamese
+in `ORG_MERGE_UNDO_MESSAGES`.
+
+### A suspended teacher
+
+Suspending a teacher works at any time, also while they are locked, and `finish`
+still ends. A merge of a suspended teacher can only be taken back after restoring
+them: `undo-check` answers `TEACHER_NOT_IN_CENTER`. Restore the member in
+`/platform/centers`, start taking back at once, and tell the teacher to sign in
+again afterwards.
+
+### What taking back leaves behind
+
+- **Payments.** A QR code sent by the center still points to the center's account.
+  A parent who uses it pays the center, where the payment stays unmatched. Send
+  new codes for every invoice in `details.openInvoices`, and look at the center's
+  unmatched payments for some weeks.
+- **Students who moved on.** A student who now studies only at the center stays
+  there. The class that returns keeps its history under a copy of the profile
+  without contact data; the copy is not a student in any list or count.
+- **New students.** A student added at the center leaves with the class only if
+  they study in no other class and owe or paid the center nothing outside that
+  class. Read `details.leavingStudents` before going on.
+- **Common content.** Comments, folders, courses, message templates, events, leads
+  and forms created since the merge stay in the center; `report.staysInCenter`
+  counts them.
 
 ## D1 ledger, migration 0006, and recovery drill
 
