@@ -433,7 +433,7 @@ export function ConfirmActionDialog({
 				aria-labelledby={titleId}
 				aria-describedby={descId}
 				tabIndex={-1}
-				className="relative z-10 flex w-full max-w-md flex-col gap-4 rounded-xl border bg-card p-5 text-card-foreground shadow-lg focus-visible:outline-none"
+				className="relative z-10 flex max-h-[calc(100dvh-1.5rem)] w-full max-w-md flex-col gap-4 overflow-y-auto rounded-xl border bg-card p-5 text-card-foreground shadow-lg focus-visible:outline-none"
 			>
 				<div className="flex items-start justify-between gap-3">
 					<h2 id={titleId} className="font-semibold text-base text-foreground">
