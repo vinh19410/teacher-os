@@ -9,11 +9,13 @@ import {
 	type AssignmentPromptUpdate,
 	type AssignmentSkill,
 	type AssignmentTestCreate,
+	type AssignmentTestPartsSavedResponse,
 	type AssignmentTestPartsSet,
 	type AssignmentTestUpdate,
 	allowsOptionBankReuse,
 	answerKindByType,
 	assignmentQuestionSchema,
+	CLASS_SCOPE_FORBIDDEN_CODE,
 	type CreatedResponse,
 	effectiveAnswerChoices,
 	isImageBasedType,
@@ -80,7 +82,12 @@ import {
 	parseQuestions,
 	parseWordBank,
 } from "../../routes/snapshot";
-import { isBankTestSql } from "../access/class-scope";
+import {
+	type ClassScope,
+	hasUnreadablePrompt,
+	idListSql,
+	isBankTestSql,
+} from "../access/class-scope";
 import {
 	contentOwnerInserts,
 	deletedContentOwnerCleanup,
@@ -89,8 +96,10 @@ import {
 import {
 	findPrivatePrompts,
 	hasPrivatePromptSql,
+	type PromptCopyOwner,
 	planPrivatePromptCopies,
 	privatePromptsFailure,
+	promptCopyId,
 	promptCopyInserts,
 	withPromptCopies,
 } from "../access/private-prompts";
@@ -108,7 +117,7 @@ export interface AssignmentPromptMediaDeps {
 
 export type AssignmentServiceFailure = {
 	ok: false;
-	status: 400 | 404 | 409 | 500 | 503;
+	status: 400 | 403 | 404 | 409 | 500 | 503;
 	error: string;
 	code?: string;
 	question?: number;
@@ -1863,13 +1872,21 @@ async function validateTestPartsForSkill(
 	return { ok: true, data: { preset } };
 }
 
+const savedParts = (
+	id: string,
+	parts: AssignmentTestPartsSet,
+): AssignmentTestPartsSavedResponse => ({
+	id,
+	promptIds: parts.map(({ promptId }) => promptId),
+});
+
 export async function createAssignmentTest(
 	db: Db,
 	orgId: string,
 	data: AssignmentTestCreate,
 	initialParts?: AssignmentTestPartsSet,
 	owner?: NewContentOwner | null,
-): Promise<AssignmentServiceResult<{ id: string }>> {
+): Promise<AssignmentServiceResult<AssignmentTestPartsSavedResponse>> {
 	const testId = crypto.randomUUID();
 	const ownerInserts = contentOwnerInserts(db, orgId, "test", testId, owner);
 	if (initialParts && initialParts.length > 0) {
@@ -1895,10 +1912,12 @@ export async function createAssignmentTest(
 			? await planPrivatePromptCopies(
 					db,
 					orgId,
+					testId,
 					owner,
 					initialParts.map((item) => item.promptId),
 				)
 			: new Map<string, string>();
+		const attachedParts = withPromptCopies(initialParts, copies);
 		const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
 			db.insert(assignmentTest).values({
 				id: testId,
@@ -1914,7 +1933,7 @@ export async function createAssignmentTest(
 			...(owner && copies.size > 0
 				? promptCopyInserts(db, orgId, owner, copies)
 				: []),
-			...withPromptCopies(initialParts, copies).map((item) =>
+			...attachedParts.map((item) =>
 				db.insert(assignmentTestPart).values({
 					id: crypto.randomUUID(),
 					testId,
@@ -1927,7 +1946,7 @@ export async function createAssignmentTest(
 			...ownerInserts,
 		];
 		await db.batch(statements);
-		return { ok: true, data: { id: testId } };
+		return { ok: true, data: savedParts(testId, attachedParts) };
 	}
 
 	const insertTest = db
@@ -1948,7 +1967,7 @@ export async function createAssignmentTest(
 	if (!created) {
 		return { ok: false, status: 500, error: "test write conflict" };
 	}
-	return { ok: true, data: created };
+	return { ok: true, data: savedParts(created.id, []) };
 }
 
 export async function updateAssignmentTest(
@@ -2018,12 +2037,16 @@ export async function updateAssignmentTest(
 	};
 }
 
-/** Người soạn của một bộ đề riêng; `null` khi bộ đề thuộc kho chung. */
+/**
+ * Người soạn và lớp của một bộ đề riêng; `null` khi bộ đề thuộc kho chung. Người
+ * soạn là null khi tài khoản đó đã bị xóa: bộ đề vẫn riêng, giáo viên của lớp vẫn
+ * dùng nó.
+ */
 async function privateTestOwner(
 	db: Db,
 	orgId: string,
 	testId: string,
-): Promise<NewContentOwner | null> {
+): Promise<PromptCopyOwner | null> {
 	const [row] = await db
 		.select({ userId: promptOwner.ownerUserId, classId: promptOwner.classId })
 		.from(promptOwner)
@@ -2035,15 +2058,23 @@ async function privateTestOwner(
 				isNull(promptOwner.sharedAt),
 			),
 		);
-	return row?.userId ? { userId: row.userId, classId: row.classId } : null;
+	return row ?? null;
 }
 
+/**
+ * Thay toàn bộ các phần của bộ đề. Phản hồi mang mã các đề thật sự được gắn, vì
+ * đề riêng của người khác được chép lại và người soạn phải sửa tiếp trên bản sao.
+ *
+ * `scope` là phạm vi của giáo viên đứng lớp: phần thêm mới phải là đề họ đọc được,
+ * phần đã có sẵn thì được giữ nguyên dù họ không còn đọc được.
+ */
 export async function setAssignmentTestParts(
 	db: Db,
 	orgId: string,
 	testId: string,
-	parts: AssignmentTestPartsSet,
-): Promise<AssignmentServiceResult<{ id: string }>> {
+	sentParts: AssignmentTestPartsSet,
+	scope: ClassScope | null = null,
+): Promise<AssignmentServiceResult<AssignmentTestPartsSavedResponse>> {
 	const [test] = await db
 		.select({ skill: assignmentTest.skill })
 		.from(assignmentTest)
@@ -2051,10 +2082,6 @@ export async function setAssignmentTestParts(
 	if (!test) {
 		return { ok: false, status: 404, error: "test not found" };
 	}
-
-	const check = await validateTestPartsForSkill(db, orgId, test.skill, parts);
-	if (!check.ok) return check;
-	const { preset } = check.data;
 
 	const existingParts = await db
 		.select({
@@ -2064,6 +2091,33 @@ export async function setAssignmentTestParts(
 		})
 		.from(assignmentTestPart)
 		.where(eq(assignmentTestPart.testId, testId));
+	const attached = new Set(existingParts.map(({ promptId }) => promptId));
+
+	// Màn hình mở từ trước có thể còn gửi mã đề gốc: bản sao đang gắn được giữ, vì
+	// chủ bộ đề có thể đã sửa nó.
+	const parts = await Promise.all(
+		sentParts.map(async (item) => {
+			if (attached.has(item.promptId)) return item;
+			const copyId = await promptCopyId(testId, item.promptId);
+			return attached.has(copyId) ? { ...item, promptId: copyId } : item;
+		}),
+	);
+	const addedIds = parts
+		.map(({ promptId }) => promptId)
+		.filter((promptId) => !attached.has(promptId));
+	// Kiểm trước khi xem đề hợp hay không, để lỗi không kể gì về đề họ không đọc được.
+	if (scope && (await hasUnreadablePrompt(db, scope, addedIds))) {
+		return {
+			ok: false,
+			status: 403,
+			error: "forbidden",
+			code: CLASS_SCOPE_FORBIDDEN_CODE,
+		};
+	}
+
+	const check = await validateTestPartsForSkill(db, orgId, test.skill, parts);
+	if (!check.ok) return check;
+	const { preset } = check.data;
 
 	const existingMap = new Map(
 		existingParts.map((p) => [
@@ -2094,7 +2148,7 @@ export async function setAssignmentTestParts(
 	}
 
 	if (!partsChanged) {
-		return { ok: true, data: { id: testId } };
+		return { ok: true, data: savedParts(testId, parts) };
 	}
 
 	const [attempt] = await db
@@ -2118,11 +2172,34 @@ export async function setAssignmentTestParts(
 	if (privatePrompts.length > 0) return privatePromptsFailure(privatePrompts);
 
 	// Đề riêng của người khác được chép lại cho chủ bộ đề: gắn thẳng thì người đó
-	// vẫn đọc được bản đang sửa của đồng nghiệp sau khi rời lớp.
+	// vẫn đọc được bản đang sửa của đồng nghiệp sau khi rời lớp. Phần đã gắn từ
+	// trước thì để yên: chép nó là trao nội dung cho người có thể không còn đọc được.
 	const testOwner = await privateTestOwner(db, orgId, testId);
 	const copies = testOwner
-		? await planPrivatePromptCopies(db, orgId, testOwner, promptIds)
+		? await planPrivatePromptCopies(db, orgId, testId, testOwner, addedIds)
 		: new Map<string, string>();
+	const newParts = withPromptCopies(parts, copies);
+	if (copies.size > 0) {
+		// Bản sao từng gắn vào bộ đề này được dùng lại, và chủ của nó có thể đã đổi nó
+		// thành đề không ghép được nữa.
+		const made = await db
+			.select({ id: assignmentPrompt.id })
+			.from(assignmentPrompt)
+			.where(
+				and(
+					eq(assignmentPrompt.orgId, orgId),
+					sql`${assignmentPrompt.id} IN ${idListSql([...copies.values()])}`,
+				),
+			);
+		const madeIds = new Set(made.map(({ id }) => id));
+		const reused = await validateTestPartsForSkill(
+			db,
+			orgId,
+			test.skill,
+			newParts.filter(({ promptId }) => madeIds.has(promptId)),
+		);
+		if (!reused.ok) return reused;
+	}
 
 	// Mỗi câu ghi tự kiểm lại, vì bộ đề có thể vừa được chia sẻ vào kho chung.
 	const allowed = sql`NOT (${inBank} AND ${hasPrivatePromptSql(orgId, promptIds)})`;
@@ -2140,7 +2217,7 @@ export async function setAssignmentTestParts(
 					json_extract(item.value, '$.position'),
 					json_extract(item.value, '$.qStartOverride')
 				FROM json_each(${JSON.stringify(
-					withPromptCopies(parts, copies).map((item) => ({
+					newParts.map((item) => ({
 						id: crypto.randomUUID(),
 						promptId: item.promptId,
 						part: item.part,
@@ -2159,14 +2236,14 @@ export async function setAssignmentTestParts(
 						...promptCopyInserts(db, orgId, testOwner, copies, allowed),
 						insertParts,
 					])
-				)[3]
+				)[4]
 			: (await db.batch([deleteParts, insertParts]))[1];
 	if (inserted.length < parts.length) {
 		// Bộ đề đã vào kho chung thì không quay lại riêng tư, nên lượt sau hoặc trả
 		// lỗi ở bước kiểm tra, hoặc ghi được vì đề cũng vừa được chia sẻ.
-		return setAssignmentTestParts(db, orgId, testId, parts);
+		return setAssignmentTestParts(db, orgId, testId, parts, scope);
 	}
-	return { ok: true, data: { id: testId } };
+	return { ok: true, data: savedParts(testId, newParts) };
 }
 
 export async function listAssignmentTests(

@@ -19,7 +19,7 @@ import { getTableColumns } from "drizzle-orm/utils";
 import type { Db } from "../../app";
 import { SUPERSEDED_LIBRARY_REF_MARKER } from "../study-pack-clone";
 import { idListSql, privateIds } from "./class-scope";
-import type { NewContentOwner } from "./content-ownership";
+import { deletedContentOwnerCleanup } from "./content-ownership";
 
 /*
  * Nội dung của kho chung không được chứa đề riêng: người soạn vẫn sửa được đề
@@ -177,14 +177,41 @@ export const privateMaterialsFailure = (
 	privateMaterials,
 });
 
+/** Người nhận bản sao; `userId` null khi tài khoản của chủ bộ đề đã bị xóa. */
+export interface PromptCopyOwner {
+	readonly userId: string | null;
+	readonly classId: string | null;
+}
+
 /**
- * Mã mới cho từng đề riêng của người khác trong `promptIds`. Đề chung và đề của
- * chính người sao chép không cần chép lại.
+ * Mã của bản sao mà đề `promptId` có trong một bộ đề. Mã tính ra được từ hai mã
+ * đó, nên lưu lại bao nhiêu lần, kể cả hai lần cùng lúc, cũng chỉ có một bản sao.
+ */
+export async function promptCopyId(
+	containerId: string,
+	promptId: string,
+): Promise<string> {
+	const digest = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(JSON.stringify([containerId, promptId])),
+	);
+	const hex = Array.from(new Uint8Array(digest), (byte) =>
+		byte.toString(16).padStart(2, "0"),
+	).join("");
+	// Dạng UUID phiên bản 8, dành cho mã do ứng dụng tự tính.
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
+ * Mã bản sao cho từng đề riêng của người khác trong `promptIds`. Đề chung và đề
+ * của chính chủ bộ đề không cần chép lại. Bộ đề không còn chủ thì chỉ đề cũng
+ * không còn chủ và cùng lớp mới dùng chung được.
  */
 export async function planPrivatePromptCopies(
 	db: Db,
 	orgId: string,
-	owner: NewContentOwner,
+	containerId: string,
+	owner: PromptCopyOwner,
 	promptIds: readonly string[],
 ): Promise<Map<string, string>> {
 	if (promptIds.length === 0) return new Map();
@@ -196,11 +223,20 @@ export async function planPrivatePromptCopies(
 				eq(promptOwner.orgId, orgId),
 				eq(promptOwner.kind, "prompt"),
 				isNull(promptOwner.sharedAt),
-				sql`${promptOwner.ownerUserId} IS NOT ${owner.userId}`,
+				sql`NOT (
+					${promptOwner.ownerUserId} IS ${owner.userId}
+					AND (${promptOwner.ownerUserId} IS NOT NULL OR ${promptOwner.classId} IS ${owner.classId})
+				)`,
 				sql`${promptOwner.itemId} IN ${idListSql(promptIds)}`,
 			),
 		);
-	return new Map(rows.map(({ id }) => [id, crypto.randomUUID()]));
+	return new Map(
+		await Promise.all(
+			rows.map(
+				async ({ id }) => [id, await promptCopyId(containerId, id)] as const,
+			),
+		),
+	);
 }
 
 /** Các phần của một bộ đề, trỏ sang bản sao ở những chỗ đã lên kế hoạch chép. */
@@ -215,13 +251,14 @@ export const withPromptCopies = <T extends { promptId: string }>(
 
 /**
  * Chép các đề trong `copies` (mã cũ sang mã mới) thành đề riêng của `owner`, chỉ
- * khi `when` đúng. File nghe được dùng chung; nơi xóa file đã kiểm tra còn đề nào
- * dùng nó hay không.
+ * khi `when` đúng. Bản sao đang có được giữ nguyên, vì chủ của nó có thể đã sửa.
+ * File nghe được dùng chung; nơi xóa file đã kiểm tra còn đề nào dùng nó hay
+ * không.
  */
 export function promptCopyInserts(
 	db: Db,
 	orgId: string,
-	owner: NewContentOwner,
+	owner: PromptCopyOwner,
 	copies: ReadonlyMap<string, string>,
 	when: SQL = sql`1`,
 ) {
@@ -234,16 +271,21 @@ export function promptCopyInserts(
 	const values = Object.values(getTableColumns(assignmentPrompt)).map(
 		({ name }) => copied[name] ?? sql`source.${sql.identifier(name)}`,
 	);
+	const missing = sql`FROM json_each(${pairs}) pair JOIN assignment_prompt source ON source.id = pair.key
+		WHERE source.org_id = ${orgId} AND ${when}
+			AND NOT EXISTS (SELECT 1 FROM assignment_prompt made WHERE made.id = pair.value)`;
 	return [
-		db.insert(assignmentPrompt).select(
-			sql`SELECT ${sql.join(values, sql`, `)}
-					FROM json_each(${pairs}) pair JOIN assignment_prompt source ON source.id = pair.key
-					WHERE source.org_id = ${orgId} AND ${when}`,
-		),
-		// Chỉ ghi chủ cho bản sao có thật.
+		// Bản sao đã xóa có thể được tạo lại với đúng mã cũ, nên không để dòng sở
+		// hữu cũ quyết định ai đọc được bản mới.
+		deletedContentOwnerCleanup(db, orgId, "prompt", ...copies.values()),
+		// Ghi chủ trước khi chép: lúc này còn phân biệt được bản sao sắp tạo với bản
+		// đang có, và bản đang có có thể đã được chia sẻ vào kho chung.
 		db.insert(promptOwner).select(
-			sql`SELECT 'prompt', copied.id, ${orgId}, ${owner.userId}, ${owner.classId}, NULL, NULL, cast(unixepoch('subsecond') * 1000 as integer)
-				FROM json_each(${JSON.stringify([...copies.values()])}) made JOIN assignment_prompt copied ON copied.id = made.value`,
+			sql`SELECT 'prompt', pair.value, ${orgId}, ${owner.userId}, ${owner.classId}, NULL, NULL, cast(unixepoch('subsecond') * 1000 as integer)
+				${missing}`,
 		),
+		db
+			.insert(assignmentPrompt)
+			.select(sql`SELECT ${sql.join(values, sql`, `)} ${missing}`),
 	] as const;
 }

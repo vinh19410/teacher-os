@@ -31,7 +31,8 @@ export type PromptOwnerKind = (typeof PROMPT_OWNER_KINDS)[number];
  * - Có dòng, `sharedAt` khác null: đã được đưa vào kho chung.
  *
  * `itemId` không có FK vì trỏ tới nhiều bảng khác nhau; id là UUID nên dòng mồ côi
- * không bao giờ khớp nội dung mới. Khi tài khoản người soạn bị xóa thì
+ * không khớp nội dung mới, trừ bản sao đề trong bộ đề riêng: mã của nó tính ra được
+ * nên nơi chép phải dọn dòng mồ côi trước. Khi tài khoản người soạn bị xóa thì
  * `ownerUserId` về null nhưng dòng còn lại, nên nội dung riêng không tự thành
  * nội dung chung.
  */

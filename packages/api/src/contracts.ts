@@ -2533,6 +2533,17 @@ export type AssignmentTestPartsSet = z.infer<
 	typeof assignmentTestPartsSetSchema
 >;
 
+/** Phản hồi của `PUT /api/assignments/tests/:id/parts`. */
+export interface AssignmentTestPartsSavedResponse {
+	id: string;
+	/**
+	 * Mã các đề thật sự được gắn, cùng thứ tự và số lượng với danh sách đã gửi. Mã
+	 * khác với mã đã gửi khi đề riêng của giáo viên khác được chép lại cho bộ đề:
+	 * lần sửa và lần lưu sau phải dùng mã này.
+	 */
+	promptIds: string[];
+}
+
 export const CLASS_ASSIGNMENT_TARGET_SCOPES = ["class", "selected"] as const;
 export type ClassAssignmentTargetScope =
 	(typeof CLASS_ASSIGNMENT_TARGET_SCOPES)[number];
@@ -3509,6 +3520,29 @@ export interface PrivatePromptsErrorResponse {
 	code: typeof PRIVATE_PROMPTS_CODE;
 	/** Không bao giờ rỗng, xếp theo tên. */
 	privatePrompts: PrivatePromptRef[];
+}
+
+/**
+ * Mã lỗi 403 khi giáo viên đứng lớp giao bộ đề còn chứa đề riêng của giáo viên
+ * khác mà họ không đọc được. `error` là câu hiển thị được, đã nêu các phần cần
+ * thay.
+ */
+export const UNREADABLE_TEST_PARTS_CODE = "UNREADABLE_TEST_PARTS";
+
+export interface UnreadableTestPart {
+	testId: string;
+	testTitle: string;
+	part: string;
+	/** Tên phần như trên màn hình soạn bộ đề, ví dụ "Task 2". */
+	partLabel: string;
+	promptId: string;
+}
+
+export interface UnreadableTestPartsErrorResponse {
+	error: string;
+	code: typeof UNREADABLE_TEST_PARTS_CODE;
+	/** Không bao giờ rỗng, xếp theo tên bộ đề rồi thứ tự phần. */
+	unreadableParts: UnreadableTestPart[];
 }
 
 /** Mã lỗi 409 khi chia sẻ giáo trình mẫu còn gắn tài liệu riêng. */

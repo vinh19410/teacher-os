@@ -207,12 +207,13 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteScopeRule>> = {
 	}),
 
 	// Giao bài cho lớp
+	// Handler chỉ nhận đề đọc được, và khi từ chối thì chỉ ra phần của bộ đề cần thay.
 	"POST /api/classes/:id/assignments": inClass(CLASS_BY_ID, {
-		promptId: "prompt-read",
+		promptId: "handler",
 		studentIds: "student",
 	}),
 	"POST /api/classes/:id/assignments/bulk": inClass(CLASS_BY_ID, {
-		promptIds: "prompt-read",
+		promptIds: "handler",
 		studentIds: "student",
 	}),
 	"PATCH /api/classes/:id/assignments/:assignmentId": inClass({
@@ -362,7 +363,8 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteScopeRule>> = {
 	"DELETE /api/assignments/tests/:id": ownContent({ id: "test-edit" }),
 	"PUT /api/assignments/tests/:id/parts": ownContent(
 		{ id: "test-edit" },
-		{ promptId: "prompt-read" },
+		// Phần đã có trong bộ đề được giữ; handler chỉ nhận thêm đề đọc được.
+		{ promptId: "handler" },
 	),
 
 	// Kho tài liệu

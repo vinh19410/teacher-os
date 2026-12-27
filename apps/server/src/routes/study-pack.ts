@@ -666,11 +666,17 @@ export function studyPackRoutes(deps: {
 			async () => promptIds,
 		);
 		if (denied) return denied;
+		const newPackId = crypto.randomUUID();
 		const promptCopies = owner
-			? await planPrivatePromptCopies(db, ctx.orgId, owner, promptIds)
+			? await planPrivatePromptCopies(
+					db,
+					ctx.orgId,
+					newPackId,
+					owner,
+					promptIds,
+				)
 			: new Map<string, string>();
 
-		const newPackId = crypto.randomUUID();
 		const now = new Date();
 		const clonedItemValues: Array<typeof studyPackItem.$inferInsert> =
 			sourceItems.map((item) => ({

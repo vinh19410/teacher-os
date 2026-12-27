@@ -112,6 +112,8 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../app";
+import { classScopeOf } from "../lib/access/class-scope";
+import { findPromptReadRefusal } from "../lib/access/unreadable-test-parts";
 import type { AiGrader } from "../lib/ai-grading/grader";
 import {
 	createClassAssignment,
@@ -2336,6 +2338,18 @@ export function kernelRoutes(deps: {
 
 	// #208: giao một đề ngân hàng cho lớp — ủy quyền sang class-assignment-service
 	// (atomic db.batch, catch-up ngoài batch cho D1, thông báo sau commit).
+	/** Từ chối khi giáo viên đứng lớp giao đề mà họ không đọc được. */
+	async function refuseUnreadablePrompts(
+		c: Context<Env>,
+		ctx: KernelCtx,
+		promptIds: readonly string[],
+	): Promise<Response | null> {
+		const scope = classScopeOf(ctx);
+		if (!scope) return null;
+		const refusal = await findPromptReadRefusal(deps.getDb(), scope, promptIds);
+		return refusal && c.json(refusal, 403);
+	}
+
 	kernel.post("/classes/:id/assignments", async (c) => {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return unauthorized(c);
@@ -2345,6 +2359,8 @@ export function kernelRoutes(deps: {
 		const body = await readBody(c, classAssignmentCreateSchema);
 		if (!body.ok) return body.response;
 		const input = body.data;
+		const refused = await refuseUnreadablePrompts(c, ctx, [input.promptId]);
+		if (refused) return refused;
 		const classId = c.req.param("id");
 
 		const result = await createClassAssignment(
@@ -2390,6 +2406,8 @@ export function kernelRoutes(deps: {
 		const body = await readBody(c, classAssignmentBulkCreateSchema);
 		if (!body.ok) return body.response;
 		const input = body.data;
+		const refused = await refuseUnreadablePrompts(c, ctx, input.promptIds);
+		if (refused) return refused;
 		const classId = c.req.param("id");
 
 		const result = await createClassAssignmentsBulk(
