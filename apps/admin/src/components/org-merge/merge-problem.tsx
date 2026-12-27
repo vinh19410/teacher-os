@@ -7,6 +7,7 @@ import { useState } from "react";
 import { DifferenceTable } from "./difference-table";
 import {
 	canConfirm,
+	DIFFERENCE_NOTES,
 	differenceExamples,
 	differenceFix,
 	differenceText,
@@ -119,6 +120,9 @@ function ChangedPart({
 							<span className="mt-1 block break-words">
 								{differenceExamples(difference, who)}
 							</span>
+							{DIFFERENCE_NOTES[check] && (
+								<span className="mt-1 block">{DIFFERENCE_NOTES[check]}</span>
+							)}
 						</span>
 					);
 					return (

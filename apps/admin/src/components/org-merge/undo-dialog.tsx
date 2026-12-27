@@ -191,9 +191,10 @@ export function UndoDialog({
 }) {
 	const now = useNow(true);
 	const { report, details } = checked;
-	// Mã phải lấy từ cùng câu trả lời với báo cáo. Lấy từ danh sách thì lần kiểm tra của
-	// một tab khác thế vào, và người bấm đồng ý với một báo cáo họ chưa đọc.
-	const { check } = checked.state;
+	// Mã phải là của chính báo cáo này. `state` được đọc sau báo cáo, nên cả nó lẫn danh
+	// sách đều có thể mang lần kiểm tra của người khác; gửi mã đó là đồng ý với một báo
+	// cáo chưa đọc.
+	const { check } = checked;
 	const inBoth = details.studentsInBothPlaces;
 	// Chỉ báo trước, không chặn: chạy quá lâu thì cả lượt bị bỏ và chưa có gì đổi.
 	const warning =

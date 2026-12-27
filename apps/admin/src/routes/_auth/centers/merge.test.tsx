@@ -9,12 +9,14 @@ import {
 	ORG_MERGE_STEP_MESSAGES,
 	type OrgMergeDifference,
 	type OrgMergeDryRun,
+	type OrgMergeDryRunResponse,
 	type OrgMergeRelease,
 	type OrgMergeSource,
 	type OrgMergeSourceListResponse,
 	type OrgMergeState,
 	type OrgMergeStepErrorCode,
 	type OrgMergeStudentPairCandidate,
+	type OrgMergeUndoCheckResponse,
 	type OrgMergeUndoDetails,
 	type OrgMergeUndoReport,
 	orgMergeNoticesSchema,
@@ -372,13 +374,37 @@ async function openAndCheck() {
 	await seen("Kết quả xem trước");
 }
 
+/** Lần xem trước đạt; `check` là của chính nó, còn `state` được đọc sau. */
+const preview = (
+	state: OrgMergeState,
+	report = dryRun(),
+	studentPairs: OrgMergeStudentPairCandidate[] = [],
+	check: OrgMergeDryRunResponse["check"] = {
+		batchId: state.batchId,
+		expiresAt: state.check?.expiresAt ?? at(0),
+	},
+) => ok(state, { report, studentPairs, check });
+/** Trả lời của lần kiểm tra trước khi hoàn tác; `check` như ở `preview`. */
+const undoChecked = (
+	state: OrgMergeState,
+	{
+		report = undoReport(),
+		details = undoDetails(),
+		check = report.state === "clean" ? state.check : null,
+	}: Partial<
+		Pick<OrgMergeUndoCheckResponse, "report" | "details" | "check">
+	> = {},
+) => ok(state, { report, details, check });
 const planned = (
 	studentPairs: OrgMergeStudentPairCandidate[] = [],
 	report = dryRun(),
-) => ok(mergeState(), { report, studentPairs });
+) => preview(mergeState(), report, studentPairs);
 const blocked =
 	(report: OrgMergeDryRun, studentPairs: OrgMergeStudentPairCandidate[] = []) =>
-	() => ({ status: 200, body: { report, studentPairs, state: null } });
+	() => ({
+		status: 200,
+		body: { report, studentPairs, check: null, state: null },
+	});
 
 /** Trung tâm giữ nguyên giáo viên của lớp, và ghi tiền đã thu bằng cách khác. */
 const CENTER_WAITS =
@@ -1378,7 +1404,7 @@ describe("taking a merge back", () => {
 	it("lists what must be solved first", async () => {
 		merges = [merged()];
 		writeReplies = [
-			ok(merged(), {
+			undoChecked(merged(), {
 				report: undoReport({
 					state: "manual",
 					reasons: [
@@ -1411,7 +1437,7 @@ describe("taking a merge back", () => {
 		});
 		merges = [merged()];
 		writeReplies = [
-			ok(checked, {
+			undoChecked(checked, {
 				report: undoReport({ creditsNotReturned: 5 }),
 				details: undoDetails(),
 			}),
@@ -1443,7 +1469,7 @@ describe("taking a merge back", () => {
 	it("names who studies on both sides and in which classes", async () => {
 		merges = [merged()];
 		writeReplies = [
-			ok(merged(), {
+			undoChecked(merged(), {
 				report: undoReport({
 					state: "manual",
 					reasons: [{ code: "STUDENT_IN_BOTH_PLACES", count: 2 }],
@@ -1481,7 +1507,7 @@ describe("taking a merge back", () => {
 		});
 		merges = [merged()];
 		writeReplies = [
-			ok(checked, {
+			undoChecked(checked, {
 				report: undoReport({
 					tokensNotReturned: 2,
 					historyProfiles: 3,
@@ -1540,7 +1566,7 @@ describe("taking a merge back", () => {
 			});
 			merges = [merged()];
 			writeReplies = [
-				ok(checked, {
+				undoChecked(checked, {
 					report: undoReport({ takeBackLoad }),
 					details: undoDetails(),
 				}),
@@ -1562,7 +1588,9 @@ describe("taking a merge back", () => {
 			actions: ["undo-check"],
 			check: { checkId: "old", expiresAt: at(-1_000) },
 		});
-		writeReplies = [ok(old, { report: undoReport(), details: undoDetails() })];
+		writeReplies = [
+			undoChecked(old, { report: undoReport(), details: undoDetails() }),
+		];
 		renderPage();
 		await seen("Đã đối chiếu xong");
 		await click("Hoàn tác");
@@ -1591,11 +1619,11 @@ describe("two people on the same merge", () => {
 	it("never takes back under a check that somebody else made later", async () => {
 		merges = [merged()];
 		writeReplies = [
-			ok(checkedAs("check-read"), {
+			undoChecked(checkedAs("check-read"), {
 				report: undoReport(),
 				details: undoDetails(),
 			}),
-			ok(checkedAs("check-again"), {
+			undoChecked(checkedAs("check-again"), {
 				report: undoReport({ leavingStudents: 1 }),
 				details: undoDetails({
 					leavingStudents: [
@@ -1633,10 +1661,84 @@ describe("two people on the same merge", () => {
 		});
 	});
 
+	it("never uses the check in the state when it came with another report", async () => {
+		// Người khác kiểm tra xen giữa: báo cáo là của lần này, `state` là của họ.
+		merges = [merged()];
+		writeReplies = [
+			undoChecked(checkedAs("check-of-somebody-else"), {
+				check: { checkId: "check-read", expiresAt: at(9 * MINUTE) },
+			}),
+			undoChecked(checkedAs("check-again")),
+			ok(settling({ phase: "undo-settling", actions: [] })),
+		];
+		renderPage();
+		await seen("Đã đối chiếu xong");
+		await click("Hoàn tác");
+		await vi.waitFor(() =>
+			expect(dialog()?.textContent).toContain("vừa kiểm tra lại ở nơi khác"),
+		);
+		expect(() => button("Hoàn tác", dialog())).toThrow();
+		await click("Kiểm tra lại", dialog());
+		await vi.waitFor(() =>
+			expect(button("Hoàn tác", dialog()).disabled).toBe(false),
+		);
+		await click("Hoàn tác", dialog());
+		await seen("Dữ liệu đã trả về nơi cũ");
+		expect(writes.map(({ path }) => path)).toEqual([
+			"undo-check",
+			"undo-check",
+			"undo",
+		]);
+		expect(writes.at(-1)?.body).toMatchObject({ checkId: "check-again" });
+	});
+
+	it("asks for a new check when its own is no longer the stored one", async () => {
+		const stale = merged({ actions: ["undo-check", "undo"] });
+		merges = [merged()];
+		writeReplies = [
+			undoChecked(stale, {
+				check: { checkId: "check-read", expiresAt: at(9 * MINUTE) },
+			}),
+		];
+		renderPage();
+		await seen("Đã đối chiếu xong");
+		await click("Hoàn tác");
+		await vi.waitFor(() =>
+			expect(dialog()?.textContent).toContain("Trả dữ liệu về"),
+		);
+		// Trạng thái không có lần kiểm tra nào: của mình đã bị bỏ, phải kiểm lại.
+		expect(() => button("Hoàn tác", dialog())).toThrow();
+		expect(button("Kiểm tra lại", dialog()).disabled).toBe(false);
+	});
+
+	it("merges the batch of the preview on screen and trusts its expiry", async () => {
+		const own = { batchId: "batch-own", expiresAt: at(9 * MINUTE) };
+		writeReplies = [
+			preview(
+				mergeState({
+					batchId: "batch-own",
+					check: { checkId: "x", expiresAt: at(-1) },
+				}),
+				dryRun(),
+				[],
+				own,
+			),
+			ok(settling({ batchId: "batch-own" })),
+		];
+		await openAndCheck();
+		await click("Gộp vào trung tâm…");
+		await click("Gộp vào trung tâm", dialog());
+		await seen("Cô Một đang chỉ xem được");
+		expect(writes.at(-1)).toEqual({
+			path: "apply",
+			body: { batchId: "batch-own" },
+		});
+	});
+
 	it("offers nothing in the open dialog once somebody else has taken it back", async () => {
 		merges = [merged()];
 		writeReplies = [
-			ok(checkedAs("check-read"), {
+			undoChecked(checkedAs("check-read"), {
 				report: undoReport(),
 				details: undoDetails(),
 			}),
@@ -1739,7 +1841,7 @@ describe("two people on the same merge", () => {
 		});
 		merges = [merged()];
 		writeReplies = [
-			ok(checked, { report: undoReport(), details: undoDetails() }),
+			undoChecked(checked, { report: undoReport(), details: undoDetails() }),
 			refuse("CHECK_REPLACED", checked),
 		];
 		renderPage();
@@ -1758,10 +1860,7 @@ describe("two people on the same merge", () => {
 		const short = mergeState({
 			check: { checkId: "check-secret-1", expiresAt: at(1_500) },
 		});
-		writeReplies = [
-			ok(short, { report: dryRun(), studentPairs: [] }),
-			planned(),
-		];
+		writeReplies = [preview(short), planned()];
 		await openAndCheck();
 		await click("Gộp vào trung tâm…");
 		await vi.waitFor(
@@ -1970,7 +2069,7 @@ describe("two teachers of the same name", () => {
 	it("names the address before taking back", async () => {
 		merges = [merged()];
 		writeReplies = [
-			ok(
+			undoChecked(
 				merged({
 					actions: ["undo-check", "undo"],
 					check: { checkId: "check-secret-u", expiresAt: at(9 * MINUTE) },
@@ -2043,6 +2142,41 @@ describe("what was wrong before a release", () => {
 });
 
 describe("confirming differences", () => {
+	it("explains a changed package, and leaves a lost one to support", async () => {
+		const packages = {
+			...mayAccept("packages:changed", 1),
+			direction: "changed" as const,
+			examples: ["Lan (Lớp Sáng)"],
+		};
+		merges = [toVerify()];
+		writeReplies = [
+			refuse("VERIFICATION_FAILED", toVerify(), { differences: [packages] }),
+			refuse("VERIFICATION_FAILED", toVerify(), {
+				differences: [
+					{ check: "packages:changed", rows: 1, direction: "changed" },
+					{ check: "rows:session_package", rows: 1, direction: "fewer" },
+					{ check: "bank:sourceLink", rows: 1, direction: "changed" },
+				],
+			}),
+		];
+		renderPage();
+		await seen("Cần hoàn tất");
+		await click("Hoàn tất");
+		await vi.waitFor(() => expect(cardOf("merge-changed")).toBeTruthy());
+		const changed = cardOf("merge-changed").textContent;
+		expect(changed).toContain("Giá hoặc số buổi trong gói học");
+		expect(changed).toMatch(/tự chỉnh số buổi khi thêm hoặc xóa buổi học/);
+		expect(changed).toContain("Gồm: Lan (Lớp Sáng).");
+		await tickAll();
+		await click("Xác nhận và hoàn tất");
+		await vi.waitFor(() => expect(cardOf("merge-damaged")).toBeTruthy());
+		expect(cardOf("merge-changed")).toBeNull();
+		const damaged = cardOf("merge-damaged").textContent;
+		expect(damaged).toContain("Gói học của học viên đang ghi danh");
+		expect(damaged).toContain("bộ phận kỹ thuật");
+		expect(damaged).not.toContain("Chỗ lệch khác");
+	});
+
 	it("names rows to ask about, and what to ask when they are gone", async () => {
 		merges = [toVerify()];
 		writeReplies = [
@@ -2152,7 +2286,7 @@ describe("where the keyboard goes", () => {
 			}),
 		];
 		writeReplies = [
-			ok(merges[0] as OrgMergeState, {
+			undoChecked(merges[0] as OrgMergeState, {
 				report: undoReport(),
 				details: undoDetails(),
 			}),
@@ -2170,7 +2304,7 @@ describe("where the keyboard goes", () => {
 	it("goes back to the card when the take-back dialog is closed", async () => {
 		merges = [merged()];
 		writeReplies = [
-			ok(merged(), {
+			undoChecked(merged(), {
 				report: undoReport({ state: "manual" }),
 				details: undoDetails(),
 			}),

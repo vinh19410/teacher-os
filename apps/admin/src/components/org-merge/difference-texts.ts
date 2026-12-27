@@ -100,6 +100,10 @@ const CHECKS: Record<string, Text> = {
 		"mục",
 	],
 	"people:ownersLost": ["Nội dung riêng mất dấu giữ riêng", "mục"],
+	"packages:changed": [
+		"Gói học của học viên đang ghi danh đã mất, hoặc có giá hay số buổi khác lúc vừa chuyển",
+		"lượt học",
+	],
 	"bank:sourceLink": ["Liên kết ngân hàng ở nơi cũ chưa đúng", "chỗ"],
 	"bank:formerAccounts": [
 		"Số tài khoản cũ của giáo viên nằm sai nơi",
@@ -112,6 +116,10 @@ const EDITED: Record<string, Text> = {
 	"bank:sourceLink": [
 		"Liên kết ngân hàng của giáo viên khác lúc trước khi gộp",
 		"chỗ",
+	],
+	"packages:changed": [
+		"Giá hoặc số buổi trong gói học khác lúc vừa chuyển",
+		"lượt học",
 	],
 };
 
@@ -139,6 +147,7 @@ const NEVER_CONFIRMED: ReadonlySet<string> = new Set([
 const CONFIRMABLE: ReadonlySet<string> = new Set([
 	"students:active",
 	"surveys:enabled-rules",
+	"packages:changed",
 	"bank:sourceLink",
 ]);
 
@@ -160,6 +169,12 @@ export function canConfirm({
 		knownTableLabel(table) !== undefined
 	);
 }
+
+/** Có thể chỉ là hệ quả của việc bình thường; nói ra để khỏi đi tìm lỗi không có. */
+export const DIFFERENCE_NOTES: Record<string, string> = {
+	"packages:changed":
+		"Ứng dụng tự chỉnh số buổi khi thêm hoặc xóa buổi học, nên có thể chỉ do lịch học vừa đổi. Nếu không ai đổi lịch, hãy hỏi về giá.",
+};
 
 /**
  * Để biết phải hỏi ai về chuyện gì. Dòng đã xóa thì không còn tên để đọc, nên nói ra

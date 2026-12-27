@@ -183,7 +183,7 @@ export function NewMerge({
 	const [unknownBefore] = useState(known === undefined);
 	const [plan, setPlan] = useState<CheckedPlan | null>(null);
 	const [confirming, setConfirming] = useState(false);
-	const now = useNow(plan?.state != null);
+	const now = useNow(plan?.check != null);
 	const resultRef = useRef<HTMLDivElement>(null);
 	const unverified = control.merges.find(
 		(merge) =>
@@ -214,9 +214,9 @@ export function NewMerge({
 			return;
 		}
 		// Cặp không còn trong danh sách mới thì cũng không còn được duyệt.
-		const { studentPairs, state } = result.answer;
+		const { studentPairs, check: own } = result.answer;
 		const listed = new Set(studentPairs.map(pairKey));
-		if (state) control.approvedPairs.current.set(state.batchId, pairs);
+		if (own) control.approvedPairs.current.set(own.batchId, pairs);
 		setApproved(new Set([...sent].filter((key) => listed.has(key))));
 		setPlan({
 			...result.answer,
@@ -262,17 +262,16 @@ export function NewMerge({
 		});
 	};
 
-	const apply = async (state: OrgMergeState) => {
-		const result = await control.run(
-			`apply:${state.batchId}`,
-			state.batchId,
-			() => runMergeStep("apply", state.batchId),
+	/** `batchId` là của đúng lần xem trước đang hiện, không lấy từ `state`. */
+	const apply = async (batchId: string) => {
+		const result = await control.run(`apply:${batchId}`, batchId, () =>
+			runMergeStep("apply", batchId),
 		);
 		if (!result) return;
 		setConfirming(false);
 		if (result.answer) {
 			toast.success("Dữ liệu đã chuyển. Còn bước Hoàn tất sau vài phút.");
-			onOpenMerge(state.batchId);
+			onOpenMerge(batchId);
 			return;
 		}
 		control.land(null);
@@ -282,16 +281,16 @@ export function NewMerge({
 		if (code === "BLOCKED" && mergeReport) {
 			setPlan(
 				(current) =>
-					current && { ...current, report: mergeReport, state: null },
+					current && { ...current, report: mergeReport, check: null },
 			);
 		} else if (code === "DATA_CHANGED" || code === "CHECK_EXPIRED") {
-			setPlan((current) => current && { ...current, state: null });
+			setPlan((current) => current && { ...current, check: null });
 		} else if (
 			code === "CHECK_REPLACED" ||
 			(code === "WRONG_PHASE" && phase === "cancelled")
 		) {
 			control.showProblem({ ...result.problem, message: REPLACED });
-			setPlan((current) => current && { ...current, state: null });
+			setPlan((current) => current && { ...current, check: null });
 		} else {
 			onClose();
 		}
@@ -303,14 +302,15 @@ export function NewMerge({
 			(pair) => pair.required && !approved.has(pairKey(pair)),
 		).length ?? 0;
 	const tooManyPairs = approved.size > ORG_MERGE_STUDENT_PAIRS_MAX;
-	const expiresAt = plan?.state?.check?.expiresAt;
+	const expiresAt = plan?.check?.expiresAt;
 	const expired = expiresAt !== undefined && Date.parse(expiresAt) <= now;
 	const replaced = control.merges.some(
 		({ batchId, phase }) =>
-			batchId === plan?.state?.batchId && phase === "cancelled",
+			batchId === plan?.check?.batchId && phase === "cancelled",
 	);
 	const ready =
-		plan?.state?.actions.includes("apply") === true &&
+		plan?.check != null &&
+		plan.state?.actions.includes("apply") === true &&
 		!expired &&
 		!replaced &&
 		!pairsChanged;
@@ -532,7 +532,7 @@ export function NewMerge({
 						// Nút đã mở hộp thoại không còn nữa.
 						if (!ready) resultRef.current?.focus();
 					}}
-					onConfirm={() => plan.state && void apply(plan.state)}
+					onConfirm={() => plan.check && void apply(plan.check.batchId)}
 				/>
 			)}
 		</div>
