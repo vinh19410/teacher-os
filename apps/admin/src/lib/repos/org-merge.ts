@@ -7,6 +7,7 @@ import type {
 	OrgMergeDryRunResponse,
 	OrgMergeFinishRequest,
 	OrgMergeListResponse,
+	OrgMergeReleaseRequest,
 	OrgMergeSourceListResponse,
 	OrgMergeState,
 	OrgMergeStepErrorCode,
@@ -75,9 +76,15 @@ export const dryRunMerge = (input: OrgMergeDryRunRequest) =>
 	post<OrgMergeDryRunResponse>("dry-run", input);
 
 export const runMergeStep = (
-	step: Extract<OrgMergeAction, "apply" | "cancel">,
+	step: Extract<OrgMergeAction, "apply" | "cancel" | "resume">,
 	batchId: string,
 ) => post<OrgMergeStepResponse>(step, { batchId });
+
+/** Mở khóa cho giáo viên mà chưa đối chiếu; `reason` không được ghi ra log. */
+export const releaseMerge = (batchId: string, reason: string) => {
+	const input: OrgMergeReleaseRequest = { batchId, reason: reason.trim() };
+	return post<OrgMergeStepResponse>("release", input);
+};
 
 /** Phần của một chỗ lệch được gửi lại khi xác nhận nó; `seen` không để hiện hay ghi log. */
 const acceptanceOf = ({

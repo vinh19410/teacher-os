@@ -42,12 +42,14 @@ function TaskItem({
 	count,
 	unit,
 	solution,
+	action,
 }: {
 	message: string;
 	count: number;
 	/** Nói rõ con số là gì khi nó không phải số chỗ phải xử lý. */
 	unit?: (count: string) => string;
 	solution: string;
+	action?: ReactNode;
 }) {
 	return (
 		<li className="rounded-lg border bg-card px-3 py-2.5 text-sm">
@@ -64,14 +66,18 @@ function TaskItem({
 				<span className="font-medium text-foreground">Cách xử lý:</span>{" "}
 				{solution}
 			</p>
+			{action && <div className="mt-2">{action}</div>}
 		</li>
 	);
 }
 
 export function BlockerList({
 	blockers,
+	actions = {},
 }: {
 	blockers: OrgMergeDryRun["blockers"];
+	/** Nút dẫn thẳng tới chỗ xử lý, cho lý do nào có chỗ đó. */
+	actions?: Partial<Record<OrgMergeBlockerCode, ReactNode>>;
 }) {
 	return (
 		<ul className="flex flex-col gap-2" data-testid="merge-blockers">
@@ -86,6 +92,7 @@ export function BlockerList({
 							: undefined
 					}
 					solution={BLOCKER_SOLUTIONS[code]}
+					action={actions[code]}
 				/>
 			))}
 		</ul>

@@ -27,6 +27,7 @@ import {
 	MergeSummary,
 	ReferenceTable,
 } from "./merge-details";
+import { isReleased } from "./merge-phase";
 import { ProblemPanel } from "./merge-problem";
 import { type MergeControl, useNow } from "./use-merge-control";
 
@@ -291,11 +292,14 @@ export function NewMerge({
 	initial,
 	control,
 	onClose,
+	onOpenMerge,
 }: {
 	/** Lần gộp đã xem trước cần mở lại; xem trước ngay khi vào. */
 	initial: OrgMergeState | null;
 	control: MergeControl;
 	onClose: () => void;
+	/** Về danh sách, tới đúng một lần gộp. */
+	onOpenMerge: (batchId: string) => void;
 }) {
 	const sources = useQuery(mergeSourcesQueryOptions());
 	const centers = useQuery(centersQueryOptions());
@@ -308,6 +312,12 @@ export function NewMerge({
 	const [confirming, setConfirming] = useState(false);
 	const now = useNow(plan?.state != null);
 	const resultRef = useRef<HTMLDivElement>(null);
+	const unverified = control.merges.find(
+		(merge) =>
+			isReleased(merge) &&
+			(merge.sourceOrgId === choice.sourceOrgId ||
+				merge.targetOrgId === choice.targetOrgId),
+	);
 	const checking = control.running === "dry-run";
 	const applying = control.running?.startsWith("apply:") ?? false;
 
@@ -495,7 +505,22 @@ export function NewMerge({
 					{blockerCount > 0 && (
 						<section className="flex flex-col gap-3">
 							<h3 className="font-semibold text-sm">Việc cần xử lý trước</h3>
-							<BlockerList blockers={plan.report.blockers} />
+							<BlockerList
+								blockers={plan.report.blockers}
+								actions={{
+									RELEASED_MERGE_UNVERIFIED: unverified && (
+										<Button
+											variant="outline"
+											size="sm"
+											disabled={control.running !== null}
+											className="min-h-11 sm:min-h-8"
+											onClick={() => onOpenMerge(unverified.batchId)}
+										>
+											Mở lần gộp cần đối chiếu
+										</Button>
+									),
+								}}
+							/>
 							<ReferenceTable report={plan.report} />
 						</section>
 					)}

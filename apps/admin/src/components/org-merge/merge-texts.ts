@@ -30,6 +30,8 @@ export const BLOCKER_SOLUTIONS: Record<OrgMergeBlockerCode, string> = {
 		"Mở mục Trung tâm, vào trung tâm đích rồi đặt nó làm nơi nhận mặc định.",
 	TARGET_PLACEMENT_TEST_MISSING:
 		"Chủ trung tâm đích soạn và phát hành bài kiểm tra đầu vào, rồi bạn xem trước lại.",
+	RELEASED_MERGE_UNVERIFIED:
+		"Quay lại danh sách, tìm lần gộp có nhãn «Chưa đối chiếu» của giáo viên hoặc trung tâm này, bấm Khóa lại để đối chiếu rồi làm tới Hoàn tất.",
 	TARGET_BANK_NOT_LINKED:
 		"Chủ trung tâm đích mở Hồ sơ và liên kết tài khoản ngân hàng nhận học phí.",
 	BANK_ACCOUNT_SHARED: `Hai nơi đang khai cùng một số tài khoản. ${ASK_SUPPORT}`,

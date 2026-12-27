@@ -27,17 +27,31 @@ export function AdminOrgMergeRoute() {
 	const open = merges.filter((merge) => !isPastMerge(merge));
 	const past = merges.filter(isPastMerge);
 
+	const cards = useRef(new Map<string, HTMLLIElement>());
+	/** Lần gộp cần nhảy tới khi danh sách hiện lại. */
+	const opening = useRef<string | null>(null);
+
 	// Đổi giữa danh sách và phần chuẩn bị thì phần vừa bấm biến mất, nên đưa tiêu
-	// điểm về đầu trang thay vì để nó rơi ra ngoài.
+	// điểm về đầu trang, hoặc tới lần gộp vừa được mở, thay vì để nó rơi ra ngoài.
 	const shown = useRef(preparing);
 	useEffect(() => {
 		if (shown.current === preparing) return;
 		shown.current = preparing;
-		headingRef.current?.focus();
+		const card = opening.current && cards.current.get(opening.current);
+		opening.current = null;
+		(card || headingRef.current)?.focus();
 	}, [preparing]);
 
 	const card = (merge: OrgMergeState) => (
-		<li key={merge.batchId}>
+		<li
+			key={merge.batchId}
+			ref={(element) => {
+				if (element) cards.current.set(merge.batchId, element);
+				else cards.current.delete(merge.batchId);
+			}}
+			tabIndex={-1}
+			className="rounded-xl outline-none focus-visible:shadow-[var(--focus-ring)]"
+		>
 			<MergeCard
 				merge={merge}
 				control={control}
@@ -101,6 +115,11 @@ export function AdminOrgMergeRoute() {
 					initial={preparing.initial}
 					control={control}
 					onClose={() => setPreparing(null)}
+					onOpenMerge={(batchId) => {
+						control.clearProblem();
+						opening.current = batchId;
+						setPreparing(null);
+					}}
 				/>
 			) : (
 				<QuerySection

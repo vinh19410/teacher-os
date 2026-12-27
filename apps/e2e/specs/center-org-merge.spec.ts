@@ -132,10 +132,10 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 				sql: "INSERT INTO org_event (id, org_id, title, date, start_time, end_time, created_by_user_id) VALUES (?, ?, 'Họp phụ huynh', '2027-01-10', '09:00', '10:00', ?)",
 				args: [id, sourceOrgId, teacherId],
 			})),
-			{
+			...[invoiceId, crypto.randomUUID()].map((id) => ({
 				sql: "INSERT INTO invoice (id, org_id, student_id, enrollment_id, amount, type) SELECT ?, org_id, student_id, id, 900000, 'Học phí' FROM enrollment WHERE student_id = ?",
-				args: [invoiceId, studentId],
-			},
+				args: [id, studentId],
+			})),
 			{
 				sql: "INSERT INTO mcp_token (id, org_id, user_id, name, token_prefix, token_hash) VALUES (?, ?, ?, 'Claude', 'e2e', ?)",
 				args: [
@@ -196,39 +196,127 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		await expect(feedback).toHaveValue(comment);
 		await checkViewports(teacher, "write-refused");
 
-		// Trong lúc chờ, trung tâm xóa một sự kiện vừa chuyển sang và đánh dấu tay
-		// một hóa đơn là đã thu.
-		const setInvoice = (status: string) =>
-			writeDb([
-				{
-					sql: "UPDATE invoice SET status = ? WHERE id = ?",
-					args: [status, invoiceId],
-				},
-			]);
+		// Trong lúc chờ, trung tâm xóa một sự kiện vừa chuyển sang. Một hóa đơn mang dấu
+		// đã thu mà chưa có khoản thu nào; tiền của nó đã vào ngân hàng nhưng chưa gán.
+		const transferId = crypto.randomUUID();
 		await writeDb([
 			{ sql: "DELETE FROM org_event WHERE id = ?", args: [deletedEventId] },
+			{
+				sql: "UPDATE invoice SET status = 'paid' WHERE id = ?",
+				args: [invoiceId],
+			},
+			{
+				sql: "INSERT INTO payment_transaction (id, org_id, provider, provider_txn_id, bank_account_xid, amount, content, transaction_date, match_status, unmatched_reason) VALUES (?, ?, 'sepay', ?, '', 900000, 'CHUYEN TIEN HOC', '2026-12-27 09:00:00', 'unmatched', 'no_code')",
+				args: [transferId, targetOrgId, transferId],
+			},
 		]);
-		await setInvoice("paid");
-		const second = await finishElsewhere(
+		const reason = "Còn hóa đơn chưa rõ khoản thu, giáo viên có lớp tối nay.";
+		const releasing = await finishElsewhere(
 			browser,
 			request,
 			"merge-to-verify",
+			/Đã mở khóa cho giáo viên/,
+			async (page) => {
+				const card = page.getByTestId("locked-merge");
+				const damaged = card.getByTestId("merge-damaged");
+				await expect(damaged).toContainText("1 hóa đơn");
+				await expect(damaged).toContainText("mục Giao dịch chưa khớp");
+				await expect(
+					card.getByTestId("merge-changed").getByRole("checkbox"),
+				).toHaveCount(0);
+				await checkViewports(page, "merge-paid-while-waiting");
+				await card
+					.getByRole("button", { name: "Mở khóa khi chưa đối chiếu…" })
+					.click();
+				const dialog = page.getByRole("dialog");
+				await expect(dialog).toContainText("Dữ liệu CHƯA được đối chiếu");
+				const confirm = dialog.getByRole("button", {
+					name: "Mở khóa, chưa đối chiếu",
+				});
+				await confirm.click();
+				await expect(dialog.getByLabel(/Lý do/)).toBeFocused();
+				await expect(dialog).toContainText("Viết ít nhất 10 ký tự");
+				await dialog.getByLabel(/Lý do/).fill(reason);
+				await checkViewports(page, "merge-release-confirm");
+				await confirm.click();
+			},
+		);
+		const open = releasing.getByTestId("merge-card").filter({
+			hasText: teacherName,
+		});
+		await expect(open).toContainText("Chưa đối chiếu");
+		await expect(open.getByTestId("merge-release")).toContainText(reason);
+		await expect(open.getByTestId("merge-release")).toContainText(
+			/Hoàn tất lúc .*: đối chiếu thấy chỗ lệch/,
+		);
+		await checkViewports(releasing, "merge-released");
+
+		// Cùng trang đang mở dở: bấm lại là lưu được, tải lại vẫn còn.
+		await teacher.getByTestId("save-draft").click();
+		await expect(teacher.getByTestId("grade-saved")).toBeVisible();
+		await teacher.reload();
+		await expect(feedback).toHaveValue(comment);
+
+		// Chưa đối chiếu xong thì trung tâm này chưa nhận giáo viên khác.
+		const otherTeacher = unique("Cô Mai");
+		await signedInPage(browser, request, {
+			role: "teacher",
+			orgId: await seedMergeSource(unique("Lớp riêng")),
+			memberRole: "teacher",
+			name: otherTeacher,
+		});
+		await releasing.getByRole("button", { name: "Gộp một giáo viên" }).click();
+		await releasing.getByRole("radio", { name: otherTeacher }).check();
+		await releasing.getByLabel("Trung tâm nhận").selectOption(targetOrgId);
+		await releasing
+			.getByRole("button", { name: "Xem trước", exact: true })
+			.click();
+		await expect(releasing.getByTestId("merge-blockers")).toContainText(
+			"đã mở khóa mà chưa đối chiếu",
+		);
+		await checkViewports(releasing, "merge-blocked-by-release");
+		await releasing
+			.getByRole("button", { name: "Mở lần gộp cần đối chiếu" })
+			.click();
+		await expect(releasing.locator("li:focus")).toContainText(teacherName);
+
+		// Chủ trung tâm gán khoản tiền vào hóa đơn, đúng như cách xử lý đã hiện.
+		await owner.goto(`${CENTER_BASE_URL}/tuition`);
+		await owner
+			.getByLabel("Chọn hóa đơn để gán")
+			.selectOption({ value: invoiceId });
+		await owner.getByRole("button", { name: "Gán", exact: true }).click();
+		await expect(
+			owner.getByText("Không có giao dịch nào chờ xử lý."),
+		).toBeVisible();
+
+		await open.getByRole("button", { name: "Khóa lại để đối chiếu…" }).click();
+		const resume = releasing.getByRole("dialog");
+		await expect(resume).toContainText("Giờ chờ chạy lại từ đầu");
+		await checkViewports(releasing, "merge-resume-confirm");
+		await resume.getByRole("button", { name: "Khóa lại" }).click();
+		await expect(
+			releasing.getByTestId("locked-merge").getByTestId("merge-countdown"),
+		).toHaveText(/^5:\d\d$/);
+		await teacher.getByTestId("save-draft").click();
+		await expect(
+			teacher.getByText(/Tài khoản của bạn đang được chuyển/).first(),
+		).toBeVisible();
+		await releasing.context().close();
+
+		const second = await finishElsewhere(
+			browser,
+			request,
+			"merge-resumed",
 			/Đã gộp xong/,
 			async (page) => {
 				const card = page.getByTestId("locked-merge");
 				const changed = card.getByTestId("merge-changed");
-				const damaged = card.getByTestId("merge-damaged");
-				await expect(damaged).toContainText("1 hóa đơn");
-				await expect(damaged).toContainText("về chưa thu");
-				await expect(changed.getByRole("checkbox")).toHaveCount(0);
-				await checkViewports(page, "merge-paid-while-waiting");
-				await setInvoice("unpaid");
-				await card.getByRole("button", { name: "Hoàn tất" }).click();
-				await expect(damaged).toHaveCount(0);
 				await expect(changed).toContainText(
 					"Số dòng khác lúc vừa chuyển: Sự kiện trên lịch",
 				);
 				await expect(changed).toContainText("mất 1 dòng");
+				await expect(card.getByTestId("merge-damaged")).toHaveCount(0);
 				const accept = changed.getByRole("button", {
 					name: "Xác nhận và hoàn tất",
 				});
@@ -244,11 +332,6 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		await expect(merged).toContainText("Đã gộp");
 		await checkViewports(second, "merge-done");
 
-		// Cùng trang đang mở dở: bấm lại là lưu được, tải lại vẫn còn.
-		await teacher.getByTestId("save-draft").click();
-		await expect(teacher.getByTestId("grade-saved")).toBeVisible();
-		await teacher.reload();
-		await expect(feedback).toHaveValue(comment);
 		await owner.goto(`${CENTER_BASE_URL}/classes`);
 		await expect(owner.getByText(className).first()).toBeVisible();
 

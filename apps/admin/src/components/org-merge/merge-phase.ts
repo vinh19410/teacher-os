@@ -76,6 +76,20 @@ const PHASES: Record<OrgMergePhase, PhaseView> = {
 		happened: "Dữ liệu đã trả về nơi cũ, chưa đối chiếu.",
 		next: "Bấm Hoàn tất ngay để đối chiếu và mở khóa cho giáo viên. Bước này chạy nhiều đợt; dừng giữa chừng thì bấm lại, hệ thống làm tiếp từ chỗ đang dở.",
 	},
+	released: {
+		tone: "warn",
+		chip: "Chưa đối chiếu",
+		happened:
+			"Dữ liệu đã chuyển sang trung tâm và giáo viên lưu lại được, nhưng chưa ai đối chiếu. Lần gộp này còn dở.",
+		next: "Tìm ra vì sao Hoàn tất không qua được, hẹn giờ với giáo viên rồi khóa lại để đối chiếu.",
+	},
+	"undo-released": {
+		tone: "warn",
+		chip: "Chưa đối chiếu",
+		happened:
+			"Dữ liệu đã trả về nơi cũ và giáo viên lưu lại được, nhưng chưa ai đối chiếu. Lần hoàn tác này còn dở.",
+		next: "Tìm ra vì sao Hoàn tất không qua được, hẹn giờ với giáo viên rồi khóa lại để đối chiếu.",
+	},
 	undone: {
 		tone: "muted",
 		chip: "Đã hoàn tác",
@@ -98,7 +112,12 @@ export const UNDONE_LIMITS: {
 	phases: ReadonlySet<OrgMergePhase>;
 	items: string[];
 } = {
-	phases: new Set(["undo-settling", "undo-to-verify", "undone"]),
+	phases: new Set([
+		"undo-settling",
+		"undo-to-verify",
+		"undo-released",
+		"undone",
+	]),
 	items: [
 		"Kết nối ứng dụng AI (MCP) của giáo viên vẫn tắt. Giáo viên có dùng thì phải tạo kết nối mới.",
 		"Mã QR học phí đã gửi trong thời gian gộp dẫn về tài khoản của trung tâm. Hóa đơn chưa thu đủ cần gửi mã QR mới.",
@@ -110,11 +129,20 @@ export const UNDONE_LIMITS: {
 export const CENTER_WAIT_PHASES: ReadonlySet<OrgMergePhase> = new Set([
 	"settling",
 	"to-verify",
+	"released",
 ]);
 
-/** Việc người của trung tâm nên để yên cho tới khi Hoàn tất. */
+/** Điều người của trung tâm cần biết cho tới khi Hoàn tất. */
 export const CENTER_WAIT_NOTE =
-	"Nhắc trung tâm: cho tới khi bạn bấm Hoàn tất, đừng đánh dấu đã thu, sửa hay hủy hóa đơn của các lớp vừa chuyển, và đừng đổi giáo viên của các lớp đó. Những thay đổi này có thể làm Hoàn tất dừng lại.";
+	"Nhắc trung tâm: cho tới khi Hoàn tất xong, đừng đổi giáo viên của các lớp vừa chuyển, vì việc đó làm Hoàn tất dừng lại. Nút Đã nhận trên hóa đơn cũng tạm không dùng được; tiền đã thu thì ghi bằng nút Thu ở trang Công nợ.";
+
+/** Dữ liệu đã chuyển, giáo viên đã được mở khóa, nhưng chưa đối chiếu. */
+export const isReleased = ({ phase }: OrgMergeState): boolean =>
+	phase === "released" || phase === "undo-released";
+
+/** Đang ở phần hoàn tác: dữ liệu đã hoặc sắp về nơi cũ. */
+export const isTakingBack = (phase: OrgMergePhase): boolean =>
+	phase.startsWith("undo");
 
 export const phaseView = (phase: OrgMergePhase): PhaseView => PHASES[phase];
 
@@ -166,6 +194,10 @@ export function actionLabel(
 			return "Gộp tiếp";
 		case "finish":
 			return "Hoàn tất";
+		case "release":
+			return "Mở khóa khi chưa đối chiếu…";
+		case "resume":
+			return "Khóa lại để đối chiếu…";
 		case "cancel":
 			return phase === "undo-interrupted" ? "Thôi hoàn tác" : "Hủy lần gộp";
 		case "undo-check":

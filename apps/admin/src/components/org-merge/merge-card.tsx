@@ -18,6 +18,7 @@ import { cn } from "@/lib/cn";
 import {
 	checkMergeUndo,
 	finishMerge,
+	releaseMerge,
 	runMergeStep,
 	undoMerge,
 } from "@/lib/repos/org-merge";
@@ -27,11 +28,14 @@ import {
 	CENTER_WAIT_NOTE,
 	CENTER_WAIT_PHASES,
 	formatCountdown,
+	isReleased,
+	isTakingBack,
 	mergeWait,
 	phaseView,
 	UNDONE_LIMITS,
 } from "./merge-phase";
 import { ProblemPanel } from "./merge-problem";
+import { ReleaseDialog, ReleasePanel, ResumeDialog } from "./release-steps";
 import { UndoDialog } from "./undo-dialog";
 import {
 	type MergeControl,
@@ -112,7 +116,11 @@ export function MergeCard({
 	const [undoCheck, setUndoCheck] = useState<OrgMergeUndoCheckResponse | null>(
 		null,
 	);
-	const [confirming, setConfirming] = useState<"apply" | "cancel" | null>(null);
+	const [confirming, setConfirming] = useState<
+		"apply" | "cancel" | "release" | "resume" | null
+	>(null);
+	// Bước bị từ chối thì lý do đã gõ vẫn còn khi mở lại hộp thoại.
+	const [reason, setReason] = useState("");
 	const view = phaseView(phase);
 	const wait = mergeWait(merge, now);
 	const busy = control.running !== null;
@@ -156,6 +164,25 @@ export function MergeCard({
 			toast.success("Đã hủy lần gộp.");
 		}
 	};
+	const release = async () => {
+		const result = await control.run(`release:${batchId}`, batchId, () =>
+			releaseMerge(batchId, reason),
+		);
+		setConfirming(null);
+		if (!result?.answer) return;
+		setReason("");
+		toast.warning("Đã mở khóa cho giáo viên. Dữ liệu chưa được đối chiếu.", {
+			description: "Lần này vẫn còn dở. Nhớ quay lại khóa lại và đối chiếu.",
+		});
+	};
+	const resume = async () => {
+		const result = await control.run(`resume:${batchId}`, batchId, () =>
+			runMergeStep("resume", batchId),
+		);
+		setConfirming(null);
+		if (!result?.answer) return;
+		toast.info("Đã khóa lại. Hết giờ chờ, quay lại bấm Hoàn tất.");
+	};
 	const checkUndo = async () => {
 		const result = await control.run(`undo-check:${batchId}`, batchId, () =>
 			checkMergeUndo(batchId),
@@ -174,10 +201,14 @@ export function MergeCard({
 		cancel: () => setConfirming("cancel"),
 		finish: () => void step("finish"),
 		"undo-check": () => void checkUndo(),
+		release: () => setConfirming("release"),
+		resume: () => setConfirming("resume"),
 	};
 	// Lần đã xem trước được mở lại để đọc số liệu rồi mới xác nhận; còn `undo` chỉ
 	// có trong hộp thoại, cạnh kết quả vừa kiểm.
-	const shown = (["finish", "apply", "undo-check", "cancel"] as const).filter(
+	const shown = (
+		["finish", "resume", "apply", "undo-check", "cancel"] as const
+	).filter(
 		(action) =>
 			actions.includes(action) &&
 			!(action === "apply" && RECHECK_PHASES.has(phase)),
@@ -196,6 +227,7 @@ export function MergeCard({
 			className={cn(
 				"flex flex-col gap-4 p-5",
 				teacherLocked && "border-2 border-destructive/60",
+				isReleased(merge) && "border-2 border-warn/60",
 			)}
 			data-testid={teacherLocked ? "locked-merge" : "merge-card"}
 		>
@@ -243,6 +275,8 @@ export function MergeCard({
 				)}
 			</div>
 
+			{merge.release && <ReleasePanel release={merge.release} />}
+
 			{wait && (
 				<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
 					{wait.due ? (
@@ -276,7 +310,7 @@ export function MergeCard({
 				<ProblemPanel
 					problem={problem}
 					control={control}
-					canTakeBack={actions.includes("undo-check")}
+					takenBack={isTakingBack(phase)}
 					onAccept={
 						actions.includes("finish")
 							? (differences) => void step("finish", differences)
@@ -305,7 +339,9 @@ export function MergeCard({
 						<Button
 							key={action}
 							variant={
-								(action === "finish" && !awaitsAccept) || action === "apply"
+								(action === "finish" && !awaitsAccept) ||
+								action === "apply" ||
+								action === "resume"
 									? "default"
 									: "outline"
 							}
@@ -321,6 +357,46 @@ export function MergeCard({
 				</div>
 			)}
 
+			{actions.includes("release") && (
+				<div className="flex flex-col items-start gap-2 border-t pt-4 text-sm">
+					<p>
+						Đã thử Hoàn tất mà không qua được, còn giáo viên cần làm việc ngay?
+						Có thể mở khóa trước rồi đối chiếu sau.
+					</p>
+					<Button
+						variant="outline"
+						size="sm"
+						disabled={control.blocked}
+						className="min-h-11 sm:min-h-8"
+						onClick={press.release}
+					>
+						{control.running === `release:${batchId}`
+							? "Đang xử lý…"
+							: actionLabel("release", phase)}
+					</Button>
+				</div>
+			)}
+
+			{confirming === "release" && (
+				<ReleaseDialog
+					teacherName={merge.teacherName}
+					targetName={merge.targetName}
+					takenBack={isTakingBack(phase)}
+					reason={reason}
+					busy={busy}
+					onReasonChange={setReason}
+					onClose={() => setConfirming(null)}
+					onConfirm={() => void release()}
+				/>
+			)}
+			{confirming === "resume" && (
+				<ResumeDialog
+					teacherName={merge.teacherName}
+					busy={busy}
+					onClose={() => setConfirming(null)}
+					onConfirm={() => void resume()}
+				/>
+			)}
 			{confirming === "cancel" && (
 				<ConfirmActionDialog
 					open

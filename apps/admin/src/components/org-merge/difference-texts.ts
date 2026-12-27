@@ -107,6 +107,14 @@ const CHECKS: Record<string, Text> = {
 	],
 };
 
+/** Cùng phép kiểm, nhưng máy chủ cho biết người dùng tự đổi được chỗ này. */
+const EDITED: Record<string, Text> = {
+	"bank:sourceLink": [
+		"Liên kết ngân hàng của giáo viên khác lúc trước khi gộp",
+		"chỗ",
+	],
+};
+
 /** Các phép kiểm lặp lại cho từng bảng: `<nhóm>:<bảng>` hoặc `<nhóm>:<bảng>.<cột>`. */
 const GROUPS: Record<string, string> = {
 	unowned: "Mất dấu giữ riêng cho giáo viên",
@@ -139,7 +147,8 @@ export function differenceText({
 	check,
 	rows,
 	direction,
-}: Pick<OrgMergeDifference, "check" | "rows" | "direction">): {
+	acceptable,
+}: Pick<OrgMergeDifference, "check" | "rows" | "direction" | "acceptable">): {
 	what: string;
 	value: string;
 } {
@@ -156,7 +165,7 @@ export function differenceText({
 			value: `${WAYS[direction]} ${amount} ${compared[1]}`,
 		};
 	}
-	const known = CHECKS[check];
+	const known = (acceptable && EDITED[check]) || CHECKS[check];
 	if (known) return { what: known[0], value: `${amount} ${known[1]}` };
 
 	const [group = "", name = ""] = check.split(":");
@@ -181,11 +190,14 @@ export function differenceText({
  */
 export function differenceFix(
 	check: string,
-	/** Chỉ sau khi gộp mới còn đường hoàn tác. */
-	canTakeBack: boolean,
+	/** Dữ liệu đã trả về nơi cũ, nên không còn đường hoàn tác. */
+	takenBack: boolean,
 ): string | null {
 	if (check === "money:paid-without-payment") {
-		return `Có người ở trung tâm vừa đánh dấu đã thu trong lúc chờ. Nhờ bộ phận kỹ thuật đặt các hóa đơn đó về chưa thu rồi bấm Hoàn tất${canTakeBack ? ", hoặc bấm Hoàn tác để trả lần gộp về như cũ" : ""}.`;
+		const [who, otherwise] = takenBack
+			? ["giáo viên", "báo bộ phận kỹ thuật, vì trong ứng dụng không sửa được"]
+			: ["chủ trung tâm", "bấm Hoàn tác để trả lần gộp về như cũ"];
+		return `Có người vừa bấm Đã nhận, và trạng thái đó không bỏ được. Nếu tiền đã vào ngân hàng, ${who} mở Học phí, gán khoản tiền ở mục Giao dịch chưa khớp vào đúng hóa đơn cho đủ số tiền, rồi bạn bấm Hoàn tất. Nếu không có khoản chuyển khoản nào, ${otherwise}.`;
 	}
 	if (check === "people:classesWithoutTeacher") {
 		return "Chủ trung tâm mở từng lớp của giáo viên này, gán lại giáo viên cho lớp rồi bạn bấm Hoàn tất.";

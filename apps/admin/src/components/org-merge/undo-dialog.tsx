@@ -1,8 +1,9 @@
-import type {
-	OrgMergeState,
-	OrgMergeStudentClasses,
-	OrgMergeUndoDetails,
-	OrgMergeUndoReport,
+import {
+	ORG_MERGE_LOAD_WARNING,
+	type OrgMergeState,
+	type OrgMergeStudentClasses,
+	type OrgMergeUndoDetails,
+	type OrgMergeUndoReport,
 } from "@teacher-os/api/org-merge-contracts";
 import {
 	ConfirmActionDialog,
@@ -187,12 +188,18 @@ export function UndoDialog({
 	const now = useNow(true);
 	const { check } = merge;
 	const inBoth = details.studentsInBothPlaces;
+	// Chỉ báo trước, không chặn: chạy quá lâu thì cả lượt bị bỏ và chưa có gì đổi.
+	const warning =
+		report.takeBackLoad > report.maxTakeBackLoad
+			? ORG_MERGE_LOAD_WARNING
+			: undefined;
 	if (report.state === "manual") {
 		return (
 			<ConfirmActionDialog
 				open
 				title="Chưa hoàn tác được"
 				description="Cần xử lý các việc sau trước. Chưa có dữ liệu nào thay đổi."
+				warning={warning}
 				confirmLabel="Kiểm tra lại"
 				cancelLabel="Đóng"
 				busy={busy}
@@ -223,6 +230,7 @@ export function UndoDialog({
 			open
 			title={`Trả dữ liệu về cho ${merge.teacherName}?`}
 			description={`Lớp, học viên và học liệu của ${merge.teacherName} rời ${merge.targetName} và về lại không gian riêng.`}
+			warning={warning}
 			confirmLabel={usable ? "Hoàn tác" : "Kiểm tra lại"}
 			confirmVariant={usable ? "destructive" : "default"}
 			busy={busy}

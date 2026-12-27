@@ -55,12 +55,12 @@ function DifferenceTable({
 /** Chỗ lệch mà máy chủ không cho xác nhận: phải kiểm tra và sửa trước. */
 function DamagedPart({
 	differences,
-	canTakeBack,
+	takenBack,
 }: {
 	differences: OrgMergeDifference[];
-	canTakeBack: boolean;
+	takenBack: boolean;
 }) {
-	const fixOf = (check: string) => differenceFix(check, canTakeBack);
+	const fixOf = (check: string) => differenceFix(check, takenBack);
 	const unexplained = differences.filter(({ check }) => !fixOf(check)).length;
 	return (
 		<div className="flex flex-col gap-2" data-testid="merge-damaged">
@@ -83,28 +83,47 @@ function DamagedPart({
 	);
 }
 
+/** Ai có thể đã tự đổi dữ liệu, tùy dữ liệu đang nằm ở đâu. */
+const CHANGED_BY = {
+	center: {
+		cause: "Có thể do người của trung tâm tự thêm, sửa hoặc xóa trong lúc chờ:",
+		ask: "hỏi lại chủ trung tâm, và cả giáo viên nếu đã từng mở khóa,",
+		confirmed: "người của trung tâm",
+	},
+	// Nơi cũ chỉ có giáo viên, và giáo viên chỉ sửa được sau khi được mở khóa. Học
+	// viên thì vẫn xóa được file ghi âm của bài chưa nộp.
+	teacher: {
+		cause:
+			"Có thể do giáo viên tự thêm, sửa hoặc xóa sau khi được mở khóa, hoặc do học viên xóa file ghi âm:",
+		ask: "hỏi lại giáo viên",
+		confirmed: "giáo viên hoặc học viên",
+	},
+} as const;
+
 /**
- * Chỗ lệch có thể do người của trung tâm tự sửa trong lúc chờ. Chỉ xác nhận được khi
+ * Chỗ lệch có thể do người dùng tự sửa trong lúc chờ. Chỉ xác nhận được khi
  * không còn chỗ nào phải sửa, và luôn xác nhận đúng những con số đang hiện.
  */
 function ChangedPart({
 	differences,
+	takenBack,
 	disabled,
 	onAccept,
 }: {
 	differences: OrgMergeDifference[];
+	takenBack: boolean;
 	disabled: boolean;
 	/** Không có khi còn chỗ phải sửa trước. */
 	onAccept?: () => void;
 }) {
 	const [read, setRead] = useState(false);
+	const { cause, ask, confirmed } =
+		CHANGED_BY[takenBack ? "teacher" : "center"];
 	return (
 		<div className="flex flex-col gap-3" data-testid="merge-changed">
 			<p>
-				<span className="font-medium">
-					Có thể do người của trung tâm tự thêm, sửa hoặc xóa trong lúc chờ:
-				</span>{" "}
-				hỏi lại chủ trung tâm về từng dòng dưới đây.{" "}
+				<span className="font-medium">{cause}</span> {ask} về từng dòng dưới
+				đây.{" "}
 				{onAccept
 					? "Đúng là họ đã làm thì xác nhận để đi tiếp. Không ai làm thì đừng xác nhận, hãy gửi bảng này cho bộ phận kỹ thuật."
 					: "Xác nhận được phần này sau khi các chỗ ở trên đã sửa xong."}
@@ -128,7 +147,7 @@ function ChangedPart({
 							{differences.length === 1
 								? "thay đổi trên"
 								: `cả ${differences.length} thay đổi trên`}{" "}
-							là do người của trung tâm làm.
+							là do {confirmed} làm.
 						</span>
 					</label>
 					<Button
@@ -198,13 +217,13 @@ function LateRowsPart({ lateRows }: { lateRows: OrgMergeLateRows[] }) {
 export function ProblemPanel({
 	problem,
 	control,
-	canTakeBack = false,
+	takenBack = false,
 	onAccept,
 }: {
 	problem: MergeProblem;
 	control: MergeControl;
-	/** Đang ở lúc còn hoàn tác được. */
-	canTakeBack?: boolean;
+	/** Dữ liệu đã trả về nơi cũ, không phải đang ở trung tâm. */
+	takenBack?: boolean;
 	/** Hoàn tất với đúng các thay đổi vừa đọc; chỉ có khi bước đó đang mở. */
 	onAccept?: (differences: OrgMergeDifference[]) => void;
 }) {
@@ -245,13 +264,14 @@ export function ProblemPanel({
 			)}
 			{lateRows.length > 0 && <LateRowsPart lateRows={lateRows} />}
 			{damaged.length > 0 && (
-				<DamagedPart differences={damaged} canTakeBack={canTakeBack} />
+				<DamagedPart differences={damaged} takenBack={takenBack} />
 			)}
 			{changed.length > 0 && (
 				<ChangedPart
 					// Dòng khác đi, kể cả khi số vẫn thế, thì phải đọc và đánh dấu lại.
 					key={JSON.stringify(changed)}
 					differences={changed}
+					takenBack={takenBack}
 					disabled={control.blocked}
 					onAccept={
 						onAccept && damaged.length === 0
