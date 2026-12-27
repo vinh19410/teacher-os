@@ -520,7 +520,7 @@ describe("Invoice detail template composer trigger", () => {
 		});
 	});
 
-	it("an old invoice of a student who moved elsewhere keeps the name, without a profile link", async () => {
+	it("an old invoice of a student who moved elsewhere keeps the name, without a profile link or a message", async () => {
 		storeHistoryStudents = [
 			{ ...studentFixture, id: "moved", name: "Học viên Cũ" },
 		];
@@ -530,15 +530,8 @@ describe("Invoice detail template composer trigger", () => {
 		expect(name.closest("a")).toBeNull();
 		expect(screen.getByText("Không còn học ở đây")).toBeTruthy();
 
-		fireEvent.click(screen.getByTestId("invoice-open-template-btn"));
-		const select = (await screen.findByTestId(
-			"composer-student-select",
-		)) as HTMLSelectElement;
-		expect(select.selectedOptions[0]?.textContent).toBe("Học viên Cũ");
-		const preview = (await screen.findByTestId(
-			"template-composer-preview",
-		)) as HTMLTextAreaElement;
-		await waitFor(() => expect(preview.value).toContain("Học viên Cũ"));
+		// Không có liên hệ nào để gửi tin.
+		expect(screen.queryByTestId("invoice-open-template-btn")).toBeNull();
 	});
 
 	it("still renders Soạn tin học phí button when invoice is already paid", async () => {

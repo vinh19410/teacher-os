@@ -114,6 +114,8 @@ function InvoiceDetailContent() {
 	}
 
 	const student = studentById(inv.sid);
+	// Hồ sơ của người đã sang nơi khác không có trang riêng và không có liên hệ.
+	const movedAway = historyStudentIds(data).has(inv.sid);
 	const enrollment = data.enrollments.find((e) => e.id === inv.eid);
 	const cls = data.classes.find((c) => c.id === enrollment?.classId);
 
@@ -171,15 +173,17 @@ function InvoiceDetailContent() {
 				}
 				action={
 					<div className="flex flex-wrap items-center gap-2">
-						<Button
-							type="button"
-							variant="outline"
-							onClick={() => setTemplateModalOpen(true)}
-							data-testid="invoice-open-template-btn"
-						>
-							<MessageSquareText aria-hidden="true" className="h-4 w-4" />
-							Soạn tin học phí
-						</Button>
+						{!movedAway && (
+							<Button
+								type="button"
+								variant="outline"
+								onClick={() => setTemplateModalOpen(true)}
+								data-testid="invoice-open-template-btn"
+							>
+								<MessageSquareText aria-hidden="true" className="h-4 w-4" />
+								Soạn tin học phí
+							</Button>
+						)}
 						{inv.status !== "paid" && (
 							<Button
 								disabled={busy || isPending(inv.id)}
@@ -262,7 +266,7 @@ function InvoiceDetailContent() {
 					<Card className="flex flex-col gap-4">
 						<h2 className="font-semibold leading-none">Học viên &amp; lớp</h2>
 						<div className="flex flex-wrap items-center gap-x-8 gap-y-3">
-							{student && historyStudentIds(data).has(student.id) ? (
+							{student && movedAway ? (
 								<span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
 									<Avatar text={student.avatar} size="sm" />
 									<span className="font-medium">{student.name}</span>

@@ -110,7 +110,7 @@ export function TemplateComposerModal({
 	prefetchedPayLink,
 	sessionContext,
 }: TemplateComposerModalProps) {
-	const { data, studentById } = useData();
+	const { data } = useData();
 	const { canAccessFinance } = useTemplatePermissions();
 
 	const allowedCategories = useMemo(() => {
@@ -293,9 +293,7 @@ export function TemplateComposerModal({
 		const todayVN = todayISOVietnam();
 		const filtered = selectedStudentId
 			? invoices.filter((inv) => inv.sid === selectedStudentId)
-			: invoices.filter(
-					(inv) => !moved.has(inv.sid) || inv.id === initialInvoiceId,
-				);
+			: invoices.filter((inv) => !moved.has(inv.sid));
 		return [...filtered].sort((a, b) => {
 			const sa = effectiveInvoiceStatus(a, todayVN);
 			const sb = effectiveInvoiceStatus(b, todayVN);
@@ -305,7 +303,7 @@ export function TemplateComposerModal({
 			if (diff !== 0) return diff;
 			return b.createdAt - a.createdAt;
 		});
-	}, [canAccessFinance, invoices, selectedStudentId, moved, initialInvoiceId]);
+	}, [canAccessFinance, invoices, selectedStudentId, moved]);
 
 	const effectiveInvoiceId = useMemo(() => {
 		if (!canAccessFinance || activeCategory !== "tuition") return "";
@@ -327,10 +325,10 @@ export function TemplateComposerModal({
 	const resolvedStudent = useMemo(() => {
 		if (selectedStudent) return selectedStudent;
 		if (selectedInvoice) {
-			return studentById(selectedInvoice.sid) ?? null;
+			return students.find((s) => s.id === selectedInvoice.sid) ?? null;
 		}
 		return null;
-	}, [selectedStudent, selectedInvoice, studentById]);
+	}, [selectedStudent, selectedInvoice, students]);
 
 	// Only reuse prefetchedPayment when selected invoice matches initialInvoiceId
 	const isPrefetchedInvoiceActive =
@@ -760,10 +758,6 @@ export function TemplateComposerModal({
 		(cat) => MESSAGE_TEMPLATE_CATEGORY_LABELS[cat],
 	);
 	const studentOptions = useMemo(() => {
-		// Hóa đơn của học viên đã sang nơi khác: ô chọn chỉ hiện đúng người đó.
-		if (lockedInvoice && resolvedStudent && moved.has(resolvedStudent.id)) {
-			return [resolvedStudent];
-		}
 		const given = sessionContext?.students ?? classStudents;
 		if (given) return given.filter((st) => !moved.has(st.id));
 		if (lockedClass && selectedClass) {
@@ -779,8 +773,6 @@ export function TemplateComposerModal({
 		}
 		return students;
 	}, [
-		lockedInvoice,
-		resolvedStudent,
 		moved,
 		sessionContext,
 		classStudents,
@@ -986,7 +978,7 @@ export function TemplateComposerModal({
 									>
 										<option value="">— Chọn hóa đơn —</option>
 										{candidateInvoices.map((inv) => {
-											const invStudent = studentById(inv.sid);
+											const invStudent = students.find((s) => s.id === inv.sid);
 											return (
 												<option key={inv.id} value={inv.id}>
 													{invoiceCode(inv.id)} ·{" "}
