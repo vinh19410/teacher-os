@@ -1,7 +1,8 @@
 import { notificationRecord } from "@teacher-os/db/schema/notification-record";
 import { student } from "@teacher-os/db/schema/student";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../../app";
+import { isHistoryStudentSql } from "../students/listed-students";
 import { resolveOrgMailSender } from "./org-mail-sender";
 import { eventGroupOf, type NotificationEvent } from "./templates";
 
@@ -35,7 +36,13 @@ export async function enqueueNotifications(
 		const students = await db
 			.select({ id: student.id, email: student.email })
 			.from(student)
-			.where(and(eq(student.orgId, orgId), inArray(student.id, chunk)));
+			.where(
+				and(
+					eq(student.orgId, orgId),
+					inArray(student.id, chunk),
+					sql`NOT ${isHistoryStudentSql(student.id)}`,
+				),
+			);
 		for (const s of students) {
 			emailByStudent.set(s.id, s.email);
 		}

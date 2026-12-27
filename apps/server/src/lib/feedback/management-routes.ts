@@ -68,7 +68,6 @@ import {
 	isNull,
 	lte,
 	ne,
-	notLike,
 	or,
 	type SQL,
 	sql,
@@ -77,6 +76,7 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { type Context, type ErrorHandler, Hono } from "hono";
 import { z } from "zod";
 import type { Db } from "../../app";
+import { isListedStudentSql } from "../students/listed-students";
 import {
 	type FeedbackActor,
 	type FeedbackScope,
@@ -1911,7 +1911,7 @@ export function feedbackManagementRoutes(deps: FeedbackManagementDeps) {
 					and(
 						inArray(enrollment.classId, slice),
 						eq(enrollment.status, "active"),
-						notLike(student.id, "demo-student:%"),
+						isListedStudentSql(student.id),
 					),
 				)
 				.groupBy(enrollment.classId);
@@ -1954,7 +1954,7 @@ export function feedbackManagementRoutes(deps: FeedbackManagementDeps) {
 
 		const conditions: SQL[] = [
 			scope.visible(student.orgId),
-			notLike(student.id, "demo-student:%"),
+			isListedStudentSql(student.id),
 		];
 		if (orgId) conditions.push(eq(student.orgId, orgId));
 		if (classId) {
@@ -2168,7 +2168,7 @@ export function feedbackManagementRoutes(deps: FeedbackManagementDeps) {
 						and(
 							inArray(enrollment.classId, slice),
 							eq(enrollment.status, "active"),
-							notLike(student.id, "demo-student:%"),
+							isListedStudentSql(student.id),
 						),
 					)
 					.orderBy(asc(enrollment.classId), asc(enrollment.studentId));
@@ -2216,7 +2216,7 @@ export function feedbackManagementRoutes(deps: FeedbackManagementDeps) {
 						and(
 							inArray(student.id, slice),
 							scope.target(student.orgId),
-							notLike(student.id, "demo-student:%"),
+							isListedStudentSql(student.id),
 						),
 					);
 				studentRows.push(...rows);

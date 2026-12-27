@@ -234,7 +234,9 @@ export function DataProvider({
 			data,
 			dispatch,
 			refresh,
-			studentById: (id) => data.students.find((s) => s.id === id),
+			studentById: (id) =>
+				data.students.find((s) => s.id === id) ??
+				data.historyStudents?.find((s) => s.id === id),
 			lessonById: (id) => data.lessons.find((l) => l.id === id),
 			invoiceById: (id) => data.invoices.find((i) => i.id === id),
 			assignmentById: (id) => data.assignments.find((a) => a.id === id),

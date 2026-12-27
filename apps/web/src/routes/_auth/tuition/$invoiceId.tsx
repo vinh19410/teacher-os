@@ -104,7 +104,7 @@ function InvoiceDetailRoute() {
 function InvoiceDetailContent() {
 	const { invoiceId } = Route.useParams();
 	const { ky } = Route.useSearch();
-	const { data } = useData();
+	const { data, studentById } = useData();
 	const { run, isPending, busy } = useDirectKernelAction();
 
 	const inv = data.invoices.find((i) => i.id === invoiceId);
@@ -112,7 +112,7 @@ function InvoiceDetailContent() {
 		throw notFound();
 	}
 
-	const student = data.students.find((s) => s.id === inv.sid);
+	const student = studentById(inv.sid);
 	const enrollment = data.enrollments.find((e) => e.id === inv.eid);
 	const cls = data.classes.find((c) => c.id === enrollment?.classId);
 

@@ -3563,6 +3563,11 @@ export interface KernelAbsenceShiftRow {
 
 export interface KernelSnapshot {
 	students: KernelStudentRow[];
+	/**
+	 * Hồ sơ chỉ giữ lịch sử của lớp cũ sau khi học viên đã sang nơi khác. Dùng để
+	 * hiện tên ở hóa đơn và bài cũ; không phải học viên của trung tâm.
+	 */
+	historyStudents?: { id: string; name: string }[];
 	classes: KernelClassRow[];
 	syllabi: KernelSyllabusRow[];
 	enrollments: KernelEnrollmentRow[];

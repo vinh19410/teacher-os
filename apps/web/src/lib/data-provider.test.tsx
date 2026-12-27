@@ -83,7 +83,28 @@ async function resultOfWrite(): Promise<string | undefined> {
 	return document.body.dataset.result;
 }
 
+/** Danh sách học viên, và tên tra theo mã như ở trang hóa đơn. */
+function StudentNames() {
+	const { data, studentById } = useData();
+	return (
+		<>
+			<p>list: {data.students.map((s) => s.name).join(", ")}</p>
+			<p>invoice: {studentById("moved-on")?.name}</p>
+		</>
+	);
+}
+
 describe("DataProvider first load", () => {
+	it("still names a student who moved on, without listing them", async () => {
+		startKernelServer({
+			...oneStudent(),
+			historyStudents: [{ id: "moved-on", name: "Học viên Cũ" }],
+		});
+		renderWithKernel(<StudentNames />);
+		expect(await screen.findByText("list: Học viên Một")).toBeTruthy();
+		expect(screen.getByText("invoice: Học viên Cũ")).toBeTruthy();
+	});
+
 	it("renders the workspace only once the kernel snapshot has loaded", async () => {
 		const server = startKernelServer(oneStudent());
 		renderWithKernel(<Workspace />);

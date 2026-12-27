@@ -294,6 +294,8 @@ export type ClassCurriculum = Syllabus & { classId: string };
 
 export interface MockData {
 	students: Student[];
+	/** Hồ sơ chỉ giữ lịch sử: tra tên cho hóa đơn và bài cũ, không bao giờ liệt kê. */
+	historyStudents?: Student[];
 	lessons: Lesson[];
 	invoices: Invoice[];
 	assignments: Assignment[];
@@ -312,6 +314,7 @@ export interface MockData {
 export type KernelHydratedData = Pick<
 	MockData,
 	| "students"
+	| "historyStudents"
 	| "classes"
 	| "syllabi"
 	| "lessons"

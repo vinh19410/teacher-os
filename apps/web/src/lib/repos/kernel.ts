@@ -543,6 +543,17 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 export function mapKernelSnapshot(snapshot: KernelSnapshot): KernelSlice {
 	return {
 		students: mapStudents(snapshot),
+		historyStudents: mapStudents({
+			...snapshot,
+			students: (snapshot.historyStudents ?? []).map((row) => ({
+				...row,
+				phone: "",
+				email: "",
+				zalo: "",
+				parentName: "",
+				parentPhone: "",
+			})),
+		}),
 		classes: mapClasses(snapshot),
 		syllabi: mapSyllabi(snapshot),
 		lessons: mapLessons(snapshot),

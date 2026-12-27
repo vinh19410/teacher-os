@@ -101,6 +101,7 @@ import {
 } from "../lib/access/content-ownership";
 import { isOpeningStudentNotified } from "../lib/notifications/templates";
 import { toQuizAttemptGrade } from "../lib/quiz-grade";
+import { isHistoryStudent } from "../lib/students/listed-students";
 import { resolveTeacherUiMode } from "../lib/teacher-ui-mode";
 import {
 	buildCommentBankQuery,
@@ -1184,8 +1185,13 @@ export async function loadSnapshot(
 		openingNotifiedByClass.set(classId, notifiedIds);
 	}
 
+	const historyStudents = studentRows
+		.filter((row) => isHistoryStudent(row.id))
+		.map(({ id, name }) => ({ id, name }));
+	const listedStudents = studentRows.filter((row) => !isHistoryStudent(row.id));
 	return {
-		students: studentRows.map((row) => ({
+		...(historyStudents.length > 0 ? { historyStudents } : {}),
+		students: listedStudents.map((row) => ({
 			id: row.id,
 			name: row.name,
 			phone: row.phone,

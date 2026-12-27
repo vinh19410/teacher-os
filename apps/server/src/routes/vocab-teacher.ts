@@ -73,18 +73,7 @@ import {
 	vocabSuggestion,
 	vocabWord,
 } from "@teacher-os/db/schema/index";
-import {
-	and,
-	asc,
-	eq,
-	gte,
-	inArray,
-	isNull,
-	ne,
-	not,
-	notLike,
-	sql,
-} from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, ne, not, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -102,6 +91,10 @@ import { deletedContentOwnerCleanup } from "../lib/access/content-ownership";
 import { mediaObjectResponse } from "../lib/media-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import { type PeekedStream, peekStream } from "../lib/peek-stream";
+import {
+	isHistoryStudentSql,
+	isListedStudentSql,
+} from "../lib/students/listed-students";
 import type { VocabAudioGenerator } from "../lib/vocab/audio-generator";
 import type { VocabImageGenerator } from "../lib/vocab/image-generator";
 import {
@@ -1143,6 +1136,7 @@ export function vocabTeacherRoutes(deps: {
 					and(
 						eq(student.id, body.data.studentId),
 						eq(student.orgId, ctx.orgId),
+						sql`NOT ${isHistoryStudentSql(student.id)}`,
 					),
 				)
 				.limit(1),
@@ -1541,7 +1535,7 @@ export function vocabTeacherRoutes(deps: {
 						eq(student.orgId, ctx.orgId),
 						eq(enrollment.classId, classIdParam),
 						sql`${enrollment.status} = 'active'`,
-						notLike(student.id, "demo-student:%"),
+						isListedStudentSql(student.id),
 					),
 				)
 				.orderBy(asc(student.createdAt), asc(student.id));
@@ -1566,7 +1560,7 @@ export function vocabTeacherRoutes(deps: {
 				.where(
 					and(
 						eq(student.orgId, ctx.orgId),
-						notLike(student.id, "demo-student:%"),
+						isListedStudentSql(student.id),
 						sql`NOT EXISTS (
 							SELECT 1 FROM ${enrollment}
 							WHERE ${enrollment.studentId} = ${student.id}
@@ -1591,7 +1585,7 @@ export function vocabTeacherRoutes(deps: {
 					and(
 						eq(student.id, studentIdParam),
 						eq(student.orgId, ctx.orgId),
-						notLike(student.id, "demo-student:%"),
+						isListedStudentSql(student.id),
 					),
 				)
 				.limit(1);

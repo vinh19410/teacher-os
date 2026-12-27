@@ -183,6 +183,10 @@ import {
 	type SpeakingAnalysisRateLimiter,
 } from "../lib/speaking-analysis/rate-limit";
 import {
+	isHistoryStudentSql,
+	isListedStudentSql,
+} from "../lib/students/listed-students";
+import {
 	buildImportBatch,
 	findClassCurriculum,
 	findExistingMaterialIds,
@@ -375,7 +379,7 @@ export function kernelRoutes(deps: {
 				and(
 					eq(student.id, studentId),
 					eq(student.orgId, orgId),
-					sql`${student.id} NOT LIKE 'demo-student:%'`,
+					isListedStudentSql(student.id),
 				),
 			)
 			.limit(1);
@@ -705,7 +709,7 @@ export function kernelRoutes(deps: {
 					and(
 						eq(student.orgId, ctx.orgId),
 						sql`lower(trim(${student.email})) = ${normalizedEmail}`,
-						sql`${student.id} NOT LIKE 'demo-student:%'`,
+						isListedStudentSql(student.id),
 					),
 				)
 				.limit(1);
@@ -996,7 +1000,7 @@ export function kernelRoutes(deps: {
 					and(
 						eq(student.orgId, ctx.orgId),
 						sql`lower(trim(${student.email})) = ${normalizedEmail}`,
-						sql`${student.id} NOT LIKE 'demo-student:%'`,
+						isListedStudentSql(student.id),
 					),
 				)
 				.limit(1);
@@ -1379,7 +1383,7 @@ export function kernelRoutes(deps: {
 				and(
 					eq(student.id, studentId),
 					eq(student.orgId, ctx.orgId),
-					sql`${student.id} NOT LIKE 'demo-student:%'`,
+					isListedStudentSql(student.id),
 				),
 			)
 			.limit(1);
@@ -1818,7 +1822,12 @@ export function kernelRoutes(deps: {
 			.select({ id: student.id })
 			.from(student)
 			.where(
-				and(eq(student.id, input.studentId), eq(student.orgId, ctx.orgId)),
+				and(
+					eq(student.id, input.studentId),
+					eq(student.orgId, ctx.orgId),
+					// Hồ sơ chỉ giữ lịch sử không quay lại học được.
+					sql`NOT ${isHistoryStudentSql(student.id)}`,
+				),
 			);
 		if (!existingStudent) {
 			return c.json({ error: "student not found" }, 404);
