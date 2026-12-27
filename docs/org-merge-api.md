@@ -53,6 +53,11 @@ merged (or settling, to-verify) -> undo-check -> undo
 - Without a batch (`state` is `null`) show `report.blockers`. For
   `LINKED_WITH_CENTER` and `REFERENCES_LEFT_BEHIND`, `report.references` names
   the columns and the counts.
+- `report.notices.libraryTestsWithOwnPrompts` counts copies of library tests in
+  which the teacher replaced a part. They stay private to the teacher, and the
+  center gets a clean copy from the library. They are included in `privateTests`.
+- `report.cost.takeBackLoad` is the size of the take-back; `TOO_MANY_ROWS` says
+  that it would not fit into one batch.
 - `studentPairs` in the answer are profiles that look like the same person. A
   `required` pair must be approved. Send the approved pairs in a new dry-run.
 - `undo-check` with `report.state = "clean"` gives `state.check.checkId`, also
@@ -84,12 +89,44 @@ for `OUTCOME_UNKNOWN`, 409 for the rest. An invalid body answers 400 without a
 | `LATE_ROWS_REFUSED` | earlier step stays | show `lateRows`; the teacher stays locked |
 | `OUTCOME_UNKNOWN` | unknown | reload the list; `phase` tells |
 
-`differences` with `acceptable: true` can come from people of the center who
-deleted or edited something during the wait. After reading them the super admin
-may call `finish` again with exactly those `{ check, rows }` in
-`acceptedChanges`; if a number has changed since, the answer is
-`VERIFICATION_FAILED` again. A difference without that flag is damage and cannot
-be accepted. Accepted differences are kept with the batch.
+### Differences and accepting them
+
+`differences` is always the complete current list. Each entry has `check`, `rows`
+and `direction`: `more` or `fewer` than when the data moved, or `changed` when the
+rows are in a wrong state or changed both ways. For a `money:*` check `rows` is
+the number of invoices or payments that changed, never an amount.
+
+An entry with `acceptable: true` can come from people of the center who deleted or
+edited something during the wait. It also has `seen`, a fingerprint of exactly the
+rows behind it. After reading the entry, the super admin may call `finish` again
+with `{ check, rows, seen }` of every entry in `acceptedChanges`.
+
+- `finish` succeeds only when every current difference is acceptable and has a
+  matching entry in this request. Otherwise it changes nothing and returns the
+  complete list again, also the entries whose confirmation matched, with fresh
+  `seen` values. Ask for all of them again: nothing is remembered between calls.
+- An entry for a difference that is gone is ignored.
+- A difference without `acceptable` is damage and cannot be accepted. That holds
+  for everything about payments, invoices and students, and after a take-back for
+  everything except recordings that students deleted.
+- The accepted entries of the merge and of the take-back are both kept with the
+  batch.
+
+### What `finish` checks
+
+| Checked | Not checked |
+| --- | --- |
+| no row of the teacher is left in, or points back to, the old organization | which student, class or exercise a row belongs to |
+| every table still has the rows that were moved; a new row of the same parent can hide a lost one in tables without their own organization | the content of rows: scores, answers, comments, titles, dates, file keys |
+| the amount of each invoice and payment, and that no payment lost its invoice | names and contact data of students and parents |
+| the paid sum and status of each invoice against its payments, and that no invoice became `paid` without money | changes that the center made to its own rows |
+| active enrollments and enabled survey rules, per row | |
+| membership and role of the teacher, their classes, bank link, wallet balance | |
+| no private content lost its owner, and no common test contains a private exercise | |
+
+The center may work during the wait, so an edited score is no reason to refuse.
+Comparing two exports is the only check that finds an edited cell; on staging it
+is mandatory.
 
 `lateRows` names a table, or `table.column` for a link that would be cut, with the
 number of rows and at most ten IDs. Show the IDs to the super admin; never log

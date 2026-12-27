@@ -468,9 +468,11 @@ teacher. It locks nobody and moves nothing.
 ### Before the first merge in production
 
 1. Rehearse on staging (next section) with the release that will be used.
-2. Set `MAX_MOVED_ROWS` in
+2. Set `MAX_TAKE_BACK_LOAD` in
    [blockers.ts](../apps/server/src/lib/org-merge/blockers.ts) from the times
-   measured there. The current value is provisional.
+   measured there. The current value is provisional. It limits the rows that move
+   plus one eighth of the rows of the center, because taking back also looks
+   through those; a merge whose take-back would not fit is refused in the preview.
 3. Take a D1 bookmark right before `apply`. Taking back uses the ledger; the
    bookmark is for the case where the ledger itself is not enough.
 4. Tell the teacher: they can read but not write from `apply` until `finish`, at
@@ -478,6 +480,13 @@ teacher. It locks nobody and moves nothing.
    student has an open attempt or has just submitted one.
 5. The teacher's MCP tokens are revoked for good. Taking the merge back does not
    return them; the teacher creates new ones.
+6. Tell the center what to leave alone until `finish`: do not mark invoices as
+   paid by hand, do not change or cancel invoices, and do not give the teacher's
+   classes to somebody else. Each of these stops `finish`.
+7. Choose the hour. Scheduled jobs do not read the write lock. Avoid 05:50 to
+   06:20 Vietnam time, when the daily homework reminder runs, and Saturday, when
+   the weekly reports go out. The jobs that run every ten minutes are short, and
+   `finish` collects the rows they write late.
 
 ### Rehearsal on staging
 
@@ -512,7 +521,9 @@ const call = async (step, body) => {
    the teacher sees only their own classes and that their own exercises, study
    packs, syllabus templates and word sets are not in the common bank.
 5. **Take back.** `/undo-check`, `/undo`, wait, `/finish`. Write down `ms`.
-6. **Compare.** Export again. Every row of the first export must be there with the
+6. **Compare. Never skip this step:** `finish` does not look at the content of
+   rows ("What `finish` checks" in [org-merge-api.md](org-merge-api.md)). Export
+   again. Every row of the first export must be there with the
    same values, apart from what was changed on purpose in step 4 and the tables
    `org_merge_batch`, `org_merge_ledger`, `user_write_lock` and the session
    tables. Open an old file, recording and submission as the teacher and as a
@@ -522,7 +533,8 @@ const call = async (step, body) => {
 
 `/apply` and `/undo` each change everything in one D1 batch, which D1 stops after
 30 seconds. If either takes more than 10 seconds on staging, lower
-`MAX_MOVED_ROWS` before production.
+`MAX_TAKE_BACK_LOAD` before production. The `/finish` after taking back works in
+several short batches; if one is stopped, call `/finish` again.
 
 ### When a run stops halfway
 
@@ -543,7 +555,12 @@ other way out passes the check. If `finish` answers `VERIFICATION_FAILED`, its
 `differences` name the check, the table and the number of rows. Find and correct
 those rows, or after a merge take it back, and call `finish` again. A difference
 marked `acceptable` may be the work of the center itself, for example an owner who
-deleted an assignment during the wait: ask them, then accept it.
+deleted an assignment during the wait: ask them, then accept it. Money is never
+acceptable. `money:paid-without-payment` means that somebody marked an invoice as
+paid during the wait: set its status back, or after a merge take it back.
+`people:classesWithoutTeacher` after a merge, and `CLASS_HAS_OTHER_TEACHER` when
+taking back, mean that a class was given to another teacher: assign it to the
+merged teacher again, and before taking back remove the other one.
 `LATE_ROWS_REFUSED` means that rows written just after the move cannot follow it.
 `lateRows` names the table, the count and up to ten IDs. Most collisions are
 resolved without help, so look at those rows, remove the link or the duplicate
@@ -560,6 +577,31 @@ then run it again. `STUDENT_IN_BOTH_PLACES`: `details.studentsInBothPlaces` name
 the students and their classes; remove each from the classes on one side. A
 removed enrollment does not count. The other reasons are explained in Vietnamese
 in `ORG_MERGE_UNDO_MESSAGES`.
+
+### A request that was refused halfway
+
+A slow request that ends after the data has moved answers 423, but what it saved
+before the move stays. A student can exist although "add student" answered 423,
+and a second try then says that the e-mail is in use. Reload the page and look
+for the entry before trying again.
+
+### Library tests with the teacher's own exercises
+
+The preview counts them (`libraryTestsWithOwnPrompts`). To list them before a
+merge, read-only:
+
+```sql
+SELECT t.id, count(*) AS own_parts
+FROM assignment_test t
+JOIN assignment_test_part part ON part.test_id = t.id
+JOIN assignment_prompt p ON p.id = part.prompt_id
+WHERE t.org_id = '<source-org-id>' AND t.library_ref IS NOT NULL
+  AND p.library_ref IS NULL
+GROUP BY t.id;
+```
+
+An exercise from the library that the teacher edited in place is still a library
+exercise and becomes common.
 
 ### A suspended teacher
 
