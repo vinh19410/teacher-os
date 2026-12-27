@@ -221,6 +221,9 @@ describe("a library test in which the teacher replaced a part", () => {
 		h.clock.now += SETTLE_MS;
 		succeeded(await finishOrgMerge(h.db, batchId, new Date(h.clock.now)));
 
+		expect((await copiesAt(TARGET))[0]?.libraryRef).toBe(
+			`${LIBRARY}@superseded:${testId}`,
+		);
 		expect((await call(COLLEAGUE, "/api/kernel")).body).not.toContain(SECRET);
 		expect((await assign(COLLEAGUE, "colleague-class")).status).toBe(403);
 		await undo(h, batchId);

@@ -394,6 +394,21 @@ describe("confirming several changes", () => {
 		});
 	});
 
+	test("a submission missing after the take-back is damage, the teacher is locked", async () => {
+		const batchId = await merge(h);
+		await takeBack(h, batchId);
+		h.clock.now += SETTLE_MS;
+		await run("DELETE FROM quiz_attempt WHERE id = 'quiz_attempt:a'");
+		const lost = (await differencesOf(batchId)).find(
+			({ check }) => check === "rows:quiz_attempt",
+		);
+		expect(lost).toEqual({
+			check: "rows:quiz_attempt",
+			rows: 1,
+			direction: "fewer",
+		});
+	});
+
 	test("what was accepted at the merge is kept when the take-back ends", async () => {
 		const batchId = await at();
 		await run("DELETE FROM material WHERE id = 'material:a'");

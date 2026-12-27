@@ -127,10 +127,7 @@ describe("a payment that arrives while the data moves", () => {
 
 	test("a reconciliation keeps money of its own account that names a foreign code", async () => {
 		await run(
-			`UPDATE org_bank_link SET va_code = 'MMY' WHERE org_id = '${SOURCE}'`,
-		);
-		await run(
-			`UPDATE org_bank_link SET account_number = '1111111111' WHERE org_id = '${TARGET}'`,
+			`UPDATE org_bank_link SET account_number = '1111111111', va_code = 'MMY' WHERE org_id = '${TARGET}'`,
 		);
 		expect(await pay(h.db, "1111111111", TARGET)).toBe("unmatched");
 		expect(
