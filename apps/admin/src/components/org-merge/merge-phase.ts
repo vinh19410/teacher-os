@@ -134,7 +134,7 @@ export const CENTER_WAIT_PHASES: ReadonlySet<OrgMergePhase> = new Set([
 
 /** Điều người của trung tâm cần biết cho tới khi Hoàn tất. */
 export const CENTER_WAIT_NOTE =
-	"Nhắc trung tâm: cho tới khi Hoàn tất xong, đừng đổi giáo viên của các lớp vừa chuyển, vì việc đó làm Hoàn tất dừng lại. Nút Đã nhận trên hóa đơn cũng tạm không dùng được; tiền đã thu thì ghi bằng nút Thu ở trang Công nợ.";
+	"Nhắc trung tâm: cho tới khi Hoàn tất xong, đừng đổi giáo viên của các lớp vừa chuyển, vì việc đó làm Hoàn tất dừng lại. Cả trung tâm cũng tạm không dùng được nút Đã nhận trên hóa đơn; tiền đã thu thì ghi bằng nút Thu ở trang Công nợ.";
 
 /** Dữ liệu đã chuyển, giáo viên đã được mở khóa, nhưng chưa đối chiếu. */
 export const isReleased = ({ phase }: OrgMergeState): boolean =>

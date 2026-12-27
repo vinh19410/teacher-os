@@ -374,7 +374,7 @@ const blocked =
 
 /** Trung tâm giữ nguyên giáo viên của lớp, và ghi tiền đã thu bằng cách khác. */
 const CENTER_WAITS =
-	/tới khi Hoàn tất xong, đừng đổi giáo viên của các lớp.*Đã nhận.*tạm không dùng được.*Công nợ/;
+	/tới khi Hoàn tất xong, đừng đổi giáo viên của các lớp.*tạm không dùng được nút Đã nhận.*Công nợ/;
 
 const REASON = "Đối chiếu chạy quá lâu, giáo viên có lớp lúc 19 giờ";
 
@@ -940,7 +940,9 @@ describe("releasing without the check", () => {
 			const card = cardOf("merge-card");
 			expect(card.closest("details")).toBeNull();
 			expect(card.textContent).toContain("Chưa đối chiếu");
-			expect(card.textContent).not.toMatch(/Đã gộp|Đã hoàn tác|(gộp|hoàn tác) xong/);
+			expect(card.textContent).not.toMatch(
+				/Đã gộp|Đã hoàn tác|(gộp|hoàn tác) xong/,
+			);
 			expect(card.querySelector(".bg-success, .bg-success-soft")).toBeNull();
 			const panel = cardOf("merge-release").textContent ?? "";
 			expect(panel).toMatch(

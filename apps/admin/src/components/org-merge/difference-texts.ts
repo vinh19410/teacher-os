@@ -197,7 +197,7 @@ export function differenceFix(
 		const [who, otherwise] = takenBack
 			? ["giáo viên", "báo bộ phận kỹ thuật, vì trong ứng dụng không sửa được"]
 			: ["chủ trung tâm", "bấm Hoàn tác để trả lần gộp về như cũ"];
-		return `Có người vừa bấm Đã nhận, và trạng thái đó không bỏ được. Nếu tiền đã vào ngân hàng, ${who} mở Học phí, gán khoản tiền ở mục Giao dịch chưa khớp vào đúng hóa đơn cho đủ số tiền, rồi bạn bấm Hoàn tất. Nếu không có khoản chuyển khoản nào, ${otherwise}.`;
+		return `Hóa đơn mang dấu đã thu mà không có khoản thu, và trong ứng dụng không bỏ được dấu đó. Nếu tiền đã vào ngân hàng, ${who} mở Học phí, gán khoản tiền ở mục Giao dịch chưa khớp vào đúng hóa đơn cho đủ số tiền, rồi bạn bấm Hoàn tất. Nếu không có khoản chuyển khoản nào, ${otherwise}.`;
 	}
 	if (check === "people:classesWithoutTeacher") {
 		return "Chủ trung tâm mở từng lớp của giáo viên này, gán lại giáo viên cho lớp rồi bạn bấm Hoàn tất.";
