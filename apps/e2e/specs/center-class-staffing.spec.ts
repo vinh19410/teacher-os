@@ -3,12 +3,18 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 import { seedStudent } from "./helpers";
 import {
 	checkViewports,
+	PASSWORD,
 	seedCenter,
 	signedInPage,
 	unique,
 } from "./helpers-center";
 import { seedQuizFixture, seedSubmittedEssay } from "./helpers-quiz";
-import { API_ORIGIN, CENTER_BASE_URL, TEACHER_BASE_URL } from "./origins";
+import {
+	API_ORIGIN,
+	CENTER_BASE_URL,
+	LMS_ORIGIN,
+	TEACHER_BASE_URL,
+} from "./origins";
 
 /** Tên các lớp mà máy chủ gửi cho người đang đăng nhập. */
 async function classNames(page: Page): Promise<string[]> {
@@ -175,6 +181,93 @@ test.describe("Phân công giáo viên đứng lớp", () => {
 		}
 	});
 
+	test("nhận đúng lớp vừa tạo khi mất câu trả lời, và về lớp đó khi hết phiên giữa chừng", async ({
+		browser,
+		request,
+	}) => {
+		const orgId = await seedCenter(unique("Trung tâm"));
+		const { page: owner, email } = await signInOwner(browser, request, orgId);
+		const students = [unique("An"), unique("Bình"), unique("Chi")];
+		for (const name of students) {
+			await seedStudent({
+				teacherEmail: email,
+				name,
+				email: `${unique("student")}@test.local`,
+			});
+		}
+		const className = unique("Writing tối");
+		let enrolls = 0;
+		await owner.route("**/api/classes/*/enroll", async (route) => {
+			enrolls += 1;
+			if (enrolls === 2) await owner.context().clearCookies();
+			await route.fallback();
+		});
+		// Lần đầu yêu cầu bị rớt đúng lúc nơi khác tạo lớp cùng tên, khác lịch; lần
+		// sau máy chủ đã tạo xong mà câu trả lời bị mất.
+		let creates = 0;
+		await owner.route("**/api/classes", async (route) => {
+			creates += 1;
+			const body = route.request().postDataJSON();
+			await route.fetch(
+				creates === 1
+					? {
+							postData: {
+								...body,
+								schedule: { days: [3], start: "08:00", end: "09:30" },
+							},
+						}
+					: undefined,
+			);
+			await route.abort();
+		});
+		await owner.goto("/admin/classes");
+		await owner.getByRole("button", { name: "Tạo lớp" }).first().click();
+		const form = owner.getByRole("dialog");
+		await form.getByLabel(/Tên lớp/).fill(className);
+		await form.getByRole("button", { name: "Writing", exact: true }).click();
+		await form.getByRole("button", { name: "T2", exact: true }).click();
+		for (const name of students) {
+			await form.getByRole("checkbox", { name }).check();
+		}
+		await form.getByRole("button", { name: "Tạo lớp" }).click();
+		await form.getByRole("button", { name: /Tải lại/ }).click();
+		await expect(form).toContainText("chưa chắc là lớp bạn vừa tạo");
+		await expect(form).toContainText("T5 · 08:00–09:30");
+		await checkViewports(owner, "same-name-class");
+		await form.getByRole("button", { name: "Không phải, tạo lớp mới" }).click();
+		await expect(form.getByRole("button", { name: "Tạo lớp" })).toBeFocused();
+		await form.getByRole("button", { name: "Tạo lớp" }).click();
+		await form.getByRole("button", { name: /Tải lại/ }).click();
+
+		const setup = owner.getByRole("dialog", {
+			name: `Đã tạo lớp ${className}`,
+		});
+		await expect(setup.getByRole("alert")).toHaveText(
+			"Phiên đã hết hạn. Đăng nhập lại; còn 2 học viên chưa thêm.",
+		);
+		expect(enrolls).toBe(2);
+		await checkViewports(owner, "setup-session-ended");
+		await setup.getByRole("button", { name: "Đăng nhập lại" }).click();
+		await expect(owner).toHaveURL(
+			(url) =>
+				url.origin === LMS_ORIGIN &&
+				url.pathname === "/login" &&
+				/^\/admin\/classes\/[^/?]+$/.test(
+					url.searchParams.get("returnUrl") ?? "",
+				),
+		);
+		await owner.locator("#signin-email").fill(email);
+		await owner.locator("#signin-password").fill(PASSWORD);
+		await owner.locator("#panel-signin [type='submit']").click();
+		await expect(owner).toHaveURL(
+			new RegExp(`^${CENTER_BASE_URL}/classes/[^/?]+$`),
+		);
+		await expect(
+			owner.getByRole("heading", { level: 1, name: className }),
+		).toBeVisible();
+		await expect(owner.locator("main")).toContainText("T2");
+	});
+
 	test("gỡ giáo viên cuối cùng khi còn bài chờ chấm", async ({
 		browser,
 		request,
@@ -251,6 +344,10 @@ test.describe("Phân công giáo viên đứng lớp", () => {
 		await expect(dialog.getByRole("alert")).toContainText(
 			"1 bài đã nộp đang chờ chấm vẫn giữ nguyên",
 		);
+		// Lượt đọc lại trước khi hỏi không được làm mất chỗ đang đứng của bàn phím.
+		await expect(
+			dialog.getByRole("button", { name: "Vẫn để lớp chưa có giáo viên" }),
+		).toBeFocused();
 		await checkViewports(owner, "remove-last-teacher");
 		await dialog
 			.getByRole("button", { name: "Vẫn để lớp chưa có giáo viên" })

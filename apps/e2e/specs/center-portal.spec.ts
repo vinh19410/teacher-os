@@ -165,6 +165,20 @@ test.describe("Khu chủ trung tâm ở /admin", () => {
 			await expect(classTeacher).toHaveURL(`${LMS_ORIGIN}${path}`);
 		}
 		await expect(classTeacher).toHaveTitle(/^Cô Mỹ Dạy Tiếng Anh/);
+		// Máy chủ lỗi thì chưa biết là ai: mời thử lại, chưa nói trang không tồn tại.
+		await classTeacher.route("**/api/kernel", (route) =>
+			route.fulfill({ status: 503, json: {} }),
+		);
+		for (const path of ["/teacher/people", "/teacher/feedback/new"]) {
+			await classTeacher.goto(path);
+			await expect(
+				classTeacher.getByRole("button", { name: "Thử lại" }),
+			).toBeVisible();
+			await expect(classTeacher.getByText(NOT_FOUND)).toHaveCount(0);
+		}
+		await classTeacher.unroute("**/api/kernel");
+		await classTeacher.getByRole("button", { name: "Thử lại" }).click();
+		await expect(classTeacher.getByText(NOT_FOUND)).toBeVisible();
 		const invoices = await classTeacher.request.get(
 			`${API_ORIGIN}/api/invoices`,
 		);
