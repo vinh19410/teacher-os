@@ -5,6 +5,7 @@
 import {
 	CLASS_ERROR_CODES,
 	ENROLLMENT_ERROR_CODES,
+	ORG_MERGE_UNVERIFIED_ERROR,
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -71,30 +72,24 @@ describe("planDirectOutcome", () => {
 		expect(plan.reconcile).toBe("heal-409");
 	});
 
-	test.each([
-		["Câu của máy chủ.", /^Câu của máy chủ\.$/],
-		[undefined, /chờ đối chiếu.*nút Thu ở trang Công nợ/],
-	])(
-		"409 of an unverified merge is a refusal, not a late success (%s)",
-		(reason, message) => {
-			const plan = planDirectOutcome(
+	test("409 of an unverified merge is a refusal, not a late success", () => {
+		const { code, error } = ORG_MERGE_UNVERIFIED_ERROR;
+		expect(
+			planDirectOutcome(
 				{
 					kind: "definite-failure",
 					status: 409,
-					reason,
+					reason: error,
 					error: new HttpError(409, "mark-paid failed: 409", {
-						code: "ORG_MERGE_UNVERIFIED",
-						reason,
+						code,
+						reason: error,
 					}),
 				},
 				"Đã ghi nhận thanh toán.",
 				"mark-invoice-paid",
-			);
-			expect(plan.toastKind).toBe("error");
-			expect(plan.message).toMatch(message);
-			expect(plan.reconcile).toBe("none");
-		},
-	);
+			),
+		).toEqual({ toastKind: "error", message: error, reconcile: "none" });
+	});
 
 	test("409 on reorder/delete uses set-mismatch copy, not duplicate-guard", () => {
 		const plan = planDirectOutcome(

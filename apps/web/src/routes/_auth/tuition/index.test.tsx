@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { ORG_MERGE_UNVERIFIED_ERROR } from "@teacher-os/api/contracts";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -150,23 +151,19 @@ describe("mark an invoice paid", () => {
 });
 
 describe("marking an invoice while a merge waits for its check", () => {
-	const refusal = {
-		error:
-			"Chưa đánh dấu đã nhận được khi lần gộp chưa đối chiếu xong. Hãy ghi khoản thu thay thế.",
-		code: "ORG_MERGE_UNVERIFIED",
-	};
-
 	it("says why, keeps the invoice open and leaves the way to collect money", async () => {
 		const server = start([invoiceRow()], (req) =>
 			req.path.endsWith("/mark-paid")
-				? { status: 409, body: refusal }
+				? { status: 409, body: ORG_MERGE_UNVERIFIED_ERROR }
 				: undefined,
 		);
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		renderWithKernel(<Tuition />);
 		fireEvent.click(await screen.findByRole("button", { name: "Đã nhận" }));
 		await waitFor(() =>
-			expect(toast.error).toHaveBeenCalledWith(refusal.error),
+			expect(toast.error).toHaveBeenCalledWith(
+				ORG_MERGE_UNVERIFIED_ERROR.error,
+			),
 		);
 		expect(toast.success).not.toHaveBeenCalled();
 		expect(kernelWrites(server)).toHaveLength(1);

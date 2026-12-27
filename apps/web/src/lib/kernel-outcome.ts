@@ -1,6 +1,7 @@
 import {
 	CLASS_ERROR_CODES,
 	ENROLLMENT_ERROR_CODES,
+	ORG_MERGE_UNVERIFIED_ERROR,
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import { toast } from "sonner";
@@ -32,11 +33,6 @@ export const CLASS_PAUSED_MESSAGE =
 /** Server refused a destructive session op because a live R2 recording exists (409 `RECORDING_LOCKED`). */
 export const RECORDING_LOCKED_MESSAGE =
 	"Không thể thực hiện vì buổi học hoặc ngày đích đang có video recording còn hạn lưu trữ.";
-
-/** Hóa đơn chưa đánh dấu được vì dữ liệu của nơi này đang chờ đối chiếu (409). */
-const ORG_MERGE_UNVERIFIED_CODE = "ORG_MERGE_UNVERIFIED";
-const ORG_MERGE_UNVERIFIED_MESSAGE =
-	"Chưa đánh dấu đã nhận được vì dữ liệu vừa chuyển nơi đang chờ đối chiếu. Hóa đơn giữ nguyên. Cần ghi tiền đã thu thì dùng nút Thu ở trang Công nợ.";
 
 function hasConflictCode(result: KernelCommandResult, code: string): boolean {
 	if (result.kind !== "definite-failure" || result.status !== 409) return false;
@@ -127,11 +123,11 @@ export function planDirectOutcome(
 					reconcile: "heal-409",
 				};
 			}
-			if (hasConflictCode(result, ORG_MERGE_UNVERIFIED_CODE)) {
+			if (hasConflictCode(result, ORG_MERGE_UNVERIFIED_ERROR.code)) {
 				// Bị từ chối từ đầu, không phải đã ghi từ trước, nên không có gì để tải lại.
 				return {
 					toastKind: "error",
-					message: result.reason || ORG_MERGE_UNVERIFIED_MESSAGE,
+					message: ORG_MERGE_UNVERIFIED_ERROR.error,
 					reconcile: "none",
 				};
 			}
