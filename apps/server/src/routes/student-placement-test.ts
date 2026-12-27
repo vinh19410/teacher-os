@@ -480,7 +480,7 @@ export function studentPlacementTestRoutes(
 		const { orgId } = c.get("studentCtx");
 		const db = deps.getDb();
 
-		let row = await findPlacementAudio(db, orgId, audioId);
+		let row = await findPlacementAudio(db, orgId, audioId, "signed-in");
 
 		if (!row && fallbackLeadOrgId && fallbackLeadOrgId !== orgId) {
 			const activeTest = await loadPublishedPlacementSnapshot(

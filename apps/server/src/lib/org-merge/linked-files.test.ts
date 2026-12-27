@@ -31,7 +31,11 @@ afterEach(() => h.close());
 
 describe("placement audio of another organization", () => {
 	const AUDIO = "0f9d6c1e-0000-4000-8000-000000000001";
-	const find = (orgId: string) => findPlacementAudio(h.db, orgId, AUDIO);
+	const find = (orgId: string, reader: "public" | "signed-in" = "signed-in") =>
+		findPlacementAudio(h.db, orgId, AUDIO, reader);
+	/** Đường công khai chỉ trả 404 khi không tìm thấy dòng; kho của test luôn rỗng. */
+	const isPublic = async (orgId: string) =>
+		(await find(orgId, "public")) !== undefined;
 	const addAudio = (orgId: string) =>
 		h.db.insert(schema.placementTestAudio).values({
 			id: AUDIO,
@@ -75,6 +79,38 @@ describe("placement audio of another organization", () => {
 		await merge(h);
 		expect(await find(TARGET)).toMatchObject({ orgId: SOURCE });
 		expect(await find("org-other")).toBeUndefined();
+		// Trang công khai của trung tâm chưa từng phát file này.
+		expect(await isPublic(TARGET)).toBe(false);
+	});
+
+	test("the public address follows only the center's own published test", async () => {
+		await addAudio(SOURCE);
+		await publish(TARGET);
+		await merge(h);
+		expect(await isPublic(TARGET)).toBe(true);
+	});
+
+	test.each([
+		["a question that mentions the id", { parts: [{ stem: `Mã ${AUDIO}` }] }],
+		["another field with the id", { parts: [{ id: AUDIO }] }],
+		["an address outside the player", { parts: [{ src: `/files/${AUDIO}` }] }],
+	])("%s does not open the file", async (_, content) => {
+		await addAudio(SOURCE);
+		await publish(TARGET, JSON.stringify(content));
+		await merge(h);
+		expect(await find(TARGET)).toBeUndefined();
+	});
+
+	test("a published clip names its file by the address of the player", async () => {
+		await addAudio(SOURCE);
+		await publish(
+			TARGET,
+			JSON.stringify({
+				clips: [{ src: `/public/placement-test/audio/${AUDIO}` }],
+			}),
+		);
+		await merge(h);
+		expect(await find(TARGET)).toMatchObject({ orgId: SOURCE });
 	});
 
 	test("the center's file closes for the teacher after the take-back", async () => {

@@ -337,7 +337,7 @@ export function publicPlacementTestRoutes(deps: PublicPlacementTestRouteDeps) {
 		const targetOrgId =
 			(await resolveLeadTargetOrg(db, deps)) ?? configuredLeadOrgId;
 
-		let row = await findPlacementAudio(db, targetOrgId, audioId);
+		let row = await findPlacementAudio(db, targetOrgId, audioId, "public");
 
 		if (!row && configuredLeadOrgId !== targetOrgId) {
 			const activeTest = await loadPublishedPlacementSnapshot(

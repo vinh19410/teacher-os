@@ -421,7 +421,12 @@ export function placementTestRoutes(deps: PlacementTestRouteDeps) {
 			return c.json({ error: "not found" }, 404);
 		}
 
-		const row = await findPlacementAudio(deps.getDb(), ctx.orgId, audioId);
+		const row = await findPlacementAudio(
+			deps.getDb(),
+			ctx.orgId,
+			audioId,
+			"signed-in",
+		);
 		if (!row) {
 			return c.json({ error: "not found" }, 404);
 		}

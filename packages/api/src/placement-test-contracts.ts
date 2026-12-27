@@ -1494,7 +1494,7 @@ export function normalizePublishedPlacementSnapshot(
 	};
 }
 
-const PUBLIC_AUDIO_SRC_PREFIX = "/public/placement-test/audio/";
+export const PUBLIC_AUDIO_SRC_PREFIX = "/public/placement-test/audio/";
 
 /**
  * Thu thập mọi `audioId` đang được tham chiếu bởi `draft` hoặc `published`
