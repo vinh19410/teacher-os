@@ -640,6 +640,16 @@ It does not repair anything. The batch stays open as `released` or
    of a lost row in the meantime, put the parent back too, call `finish`, and let the
    teacher delete it again. When more than 5,000 row IDs were affected, only the
    count is compared: repair such a loss before you release the teacher.
+   **Repair a loss in a table that follows its parent row before you release, too.**
+   Those tables have no `org_id` column of their own, and the check only wants at
+   least as many rows as before. Once the teacher adds a row there, for example a
+   word to a deck, the lost one is no longer reported and `finish` can pass without
+   it. They are `rows:assignment_test_part`, `rows:feedback_question`,
+   `rows:organization_holiday_class`, `rows:study_pack_item`,
+   `rows:teacher_notification_read`, `rows:vocab_card`, `rows:vocab_review_log` and
+   `rows:vocab_word`; in `org-merge/rules.ts` their action is `follow`. If you had to
+   release first, write down the lost rows and put them back even when `finish` no
+   longer names them.
 6. **`notRestored:<table>.<column>` after a take-back** means that a setting has the
    value again that the merge had given it. If the teacher set it that way while
    released, for example the weekly report switched off, the check cannot tell it
