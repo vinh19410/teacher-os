@@ -1,4 +1,5 @@
 import type { OrgMergeDifference } from "@teacher-os/api/org-merge-contracts";
+import { deletedQuestion } from "./deleted-questions";
 import { knownTableLabel } from "./merge-texts";
 
 type Direction = OrgMergeDifference["direction"];
@@ -101,7 +102,11 @@ const CHECKS: Record<string, Text> = {
 	],
 	"people:ownersLost": ["Nội dung riêng mất dấu giữ riêng", "mục"],
 	"packages:changed": [
-		"Gói học của học viên đang ghi danh đã mất, hoặc có giá hay số buổi khác lúc vừa chuyển",
+		"Gói học của học viên đang ghi danh đã mất, hoặc có số buổi khác lúc vừa chuyển",
+		"lượt học",
+	],
+	"packages:price": [
+		"Gói học của học viên đang ghi danh có giá khác lúc vừa chuyển",
 		"lượt học",
 	],
 	"bank:sourceLink": ["Liên kết ngân hàng ở nơi cũ chưa đúng", "chỗ"],
@@ -117,10 +122,7 @@ const EDITED: Record<string, Text> = {
 		"Liên kết ngân hàng của giáo viên khác lúc trước khi gộp",
 		"chỗ",
 	],
-	"packages:changed": [
-		"Giá hoặc số buổi trong gói học khác lúc vừa chuyển",
-		"lượt học",
-	],
+	"packages:changed": ["Số buổi trong gói học khác lúc vừa chuyển", "lượt học"],
 };
 
 /** Các phép kiểm lặp lại cho từng bảng: `<nhóm>:<bảng>` hoặc `<nhóm>:<bảng>.<cột>`. */
@@ -136,14 +138,6 @@ const GROUPS: Record<string, string> = {
 	notRemoved: "Chưa gỡ phần đã thêm",
 };
 
-/** Không bao giờ xác nhận được: mất một dòng nào là phải tìm ra nguyên nhân. */
-const NEVER_CONFIRMED: ReadonlySet<string> = new Set([
-	"credit_usage_log",
-	"credit_wallet",
-	"invoice",
-	"payment_transaction",
-	"student",
-]);
 const CONFIRMABLE: ReadonlySet<string> = new Set([
 	"students:active",
 	"surveys:enabled-rules",
@@ -153,7 +147,8 @@ const CONFIRMABLE: ReadonlySet<string> = new Set([
 
 /**
  * Máy chủ cho xác nhận, và màn hình nói được đó là chuyện gì. Người bấm không thể xác
- * nhận một chỗ lệch mà họ chỉ thấy tên kỹ thuật, và tiền thì không xác nhận bằng mắt.
+ * nhận một chỗ lệch mà họ chỉ thấy tên kỹ thuật, còn tiền và giá gói học thì không
+ * xác nhận bằng mắt, dù câu trả lời có cho phép.
  */
 export function canConfirm({
 	check,
@@ -163,17 +158,13 @@ export function canConfirm({
 	if (!acceptable || !seen) return false;
 	if (CONFIRMABLE.has(check)) return true;
 	const [group, table = ""] = check.split(":");
-	return (
-		group === "rows" &&
-		!NEVER_CONFIRMED.has(table) &&
-		knownTableLabel(table) !== undefined
-	);
+	return group === "rows" && deletedQuestion(table) !== undefined;
 }
 
 /** Có thể chỉ là hệ quả của việc bình thường; nói ra để khỏi đi tìm lỗi không có. */
 export const DIFFERENCE_NOTES: Record<string, string> = {
 	"packages:changed":
-		"Ứng dụng tự chỉnh số buổi khi thêm hoặc xóa buổi học, nên có thể chỉ do lịch học vừa đổi. Nếu không ai đổi lịch, hãy hỏi về giá.",
+		"Ứng dụng tự chỉnh số buổi khi thêm hoặc xóa buổi học, nên có thể chỉ do lịch học vừa đổi.",
 };
 
 /**
@@ -192,9 +183,9 @@ export function differenceExamples(
 			: `Gồm: ${named}.`;
 	}
 	const [group, table = ""] = check.split(":");
-	const label = knownTableLabel(table)?.toLocaleLowerCase("vi");
-	return group === "rows" && label
-		? `Các dòng này đã bị xóa nên không còn đọc được tên. Hỏi ${who}: từ lúc chuyển đã xóa ${label} nào, và có chủ ý không.`
+	const deleted = group === "rows" ? deletedQuestion(table) : undefined;
+	return deleted
+		? `Các dòng này đã bị xóa nên không còn đọc được tên. Hỏi ${who}: từ lúc chuyển đã ${deleted}, và có chủ ý không.`
 		: "Không nêu được tên cụ thể.";
 }
 
@@ -273,6 +264,9 @@ export function differenceFix(
 			? ["giáo viên", "báo bộ phận kỹ thuật, vì trong ứng dụng không sửa được"]
 			: ["chủ trung tâm", "bấm Hoàn tác để trả lần gộp về như cũ"];
 		return `Hóa đơn mang dấu đã thu mà không có khoản thu, và trong ứng dụng không bỏ được dấu đó. Nếu tiền đã vào ngân hàng, ${who} mở Học phí, gán khoản tiền ở mục Giao dịch chưa khớp vào đúng hóa đơn cho đủ số tiền, rồi bạn bấm Hoàn tất. Nếu không có khoản chuyển khoản nào, ${otherwise}.`;
+	}
+	if (check === "packages:price") {
+		return "Trong ứng dụng không có chức năng nào đổi giá của gói học, nên đây không phải việc của trung tâm hay giáo viên. Gửi dòng này cho bộ phận kỹ thuật tìm nguyên nhân và sửa lại giá, rồi bạn bấm Hoàn tất.";
 	}
 	if (check === "people:classesWithoutTeacher") {
 		return "Chủ trung tâm mở từng lớp của giáo viên này, gán lại giáo viên cho lớp rồi bạn bấm Hoàn tất.";

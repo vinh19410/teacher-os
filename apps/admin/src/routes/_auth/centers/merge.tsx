@@ -3,18 +3,57 @@ import type { OrgMergeState } from "@teacher-os/api/org-merge-contracts";
 import { Button } from "@teacher-os/ui/components/web-kit/button";
 import { Card } from "@teacher-os/ui/components/web-kit/card";
 import { ArrowLeft, Merge, Plus } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type Ref, useEffect, useRef, useState } from "react";
 import { QuerySection } from "@/components/centers/center-ui";
 import { MergeCard } from "@/components/org-merge/merge-card";
-import { isPastMerge } from "@/components/org-merge/merge-phase";
+import {
+	isPastMerge,
+	phaseView,
+	teacherLabel,
+} from "@/components/org-merge/merge-phase";
 import { ProblemPanel } from "@/components/org-merge/merge-problem";
 import { NewMerge } from "@/components/org-merge/new-merge";
+import { useKeptFocus } from "@/components/org-merge/use-kept-focus";
 import { useMergeControl } from "@/components/org-merge/use-merge-control";
 
 /** Địa chỉ không mang mã nào: lần gộp đang mở chỉ nằm trong trang. */
 export const Route = createFileRoute("/_auth/centers/merge")({
 	component: AdminOrgMergeRoute,
 });
+
+/** Vì sao phần đang đọc vừa biến mất: người khác đã làm bước tiếp, hoặc đã tới giờ. */
+function ChangedNotice({
+	merge,
+	ref,
+}: {
+	merge: OrgMergeState | undefined;
+	ref: Ref<HTMLDivElement>;
+}) {
+	return (
+		<div
+			ref={ref}
+			tabIndex={-1}
+			role="status"
+			className="rounded-lg border border-warn/50 bg-warn-soft px-4 py-3 text-sm outline-none focus-visible:shadow-[var(--focus-ring)]"
+			data-testid="merge-notice"
+		>
+			{merge ? (
+				<p>
+					<span className="font-medium">
+						Trạng thái của lần gộp {teacherLabel(merge)} vào {merge.targetName}{" "}
+						vừa đổi nên phần bạn đang đọc đã đóng lại.
+					</span>{" "}
+					Bây giờ: {phaseView(merge.phase).happened}
+				</p>
+			) : (
+				<p className="font-medium">
+					Trạng thái các lần gộp vừa đổi nên phần bạn đang đọc đã đóng lại. Hãy
+					xem trạng thái mới rồi làm tiếp.
+				</p>
+			)}
+		</div>
+	);
+}
 
 export function AdminOrgMergeRoute() {
 	const control = useMergeControl();
@@ -37,6 +76,7 @@ export function AdminOrgMergeRoute() {
 	useEffect(() => {
 		if (shown.current === preparing) return;
 		shown.current = preparing;
+		setNotice(null);
 		const card = opening.current && cards.current.get(opening.current);
 		opening.current = null;
 		(card || headingRef.current)?.focus();
@@ -58,6 +98,41 @@ export function AdminOrgMergeRoute() {
 		)?.focus();
 	}, [landing, problemRef]);
 
+	const [notice, setNotice] = useState<{ batchId: string | null } | null>(null);
+	const noticeRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (notice) noticeRef.current?.focus();
+	}, [notice]);
+	const busy = control.running !== null;
+	useEffect(() => {
+		if (busy) setNotice(null);
+	}, [busy]);
+	const keptFocus = useKeptFocus({
+		merges,
+		placeOf: (element) => {
+			if (problem && problemRef.current?.contains(element)) {
+				// Lời báo này sống theo lần gộp chen ngang, không theo lần gộp vừa bấm.
+				return {
+					batchId:
+						problem.code === "ANOTHER_RUN_ACTIVE" ? null : problem.batchId,
+				};
+			}
+			for (const [batchId, item] of cards.current) {
+				if (item.contains(element)) return { batchId };
+			}
+			return null;
+		},
+		onLost: (place) => {
+			// Bước của chính trang này thì xong sẽ tự đưa tiêu điểm về và có lời báo riêng.
+			if (busy) return;
+			if (control.readByStep.current === merges) control.land(place.batchId);
+			else setNotice(place);
+		},
+	});
+	const noticed = merges.find((merge) => merge.batchId === notice?.batchId);
+	const noticeInCard =
+		!preparing && noticed !== undefined && !isPastMerge(noticed);
+
 	const card = (merge: OrgMergeState) => (
 		<li
 			key={merge.batchId}
@@ -66,8 +141,11 @@ export function AdminOrgMergeRoute() {
 				else cards.current.delete(merge.batchId);
 			}}
 			tabIndex={-1}
-			className="rounded-xl outline-none focus-visible:shadow-[var(--focus-ring)]"
+			className="flex flex-col gap-3 rounded-xl outline-none focus-visible:shadow-[var(--focus-ring)]"
 		>
+			{noticeInCard && merge === noticed && (
+				<ChangedNotice ref={noticeRef} merge={merge} />
+			)}
 			<MergeCard
 				merge={merge}
 				control={control}
@@ -84,7 +162,10 @@ export function AdminOrgMergeRoute() {
 		problem.code !== "ANOTHER_RUN_ACTIVE";
 
 	return (
-		<div className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-4 md:p-6">
+		<div
+			className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-4 md:p-6"
+			{...keptFocus}
+		>
 			<div className="flex flex-wrap items-start justify-between gap-3">
 				<div className="min-w-0 flex-1 basis-72">
 					<h1
@@ -128,6 +209,10 @@ export function AdminOrgMergeRoute() {
 					</Button>
 				)}
 			</div>
+
+			{notice && !noticeInCard && (
+				<ChangedNotice ref={noticeRef} merge={noticed} />
+			)}
 
 			{preparing ? (
 				<NewMerge

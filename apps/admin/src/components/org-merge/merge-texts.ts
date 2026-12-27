@@ -91,7 +91,7 @@ export const MAIN_TABLES = [
 	"lead",
 ] as const;
 
-const TABLE_LABELS: Record<string, string> = {
+export const TABLE_LABELS = {
 	class: "Lớp học",
 	student: "Học viên",
 	assignment_prompt: "Đề bài",
@@ -171,12 +171,15 @@ const TABLE_LABELS: Record<string, string> = {
 	weekly_student_report_run: "Báo cáo tuần đã gửi",
 	workspace_settings: "Cài đặt cũ",
 };
+export type TableName = keyof typeof TABLE_LABELS;
 
 export const knownTableLabel = (table: string): string | undefined =>
-	TABLE_LABELS[table];
+	Object.hasOwn(TABLE_LABELS, table)
+		? TABLE_LABELS[table as TableName]
+		: undefined;
 
 export const tableLabel = (table: string): string =>
-	TABLE_LABELS[table] ?? table;
+	knownTableLabel(table) ?? table;
 
 export const COLLISION_TEXTS: Record<
 	OrgMergeDryRun["collisions"][number]["resolution"],
@@ -248,5 +251,5 @@ export const PRIVATE_NOTICES: ReadonlySet<ListedNotice> = new Set([
 
 /** `<bảng>.<cột>` thành tên đọc được; tên gốc vẫn hiện để gửi cho kỹ thuật. */
 export function referenceLabel(reference: string): string {
-	return TABLE_LABELS[reference.split(".")[0] ?? ""] ?? "Dữ liệu khác";
+	return knownTableLabel(reference.split(".")[0] ?? "") ?? "Dữ liệu khác";
 }

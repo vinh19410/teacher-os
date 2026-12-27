@@ -68,7 +68,13 @@ function EarlierDifferences({
 	);
 }
 
-function RowsLeft({ rowsLeft }: Pick<OrgMergeRelease, "rowsLeft">) {
+function RowsLeft({
+	rowsLeft,
+	compared,
+}: Pick<OrgMergeRelease, "rowsLeft"> & {
+	/** Đã đối chiếu ít nhất một lần từ khi chuyển, dù không qua. */
+	compared: boolean;
+}) {
 	if (rowsLeft === null) {
 		return (
 			<p>
@@ -80,8 +86,8 @@ function RowsLeft({ rowsLeft }: Pick<OrgMergeRelease, "rowsLeft">) {
 	if (rowsLeft.length === 0) {
 		return (
 			<p>
-				Lúc mở khóa không còn dòng nào nằm sai nơi. Các phép kiểm khác vẫn chưa
-				chạy.
+				Lúc mở khóa không còn dòng nào nằm sai nơi.
+				{!compared && " Các phép kiểm khác vẫn chưa chạy."}
 			</p>
 		);
 	}
@@ -132,7 +138,10 @@ export function ReleasePanel({
 				</dd>
 			</dl>
 			<EarlierDifferences lastFailure={lastFailure} takenBack={takenBack} />
-			<RowsLeft rowsLeft={rowsLeft} />
+			<RowsLeft
+				rowsLeft={rowsLeft}
+				compared={(lastFailure?.differences ?? null) !== null}
+			/>
 		</div>
 	);
 }

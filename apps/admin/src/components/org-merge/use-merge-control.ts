@@ -103,6 +103,8 @@ export function useMergeControl() {
 		if (outdated) setProblem(null);
 	}, [outdated]);
 
+	/** Danh sách mà bước gần nhất của trang này đọc được, để phân biệt với việc của người khác. */
+	const readByStep = useRef<readonly OrgMergeState[] | null>(null);
 	const problemRef = useRef<HTMLDivElement>(null);
 	const [landing, setLanding] = useState<{ batchId: string | null } | null>(
 		null,
@@ -175,6 +177,8 @@ export function useMergeControl() {
 			return { answer: null, problem: found };
 		} finally {
 			sending.current = false;
+			readByStep.current =
+				queryClient.getQueryData(options.queryKey)?.merges ?? null;
 			setRunning(null);
 		}
 	}
@@ -194,6 +198,7 @@ export function useMergeControl() {
 		showProblem: setProblem,
 		reload,
 		run,
+		readByStep,
 		/** Lần gộp mà tiêu điểm cần về sau bước vừa rồi. */
 		landing,
 		/**

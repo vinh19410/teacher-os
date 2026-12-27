@@ -147,7 +147,12 @@ export function MergeCard({
 	const view = phaseView(phase);
 	const wait = mergeWait(merge, now);
 	const busy = control.running !== null;
-	const problem = control.problem?.batchId === batchId ? control.problem : null;
+	// Bị một lần gộp khác chen ngang thì lời báo nằm ở đầu trang, không lặp lại ở đây.
+	const problem =
+		control.problem?.batchId === batchId &&
+		control.problem.code !== "ANOTHER_RUN_ACTIVE"
+			? control.problem
+			: null;
 
 	const asked = confirming?.merge ?? merge;
 	const outdated =

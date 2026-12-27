@@ -171,12 +171,17 @@ export function ApprovedPairs({
 }) {
 	const titleId = useId();
 	if (pairs.length + leftApart === 0) return null;
+	// Danh sách dài phải cuộn, nên cặp dễ nhầm người đứng đầu và được đếm ở tiêu đề.
+	const differing = pairs.filter(namesDiffer);
+	const listed = [...differing, ...pairs.filter((pair) => !namesDiffer(pair))];
 	return (
 		<section className="flex flex-col gap-2 text-sm" aria-labelledby={titleId}>
 			<h3 id={titleId} className="font-semibold">
-				{pairs.length > 0
-					? `Ghép ${formatCount(pairs.length)} học viên có hồ sơ ở cả hai nơi`
-					: "Không ghép học viên nào"}
+				{pairs.length === 0
+					? "Không ghép học viên nào"
+					: differing.length > 0
+						? `Ghép ${formatCount(pairs.length)} học viên, trong đó ${formatCount(differing.length)} cặp khác tên`
+						: `Ghép ${formatCount(pairs.length)} học viên có hồ sơ ở cả hai nơi`}
 			</h3>
 			{pairs.length > 0 && (
 				<ul
@@ -184,7 +189,7 @@ export function ApprovedPairs({
 					// biome-ignore lint/a11y/noNoninteractiveTabindex: vùng cuộn phải tới được bằng bàn phím.
 					tabIndex={0}
 				>
-					{pairs.map((pair) => (
+					{listed.map((pair) => (
 						<li key={pairKey(pair)} className="break-words px-3 py-2">
 							{pair.sourceName} <span aria-hidden="true">→</span>
 							<span className="sr-only">ghép vào</span> {pair.targetName}
