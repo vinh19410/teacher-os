@@ -359,9 +359,11 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
 			created_by_user_id: HISTORY,
 		},
 		recomputed: {
-			// Khóa chống trùng của quy tắc có mã trung tâm ở giữa.
+			// Khóa chống trùng có mã trung tâm ở giữa. Quy tắc cho cả trung tâm giữ
+			// khóa cũ: hai giáo viên cùng dùng một biểu mẫu dùng chung sẽ ra cùng một
+			// khóa mới, và khóa đó phải để dành cho quy tắc của chủ trung tâm.
 			uniqueness_key: (t, scope) =>
-				sql`replace(${t}.uniqueness_key, ${scope.sourceOrgId}, ${scope.targetOrgId})`,
+				sql`CASE WHEN ${t}.scope = 'class' THEN replace(${t}.uniqueness_key, ${scope.sourceOrgId}, ${scope.targetOrgId}) ELSE ${t}.uniqueness_key END`,
 		},
 	},
 	grading_feedback_audio_draft: {

@@ -406,6 +406,47 @@ describe("duplicate keys", () => {
 		expect(report.notices.duplicateStudentInvitations).toBe(1);
 	});
 
+	test("survey rules are compared by the key they will have at the center", async () => {
+		await h.db.insert(schema.feedbackForm).values({
+			id: "shared",
+			title: "Dùng chung",
+			createdByUserId: TEACHER,
+			createdByEmail: "a@example.com",
+			updatedByUserId: TEACHER,
+			updatedByEmail: "a@example.com",
+		});
+		await seedEveryTable(h.db, SOURCE, "a");
+		await seedEveryTable(h.db, TARGET, "b");
+		const rule = (orgId: string, scope: "org" | "class", classId?: string) =>
+			h.db.insert(schema.feedbackTriggerRule).values({
+				id: `rule-${orgId}-${scope}`,
+				formId: "shared",
+				triggerType: "course_end",
+				scope,
+				orgId,
+				classId,
+				uniquenessKey: `shared:${scope}:${orgId}:all`,
+				effectiveFrom: daysAgo(5),
+				createdByUserId: TEACHER,
+				createdByEmail: "a@example.com",
+			});
+		// Hai giáo viên cùng dùng một biểu mẫu dùng chung cho mọi lớp: gộp được.
+		await rule(SOURCE, "org");
+		await rule(TARGET, "org");
+		expect((await dryRun()).blockers).toEqual([]);
+		expect((await dryRun()).notices.orgWideSurveyRules).toBe(1);
+
+		await rule(SOURCE, "class", "class:a");
+		await rule(TARGET, "class", "class:b");
+		expect((await dryRun()).collisions).toEqual([
+			{
+				index: "feedback_trigger_rule_uniqueness_uq",
+				rows: 1,
+				resolution: "block",
+			},
+		]);
+	});
+
 	test("the same key in an unrelated workspace is not a collision", async () => {
 		await h.addOrg("org-other");
 		for (const orgId of [SOURCE, "org-other"]) {
