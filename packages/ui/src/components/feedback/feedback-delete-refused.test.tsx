@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
 
 /**
- * Trong lúc một lần gộp chưa đối chiếu xong, máy chủ từ chối xóa quy tắc và biểu mẫu
- * khảo sát. Màn hình phải nói đúng lý do đó và giữ nguyên mục chưa bị xóa.
+ * Trong lúc một lần gộp chưa đối chiếu xong, máy chủ từ chối xóa quy tắc, biểu mẫu và
+ * câu hỏi khảo sát. Màn hình phải nói đúng lý do đó, giữ nguyên mục chưa bị xóa và
+ * những gì đang soạn.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ORG_MERGE_UNVERIFIED_ERROR } from "@teacher-os/api/contracts";
+import { ORG_MERGE_DELETE_REFUSED_ERROR } from "@teacher-os/api/contracts";
 import type {
 	AdminFeedbackFormDetail,
 	AdminFeedbackRuleView,
 } from "@teacher-os/api/feedback-contracts";
+import { FeedbackDetailPage } from "@teacher-os/ui/components/feedback/feedback-detail-page";
 import { FeedbackListPage } from "@teacher-os/ui/components/feedback/feedback-list-page";
 import { FeedbackRulesPanel } from "@teacher-os/ui/components/feedback/feedback-rules-panel";
 import { FeedbackTestClient } from "@teacher-os/ui/components/feedback/feedback-test-client";
@@ -25,15 +27,16 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("@tanstack/react-router", () => ({
-	useSearch: () => ({}),
+	useParams: () => ({ formId: "form-1" }),
+	useSearch: () => ({ tab: "builder" }),
+	useBlocker: () => ({ status: "idle" }),
 	useNavigate: () => vi.fn(),
 	Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
 }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 
-const REASON =
-	"Dữ liệu vừa gộp đang chờ đối chiếu nên chưa xóa được. Hãy thử lại sau khi đối chiếu xong.";
+const REASON = ORG_MERGE_DELETE_REFUSED_ERROR.error;
 const DAY = "2026-12-20T03:00:00.000Z";
 const form: AdminFeedbackFormDetail = {
 	id: "form-1",
@@ -57,7 +60,18 @@ const form: AdminFeedbackFormDetail = {
 	updatedByEmail: "",
 	createdAt: DAY,
 	updatedAt: DAY,
-	questions: [],
+	questions: ["Bạn thấy buổi học thế nào?", "Bạn cần thêm gì?"].map(
+		(label, position) => ({
+			id: `q-${position}`,
+			position,
+			type: "textarea",
+			label,
+			description: "",
+			required: true,
+			placeholder: "",
+			maxLength: 500,
+		}),
+	),
 };
 const rule: AdminFeedbackRuleView = {
 	id: "rule-1",
@@ -83,12 +97,15 @@ let refused: string[];
 beforeEach(() => {
 	refused = [];
 	vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-		if (!init?.method) return Response.json({ items: [form], total: 1 });
+		if (!init?.method) {
+			return Response.json(
+				url.endsWith("/forms/form-1")
+					? { form, rules: [rule] }
+					: { items: [form], total: 1 },
+			);
+		}
 		refused.push(`${init.method} ${url}`);
-		return Response.json(
-			{ code: ORG_MERGE_UNVERIFIED_ERROR.code, error: REASON },
-			{ status: 409 },
-		);
+		return Response.json(ORG_MERGE_DELETE_REFUSED_ERROR, { status: 409 });
 	});
 });
 afterEach(() => {
@@ -137,4 +154,24 @@ it("says why a draft could not be deleted, and keeps it in the list", async () =
 	expect(toast.success).not.toHaveBeenCalled();
 	fireEvent.click(within(dialog).getByRole("button", { name: "Hủy" }));
 	expect(screen.getAllByText(form.title).length).toBeGreaterThan(0);
+});
+
+it("says why a question could not be removed, and keeps what was typed", async () => {
+	open(<FeedbackDetailPage />);
+	const title = await screen.findByTestId<HTMLInputElement>(
+		"feedback-title-input",
+	);
+	fireEvent.change(title, { target: { value: "Tên đang sửa dở" } });
+	fireEvent.click(screen.getByTestId("feedback-question-delete-1"));
+	fireEvent.click(screen.getByRole("button", { name: "Xóa câu" }));
+	expect(screen.queryByTestId("feedback-question-prompt-1")).toBeNull();
+	fireEvent.click(screen.getByTestId("feedback-save-btn"));
+	await waitFor(() => expect(toast.error).toHaveBeenCalledWith(REASON));
+	expect(refused).toEqual(["PUT /api/admin/feedback/forms/form-1"]);
+	expect(toast.success).not.toHaveBeenCalled();
+	expect(title.value).toBe("Tên đang sửa dở");
+	expect(screen.queryByTestId("feedback-question-prompt-1")).toBeNull();
+	expect(
+		screen.getByTestId<HTMLButtonElement>("feedback-save-btn").disabled,
+	).toBe(false);
 });
