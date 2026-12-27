@@ -107,7 +107,10 @@ changes no data. It works in `to-verify` and `undo-to-verify`, so never before t
   dry-run for the same source cancels the earlier unused batch.
 - Without a batch (`state` is `null`) show `report.blockers`. For
   `LINKED_WITH_CENTER` and `REFERENCES_LEFT_BEHIND`, `report.references` names
-  the columns and the counts.
+  the columns and the counts. Use `ORG_MERGE_REFERENCE_HEADINGS` as the headings of
+  `intoCenter` and `fromCenter`; the message of the blocker names them.
+- `report.notices.openInvoices` and `openInvoiceAmount` are the invoices that move
+  and are not fully paid: how many, and the sum still owed in VND.
 - `report.notices.libraryTestsWithOwnPrompts` counts copies of library tests in
   which the teacher replaced a part. They stay private to the teacher, and the
   center gets a clean copy from the library. They are included in `privateTests`.

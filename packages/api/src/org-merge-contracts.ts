@@ -1,6 +1,15 @@
 import { z } from "zod";
 
 /**
+ * Tên cột của bảng tham chiếu trong bản xem trước, để màn hình và câu báo lỗi gọi
+ * cùng một tên: `intoCenter` và `fromCenter` của `OrgMergeDryRun["references"]`.
+ */
+export const ORG_MERGE_REFERENCE_HEADINGS = {
+	intoCenter: "Trỏ sang trung tâm",
+	fromCenter: "Trung tâm trỏ sang",
+} as const;
+
+/**
  * Lý do công cụ từ chối gộp. Mỗi lý do kèm một số đếm; không báo cáo nào chứa
  * mã dòng, tên, email hay số tài khoản.
  */
@@ -49,8 +58,7 @@ export const ORG_MERGE_BLOCKER_MESSAGES = {
 	UNIQUE_KEYS_COLLIDE: "Còn dữ liệu trùng khóa mà công cụ không tự xử lý được.",
 	REFERENCES_LEFT_BEHIND:
 		"Còn dữ liệu được chuyển đi đang trỏ tới dòng phải ở lại.",
-	LINKED_WITH_CENTER:
-		"Dữ liệu của giáo viên này và dữ liệu của trung tâm đang trỏ sang nhau từ trước khi gộp. Gỡ các liên kết ở mục tham chiếu (cột intoCenter và fromCenter) rồi xem trước lại.",
+	LINKED_WITH_CENTER: `Dữ liệu của giáo viên này và dữ liệu của trung tâm đang trỏ sang nhau từ trước khi gộp. Gỡ các liên kết ở bảng tham chiếu (cột «${ORG_MERGE_REFERENCE_HEADINGS.intoCenter}» và «${ORG_MERGE_REFERENCE_HEADINGS.fromCenter}») rồi xem trước lại.`,
 	TOO_MANY_ROWS:
 		"Dữ liệu của giáo viên này, cùng dữ liệu của trung tâm, lớn hơn mức đã được đo là hoàn tác trọn được trong một lần. Cần đo lại trước khi nâng giới hạn.",
 	DEFAULT_COURSE_WITHOUT_MATCH:
@@ -96,6 +104,9 @@ export const orgMergeNoticesSchema = z
 		activeMcpTokens: count,
 		/** Lời mời học viên trùng ở cả hai nơi; bản ở nguồn sẽ bị hủy. */
 		duplicateStudentInvitations: count,
+		/** Hóa đơn sẽ chuyển mà chưa thu đủ: số hóa đơn, và tổng số tiền còn nợ (đồng). */
+		openInvoices: count,
+		openInvoiceAmount: count,
 		/** Nguồn và đích đang dùng cùng một số tài khoản. */
 		sameBankAccountAsTarget: count,
 		/** Trung tâm đích chưa mở lần nào nên thiếu ví hoặc danh mục mặc định. */

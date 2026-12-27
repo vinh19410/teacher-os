@@ -211,6 +211,7 @@ export function noticeCountQueries({
 		);
 	const owned = (kind: PromptOwnerKind) =>
 		sql`(SELECT count(*) ${privateContent(kind, { sourceOrgId })})`;
+	const stillOwed = sql`t.status <> 'paid' AND t.amount > t.paid_amount`;
 	const onSharedForm = sql`EXISTS (SELECT 1 FROM feedback_form f WHERE f.id = t.form_id AND f.org_id IS NULL)`;
 	return {
 		idleAttempts: own("quiz_attempt", sql`t.status = 'in_progress'`),
@@ -227,6 +228,8 @@ export function noticeCountQueries({
 		comments: own("comment_bank"),
 		messageTemplates: own("message_template"),
 		courses: own("course"),
+		openInvoices: own("invoice", stillOwed),
+		openInvoiceAmount: sql`(SELECT coalesce(sum(t.amount - t.paid_amount), 0) FROM invoice t WHERE t.org_id = ${sourceOrgId} AND ${isPartOfMerge("invoice", t, { sourceOrgId })} AND ${stillOwed})`,
 		activeMcpTokens: inSource("mcp_token", sql`t.revoked_at IS NULL`),
 		targetNotSeeded: sql`(SELECT count(*) FROM (SELECT 1) WHERE
 			NOT EXISTS (SELECT 1 FROM credit_wallet WHERE org_id = ${targetOrgId})

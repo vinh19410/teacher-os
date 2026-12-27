@@ -432,6 +432,37 @@ describe("duplicate keys", () => {
 		expect(report.notices.duplicateStudentInvitations).toBe(1);
 	});
 
+	test("says how much is still owed on the invoices that move", async () => {
+		for (const orgId of [SOURCE, TARGET]) {
+			const studentId = `payer-${orgId}`;
+			await h.db
+				.insert(schema.student)
+				.values({ id: studentId, orgId, name: "Học viên" });
+			await h.db.insert(schema.invoice).values(
+				(
+					[
+						["none", 500_000, 0, "unpaid"],
+						["part", 300_000, 100_000, "partial"],
+						["full", 900_000, 900_000, "paid"],
+						["cash", 700_000, 0, "paid"],
+						["more", 200_000, 250_000, "unpaid"],
+					] as const
+				).map(([id, amount, paidAmount, status]) => ({
+					id: `${id}-${orgId}`,
+					orgId,
+					studentId,
+					amount,
+					paidAmount,
+					status,
+				})),
+			);
+		}
+		expect((await dryRun()).notices).toMatchObject({
+			openInvoices: 2,
+			openInvoiceAmount: 700_000,
+		});
+	});
+
 	test("survey rules are compared by the key they will have at the center", async () => {
 		await h.db.insert(schema.feedbackForm).values({
 			id: "shared",
