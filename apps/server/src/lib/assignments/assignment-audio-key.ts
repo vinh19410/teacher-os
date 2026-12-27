@@ -1,7 +1,9 @@
 import { buildAssignmentAudioKey } from "@teacher-os/api/contracts";
+import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
+import { and, eq } from "drizzle-orm";
 import type { Db } from "../../app";
 import type { MediaStore } from "../media-store";
-import { linkedOrgIds } from "../org-merge/linked-orgs";
+import { linkedOrgs } from "../org-merge/linked-orgs";
 
 export async function mediaObjectExists(
 	store: MediaStore,
@@ -15,6 +17,24 @@ export async function mediaObjectExists(
 	if (!obj) return false;
 	await obj.body.cancel().catch(() => undefined);
 	return true;
+}
+
+async function isUsedByPrompt(
+	db: Db,
+	orgId: string,
+	key: string,
+): Promise<boolean> {
+	const rows = await db
+		.select({ id: assignmentPrompt.id })
+		.from(assignmentPrompt)
+		.where(
+			and(
+				eq(assignmentPrompt.audioKey, key),
+				eq(assignmentPrompt.orgId, orgId),
+			),
+		)
+		.limit(1);
+	return rows.length > 0;
 }
 
 /**
@@ -32,8 +52,14 @@ export async function locateAssignmentAudioKey(
 	if (currentKey?.endsWith(`/${fileId}`)) return currentKey;
 	const usual = buildAssignmentAudioKey(orgId, fileId);
 	if (!store || (await mediaObjectExists(store, usual))) return usual;
-	for (const linked of await linkedOrgIds(db, orgId)) {
-		const key = buildAssignmentAudioKey(linked, fileId);
+	for (const linked of await linkedOrgs(db, orgId)) {
+		const key = buildAssignmentAudioKey(linked.orgId, fileId);
+		if (
+			linked.relation === "split-from" &&
+			!(await isUsedByPrompt(db, orgId, key))
+		) {
+			continue;
+		}
 		if (await mediaObjectExists(store, key)) return key;
 	}
 	return usual;

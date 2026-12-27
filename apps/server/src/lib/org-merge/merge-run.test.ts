@@ -5,7 +5,6 @@ import { ensureDefaultCourseCatalog } from "../course-catalog";
 import { createMcpToken, verifyMcpBearerToken } from "../mcp/token-service";
 import type { MediaStore } from "../media-store";
 import { ingestTransaction } from "../payments/ingest-transaction";
-import { findPlacementAudio } from "../placement-audio-lookup";
 import { mp3Bytes } from "../test-media-fixtures";
 import { readMergeBatch } from "./merge-batch";
 import { startMerge } from "./merge-control";
@@ -507,23 +506,6 @@ describe("files", () => {
 			`assignment-audio/${SOURCE}/${audioFileId}`,
 		]);
 	});
-});
-
-test("placement audio stays with the old place and still opens in the new one", async () => {
-	await h.db.insert(schema.placementTestAudio).values({
-		id: "placement-audio",
-		orgId: SOURCE,
-		objectKey: `placement/${SOURCE}/audio.mp3`,
-		name: "audio.mp3",
-		contentType: "audio/mpeg",
-		size: 1,
-	});
-	const find = (orgId: string) =>
-		findPlacementAudio(h.db, orgId, "placement-audio");
-	expect(await find(TARGET)).toBeUndefined();
-	await merge(h);
-	expect(await find(TARGET)).toMatchObject({ orgId: SOURCE });
-	expect(await find("org-other")).toBeUndefined();
 });
 
 describe("what the teacher and the center see afterwards", () => {

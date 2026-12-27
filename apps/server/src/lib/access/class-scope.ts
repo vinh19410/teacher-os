@@ -1,3 +1,4 @@
+import { ASSIGNMENT_AUDIO_R2_PREFIX } from "@teacher-os/api/contracts";
 import { CLASS_SCOPED_ROLE, isClassScopedRole } from "@teacher-os/auth/role";
 import { assignment } from "@teacher-os/db/schema/assignment";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
@@ -51,6 +52,7 @@ import {
 } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db, KernelCtx } from "../../app";
+import { linkedOrgIdsSql } from "../org-merge/linked-orgs";
 
 /**
  * Phạm vi của một giáo viên đứng lớp trong đúng một request. `classIds` là
@@ -717,8 +719,8 @@ const SCOPED_ID_RESOLVERS: Record<ScopedIdKind, ScopedIdResolver> = {
 	},
 	/**
 	 * File vừa tải lên chưa gắn đề nào nên chỉ người tải biết id (UUID ngẫu
-	 * nhiên). Khi file đã gắn đề thì phải đọc được ít nhất một đề dùng nó. So
-	 * theo tên file: khóa của file tải lên trước khi gộp vẫn mang mã nơi cũ.
+	 * nhiên). Khi file đã gắn đề thì phải đọc được ít nhất một đề dùng nó. So với
+	 * các khóa mà file có thể mang: file tải lên trước khi gộp giữ mã nơi cũ.
 	 */
 	"prompt-audio-file": {
 		result: "denied",
@@ -728,7 +730,11 @@ const SCOPED_ID_RESOLVERS: Record<ScopedIdKind, ScopedIdResolver> = {
 				.from(assignmentPrompt)
 				.where(
 					and(
-						inIds(promptAudioFileName, fileIds),
+						sql`${assignmentPrompt.audioKey} IN (
+							SELECT ${ASSIGNMENT_AUDIO_R2_PREFIX} || place.org_id || '/' || file.value
+							FROM json_each(${JSON.stringify(fileIds)}) file
+							CROSS JOIN ${linkedOrgIdsSql(scope.orgId)} place
+						)`,
 						sql`NOT EXISTS (
 							SELECT 1 FROM ${assignmentPrompt} visible
 							WHERE visible.org_id = ${scope.orgId}

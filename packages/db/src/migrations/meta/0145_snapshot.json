@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "db786788-d162-4523-a82a-5f5659f81044",
+  "id": "8a7f3c21-fe6d-462c-902c-b868f353b4f6",
   "prevId": "35739356-c38d-4d64-abd9-ddb11bbd2ff0",
   "tables": {
     "ai_grading_draft": {
@@ -563,6 +563,14 @@
             "org_id"
           ],
           "isUnique": false
+        },
+        "assignment_prompt_audio_key_idx": {
+          "name": "assignment_prompt_audio_key_idx",
+          "columns": [
+            "audio_key"
+          ],
+          "isUnique": false,
+          "where": "\"assignment_prompt\".\"audio_key\" IS NOT NULL"
         },
         "assignment_prompt_org_library_ref_uq": {
           "name": "assignment_prompt_org_library_ref_uq",

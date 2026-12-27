@@ -1,5 +1,5 @@
 import { orgMergeBatch } from "@teacher-os/db/schema/org-merge";
-import { and, eq, inArray, or, type SQL } from "drizzle-orm";
+import { and, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../../app";
 import { idListSql } from "../access/class-scope";
 
@@ -31,25 +31,45 @@ export async function isMergedAway(db: Db, orgId: string): Promise<boolean> {
 	return links.length > 0;
 }
 
-/**
- * Những nơi mà khóa file cũ còn mang mã, ngoài chính `orgId`: các không gian đã
- * gộp vào đây, và trung tâm mà nơi này vừa tách ra. Khóa file không bao giờ đổi
- * theo dữ liệu, nên chỗ nào dựng khóa từ mã trung tâm phải thử cả các mã này.
- */
-export async function linkedOrgIds(db: Db, orgId: string): Promise<string[]> {
-	const links = await readLinks(
-		db,
-		or(
-			mergedInto(eq(orgMergeBatch.targetOrgId, orgId)),
-			splitBack(eq(orgMergeBatch.sourceOrgId, orgId)),
-		),
-	);
-	return [
-		...new Set(
-			links.map(({ source, target }) => (target === orgId ? source : target)),
-		),
-	];
+export interface LinkedOrg {
+	orgId: string;
+	/**
+	 * `merged-in`: toàn bộ dữ liệu của nơi đó đang ở đây. `split-from`: đã tách ra
+	 * khỏi nơi đó, nên chỉ những file mà dữ liệu mang về còn dùng mới được mở; nơi đó
+	 * vẫn hoạt động và file của họ không phải của mình.
+	 */
+	relation: "merged-in" | "split-from";
 }
+
+/**
+ * Những nơi mà khóa file cũ còn mang mã, ngoài chính `orgId`. Khóa file không bao
+ * giờ đổi theo dữ liệu, nên chỗ nào dựng khóa từ mã trung tâm phải thử cả các mã này.
+ */
+export async function linkedOrgs(db: Db, orgId: string): Promise<LinkedOrg[]> {
+	const links = await readLinks(db, linkedTo(orgId));
+	const found = new Map<string, LinkedOrg>();
+	for (const { source, target } of links) {
+		found.set(
+			target === orgId ? source : target,
+			target === orgId
+				? { orgId: source, relation: "merged-in" }
+				: { orgId: target, relation: "split-from" },
+		);
+	}
+	return [...found.values()];
+}
+
+const linkedTo = (orgId: string): SQL | undefined =>
+	or(
+		mergedInto(eq(orgMergeBatch.targetOrgId, orgId)),
+		splitBack(eq(orgMergeBatch.sourceOrgId, orgId)),
+	);
+
+/** Chính nơi này và mọi nơi trong `linkedOrgs`, để ghép khóa file ngay trong SQL. */
+export const linkedOrgIdsSql = (orgId: string): SQL =>
+	sql`(SELECT ${orgId} AS org_id
+		UNION SELECT source_org_id FROM org_merge_batch WHERE target_org_id = ${orgId} AND status IN ('applied', 'verified')
+		UNION SELECT target_org_id FROM org_merge_batch WHERE source_org_id = ${orgId} AND status = 'rolled_back')`;
 
 export interface StudentProfileChoice<Row> {
 	/** Hồ sơ còn dùng, giữ nguyên thứ tự đầu vào. */

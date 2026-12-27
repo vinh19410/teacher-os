@@ -47,4 +47,5 @@ CREATE TABLE `user_write_lock` (
 	FOREIGN KEY (`locked_by`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE set null
 );
 --> statement-breakpoint
-CREATE INDEX `user_write_lock_batch_idx` ON `user_write_lock` (`batch_id`);
+CREATE INDEX `user_write_lock_batch_idx` ON `user_write_lock` (`batch_id`);--> statement-breakpoint
+CREATE INDEX `assignment_prompt_audio_key_idx` ON `assignment_prompt` (`audio_key`) WHERE "assignment_prompt"."audio_key" IS NOT NULL;
