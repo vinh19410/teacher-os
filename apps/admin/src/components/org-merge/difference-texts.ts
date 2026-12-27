@@ -161,6 +161,28 @@ export function canConfirm({
 	);
 }
 
+/**
+ * Để biết phải hỏi ai về chuyện gì. Dòng đã xóa thì không còn tên để đọc, nên nói ra
+ * câu cần hỏi thay vì bỏ trống.
+ */
+export function differenceExamples(
+	{ check, rows, examples = [] }: OrgMergeDifference,
+	who: string,
+): string {
+	const named = examples.join("; ");
+	if (named && check === "bank:sourceLink") return `Phần đã đổi: ${named}.`;
+	if (named) {
+		return rows > examples.length
+			? `Ví dụ: ${named}; và những dòng khác.`
+			: `Gồm: ${named}.`;
+	}
+	const [group, table = ""] = check.split(":");
+	const label = knownTableLabel(table)?.toLocaleLowerCase("vi");
+	return group === "rows" && label
+		? `Các dòng này đã bị xóa nên không còn đọc được tên. Hỏi ${who}: từ lúc chuyển đã xóa ${label} nào, và có chủ ý không.`
+		: "Không nêu được tên cụ thể.";
+}
+
 /** Tên trong phép kiểm khác tên bảng. */
 const TABLE_OF: Record<string, string> = {
 	prompt: "assignment_prompt",
@@ -175,27 +197,32 @@ const TABLE_OF: Record<string, string> = {
 	transactions: "payment_transaction",
 };
 
-/** Một chỗ lệch bằng câu đọc được, và con số kèm đơn vị. */
+/** Một chỗ lệch bằng câu đọc được, và con số kèm đơn vị; chiều có thể không còn biết. */
 export function differenceText({
 	check,
 	rows,
 	direction,
 	acceptable,
-}: Pick<OrgMergeDifference, "check" | "rows" | "direction" | "acceptable">): {
+}: Pick<OrgMergeDifference, "check" | "rows" | "acceptable"> &
+	Partial<Pick<OrgMergeDifference, "direction">>): {
 	what: string;
 	value: string;
 } {
 	const amount = rows.toLocaleString("vi-VN");
+	const way = direction ? WAYS[direction] : "lệch";
 	const eachRow = EACH_ROW[check];
 	if (eachRow) {
 		const [what, unit, changes] = eachRow;
-		return { what, value: `${amount} ${unit} ${changes[direction]}` };
+		return {
+			what,
+			value: `${amount} ${unit}${direction ? ` ${changes[direction]}` : ""}`,
+		};
 	}
 	const compared = COMPARED[check];
 	if (compared) {
 		return {
 			what: compared[0],
-			value: `${WAYS[direction]} ${amount} ${compared[1]}`,
+			value: `${way} ${amount} ${compared[1]}`,
 		};
 	}
 	const known = (acceptable && EDITED[check]) || CHECKS[check];
@@ -209,7 +236,7 @@ export function differenceText({
 	return comparedGroup
 		? {
 				what: named(comparedGroup),
-				value: `${WAYS[direction]} ${amount} dòng`,
+				value: `${way} ${amount} dòng`,
 			}
 		: {
 				what: named(GROUPS[group] ?? "Chỗ lệch khác"),

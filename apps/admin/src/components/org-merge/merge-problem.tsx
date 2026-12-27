@@ -4,10 +4,15 @@ import type {
 } from "@teacher-os/api/org-merge-contracts";
 import { Button } from "@teacher-os/ui/components/web-kit/button";
 import { useState } from "react";
-import { canConfirm, differenceFix, differenceText } from "./difference-texts";
+import { DifferenceTable } from "./difference-table";
+import {
+	canConfirm,
+	differenceExamples,
+	differenceFix,
+	differenceText,
+} from "./difference-texts";
 import {
 	BlockerList,
-	CountTable,
 	checkboxClass,
 	ReferenceTable,
 	TechnicalName,
@@ -16,41 +21,6 @@ import {
 } from "./merge-details";
 import { referenceLabel } from "./merge-texts";
 import type { MergeControl, MergeProblem } from "./use-merge-control";
-
-function DifferenceTable({
-	caption,
-	differences,
-	fixOf,
-}: {
-	caption: string;
-	differences: OrgMergeDifference[];
-	fixOf?: (check: string) => string | null;
-}) {
-	return (
-		<CountTable
-			caption={caption}
-			headers={["Chỗ lệch", "Lệch"]}
-			rows={differences.map((difference) => {
-				const { what, value } = differenceText(difference);
-				const fix = fixOf?.(difference.check);
-				return {
-					key: difference.check,
-					name: (
-						<>
-							<TechnicalName label={what} raw={difference.check} />
-							{fix && (
-								<p className="mt-1">
-									<span className="font-medium">Cách xử lý:</span> {fix}
-								</p>
-							)}
-						</>
-					),
-					counts: [value],
-				};
-			})}
-		/>
-	);
-}
 
 /** Chỗ lệch mà máy chủ không cho xác nhận: phải kiểm tra và sửa trước. */
 function DamagedPart({
@@ -88,6 +58,7 @@ const CHANGED_BY = {
 	center: {
 		cause: "Có thể do người của trung tâm tự thêm, sửa hoặc xóa trong lúc chờ:",
 		ask: "hỏi lại chủ trung tâm, và cả giáo viên nếu đã từng mở khóa,",
+		who: "chủ trung tâm",
 		confirmed: "người của trung tâm",
 	},
 	// Nơi cũ chỉ có giáo viên, và giáo viên chỉ sửa được sau khi được mở khóa. Học
@@ -96,6 +67,7 @@ const CHANGED_BY = {
 		cause:
 			"Có thể do giáo viên tự thêm, sửa hoặc xóa sau khi được mở khóa, hoặc do học viên xóa file ghi âm:",
 		ask: "hỏi lại giáo viên",
+		who: "giáo viên",
 		confirmed: "giáo viên hoặc học viên",
 	},
 } as const;
@@ -117,7 +89,7 @@ function ChangedPart({
 	onAccept?: () => void;
 }) {
 	const [read, setRead] = useState<ReadonlySet<string>>(new Set());
-	const { cause, ask, confirmed } =
+	const { cause, ask, who, confirmed } =
 		CHANGED_BY[takenBack ? "teacher" : "center"];
 	const toggle = (check: string) =>
 		setRead((current) => {
@@ -143,6 +115,9 @@ function ChangedPart({
 							<TechnicalName label={what} raw={check} />
 							<span className="mt-1 block font-medium tabular-nums">
 								{value}
+							</span>
+							<span className="mt-1 block break-words">
+								{differenceExamples(difference, who)}
 							</span>
 						</span>
 					);

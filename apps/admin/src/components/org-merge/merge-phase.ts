@@ -157,6 +157,13 @@ export const isReleased = ({ phase }: OrgMergeState): boolean =>
 export const isTakingBack = (phase: OrgMergePhase): boolean =>
 	phase.startsWith("undo");
 
+/** Tên kèm email: hai giáo viên có thể trùng tên. Chỉ để hiện, không ghi log. */
+export const teacherLabel = ({
+	teacherName,
+	teacherEmail,
+}: Pick<OrgMergeState, "teacherName" | "teacherEmail">): string =>
+	teacherEmail ? `${teacherName} (${teacherEmail})` : teacherName;
+
 export const phaseView = (phase: OrgMergePhase): PhaseView => PHASES[phase];
 
 /** Lần gộp đã khép lại, chỉ còn để xem lại. */

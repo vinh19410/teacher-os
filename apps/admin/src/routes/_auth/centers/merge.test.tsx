@@ -5,10 +5,13 @@ import {
 	ORG_MERGE_BLOCKER_MESSAGES,
 	ORG_MERGE_LOAD_WARNING,
 	ORG_MERGE_PHASES,
+	ORG_MERGE_REFERENCE_HEADINGS,
 	ORG_MERGE_STEP_MESSAGES,
 	type OrgMergeDifference,
 	type OrgMergeDryRun,
 	type OrgMergeRelease,
+	type OrgMergeSource,
+	type OrgMergeSourceListResponse,
 	type OrgMergeState,
 	type OrgMergeStepErrorCode,
 	type OrgMergeStudentPairCandidate,
@@ -60,6 +63,7 @@ function mergeState(patch: Partial<OrgMergeState> = {}): OrgMergeState {
 		targetOrgId: "org-secret-target",
 		targetName: "Trung tâm Mới",
 		teacherName: "Cô Một",
+		teacherEmail: "one@test.local",
 		phase: "checked",
 		actions: ["apply", "cancel"],
 		teacherLocked: false,
@@ -188,6 +192,16 @@ const pair = (
 	...patch,
 });
 
+const source = (patch: Partial<OrgMergeSource> = {}): OrgMergeSource => ({
+	orgId: "org-secret-source",
+	name: "Không gian của Cô Một",
+	teacherName: "Cô Một",
+	teacherEmail: "one@test.local",
+	classCount: 3,
+	studentCount: 24,
+	...patch,
+});
+
 interface Reply {
 	status: number;
 	body: unknown;
@@ -202,6 +216,7 @@ let reads: number;
 let writeReplies: Array<() => Reply | Promise<Reply>>;
 let writes: Array<{ path: string; body: unknown }>;
 let urls: string[];
+let findSources: (search: string) => OrgMergeSourceListResponse;
 
 beforeEach(() => {
 	container = document.createElement("div");
@@ -214,6 +229,7 @@ beforeEach(() => {
 	writeReplies = [];
 	writes = [];
 	urls = [];
+	findSources = () => ({ sources: [source()], truncated: false });
 	vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
 		const url = String(input);
 		urls.push(url);
@@ -242,23 +258,15 @@ beforeEach(() => {
 				);
 			}
 			if (url.endsWith("/sources")) {
-				return new Response(
-					JSON.stringify({
-						sources: [
-							{
-								orgId: "org-secret-source",
-								name: "Không gian của Cô Một",
-								teacherName: "Cô Một",
-								teacherEmail: "one@test.local",
-								classCount: 3,
-								studentCount: 24,
-							},
-						],
-					}),
-				);
+				return new Response(JSON.stringify(findSources("")));
 			}
 			reads += 1;
 			return new Response(JSON.stringify({ merges }));
+		}
+		// Tìm giáo viên cũng là POST nhưng không đổi gì.
+		if (url.endsWith("/sources")) {
+			const { search } = JSON.parse(String(init.body));
+			return new Response(JSON.stringify(findSources(search)));
 		}
 		writes.push({
 			path: url.split("/api/admin/org-merge/")[1] ?? "",
@@ -933,6 +941,7 @@ describe("releasing without the check", () => {
 							step: phase === "released" ? "finish" : "undo",
 							code: "OUTCOME_UNKNOWN",
 							at: at(-40 * MINUTE),
+							differences: null,
 						},
 						rowsLeft: [{ table: "lesson", rows: 1200 }],
 					},
@@ -1120,7 +1129,9 @@ describe("new merge", () => {
 		const plan = cardOf("merge-plan");
 		// Tên cột của báo cáo kỹ thuật không giúp gì cho người phải xử lý.
 		expect(plan.textContent).not.toMatch(/intoCenter|fromCenter/);
-		expect(plan.textContent).toContain("đang nối với nhau từ trước khi gộp");
+		for (const heading of Object.values(ORG_MERGE_REFERENCE_HEADINGS)) {
+			expect(plan.querySelector("thead")?.textContent).toContain(heading);
+		}
 		expect(plan.textContent).toContain("Chưa gộp được, còn 2 việc");
 		expect(plan.textContent).toContain(
 			ORG_MERGE_BLOCKER_MESSAGES.TARGET_BANK_NOT_LINKED,
@@ -1205,6 +1216,21 @@ describe("new merge", () => {
 		);
 		await seen("Còn 1 cặp trùng email chưa duyệt");
 		expect(() => button("Gộp vào trung tâm…")).toThrow();
+	});
+
+	it("says how much is still owed next to the number of invoices", async () => {
+		const report = dryRun({
+			tables: [{ table: "invoice", moves: 12, stays: 0 }],
+		});
+		Object.assign(report.notices, {
+			openInvoices: 4,
+			openInvoiceAmount: 3_600_000,
+		});
+		writeReplies = [planned([], report)];
+		await openAndCheck();
+		expect(cardOf("merge-summary").textContent).toMatch(
+			/Hóa đơn4 chưa thu đủ, còn nợ 3\.600\.000 đ/,
+		);
 	});
 
 	it("says what moves and what changes for the teacher, then merges once", async () => {
@@ -1696,6 +1722,38 @@ describe("two people on the same merge", () => {
 		);
 	});
 
+	it("says the same when the server names the reason", async () => {
+		writeReplies = [planned(), refuse("CHECK_REPLACED", mergeState())];
+		await openAndCheck();
+		await click("Gộp vào trung tâm…");
+		await click("Gộp vào trung tâm", dialog());
+		await seen("đã bị hủy hoặc đã có lần xem trước mới hơn");
+		expect(cardOf("merge-plan")).toBeTruthy();
+		expect(() => button("Gộp vào trung tâm…")).toThrow();
+	});
+
+	it("says that a take-back was refused because of a newer check", async () => {
+		const checked = merged({
+			actions: ["undo-check", "undo"],
+			check: { checkId: "check-secret-u", expiresAt: at(9 * MINUTE) },
+		});
+		merges = [merged()];
+		writeReplies = [
+			ok(checked, { report: undoReport(), details: undoDetails() }),
+			refuse("CHECK_REPLACED", checked),
+		];
+		renderPage();
+		await seen("Đã gộp");
+		await click("Hoàn tác");
+		await vi.waitFor(() =>
+			expect(button("Hoàn tác", dialog()).disabled).toBe(false),
+		);
+		await click("Hoàn tác", dialog());
+		await seen("vừa kiểm tra lại ở nơi khác");
+		expect(dialog()).toBeNull();
+		expect(document.activeElement).toBe(cardOf("merge-problem"));
+	});
+
 	it("takes the button away when the preview runs out or is replaced while being confirmed", async () => {
 		const short = mergeState({
 			check: { checkId: "check-secret-1", expiresAt: at(1_500) },
@@ -1829,7 +1887,194 @@ describe("students with a profile on both sides", () => {
 	});
 });
 
+describe("finding the teacher", () => {
+	const type = (text: string) =>
+		act(async () => {
+			const input = container.querySelector(
+				'input[type="search"]',
+			) as HTMLInputElement;
+			Object.getOwnPropertyDescriptor(
+				HTMLInputElement.prototype,
+				"value",
+			)?.set?.call(input, text);
+			input.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+	const open = async () => {
+		renderPage();
+		await vi.waitFor(() =>
+			expect(button("Gộp một giáo viên").disabled).toBe(false),
+		);
+		await click("Gộp một giáo viên");
+		await seen("one@test.local");
+	};
+
+	it("says that the list is cut and finds the others on the server", async () => {
+		const late = source({
+			orgId: "org-secret-late",
+			teacherName: "Thu Hà",
+			teacherEmail: "late@test.local",
+		});
+		const asked: string[] = [];
+		findSources = (search) => {
+			asked.push(search);
+			if (search === "") return { sources: [source()], truncated: true };
+			return {
+				sources: search === "thu ha" ? [late] : [],
+				truncated: false,
+			};
+		};
+		await open();
+		await seen(/Chỉ hiện 1 giáo viên đầu.*tên hoặc email/);
+		await act(async () =>
+			container.querySelector<HTMLInputElement>('input[type="radio"]')?.click(),
+		);
+		await type("thu");
+		await type("thu ha");
+		await seen("late@test.local");
+		expect(asked).toEqual(["", "thu ha"]);
+		// Tên người được tìm không nằm trong địa chỉ, vì địa chỉ vào log.
+		expect(urls.join()).not.toContain("thu");
+		// Người đã chọn vẫn còn đó và vẫn đang được chọn.
+		expect(
+			[...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
+				.filter((el) => el.checked)
+				.map((el) => el.closest("label")?.textContent),
+		).toEqual([expect.stringContaining("one@test.local")]);
+		expect(container.textContent).not.toContain("Chỉ hiện");
+		await type("không có");
+		await seen("Không có giáo viên nào khớp");
+	});
+
+	it("shows no search for a short complete list", async () => {
+		await open();
+		expect(container.querySelector('input[type="search"]')).toBeNull();
+		expect(container.textContent).not.toContain("Chỉ hiện");
+	});
+});
+
+describe("two teachers of the same name", () => {
+	it.each([
+		["cancel", "Hủy lần gộp", mergeState({ phase: "check-expired" })],
+		["release", "Mở khóa khi chưa đối chiếu…", undefined],
+		["resume", "Khóa lại để đối chiếu…", released()],
+	])("names the address on the card and before %s", async (_, name, state) => {
+		merges = [
+			state ?? settling({ phase: "to-verify", actions: ["finish", "release"] }),
+		];
+		renderPage();
+		await seen("one@test.local");
+		await click(name);
+		expect(dialog()?.textContent).toContain("Cô Một (one@test.local)");
+	});
+
+	it("names the address before taking back", async () => {
+		merges = [merged()];
+		writeReplies = [
+			ok(
+				merged({
+					actions: ["undo-check", "undo"],
+					check: { checkId: "check-secret-u", expiresAt: at(9 * MINUTE) },
+				}),
+				{ report: undoReport(), details: undoDetails() },
+			),
+		];
+		renderPage();
+		await seen("one@test.local");
+		await click("Hoàn tác");
+		await vi.waitFor(() =>
+			expect(dialog()?.textContent).toContain("Cô Một (one@test.local)"),
+		);
+	});
+});
+
+describe("what was wrong before a release", () => {
+	const failed = (
+		differences: { check: string; rows: number }[] | null,
+	): Partial<OrgMergeRelease> => ({
+		lastFailure: {
+			step: "finish",
+			code: "VERIFICATION_FAILED",
+			at: at(-40 * MINUTE),
+			differences,
+		},
+	});
+
+	it("lists it as damage that nobody can confirm", async () => {
+		merges = [
+			released(
+				failed([
+					{ check: "money:paid-without-payment", rows: 2 },
+					{ check: "rows:invoice", rows: 1 },
+				]),
+			),
+		];
+		renderPage();
+		await seen("Đã lệch từ trước khi mở khóa");
+		const card = cardOf("merge-earlier-damage");
+		expect(card.textContent).toContain("2 hóa đơn");
+		expect(card.textContent).toContain("mục Giao dịch chưa khớp");
+		expect(card.textContent).toContain("lệch 1 dòng");
+		expect(card.textContent).toContain("không xác nhận được");
+		expect(card.querySelector("input")).toBeNull();
+	});
+
+	it("tells nothing compared from nothing wrong", async () => {
+		merges = [released(failed(null))];
+		renderPage();
+		await seen("Không rõ có chỗ lệch nào");
+		merges = [released(failed([]))];
+		await reread();
+		await vi.waitFor(() =>
+			expect(container.textContent).not.toContain("Không rõ có chỗ lệch nào"),
+		);
+		expect(cardOf("merge-earlier-damage")).toBeNull();
+	});
+
+	it("says that unreadable details are not known, and still locks again", async () => {
+		merges = [released({ reason: null, lastFailure: null, rowsLeft: null })];
+		renderPage();
+		await seen("không đọc lại được chi tiết đã lưu");
+		expect(cardOf("merge-release").textContent).toMatch(
+			/Lần chạy hỏng gần nhấtKhông rõ/,
+		);
+		expect(container.textContent).not.toContain("Chưa có lần nào chạy hỏng");
+		expect(button("Khóa lại để đối chiếu…").disabled).toBe(false);
+	});
+});
+
 describe("confirming differences", () => {
+	it("names rows to ask about, and what to ask when they are gone", async () => {
+		merges = [toVerify()];
+		writeReplies = [
+			refuse("VERIFICATION_FAILED", toVerify(), {
+				differences: [
+					{
+						...mayAccept("students:active", 7),
+						examples: ["Lan, lớp Sáng", "Minh, lớp Tối"],
+					},
+					{
+						...mayAccept("bank:sourceLink", 1),
+						examples: ["số tài khoản"],
+					},
+					mayAccept("rows:org_event", 2),
+				],
+			}),
+		];
+		renderPage();
+		await seen("Cần hoàn tất");
+		await click("Hoàn tất");
+		await vi.waitFor(() => expect(cardOf("merge-changed")).toBeTruthy());
+		const [students, bank, events] =
+			cardOf("merge-changed").querySelectorAll("li");
+		expect(students?.textContent).toContain(
+			"Ví dụ: Lan, lớp Sáng; Minh, lớp Tối; và những dòng khác.",
+		);
+		expect(bank?.textContent).toContain("Phần đã đổi: số tài khoản.");
+		expect(events?.textContent).toMatch(
+			/không còn đọc được tên\. Hỏi chủ trung tâm: từ lúc chuyển đã xóa sự kiện.* nào/,
+		);
+	});
+
 	it("asks about each difference on its own", async () => {
 		merges = [toVerify()];
 		writeReplies = [

@@ -11,7 +11,10 @@ import {
 import { Field, Textarea } from "@teacher-os/ui/components/web-kit/field";
 import { useRef, useState } from "react";
 import { DialogAlert } from "@/components/centers/center-ui";
+import { DifferenceTable } from "./difference-table";
+import { differenceFix } from "./difference-texts";
 import { Bullets, CountTable, TechnicalName } from "./merge-details";
+import { teacherLabel } from "./merge-phase";
 import { referenceLabel } from "./merge-texts";
 
 const STEP_LABELS = { finish: "Hoàn tất", undo: "Hoàn tác" } as const;
@@ -26,12 +29,44 @@ export const FAILURE_TEXTS: Record<OrgMergeStepErrorCode, string> = {
 	BLOCKED: "còn việc phải xử lý trước",
 	DATA_CHANGED: "dữ liệu đổi trong lúc chạy",
 	CHECK_EXPIRED: "kết quả kiểm tra đã quá hạn",
+	CHECK_REPLACED: "có người vừa kiểm tra lại",
 	ANOTHER_RUN_ACTIVE: "một lần gộp khác đang chạy",
 	TOO_EARLY: "chưa hết giờ chờ",
 	VERIFICATION_FAILED: "đối chiếu thấy chỗ lệch",
 	LATE_ROWS_REFUSED: "còn dòng ghi muộn chưa chuyển theo được",
 	OUTCOME_UNKNOWN: "chạy quá lâu hoặc bị ngắt nên không rõ kết quả",
 };
+
+/** Chỗ lệch có từ trước khi mở khóa: không phải do giáo viên làm sau đó. */
+function EarlierDifferences({
+	lastFailure,
+	takenBack,
+}: Pick<OrgMergeRelease, "lastFailure"> & { takenBack: boolean }) {
+	const differences = lastFailure?.differences;
+	if (!lastFailure || differences?.length === 0) return null;
+	if (!differences) {
+		return (
+			<p>
+				<span className="font-medium">Không rõ có chỗ lệch nào:</span> dữ liệu
+				chưa được đối chiếu lần nào từ khi chuyển.
+			</p>
+		);
+	}
+	return (
+		<div className="flex flex-col gap-2" data-testid="merge-earlier-damage">
+			<p>
+				<span className="font-medium">Đã lệch từ trước khi mở khóa:</span> các
+				chỗ này không do giáo viên làm sau đó và không xác nhận được. Phải sửa
+				xong thì Hoàn tất mới qua.
+			</p>
+			<DifferenceTable
+				caption="Chỗ lệch có từ trước khi mở khóa"
+				differences={differences}
+				fixOf={(check) => differenceFix(check, takenBack)}
+			/>
+		</div>
+	);
+}
 
 function RowsLeft({ rowsLeft }: Pick<OrgMergeRelease, "rowsLeft">) {
 	if (rowsLeft === null) {
@@ -64,7 +99,13 @@ function RowsLeft({ rowsLeft }: Pick<OrgMergeRelease, "rowsLeft">) {
 }
 
 /** Vì sao lần này được mở khóa khi chưa đối chiếu, để người làm tiếp hiểu. */
-export function ReleasePanel({ release }: { release: OrgMergeRelease }) {
+export function ReleasePanel({
+	release,
+	takenBack,
+}: {
+	release: OrgMergeRelease;
+	takenBack: boolean;
+}) {
 	const { releasedAt, releasedBy, reason, lastFailure, rowsLeft } = release;
 	return (
 		<div
@@ -78,14 +119,19 @@ export function ReleasePanel({ release }: { release: OrgMergeRelease }) {
 					{releasedBy ? `bởi ${releasedBy}` : "bởi một tài khoản không còn nữa"}
 				</dd>
 				<dt className="font-medium">Lý do</dt>
-				<dd className="whitespace-pre-wrap break-words">{reason}</dd>
+				<dd className="whitespace-pre-wrap break-words">
+					{reason ?? "Không rõ, vì không đọc lại được chi tiết đã lưu."}
+				</dd>
 				<dt className="font-medium">Lần chạy hỏng gần nhất</dt>
 				<dd>
 					{lastFailure
 						? `${STEP_LABELS[lastFailure.step]} lúc ${formatFeedbackDateTime(lastFailure.at)}: ${FAILURE_TEXTS[lastFailure.code]}.`
-						: "Chưa có lần nào chạy hỏng."}
+						: reason === null
+							? "Không rõ."
+							: "Chưa có lần nào chạy hỏng."}
 				</dd>
 			</dl>
+			<EarlierDifferences lastFailure={lastFailure} takenBack={takenBack} />
 			<RowsLeft rowsLeft={rowsLeft} />
 		</div>
 	);
@@ -94,6 +140,7 @@ export function ReleasePanel({ release }: { release: OrgMergeRelease }) {
 /** Đường thoát khi Hoàn tất không qua được: nói rõ là chưa có gì được kiểm. */
 export function ReleaseDialog({
 	teacherName,
+	teacherEmail,
 	targetName,
 	takenBack,
 	outdated,
@@ -104,6 +151,7 @@ export function ReleaseDialog({
 	onConfirm,
 }: {
 	teacherName: string;
+	teacherEmail: string | null;
 	targetName: string;
 	/** Dữ liệu đã trả về nơi cũ, không phải đang ở trung tâm. */
 	takenBack: boolean;
@@ -128,7 +176,7 @@ export function ReleaseDialog({
 		<ConfirmActionDialog
 			open
 			title="Mở khóa khi chưa đối chiếu?"
-			description={`Chỉ dùng khi Hoàn tất không qua được mà ${teacherName} cần làm việc ngay. Hãy thử Hoàn tất trước.`}
+			description={`Chỉ dùng khi Hoàn tất không qua được mà ${teacherLabel({ teacherName, teacherEmail })} cần làm việc ngay. Hãy thử Hoàn tất trước.`}
 			confirmLabel="Mở khóa, chưa đối chiếu"
 			confirmVariant="destructive"
 			cancelLabel="Đóng"
@@ -174,12 +222,14 @@ export function ReleaseDialog({
 
 export function ResumeDialog({
 	teacherName,
+	teacherEmail,
 	outdated,
 	busy,
 	onClose,
 	onConfirm,
 }: {
 	teacherName: string;
+	teacherEmail: string | null;
 	/** Như ở `ReleaseDialog`. */
 	outdated: string | null;
 	busy: boolean;
@@ -190,7 +240,7 @@ export function ResumeDialog({
 		<ConfirmActionDialog
 			open
 			title="Khóa lại để đối chiếu?"
-			description={`Hãy hẹn giờ với ${teacherName} trước khi bấm.`}
+			description={`Hãy hẹn giờ với ${teacherLabel({ teacherName, teacherEmail })} trước khi bấm.`}
 			confirmLabel="Khóa lại"
 			cancelLabel="Đóng"
 			busy={busy}

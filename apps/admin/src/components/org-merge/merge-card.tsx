@@ -32,6 +32,7 @@ import {
 	isTakingBack,
 	mergeWait,
 	phaseView,
+	teacherLabel,
 	UNDONE_LIMITS,
 	waitNote,
 } from "./merge-phase";
@@ -91,6 +92,9 @@ const stillAsks = (
 
 const CHANGED_ELSEWHERE =
 	"Trạng thái của lần gộp này vừa đổi ở nơi khác, nên bước này không còn đúng với những gì bạn đang đọc. Đóng lại rồi xem trạng thái mới.";
+
+const UNDO_CHECK_REPLACED =
+	"Có người vừa kiểm tra lại ở nơi khác nên kết quả bạn vừa đọc đã cũ. Lần bấm này không thay đổi gì. Hãy kiểm tra lại và đọc danh sách mới trước khi hoàn tác.";
 
 /** Lời báo riêng của Hoàn tất: bước này luôn bấm lại được và làm tiếp từ chỗ dở. */
 function finishProblem(found: MergeProblem, confirmed: boolean): MergeProblem {
@@ -236,7 +240,11 @@ export function MergeCard({
 		const result = await control.run(`undo:${batchId}`, batchId, () =>
 			undoMerge(batchId, checkId),
 		);
-		if (result) settle();
+		if (!result) return;
+		settle();
+		if (!result.answer && result.problem.code === "CHECK_REPLACED") {
+			control.showProblem({ ...result.problem, message: UNDO_CHECK_REPLACED });
+		}
 	};
 
 	const press: Record<Exclude<OrgMergeAction, "undo">, () => void> = {
@@ -275,9 +283,16 @@ export function MergeCard({
 			data-testid={teacherLocked ? "locked-merge" : "merge-card"}
 		>
 			<div className="flex flex-wrap items-center justify-between gap-2">
-				<h2 className="min-w-0 font-semibold text-base">
-					<MergeRoute merge={merge} />
-				</h2>
+				<div className="min-w-0">
+					<h2 className="font-semibold text-base">
+						<MergeRoute merge={merge} />
+					</h2>
+					{merge.teacherEmail && (
+						<p className="break-all text-muted-foreground text-xs">
+							{merge.teacherEmail}
+						</p>
+					)}
+				</div>
 				<StatusChip tone={view.tone}>{view.chip}</StatusChip>
 			</div>
 
@@ -318,7 +333,9 @@ export function MergeCard({
 				)}
 			</div>
 
-			{merge.release && <ReleasePanel release={merge.release} />}
+			{merge.release && (
+				<ReleasePanel release={merge.release} takenBack={isTakingBack(phase)} />
+			)}
 
 			{wait && (
 				<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -421,6 +438,7 @@ export function MergeCard({
 			{confirming?.action === "release" && (
 				<ReleaseDialog
 					teacherName={asked.teacherName}
+					teacherEmail={asked.teacherEmail}
 					targetName={asked.targetName}
 					takenBack={isTakingBack(asked.phase)}
 					outdated={outdated}
@@ -434,6 +452,7 @@ export function MergeCard({
 			{confirming?.action === "resume" && (
 				<ResumeDialog
 					teacherName={asked.teacherName}
+					teacherEmail={asked.teacherEmail}
 					outdated={outdated}
 					busy={busy}
 					onClose={closeAsked}
@@ -450,10 +469,10 @@ export function MergeCard({
 					}
 					description={
 						asked.phase === "undo-interrupted"
-							? `Dữ liệu của ${asked.teacherName} tiếp tục ở ${asked.targetName} và giáo viên lưu lại được ngay.`
+							? `Dữ liệu của ${teacherLabel(asked)} tiếp tục ở ${asked.targetName} và giáo viên lưu lại được ngay.`
 							: asked.teacherLocked
-								? `Chưa có dữ liệu nào thay đổi. ${asked.teacherName} lưu lại được ngay.`
-								: "Chưa có dữ liệu nào thay đổi. Bạn có thể xem trước và gộp lại sau."
+								? `Chưa có dữ liệu nào thay đổi. ${teacherLabel(asked)} lưu lại được ngay.`
+								: `Chưa có dữ liệu nào của ${teacherLabel(asked)} thay đổi. Bạn có thể xem trước và gộp lại sau.`
 					}
 					confirmLabel={actionLabel("cancel", asked.phase)}
 					cancelLabel="Đóng"
@@ -467,7 +486,7 @@ export function MergeCard({
 			{confirming?.action === "apply" && (
 				<ApplyDialog
 					teacherName={asked.teacherName}
-					teacherEmail={null}
+					teacherEmail={asked.teacherEmail}
 					targetName={asked.targetName}
 					pairs={{
 						approved: control.approvedPairs.current.get(batchId) ?? [],

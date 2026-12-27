@@ -17,6 +17,7 @@ import {
 	UndoLinkTable,
 	UndoReasonList,
 } from "./merge-details";
+import { teacherLabel } from "./merge-phase";
 import { tableLabel } from "./merge-texts";
 import { useNow } from "./use-merge-control";
 
@@ -240,7 +241,7 @@ export function UndoDialog({
 		<ConfirmActionDialog
 			open
 			title={`Trả dữ liệu về cho ${merge.teacherName}?`}
-			description={`Lớp, học viên và học liệu của ${merge.teacherName} rời ${merge.targetName} và về lại không gian riêng.`}
+			description={`Lớp, học viên và học liệu của ${teacherLabel(merge)} rời ${merge.targetName} và về lại không gian riêng.`}
 			warning={warning}
 			confirmLabel={usable ? "Hoàn tác" : "Kiểm tra lại"}
 			confirmVariant={usable ? "destructive" : "default"}

@@ -9,6 +9,7 @@ import type {
 	OrgMergeListResponse,
 	OrgMergeReleaseRequest,
 	OrgMergeSourceListResponse,
+	OrgMergeSourceSearch,
 	OrgMergeState,
 	OrgMergeStepErrorCode,
 	OrgMergeStepErrorResponse,
@@ -55,10 +56,16 @@ export function mergesQueryOptions() {
 	});
 }
 
-export function mergeSourcesQueryOptions() {
+/** Từ tìm là tên hoặc email nên đi trong nội dung gửi lên; bước này chỉ đọc. */
+export function mergeSourcesQueryOptions(search: string) {
 	return queryOptions({
-		queryKey: ["admin", "org-merge", "sources"],
-		queryFn: () => apiJson<OrgMergeSourceListResponse>(`${BASE_PATH}/sources`),
+		queryKey: ["admin", "org-merge", "sources", search],
+		queryFn: () => {
+			const input: OrgMergeSourceSearch = { search };
+			return search
+				? post<OrgMergeSourceListResponse>("sources", input)
+				: apiJson<OrgMergeSourceListResponse>(`${BASE_PATH}/sources`);
+		},
 		staleTime: 0,
 	});
 }

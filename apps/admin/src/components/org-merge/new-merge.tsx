@@ -3,43 +3,29 @@ import type { AdminCenterRow } from "@teacher-os/api/center-contracts";
 import {
 	ORG_MERGE_STUDENT_PAIRS_MAX,
 	type OrgMergeDryRunResponse,
-	type OrgMergeSource,
 	type OrgMergeState,
 	type OrgMergeStudentPairCandidate,
 } from "@teacher-os/api/org-merge-contracts";
 import { formatFeedbackTime } from "@teacher-os/ui/components/feedback/feedback-ui-utils";
 import { Button } from "@teacher-os/ui/components/web-kit/button";
 import { Card } from "@teacher-os/ui/components/web-kit/card";
-import { Field, Input, Select } from "@teacher-os/ui/components/web-kit/field";
+import { Field, Select } from "@teacher-os/ui/components/web-kit/field";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { QuerySection, StatusChip } from "@/components/centers/center-ui";
 import { centersQueryOptions } from "@/lib/repos/centers";
-import {
-	dryRunMerge,
-	mergeSourcesQueryOptions,
-	runMergeStep,
-} from "@/lib/repos/org-merge";
+import { dryRunMerge, runMergeStep } from "@/lib/repos/org-merge";
 import { ApplyDialog } from "./apply-dialog";
 import { BlockerList, MergeSummary, ReferenceTable } from "./merge-details";
 import { isReleased } from "./merge-phase";
 import { ProblemPanel } from "./merge-problem";
+import { type ChosenSource, SourcePicker } from "./source-picker";
 import { PairPicker, pairKey } from "./student-pairs";
 import { type MergeControl, useNow } from "./use-merge-control";
 
 export interface MergeChoice {
 	sourceOrgId: string;
 	targetOrgId: string;
-}
-
-/** Bỏ dấu và hoa thường, để gõ "thu ha" vẫn ra "Thu Hà". */
-function searchKey(text: string): string {
-	return text
-		.normalize("NFD")
-		.replace(/\p{M}/gu, "")
-		.replace(/đ/gi, "d")
-		.toLocaleLowerCase("vi")
-		.trim();
 }
 
 function StepHeading({
@@ -59,86 +45,6 @@ function StepHeading({
 			</span>
 			{children}
 		</h2>
-	);
-}
-
-const radioClass =
-	"mt-0.5 size-4 shrink-0 accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
-
-function SourcePicker({
-	sources,
-	value,
-	disabled,
-	onChange,
-}: {
-	sources: OrgMergeSource[];
-	value: string;
-	disabled: boolean;
-	onChange: (orgId: string) => void;
-}) {
-	const [search, setSearch] = useState("");
-	const key = searchKey(search);
-	const matches = sources.filter(
-		(source) =>
-			source.orgId === value ||
-			searchKey(
-				`${source.teacherName} ${source.teacherEmail} ${source.name}`,
-			).includes(key),
-	);
-	if (sources.length === 0) {
-		return (
-			<p className="text-muted-foreground text-sm">
-				Không còn giáo viên nào có không gian riêng để gộp.
-			</p>
-		);
-	}
-	return (
-		<fieldset className="flex min-w-0 flex-col gap-2" disabled={disabled}>
-			<legend className="mb-2 font-medium text-sm leading-none">
-				Giáo viên
-			</legend>
-			{sources.length > 6 && (
-				<Input
-					type="search"
-					aria-label="Tìm giáo viên theo tên hoặc email"
-					placeholder="Tìm theo tên hoặc email"
-					value={search}
-					onChange={(event) => setSearch(event.target.value)}
-				/>
-			)}
-			<div className="flex max-h-80 flex-col divide-y overflow-y-auto rounded-lg border">
-				{matches.map((source) => (
-					<label
-						key={source.orgId}
-						className="flex cursor-pointer items-start gap-3 px-3 py-2.5 text-sm hover:bg-muted/40 has-[:checked]:bg-muted"
-					>
-						<input
-							type="radio"
-							name="merge-source"
-							className={radioClass}
-							checked={source.orgId === value}
-							onChange={() => onChange(source.orgId)}
-						/>
-						<span className="min-w-0 flex-1">
-							<span className="block break-words font-medium">
-								{source.teacherName}
-							</span>
-							<span className="block break-all text-muted-foreground text-xs">
-								{source.teacherEmail}
-							</span>
-							<span className="block text-muted-foreground text-xs tabular-nums">
-								{source.classCount} lớp · {source.studentCount} học viên
-							</span>
-						</span>
-					</label>
-				))}
-				{matches.length === 0 && (
-					<p className="px-3 py-4 text-muted-foreground text-sm">
-						Không có giáo viên nào khớp.
-					</p>
-				)}
-			</div>
-		</fieldset>
 	);
 }
 
@@ -254,7 +160,14 @@ export function NewMerge({
 	/** Về danh sách, tới đúng một lần gộp. */
 	onOpenMerge: (batchId: string) => void;
 }) {
-	const sources = useQuery(mergeSourcesQueryOptions());
+	// Mở lại từ danh sách thì chưa ai chọn ở đây, nhưng lần gộp đó đã biết là ai.
+	const [source, setSource] = useState<ChosenSource | null>(
+		initial && {
+			orgId: initial.sourceOrgId,
+			teacherName: initial.teacherName,
+			teacherEmail: initial.teacherEmail ?? "",
+		},
+	);
 	const centers = useQuery(centersQueryOptions());
 	const [choice, setChoice] = useState<MergeChoice>({
 		sourceOrgId: initial?.sourceOrgId ?? "",
@@ -373,7 +286,10 @@ export function NewMerge({
 			);
 		} else if (code === "DATA_CHANGED" || code === "CHECK_EXPIRED") {
 			setPlan((current) => current && { ...current, state: null });
-		} else if (code === "WRONG_PHASE" && phase === "cancelled") {
+		} else if (
+			code === "CHECK_REPLACED" ||
+			(code === "WRONG_PHASE" && phase === "cancelled")
+		) {
 			control.showProblem({ ...result.problem, message: REPLACED });
 			setPlan((current) => current && { ...current, state: null });
 		} else {
@@ -398,9 +314,7 @@ export function NewMerge({
 		!expired &&
 		!replaced &&
 		!pairsChanged;
-	const source = sources.data?.sources.find(
-		({ orgId }) => orgId === choice.sourceOrgId,
-	);
+	const teacher = plan?.state ?? source;
 	const center = centers.data?.centers.find(
 		({ orgId }) => orgId === choice.targetOrgId,
 	);
@@ -418,20 +332,14 @@ export function NewMerge({
 		<div className="flex flex-col gap-5">
 			<Card className="flex flex-col gap-5 p-5">
 				<StepHeading step={1}>Chọn giáo viên và trung tâm</StepHeading>
-				<QuerySection
-					query={sources}
-					loadingText="Đang tải danh sách giáo viên…"
-					errorText="Không tải được danh sách giáo viên."
-				>
-					{(data) => (
-						<SourcePicker
-							sources={data.sources}
-							value={choice.sourceOrgId}
-							disabled={control.blocked}
-							onChange={(sourceOrgId) => choose({ sourceOrgId })}
-						/>
-					)}
-				</QuerySection>
+				<SourcePicker
+					value={source}
+					disabled={control.blocked}
+					onChange={(next) => {
+						setSource(next);
+						choose({ sourceOrgId: next.orgId });
+					}}
+				/>
 				<QuerySection
 					query={centers}
 					loadingText="Đang tải danh sách trung tâm…"
@@ -492,13 +400,8 @@ export function NewMerge({
 						)}
 					</div>
 					<MergeParties
-						teacherName={
-							source?.teacherName ??
-							plan.state?.teacherName ??
-							initial?.teacherName ??
-							""
-						}
-						teacherEmail={source?.teacherEmail ?? null}
+						teacherName={teacher?.teacherName ?? ""}
+						teacherEmail={teacher?.teacherEmail ?? null}
 						targetName={
 							center?.displayName ??
 							plan.state?.targetName ??
@@ -610,7 +513,7 @@ export function NewMerge({
 			{confirming && plan?.state && (
 				<ApplyDialog
 					teacherName={plan.state.teacherName}
-					teacherEmail={source?.teacherEmail ?? null}
+					teacherEmail={plan.state.teacherEmail}
 					targetName={plan.state.targetName}
 					pairs={{
 						approved: chosenPairs,

@@ -1,7 +1,7 @@
 import type { OrgMergeStudentPairCandidate } from "@teacher-os/api/org-merge-contracts";
 import { ConfirmActionDialog } from "@teacher-os/ui/components/feedback/feedback-ui-utils";
 import { DialogAlert } from "@/components/centers/center-ui";
-import { CENTER_WAIT_NOTE } from "./merge-phase";
+import { CENTER_WAIT_NOTE, teacherLabel } from "./merge-phase";
 import { ApprovedPairs } from "./student-pairs";
 
 /** Các cặp hồ sơ của đúng lần xem trước đang được xác nhận. */
@@ -36,7 +36,7 @@ export function ApplyDialog({
 		<ConfirmActionDialog
 			open
 			title={`Gộp ${teacherName} vào ${targetName}?`}
-			description={`Sau khi bấm, với ${teacherName}${teacherEmail ? ` (${teacherEmail})` : ""}:`}
+			description={`Sau khi bấm, với ${teacherLabel({ teacherName, teacherEmail })}:`}
 			warning="Hãy báo trước cho giáo viên, và nhờ bộ phận kỹ thuật lưu một mốc khôi phục của cơ sở dữ liệu ngay trước khi bấm."
 			confirmLabel="Gộp vào trung tâm"
 			cancelLabel={outdated ? "Đóng" : undefined}

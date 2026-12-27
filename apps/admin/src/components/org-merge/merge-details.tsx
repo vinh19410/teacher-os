@@ -1,17 +1,18 @@
 import {
+	ORG_MERGE_BLOCKER_MESSAGES,
+	ORG_MERGE_REFERENCE_HEADINGS,
 	ORG_MERGE_UNDO_MESSAGES,
 	type OrgMergeBlockerCode,
 	type OrgMergeDryRun,
-	type OrgMergeNotices,
 	type OrgMergeUndoReport,
 } from "@teacher-os/api/org-merge-contracts";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import {
 	ASK_SUPPORT,
-	BLOCKER_MESSAGES,
 	BLOCKER_SOLUTIONS,
 	COLLISION_TEXTS,
+	type ListedNotice,
 	MAIN_TABLES,
 	NOTICE_TEXTS,
 	PRIVATE_NOTICES,
@@ -29,7 +30,7 @@ export const checkboxClass =
 
 /** Lý do chưa hoàn tác được có thể là lý do riêng, hoặc một lý do chặn gộp. */
 const REASON_MESSAGES = {
-	...BLOCKER_MESSAGES,
+	...ORG_MERGE_BLOCKER_MESSAGES,
 	...ORG_MERGE_UNDO_MESSAGES,
 };
 const REASON_SOLUTIONS: Record<string, string> = {
@@ -85,7 +86,7 @@ export function BlockerList({
 			{blockers.map(({ code, count }) => (
 				<TaskItem
 					key={code}
-					message={BLOCKER_MESSAGES[code]}
+					message={ORG_MERGE_BLOCKER_MESSAGES[code]}
 					count={count}
 					unit={
 						code === "TOO_MANY_ROWS"
@@ -200,8 +201,13 @@ export function ReferenceTable({ report }: { report: OrgMergeDryRun }) {
 	if (!wanted || rows.length === 0) return null;
 	return (
 		<CountTable
-			caption="Các mục đang nối với nhau"
-			headers={["Mục", "Nối vào trung tâm", "Trung tâm nối vào", "Phải ở lại"]}
+			caption="Bảng tham chiếu"
+			headers={[
+				"Mục",
+				ORG_MERGE_REFERENCE_HEADINGS.intoCenter,
+				ORG_MERGE_REFERENCE_HEADINGS.fromCenter,
+				"Phải ở lại",
+			]}
 			rows={rows.map((r) => ({
 				key: r.column,
 				name: <TechnicalName label={referenceLabel(r.column)} raw={r.column} />,
@@ -242,10 +248,11 @@ export function Bullets({ items }: { items: string[] }) {
 	);
 }
 
-const noticeKeys = Object.keys(NOTICE_TEXTS) as (keyof OrgMergeNotices)[];
+const noticeKeys = Object.keys(NOTICE_TEXTS) as ListedNotice[];
 
 /** Cái gì chuyển, cái gì ở lại, và những thay đổi người duyệt cần biết. */
 export function MergeSummary({ report }: { report: OrgMergeDryRun }) {
+	const { openInvoices, openInvoiceAmount } = report.notices;
 	const rows = new Map(report.tables.map((row) => [row.table, row]));
 	const main = MAIN_TABLES.flatMap((table) => rows.get(table) ?? []);
 	const rest = report.tables.filter(
@@ -275,6 +282,14 @@ export function MergeSummary({ report }: { report: OrgMergeDryRun }) {
 										<span className="block">
 											{formatCount(stays)}{" "}
 											{table === "student" ? "hồ sơ cũ ở lại" : "ở lại"}
+										</span>
+									)}
+									{table === "invoice" && openInvoices > 0 && (
+										<span className="block">
+											{formatCount(openInvoices)} chưa thu đủ, còn nợ{" "}
+											<span className="whitespace-nowrap">
+												{formatCount(openInvoiceAmount)} đ
+											</span>
 										</span>
 									)}
 								</dt>

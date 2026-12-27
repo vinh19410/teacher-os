@@ -1,20 +1,12 @@
-import {
-	ORG_MERGE_BLOCKER_MESSAGES,
-	type ORG_MERGE_UNDO_MESSAGES,
-	type OrgMergeBlockerCode,
-	type OrgMergeDryRun,
-	type OrgMergeNotices,
+import type {
+	ORG_MERGE_UNDO_MESSAGES,
+	OrgMergeBlockerCode,
+	OrgMergeDryRun,
+	OrgMergeNotices,
 } from "@teacher-os/api/org-merge-contracts";
 
 export const ASK_SUPPORT = "Gửi thông tin này cho bộ phận kỹ thuật.";
 const WAIT = "Chờ vài phút rồi xem trước lại.";
-
-/** Lời của máy chủ, trừ chỗ nhắc tới tên cột mà màn hình không hiện. */
-export const BLOCKER_MESSAGES: Record<OrgMergeBlockerCode, string> = {
-	...ORG_MERGE_BLOCKER_MESSAGES,
-	LINKED_WITH_CENTER:
-		"Dữ liệu của giáo viên này và dữ liệu của trung tâm đang nối với nhau từ trước khi gộp. Phải gỡ các chỗ nối đó rồi xem trước lại.",
-};
 
 /** Việc cần làm cho từng lý do chặn, viết cho người không làm kỹ thuật. */
 export const BLOCKER_SOLUTIONS: Record<OrgMergeBlockerCode, string> = {
@@ -201,11 +193,14 @@ export const COLLISION_TEXTS: Record<
 	block: (rows) => `${rows} dòng trùng cần xử lý trước.`,
 };
 
-/** Thứ tự hiện; khóa có số 0 thì bỏ qua. */
-export const NOTICE_TEXTS: Record<
+/** Số tiền còn nợ hiện ngay dưới số hóa đơn, không phải một lưu ý riêng. */
+export type ListedNotice = Exclude<
 	keyof OrgMergeNotices,
-	(count: number) => string
-> = {
+	"openInvoices" | "openInvoiceAmount"
+>;
+
+/** Thứ tự hiện; khóa có số 0 thì bỏ qua. */
+export const NOTICE_TEXTS: Record<ListedNotice, (count: number) => string> = {
 	targetNotSeeded: () =>
 		"Trung tâm đích chưa được mở lần nào. Khi xem trước đạt, hệ thống tạo sẵn ví credit, danh mục khóa học và mẫu tin mặc định cho nơi đó.",
 	sameBankAccountAsTarget: () =>
@@ -241,7 +236,7 @@ export const NOTICE_TEXTS: Record<
 };
 
 /** Các mục "giữ riêng" được gom thành một câu cho dễ đọc. */
-export const PRIVATE_NOTICES: ReadonlySet<keyof OrgMergeNotices> = new Set([
+export const PRIVATE_NOTICES: ReadonlySet<ListedNotice> = new Set([
 	"privatePrompts",
 	"privateTests",
 	"libraryTestsWithOwnPrompts",
