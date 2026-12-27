@@ -6,6 +6,7 @@ import {
 	type OrgMergeUndoDetails,
 	type OrgMergeUndoReport,
 } from "@teacher-os/api/org-merge-contracts";
+import { CLASS_SCOPED_ROLE } from "@teacher-os/auth/role";
 import { orgMergeBatch } from "@teacher-os/db/schema/org-merge";
 import { type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -151,7 +152,7 @@ function undoChecks(ctx: SplitContext, now: Date): UndoCheck[] {
 	return [
 		{
 			code: "TEACHER_NOT_IN_CENTER",
-			count: sql`(SELECT NOT EXISTS (SELECT 1 FROM membership m WHERE m.user_id = ${teacherUserId} AND m.org_id = ${scope.targetOrgId}))`,
+			count: sql`(SELECT NOT EXISTS (SELECT 1 FROM membership m WHERE m.user_id = ${teacherUserId} AND m.org_id = ${scope.targetOrgId} AND m.role = ${CLASS_SCOPED_ROLE}))`,
 		},
 		{
 			code: "CLASS_HAS_OTHER_TEACHER",

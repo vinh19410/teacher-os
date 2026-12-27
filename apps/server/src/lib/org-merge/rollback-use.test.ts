@@ -562,6 +562,17 @@ describe("what a person has to solve first", () => {
 			},
 		],
 		[
+			"TEACHER_NOT_IN_CENTER",
+			async () => {
+				const become = (role: string) =>
+					run(
+						`UPDATE membership SET role = '${role}' WHERE user_id = '${TEACHER}'`,
+					);
+				await become("owner");
+				return () => become("class_teacher");
+			},
+		],
+		[
 			"ATTEMPTS_ACTIVE",
 			async () => {
 				await run(
