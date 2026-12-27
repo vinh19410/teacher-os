@@ -15,14 +15,18 @@ import { skillOf } from "@/components/assignments/assignment-presets";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
+import { CONTENT_FORBIDDEN_MESSAGE } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
+import { isHttpError } from "@/lib/kernel-load-state";
 import { privatePromptsMessage } from "@/lib/private-parts-error";
 import {
 	createStudyPack,
 	STUDY_PACK_STALE_TIME_MS,
 	studyPackDetailQueryOptions,
+	studyPacksQueryKey,
 	updateStudyPack,
 } from "@/lib/repos/study-pack";
+import { isWriteLockedError, WRITE_LOCKED_MESSAGE } from "@/lib/write-lock";
 
 interface DraftPackItem extends StudyPackItemInput {
 	uid: string;
@@ -393,6 +397,17 @@ export function StudyPackEditorModal({
 		setItems((prev) => prev.filter((it) => it.uid !== uid));
 	}
 
+	/** Vì sao không còn quyền sửa: đọc lại, vì chủ trung tâm có thể vừa đưa nó vào kho chung. */
+	async function lostEditReason(packId: string): Promise<string> {
+		const fresh = await queryClient
+			.fetchQuery({ ...studyPackDetailQueryOptions(packId), staleTime: 0 })
+			.catch(() => null);
+		void queryClient.invalidateQueries({ queryKey: studyPacksQueryKey });
+		return fresh?.pack.ownership?.isMine && fresh.pack.ownership.shared
+			? "Self Study Plan này vừa được đưa vào kho chung nên bạn không sửa được nữa. Muốn đổi, hãy đóng lại rồi nhân bản thành bản của bạn."
+			: CONTENT_FORBIDDEN_MESSAGE;
+	}
+
 	async function handleSavePack(event: FormEvent) {
 		event.preventDefault();
 		setFormError(null);
@@ -468,14 +483,22 @@ export function StudyPackEditorModal({
 				// Save already succeeded; parent query/cache refresh handles retry.
 			}
 		} catch (error) {
-			const privatePrompts = privatePromptsMessage(error);
+			// Lúc bị khóa ghi thì lời báo chung đã hiện và nói đúng lý do.
+			if (isWriteLockedError(error)) {
+				setFormError(WRITE_LOCKED_MESSAGE);
+				return;
+			}
+			const reason =
+				isHttpError(error) && error.status === 403 && editingPackId
+					? await lostEditReason(editingPackId)
+					: privatePromptsMessage(error);
 			setFormError(
-				privatePrompts ??
+				reason ??
 					"Không lưu được Self Study Plan. Vui lòng kiểm tra lại dữ liệu.",
 			);
 			// Ở màn hẹp, dòng lỗi cuối form nằm ngoài khung nhìn của hộp thoại.
 			toast.error("Không lưu được Self Study Plan.", {
-				description: privatePrompts ?? undefined,
+				description: reason ?? undefined,
 			});
 		} finally {
 			setSaving(false);

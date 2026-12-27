@@ -42,6 +42,7 @@ import {
 	studyPacksQueryKey,
 	studyPacksQueryOptions,
 } from "@/lib/repos/study-pack";
+import { isWriteLockedError, WRITE_LOCKED_MESSAGE } from "@/lib/write-lock";
 
 type PackScope = "all" | "mine" | "org" | "system";
 
@@ -237,9 +238,12 @@ function StudyPacksRoute() {
 			const message =
 				status === 409
 					? "Không thể xoá Self Study Plan đã gán cho lớp học."
-					: "Không thể xoá Self Study Plan. Vui lòng thử lại.";
+					: isWriteLockedError(err)
+						? WRITE_LOCKED_MESSAGE
+						: "Không thể xoá Self Study Plan. Vui lòng thử lại.";
 			setDeleteError(message);
-			toast.error(message);
+			// Lúc bị khóa ghi thì lời báo chung đã hiện.
+			if (!isWriteLockedError(err)) toast.error(message);
 		} finally {
 			setDeleting(false);
 			setBusyId(null);

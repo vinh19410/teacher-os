@@ -10,6 +10,7 @@ import {
 	studyPackDetailQueryKey,
 	studyPacksQueryKey,
 } from "@/lib/repos/study-pack";
+import { isWriteLockedError } from "@/lib/write-lock";
 
 /**
  * Giáo viên đứng lớp không soạn Self Study Plan từ đầu: họ nhân bản một bộ xem
@@ -41,6 +42,8 @@ export function CopyStudyPackButton({
 		onError: (error) => {
 			// Phiên hết hạn đã có nơi xử lý chung đưa về trang đăng nhập.
 			if (isHttpError(error) && error.status === 401) return;
+			// Lúc bị khóa ghi thì lời báo chung đã hiện và nói đúng lý do.
+			if (isWriteLockedError(error)) return;
 			toast.error(
 				isHttpError(error) && error.status === 404
 					? "Self Study Plan này không còn hoặc bạn không còn xem được. Hãy tải lại trang."
