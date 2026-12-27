@@ -31,7 +31,10 @@ async function openMerges(browser: Browser): Promise<Page> {
 	await adminSignInViaUi(page);
 	await page.goto(MERGE_URL);
 	await expect(
-		page.getByRole("heading", { level: 1, name: "Gộp trung tâm" }),
+		page.getByRole("heading", {
+			level: 1,
+			name: "Gộp giáo viên vào trung tâm",
+		}),
 	).toBeVisible();
 	return page;
 }
@@ -149,7 +152,7 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 
 		const admin = await openMerges(browser);
 		await expect(
-			admin.locator("nav a[aria-current=page]").getByText("Gộp trung tâm"),
+			admin.locator("nav a[aria-current=page]").getByText("Gộp giáo viên"),
 		).toBeVisible();
 		await expect(admin.locator("nav a[aria-current=page]")).toHaveCount(1);
 		await admin.getByRole("button", { name: "Gộp một giáo viên" }).click();
@@ -158,6 +161,9 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		await admin.getByRole("button", { name: "Xem trước", exact: true }).click();
 		const plan = admin.getByTestId("merge-plan");
 		await expect(plan).toContainText("Chưa gộp được");
+		await expect(plan.getByTestId("merge-pairs")).toContainText(
+			"Nếu là hai người khác nhau",
+		);
 		await checkViewports(admin, "merge-pair-needed");
 		await plan.getByRole("checkbox", { name: /Minh/ }).check();
 		await plan.getByRole("button", { name: "Xem trước lại" }).click();
@@ -168,6 +174,8 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 
 		await plan.getByRole("button", { name: "Gộp vào trung tâm…" }).click();
 		const confirm = admin.getByRole("dialog");
+		await expect(confirm).toContainText("Ghép 1 học viên");
+		await expect(confirm).toContainText("Minh Trần");
 		await expect(confirm).toContainText("Chỉ xem được, không lưu được");
 		await checkViewports(admin, "merge-confirm");
 		await confirm.getByRole("button", { name: "Gộp vào trung tâm" }).click();
@@ -425,5 +433,141 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		await feedback.fill(`${comment} Tốt hơn lần trước.`);
 		await teacher.getByTestId("save-draft").click();
 		await expect(teacher.getByTestId("grade-saved")).toBeVisible();
+	});
+
+	test("hoàn tác bị dừng, hai người cùng kiểm tra, rồi mở khóa khi chưa đối chiếu", async ({
+		browser,
+		request,
+	}) => {
+		await ensureAdminAccount(request);
+		const targetOrgId = await seedMergeTarget(unique("Trung tâm"));
+		const sourceOrgId = await seedMergeSource(unique("Lớp riêng"));
+		const teacherName = unique("Cô Thu");
+		const { userId: teacherId } = await signedInPage(browser, request, {
+			role: "teacher",
+			orgId: sourceOrgId,
+			memberRole: "teacher",
+			name: teacherName,
+		});
+		const { classId } = await seedQuizFixture({
+			orgId: sourceOrgId,
+			orgName: "",
+			className: unique("IELTS sáng"),
+			studentName: "Ngọc",
+			studentEmail: `${unique("student")}@test.local`,
+			prompts: [],
+		});
+
+		const first = await openMerges(browser);
+		await first.getByRole("button", { name: "Gộp một giáo viên" }).click();
+		await first.getByRole("radio", { name: teacherName }).check();
+		await first.getByLabel("Trung tâm nhận").selectOption(targetOrgId);
+		await first.getByRole("button", { name: "Xem trước", exact: true }).click();
+		await first.getByRole("button", { name: "Gộp vào trung tâm…" }).click();
+		await first
+			.getByRole("dialog")
+			.getByRole("button", { name: "Gộp vào trung tâm" })
+			.click();
+		await expect(first.getByTestId("locked-merge")).toBeVisible();
+		await first.context().close();
+		const admin = await finishElsewhere(
+			browser,
+			request,
+			"small-merge-to-verify",
+			/Đã gộp xong/,
+		);
+		const cardOn = (page: Page) =>
+			page
+				.locator("[data-testid=merge-card], [data-testid=locked-merge]")
+				.filter({ hasText: teacherName });
+		const card = cardOn(admin);
+
+		// Lượt hoàn tác dừng ngay sau khi khóa: giáo viên bị khóa, dữ liệu chưa đi đâu.
+		const stopAfterLock = () =>
+			writeDb([
+				{
+					sql: "INSERT INTO user_write_lock (user_id, batch_id, locked_at) SELECT teacher_user_id, id, ? FROM org_merge_batch WHERE teacher_user_id = ?",
+					args: [Date.now() - 2 * 60_000, teacherId],
+				},
+			]);
+		await stopAfterLock();
+		await admin.reload();
+		await expect(card).toContainText("Đang hoàn tác hoặc bị dừng");
+		await checkViewports(admin, "undo-interrupted");
+		await card.getByRole("button", { name: "Thôi hoàn tác" }).click();
+		await admin
+			.getByRole("dialog")
+			.getByRole("button", { name: "Thôi hoàn tác" })
+			.click();
+		await expect(admin.getByTestId("locked-merge")).toHaveCount(0);
+		await expect(admin.locator("li:focus")).toContainText(teacherName);
+
+		// Lần này làm tiếp từ chỗ dừng, trong lúc một người khác cũng kiểm tra lại.
+		await stopAfterLock();
+		await admin.reload();
+		await card
+			.getByRole("button", { name: "Kiểm tra lại để hoàn tác" })
+			.click();
+		const undo = admin.getByRole("dialog");
+		await expect(undo).toContainText(`Trả dữ liệu về cho ${teacherName}?`);
+		const lateStudent = unique("Lan");
+		const lateStudentId = crypto.randomUUID();
+		await writeDb([
+			{
+				sql: "INSERT INTO student (id, org_id, name) VALUES (?, ?, ?)",
+				args: [lateStudentId, targetOrgId, lateStudent],
+			},
+			{
+				sql: "INSERT INTO enrollment (id, org_id, class_id, student_id, status) VALUES (?, ?, ?, ?, 'active')",
+				args: [crypto.randomUUID(), targetOrgId, classId, lateStudentId],
+			},
+		]);
+		const other = await openMerges(browser);
+		await cardOn(other)
+			.getByRole("button", { name: "Kiểm tra lại để hoàn tác" })
+			.click();
+		await expect(other.getByRole("dialog")).toContainText(lateStudent);
+		await other.context().close();
+		// Trang này đọc lại danh sách, như khi người dùng quay lại tab.
+		await admin.evaluate(() =>
+			document.dispatchEvent(new Event("visibilitychange", { bubbles: true })),
+		);
+		await expect(undo).toContainText("vừa kiểm tra lại ở nơi khác");
+		await expect(undo).not.toContainText(lateStudent);
+		await expect(undo.getByRole("button", { name: "Hoàn tác" })).toHaveCount(0);
+		await checkViewports(admin, "undo-checked-elsewhere");
+		await undo.getByRole("button", { name: "Kiểm tra lại" }).click();
+		await expect(undo).toContainText(lateStudent);
+		await undo.getByRole("button", { name: "Hoàn tác" }).click();
+		await expect(card).toContainText("Dữ liệu đã trả về nơi cũ");
+		await expect(card).toContainText("cả hai bên tạm không dùng được");
+
+		await afterTheWait(request, async () => {
+			await admin.reload();
+			await card
+				.getByRole("button", { name: "Mở khóa khi chưa đối chiếu…" })
+				.click();
+			const release = admin.getByRole("dialog");
+			await release
+				.getByLabel(/Lý do/)
+				.fill("Giáo viên có lớp ngay bây giờ, chưa kịp đối chiếu.");
+			await checkViewports(admin, "undo-release-confirm");
+			await release
+				.getByRole("button", { name: "Mở khóa, chưa đối chiếu" })
+				.click();
+			await expect(card).toContainText("Lần hoàn tác này còn dở");
+		});
+		await expect(admin.getByTestId("locked-merge")).toHaveCount(0);
+		await checkViewports(admin, "undo-released");
+		await card.getByRole("button", { name: "Khóa lại để đối chiếu…" }).click();
+		await admin
+			.getByRole("dialog")
+			.getByRole("button", { name: "Khóa lại" })
+			.click();
+		await expect(
+			admin.getByTestId("locked-merge").getByTestId("merge-countdown"),
+		).toHaveText(/^5:\d\d$/);
+		await admin.context().close();
+		await finishElsewhere(browser, request, "undo-resumed", /Đã hoàn tác xong/);
 	});
 });

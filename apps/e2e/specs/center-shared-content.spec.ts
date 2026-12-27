@@ -128,8 +128,22 @@ async function share(page: Page, title: string): Promise<void> {
 		name: `Đưa vào kho chung: ${title}`,
 	});
 	await button.click();
+	await confirmShare(page, title);
 	await expect(page.getByText(SHARED_TOAST).first()).toBeVisible();
 	await expect(button).toHaveCount(0);
+	// Nút vừa bấm đã biến mất: tiêu điểm bàn phím vẫn phải ở trong trang.
+	await expect(page.locator("body:focus")).toHaveCount(0);
+	await expect(page.locator(":focus")).toHaveCount(1);
+}
+
+/** Đọc hai hệ quả rồi mới đồng ý; việc này không rút lại được. */
+async function confirmShare(page: Page, title: string): Promise<void> {
+	const dialog = page.getByRole("dialog", { name: "Đưa vào kho chung?" });
+	await expect(dialog).toContainText(title);
+	await expect(dialog).toContainText("Mọi giáo viên của trung tâm đều thấy");
+	await expect(dialog).toContainText("không sửa hay xóa được nữa");
+	await checkViewports(page, "share-confirm");
+	await dialog.getByRole("button", { name: "Đưa vào kho" }).click();
 }
 
 test.describe("Học liệu riêng và kho chung của trung tâm", () => {
@@ -210,6 +224,7 @@ test.describe("Học liệu riêng và kho chung của trung tâm", () => {
 		await owner
 			.getByRole("button", { name: `Đưa vào kho chung: ${titles.pack}` })
 			.click();
+		await confirmShare(owner, titles.pack);
 		await expect(
 			owner.getByText(`Đề cần chia sẻ: “${titles.prompt}”.`),
 		).toBeVisible();
