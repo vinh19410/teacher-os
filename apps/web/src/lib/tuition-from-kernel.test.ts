@@ -1207,6 +1207,75 @@ describe("debtLedger & debtStatusOf (TOS-15 #449)", () => {
 		});
 	});
 
+	describe("học viên đã sang nơi khác", () => {
+		const input = {
+			todayISO: TODAY,
+			students: STUDENTS.slice(0, 1),
+			classes: CLASSES,
+			enrollments: ENROLLMENTS,
+			invoices: [
+				invoice({ id: "inv-here", status: "unpaid", paidAmount: 300_000 }),
+				invoice({
+					id: "inv-moved",
+					sid: "moved",
+					status: "unpaid",
+					amount: 900_000,
+					paidAmount: 200_000,
+					due: "2026-10-20",
+				}),
+				invoice({ id: "inv-settled", sid: "settled", status: "paid" }),
+			],
+		};
+		const historyStudents = [
+			{ id: "moved", name: "Học viên Cũ" },
+			{ id: "settled", name: "Đã đóng đủ" },
+			{ id: "no-invoice", name: "Không có hóa đơn" },
+		];
+
+		test("còn nợ thì có trong sổ, và sổ cộng ra đúng số còn phải thu", () => {
+			const res = debtLedger({ ...input, historyStudents });
+			expect(res.rows.map((r) => [r.studentId, r.movedAway])).toEqual([
+				["s1", undefined],
+				["moved", true],
+			]);
+			const { outstanding } = tuitionTotals(input.invoices);
+			expect(outstanding).toBe(1_400_000);
+			expect(res.rows.reduce((sum, r) => sum + r.remaining, 0)).toBe(
+				outstanding,
+			);
+			expect(res.kpis.receivable.amount - res.kpis.collected.amount).toBe(
+				outstanding,
+			);
+			// Tiền được cộng, người thì không tính vào số học viên.
+			expect(res.kpis.receivable.students).toBe(1);
+			expect(res.kpis.overdue).toEqual({ amount: 700_000, students: 0 });
+			expect(res.movedAway).toEqual({ all: 1, overdue: 1 });
+			expect(
+				debtLedger({ ...input, historyStudents, q: "hoc vien cu" }).rows,
+			).toHaveLength(1);
+		});
+
+		test("thu đủ thì dòng biến mất", () => {
+			const paid = input.invoices.map((inv) =>
+				inv.id === "inv-moved"
+					? { ...inv, status: "paid" as const, paidAmount: inv.amount }
+					: inv,
+			);
+			const res = debtLedger({ ...input, invoices: paid, historyStudents });
+			expect(res.rows.map((r) => r.studentId)).toEqual(["s1"]);
+			expect(res.movedAway).toEqual({ all: 0, overdue: 0 });
+		});
+
+		test("nơi không có ai như vậy thì sổ không đổi", () => {
+			const { invoices, ...rest } = input;
+			const own = { ...rest, invoices: invoices.slice(0, 1) };
+			expect(debtLedger({ ...own, historyStudents: [] })).toEqual(
+				debtLedger(own),
+			);
+			expect(debtLedger(own).rows[0]).not.toHaveProperty("movedAway");
+		});
+	});
+
 	test("hóa đơn unpaid có paidAmount >= amount (overpay clamp #340) → invoiceRemaining = 0, trạng thái clear, không vào openInvoiceIds", () => {
 		const overpaid = invoice({
 			id: "inv-clamp",

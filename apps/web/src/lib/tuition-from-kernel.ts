@@ -540,6 +540,8 @@ export interface DebtLedgerRow {
 	status: DebtStatus;
 	/** Các hóa đơn còn nợ (invoiceRemaining > 0), sort theo due hợp lệ tăng dần. */
 	openInvoiceIds: string[];
+	/** Học viên đã sang nơi khác: chỉ còn hóa đơn để thu, không có trang riêng. */
+	movedAway?: true;
 }
 
 export interface DebtLedgerKpis {
@@ -552,6 +554,8 @@ export interface DebtLedgerResult {
 	rows: DebtLedgerRow[];
 	kpis: DebtLedgerKpis;
 	counts: Record<"all" | "overdue" | "due" | "clear", number>;
+	/** Số người đã sang nơi khác còn nợ; tiền của họ có trong `kpis`, người thì không. */
+	movedAway: { all: number; overdue: number };
 }
 
 function normalizeViText(s: string): string {
@@ -600,6 +604,8 @@ export interface DebtLedgerInput {
 	students: Array<
 		Pick<Student, "id" | "name"> & { phone?: string; email?: string }
 	>;
+	/** Chỉ hiện khi còn hóa đơn chưa thu đủ, để sổ cộng ra đúng «Còn phải thu». */
+	historyStudents?: ReadonlyArray<Pick<Student, "id" | "name">>;
 	enrollments: Array<RosterEnrollmentRef & { status?: string }>;
 	classes: Array<Pick<ClassGroup, "id" | "name">>;
 	todayISO: string;
@@ -613,6 +619,7 @@ export interface DebtLedgerInput {
  * 1. Lọc hóa đơn theo `classId` (qua `inv.eid -> enrollment.classId` tồn tại trong `classes`).
  * 2. Gom theo học viên có ≥ 1 hóa đơn và lọc theo từ khóa `q` (họ tên, email, SĐT — bỏ dấu).
  * 3. Tính `kpis` và `counts` trên tập dòng sau khi lọc lớp + tìm kiếm, TRƯỚC chip `status` (D5).
+ *    Số học viên trong `kpis` không tính người đã sang nơi khác; `counts` đếm dòng.
  * 4. Lọc `rows` theo chip `status` (`status = "due"` gộp cả `due_soon` và `due`).
  */
 export function debtLedger(input: DebtLedgerInput): DebtLedgerResult {
@@ -666,9 +673,25 @@ export function debtLedger(input: DebtLedgerInput): DebtLedgerResult {
 		clear: 0,
 	};
 
-	for (const student of input.students) {
+	const movedAway = { all: 0, overdue: 0 };
+	const people: Array<DebtLedgerInput["students"][number] & { moved?: true }> =
+		[
+			...input.students,
+			...(input.historyStudents ?? []).map(({ id, name }) => ({
+				id,
+				name,
+				moved: true as const,
+			})),
+		];
+	for (const student of people) {
 		const stuInvoices = invoicesByStudent.get(student.id);
 		if (!stuInvoices || stuInvoices.length === 0) continue;
+		if (
+			student.moved &&
+			!stuInvoices.some((inv) => invoiceRemaining(inv) > 0)
+		) {
+			continue;
+		}
 
 		if (queryTokens.length > 0) {
 			const haystack = normalizeViText(
@@ -742,12 +765,17 @@ export function debtLedger(input: DebtLedgerInput): DebtLedgerResult {
 			nextDue,
 			status,
 			openInvoiceIds: openInvoices.map((inv) => inv.id),
+			...(student.moved ? { movedAway: true } : {}),
 		};
 
 		preStatusRows.push(row);
 		receivableAmount += totalDue;
 		collectedAmount += totalPaid;
 		overdueAmount += studentOverdueAmount;
+		if (student.moved) {
+			movedAway.all += 1;
+			if (status === "overdue") movedAway.overdue += 1;
+		}
 		counts.all += 1;
 		if (status === "overdue") {
 			counts.overdue += 1;
@@ -771,11 +799,18 @@ export function debtLedger(input: DebtLedgerInput): DebtLedgerResult {
 	return {
 		rows,
 		kpis: {
-			receivable: { amount: receivableAmount, students: counts.all },
+			receivable: {
+				amount: receivableAmount,
+				students: counts.all - movedAway.all,
+			},
 			collected: { amount: collectedAmount, students: counts.clear },
-			overdue: { amount: overdueAmount, students: counts.overdue },
+			overdue: {
+				amount: overdueAmount,
+				students: counts.overdue - movedAway.overdue,
+			},
 		},
 		counts,
+		movedAway,
 	};
 }
 
