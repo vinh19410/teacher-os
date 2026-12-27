@@ -4,6 +4,7 @@ import {
 	CLASS_TEACHER_ERROR_MESSAGES,
 } from "@teacher-os/api/class-teacher-contracts";
 import {
+	act,
 	cleanup,
 	fireEvent,
 	screen,
@@ -17,6 +18,7 @@ import {
 	teacherRow,
 } from "@/test/class-staff-fixture";
 import {
+	RouteErrorBoundary,
 	renderWithKernel,
 	snapshotFixture,
 	startKernelServer,
@@ -28,10 +30,21 @@ vi.mock("@tanstack/react-router", async () =>
 );
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
+// Chỉ bản build của khu chủ trung tâm mới dựng các trang này.
+const portal = vi.hoisted(() => ({ current: "center" }));
+vi.mock("@/lib/portal", async (original) => ({
+	...(await original<typeof import("@/lib/portal")>()),
+	get PORTAL() {
+		return portal.current;
+	},
+}));
 
 import { ClassTeachersLine } from "@/components/classes/class-teachers-line";
 import { Route as TeacherRoute } from "@/routes/_auth/people/$teacherId";
-import { Route as PeopleRoute } from "@/routes/_auth/people/index";
+import {
+	Route as PeopleRoute,
+	validatePeopleSearch,
+} from "@/routes/_auth/people/index";
 
 const page = (route: unknown) =>
 	(route as { component: () => React.ReactNode }).component;
@@ -59,12 +72,12 @@ const staff = () => ({
 type Reply = { status: number; body: unknown } | undefined;
 function serve(
 	data = staff(),
-	override?: (req: { method: string; path: string }) => Reply,
+	override?: (req: { method: string; path: string }) => Reply | Promise<Reply>,
 ) {
 	const handle = classStaffServer(data);
 	return startKernelServer(
 		snapshotFixture(),
-		(req) => override?.(req) ?? handle(req),
+		async (req) => (await override?.(req)) ?? handle(req),
 	);
 }
 const patches = (server: ReturnType<typeof serve>) =>
@@ -73,14 +86,64 @@ const patches = (server: ReturnType<typeof serve>) =>
 		.map((write) => [write.path, write.body]);
 const dialog = () => screen.getByRole("dialog");
 
+const GONE = "Lớp này không còn nữa.";
+/** Xóa hẳn một lớp trên máy chủ, như khi người khác vừa xóa. */
+function deleteClass(data: ReturnType<typeof staff>, classId: string) {
+	data.classes = data.classes.filter((cls) => cls.classId !== classId);
+}
+
+/** Mở hộp thoại ở trang lớp, bỏ chọn cô Lan rồi bấm Lưu trong khi `hold` giữ lượt đọc lại. */
+async function saveWhileReading(data = staff()) {
+	let hold = false;
+	let release: () => void = () => undefined;
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const server = serve(data, async (req) => {
+		if (hold && req.path === "/api/class-teachers") await held;
+		return undefined;
+	});
+	renderWithKernel(<ClassTeachersLine classId="c-1" />);
+	fireEvent.click(await screen.findByRole("button", { name: "Đổi giáo viên" }));
+	fireEvent.click(within(dialog()).getByLabelText(/Cô Lan/));
+	// Hộp thoại tự đặt tiêu điểm ở khung hình kế tiếp sau khi mở.
+	await waitFor(() =>
+		expect(dialog().contains(document.activeElement)).toBe(true),
+	);
+	hold = true;
+	const save = within(dialog()).getByRole("button", { name: "Lưu" });
+	save.focus();
+	return { server, save, release };
+}
+
 beforeEach(() => {
 	resetRouterState();
+	portal.current = "center";
 	toast.success.mockClear();
 	toast.error.mockClear();
 });
 afterEach(() => {
 	cleanup();
+	vi.useRealTimers();
 	vi.unstubAllGlobals();
+});
+
+it("shows neither page in the teacher app, even when the load that decides comes late", async () => {
+	portal.current = "teacher";
+	serve();
+	vi.spyOn(console, "error").mockImplementation(() => undefined);
+	for (const Page of [People, Teacher]) {
+		renderWithKernel(
+			<RouteErrorBoundary>
+				<Page />
+			</RouteErrorBoundary>,
+		);
+		expect((await screen.findByTestId("route-error")).textContent).toBe(
+			"not-found",
+		);
+		cleanup();
+	}
+	vi.restoreAllMocks();
 });
 
 describe("Trang giáo viên", () => {
@@ -157,6 +220,47 @@ describe("Trang giáo viên", () => {
 		]);
 		fireEvent.change(search, { target: { value: "không ai" } });
 		expect(screen.getByText(/Không có giáo viên nào khớp/)).toBeTruthy();
+		// Chỉ lần gõ cuối lên địa chỉ, và không thêm bước vào lịch sử.
+		await waitFor(() => expect(routerState.navigate).toHaveBeenCalled());
+		expect(routerState.navigate.mock.calls).toEqual([
+			[{ to: "/people", search: { q: "không ai" }, replace: true }],
+		]);
+		fireEvent.change(search, { target: { value: " " } });
+		await waitFor(() =>
+			expect(routerState.navigate).toHaveBeenLastCalledWith({
+				to: "/people",
+				search: {},
+				replace: true,
+			}),
+		);
+	});
+
+	it("opens a shared search, and ignores it when the list is too short to search", async () => {
+		routerState.search = { q: "minh" };
+		serve();
+		renderWithKernel(<People />);
+		expect(await screen.findByRole("link", { name: /Cô Lan/ })).toBeTruthy();
+		cleanup();
+
+		const data = staff();
+		for (let i = 0; i < 5; i += 1) {
+			data.teachers.push(teacherRow({ userId: `t-${i}` }));
+		}
+		serve(data);
+		renderWithKernel(<People />);
+		const search = await screen.findByRole("searchbox");
+		expect((search as HTMLInputElement).value).toBe("minh");
+		expect(screen.getAllByRole("link")).toHaveLength(1);
+	});
+
+	it.each([
+		[{ q: "lan" }, { q: "lan" }],
+		[{ q: 123 }, { q: "123" }],
+		[{ q: "  " }, {}],
+		[{ q: ["a"] }, {}],
+		[{}, {}],
+	])("reads the search %o from the address as %o", (input, expected) => {
+		expect(validatePeopleSearch(input)).toEqual(expected);
 	});
 
 	it("says what to do when the center has no teachers, and retries a failed load", async () => {
@@ -239,6 +343,78 @@ describe("Trang một giáo viên", () => {
 				"Đã gỡ Cô Lan khỏi lớp Lớp sáng. Lớp Lớp sáng hiện chưa có giáo viên.",
 			),
 		);
+	});
+
+	it("says the class is gone and moves focus when it was deleted meanwhile", async () => {
+		routerState.params = { teacherId: "lan" };
+		const data = staff();
+		serve(data);
+		renderWithKernel(<Teacher />);
+		const ask = await screen.findByRole("button", {
+			name: "Gỡ khỏi lớp Lớp sáng",
+		});
+		// Bị xóa trước khi hỏi: hộp thoại tự đóng.
+		deleteClass(data, "c-1");
+		ask.focus();
+		fireEvent.click(ask);
+		await waitFor(() => expect(toast.error).toHaveBeenCalledWith(GONE));
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await waitFor(() =>
+			expect(document.activeElement?.textContent).toBe("Lớp phụ trách (1)"),
+		);
+
+		// Bị xóa sau khi hỏi: máy chủ từ chối lượt gỡ.
+		toast.error.mockClear();
+		fireEvent.click(
+			screen.getByRole("button", { name: "Gỡ khỏi lớp Lớp trưa" }),
+		);
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+		deleteClass(data, "c-2");
+		fireEvent.click(
+			within(dialog()).getByRole("button", { name: "Gỡ khỏi lớp" }),
+		);
+		await waitFor(() => expect(toast.error).toHaveBeenCalledWith(GONE));
+		expect(toast.error).toHaveBeenCalledTimes(1);
+		await waitFor(() =>
+			expect(document.activeElement?.textContent).toBe("Lớp phụ trách (0)"),
+		);
+	});
+
+	it("keeps focus on the button when a removal fails, and trusts the reloaded list", async () => {
+		routerState.params = { teacherId: "lan" };
+		const data = staff();
+		let stored = false;
+		serve(data, (req) => {
+			if (req.method !== "PATCH") return undefined;
+			if (stored && data.classes[0]) data.classes[0].teacherIds = [];
+			if (stored && data.teachers[0]) data.teachers[0].classIds = ["c-2"];
+			return { status: 502, body: {} };
+		});
+		renderWithKernel(<Teacher />);
+		const ask = await screen.findByRole("button", {
+			name: "Gỡ khỏi lớp Lớp sáng",
+		});
+		const remove = () => {
+			ask.focus();
+			fireEvent.click(ask);
+			fireEvent.click(
+				within(dialog()).getByRole("button", { name: "Gỡ khỏi lớp" }),
+			);
+			// Nút vừa nhận lại tiêu điểm không được khóa trong lúc ghi.
+			expect((ask as HTMLButtonElement).disabled).toBe(false);
+		};
+		remove();
+		await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+		expect(document.activeElement).toBe(ask);
+
+		// Lần này máy chủ đã ghi xong mà câu trả lời bị mất.
+		await waitFor(() =>
+			expect(ask.getAttribute("aria-disabled")).toBe("false"),
+		);
+		stored = true;
+		remove();
+		await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+		expect(toast.error).toHaveBeenCalledTimes(1);
 	});
 
 	it("keeps only the classes that failed when assigning several at once", async () => {
@@ -345,6 +521,71 @@ describe("Giáo viên ở trang lớp", () => {
 		await waitFor(() =>
 			expect(toast.success).toHaveBeenCalledWith(
 				"Đã lưu giáo viên của lớp Lớp sáng. Lớp Lớp sáng hiện chưa có giáo viên.",
+			),
+		);
+	});
+
+	it("drops the save when the dialog is closed while the class is being read again", async () => {
+		const { server, save, release } = await saveWhileReading();
+		fireEvent.click(save);
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(screen.queryByRole("dialog")).toBeNull();
+		release();
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(patches(server)).toEqual([]);
+		expect(toast.success).not.toHaveBeenCalled();
+	});
+
+	it("stops waiting for a class that cannot be read again and asks with what it has", async () => {
+		const { server, save } = await saveWhileReading();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		fireEvent.click(save);
+		await act(() => vi.advanceTimersByTimeAsync(4_900));
+		expect(within(dialog()).queryByRole("alert")).toBeNull();
+		await act(() => vi.advanceTimersByTimeAsync(200));
+		expect(within(dialog()).getByRole("alert").textContent).toContain(
+			"không còn giáo viên nào",
+		);
+		expect(patches(server)).toEqual([]);
+	});
+
+	it("keeps focus on the save button while the class is being read again", async () => {
+		const { server, save, release } = await saveWhileReading();
+		fireEvent.click(save);
+		// Nút bị `disabled` thì trình duyệt ném tiêu điểm ra ngoài hộp thoại.
+		expect((save as HTMLButtonElement).disabled).toBe(false);
+		expect(save.getAttribute("aria-disabled")).toBe("true");
+		fireEvent.click(save);
+		release();
+		expect(
+			await within(dialog()).findByRole("button", {
+				name: "Vẫn để lớp chưa có giáo viên",
+			}),
+		).toBe(document.activeElement);
+		// Lượt bấm thứ hai lúc đang đọc lại không được coi là đã đồng ý.
+		expect(patches(server)).toEqual([]);
+	});
+
+	it("says the class is gone and moves focus to the page heading", async () => {
+		const data = staff();
+		serve(data);
+		renderWithKernel(
+			<>
+				<h1>Lớp sáng</h1>
+				<ClassTeachersLine classId="c-1" />
+			</>,
+		);
+		const open = await screen.findByRole("button", { name: "Đổi giáo viên" });
+		open.focus();
+		fireEvent.click(open);
+		fireEvent.click(within(dialog()).getByLabelText(/Thầy Minh/));
+		deleteClass(data, "c-1");
+		fireEvent.click(within(dialog()).getByRole("button", { name: "Lưu" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(toast.error).toHaveBeenCalledExactlyOnceWith(GONE);
+		await waitFor(() =>
+			expect(document.activeElement).toBe(
+				screen.getByRole("heading", { level: 1 }),
 			),
 		);
 	});

@@ -1,6 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import type { ClassStaffing } from "@teacher-os/api/class-teacher-contracts";
+import type {
+	CenterClassTeachersResponse,
+	ClassStaffing,
+} from "@teacher-os/api/class-teacher-contracts";
 import {
 	BackButtonIcon,
 	backButtonVariants,
@@ -15,11 +18,17 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { PageHead } from "@/components/ui/page-head";
-import { requireCenterPortal } from "@/lib/center-only-route";
 import {
+	assertCenterPortal,
+	requireCenterPortal,
+} from "@/lib/center-only-route";
+import {
+	CLASS_GONE_MESSAGE,
 	classTeachersErrorMessage,
+	classTeachersQueryKey,
 	classTeachersQueryOptions,
 	classTeachersSavedMessage,
+	isClassGoneError,
 	useUpdateClassTeachers,
 } from "@/lib/repos/class-teachers";
 
@@ -29,19 +38,30 @@ export const Route = createFileRoute("/_auth/people/$teacherId")({
 });
 
 function TeacherRoute() {
+	assertCenterPortal();
 	const { teacherId } = Route.useParams();
 	const query = useQuery(classTeachersQueryOptions());
 	const [assigning, setAssigning] = useState(false);
 	const [removingId, setRemovingId] = useState<string | null>(null);
 	const update = useUpdateClassTeachers();
 	const headingRef = useRef<HTMLHeadingElement>(null);
-	const [removedCount, setRemovedCount] = useState(0);
+	const [goneRows, setGoneRows] = useState(0);
+	const queryClient = useQueryClient();
 	const { data } = query;
 
 	// Nút vừa bấm đã biến mất cùng dòng lớp, nên tiêu điểm phải về danh sách.
 	useEffect(() => {
-		if (removedCount > 0) headingRef.current?.focus();
-	}, [removedCount]);
+		if (goneRows > 0) headingRef.current?.focus();
+	}, [goneRows]);
+	const removing = data?.classes.find((cls) => cls.classId === removingId);
+	// Lớp bị xóa lúc đang hỏi: hộp thoại tự mất nên phải nói vì sao.
+	const removingGone = Boolean(removingId && data && !removing);
+	useEffect(() => {
+		if (!removingGone) return;
+		setRemovingId(null);
+		setGoneRows((count) => count + 1);
+		toast.error(CLASS_GONE_MESSAGE);
+	}, [removingGone]);
 	const teacher = data?.teachers.find((row) => row.userId === teacherId);
 
 	const back = (
@@ -80,8 +100,6 @@ function TeacherRoute() {
 			cls.classStatus === "active" && !teacher.classIds.includes(cls.classId),
 	);
 
-	const removing = data.classes.find((cls) => cls.classId === removingId);
-
 	function askRemove(cls: ClassStaffing) {
 		setRemovingId(cls.classId);
 		// Trang có thể đã mở lâu: đọc lại để cảnh báo đúng khi lớp chỉ còn người này.
@@ -90,20 +108,36 @@ function TeacherRoute() {
 
 	async function remove(cls: ClassStaffing) {
 		setRemovingId(null);
-		try {
-			const saved = await update.mutateAsync({
-				classId: cls.classId,
-				unassign: [teacherId],
-			});
+		const removed = (row: ClassStaffing) => {
 			toast.success(
 				classTeachersSavedMessage(
-					saved,
-					`Đã gỡ ${teacher?.name} khỏi lớp ${saved.className}.`,
+					row,
+					`Đã gỡ ${teacher?.name} khỏi lớp ${row.className}.`,
 				),
 			);
-			setRemovedCount((count) => count + 1);
+			setGoneRows((count) => count + 1);
+		};
+		try {
+			removed(
+				await update.mutateAsync({
+					classId: cls.classId,
+					unassign: [teacherId],
+				}),
+			);
 		} catch (error) {
-			toast.error(classTeachersErrorMessage(error, teacher ? [teacher] : []));
+			// Lượt ghi nạp lại danh sách kể cả khi lỗi: máy chủ có thể đã ghi xong mà
+			// câu trả lời bị mất.
+			const now = queryClient
+				.getQueryData<CenterClassTeachersResponse>(classTeachersQueryKey)
+				?.classes.find((row) => row.classId === cls.classId);
+			if (now && !now.teacherIds.includes(teacherId)) {
+				removed(now);
+			} else if (!now || isClassGoneError(error)) {
+				toast.error(CLASS_GONE_MESSAGE);
+				setGoneRows((count) => count + 1);
+			} else {
+				toast.error(classTeachersErrorMessage(error, teacher ? [teacher] : []));
+			}
 		}
 	}
 
@@ -174,8 +208,12 @@ function TeacherRoute() {
 									variant="outline"
 									size="sm"
 									aria-label={`Gỡ khỏi lớp ${cls.className}`}
-									disabled={update.isPending}
-									onClick={() => askRemove(cls)}
+									// `disabled` sẽ làm mất tiêu điểm mà hộp thoại vừa trả về đây.
+									aria-disabled={update.isPending}
+									className="aria-disabled:opacity-50"
+									onClick={() => {
+										if (!update.isPending) askRemove(cls);
+									}}
 								>
 									Gỡ khỏi lớp
 								</Button>

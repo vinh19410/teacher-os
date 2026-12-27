@@ -6,6 +6,7 @@ import {
 import {
 	type CenterClassTeachersResponse,
 	type CenterTeacherRow,
+	CLASS_TEACHER_ERROR_CODES,
 	CLASS_TEACHER_ERROR_MESSAGES,
 	type ClassStaffing,
 	type ClassTeacherErrorCode,
@@ -93,6 +94,16 @@ export function useUpdateClassTeachers() {
 	});
 }
 
+/** Lớp đã bị xóa trong lúc trang hay hộp thoại đang mở. */
+export const CLASS_GONE_MESSAGE = "Lớp này không còn nữa.";
+
+export function isClassGoneError(error: unknown): boolean {
+	return (
+		error instanceof HttpError &&
+		error.code === CLASS_TEACHER_ERROR_CODES.CLASS_NOT_FOUND
+	);
+}
+
 /**
  * Câu báo sau khi lưu, theo danh sách máy chủ vừa trả: người khác có thể đã gỡ
  * giáo viên còn lại, nên không suy từ dữ liệu đang có trên trang.
@@ -111,6 +122,7 @@ export function classTeachersErrorMessage(
 	teachers: readonly CenterTeacherRow[],
 	fallback = "Chưa lưu được giáo viên của lớp. Kiểm tra kết nối mạng rồi thử lại.",
 ): string {
+	if (isClassGoneError(error)) return CLASS_GONE_MESSAGE;
 	const code = error instanceof HttpError ? error.code : undefined;
 	const message =
 		code &&

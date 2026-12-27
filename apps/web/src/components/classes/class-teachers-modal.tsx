@@ -3,17 +3,22 @@ import type {
 	CenterClassTeachersResponse,
 	ClassStaffing,
 } from "@teacher-os/api/class-teacher-contracts";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
+import { focusPageHeading } from "@/lib/focus-page-heading";
 import {
+	CLASS_GONE_MESSAGE,
 	classTeachersErrorMessage,
 	classTeachersQueryOptions,
 	classTeachersSavedMessage,
 	useUpdateClassTeachers,
 } from "@/lib/repos/class-teachers";
 import { ClassTeacherPicker } from "./class-teacher-picker";
+
+/** Chờ đọc lại lớp tối đa chừng này rồi dùng dữ liệu đang có. */
+const CHECK_TIMEOUT_MS = 5_000;
 
 /** Điều sẽ xảy ra khi lớp không còn giáo viên nào. */
 export function noTeacherWarning(staffing: ClassStaffing): string {
@@ -47,17 +52,44 @@ export function ClassTeachersModal({
 	const unassign = initial.filter((id) => !selected.includes(id));
 	const busy = checking || update.isPending;
 
+	const classIn = (data: CenterClassTeachersResponse | undefined) =>
+		data?.classes.find((cls) => cls.classId === staffing.classId);
+	const gone = query.data !== undefined && !classIn(query.data);
+	const goneRef = useRef(false);
+	const closedRef = useRef(false);
+	useEffect(() => {
+		closedRef.current = false;
+		return () => {
+			closedRef.current = true;
+			// Nút đã mở hộp thoại mất cùng với lớp. Hàm dọn này chạy sau khi `Modal`
+			// trả tiêu điểm về nút đó.
+			if (goneRef.current) focusPageHeading();
+		};
+	}, []);
+	const onCloseRef = useRef(onClose);
+	useEffect(() => {
+		onCloseRef.current = onClose;
+	});
+	useEffect(() => {
+		if (!gone || goneRef.current) return;
+		goneRef.current = true;
+		toast.error(CLASS_GONE_MESSAGE);
+		onCloseRef.current();
+	}, [gone]);
+
 	/** Đọc lại lớp: trang có thể đã mở lâu và người khác vừa gỡ giáo viên. */
-	async function findEmptied(): Promise<ClassStaffing | null> {
-		if (assign.length > 0 || unassign.length === 0) return null;
+	async function readAgain() {
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		setChecking(true);
-		const { data } = await query.refetch();
+		const fresh = await Promise.race([
+			query.refetch().then((result) => result.data),
+			new Promise<undefined>((resolve) => {
+				timer = setTimeout(() => resolve(undefined), CHECK_TIMEOUT_MS);
+			}),
+		]);
+		clearTimeout(timer);
 		setChecking(false);
-		const current =
-			data?.classes.find((cls) => cls.classId === staffing.classId) ?? staffing;
-		return current.teacherIds.every((id) => unassign.includes(id))
-			? current
-			: null;
+		return fresh ?? query.data;
 	}
 
 	async function submit(event: FormEvent) {
@@ -67,10 +99,15 @@ export function ClassTeachersModal({
 			onClose();
 			return;
 		}
-		if (!emptied) {
-			const found = await findEmptied();
-			if (found) {
-				setEmptied(found);
+		if (!emptied && assign.length === 0) {
+			const data = await readAgain();
+			// Đóng hộp thoại lúc đang đọc lại tức là bỏ lượt lưu này.
+			if (closedRef.current) return;
+			const current = classIn(data);
+			if (data && !current) return;
+			const { teacherIds } = current ?? staffing;
+			if (teacherIds.every((id) => unassign.includes(id))) {
+				setEmptied(current ?? staffing);
 				return;
 			}
 		}
@@ -93,7 +130,8 @@ export function ClassTeachersModal({
 	return (
 		<Modal
 			open
-			onClose={busy ? () => undefined : onClose}
+			// Lúc đang đọc lại thì chưa ghi gì nên vẫn đóng được.
+			onClose={update.isPending ? () => undefined : onClose}
 			title="Giáo viên của lớp"
 			description={staffing.className}
 		>
@@ -102,11 +140,12 @@ export function ClassTeachersModal({
 					teachers={teachers}
 					value={selected}
 					onChange={(next) => {
+						if (checking) return;
 						setSelected(next);
 						setEmptied(null);
 						update.reset();
 					}}
-					disabled={busy}
+					disabled={update.isPending}
 				/>
 				{emptied && (
 					<p
@@ -126,16 +165,25 @@ export function ClassTeachersModal({
 						variant="secondary"
 						size="sm"
 						onClick={onClose}
-						disabled={busy}
+						disabled={update.isPending}
 					>
 						Hủy
 					</Button>
-					<Button type="submit" size="sm" disabled={busy}>
-						{busy
-							? "Đang lưu…"
-							: emptied
-								? "Vẫn để lớp chưa có giáo viên"
-								: "Lưu"}
+					{/* `disabled` sẽ ném tiêu điểm ra khỏi hộp thoại; `submit` tự bỏ qua
+					    lượt bấm khi đang bận. */}
+					<Button
+						type="submit"
+						size="sm"
+						aria-disabled={busy}
+						className="aria-disabled:opacity-50"
+					>
+						{checking
+							? "Đang kiểm tra…"
+							: update.isPending
+								? "Đang lưu…"
+								: emptied
+									? "Vẫn để lớp chưa có giáo viên"
+									: "Lưu"}
 					</Button>
 				</div>
 			</form>

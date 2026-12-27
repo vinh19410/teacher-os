@@ -1,11 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import {
+	createFileRoute,
+	Link,
+	useNavigate,
+	useSearch,
+} from "@tanstack/react-router";
 import type {
 	CenterTeacherRow,
 	ClassStaffing,
 } from "@teacher-os/api/class-teacher-contracts";
 import { ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NO_TEACHER_IN_CENTER } from "@/components/classes/class-teacher-picker";
 import { ClassTeachersModal } from "@/components/classes/class-teachers-modal";
 import { PeopleQueryState } from "@/components/people/people-query-state";
@@ -15,12 +20,26 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/field";
 import { PageHead } from "@/components/ui/page-head";
-import { requireCenterPortal } from "@/lib/center-only-route";
+import {
+	assertCenterPortal,
+	requireCenterPortal,
+} from "@/lib/center-only-route";
 import { initialsFromName } from "@/lib/initials";
 import { normalizeVi } from "@/lib/normalize-vi";
 import { classTeachersQueryOptions } from "@/lib/repos/class-teachers";
 
+/** Chuẩn hóa search params: giá trị rỗng hay lạ thì bỏ khỏi địa chỉ. */
+export function validatePeopleSearch(input: { q?: unknown }): { q?: string } {
+	// Router đọc `?q=123` thành số.
+	const q =
+		typeof input.q === "string" || typeof input.q === "number"
+			? String(input.q)
+			: "";
+	return q.trim() ? { q } : {};
+}
+
 export const Route = createFileRoute("/_auth/people/")({
+	validateSearch: validatePeopleSearch,
 	beforeLoad: requireCenterPortal,
 	component: PeopleRoute,
 });
@@ -30,12 +49,40 @@ const SEARCH_THRESHOLD = 6;
 const UNSTAFFED_PREVIEW = 3;
 
 function PeopleRoute() {
+	assertCenterPortal();
+	const navigate = useNavigate();
+	const { q: urlQuery = "" } = useSearch({ from: "/_auth/people/" });
 	const query = useQuery(classTeachersQueryOptions());
 	const [editing, setEditing] = useState<ClassStaffing | null>(null);
 	const [showAllUnstaffed, setShowAllUnstaffed] = useState(false);
-	const [search, setSearch] = useState("");
+	const [search, setSearch] = useState(urlQuery);
+	const lastEmitted = useRef(urlQuery);
 	const { data } = query;
-	const needle = normalizeVi(search.trim());
+	const searchable = (data?.teachers.length ?? 0) > SEARCH_THRESHOLD;
+	// Danh sách ngắn không có ô tìm, nên cũng không lọc theo địa chỉ.
+	const needle = searchable ? normalizeVi(search.trim()) : "";
+
+	// Địa chỉ đổi từ bên ngoài: bấm quay lại hoặc mở link được chia sẻ.
+	useEffect(() => {
+		if (urlQuery === lastEmitted.current) return;
+		lastEmitted.current = urlQuery;
+		setSearch(urlQuery);
+	}, [urlQuery]);
+
+	// Gõ xong 300 ms mới ghi lên địa chỉ, để không mất ký tự khi gõ nhanh.
+	useEffect(() => {
+		const timer = setTimeout(() => {
+			const { q = "" } = validatePeopleSearch({ q: search });
+			if (q === lastEmitted.current) return;
+			lastEmitted.current = q;
+			void navigate({
+				to: "/people",
+				search: q ? { q } : {},
+				replace: true,
+			});
+		}, 300);
+		return () => clearTimeout(timer);
+	}, [search, navigate]);
 	const teachers =
 		data?.teachers.filter(
 			(teacher) =>
@@ -122,7 +169,7 @@ function PeopleRoute() {
 						</section>
 					)}
 					<section aria-label="Danh sách giáo viên">
-						{data.teachers.length > SEARCH_THRESHOLD && (
+						{searchable && (
 							<Input
 								type="search"
 								value={search}

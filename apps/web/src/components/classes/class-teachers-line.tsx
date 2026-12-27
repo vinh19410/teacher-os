@@ -1,5 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import type { CenterClassTeachersResponse } from "@teacher-os/api/class-teacher-contracts";
+import type {
+	CenterClassTeachersResponse,
+	ClassStaffing,
+} from "@teacher-os/api/class-teacher-contracts";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { classTeachersQueryOptions } from "@/lib/repos/class-teachers";
@@ -40,7 +43,8 @@ export function ClassTeachersSummary({ classId }: { classId: string }) {
 /** Dòng giáo viên ở đầu trang lớp, kèm nút gán và gỡ. */
 export function ClassTeachersLine({ classId }: { classId: string }) {
 	const query = useQuery(classTeachersQueryOptions());
-	const [editing, setEditing] = useState(false);
+	// Giữ bản lúc mở: lớp bị xóa giữa chừng thì hộp thoại còn để tự nói lý do.
+	const [editing, setEditing] = useState<ClassStaffing | null>(null);
 	const found = staffingOf(query.data, classId);
 
 	return (
@@ -54,7 +58,11 @@ export function ClassTeachersLine({ classId }: { classId: string }) {
 					<span className="min-w-0 flex-1 basis-40 break-words font-medium [overflow-wrap:anywhere]">
 						{found.names.join(", ") || NO_TEACHER_LABEL}
 					</span>
-					<Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={() => setEditing(found.staffing)}
+					>
 						{found.names.length > 0 ? "Đổi giáo viên" : "Gán giáo viên"}
 					</Button>
 				</>
@@ -76,11 +84,11 @@ export function ClassTeachersLine({ classId }: { classId: string }) {
 					</Button>
 				</>
 			)}
-			{editing && found && query.data && (
+			{editing && query.data && (
 				<ClassTeachersModal
-					staffing={found.staffing}
+					staffing={editing}
 					teachers={query.data.teachers}
-					onClose={() => setEditing(false)}
+					onClose={() => setEditing(null)}
 				/>
 			)}
 		</div>

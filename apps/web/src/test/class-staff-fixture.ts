@@ -1,8 +1,9 @@
-import type {
-	CenterClassTeachersResponse,
-	CenterTeacherRow,
-	ClassStaffing,
-	ClassTeachersUpdateInput,
+import {
+	type CenterClassTeachersResponse,
+	type CenterTeacherRow,
+	CLASS_TEACHER_ERROR_CODES,
+	type ClassStaffing,
+	type ClassTeachersUpdateInput,
 } from "@teacher-os/api/class-teacher-contracts";
 
 export function teacherRow(
@@ -44,7 +45,12 @@ export function classStaffServer(staff: CenterClassTeachersResponse) {
 		if (req.method !== "PATCH" || !classId) return undefined;
 		const { assign = [], unassign = [] } = req.body as ClassTeachersUpdateInput;
 		const cls = staff.classes.find((row) => row.classId === classId);
-		if (!cls) return { status: 404, body: { error: "x" } };
+		if (!cls) {
+			return {
+				status: 404,
+				body: { error: "x", code: CLASS_TEACHER_ERROR_CODES.CLASS_NOT_FOUND },
+			};
+		}
 		cls.teacherIds = [
 			...cls.teacherIds.filter((id) => !unassign.includes(id)),
 			...assign.filter((id) => !cls.teacherIds.includes(id)),
