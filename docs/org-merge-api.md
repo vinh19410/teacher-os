@@ -201,7 +201,16 @@ with `{ check, rows, seen }` of every entry in `acceptedChanges`.
     (`rows:session_package` and `packages:changed`, both without `acceptable`);
   - a bank link that was not given back (`bank:sourceLink`). A link that the teacher
     removed or replaced in the app is recognized by the old account in the list of
-    former accounts, and is acceptable.
+    former accounts, and is acceptable. So is an empty virtual account next to the
+    old account, because the form allows it.
+- What the last check before the release already found stays damage until it is
+  repaired, also when the teacher deleted or changed more rows of the same kind
+  since. Such an entry has `refusedBefore`: the `rows` of that earlier check. For
+  example `rows: 3, refusedBefore: 1` means one row lost before the release and two
+  since. After the one row is back, the other two have `acceptable: true`. The
+  number does not shrink while only some of the rows are repaired.
+- That earlier check remembers up to 5,000 row IDs in all. A longer list is judged by
+  its count: the entry stays damage until `rows` is below `refusedBefore`.
 - Damage includes `money:paid-without-payment`, an invoice that became paid without
   money. `POST /api/invoices/:id/mark-paid` would cause it, because it writes only
   the status and the method, not who did it or when. So that route answers
@@ -209,6 +218,11 @@ with `{ check, rows, seen }` of every entry in `acceptedChanges`.
   has passed, also while released. For an invoice already in that state, the way
   out is in
   [the runbook](production-release-runbook.md#an-invoice-was-marked-as-paid-during-the-wait).
+- For the same time, super admin actions that delete survey rows of either
+  organization answer `409` with the same `code` and another sentence: deleting a
+  rule, deleting a form, also a common form that carries a rule of the organization,
+  and saving a form without one of its questions. Nobody could create the same row
+  again, so `finish` would never pass. Changes that can be reversed are allowed.
 - The accepted entries of the merge and of the take-back are both kept with the
   batch.
 

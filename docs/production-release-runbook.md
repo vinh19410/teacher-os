@@ -595,6 +595,11 @@ the row in `user_write_lock` or change `org_merge_batch` by hand: the teacher
 could then write into half-moved data, and later steps would trust a check that
 never passed.
 
+Until `finish` has passed, do not run the tools in `packages/db` that delete rows
+(syncing class sessions, rebuilding a syllabus, orphaned materials, duplicate
+vocabulary groups) on either organization. The app itself refuses a super admin who
+deletes a survey, a rule or a question there.
+
 ### Releasing the teacher without the check
 
 Use `release` when `finish` or `undo` keeps failing and the teacher has to work:
@@ -629,18 +634,38 @@ It does not repair anything. The batch stays open as `released` or
    and releasing does not make it acceptable. Such a batch is closed as if it had
    never been released: repair those rows, from the bookmark or an export if
    needed, and call `finish` again. Release the teacher again if the repair takes
-   longer. After a merge, taking back is the other way out.
+   longer. After a merge, taking back is the other way out. The entry shows how many
+   rows were missing before the release (`refusedBefore`); once those are back, what
+   the teacher deleted since can be accepted. If the teacher has deleted the parent
+   of a lost row in the meantime, put the parent back too, call `finish`, and let the
+   teacher delete it again. When more than 5,000 row IDs were affected, only the
+   count is compared: repair such a loss before you release the teacher.
 6. **`notRestored:<table>.<column>` after a take-back** means that a setting has the
    value again that the merge had given it. If the teacher set it that way while
    released, for example the weekly report switched off, the check cannot tell it
    from a value that never came back. Let the teacher switch it back on, call
    `finish`, and switch it off again. A survey rule needs no detour: when the
    take-back had switched it on, it is listed as `surveys:enabled-rules` and can be
-   accepted.
+   accepted. If a super admin switched a rule off, archived a form, or gave either to
+   another organization while the teacher was locked, change it back, call `finish`,
+   then change it again.
 7. **`bank:sourceLink`** can be accepted only when the teacher removed or replaced
    the account in the app, which keeps the old number in the list of former
-   accounts. Without that trace the link was never given back: the teacher links
-   the account again, then `finish`.
+   accounts, or only changed the virtual account. Otherwise the link was never given
+   back. Release the teacher and let them link the account from before the merge, not
+   another one; a new account comes after that. The app cannot restore the list of
+   former accounts: if `org_bank_link.past_bank_account_xids` of the teacher's
+   organization is still `[]`, set it to the `old_value` of that field in
+   `org_merge_ledger`. Then `resume` and `finish`.
+   One narrow case looks like the teacher's work and is not: when the linked account
+   was already in the list of former accounts before the merge, a link that came back
+   incomplete can be accepted too. Look at the fields named in the entry and ask the
+   teacher before accepting it.
+8. **The details of the release cannot be read.** The list shows a released merge
+   without a reason, or `release_json` has no `stage`. The check then treats
+   everything as damage, and takes the teacher's own changes for older ones. After
+   `resume` and the wait, call `release` again **before** `finish`, then `resume`,
+   wait, `finish`.
 
 Until then no other merge can start for this teacher or this center, and a build
 without the merge tool cannot be deployed.
