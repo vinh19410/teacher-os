@@ -302,8 +302,9 @@ describe("Self Study Plan của trung tâm", () => {
 				.set({ skill: "reading", part: "p1", type: "tfng" })
 				.where(eq(schema.assignmentPrompt.id, id));
 		}
+		const before = await h.db.select().from(schema.studyPack);
 		await expectRefused(await save("prm-own-a"));
-		expect(await h.db.select().from(schema.studyPack)).toEqual([]);
+		expect(await h.db.select().from(schema.studyPack)).toEqual(before);
 
 		const created = await save("prm-a");
 		expect(created.status, await created.clone().text()).toBe(201);

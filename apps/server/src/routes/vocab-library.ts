@@ -13,11 +13,12 @@ import {
 	vocabLibraryWord,
 	vocabWord,
 } from "@teacher-os/db/schema/index";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { Db, KernelCtx } from "../app";
+import { isBankDeckSql } from "../lib/access/class-scope";
 import { chunkItems } from "../lib/vocab/vocab-service";
 
 type Env = { Variables: { kernelCtx: KernelCtx } };
@@ -301,7 +302,7 @@ export function vocabLibraryRoutes(deps: { getDb(): Db }) {
 					.where(
 						and(
 							classId === null
-								? isNull(vocabDeck.classId)
+								? isBankDeckSql(ctx.orgId)
 								: eq(vocabDeck.classId, classId),
 							eq(vocabDeck.orgId, ctx.orgId),
 							inArray(vocabDeck.sourceLibraryDeckId, chunk),

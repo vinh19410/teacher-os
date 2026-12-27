@@ -3170,6 +3170,8 @@ export interface KernelSyllabusRow {
 	/** Stored form value; the adapter recomputes from the tree. */
 	totalLessons: number;
 	modules: KernelSyllabusModuleRow[];
+	/** Chỉ có ở giáo trình mẫu là nội dung riêng hoặc từng là nội dung riêng. */
+	ownership?: ContentOwnership;
 }
 
 export interface KernelAssignmentRow {
@@ -3451,7 +3453,26 @@ export interface KernelCommentBankRow {
 }
 
 /** Loại nội dung của giáo viên đứng lớp mà trung tâm đưa được vào kho chung. */
-export const CONTENT_BANK_SHARE_KINDS = ["prompt", "test", "material"] as const;
+/**
+ * `POST /api/content-bank/share` nhận `{ kind, itemId }`, chỉ dành cho người sửa
+ * được kho chung (giáo viên đứng lớp nhận 403). Trả lời:
+ * - 200: mục đã ở kho chung; gọi lại không đổi gì.
+ * - 404: không có mục đó ở trung tâm, hoặc là giáo trình, bộ từ của riêng một lớp.
+ * - 409 `PRIVATE_PROMPTS_NOT_SHARED` (`test`, `study_pack`) kèm `privatePrompts`,
+ *   409 `PRIVATE_MATERIALS_NOT_SHARED` (`syllabus`) kèm `privateMaterials`: chia sẻ
+ *   từng mục trong danh sách trước rồi gọi lại.
+ *
+ * Mục nào còn là của riêng một người thì có `ownership` với `shared: false`: giáo
+ * trình và bộ từ trong snapshot, bộ đề tự học trong `/api/study-packs`.
+ */
+export const CONTENT_BANK_SHARE_KINDS = [
+	"prompt",
+	"test",
+	"material",
+	"study_pack",
+	"syllabus",
+	"vocab_deck",
+] as const;
 export type ContentBankShareKind = (typeof CONTENT_BANK_SHARE_KINDS)[number];
 
 export const contentBankShareSchema = z
@@ -3488,6 +3509,16 @@ export interface PrivatePromptsErrorResponse {
 	code: typeof PRIVATE_PROMPTS_CODE;
 	/** Không bao giờ rỗng, xếp theo tên. */
 	privatePrompts: PrivatePromptRef[];
+}
+
+/** Mã lỗi 409 khi chia sẻ giáo trình mẫu còn gắn tài liệu riêng. */
+export const PRIVATE_MATERIALS_CODE = "PRIVATE_MATERIALS_NOT_SHARED";
+
+export interface PrivateMaterialsErrorResponse {
+	error: string;
+	code: typeof PRIVATE_MATERIALS_CODE;
+	/** Không bao giờ rỗng, xếp theo tên. */
+	privateMaterials: { id: string; title: string }[];
 }
 
 /** Mã lỗi 403 khi giáo viên đứng lớp chạm vào dữ liệu ngoài lớp được phân công. */
@@ -5905,6 +5936,8 @@ export interface KernelVocabDeckRow {
 	createdAt: string;
 	sourceLibraryDeckId: string | null;
 	sourceDeckId?: string | null;
+	/** Chỉ có ở bộ từ không gắn lớp. */
+	ownership?: ContentOwnership;
 }
 export interface KernelVocabSuggestionRow {
 	id: string;
@@ -8741,6 +8774,7 @@ export interface StudyPackSummaryView {
 	itemCount: number;
 	createdAt: string;
 	updatedAt: string;
+	ownership?: ContentOwnership;
 }
 
 export interface StudyPackDetailView extends StudyPackSummaryView {

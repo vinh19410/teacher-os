@@ -9,21 +9,43 @@ import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
 import { assignmentTest } from "@teacher-os/db/schema/assignment-test";
 import { material } from "@teacher-os/db/schema/material";
 import { promptOwner } from "@teacher-os/db/schema/prompt-owner";
-import { and, eq, isNull, not } from "drizzle-orm";
+import { studyPack } from "@teacher-os/db/schema/study-pack";
+import { syllabus } from "@teacher-os/db/schema/syllabus";
+import { vocabDeck } from "@teacher-os/db/schema/vocab";
+import { and, eq, isNull, not, type SQL, type SQLWrapper } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Db, KernelCtx } from "../app";
-import { testHasPrivatePromptSql } from "../lib/access/class-scope";
 import {
+	studyPackHasPrivatePromptSql,
+	testHasPrivatePromptSql,
+} from "../lib/access/class-scope";
+import {
+	buildPrivateMaterialsOfSyllabusQuery,
+	buildPrivatePromptsOfStudyPackQuery,
 	buildPrivatePromptsOfTestQuery,
 	failureBody,
+	privateMaterialsFailure,
 	privatePromptsFailure,
+	syllabusHasPrivateMaterialSql,
 } from "../lib/access/private-prompts";
 
 const SHAREABLE_TABLES = {
 	prompt: assignmentPrompt,
 	test: assignmentTest,
 	material,
+	study_pack: studyPack,
+	syllabus,
+	vocab_deck: vocabDeck,
 } as const satisfies Record<ContentBankShareKind, unknown>;
+
+/** Loại chứa nội dung khác: mọi thứ bên trong phải vào kho chung trước. */
+const HOLDS_PRIVATE_CONTENT: Partial<
+	Record<ContentBankShareKind, (orgId: string, itemId: SQLWrapper) => SQL>
+> = {
+	test: testHasPrivatePromptSql,
+	study_pack: studyPackHasPrivatePromptSql,
+	syllabus: syllabusHasPrivateMaterialSql,
+};
 
 async function itemExists(
 	db: Db,
@@ -35,7 +57,14 @@ async function itemExists(
 	const [row] = await db
 		.select({ id: table.id })
 		.from(table)
-		.where(and(eq(table.id, itemId), eq(table.orgId, orgId)))
+		.where(
+			and(
+				eq(table.id, itemId),
+				eq(table.orgId, orgId),
+				// Bản của riêng một lớp không bao giờ là mục của kho.
+				"classId" in table ? isNull(table.classId) : undefined,
+			),
+		)
 		.limit(1);
 	return row !== undefined;
 }
@@ -43,8 +72,9 @@ async function itemExists(
 /**
  * Đưa nội dung riêng của giáo viên đứng lớp vào kho chung của trung tâm. Sau đó
  * mọi giáo viên thấy được, còn người soạn chỉ còn quyền đọc. Mục vốn đã thuộc
- * kho chung thì trả thành công mà không ghi gì. Bộ đề còn chứa đề riêng thì bị từ
- * chối kèm tên các đề đó, để người dùng chủ động chia sẻ từng đề trước.
+ * kho chung thì trả thành công mà không ghi gì. Bộ đề còn chứa đề riêng, hay giáo
+ * trình còn gắn tài liệu riêng, thì bị từ chối kèm tên các mục đó để người dùng chủ
+ * động chia sẻ từng mục trước.
  */
 export function contentBankRoutes(deps: { getDb(): Db; now?: () => Date }) {
 	const routes = new Hono<{ Variables: { kernelCtx: KernelCtx } }>();
@@ -66,6 +96,7 @@ export function contentBankRoutes(deps: { getDb(): Db; now?: () => Date }) {
 		const { kind, itemId } = body.data;
 
 		const db = deps.getDb();
+		const holdsPrivateContent = HOLDS_PRIVATE_CONTENT[kind];
 		if (!(await itemExists(db, ctx.orgId, kind, itemId))) {
 			return c.json(
 				{
@@ -87,17 +118,27 @@ export function contentBankRoutes(deps: { getDb(): Db; now?: () => Date }) {
 					eq(promptOwner.itemId, itemId),
 					eq(promptOwner.orgId, ctx.orgId),
 					isNull(promptOwner.sharedAt),
-					kind === "test"
-						? not(testHasPrivatePromptSql(ctx.orgId, promptOwner.itemId))
+					holdsPrivateContent
+						? not(holdsPrivateContent(ctx.orgId, promptOwner.itemId))
 						: undefined,
 				),
 			);
-		if (kind === "test") {
-			// Cùng một batch: đề riêng ghép vào giữa chừng thì hoặc câu ghi thấy nó,
-			// hoặc bộ đề đã là kho chung khi thao tác ghép chạy.
+		// Cùng một batch: nội dung riêng ghép vào giữa chừng thì hoặc câu ghi thấy nó,
+		// hoặc mục này đã là kho chung khi thao tác ghép chạy.
+		if (kind === "syllabus") {
+			const [, privateMaterials] = await db.batch([
+				markShared,
+				buildPrivateMaterialsOfSyllabusQuery(db, ctx.orgId, itemId),
+			]);
+			if (privateMaterials.length > 0) {
+				return c.json(privateMaterialsFailure(privateMaterials), 409);
+			}
+		} else if (kind === "test" || kind === "study_pack") {
 			const [, privatePrompts] = await db.batch([
 				markShared,
-				buildPrivatePromptsOfTestQuery(db, ctx.orgId, itemId),
+				kind === "test"
+					? buildPrivatePromptsOfTestQuery(db, ctx.orgId, itemId)
+					: buildPrivatePromptsOfStudyPackQuery(db, ctx.orgId, itemId),
 			]);
 			if (privatePrompts.length > 0) {
 				const failure = privatePromptsFailure(privatePrompts);

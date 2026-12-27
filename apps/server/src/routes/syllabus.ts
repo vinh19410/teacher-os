@@ -55,6 +55,12 @@ import { bodyLimit } from "hono/body-limit";
 import type { z } from "zod";
 
 import type { Db, KernelCtx } from "../app";
+import { classScopeOf, unreadableMaterialIds } from "../lib/access/class-scope";
+import {
+	contentOwnerInserts,
+	deletedContentOwnerCleanup,
+	newContentOwner,
+} from "../lib/access/content-ownership";
 import { isSqliteForeignKeyError } from "../lib/course-catalog";
 import { handleCurriculumSessionSync } from "../lib/curriculum-session-sync-service";
 import {
@@ -668,6 +674,7 @@ export function syllabusRoutes(deps: ZoomRouteDeps) {
 			db
 				.delete(syllabus)
 				.where(and(eq(syllabus.id, id), eq(syllabus.orgId, ctx.orgId))),
+			deletedContentOwnerCleanup(db, ctx.orgId, "syllabus", id),
 		]);
 		return c.json({ ok: true });
 	};
@@ -1888,8 +1895,13 @@ export function syllabusRoutes(deps: ZoomRouteDeps) {
 			source.lessons,
 		);
 		const copiedLessonIdSet = new Set(orderedLessons.map((l) => l.id));
-		const validLinks = source.links.filter((link) =>
-			copiedLessonIdSet.has(link.syllabusLessonId),
+		// Giáo trình của kho chung có thể còn gắn tài liệu riêng của người khác: bản
+		// sao chỉ mang theo tài liệu mà người sao chép đọc được.
+		const hidden = await unreadableMaterialIds(db, classScopeOf(ctx));
+		const validLinks = source.links.filter(
+			(link) =>
+				copiedLessonIdSet.has(link.syllabusLessonId) &&
+				!hidden.has(link.materialId),
 		);
 
 		if (
@@ -1929,6 +1941,15 @@ export function syllabusRoutes(deps: ZoomRouteDeps) {
 			orgId: ctx.orgId,
 			now: deps.now ? deps.now() : new Date(),
 		});
+		statements.push(
+			...contentOwnerInserts(
+				db,
+				ctx.orgId,
+				"syllabus",
+				syllabusId,
+				newContentOwner(ctx),
+			),
+		);
 
 		try {
 			await db.batch(statements);

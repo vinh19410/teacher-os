@@ -12,7 +12,12 @@ import { syllabus } from "@teacher-os/db/schema/syllabus";
 import { vocabDeck } from "@teacher-os/db/schema/vocab";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db, KernelCtx } from "../../app";
-import { type ClassScope, canEditOwnedSql, classScopeOf } from "./class-scope";
+import {
+	type ClassScope,
+	canEditOwnedSql,
+	classScopeOf,
+	idListSql,
+} from "./class-scope";
 
 export interface ContentOwnerRow {
 	kind: PromptOwnerKind;
@@ -150,7 +155,7 @@ export function deletedContentOwnerCleanup(
 	db: Db,
 	orgId: string,
 	kind: PromptOwnerKind,
-	itemId: string,
+	...itemIds: string[]
 ) {
 	const table = OWNED_TABLES[kind];
 	return db
@@ -158,9 +163,9 @@ export function deletedContentOwnerCleanup(
 		.where(
 			and(
 				eq(promptOwner.kind, kind),
-				eq(promptOwner.itemId, itemId),
+				sql`${promptOwner.itemId} IN ${idListSql(itemIds)}`,
 				eq(promptOwner.orgId, orgId),
-				sql`NOT EXISTS (SELECT 1 FROM ${table} WHERE ${table.id} = ${itemId})`,
+				sql`NOT EXISTS (SELECT 1 FROM ${table} WHERE ${table.id} = ${promptOwner.itemId})`,
 			),
 		);
 }

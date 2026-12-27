@@ -80,6 +80,9 @@ const CLASS_BY_ID: Ids = { id: "class" };
 const SESSION_BY_ID: Ids = { id: "class", date: "value" };
 const ATTEMPT: Ids = { attemptId: "attempt" };
 const STUDENT: Ids = { id: "student" };
+const TEMPLATE: Ids = { id: "syllabus-edit" };
+const TEMPLATE_MODULE: Ids = { ...TEMPLATE, mid: "child" };
+const TEMPLATE_LESSON: Ids = { ...TEMPLATE_MODULE, lid: "child" };
 const PLACEMENT_FIELDS: Ids = { courseId: "bank", id: "opaque" };
 
 /**
@@ -227,7 +230,7 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteScopeRule>> = {
 	"GET /api/classes/:classId/study-packs": inClass({ classId: "class" }),
 	"POST /api/classes/:classId/study-packs": inClass(
 		{ classId: "class" },
-		{ packId: "bank" },
+		{ packId: "study-pack-read" },
 	),
 	"DELETE /api/classes/:classId/study-packs/:id": inClass({
 		classId: "class",
@@ -408,7 +411,7 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteScopeRule>> = {
 	"POST /api/center-feedback/batches/:batchId/cancel": OWNER_ONLY,
 	"GET /api/center-feedback/dispatches": OWNER_ONLY,
 
-	// Từ vựng: chỉ sửa bộ từ gắn lớp được phân công
+	// Từ vựng: sửa bộ từ của lớp được phân công và bộ từ riêng của mình
 	"POST /api/kernel/vocab/decks": ownContent(
 		{},
 		{ classId: "class", groupId: "bank", id: "opaque" },
@@ -523,24 +526,28 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteScopeRule>> = {
 	),
 
 	// Bộ đề tự học, mẫu tin, ngân hàng nhận xét, khóa học
-	"GET /api/study-packs": BANK_READ,
-	"GET /api/study-packs/:id": { scope: "bank-read", params: { id: "bank" } },
+	"GET /api/study-packs": FILTERED,
+	"GET /api/study-packs/:id": ownContent({ id: "study-pack-read" }),
 	"GET /api/study-packs/exercises/:id/audio": {
 		scope: "bank-read",
 		params: { id: "bank" },
 	},
-	"GET /api/study-packs/:packId/items/:itemId": {
-		scope: "bank-read",
-		params: { packId: "bank", itemId: "child" },
-	},
-	"GET /api/study-packs/:packId/items/:itemId/audio": {
-		scope: "bank-read",
-		params: { packId: "bank", itemId: "child" },
-	},
+	"GET /api/study-packs/:packId/items/:itemId": ownContent({
+		packId: "study-pack-read",
+		itemId: "child",
+	}),
+	"GET /api/study-packs/:packId/items/:itemId/audio": ownContent({
+		packId: "study-pack-read",
+		itemId: "child",
+	}),
 	"POST /api/study-packs": OWNER_ONLY,
-	"PUT /api/study-packs/:id": OWNER_ONLY,
-	"DELETE /api/study-packs/:id": OWNER_ONLY,
-	"POST /api/study-packs/:id/clone": OWNER_ONLY,
+	// Nguồn của mỗi mục tùy `sourceKind`; handler chỉ nhận thêm đề đọc được.
+	"PUT /api/study-packs/:id": ownContent(
+		{ id: "study-pack-edit" },
+		{ sourceId: "handler" },
+	),
+	"DELETE /api/study-packs/:id": ownContent({ id: "study-pack-edit" }),
+	"POST /api/study-packs/:id/clone": ownContent({ id: "study-pack-read" }),
 	"GET /api/message-templates": BANK_READ,
 	"POST /api/message-templates": OWNER_ONLY,
 	"PATCH /api/message-templates/:id": OWNER_ONLY,
@@ -559,20 +566,34 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteScopeRule>> = {
 	"DELETE /api/courses/items/:id": OWNER_ONLY,
 	"POST /api/courses/items/reorder": OWNER_ONLY,
 
-	// Giáo trình gốc
+	// Giáo trình mẫu: sao chép được bản đọc được, chỉ sửa bản riêng của mình
 	"POST /api/syllabus-templates": OWNER_ONLY,
-	"POST /api/syllabus-templates/:id/duplicate": OWNER_ONLY,
-	"POST /api/syllabus-templates/:id/remove": OWNER_ONLY,
-	"POST /api/syllabus-templates/:id/replace-content": OWNER_ONLY,
-	"POST /api/syllabus-templates/:id/modules": OWNER_ONLY,
-	"POST /api/syllabus-templates/:id/modules/reorder": OWNER_ONLY,
-	"POST /api/syllabus-templates/:id/modules/:mid": OWNER_ONLY,
-	"POST /api/syllabus-templates/:id/modules/:mid/remove": OWNER_ONLY,
-	"POST /api/syllabus-templates/:id/modules/:mid/lessons": OWNER_ONLY,
-	"POST /api/syllabus-templates/:id/modules/:mid/lessons/reorder": OWNER_ONLY,
-	"POST /api/syllabus-templates/:id/modules/:mid/lessons/:lid": OWNER_ONLY,
+	"POST /api/syllabus-templates/:id/duplicate": ownContent({
+		id: "syllabus-read",
+	}),
+	"POST /api/syllabus-templates/:id/remove": ownContent(TEMPLATE),
+	"POST /api/syllabus-templates/:id/replace-content": ownContent(TEMPLATE),
+	"POST /api/syllabus-templates/:id/modules": ownContent(TEMPLATE),
+	"POST /api/syllabus-templates/:id/modules/reorder": ownContent(TEMPLATE, {
+		moduleIds: "child",
+	}),
+	"POST /api/syllabus-templates/:id/modules/:mid": ownContent(TEMPLATE_MODULE),
+	"POST /api/syllabus-templates/:id/modules/:mid/remove":
+		ownContent(TEMPLATE_MODULE),
+	"POST /api/syllabus-templates/:id/modules/:mid/lessons": ownContent(
+		TEMPLATE_MODULE,
+		{ materialIds: "material-read" },
+	),
+	"POST /api/syllabus-templates/:id/modules/:mid/lessons/reorder": ownContent(
+		TEMPLATE_MODULE,
+		{ lessonIds: "child" },
+	),
+	"POST /api/syllabus-templates/:id/modules/:mid/lessons/:lid": ownContent(
+		TEMPLATE_LESSON,
+		{ materialIds: "material-read" },
+	),
 	"POST /api/syllabus-templates/:id/modules/:mid/lessons/:lid/remove":
-		OWNER_ONLY,
+		ownContent(TEMPLATE_LESSON),
 
 	// Lịch chung của trung tâm
 	"POST /api/holidays": OWNER_ONLY,
