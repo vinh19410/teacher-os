@@ -87,11 +87,16 @@ export async function assertStillAdmitted(db: Db): Promise<void> {
 		? sql`EXISTS (SELECT 1 FROM user_write_lock l WHERE l.user_id = ${staff.userId})
 			OR NOT EXISTS (SELECT 1 FROM membership m WHERE m.user_id = ${staff.userId} AND m.org_id = ${staff.orgId})`
 		: sql`0`;
+	// Nhân sự chỉ ghi vào nơi mình thuộc về; học viên và trang công khai không cho
+	// biết trước nơi ghi nên mọi lần gộp đều tính.
+	const inOwnOrg = staff
+		? sql` AND ${staff.orgId} IN (b.source_org_id, b.target_org_id)`
+		: sql``;
 	const row = (await db.get(sql`SELECT (
 		${staffLeft}
 		OR EXISTS (
 			SELECT 1 FROM org_merge_batch b
-			WHERE b.applied_at ${movedMeanwhile} OR b.rolled_back_at ${movedMeanwhile}
+			WHERE (b.applied_at ${movedMeanwhile} OR b.rolled_back_at ${movedMeanwhile})${inOwnOrg}
 		)
 	) AS refused`)) as { refused?: number } | undefined;
 	if (Number(row?.refused ?? 1) !== 0) {

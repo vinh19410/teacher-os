@@ -56,13 +56,14 @@ function upload(
 	path: string,
 	file: Uint8Array,
 	headers: Record<string, string>,
+	who = TEACHER,
 ) {
 	return Promise.resolve(
 		h.app.request(path, {
 			method: "PUT",
 			headers: {
 				Origin: "https://lms.example.com",
-				Cookie: `${h.sessionCookieName}=session-${TEACHER}`,
+				Cookie: `${h.sessionCookieName}=session-${who}`,
 				"Content-Length": String(file.byteLength),
 				...headers,
 			},
@@ -125,6 +126,44 @@ describe("an upload that outlives the move", () => {
 		whileUploading = () => elsewhere(() => undo(h, batchId));
 		expect((await uploadToClass()).status).toBe(423);
 		expect([files.size, await rowsWithOrg(TARGET)]).toEqual([0, 0]);
+	});
+
+	describe("in another organization", () => {
+		const uploadElsewhere = async () => {
+			await h.addUser("stranger");
+			await h.addCenter("org-other");
+			await h.addMember("stranger", "org-other", "owner");
+			await h.db
+				.insert(schema.classTable)
+				.values({ id: "other-class", orgId: "org-other", name: "Lớp khác" });
+			return upload(
+				"/api/classes/other-class/materials/files",
+				PDF,
+				{ "Content-Type": "application/pdf", "X-File-Name": "bai.pdf" },
+				"stranger",
+			);
+		};
+
+		test("is not refused because of a merge it has nothing to do with", async () => {
+			whileUploading = () => elsewhere(() => merge(h));
+			const res = await uploadElsewhere();
+			expect(res.status, await res.clone().text()).toBe(201);
+			expect(files.size).toBe(1);
+		});
+
+		test("is refused when the uploader's own membership moved meanwhile", async () => {
+			whileUploading = async () => {
+				h.clock.now += 60_000;
+				await elsewhere(async () => {
+					await h.db
+						.update(schema.membership)
+						.set({ orgId: TARGET })
+						.where(eq(schema.membership.userId, "stranger"));
+				});
+			};
+			expect((await uploadElsewhere()).status).toBe(423);
+			expect(files.size).toBe(0);
+		});
 	});
 
 	test("a route that only stores a file is covered too", async () => {
