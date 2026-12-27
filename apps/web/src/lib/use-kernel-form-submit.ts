@@ -19,6 +19,16 @@ import { WRITE_LOCKED_CODE, WRITE_LOCKED_MESSAGE } from "./write-lock";
 const GENERIC_FAILURE_MESSAGE =
 	"Không lưu được — dữ liệu chưa được ghi lên máy chủ. Vui lòng kiểm tra và thử lại.";
 
+/**
+ * Một số lời từ chối 409 không có mã, chỉ có câu tiếng Việt viết cho người dùng. Câu kỹ
+ * thuật của máy chủ viết bằng tiếng Anh, không dấu, nên không hiện.
+ */
+function refusalSentence({ status, code, reason }: HttpError): string | null {
+	return status === 409 && !code && reason && /[^ -~]/.test(reason)
+		? reason
+		: null;
+}
+
 /** Dedicated copy for 409 lock rejections: the write was refused because the
  * target is locked, so the generic "try again" message would mislead the
  * teacher about what happened and what to do next. Anything else keeps the
@@ -82,7 +92,11 @@ export function kernelFailureMessage(error: unknown): string {
 		case CLASS_ASSIGNMENT_ERROR_CODES.PAST_TIME:
 			return "Giờ hạn nộp hôm nay phải sau thời điểm hiện tại.";
 		default:
-			return privatePromptsMessage(error) ?? GENERIC_FAILURE_MESSAGE;
+			return (
+				privatePromptsMessage(error) ??
+				refusalSentence(error) ??
+				GENERIC_FAILURE_MESSAGE
+			);
 	}
 }
 

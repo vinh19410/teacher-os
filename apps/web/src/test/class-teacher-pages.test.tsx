@@ -651,6 +651,25 @@ describe("own content", () => {
 		);
 	});
 
+	it("shows the sentence of a refusal that has no code, but no technical one", async () => {
+		const sentence =
+			"Không gắn được đề này vì bản sao của nó đang ở nơi khác. Hãy chọn đề khác.";
+		let error = sentence;
+		await openTest(testWithParts([]), (req) =>
+			req.method === "PUT" ? { status: 409, body: { error } } : undefined,
+		);
+		const option = await openPicker();
+		fireEvent.click(option("Đề tôi soạn"));
+		expect((await screen.findByRole("alert")).textContent).toBe(sentence);
+		error = "revision conflict";
+		fireEvent.click((await openPicker())("Đề tôi soạn"));
+		await waitFor(() =>
+			expect(screen.getByRole("alert").textContent).toMatch(
+				/^(?!.*(revision|nơi khác)).+/,
+			),
+		);
+	});
+
 	it("keeps the reason visible when a new test is created without its parts", async () => {
 		const bank = classTeacherSnapshot({
 			viewer: viewerRow("owner"),
