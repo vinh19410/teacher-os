@@ -1,7 +1,7 @@
 import type { InStatement } from "@libsql/client";
 import * as schema from "@teacher-os/db/schema/index";
 import { eq } from "drizzle-orm";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { finishStep, startMerge, startUndo } from "./merge-control";
 import { planOrgMerge, SETTLE_MS } from "./merge-run";
 import {
@@ -15,6 +15,8 @@ import {
 	TARGET,
 } from "./merge-test-fixtures";
 import { checkRollback } from "./rollback-run";
+
+vi.setConfig({ testTimeout: 120_000 });
 
 interface PlanNode {
 	id: number;

@@ -194,6 +194,68 @@ describe("a removed enrollment is only history", () => {
 		expect(other.id).not.toBe(first);
 	});
 
+	test("a second history profile is used again where its keys are free", async () => {
+		const own = (await rows("class_assignment"))("class_assignment:b");
+		await h.client.execute(
+			`INSERT INTO class_assignment SELECT ${Object.keys(own ?? {})
+				.map((column) => (column === "id" ? "'other-task'" : column))
+				.join(", ")} FROM class_assignment WHERE id = 'class_assignment:b'`,
+		);
+		const holders: string[] = [];
+		const cycle = async (...assignmentIds: string[]) => {
+			const batchId = await merge(h);
+			for (const assignmentId of assignmentIds) {
+				holders.push(`target-${holders.length}`);
+				await h.db.insert(schema.classAssignmentTarget).values({
+					id: holders.at(-1) ?? "",
+					orgId: TARGET,
+					assignmentId,
+					studentId: SURVEYED,
+				});
+			}
+			await undo(h, batchId);
+		};
+		await cycle("class_assignment:b", "other-task");
+		await cycle("class_assignment:b");
+		await cycle("other-task");
+		await cycle("other-task");
+		const used: string[] = [];
+		for (const id of holders) {
+			used.push((await personOf("class_assignment_target", id)).id);
+		}
+		const [first, , second, , third] = used;
+		// Một bài giao chỉ nhận mỗi hồ sơ một lần, nên lần thứ ba phải có hồ sơ mới.
+		expect(used).toEqual([first, first, second, second, third]);
+		expect(new Set(used).size).toBe(3);
+	});
+
+	test("history that returns together with a new row on the same key", async () => {
+		const first = await merge(h);
+		await h.client.execute(
+			`UPDATE enrollment SET status = 'removed' WHERE id = 'enroll-${SURVEYED}'`,
+		);
+		await enroll(SURVEYED, CENTER_CLASS);
+		await undo(h, first);
+		// Bài giao cũ nay đứng tên hồ sơ lịch sử, và được chuyển sang lần nữa.
+		const second = await merge(h);
+		await h.db.insert(schema.classAssignmentTarget).values({
+			id: "assigned-again",
+			orgId: TARGET,
+			assignmentId: "live-assignment",
+			studentId: SURVEYED,
+		});
+		await undo(h, second);
+		const [before, again] = [
+			await personOf("class_assignment_target", `target-${SURVEYED}`),
+			await personOf("class_assignment_target", "assigned-again"),
+		];
+		for (const { org, studentOrg, id } of [before, again]) {
+			expect([org, studentOrg]).toEqual([SOURCE, SOURCE]);
+			expect(isHistoryStudent(id)).toBe(true);
+		}
+		expect(before.id).not.toBe(again.id);
+	});
+
 	test("the center's student who only tried the teacher's class stays, with their invoices", async () => {
 		const batchId = await merge(h);
 		for (const id of ["student:b", "newcomer"]) {
