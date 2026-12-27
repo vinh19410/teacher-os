@@ -94,9 +94,10 @@ export function isKeptLateCopy(
 	column: string,
 	t: SQL,
 ): SQL | undefined {
-	return ruleOf(table).references?.[column]?.type === "student"
-		? sql`${columnOf(t, column)} LIKE ${constant(`${HISTORY_STUDENT_PREFIX}${batchId}:%`)}`
-		: undefined;
+	if (ruleOf(table).references?.[column]?.type !== "student") return undefined;
+	// Không dùng LIKE: D1 từ chối mẫu dài hơn 50 byte, còn mã lô đã dài 36.
+	const prefix = `${HISTORY_STUDENT_PREFIX}${batchId}:`;
+	return sql`substr(${columnOf(t, column)}, 1, ${sql.raw(String(prefix.length))}) = ${constant(prefix)}`;
 }
 
 /** Quy tắc ban đầu của một lượt gửi do quy tắc theo lớp của công cụ sinh ra. */

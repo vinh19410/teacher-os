@@ -1,11 +1,8 @@
-import type { Client, InValue, ResultSet } from "@libsql/client";
+import type { InValue, ResultSet } from "@libsql/client";
 import * as schema from "@teacher-os/db/schema/index";
 import { type DrizzleD1Database, drizzle } from "drizzle-orm/d1";
 import { admitWrites } from "./access/admitted-d1";
-
-// https://developers.cloudflare.com/d1/platform/limits/
-const MAX_BOUND_PARAMETERS = 100;
-const MAX_STATEMENT_BYTES = 100_000;
+import { D1_LIMITS, type D1TestClient } from "./d1-test-client";
 
 function toBindValue(value: unknown): InValue {
 	if (
@@ -23,20 +20,17 @@ function toBindValue(value: unknown): InValue {
 export type BeforeStatement = (sql: string) => Promise<void> | void;
 
 class TestStatement {
-	readonly client: Client;
+	readonly client: D1TestClient;
 	readonly before: BeforeStatement | undefined;
 	readonly sql: string;
 	readonly args: InValue[];
 
 	constructor(
-		client: Client,
+		client: D1TestClient,
 		sql: string,
 		args: InValue[] = [],
 		before?: BeforeStatement,
 	) {
-		if (new TextEncoder().encode(sql).length > MAX_STATEMENT_BYTES) {
-			throw new Error("D1_ERROR: statement too long");
-		}
 		this.client = client;
 		this.sql = sql;
 		this.args = args;
@@ -44,7 +38,7 @@ class TestStatement {
 	}
 
 	bind(...values: unknown[]): TestStatement {
-		if (values.length > MAX_BOUND_PARAMETERS) {
+		if (values.length > D1_LIMITS.variableNumber) {
 			throw new Error("D1_ERROR: too many SQL variables");
 		}
 		return new TestStatement(
@@ -82,12 +76,12 @@ function toD1Result(result: ResultSet) {
 }
 
 /**
- * Chạy driver D1 thật của Drizzle trên cơ sở dữ liệu libsql của test. Driver này
- * khác driver libsql ở chỗ quan trọng: `batch` chỉ nhận truy vấn dựng bằng query
- * builder, và D1 giới hạn số tham số, độ dài câu lệnh, kiểu giá trị.
+ * Chạy driver D1 thật của Drizzle trên cơ sở dữ liệu của test. Driver này khác
+ * driver libsql ở chỗ quan trọng: `batch` chỉ nhận truy vấn dựng bằng query
+ * builder, và chỉ nhận vài kiểu giá trị.
  */
 export function createD1TestDatabase(
-	client: Client,
+	client: D1TestClient,
 	before?: BeforeStatement,
 ): DrizzleD1Database<Record<string, never>> {
 	const database = {
