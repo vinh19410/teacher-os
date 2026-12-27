@@ -133,7 +133,7 @@ export function paymentTransactionRoutes(deps: { getDb(): Db }) {
 					),
 				)
 				.returning({ id: paymentTransaction.id }),
-			recomputeInvoiceStatement(db, ctx.orgId, target.id),
+			recomputeInvoiceStatement(db, target.id),
 		]);
 		if (claimed.length === 0) {
 			return c.json({ error: "transaction not found" }, 404);
