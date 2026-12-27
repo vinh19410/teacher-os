@@ -24,7 +24,9 @@ import {
 	buildRollbackStatements,
 	buildRollbackSweepStatements,
 	carriedCredits,
+	liveCenterTokens,
 	mergedCells,
+	NEVER_RETURNED,
 	type RollbackPlan,
 	returnableCredits,
 } from "./rollback-statements";
@@ -171,6 +173,13 @@ export async function previewRollback(
 			copies: noteCount(batchId, sql`field LIKE 'clone:%'`),
 		},
 		money: moneyQueries(ctx, bank),
+		tokens: {
+			revoked: noteCount(
+				batchId,
+				sql`table_name = 'mcp_token' AND field = 'revoked_at'`,
+			),
+			atCenter: count("mcp_token", "t", liveCenterTokens(ctx, sql.raw("t"))),
+		},
 	});
 	const number = (value: unknown): number => Number(value ?? 0);
 	const found = checks.map((check, i) => ({
@@ -201,6 +210,8 @@ export async function previewRollback(
 		creditsNotReturned: number(values.money.creditsNotReturned),
 		oldAccountTransactions: number(values.money.transactions),
 		oldAccountAmount: number(values.money.amount),
+		tokensNotReturned:
+			number(values.tokens.revoked) + number(values.tokens.atCenter),
 	};
 }
 
@@ -347,6 +358,7 @@ export async function verifySplit(
 	const { id: batchId, scope } = batch;
 	const { sourceOrgId, targetOrgId } = scope;
 	const c = sql.raw("c");
+	const t = sql.raw("t");
 	const merge = await planOf(db, batch, now);
 	const inserted = new Set(rowInserts(merge).map(({ table }) => table));
 	const values = await readScalars(db, {
@@ -370,7 +382,11 @@ export async function verifySplit(
 		centerToHome: crossingReferences(targetOrgId, sourceOrgId),
 		notRestored: Object.fromEntries(
 			mergedCells(merge)
-				.filter(({ table }) => !/^(credit_wallet|org_bank_link)$/.test(table))
+				.filter(
+					({ table, field }) =>
+						!/^(credit_wallet|org_bank_link)$/.test(table) &&
+						!NEVER_RETURNED.has(`${table}.${field}`),
+				)
 				.map(({ table, field }) => {
 					const t = tableName(table);
 					const rowId = rowIdOf(table, t);
@@ -391,6 +407,7 @@ export async function verifySplit(
 		),
 		people: {
 			membership: sql`(SELECT count(*) <> 1 FROM membership m WHERE m.user_id = ${batch.teacherUserId} AND m.org_id = ${sourceOrgId} AND m.role <> 'class_teacher')`,
+			tokensLeftAtCenter: count("mcp_token", "t", liveCenterTokens(ctx, t)),
 		},
 	});
 	const differences = collectDifferences(

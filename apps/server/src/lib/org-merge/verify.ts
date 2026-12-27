@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../../app";
 import { tableName } from "./ledger-statements";
@@ -88,8 +88,11 @@ export async function verifyMerged(
 		),
 		pointsBack: crossingReferences(targetOrgId, sourceOrgId),
 		people: {
-			membership: sql`(SELECT count(*) <> 1 FROM membership m WHERE m.user_id = ${batch.teacherUserId} AND m.org_id = ${targetOrgId} AND m.role = 'class_teacher')`,
-			otherMemberships: sql`(SELECT count(*) FROM membership m WHERE m.user_id = ${batch.teacherUserId} AND m.org_id <> ${targetOrgId})`,
+			// Ngưng là phanh khẩn cấp nên được phép cả khi đang chờ đối chiếu. Dòng
+			// thành viên lúc đó nằm tạm ở một nơi trống; khôi phục đưa nó về trung tâm.
+			membership: sql`(SELECT count(*) <> 1 FROM membership m WHERE m.user_id = ${batch.teacherUserId} AND ((m.org_id = ${targetOrgId} AND m.role = 'class_teacher') OR ${heldWhileSuspended(targetOrgId)}))`,
+			otherMemberships: sql`(SELECT count(*) FROM membership m WHERE m.user_id = ${batch.teacherUserId} AND m.org_id <> ${targetOrgId} AND NOT ${heldWhileSuspended(targetOrgId)})`,
+			tokensLeftBehind: sql`(SELECT count(*) FROM mcp_token t WHERE t.user_id = ${batch.teacherUserId} AND t.org_id = ${sourceOrgId} AND t.revoked_at IS NULL)`,
 			classesWithoutTeacher: sql`(SELECT count(*) FROM class c WHERE c.org_id = ${targetOrgId}
 				AND c.id IN (SELECT entry.row_id FROM org_merge_ledger entry WHERE entry.batch_id = ${batchId} AND entry.table_name = 'class' AND entry.field = 'org_id')
 				AND NOT EXISTS (SELECT 1 FROM class_teacher_assignment a WHERE a.class_id = c.id AND a.user_id = ${batch.teacherUserId}))`,
@@ -123,6 +126,10 @@ export async function verifyMerged(
 		totals: { before, after },
 	};
 }
+
+/** Dòng `m` là tư cách của một người đang bị trung tâm này ngưng. */
+const heldWhileSuspended = (orgId: string): SQL =>
+	sql`EXISTS (SELECT 1 FROM membership_suspension s WHERE s.membership_id = m.id AND s.org_id = ${orgId} AND s.holding_org_id = m.org_id AND s.role = 'class_teacher' AND s.restored_at IS NULL)`;
 
 export function collectDifferences(
 	groups: readonly [string, Record<string, unknown>][],

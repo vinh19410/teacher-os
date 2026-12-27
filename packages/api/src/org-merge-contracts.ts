@@ -174,7 +174,7 @@ export type OrgMergeDryRun = z.infer<typeof orgMergeDryRunSchema>;
 /** Lý do chưa tách ngược được; chỉ gồm việc phải làm, không có tên người. */
 export const ORG_MERGE_UNDO_MESSAGES = {
 	TEACHER_NOT_IN_CENTER:
-		"Giáo viên không còn là thành viên của trung tâm, hoặc đang bị ngưng. Khôi phục thành viên trước.",
+		"Giáo viên không còn là thành viên của trung tâm, hoặc đang bị ngưng. Khôi phục thành viên trong trang trung tâm, rồi xem trước lại.",
 	CLASS_HAS_OTHER_TEACHER:
 		"Có lớp sẽ trả về đang được phân cho giáo viên khác. Gỡ người đó khỏi lớp rồi chạy lại.",
 	STUDENT_IN_BOTH_PLACES:
@@ -210,6 +210,8 @@ export const orgMergeUndoReportSchema = z.object({
 	/** Tiền đã vào tài khoản cũ của giáo viên trong lúc dữ liệu ở trung tâm. */
 	oldAccountTransactions: count,
 	oldAccountAmount: count,
+	/** Token MCP bị thu hồi và không được trả lại; giáo viên phải tạo token mới. */
+	tokensNotReturned: count,
 });
 export type OrgMergeUndoReport = z.infer<typeof orgMergeUndoReportSchema>;
 

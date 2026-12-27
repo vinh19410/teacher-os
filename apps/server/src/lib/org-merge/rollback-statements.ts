@@ -416,6 +416,7 @@ const DISPATCH = "feedback_dispatch";
 const RULE = "feedback_trigger_rule";
 const FOLDER = "material_folder";
 const NOTIFICATION = "teacher_notification";
+const TOKEN = "mcp_token";
 
 /** Các ô mà việc tách ngược ghi giá trị mới, ngoài những ô trả về từ sổ. */
 function linkCells(): { table: string; column: string }[] {
@@ -425,6 +426,7 @@ function linkCells(): { table: string; column: string }[] {
 		{ table: RULE, column: "uniqueness_key" },
 		{ table: FOLDER, column: "name" },
 		{ table: NOTIFICATION, column: "read_at" },
+		{ table: TOKEN, column: "revoked_at" },
 	];
 }
 
@@ -439,6 +441,13 @@ function linkValue(
 		? atSide(plan, parent, reference, side)
 		: sql`(CASE WHEN ${parentIsAt(plan, table, t, column, otherSide(side))} THEN NULL ELSE ${reference} END)`;
 }
+
+/** Token còn dùng được mà giáo viên đã tạo ở trung tâm. */
+export const liveCenterTokens = (
+	{ scope, teacherUserId }: SplitContext,
+	t: SQL,
+): SQL =>
+	sql`${t}.user_id = ${constant(teacherUserId)} AND ${t}.org_id = ${constant(scope.targetOrgId)} AND ${t}.revoked_at IS NULL`;
 
 function recordLinks(db: Db, plan: RollbackPlan): MergeStatement[] {
 	const recordCell = (
@@ -480,6 +489,7 @@ function recordLinks(db: Db, plan: RollbackPlan): MergeStatement[] {
 		sql`('auto:' || ${rule} || ':' || ${dispatch}.enrollment_id)`;
 	const folder = tableName(FOLDER);
 	const notification = tableName(NOTIFICATION);
+	const token = tableName(TOKEN);
 	const readAt = sql`(SELECT seen.read_at FROM teacher_notification_read seen WHERE seen.notification_id = ${notification}.id AND seen.user_id = ${plan.teacherUserId} AND seen.read_at >= ${plan.appliedAt.getTime()})`;
 	return [
 		...linkStatements,
@@ -504,6 +514,14 @@ function recordLinks(db: Db, plan: RollbackPlan): MergeStatement[] {
 			"read_at",
 			readAt,
 			sql`${notification}.read_at IS NULL AND ${readAt} IS NOT NULL AND ${isAt(plan, NOTIFICATION, notification, "home")}`,
+		),
+		// Token tạo ở trung tâm mang mã trung tâm: về nhà thì giáo viên không còn thấy
+		// để thu hồi, nên thu hồi luôn ở đây.
+		recordCell(
+			TOKEN,
+			"revoked_at",
+			sql.raw(String(plan.now.getTime())),
+			liveCenterTokens(plan, token),
 		),
 	];
 }
@@ -536,8 +554,18 @@ function recordRuleKey(
 
 /* ---------- Trả ô, gỡ dòng, tiền ---------- */
 
+/**
+ * Token MCP đã thu hồi thì không bao giờ sống lại: trong lúc ở trung tâm, người này
+ * có thể đã bị ngưng, và lệnh ngưng cũng phải còn hiệu lực với token đó. Giáo viên
+ * tạo token mới.
+ */
+export const NEVER_RETURNED: ReadonlySet<string> = new Set([
+	"mcp_token.revoked_at",
+]);
+
 /** Những ô có cách trả riêng, không trả theo từng ô. */
 const RETURNED_SEPARATELY: ReadonlySet<string> = new Set([
+	...NEVER_RETURNED,
 	"credit_wallet.balance",
 	"org_bank_link.past_bank_account_xids",
 	"membership.role",
