@@ -102,20 +102,26 @@ test("it only reads", async () => {
 	}
 });
 
-test("the production deploy runs it before it touches anything", () => {
-	const workflow = readFileSync(
-		join(repoRoot, ".github/workflows/deploy.yml"),
-		"utf8",
-	);
-	const at = (text) => {
-		const index = workflow.indexOf(text);
-		assert.notEqual(index, -1, text);
-		return index;
-	};
-	const check = at("run: node scripts/check-open-org-merges.mjs --stage prod");
-	assert.ok(check < at("detach-legacy-worker-domains.ts --stage prod"));
-	assert.ok(check < at("Deploy to Cloudflare (stage prod)"));
-	const step = workflow.slice(workflow.lastIndexOf("- name:", check), check);
-	assert.doesNotMatch(step, /\bif:|continue-on-error/);
-	assert.match(step, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\./);
-});
+for (const [stage, file] of [
+	["prod", "deploy.yml"],
+	["staging", "deploy-staging.yml"],
+])
+	test(`the ${stage} deploy runs it before it touches anything`, () => {
+		const workflow = readFileSync(
+			join(repoRoot, ".github/workflows", file),
+			"utf8",
+		);
+		const at = (text) => {
+			const index = workflow.indexOf(text);
+			assert.notEqual(index, -1, text);
+			return index;
+		};
+		const check = at(
+			`run: node scripts/check-open-org-merges.mjs --stage ${stage}`,
+		);
+		assert.ok(check < at(`detach-legacy-worker-domains.ts --stage ${stage}`));
+		assert.ok(check < at(`Deploy to Cloudflare (stage ${stage})`));
+		const step = workflow.slice(workflow.lastIndexOf("- name:", check), check);
+		assert.doesNotMatch(step, /\bif:|continue-on-error/);
+		assert.match(step, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\./);
+	});

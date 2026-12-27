@@ -427,8 +427,8 @@ variable unchanged.
 **Teachers merged into a center.** Builds released before the merge tool cannot
 take a merge back and ignore the write lock. Take back every merge with the
 current release first ("Merging a teacher into a center" below).
-`deploy.yml` runs [check-open-org-merges.mjs](../scripts/check-open-org-merges.mjs)
-and refuses such a build while a merge or a lock is open. The check lives in the
+`deploy.yml` and `deploy-staging.yml` run
+[check-open-org-merges.mjs](../scripts/check-open-org-merges.mjs) and refuse such a build while a merge or a lock is open. The check lives in the
 commit being deployed, so keep it when going back:
 
 ```bash
