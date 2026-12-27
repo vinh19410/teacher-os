@@ -1,3 +1,7 @@
+import {
+	CENTER_PAGE_NOTICE,
+	markWrongRoleNotice,
+} from "@teacher-os/auth/wrong-role-notice";
 import { RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useData } from "@/lib/data-store";
@@ -5,6 +9,7 @@ import { redirectReplace } from "@/lib/navigation";
 import { PORTAL, type Portal } from "@/lib/portal";
 import {
 	clearPortalSwitch,
+	isMissingInPortal,
 	portalHref,
 	registerPortalSwitch,
 } from "@/lib/portal-switch";
@@ -35,6 +40,9 @@ export function PortalGate({
 			return;
 		}
 		if (registerPortalSwitch(target)) {
+			if (isMissingInPortal(target, window.location)) {
+				markWrongRoleNotice(CENTER_PAGE_NOTICE);
+			}
 			redirectReplace(portalHref(target, window.location));
 		} else {
 			setStopped(true);

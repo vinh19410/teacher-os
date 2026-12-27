@@ -2,7 +2,12 @@ import { ShieldAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "../lib/utils";
 
-type WrongRoleNoticeArea = "teacher" | "student" | "admin" | "1";
+type WrongRoleNoticeArea =
+	| "teacher"
+	| "student"
+	| "admin"
+	| "center-page"
+	| "1";
 
 const WRONG_ROLE_NOTICE_MESSAGES: Record<WrongRoleNoticeArea, string> = {
 	teacher:
@@ -11,6 +16,8 @@ const WRONG_ROLE_NOTICE_MESSAGES: Record<WrongRoleNoticeArea, string> = {
 		"Tài khoản của bạn không có quyền truy cập khu vực học viên. Đã chuyển về đúng cổng.",
 	admin:
 		"Tài khoản của bạn không có quyền truy cập khu vực quản trị. Đã chuyển về đúng cổng.",
+	"center-page":
+		"Trang vừa rồi chỉ có trong khu chủ trung tâm, hiện không bật cho tài khoản của bạn. Đã chuyển về trang bắt đầu.",
 	"1": "Tài khoản này không mở được trang vừa rồi. Đã chuyển về đúng cổng.",
 };
 
@@ -21,6 +28,7 @@ function parseWrongRoleNoticeArea(
 		value === "teacher" ||
 		value === "student" ||
 		value === "admin" ||
+		value === "center-page" ||
 		value === "1"
 	) {
 		return value;

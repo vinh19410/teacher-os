@@ -10,6 +10,7 @@ import {
 	PASSWORD,
 	signedInPage,
 	unique,
+	writeDb,
 } from "./helpers-center";
 import {
 	ADMIN_BASE_URL,
@@ -151,17 +152,32 @@ test.describe("Khu chủ trung tâm ở /admin", () => {
 			legacy.getByRole("heading", { name: /Doanh thu/ }).first(),
 		).toBeVisible();
 
-		// Hết phiên ở /admin: đăng nhập lại rồi về đúng trang đang mở.
-		await owner.goto("about:blank");
+		// Hết phiên khi đang xem một hóa đơn: đăng nhập lại rồi về đúng trang đó.
+		const invoiceId = crypto.randomUUID();
+		await writeDb([
+			{
+				sql: "INSERT INTO student (id, org_id, name, created_at) VALUES (?, ?, 'Ngọc', ?)",
+				args: [`student-${invoiceId}`, orgId, Date.now()],
+			},
+			{
+				sql: `INSERT INTO invoice (id, org_id, student_id, enrollment_id, amount, status, due, note, date, type, method, paid_amount, created_at)
+					VALUES (?, ?, ?, '', 1200000, 'pending', '', '', '', 'Học phí', '—', 0, ?)`,
+				args: [invoiceId, orgId, `student-${invoiceId}`, Date.now()],
+			},
+		]);
+		const invoicePath = `/admin/tuition/${invoiceId}?ky=year`;
+		await owner.goto(invoicePath);
+		await expect(owner.getByText("1.200.000").first()).toBeVisible();
 		await owner.context().clearCookies();
-		await owner.goto("/admin/tuition");
+		await owner.reload();
 		await expect(owner).toHaveURL(
-			`${LMS_ORIGIN}/login?returnUrl=${encodeURIComponent("/admin/tuition")}`,
+			`${LMS_ORIGIN}/login?returnUrl=${encodeURIComponent(invoicePath)}`,
 		);
 		await owner.locator("#signin-email").fill(ownerEmail);
 		await owner.locator("#signin-password").fill(PASSWORD);
 		await owner.locator("#panel-signin [type='submit']").click();
-		await expect(owner).toHaveURL(new RegExp(`^${CENTER_BASE_URL}/tuition`));
+		await expect(owner).toHaveURL(`${LMS_ORIGIN}${invoicePath}`);
+		await expect(owner.getByText("1.200.000").first()).toBeVisible();
 
 		// Tắt khu: từ lần tải trang kế tiếp chủ trung tâm về /teacher.
 		await admin.getByRole("button", { name: "Tắt khu chủ trung tâm" }).click();
@@ -172,7 +188,22 @@ test.describe("Khu chủ trung tâm ở /admin", () => {
 		await expect(admin.getByRole("dialog")).toBeHidden();
 		await owner.reload();
 		await expect(owner.getByText("Chưa mở được khu làm việc")).toHaveCount(0);
-		await expect(owner).toHaveURL(new RegExp(`^${TEACHER_BASE_URL}/tuition`));
+		await expect(owner).toHaveURL(
+			`${LMS_ORIGIN}${invoicePath.replace("/admin", "/teacher")}`,
+		);
+
+		// Trang chỉ có ở khu chủ trung tâm: về trang bắt đầu kèm lời giải thích.
+		for (const path of ["/admin/people", "/admin/feedback/new"]) {
+			await owner.goto(path);
+			await expect(owner).toHaveURL(`${TEACHER_BASE_URL}/dashboard`);
+			await expect(owner.getByTestId("wrong-role-notice")).toContainText(
+				"chỉ có trong khu chủ trung tâm",
+			);
+		}
+		await checkViewports(owner, "portal-off-notice");
+		await owner.getByRole("button", { name: "Đã hiểu" }).click();
+		await owner.reload();
+		await expect(owner.getByTestId("wrong-role-notice")).toHaveCount(0);
 	});
 
 	test("link cũ của quản trị viên sang /platform, học viên về /student", async ({
@@ -186,6 +217,12 @@ test.describe("Khu chủ trung tâm ở /admin", () => {
 		await expect(admin).toHaveURL(
 			new RegExp(`^${ADMIN_BASE_URL}/library/tests`),
 		);
+		// Khảo sát nay có ở cả hai khu; link cũ của quản trị viên vẫn tới bản của mình.
+		await admin.goto("/admin/feedback/form-cu?tab=results");
+		await expect(admin).toHaveURL(
+			`${ADMIN_BASE_URL}/feedback/form-cu?tab=results`,
+		);
+		await expect(admin.getByTestId("wrong-role-notice")).toHaveCount(0);
 		// Trang chủ của cổng quản trị tự mở thư viện đề.
 		await admin.goto("/admin");
 		await expect(admin).toHaveURL(

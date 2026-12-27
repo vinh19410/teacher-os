@@ -1,3 +1,4 @@
+import { isCenterPortalPath } from "./center-only-route";
 import {
 	PORTAL,
 	PORTAL_BASE_PATHS,
@@ -9,11 +10,31 @@ const LAST_SWITCH_KEY = "teacher-os:portal-switch";
 /** Đổi khu rồi bị trả lại trong khoảng này là vòng lặp, không phải người bấm. */
 const LOOP_WINDOW_MS = 10_000;
 
-/** Cùng trang ở khu kia, giữ nguyên path, query và hash. */
+/** Trang bắt đầu, dùng khi khu đích không có trang đang mở. */
+const START_PATH = "/dashboard";
+
+/** Trang đang mở chỉ có ở khu chủ trung tâm nên không sang khu `target` được. */
+export function isMissingInPortal(
+	target: Portal,
+	location: Pick<Location, "pathname">,
+): boolean {
+	return (
+		target !== "center" &&
+		isCenterPortalPath(splitPortalPath(location.pathname)?.subPath ?? "/")
+	);
+}
+
+/**
+ * Cùng trang ở khu kia, giữ nguyên path, query và hash; trang chỉ có ở khu chủ
+ * trung tâm thì về trang bắt đầu.
+ */
 export function portalHref(
 	target: Portal,
 	location: Pick<Location, "pathname" | "search" | "hash">,
 ): string {
+	if (isMissingInPortal(target, location)) {
+		return `${PORTAL_BASE_PATHS[target]}${START_PATH}`;
+	}
 	const { subPath } = splitPortalPath(location.pathname) ?? { subPath: "/" };
 	return `${PORTAL_BASE_PATHS[target]}${subPath === "/" ? "" : subPath}${location.search}${location.hash}`;
 }

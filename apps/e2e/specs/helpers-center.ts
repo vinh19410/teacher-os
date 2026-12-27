@@ -43,10 +43,22 @@ export async function checkViewports(page: Page, name: string): Promise<void> {
 export async function signedInPage(
 	browser: Browser,
 	request: APIRequestContext,
-	opts: { role: "teacher" | "student"; orgId?: string; memberRole?: string },
+	opts: {
+		role: "teacher" | "student";
+		orgId?: string;
+		memberRole?: string;
+		name?: string;
+		/** Mặc định là một địa chỉ mới; học viên cần đúng email trong hồ sơ. */
+		email?: string;
+	},
 ): Promise<{ page: Page; email: string; userId: string }> {
-	const email = `${unique(opts.memberRole ?? opts.role)}@test.local`;
-	const user = await seedUserViaE2e(request, { email, role: opts.role });
+	const email =
+		opts.email ?? `${unique(opts.memberRole ?? opts.role)}@test.local`;
+	const user = await seedUserViaE2e(request, {
+		email,
+		role: opts.role,
+		name: opts.name,
+	});
 	if (opts.orgId && opts.memberRole) {
 		await writeDb([
 			{

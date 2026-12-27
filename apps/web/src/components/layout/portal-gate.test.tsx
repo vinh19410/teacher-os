@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
 import type { ViewerPortal } from "@teacher-os/api/contracts";
+import {
+	CENTER_PAGE_NOTICE,
+	WRONG_ROLE_NOTICE_STORAGE_KEY,
+} from "@teacher-os/auth/wrong-role-notice";
+import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -81,6 +86,33 @@ describe("PortalGate", () => {
 			}
 		},
 	);
+
+	it.each(["/people", "/people/u1?q=a", "/feedback/f1?tab=rules#x"])(
+		"sends someone without the center portal from %s to the start page with a reason",
+		(path) => {
+			open("center", `/admin${path}`, { portal: "teacher" });
+			expect(state.replace.mock.calls).toEqual([["/teacher/dashboard"]]);
+			expect(window.sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(
+				CENTER_PAGE_NOTICE,
+			);
+			cleanup();
+			// Khu giáo viên dựng thanh này; không để lại lời nhắc cho lần mở sau.
+			render(<WrongRoleNotice storageKey={WRONG_ROLE_NOTICE_STORAGE_KEY} />);
+			expect(screen.getByRole("status").textContent).toContain(
+				"chỉ có trong khu chủ trung tâm",
+			);
+			expect(
+				window.sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY),
+			).toBeNull();
+		},
+	);
+
+	it("leaves no message when the page exists in the other portal", () => {
+		open("center", "/admin/tuition", { portal: "teacher" });
+		expect(
+			window.sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY),
+		).toBeNull();
+	});
 
 	it("does not move someone who is working when a later snapshot changes the portal", () => {
 		const { rerender } = open("teacher", "/teacher/tuition", {

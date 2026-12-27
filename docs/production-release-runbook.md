@@ -392,7 +392,10 @@ open tabs under `/platform` show the LMS "not found" page: open `/admin` (or
 **Center owner's portal (`/admin`).** It is a second build of `apps/web` and is
 switched per center in the database, so going back needs no deploy: open the
 center in `/platform/centers` and choose "Tắt khu chủ trung tâm". Owners return
-to `/teacher` at their next page load with the same rights and data. Going back
+to `/teacher` at their next page load with the same rights and data; from a page
+that exists only in the portal (`/people`, `/feedback`) they land on the start
+page with a short explanation, and class staffing and surveys wait there until
+the portal is switched on again. Going back
 to a build without this portal needs no change either: `/admin` leads teachers
 to `/teacher` there, and the switch has no effect.
 
