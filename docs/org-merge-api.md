@@ -64,16 +64,28 @@ changes no data. It works in `to-verify` and `undo-to-verify`, so never before t
   and rows written late may still be in the wrong organization. Show them as open
   work, not next to `merged` and `undone`. The only action is `resume`.
 - `state.release` is present in these two phases only: `releasedAt`, `releasedBy`
-  (a name, or `null`), `reason`, `lastFailure` (`step`, `code`, `at`, or `null`
-  when no run failed) and `rowsLeft` (`table`, `rows`). `rowsLeft: null` means
-  that counting failed or took more than 10 seconds, **not** that nothing is left;
-  an empty list means that nothing is left.
+  (a name, or `null`), `reason`, `lastFailure` (`step`, `code`, `at`,
+  `differences`, or `null` when no run failed) and `rowsLeft` (`table`, `rows`).
+  `rowsLeft: null` means that counting failed or took more than 10 seconds,
+  **not** that nothing is left; an empty list means that nothing is left.
+- `lastFailure.differences` (`check`, `rows`, at most 100) are the differences of
+  the last comparison that nobody could accept. That comparison can be older than
+  the failure next to it, for example when a later `finish` died. `null` means
+  that nothing has been compared since the data moved. Show it as "not known".
+- `reason: null` means that the stored details cannot be read. `lastFailure` and
+  `rowsLeft` are then `null` too and mean "not known". The batch is still
+  released and `resume` works.
 - `resume` locks the teacher again and starts a new wait of 330 seconds; then
   `finish` as usual. After a merge, taking back is open again too. While another
   batch holds the lock it answers `ANOTHER_RUN_ACTIVE`.
-- The teacher worked in between. After `resume`, `finish` therefore also marks
-  differences of a take-back as `acceptable` when the teacher can have caused them:
-  deleted rows, removed enrollments, survey rules, and the bank link.
+- The teacher worked in between. When the release was during the take-back,
+  `finish` therefore also marks its differences as `acceptable` when the teacher
+  can have caused them: deleted rows, removed enrollments, survey rules, and the
+  bank link. A release during the merge has no effect on a later take-back: the
+  teacher is locked during all of it.
+- A difference that `finish` had already refused before the release stays refused
+  as long as it is exactly the same: the same check, number and rows. Only
+  repairing the data closes it.
 - Until the batch is finished, a dry-run for the same teacher or the same center
   answers the blocker `RELEASED_MERGE_UNVERIFIED`. Merges of others can run.
 - The reason is stored with the batch and never logged. Ask for a reason without
@@ -153,7 +165,7 @@ with `{ check, rows, seen }` of every entry in `acceptedChanges`.
 - A difference without `acceptable` is damage and cannot be accepted. That holds
   for everything about payments, invoices and students, and after a take-back for
   everything except recordings that students deleted, unless the teacher was
-  released in between.
+  released during the take-back.
 - That includes `money:paid-without-payment`, an invoice that became paid without
   money. `POST /api/invoices/:id/mark-paid` would cause it, because it writes only
   the status and the method, not who did it or when. So that route answers

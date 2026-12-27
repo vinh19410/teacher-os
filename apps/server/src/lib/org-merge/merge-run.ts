@@ -14,7 +14,7 @@ import { ensureWallet } from "../credits/wallet";
 import { releaseStaleImports } from "../exam-import/release-stale";
 import { ensureDefaultMessageTemplates } from "../message-templates";
 import type { MergeEnvironment } from "./blockers";
-import { confirmedInto } from "./differences";
+import { confirmedInto, refusedInto, type Settlement } from "./differences";
 import { dryRunOrgMerge } from "./dry-run";
 import { findLateRows } from "./late-rows";
 import {
@@ -24,6 +24,7 @@ import {
 	planOf,
 	readMergeBatch,
 	runMergeStatements,
+	stageOf,
 } from "./merge-batch";
 import { buildApplyStatements, buildSweepStatements } from "./merge-statements";
 import { movingRows } from "./row-selection";
@@ -88,6 +89,28 @@ const approvedMoney = ({ notices }: OrgMergeDryRun): string =>
 		notices.sameBankAccountAsTarget > 0,
 		notices.monthlyCreditPlan > 0,
 	]);
+
+/**
+ * Giữ lại những chỗ lệch không xác nhận được, để mở khóa rồi khóa lại không biến chúng
+ * thành việc của giáo viên. Đã mở khóa trong lúc đối chiếu thì không ghi: số vừa đo có
+ * thể đã gồm cả việc giáo viên mới làm.
+ */
+export async function rememberRefused(
+	db: Db,
+	batch: MergeBatch,
+	{ refused }: Settlement,
+): Promise<void> {
+	await db
+		.update(orgMergeBatch)
+		.set(refusedInto(stageOf(batch.status), refused))
+		.where(
+			and(
+				eq(orgMergeBatch.id, batch.id),
+				eq(orgMergeBatch.status, batch.status),
+				sameWait(batch),
+			),
+		);
+}
 
 export type MergeFailure =
 	| { ok: false; reason: "not-found" }
@@ -243,6 +266,7 @@ export async function finishOrgMerge(
 	}
 	const verification = await verifyMerged(db, batch, accepted);
 	if (!verification.clean) {
+		await rememberRefused(db, batch, verification);
 		return { ok: false, reason: "mismatch", verification };
 	}
 	await runMergeStatements(db, [

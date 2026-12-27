@@ -584,7 +584,8 @@ It does not repair anything. The batch stays open as `released` or
 `undo-released`:
 
 1. Give a reason, without names. Read `state.release`: the last failed step, its
-   code, and the rows left per table. "Not measured" is not zero.
+   code, what the last check refused, and the rows left per table. "Not measured"
+   and "not known" are not zero.
 2. Tell the teacher that they can work, and that a few entries from the minutes
    around the move may be missing until the check is done. "Đã nhận" on an invoice
    stays refused, for them and for the center, until `finish` has passed. "Thu học
@@ -601,6 +602,11 @@ It does not repair anything. The batch stays open as `released` or
    After 330 seconds call `finish`. After a merge, taking back also works then.
    What the teacher deleted or changed in between shows up as `acceptable`: ask
    them, then accept it.
+5. A difference that `finish` refused before the release is not the teacher's work,
+   and releasing does not make it acceptable. Such a batch is closed as if it had
+   never been released: repair those rows, from the bookmark or an export if
+   needed, and call `finish` again. Release the teacher again if the repair takes
+   longer. After a merge, taking back is the other way out.
 
 Until then no other merge can start for this teacher or this center, and a build
 without the merge tool cannot be deployed.

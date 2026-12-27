@@ -3,18 +3,41 @@ import type {
 	OrgMergeDifference,
 } from "@teacher-os/api/org-merge-contracts";
 import { type SQL, sql } from "drizzle-orm";
+import { z } from "zod";
 import type { Db } from "../../app";
 import type { Stage } from "./integrity";
+import { readNote } from "./merge-batch";
 
 /** Một chỗ lệch trước khi biết super admin có được xác nhận nó hay không. */
 export interface FoundDifference
 	extends Pick<OrgMergeDifference, "check" | "rows" | "direction"> {
 	/**
-	 * Câu truy vấn trả về cột `id` của đúng những dòng gây ra chỗ lệch. Chỉ có khi
-	 * người của trung tâm có thể đã tự đổi, tức là khi xác nhận được.
+	 * Câu truy vấn trả về cột `id` của đúng những dòng gây ra chỗ lệch. Chỉ có ở loại
+	 * dữ liệu mà người dùng tự đổi được trong ứng dụng.
 	 */
 	rowsBehind?: SQL;
+	/** Lúc này họ có thể đã đổi, nên xác nhận được. Chỉ dùng cùng `rowsBehind`. */
+	acceptable?: boolean;
 }
+
+/** Một chỗ lệch không xác nhận được, lưu trong lô; `seen` như trong hợp đồng API. */
+const refusedSchema = z.object({
+	check: z.string(),
+	rows: z.number(),
+	seen: z.string().optional(),
+});
+type RefusedDifference = z.infer<typeof refusedSchema>;
+const refusedByStageSchema = z.object({
+	refused: z
+		.object({
+			merge: z.array(refusedSchema).optional(),
+			split: z.array(refusedSchema).optional(),
+		})
+		.optional(),
+});
+
+/** Đủ để màn hình cho biết có gì hỏng; mỗi phép kiểm có nhiều nhất một mục. */
+const REFUSED_MAX = 100;
 
 const PAGE = 5_000;
 
@@ -53,38 +76,72 @@ export interface Settlement {
 	differences: OrgMergeDifference[];
 	/** Những xác nhận đã dùng tới; lưu lại khi bước này kết thúc. */
 	confirmed: OrgMergeAcceptedChange[];
+	/** Những chỗ không xác nhận được; lưu lại khi đối chiếu bị từ chối. */
+	refused: RefusedDifference[];
 }
 
 /**
  * Một xác nhận chỉ có giá trị cho đúng chỗ lệch đã đọc: cùng phép kiểm, cùng số dòng
  * và cùng các dòng đó. Xác nhận cho chỗ lệch không còn nữa thì bỏ qua.
+ *
+ * `refusedBefore`: chỗ lệch mà lần đối chiếu trước không cho xác nhận. Vẫn đúng như cũ
+ * thì vẫn là hỏng, dù từ đó giáo viên đã được mở khóa: họ không gây ra nó.
  */
 export async function settle(
 	db: Db,
 	found: readonly FoundDifference[],
 	accepted: readonly OrgMergeAcceptedChange[],
+	refusedBefore: readonly RefusedDifference[] = [],
 ): Promise<Settlement> {
 	const differences: OrgMergeDifference[] = [];
 	const confirmed: OrgMergeAcceptedChange[] = [];
-	for (const { rowsBehind, check, rows, direction } of found) {
+	const refused: RefusedDifference[] = [];
+	for (const { rowsBehind, acceptable, check, rows, direction } of found) {
 		if (!rowsBehind) {
 			differences.push({ check, rows, direction });
+			refused.push({ check, rows });
 			continue;
 		}
 		const seen = await fingerprint(db, rowsBehind);
-		differences.push({ check, rows, direction, acceptable: true, seen });
-		if (
-			accepted.some(
-				(one) => one.check === check && one.rows === rows && one.seen === seen,
-			)
-		) {
-			confirmed.push({ check, rows, seen });
+		const isSame = (one: RefusedDifference) =>
+			one.check === check && one.rows === rows && one.seen === seen;
+		if (!acceptable || refusedBefore.some(isSame)) {
+			differences.push({ check, rows, direction });
+			refused.push({ check, rows, seen });
+			continue;
 		}
+		differences.push({ check, rows, direction, acceptable: true, seen });
+		if (accepted.some(isSame)) confirmed.push({ check, rows, seen });
 	}
 	return {
 		clean: confirmed.length === differences.length,
 		differences,
 		confirmed,
+		refused,
+	};
+}
+
+/**
+ * Những chỗ không xác nhận được của lần đối chiếu gần nhất trong giai đoạn này; `null`
+ * khi chưa đối chiếu lần nào.
+ */
+export const refusedIn = (
+	countsJson: string,
+	stage: Stage,
+): RefusedDifference[] | null =>
+	readNote(refusedByStageSchema, countsJson)?.refused?.[stage] ?? null;
+
+export function refusedInto(
+	stage: Stage,
+	refused: readonly RefusedDifference[],
+) {
+	// Chỗ có `seen` đứng trước: chỉ những chỗ đó có thể thành xác nhận được về sau.
+	const kept = [
+		...refused.filter(({ seen }) => seen !== undefined),
+		...refused.filter(({ seen }) => seen === undefined),
+	].slice(0, REFUSED_MAX);
+	return {
+		countsJson: sql`json_patch(counts_json, ${JSON.stringify({ refused: { [stage]: kept } })})`,
 	};
 }
 

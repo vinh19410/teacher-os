@@ -28,19 +28,17 @@ interface Metric {
 	value: SQL;
 	/** Giá trị về sau so với giá trị ghi trong lô. */
 	keep: "same" | "at-least";
-	/** Có khi trung tâm có thể đã tự xóa các dòng đó; xem `FoundDifference`. */
+	/** Xem `FoundDifference`. */
 	rowsBehind?: SQL;
+	acceptable?: boolean;
 }
 export type Metrics = Readonly<Record<string, Metric>>;
 
 export interface IntegrityScope {
 	batchId: string;
 	scope: MergeScope;
-	/**
-	 * Giáo viên đã được mở khóa trước khi đối chiếu, nên sau khi hoàn tác cũng có thể đã
-	 * tự sửa hay xóa dữ liệu của mình.
-	 */
-	wasReleased?: boolean;
+	/** Giai đoạn mà giáo viên đã được mở khóa trước khi đối chiếu. */
+	releasedIn?: Stage | null;
 }
 
 const entry = (
@@ -158,9 +156,13 @@ const DELETED_BY_THE_CENTER: ReadonlySet<string> = new Set([
 	"vocab_word",
 ]);
 
-/** Người dùng của nơi nhận có thể đã tự sửa hay xóa dữ liệu trong lúc chờ. */
+/**
+ * Người dùng của nơi nhận có thể đã tự sửa hay xóa dữ liệu trong lúc chờ. Sau khi hoàn
+ * tác, điều đó chỉ đúng khi giáo viên được mở khóa **trong lúc hoàn tác**: lần mở khóa
+ * lúc gộp đã được đối chiếu xong, hoặc đã khóa lại, trước khi dữ liệu trở về.
+ */
 export const isInUse = (input: IntegrityScope, stage: Stage): boolean =>
-	stage === "merge" || input.wasReleased === true;
+	stage === "merge" || input.releasedIn === "split";
 
 /**
  * Sau khi hoàn tác, không gian riêng chỉ có một thành viên và người đó đang bị khóa
@@ -178,8 +180,12 @@ export function metricsOf(input: IntegrityScope, stage: Stage): Metrics {
 		{
 			value: amount(table, "count(*)", inOwnRows(input, stage, table)),
 			keep,
-			...(DELETABLE_TABLES[isInUse(input, stage) ? "merge" : "split"].has(table)
-				? { rowsBehind: rowsBehindCount(input, stage, table) }
+			...(DELETED_BY_THE_CENTER.has(table)
+				? {
+						rowsBehind: rowsBehindCount(input, stage, table),
+						acceptable:
+							isInUse(input, stage) || DELETABLE_TABLES[stage].has(table),
+					}
 				: {}),
 		},
 	];
@@ -283,7 +289,8 @@ export function compareMetrics(
 	found: Readonly<Record<string, unknown>>,
 ): FoundDifference[] {
 	const before = recordedSchema.parse(JSON.parse(String(recorded)));
-	return Object.entries(metrics).flatMap(([check, { keep, rowsBehind }]) => {
+	return Object.entries(metrics).flatMap(([check, metric]) => {
+		const { keep, rowsBehind, acceptable } = metric;
 		const recorded = before[check];
 		// Khi đó chưa có gì để giữ: ví của nơi cũ có thể ra đời sau, lúc màn hình còn
 		// mở hỏi tới nó.
@@ -296,7 +303,7 @@ export function compareMetrics(
 				check,
 				rows: Math.abs(change),
 				direction: change > 0 ? "more" : "fewer",
-				...(rowsBehind ? { rowsBehind } : {}),
+				...(rowsBehind ? { rowsBehind, acceptable } : {}),
 			},
 		];
 	});

@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { Db } from "../../app";
 import type { MergePlan } from "./apply-changes";
 import { readBankHandover } from "./bank-accounts";
+import type { Stage } from "./integrity";
 import type { MergeStatement } from "./ledger-statements";
 import type { MergeScope } from "./rules";
 
@@ -42,9 +43,27 @@ export interface MergeBatch {
 	lastFailureJson: string | null;
 	/** Đã mở khóa mà chưa đối chiếu. */
 	releasedAt: Date | null;
-	/** Đã từng như vậy, kể cả khi nay đã khóa lại. */
-	wasReleased: boolean;
+	/** Giai đoạn của lần mở khóa gần nhất, kể cả khi nay đã khóa lại; xem `isInUse`. */
+	releasedIn: Stage | null;
 }
+
+/** Giai đoạn mà một lô đã chuyển dữ liệu đang ở. */
+export const stageOf = (status: OrgMergeStatus): Stage =>
+	status === "rolled_back" ? "split" : "merge";
+
+/** `null` khi rỗng hoặc không đọc được: ghi chú hỏng không được làm hỏng cả lô. */
+export function readNote<T>(
+	schema: z.ZodType<T>,
+	text: string | null,
+): T | null {
+	try {
+		return schema.parse(JSON.parse(text ?? "null"));
+	} catch {
+		return null;
+	}
+}
+
+const releaseStageSchema = z.object({ stage: z.enum(["merge", "split"]) });
 
 /** Dữ liệu đã chuyển và đã được đối chiếu: không còn việc gì dở. */
 export const isSettled = ({
@@ -113,7 +132,8 @@ export async function readMergeBatch(
 		locked: lockBatchId === row.id,
 		lastFailureJson: row.lastFailureJson,
 		releasedAt: row.releasedAt,
-		wasReleased: row.releaseJson !== null,
+		// Không đọc được thì coi như chưa từng mở khóa: đối chiếu theo cách chặt hơn.
+		releasedIn: readNote(releaseStageSchema, row.releaseJson)?.stage ?? null,
 	};
 }
 

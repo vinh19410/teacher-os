@@ -15,7 +15,12 @@ import { releaseStaleGradings } from "../ai-grading/release-stale";
 import { releaseStaleImports } from "../exam-import/release-stale";
 import { type BankReturn, readBankReturn } from "./bank-accounts";
 import { MAX_TAKE_BACK_LOAD, runningWork, takeBackLoad } from "./blockers";
-import { confirmedInto, type Settlement, settle } from "./differences";
+import {
+	confirmedInto,
+	refusedIn,
+	type Settlement,
+	settle,
+} from "./differences";
 import { compareMetrics, isInUse, metricsOf } from "./integrity";
 import { findLateRows } from "./late-rows";
 import {
@@ -33,6 +38,7 @@ import {
 } from "./merge-batch";
 import {
 	type MergeFailure,
+	rememberRefused,
 	startSettling,
 	waitUntilSettled,
 	wrongStatus,
@@ -124,7 +130,7 @@ function contextOf(batch: MergeBatch): SplitContext {
 		scope: batch.scope,
 		teacherUserId: batch.teacherUserId,
 		appliedAt: batch.appliedAt ?? new Date(0),
-		wasReleased: batch.wasReleased,
+		releasedIn: batch.releasedIn,
 	};
 }
 
@@ -513,6 +519,7 @@ export async function finishRollback(
 	}
 	const verification = await verifySplit(db, batch, now, accepted);
 	if (!verification.clean) {
+		await rememberRefused(db, batch, verification);
 		return { ok: false, reason: "split-mismatch", verification };
 	}
 	if (verification.confirmed.length > 0) {
@@ -660,13 +667,18 @@ export async function verifySplit(
 		[
 			...collectDifferences(Object.entries(checks)).map((difference) =>
 				// Giáo viên đã được mở khóa thì có thể đã tự liên kết lại ngân hàng.
-				difference.check === "bank:sourceLink" && isInUse(ctx, "split")
-					? { ...difference, rowsBehind: changedBankCells }
+				difference.check === "bank:sourceLink"
+					? {
+							...difference,
+							rowsBehind: changedBankCells,
+							acceptable: isInUse(ctx, "split"),
+						}
 					: difference,
 			),
 			...compareMetrics(metrics, recorded.split, found),
 			...watchedCellDifferences(ctx, "split", watched),
 		],
 		accepted,
+		refusedIn(batch.countsJson, "split") ?? [],
 	);
 }

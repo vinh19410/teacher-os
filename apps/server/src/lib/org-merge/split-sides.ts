@@ -1,5 +1,6 @@
 import { type SQL, sql } from "drizzle-orm";
 import { HISTORY_STUDENT_PREFIX } from "../students/listed-students";
+import type { Stage } from "./integrity";
 import { inventoryOf } from "./inventory";
 import { ledgerRowIds, ledgerValue, tableName } from "./ledger-statements";
 import { broughtByOtherMerge, referencedTable, rowIdOf } from "./row-selection";
@@ -19,7 +20,7 @@ export interface SplitContext {
 	teacherUserId: string;
 	appliedAt: Date;
 	/** Xem `IntegrityScope`. */
-	wasReleased?: boolean;
+	releasedIn?: Stage | null;
 }
 
 export const orgOfSide = (side: Side, { scope }: SplitContext): string =>

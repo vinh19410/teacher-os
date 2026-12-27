@@ -7,8 +7,15 @@ import { orgMergeBatch, userWriteLock } from "@teacher-os/db/schema/org-merge";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../../app";
+import { refusedIn } from "./differences";
 import { countRowsNotMoved } from "./late-rows";
-import { type MergeBatch, NO_CHECK, readMergeBatch } from "./merge-batch";
+import {
+	type MergeBatch,
+	NO_CHECK,
+	readMergeBatch,
+	readNote,
+	stageOf,
+} from "./merge-batch";
 import type { StepResult } from "./merge-control";
 import { startSettling, waitUntilSettled, wrongStatus } from "./merge-run";
 import { countRowsNotReturned } from "./rollback-run";
@@ -29,6 +36,7 @@ const failureSchema = z.object({
 	at: z.string(),
 });
 const findingsSchema = z.object({
+	stage: z.enum(["merge", "split"]),
 	reason: z.string(),
 	lastFailure: failureSchema.nullable(),
 	rowsLeft: z
@@ -62,13 +70,6 @@ async function measureRowsLeft(
 	}
 }
 
-/** Ghi chú không đọc được thì coi như không có: nó không được cản việc mở khóa. */
-const lastFailureOf = (batch: MergeBatch): Findings["lastFailure"] =>
-	failureSchema
-		.nullable()
-		.catch(null)
-		.parse(JSON.parse(batch.lastFailureJson ?? "null"));
-
 /** Mở khóa ghi mà không đối chiếu. Chỉ được gọi khi đã hết thời gian chờ. */
 export async function releaseStep(
 	db: Db,
@@ -87,8 +88,9 @@ export async function releaseStep(
 	if (tooEarly) return tooEarly;
 
 	const findings: Findings = {
+		stage: stageOf(batch.status),
 		reason,
-		lastFailure: lastFailureOf(batch),
+		lastFailure: readNote(failureSchema, batch.lastFailureJson),
 		rowsLeft: await measureRowsLeft(db, batch, timeoutMs),
 	};
 	// Chỉ đọc và ghi theo khóa chính, nên luôn chạy được dù dữ liệu lớn tới đâu.
@@ -151,14 +153,31 @@ export async function resumeStep(
 	return { ok: true };
 }
 
+/** Chỉ dựa vào `released_at`: chi tiết hỏng thì lô vẫn phải hiện là chưa đối chiếu. */
 export function releaseOf(
-	batch: Pick<typeof orgMergeBatch.$inferSelect, "releasedAt" | "releaseJson">,
+	batch: Pick<
+		typeof orgMergeBatch.$inferSelect,
+		"status" | "releasedAt" | "releaseJson" | "countsJson"
+	>,
 	releasedBy: string | null,
 ): OrgMergeRelease | null {
-	if (!batch.releasedAt || batch.releaseJson === null) return null;
+	if (!batch.releasedAt) return null;
+	const at = { releasedAt: batch.releasedAt.toISOString(), releasedBy };
+	const findings = readNote(findingsSchema, batch.releaseJson);
+	if (!findings) {
+		return { ...at, reason: null, lastFailure: null, rowsLeft: null };
+	}
+	const { reason, lastFailure, rowsLeft } = findings;
+	// Không lần đối chiếu nào chạy được khi đang mở khóa, nên đây vẫn là kết quả của
+	// lần cuối trước đó.
+	const refused = refusedIn(batch.countsJson, stageOf(batch.status));
 	return {
-		releasedAt: batch.releasedAt.toISOString(),
-		releasedBy,
-		...findingsSchema.parse(JSON.parse(batch.releaseJson)),
+		...at,
+		reason,
+		lastFailure: lastFailure && {
+			...lastFailure,
+			differences: refused?.map(({ check, rows }) => ({ check, rows })) ?? null,
+		},
+		rowsLeft,
 	};
 }

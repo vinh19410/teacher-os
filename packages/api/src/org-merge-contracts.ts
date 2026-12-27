@@ -386,12 +386,21 @@ export interface OrgMergeRelease {
 	releasedAt: string;
 	/** Tên super admin đã mở khóa; `null` khi tài khoản không còn. */
 	releasedBy: string | null;
-	reason: string;
+	/**
+	 * `null` khi phần chi tiết đã lưu không đọc được; khi đó `lastFailure` và `rowsLeft`
+	 * cũng là `null` và chỉ có nghĩa là không rõ. Lô vẫn chưa đối chiếu.
+	 */
+	reason: string | null;
 	/** Lần chạy hỏng gần nhất trước khi mở khóa; `null` khi chưa chạy hỏng lần nào. */
 	lastFailure: {
 		step: "finish" | "undo";
 		code: OrgMergeStepErrorCode;
 		at: string;
+		/**
+		 * Các chỗ lệch không xác nhận được của lần đối chiếu gần nhất, tối đa 100 mục; lần
+		 * đó có thể sớm hơn lần chạy hỏng này. `null` là chưa đối chiếu lần nào.
+		 */
+		differences: { check: string; rows: number }[] | null;
 	} | null;
 	/**
 	 * Số dòng chưa về đúng nơi, theo bảng, lúc mở khóa. `null` là không đo được, không

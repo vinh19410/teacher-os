@@ -540,10 +540,31 @@ describe("a run that died", () => {
 			continueAt: null,
 			release: {
 				reason,
-				lastFailure: { step: "finish", code: "VERIFICATION_FAILED" },
+				lastFailure: {
+					step: "finish",
+					code: "VERIFICATION_FAILED",
+					differences: [{ check: "people:classesWithoutTeacher", rows: 1 }],
+				},
 				rowsLeft: [],
 			},
 		});
+		// Chi tiết hỏng chỉ làm mất chi tiết, không làm hỏng cả danh sách.
+		const [stored] = await h.db.select().from(schema.orgMergeBatch);
+		await h.db.update(schema.orgMergeBatch).set({ releaseJson: "{" });
+		const list = await h.request(ADMIN, "/api/admin/org-merge");
+		expect(list.status).toBe(200);
+		expect(await list.json()).toMatchObject({
+			merges: [
+				{
+					phase: "released",
+					actions: ["resume"],
+					release: { reason: null, lastFailure: null, rowsLeft: null },
+				},
+			],
+		});
+		await h.db
+			.update(schema.orgMergeBatch)
+			.set({ releaseJson: stored?.releaseJson });
 		expect((await dryRun()).report.blockers).toContainEqual({
 			code: "RELEASED_MERGE_UNVERIFIED",
 			count: 1,

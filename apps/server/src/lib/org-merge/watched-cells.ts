@@ -127,15 +127,15 @@ export function watchedCellDifferences(
 		const [rows = 0, more = 0] = JSON.parse(String(found[name])) as number[];
 		if (rows === 0) return [];
 		const direction = more === rows ? "more" : more === 0 ? "fewer" : "changed";
-		const acceptable = isInUse(input, stage) && cell.byCenter;
 		return [
 			{
 				check: name,
 				rows,
 				direction,
-				...(acceptable
+				...(cell.byCenter
 					? {
 							rowsBehind: sql`SELECT note.row_id || '=' || ${cell.value} AS id ${changedRows(input, stage, name, cell)}`,
+							acceptable: isInUse(input, stage),
 						}
 					: {}),
 			},

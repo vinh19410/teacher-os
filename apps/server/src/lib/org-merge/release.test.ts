@@ -462,3 +462,245 @@ describe("after a released take-back", () => {
 		});
 	});
 });
+
+describe("damage while the teacher is locked at home", () => {
+	const damage = async () => {
+		await h.db
+			.delete(schema.quizAttempt)
+			.where(eq(schema.quizAttempt.id, LOST));
+		await relink("6666666666");
+	};
+	const LOST = "live-attempt";
+	const relink = (accountNumber: string) =>
+		h.db
+			.update(schema.orgBankLink)
+			.set({ accountNumber })
+			.where(eq(schema.orgBankLink.orgId, SOURCE));
+	const removeEnrollment = () =>
+		h.db
+			.update(schema.enrollment)
+			.set({ status: "removed" })
+			.where(eq(schema.enrollment.studentId, SURVEYED));
+	const releaseAndResume = async (id: string) => {
+		succeeded(await release(id));
+		succeeded(await resume(id));
+		wait();
+	};
+	/** Chỗ lệch hiện có, và chỗ nào xác nhận được. */
+	async function found(id: string, db: Db = h.db) {
+		const result = await finish(id, db);
+		if (result.ok || !("verification" in result)) {
+			throw new Error(JSON.stringify(result));
+		}
+		return result.verification.differences.toSorted((a, b) =>
+			a.check.localeCompare(b.check),
+		);
+	}
+	const BANK = "bank:sourceLink";
+	const ATTEMPT = "rows:quiz_attempt";
+	const refused = (check: string, direction: "fewer" | "changed") => ({
+		check,
+		rows: 1,
+		direction,
+	});
+	const REFUSED = [refused(BANK, "changed"), refused(ATTEMPT, "fewer")];
+	const ACCEPTABLE = REFUSED.map((one) => ({
+		...one,
+		acceptable: true,
+		seen: expect.any(String),
+	}));
+
+	/** Các lần mở khóa, và cách bắt đầu hoàn tác. */
+	const ORDERS: [string, { merge?: true; undo?: true; unchecked?: true }][] = [
+		["never", {}],
+		["during the merge", { merge: true }],
+		[
+			"during a merge that is taken back unchecked",
+			{ merge: true, unchecked: true },
+		],
+		["during the take-back", { undo: true }],
+		["during both", { merge: true, undo: true }],
+		[
+			"during both, the merge unchecked",
+			{ merge: true, undo: true, unchecked: true },
+		],
+	];
+	test.each(ORDERS)("released %s", async (_, order) => {
+		const id = await applyMerge(h);
+		wait();
+		if (order.merge) await releaseAndResume(id);
+		if (!order.unchecked) succeeded(await finish(id));
+		await takeBack(h, id);
+		wait();
+		if (order.undo) await releaseAndResume(id);
+		await damage();
+		expect(await found(id)).toEqual(order.undo ? ACCEPTABLE : REFUSED);
+	});
+
+	const takenBack = async () => {
+		const id = await merge(h);
+		await takeBack(h, id);
+		wait();
+		return id;
+	};
+
+	test("a release does not turn damage that was already seen into the teacher's work", async () => {
+		const attempts = await h.db.select().from(schema.quizAttempt);
+		const id = await takenBack();
+		await damage();
+		expect(await found(id)).toEqual(REFUSED);
+
+		// Mở khóa hai lần liền cũng vậy.
+		for (let i = 0; i < 2; i += 1) {
+			succeeded(await release(id));
+			expect((await stateOf(id)).release?.lastFailure).toMatchObject({
+				code: "VERIFICATION_FAILED",
+				differences: expect.arrayContaining([
+					{ check: BANK, rows: 1 },
+					{ check: ATTEMPT, rows: 1 },
+				]),
+			});
+			if (i === 0) await removeEnrollment();
+			succeeded(await resume(id));
+			wait();
+			const differences = await found(id);
+			expect(differences).toEqual([
+				...REFUSED,
+				{
+					check: "students:active",
+					rows: 1,
+					direction: "fewer",
+					acceptable: true,
+					seen: expect.any(String),
+				},
+			]);
+			const seenBefore = JSON.parse((await batchOf(id)).countsJson).refused
+				.split;
+			const everything = [...differences, ...seenBefore].map(
+				({ check, rows, seen = "" }) => ({ check, rows, seen }),
+			);
+			expect(await finishStep(h.db, id, now(), everything)).toMatchObject({
+				reason: "split-mismatch",
+			});
+		}
+
+		// Lối ra là sửa dữ liệu, như khi chưa từng mở khóa.
+		await relink("1111111111");
+		const lost = attempts.find((one) => one.id === LOST);
+		if (!lost) throw new Error("no attempt");
+		await h.db.insert(schema.quizAttempt).values(lost);
+		const [left, ...rest] = await found(id);
+		expect(rest).toEqual([]);
+		const { check = "", rows = 0, seen = "" } = left ?? {};
+		expect(await finishStep(h.db, id, now(), [{ check, rows, seen }])).toEqual({
+			ok: true,
+		});
+	});
+
+	test("what changed after the release follows the rule for a teacher at work", async () => {
+		const id = await takenBack();
+		await damage();
+		await found(id);
+		succeeded(await release(id));
+		await relink("7777777777");
+		succeeded(await resume(id));
+		wait();
+		expect(await found(id)).toEqual([ACCEPTABLE[0], REFUSED[1]]);
+	});
+
+	test("a later run that dies does not hide what the last check found", async () => {
+		const id = await takenBack();
+		await damage();
+		await found(id);
+		await finish(id, failingAt(1).db).catch(() => undefined);
+		succeeded(await release(id));
+		expect((await stateOf(id)).release?.lastFailure).toMatchObject({
+			code: "OUTCOME_UNKNOWN",
+			differences: expect.arrayContaining([{ check: ATTEMPT, rows: 1 }]),
+		});
+		succeeded(await resume(id));
+		wait();
+		expect(await found(id)).toEqual(REFUSED);
+	});
+
+	test("a failure without a check says that nothing was compared", async () => {
+		const id = await takenBack();
+		await finish(id, failingAt(1).db).catch(() => undefined);
+		succeeded(await release(id));
+		expect((await stateOf(id)).release?.lastFailure).toMatchObject({
+			code: "OUTCOME_UNKNOWN",
+			differences: null,
+		});
+	});
+
+	test("the list of a failed merge check is not taken for the take-back", async () => {
+		const id = await applyMerge(h);
+		wait();
+		await h.db.update(schema.invoice).set({ amount: 1 });
+		expect((await found(id)).length).toBeGreaterThan(0);
+		succeeded(await release(id));
+		expect(
+			(await stateOf(id)).release?.lastFailure?.differences,
+		).toContainEqual({
+			check: "money:invoice-amount",
+			rows: expect.any(Number),
+		});
+		succeeded(await resume(id));
+		await takeBack(h, id);
+		wait();
+		await finish(id, failingAt(1).db).catch(() => undefined);
+		succeeded(await release(id));
+		expect((await stateOf(id)).release?.lastFailure).toMatchObject({
+			differences: null,
+		});
+	});
+
+	test("a check that was overtaken by the release records nothing", async () => {
+		const id = await takenBack();
+		await damage();
+		// Mở khóa ngay trước khi lượt đối chiếu đang chạy ghi lại điều nó thấy.
+		h.interruptBefore(/json_patch\(counts_json/, () => release(id));
+		expect(await finish(id)).toMatchObject({ reason: "wrong-status" });
+		expect(h.isInterruptionPending()).toBe(false);
+		succeeded(await resume(id));
+		wait();
+		expect(await found(id)).toEqual(ACCEPTABLE);
+	});
+
+	const UNREADABLE = ["{", "{}", '{"stage":"later"}', '"split"', null];
+	test.each(UNREADABLE)(
+		"stored details %s are unknown, not absent",
+		async (json) => {
+			const id = await takenBack();
+			succeeded(await release(id));
+			await h.db.update(schema.orgMergeBatch).set({ releaseJson: json });
+			const [state] = await readMergeStates(h.db, now());
+			expect(state).toMatchObject({
+				batchId: id,
+				phase: "undo-released",
+				actions: ["resume"],
+				release: {
+					releasedAt: now().toISOString(),
+					reason: null,
+					lastFailure: null,
+					rowsLeft: null,
+				},
+			});
+			succeeded(await resume(id));
+			wait();
+			// Không biết đã mở khóa lúc nào thì đối chiếu theo cách chặt.
+			await damage();
+			expect(await found(id)).toEqual(REFUSED);
+		},
+	);
+
+	test("an unreadable note about the last failure does not stop a release", async () => {
+		const id = await takenBack();
+		await h.db.update(schema.orgMergeBatch).set({ lastFailureJson: "{" });
+		expect(await release(id)).toEqual({ ok: true });
+		expect((await stateOf(id)).release).toMatchObject({
+			reason: REASON,
+			lastFailure: null,
+		});
+	});
+});
