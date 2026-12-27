@@ -23,6 +23,7 @@ import { Route as AuthCentersOrgIdRouteImport } from './routes/_auth/centers/$or
 import { Route as AuthFeedbackIndexRouteImport } from './routes/_auth/feedback/index'
 import { Route as AuthFeedbackFormIdRouteImport } from './routes/_auth/feedback/$formId'
 import { Route as AuthFeedbackNewRouteImport } from './routes/_auth/feedback/new'
+import { Route as AuthOrgMergeIndexRouteImport } from './routes/_auth/org-merge/index'
 import { Route as AuthLibraryPacksIndexRouteImport } from './routes/_auth/library/packs/index'
 import { Route as AuthLibraryPacksPackIdRouteImport } from './routes/_auth/library/packs/$packId'
 import { Route as AuthLibraryTestsIndexRouteImport } from './routes/_auth/library/tests/index'
@@ -98,6 +99,11 @@ const AuthFeedbackNewRoute = AuthFeedbackNewRouteImport.update({
   path: '/new',
   getParentRoute: () => AuthFeedbackRouteRoute,
 } as any)
+const AuthOrgMergeIndexRoute = AuthOrgMergeIndexRouteImport.update({
+  id: '/org-merge/',
+  path: '/org-merge/',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
 const AuthLibraryPacksIndexRoute = AuthLibraryPacksIndexRouteImport.update({
   id: '/library/packs/',
   path: '/library/packs/',
@@ -138,6 +144,7 @@ export interface FileRoutesByFullPath {
   '/feedback/new': typeof AuthFeedbackNewRoute
   '/centers/': typeof AuthCentersIndexRoute
   '/feedback/': typeof AuthFeedbackIndexRoute
+  '/org-merge/': typeof AuthOrgMergeIndexRoute
   '/library/packs/$packId': typeof AuthLibraryPacksPackIdRoute
   '/library/tests/$testId': typeof AuthLibraryTestsTestIdRoute
   '/library/tests/new': typeof AuthLibraryTestsNewRoute
@@ -157,6 +164,7 @@ export interface FileRoutesByTo {
   '/feedback/new': typeof AuthFeedbackNewRoute
   '/centers': typeof AuthCentersIndexRoute
   '/feedback': typeof AuthFeedbackIndexRoute
+  '/org-merge': typeof AuthOrgMergeIndexRoute
   '/library/packs/$packId': typeof AuthLibraryPacksPackIdRoute
   '/library/tests/$testId': typeof AuthLibraryTestsTestIdRoute
   '/library/tests/new': typeof AuthLibraryTestsNewRoute
@@ -179,6 +187,7 @@ export interface FileRoutesById {
   '/_auth/feedback/new': typeof AuthFeedbackNewRoute
   '/_auth/centers/': typeof AuthCentersIndexRoute
   '/_auth/feedback/': typeof AuthFeedbackIndexRoute
+  '/_auth/org-merge/': typeof AuthOrgMergeIndexRoute
   '/_auth/library/packs/$packId': typeof AuthLibraryPacksPackIdRoute
   '/_auth/library/tests/$testId': typeof AuthLibraryTestsTestIdRoute
   '/_auth/library/tests/new': typeof AuthLibraryTestsNewRoute
@@ -201,6 +210,7 @@ export interface FileRouteTypes {
     | '/feedback/new'
     | '/centers/'
     | '/feedback/'
+    | '/org-merge/'
     | '/library/packs/$packId'
     | '/library/tests/$testId'
     | '/library/tests/new'
@@ -220,6 +230,7 @@ export interface FileRouteTypes {
     | '/feedback/new'
     | '/centers'
     | '/feedback'
+    | '/org-merge'
     | '/library/packs/$packId'
     | '/library/tests/$testId'
     | '/library/tests/new'
@@ -241,6 +252,7 @@ export interface FileRouteTypes {
     | '/_auth/feedback/new'
     | '/_auth/centers/'
     | '/_auth/feedback/'
+    | '/_auth/org-merge/'
     | '/_auth/library/packs/$packId'
     | '/_auth/library/tests/$testId'
     | '/_auth/library/tests/new'
@@ -356,6 +368,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthFeedbackNewRouteImport
       parentRoute: typeof AuthFeedbackRouteRoute
     }
+    '/_auth/org-merge/': {
+      id: '/_auth/org-merge/'
+      path: '/org-merge'
+      fullPath: '/org-merge/'
+      preLoaderRoute: typeof AuthOrgMergeIndexRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
     '/_auth/library/packs/': {
       id: '/_auth/library/packs/'
       path: '/library/packs'
@@ -416,6 +435,7 @@ interface AuthRouteRouteChildren {
   AuthIndexRoute: typeof AuthIndexRoute
   AuthCentersOrgIdRoute: typeof AuthCentersOrgIdRoute
   AuthCentersIndexRoute: typeof AuthCentersIndexRoute
+  AuthOrgMergeIndexRoute: typeof AuthOrgMergeIndexRoute
   AuthLibraryPacksPackIdRoute: typeof AuthLibraryPacksPackIdRoute
   AuthLibraryTestsTestIdRoute: typeof AuthLibraryTestsTestIdRoute
   AuthLibraryTestsNewRoute: typeof AuthLibraryTestsNewRoute
@@ -430,6 +450,7 @@ const AuthRouteRouteChildren: AuthRouteRouteChildren = {
   AuthIndexRoute: AuthIndexRoute,
   AuthCentersOrgIdRoute: AuthCentersOrgIdRoute,
   AuthCentersIndexRoute: AuthCentersIndexRoute,
+  AuthOrgMergeIndexRoute: AuthOrgMergeIndexRoute,
   AuthLibraryPacksPackIdRoute: AuthLibraryPacksPackIdRoute,
   AuthLibraryTestsTestIdRoute: AuthLibraryTestsTestIdRoute,
   AuthLibraryTestsNewRoute: AuthLibraryTestsNewRoute,

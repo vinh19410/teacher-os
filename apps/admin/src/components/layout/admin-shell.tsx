@@ -8,6 +8,7 @@ import {
 	Images,
 	LayoutPanelLeft,
 	LogOut,
+	Merge,
 	MessageSquareText,
 	Video,
 } from "lucide-react";
@@ -20,6 +21,11 @@ const NAV_ITEMS = [
 		to: "/centers",
 		label: "Trung tâm",
 		icon: Building2,
+	},
+	{
+		to: "/org-merge",
+		label: "Gộp trung tâm",
+		icon: Merge,
 	},
 	{
 		to: "/library/tests",
@@ -50,7 +56,7 @@ const NAV_ITEMS = [
 ] as const;
 
 /** Shell admin (DESIGN.md: token packages/ui globals.css, Be Vietnam Pro, light):
- * sidebar gồm "Trung tâm", "Thư viện đề", "Self Study Plan", "Tài khoản Zoom", "Khảo sát học viên" và "Giao diện giáo viên",
+ * sidebar gồm "Trung tâm", "Gộp trung tâm", "Thư viện đề", "Self Study Plan", "Tài khoản Zoom", "Khảo sát học viên" và "Giao diện giáo viên",
  * header tên admin + ThemeToggle + nút đăng xuất. */
 export function AdminShell() {
 	const { admin } = useRouteContext({ from: "/_auth" });

@@ -1,0 +1,150 @@
+import type {
+	OrgMergeAction,
+	OrgMergePhase,
+	OrgMergeState,
+} from "@teacher-os/api/org-merge-contracts";
+import { formatFeedbackTime } from "@teacher-os/ui/components/feedback/feedback-ui-utils";
+
+/** Một lượt đang chạy cần chừng này để có kết quả; bấm lại sớm hơn là chen ngang. */
+const RUNNING_GRACE_MS = 60_000;
+
+type Tone = "ok" | "warn" | "danger" | "muted";
+
+export interface PhaseView {
+	tone: Tone;
+	chip: string;
+	/** Chuyện gì đã xảy ra. */
+	happened: string;
+	/** Việc cần làm tiếp; `null` khi không còn việc gì. */
+	next: string | null;
+}
+
+const PHASES: Record<OrgMergePhase, PhaseView> = {
+	checked: {
+		tone: "muted",
+		chip: "Đã xem trước",
+		happened: "Đã xem trước và gộp được. Chưa có dữ liệu nào thay đổi.",
+		next: "Xem lại kết quả rồi xác nhận, hoặc hủy nếu không gộp nữa.",
+	},
+	"check-expired": {
+		tone: "muted",
+		chip: "Cần xem trước lại",
+		happened: "Kết quả xem trước đã quá 15 phút. Chưa có dữ liệu nào thay đổi.",
+		next: "Xem trước lại để có số liệu mới, hoặc hủy nếu không gộp nữa.",
+	},
+	interrupted: {
+		tone: "danger",
+		chip: "Đang gộp hoặc bị dừng",
+		happened:
+			"Lượt gộp đang chạy, hoặc đã dừng trước khi chuyển dữ liệu. Chưa thấy dữ liệu nào thay đổi.",
+		next: "Chờ một phút. Nếu dòng này vẫn còn, bấm Gộp tiếp hoặc Hủy lần gộp. Cả hai đều an toàn.",
+	},
+	settling: {
+		tone: "danger",
+		chip: "Đang chờ đối chiếu",
+		happened: "Dữ liệu đã chuyển sang trung tâm, chưa đối chiếu.",
+		next: "Hết giờ chờ, bấm Hoàn tất để đối chiếu và mở khóa cho giáo viên.",
+	},
+	"to-verify": {
+		tone: "danger",
+		chip: "Cần hoàn tất",
+		happened: "Dữ liệu đã chuyển sang trung tâm, chưa đối chiếu.",
+		next: "Bấm Hoàn tất ngay để đối chiếu và mở khóa cho giáo viên.",
+	},
+	merged: {
+		tone: "ok",
+		chip: "Đã gộp",
+		happened: "Đã đối chiếu xong. Giáo viên lưu lại được bình thường.",
+		next: null,
+	},
+	"undo-interrupted": {
+		tone: "danger",
+		chip: "Đang hoàn tác hoặc bị dừng",
+		happened:
+			"Lượt hoàn tác đang chạy, hoặc đã dừng trước khi trả dữ liệu. Dữ liệu vẫn ở trung tâm.",
+		next: "Chờ một phút. Nếu dòng này vẫn còn, kiểm tra lại để hoàn tác tiếp, hoặc bấm Thôi hoàn tác để giữ bản đã gộp.",
+	},
+	"undo-settling": {
+		tone: "danger",
+		chip: "Đang chờ đối chiếu",
+		happened: "Dữ liệu đã trả về nơi cũ, chưa đối chiếu.",
+		next: "Hết giờ chờ, bấm Hoàn tất để đối chiếu và mở khóa cho giáo viên.",
+	},
+	"undo-to-verify": {
+		tone: "danger",
+		chip: "Cần hoàn tất",
+		happened: "Dữ liệu đã trả về nơi cũ, chưa đối chiếu.",
+		next: "Bấm Hoàn tất ngay để đối chiếu và mở khóa cho giáo viên.",
+	},
+	undone: {
+		tone: "muted",
+		chip: "Đã hoàn tác",
+		happened: "Dữ liệu đã trở về không gian riêng của giáo viên.",
+		next: null,
+	},
+	cancelled: {
+		tone: "muted",
+		chip: "Đã hủy",
+		happened: "Đã hủy trước khi có dữ liệu nào thay đổi.",
+		next: null,
+	},
+};
+
+export const phaseView = (phase: OrgMergePhase): PhaseView => PHASES[phase];
+
+/** Lần gộp đã khép lại, chỉ còn để xem lại. */
+export const isPastMerge = ({ phase }: OrgMergeState): boolean =>
+	phase === "cancelled" || phase === "undone";
+
+export interface MergeWait {
+	until: number;
+	/** Đã tới giờ theo máy này nhưng máy chủ chưa mở bước tiếp. */
+	due: boolean;
+	label: string;
+}
+
+/** Đang phải chờ gì; `null` khi các bước trong `actions` bấm được ngay. */
+export function mergeWait(merge: OrgMergeState, now: number): MergeWait | null {
+	if (merge.phase === "settling" || merge.phase === "undo-settling") {
+		const until = Date.parse(merge.continueAt ?? "");
+		if (Number.isNaN(until)) return null;
+		return {
+			until,
+			due: now >= until,
+			label: `Hoàn tất được từ ${formatFeedbackTime(merge.continueAt)}`,
+		};
+	}
+	if (merge.phase === "interrupted" || merge.phase === "undo-interrupted") {
+		const until = Date.parse(merge.lockedAt ?? "") + RUNNING_GRACE_MS;
+		if (Number.isNaN(until) || now >= until) return null;
+		return {
+			until,
+			due: false,
+			label: `Bấm tiếp được từ ${formatFeedbackTime(new Date(until).toISOString())}`,
+		};
+	}
+	return null;
+}
+
+export function formatCountdown(ms: number): string {
+	const seconds = Math.max(0, Math.ceil(ms / 1_000));
+	return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+export function actionLabel(
+	action: Exclude<OrgMergeAction, "undo">,
+	phase: OrgMergePhase,
+): string {
+	switch (action) {
+		case "apply":
+			return "Gộp tiếp";
+		case "finish":
+			return "Hoàn tất";
+		case "cancel":
+			return phase === "undo-interrupted" ? "Thôi hoàn tác" : "Hủy lần gộp";
+		case "undo-check":
+			return phase === "undo-interrupted"
+				? "Kiểm tra lại để hoàn tác"
+				: "Hoàn tác";
+	}
+}

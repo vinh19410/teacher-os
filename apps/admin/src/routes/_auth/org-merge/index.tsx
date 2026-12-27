@@ -1,0 +1,153 @@
+import { createFileRoute } from "@tanstack/react-router";
+import type { OrgMergeState } from "@teacher-os/api/org-merge-contracts";
+import { Button } from "@teacher-os/ui/components/web-kit/button";
+import { Card } from "@teacher-os/ui/components/web-kit/card";
+import { ArrowLeft, Merge, Plus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { QuerySection } from "@/components/centers/center-ui";
+import { MergeCard } from "@/components/org-merge/merge-card";
+import { ProblemPanel } from "@/components/org-merge/merge-details";
+import { isPastMerge } from "@/components/org-merge/merge-phase";
+import { NewMerge } from "@/components/org-merge/new-merge";
+import { useMergeControl } from "@/components/org-merge/use-merge-control";
+
+/** Địa chỉ không mang mã nào: lần gộp đang mở chỉ nằm trong trang. */
+export const Route = createFileRoute("/_auth/org-merge/")({
+	component: AdminOrgMergeRoute,
+});
+
+export function AdminOrgMergeRoute() {
+	const control = useMergeControl();
+	const [preparing, setPreparing] = useState<{
+		initial: OrgMergeState | null;
+	} | null>(null);
+	const headingRef = useRef<HTMLHeadingElement>(null);
+	const { merges, problem } = control;
+	const locked = merges.find((merge) => merge.teacherLocked);
+	const open = merges.filter((merge) => !isPastMerge(merge));
+	const past = merges.filter(isPastMerge);
+
+	// Đổi giữa danh sách và phần chuẩn bị thì phần vừa bấm biến mất, nên đưa tiêu
+	// điểm về đầu trang thay vì để nó rơi ra ngoài.
+	const shown = useRef(preparing);
+	useEffect(() => {
+		if (shown.current === preparing) return;
+		shown.current = preparing;
+		headingRef.current?.focus();
+	}, [preparing]);
+
+	const card = (merge: OrgMergeState) => (
+		<li key={merge.batchId}>
+			<MergeCard
+				merge={merge}
+				control={control}
+				onRecheck={(initial) => {
+					control.clearProblem();
+					setPreparing({ initial });
+				}}
+			/>
+		</li>
+	);
+	const inCard =
+		problem !== null &&
+		open.some((merge) => merge.batchId === problem.batchId) &&
+		problem.code !== "ANOTHER_RUN_ACTIVE";
+
+	return (
+		<div className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-4 md:p-6">
+			<div className="flex flex-wrap items-start justify-between gap-3">
+				<div className="min-w-0 flex-1 basis-72">
+					<h1
+						ref={headingRef}
+						tabIndex={-1}
+						className="font-semibold text-xl tracking-tight outline-none"
+					>
+						{preparing ? "Gộp một giáo viên" : "Gộp trung tâm"}
+					</h1>
+					<p className="mt-1 text-muted-foreground text-sm">
+						Chuyển lớp, học viên và học liệu từ không gian riêng của một giáo
+						viên vào một trung tâm. Hoàn tác được sau khi gộp.
+					</p>
+				</div>
+				{preparing ? (
+					<Button
+						variant="outline"
+						disabled={control.running !== null}
+						onClick={() => {
+							control.clearProblem();
+							setPreparing(null);
+						}}
+					>
+						<ArrowLeft aria-hidden="true" />
+						Danh sách
+					</Button>
+				) : (
+					<Button
+						disabled={!control.query.data || locked !== undefined}
+						aria-describedby={locked ? "merge-busy-note" : undefined}
+						onClick={() => {
+							control.clearProblem();
+							setPreparing({ initial: null });
+						}}
+					>
+						<Plus aria-hidden="true" />
+						Gộp một giáo viên
+					</Button>
+				)}
+			</div>
+
+			{preparing ? (
+				<NewMerge
+					initial={preparing.initial}
+					control={control}
+					onClose={() => setPreparing(null)}
+				/>
+			) : (
+				<QuerySection
+					query={control.query}
+					loadingText="Đang tải các lần gộp…"
+					errorText="Không tải được danh sách các lần gộp."
+				>
+					{() => (
+						<>
+							{locked && (
+								<p id="merge-busy-note" className="text-sm">
+									Làm nốt lần đang dở bên dưới trước khi gộp giáo viên khác.
+								</p>
+							)}
+							{problem && !inCard && (
+								<ProblemPanel problem={problem} control={control} />
+							)}
+							{open.length === 0 ? (
+								<Card className="flex flex-col items-center gap-3 p-8 text-center">
+									<span className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+										<Merge aria-hidden="true" className="size-5" />
+									</span>
+									<div className="max-w-md">
+										<p className="font-medium text-sm">
+											Chưa có giáo viên nào được gộp
+										</p>
+										<p className="mt-1 text-muted-foreground text-sm">
+											Bắt đầu bằng xem trước. Bước đó chỉ đếm dữ liệu, không
+											thay đổi gì.
+										</p>
+									</div>
+								</Card>
+							) : (
+								<ul className="flex flex-col gap-4">{open.map(card)}</ul>
+							)}
+							{past.length > 0 && (
+								<details>
+									<summary className="w-fit cursor-pointer rounded-sm text-muted-foreground text-sm underline-offset-4 outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]">
+										Đã hủy hoặc đã hoàn tác ({past.length})
+									</summary>
+									<ul className="mt-4 flex flex-col gap-4">{past.map(card)}</ul>
+								</details>
+							)}
+						</>
+					)}
+				</QuerySection>
+			)}
+		</div>
+	);
+}

@@ -1,0 +1,794 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	ORG_MERGE_BLOCKER_CODES,
+	ORG_MERGE_BLOCKER_MESSAGES,
+	ORG_MERGE_PHASES,
+	ORG_MERGE_STEP_MESSAGES,
+	ORG_MERGE_UNDO_CODES,
+	type OrgMergeDryRun,
+	type OrgMergeState,
+	type OrgMergeStepErrorCode,
+	type OrgMergeStudentPairCandidate,
+	type OrgMergeUndoReport,
+	orgMergeNoticesSchema,
+} from "@teacher-os/api/org-merge-contracts";
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+(
+	globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+vi.mock("@tanstack/react-router", () => ({
+	createFileRoute: () => (options: unknown) => options,
+	Link: ({ to, children }: { to: string; children?: ReactNode }) => (
+		<a href={to}>{children}</a>
+	),
+}));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+import {
+	BLOCKER_SOLUTIONS,
+	NOTICE_TEXTS,
+	UNDO_SOLUTIONS,
+} from "@/components/org-merge/merge-texts";
+import { mergePollInterval } from "@/lib/repos/org-merge";
+import { AdminOrgMergeRoute } from ".";
+
+const MINUTE = 60_000;
+const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+
+function mergeState(patch: Partial<OrgMergeState> = {}): OrgMergeState {
+	return {
+		batchId: "batch-secret-1",
+		sourceOrgId: "org-secret-source",
+		sourceName: "Không gian của Cô Một",
+		targetOrgId: "org-secret-target",
+		targetName: "Trung tâm Mới",
+		teacherName: "Cô Một",
+		phase: "checked",
+		actions: ["apply", "cancel"],
+		teacherLocked: false,
+		lockedAt: null,
+		continueAt: null,
+		check: { checkId: "check-secret-1", expiresAt: at(14 * MINUTE) },
+		createdAt: at(-MINUTE),
+		appliedAt: null,
+		verifiedAt: null,
+		rolledBackAt: null,
+		...patch,
+	};
+}
+
+const settling = (patch: Partial<OrgMergeState> = {}) =>
+	mergeState({
+		phase: "settling",
+		actions: ["undo-check"],
+		teacherLocked: true,
+		lockedAt: at(-MINUTE),
+		appliedAt: at(-MINUTE),
+		continueAt: at(4.5 * MINUTE),
+		check: null,
+		...patch,
+	});
+
+const toVerify = () =>
+	settling({ phase: "to-verify", actions: ["finish", "undo-check"] });
+const merged = (patch: Partial<OrgMergeState> = {}) =>
+	settling({
+		phase: "merged",
+		actions: ["undo-check"],
+		teacherLocked: false,
+		lockedAt: null,
+		verifiedAt: at(0),
+		...patch,
+	});
+
+const noNotices = Object.fromEntries(
+	Object.keys(orgMergeNoticesSchema.shape).map((key) => [key, 0]),
+) as OrgMergeDryRun["notices"];
+
+function dryRun(patch: Partial<OrgMergeDryRun> = {}): OrgMergeDryRun {
+	return {
+		ready: true,
+		blockers: [],
+		notices: { ...noNotices, activeMcpTokens: 1, privatePrompts: 7 },
+		tables: [
+			{ table: "class", moves: 3, stays: 0 },
+			{ table: "student", moves: 24, stays: 2 },
+			{ table: "lesson", moves: 1200, stays: 0 },
+			{ table: "credit_wallet", moves: 0, stays: 1 },
+		],
+		collisions: [],
+		references: [],
+		probes: { tables: 1, uniqueKeys: 1, references: 1 },
+		cost: {
+			statements: 1,
+			totalParameters: 1,
+			maxParametersPerStatement: 1,
+			maxStatementBytes: 1,
+			ledgerRows: 1,
+			estimatedRowsWritten: 1,
+		},
+		...patch,
+	};
+}
+
+const undoReport = (
+	patch: Partial<OrgMergeUndoReport> = {},
+): OrgMergeUndoReport => ({
+	batchId: "batch-secret-1",
+	state: "clean",
+	reasons: [],
+	links: [],
+	newRows: 12,
+	copies: 0,
+	creditsNotReturned: 0,
+	oldAccountTransactions: 0,
+	oldAccountAmount: 0,
+	...patch,
+});
+
+const pair = (
+	patch: Partial<OrgMergeStudentPairCandidate> = {},
+): OrgMergeStudentPairCandidate => ({
+	sourceStudentId: "student-secret-a",
+	sourceName: "Học viên A",
+	sourceEmail: "a@test.local",
+	targetStudentId: "student-secret-b",
+	targetName: "Học viên A (trung tâm)",
+	targetEmail: "a@test.local",
+	required: true,
+	...patch,
+});
+
+interface Reply {
+	status: number;
+	body: unknown;
+}
+
+let container: HTMLDivElement;
+let root: Root;
+let client: QueryClient;
+let merges: OrgMergeState[];
+let readsFail: boolean;
+let reads: number;
+let writeReplies: Array<() => Reply | Promise<Reply>>;
+let writes: Array<{ path: string; body: unknown }>;
+let urls: string[];
+
+beforeEach(() => {
+	container = document.createElement("div");
+	document.body.appendChild(container);
+	root = createRoot(container);
+	client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	merges = [];
+	readsFail = false;
+	reads = 0;
+	writeReplies = [];
+	writes = [];
+	urls = [];
+	vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+		const url = String(input);
+		urls.push(url);
+		if (!init?.method) {
+			if (readsFail) throw new TypeError("offline");
+			if (url.endsWith("/api/admin/centers")) {
+				return new Response(
+					JSON.stringify({
+						centers: [
+							{
+								orgId: "org-secret-target",
+								displayName: "Trung tâm Mới",
+								status: "active",
+								classCount: 0,
+								studentCount: 0,
+							},
+							{
+								orgId: "org-paused",
+								displayName: "Trung tâm Nghỉ",
+								status: "inactive",
+								classCount: 0,
+								studentCount: 0,
+							},
+						],
+					}),
+				);
+			}
+			if (url.endsWith("/sources")) {
+				return new Response(
+					JSON.stringify({
+						sources: [
+							{
+								orgId: "org-secret-source",
+								name: "Không gian của Cô Một",
+								teacherName: "Cô Một",
+								teacherEmail: "one@test.local",
+								classCount: 3,
+								studentCount: 24,
+							},
+						],
+					}),
+				);
+			}
+			reads += 1;
+			return new Response(JSON.stringify({ merges }));
+		}
+		writes.push({
+			path: url.split("/api/admin/org-merge/")[1] ?? "",
+			body: JSON.parse(String(init.body)),
+		});
+		const next = writeReplies.shift();
+		if (!next) throw new Error(`unexpected write ${url}`);
+		const reply = await next();
+		return new Response(JSON.stringify(reply.body), { status: reply.status });
+	});
+});
+
+afterEach(() => {
+	act(() => root.unmount());
+	client.clear();
+	container.remove();
+	vi.restoreAllMocks();
+	vi.clearAllMocks();
+});
+
+function renderPage() {
+	act(() => {
+		root.render(
+			<QueryClientProvider client={client}>
+				<AdminOrgMergeRoute />
+			</QueryClientProvider>,
+		);
+	});
+}
+
+const dialog = () =>
+	document.querySelector('[role="dialog"]') as HTMLElement | null;
+const buttons = (scope: ParentNode = container) =>
+	[...scope.querySelectorAll("button")].filter((el) => !el.closest("details"));
+function button(name: string, scope: ParentNode | null = container) {
+	const found = buttons(scope ?? container).find(
+		(el) => el.textContent === name,
+	);
+	if (!found) {
+		throw new Error(
+			`no button ${name} in ${buttons(scope ?? container).map((el) => el.textContent)}`,
+		);
+	}
+	return found;
+}
+const click = (name: string, scope?: ParentNode | null) =>
+	act(async () => button(name, scope).click());
+const seen = (text: string | RegExp) =>
+	vi.waitFor(() => expect(container.textContent).toMatch(text));
+const cardOf = (testId: string) =>
+	container.querySelector(`[data-testid="${testId}"]`) as HTMLElement;
+
+const ok =
+	(state: OrgMergeState, extra: object = {}) =>
+	() => {
+		merges = [state, ...merges.filter((m) => m.batchId !== state.batchId)];
+		return { status: 200, body: { state, ...extra } };
+	};
+const refuse =
+	(
+		code: OrgMergeStepErrorCode,
+		state: OrgMergeState | null,
+		extra: object = {},
+	) =>
+	(): Reply => {
+		if (state) {
+			merges = [state, ...merges.filter((m) => m.batchId !== state.batchId)];
+		}
+		return {
+			status: code === "MERGE_NOT_FOUND" ? 404 : 409,
+			body: { error: ORG_MERGE_STEP_MESSAGES[code], code, state, ...extra },
+		};
+	};
+/** Máy chủ đã làm xong nhưng câu trả lời không về tới trình duyệt. */
+const lost = (state: OrgMergeState | null) => (): Reply => {
+	if (state) merges = [state];
+	throw new TypeError("offline");
+};
+
+/** Chọn giáo viên, trung tâm rồi xem trước. */
+async function openAndCheck() {
+	renderPage();
+	await vi.waitFor(() =>
+		expect(button("Gộp một giáo viên").disabled).toBe(false),
+	);
+	await click("Gộp một giáo viên");
+	await seen("one@test.local");
+	await vi.waitFor(() =>
+		expect(container.querySelector("select")).toBeTruthy(),
+	);
+	await act(async () => {
+		container.querySelector<HTMLInputElement>('input[type="radio"]')?.click();
+	});
+	const select = container.querySelector("select") as HTMLSelectElement;
+	await act(async () => {
+		Object.getOwnPropertyDescriptor(
+			HTMLSelectElement.prototype,
+			"value",
+		)?.set?.call(select, "org-secret-target");
+		select.dispatchEvent(new Event("change", { bubbles: true }));
+	});
+	await click("Xem trước");
+	await seen("Kết quả xem trước");
+}
+
+const planned = (
+	studentPairs: OrgMergeStudentPairCandidate[] = [],
+	report = dryRun(),
+) => ok(mergeState(), { report, studentPairs });
+const blocked =
+	(report: OrgMergeDryRun, studentPairs: OrgMergeStudentPairCandidate[] = []) =>
+	() => ({ status: 200, body: { report, studentPairs, state: null } });
+
+describe("merge list", () => {
+	it("puts the locked teacher first and says since when, what next and from when", async () => {
+		merges = [settling(), merged({ batchId: "other", teacherName: "Cô Hai" })];
+		renderPage();
+		await seen("Cô Một đang chỉ xem được, không lưu được gì");
+		const [first, second] = container.querySelectorAll("li[class], ul > li");
+		expect(first?.textContent).toContain("Cô Một");
+		expect(second?.textContent).toContain("Cô Hai");
+		const card = cardOf("locked-merge");
+		expect(card.textContent).toMatch(/Từ \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}/);
+		expect(card.textContent).toContain("Khóa không tự mở");
+		expect(card.textContent).toContain("Việc tiếp theo: Hết giờ chờ");
+		expect(card.textContent).toMatch(/Hoàn tất được từ \d{2}:\d{2}/);
+		expect(cardOf("merge-countdown").textContent).toMatch(/^4:\d{2}$/);
+		expect(button("Hoàn tất", card).disabled).toBe(true);
+		expect(button("Gộp một giáo viên").disabled).toBe(true);
+	});
+
+	it("offers only the steps the server allows in every phase", async () => {
+		const labels = {
+			apply: "Gộp tiếp",
+			finish: "Hoàn tất",
+			"undo-check": /Hoàn tác|Kiểm tra lại để hoàn tác/,
+			cancel: /Hủy lần gộp|Thôi hoàn tác/,
+		} as const;
+		for (const phase of ORG_MERGE_PHASES) {
+			for (const actions of [
+				[],
+				["apply", "cancel"],
+				["finish", "undo-check", "undo"],
+			] as OrgMergeState["actions"][]) {
+				merges = [mergeState({ phase, actions, lockedAt: at(-5 * MINUTE) })];
+				client.clear();
+				act(() => root.unmount());
+				root = createRoot(container);
+				renderPage();
+				await seen("Cô Một");
+				const names = [
+					...container.querySelectorAll<HTMLButtonElement>(
+						'[data-testid="merge-card"] button:enabled',
+					),
+				].map((el) => el.textContent ?? "");
+				for (const [action, label] of Object.entries(labels)) {
+					if (names.some((name) => name.match(label))) {
+						expect(actions, `${phase} shows ${label}`).toContain(action);
+					}
+				}
+			}
+		}
+	});
+
+	it("keeps the steps of a running merge shut for one minute", async () => {
+		merges = [
+			settling({
+				phase: "interrupted",
+				actions: ["apply", "cancel"],
+				lockedAt: at(-20_000),
+				appliedAt: null,
+				continueAt: null,
+			}),
+		];
+		renderPage();
+		await seen("Bấm tiếp được từ");
+		expect(button("Gộp tiếp").disabled).toBe(true);
+		expect(button("Hủy lần gộp").disabled).toBe(true);
+
+		merges = [{ ...(merges[0] as OrgMergeState), lockedAt: at(-2 * MINUTE) }];
+		await act(async () => void (await client.refetchQueries()));
+		await vi.waitFor(() => expect(button("Gộp tiếp").disabled).toBe(false));
+		await click("Hủy lần gộp");
+		expect(dialog()?.textContent).toContain("lưu lại được ngay");
+		writeReplies = [ok(mergeState({ phase: "cancelled", actions: [] }))];
+		await click("Hủy lần gộp", dialog());
+		await seen("Đã hủy hoặc đã hoàn tác (1)");
+		expect(writes).toEqual([
+			{ path: "cancel", body: { batchId: "batch-secret-1" } },
+		]);
+	});
+
+	it("finishes once when pressed twice, then releases the page", async () => {
+		merges = [toVerify()];
+		writeReplies = [ok(merged())];
+		renderPage();
+		await seen("Bấm Hoàn tất ngay");
+		await act(async () => {
+			const finish = button("Hoàn tất");
+			finish.click();
+			finish.click();
+		});
+		await seen("Đã đối chiếu xong");
+		expect(writes).toEqual([
+			{ path: "finish", body: { batchId: "batch-secret-1" } },
+		]);
+		expect(toast.success).toHaveBeenCalledWith(
+			"Đã gộp xong và mở khóa cho giáo viên.",
+		);
+		expect(cardOf("locked-merge")).toBeNull();
+		expect(button("Gộp một giáo viên").disabled).toBe(false);
+	});
+
+	it("shows what differs and keeps the lock when the comparison fails", async () => {
+		merges = [toVerify()];
+		writeReplies = [
+			refuse("VERIFICATION_FAILED", toVerify(), {
+				differences: [{ check: "misplaced:invoice", rows: 3 }],
+			}),
+		];
+		renderPage();
+		await seen("Bấm Hoàn tất ngay");
+		await click("Hoàn tất");
+		await seen(ORG_MERGE_STEP_MESSAGES.VERIFICATION_FAILED);
+		const problem = cardOf("merge-problem");
+		expect(problem.textContent).toContain("Nằm sai nơi: Hóa đơn");
+		expect(problem.textContent).toContain("misplaced:invoice");
+		expect(cardOf("locked-merge").contains(problem)).toBe(true);
+		expect(button("Hoàn tất").disabled).toBe(false);
+	});
+
+	it("asks the server again soon after the waiting time is over", () => {
+		const now = Date.now();
+		expect(mergePollInterval(undefined, now)).toBe(false);
+		expect(mergePollInterval([merged()], now)).toBe(false);
+		expect(mergePollInterval([toVerify()], now)).toBe(15_000);
+		expect(mergePollInterval([settling()], now)).toBe(15_000);
+		expect(
+			mergePollInterval([settling({ continueAt: at(3_000) })], now),
+		).toBeLessThanOrEqual(3_100);
+		expect(
+			mergePollInterval([settling({ continueAt: at(-MINUTE) })], now),
+		).toBe(5_000);
+	});
+});
+
+describe("new merge", () => {
+	it("explains every blocker and offers no way to go on", async () => {
+		writeReplies = [
+			blocked(
+				dryRun({
+					ready: false,
+					blockers: [
+						{ code: "TARGET_BANK_NOT_LINKED", count: 1 },
+						{ code: "LINKED_WITH_CENTER", count: 4 },
+					],
+					references: [
+						{
+							column: "class.syllabus_id",
+							leftBehind: 0,
+							pointsAcross: 0,
+							intoCenter: 4,
+							fromCenter: 0,
+							foreign: 0,
+						},
+					],
+				}),
+			),
+		];
+		await openAndCheck();
+		expect(writes).toEqual([
+			{
+				path: "dry-run",
+				body: {
+					sourceOrgId: "org-secret-source",
+					targetOrgId: "org-secret-target",
+					studentPairs: [],
+				},
+			},
+		]);
+		const plan = cardOf("merge-plan");
+		expect(plan.textContent).toContain("Chưa gộp được, còn 2 việc");
+		expect(plan.textContent).toContain(
+			ORG_MERGE_BLOCKER_MESSAGES.TARGET_BANK_NOT_LINKED,
+		);
+		expect(plan.textContent).toContain(
+			BLOCKER_SOLUTIONS.TARGET_BANK_NOT_LINKED,
+		);
+		expect(plan.textContent).toContain("class.syllabus_id");
+		expect(() => button("Gộp vào trung tâm…")).toThrow();
+	});
+
+	it("makes the required pairs approved in a new check before merging", async () => {
+		const optional = pair({
+			sourceStudentId: "student-secret-c",
+			sourceName: "Học viên C",
+			sourceEmail: "",
+			required: false,
+		});
+		writeReplies = [
+			blocked(
+				dryRun({
+					ready: false,
+					blockers: [{ code: "STUDENT_DUPLICATES_UNRESOLVED", count: 1 }],
+				}),
+				[pair(), optional],
+			),
+			planned([pair(), optional]),
+		];
+		await openAndCheck();
+		await seen("Bắt buộc ghép");
+		const boxes = container.querySelectorAll<HTMLInputElement>(
+			'[data-testid="merge-pairs"] input',
+		);
+		// Hai cặp cùng trỏ vào một hồ sơ ở trung tâm: chọn cặp sau thì bỏ cặp trước.
+		await act(async () => boxes[1]?.click());
+		await act(async () => boxes[0]?.click());
+		expect([...boxes].map((box) => box.checked)).toEqual([true, false]);
+		await seen("Danh sách cặp đã duyệt vừa đổi");
+		await click("Xem trước lại", cardOf("merge-plan"));
+		await seen("Gộp được");
+		expect(writes[1]?.body).toMatchObject({
+			studentPairs: [
+				{
+					sourceStudentId: "student-secret-a",
+					targetStudentId: "student-secret-b",
+				},
+			],
+		});
+		expect(button("Gộp vào trung tâm…").disabled).toBe(false);
+
+		await act(async () =>
+			container
+				.querySelector<HTMLInputElement>('[data-testid="merge-pairs"] input')
+				?.click(),
+		);
+		await seen("Còn 1 cặp bắt buộc chưa duyệt");
+		expect(() => button("Gộp vào trung tâm…")).toThrow();
+	});
+
+	it("says what moves and what changes for the teacher, then merges once", async () => {
+		writeReplies = [planned(), ok(settling())];
+		await openAndCheck();
+		const plan = cardOf("merge-plan");
+		expect(plan.textContent).toMatch(/3Lớp học|Lớp học3/);
+		expect(plan.textContent).toContain("2 ở lại");
+		expect(plan.textContent).toContain("1.200 dòng dữ liệu đi kèm");
+		expect(plan.textContent).toContain("7 đề bài giữ riêng cho giáo viên.");
+		expect(plan.textContent).toMatch(/Kết quả này dùng được tới \d{2}:\d{2}/);
+
+		await click("Gộp vào trung tâm…");
+		const text = dialog()?.textContent ?? "";
+		expect(text).toContain("Gộp Cô Một vào Trung tâm Mới?");
+		expect(text).toMatch(/không lưu được.*ít nhất khoảng 6 phút/);
+		expect(text).toContain("giáo viên đứng lớp");
+		expect(text).toContain("tài khoản của trung tâm");
+		expect(text).toContain("MCP) bị tắt");
+		await act(async () => {
+			const confirm = button("Gộp vào trung tâm", dialog());
+			confirm.click();
+			confirm.click();
+		});
+		await seen("Cô Một đang chỉ xem được");
+		expect(dialog()).toBeNull();
+		expect(writes.slice(1)).toEqual([
+			{ path: "apply", body: { batchId: "batch-secret-1" } },
+		]);
+		expect(document.activeElement?.textContent).toBe("Gộp trung tâm");
+	});
+
+	it("reads the state again after a lost answer instead of repeating the merge", async () => {
+		writeReplies = [planned(), lost(settling())];
+		await openAndCheck();
+		await click("Gộp vào trung tâm…");
+		await click("Gộp vào trung tâm", dialog());
+		await seen("Trạng thái đang hiện vừa được đọc lại từ máy chủ");
+		await seen("Cô Một đang chỉ xem được");
+		expect(writes.map((w) => w.path)).toEqual(["dry-run", "apply"]);
+	});
+
+	it("shuts every step until the state could be read again", async () => {
+		merges = [toVerify()];
+		renderPage();
+		await seen("Bấm Hoàn tất ngay");
+		writeReplies = [
+			() => {
+				readsFail = true;
+				merges = [merged()];
+				throw new TypeError("offline");
+			},
+		];
+		await click("Hoàn tất");
+		await seen("cũng chưa đọc lại được trạng thái");
+		expect(button("Hoàn tất").disabled).toBe(true);
+		expect(button("Hoàn tác").disabled).toBe(true);
+		readsFail = false;
+		await click("Tải lại trạng thái");
+		await seen("Đã đối chiếu xong");
+		expect(button("Hoàn tác").disabled).toBe(false);
+		expect(writes).toHaveLength(1);
+	});
+
+	it.each(["DATA_CHANGED", "CHECK_EXPIRED"] as const)(
+		"stays on the plan and asks for a new check after %s",
+		async (code) => {
+			writeReplies = [
+				planned(),
+				refuse(code, mergeState({ phase: "check-expired", actions: [] })),
+				planned(),
+			];
+			await openAndCheck();
+			await click("Gộp vào trung tâm…");
+			await click("Gộp vào trung tâm", dialog());
+			await seen(ORG_MERGE_STEP_MESSAGES[code]);
+			expect(() => button("Gộp vào trung tâm…")).toThrow();
+			await click("Xem trước lại", cardOf("merge-plan"));
+			await vi.waitFor(() =>
+				expect(button("Gộp vào trung tâm…").disabled).toBe(false),
+			);
+			expect(container.textContent).not.toContain(
+				ORG_MERGE_STEP_MESSAGES[code],
+			);
+		},
+	);
+
+	it("shows the new blockers when the data stopped being ready", async () => {
+		writeReplies = [
+			planned(),
+			refuse("BLOCKED", mergeState(), {
+				mergeReport: dryRun({
+					ready: false,
+					blockers: [{ code: "ATTEMPTS_ACTIVE", count: 2 }],
+				}),
+			}),
+		];
+		await openAndCheck();
+		await click("Gộp vào trung tâm…");
+		await click("Gộp vào trung tâm", dialog());
+		await seen(BLOCKER_SOLUTIONS.ATTEMPTS_ACTIVE);
+		expect(
+			container.querySelectorAll('[data-testid="merge-blockers"]'),
+		).toHaveLength(1);
+		expect(() => button("Gộp vào trung tâm…")).toThrow();
+	});
+
+	it("leads to the unfinished merge when another run holds the lock", async () => {
+		const other = settling({ batchId: "batch-other", teacherName: "Cô Hai" });
+		writeReplies = [
+			planned(),
+			() => {
+				merges = [other, mergeState()];
+				return refuse("ANOTHER_RUN_ACTIVE", null)();
+			},
+		];
+		await openAndCheck();
+		await click("Gộp vào trung tâm…");
+		await click("Gộp vào trung tâm", dialog());
+		await seen(ORG_MERGE_STEP_MESSAGES.ANOTHER_RUN_ACTIVE);
+		await seen("Cô Hai đang chỉ xem được");
+	});
+
+	it("reopens an earlier check with fresh numbers before asking", async () => {
+		merges = [mergeState()];
+		writeReplies = [planned()];
+		renderPage();
+		await seen("Đã xem trước và gộp được");
+		await click("Xem trước lại");
+		await seen("Kết quả xem trước");
+		expect(writes.map((w) => w.path)).toEqual(["dry-run"]);
+		expect(button("Gộp vào trung tâm…").disabled).toBe(false);
+	});
+});
+
+describe("taking a merge back", () => {
+	it("lists what must be solved first", async () => {
+		merges = [merged()];
+		writeReplies = [
+			ok(merged(), {
+				report: undoReport({
+					state: "manual",
+					reasons: [
+						{ code: "CLASS_HAS_OTHER_TEACHER", count: 1 },
+						{ code: "ATTEMPTS_ACTIVE", count: 1 },
+					],
+					links: [{ reference: "lesson.class_id", rows: 2 }],
+				}),
+			}),
+		];
+		renderPage();
+		await seen("Đã đối chiếu xong");
+		await click("Hoàn tác");
+		await vi.waitFor(() =>
+			expect(dialog()?.textContent).toContain("Chưa hoàn tác được"),
+		);
+		expect(dialog()?.textContent).toContain(
+			UNDO_SOLUTIONS.CLASS_HAS_OTHER_TEACHER,
+		);
+		expect(dialog()?.textContent).toContain(BLOCKER_SOLUTIONS.ATTEMPTS_ACTIVE);
+		expect(dialog()?.textContent).toContain("lesson.class_id");
+		expect(() => button("Hoàn tác", dialog())).toThrow();
+	});
+
+	it("takes back exactly the check that was read, then waits and finishes", async () => {
+		const checked = merged({
+			actions: ["undo-check", "undo"],
+			check: { checkId: "check-secret-2", expiresAt: at(10 * MINUTE) },
+		});
+		merges = [merged()];
+		writeReplies = [
+			ok(checked, { report: undoReport({ creditsNotReturned: 5 }) }),
+			ok(settling({ phase: "undo-to-verify", actions: ["finish"] })),
+			ok(mergeState({ phase: "undone", actions: [], rolledBackAt: at(0) })),
+		];
+		renderPage();
+		await seen("Đã đối chiếu xong");
+		await click("Hoàn tác");
+		await vi.waitFor(() =>
+			expect(dialog()?.textContent).toContain("5 credit đã tiêu"),
+		);
+		expect(dialog()?.textContent).toContain("ít nhất khoảng 6 phút");
+		await click("Hoàn tác", dialog());
+		await seen("Dữ liệu đã trả về nơi cũ, chưa đối chiếu");
+		expect(() => button("Hoàn tác")).toThrow();
+		await click("Hoàn tất");
+		await seen("Đã hủy hoặc đã hoàn tác (1)");
+		expect(writes).toEqual([
+			{ path: "undo-check", body: { batchId: "batch-secret-1" } },
+			{
+				path: "undo",
+				body: { batchId: "batch-secret-1", checkId: "check-secret-2" },
+			},
+			{ path: "finish", body: { batchId: "batch-secret-1" } },
+		]);
+	});
+
+	it("asks for a new check instead of taking back with an old one", async () => {
+		merges = [merged()];
+		const old = merged({
+			actions: ["undo-check"],
+			check: { checkId: "old", expiresAt: at(-1_000) },
+		});
+		writeReplies = [ok(old, { report: undoReport() })];
+		renderPage();
+		await seen("Đã đối chiếu xong");
+		await click("Hoàn tác");
+		await vi.waitFor(() =>
+			expect(dialog()?.textContent).toContain("Kết quả kiểm tra này đã cũ"),
+		);
+		expect(() => button("Hoàn tác", dialog())).toThrow();
+	});
+});
+
+it("keeps ids out of the page and the addresses", async () => {
+	writeReplies = [planned([pair()]), ok(settling())];
+	await openAndCheck();
+	expect(container.textContent).not.toMatch(/secret/);
+	await click("Gộp vào trung tâm…");
+	await click("Gộp vào trung tâm", dialog());
+	await seen("Cô Một đang chỉ xem được");
+	expect(container.textContent).not.toMatch(/secret/);
+	expect(urls.join(" ")).not.toMatch(/secret/);
+	expect(window.location.href).not.toMatch(/secret/);
+	expect(reads).toBeGreaterThan(1);
+});
+
+it("has words for every reason and notice", () => {
+	for (const code of ORG_MERGE_BLOCKER_CODES) {
+		expect(BLOCKER_SOLUTIONS[code].length).toBeGreaterThan(10);
+	}
+	for (const code of ORG_MERGE_UNDO_CODES) {
+		expect(UNDO_SOLUTIONS[code].length).toBeGreaterThan(10);
+	}
+	for (const text of Object.values(NOTICE_TEXTS)) {
+		expect(text(3)).not.toContain("undefined");
+	}
+});
