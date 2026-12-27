@@ -62,7 +62,11 @@ import {
 } from "@/lib/assignment-test-draft-store";
 import { saveTestPreviewDraft } from "@/lib/assignment-test-preview-draft";
 import { canonicalJson } from "@/lib/canonical-json";
-import { isPrivateContent, useCanEditContent } from "@/lib/content-ownership";
+import {
+	isPrivateContent,
+	isSomeoneElsesPrivate,
+	useCanEditContent,
+} from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import type { AssignmentPrompt } from "@/lib/mock-data";
 import {
@@ -112,6 +116,9 @@ const overridesOf = (test: KernelAssignmentTestRow): Record<string, number> =>
 		),
 	);
 
+const COPIED_ON_CREATE =
+	"Đề riêng của giáo viên khác. Tạo bộ đề xong, bạn có bản sao của mình và sửa được trên bản đó.";
+
 export function TestBuilderShell({
 	mode,
 	test,
@@ -121,8 +128,17 @@ export function TestBuilderShell({
 }) {
 	const navigate = useNavigate();
 	const submit = useKernelFormSubmit();
-	const { data } = useData();
+	const { data, dataOutdated } = useData();
 	const canEditContent = useCanEditContent();
+	// Mỗi lần lưu thay cả bộ part: chưa có dữ liệu mới nhất mà lưu thì mất part.
+	const needsReload = mode === "edit" && dataOutdated;
+	const blocked = submit.submitBlocked || needsReload;
+	/** Bộ đề chưa có thì chưa có bản sao: sửa lúc này là sửa đề của người khác. */
+	const isCopiedOnCreate = useCallback(
+		(prompt: AssignmentPrompt) =>
+			mode === "create" && isSomeoneElsesPrivate(prompt),
+		[mode],
+	);
 	// Part soạn mới trong bộ đề dùng cùng lớp với bộ đề, để ai thấy bộ đề cũng
 	// thấy đủ part.
 	const authoringClass = useAuthoringClass(test?.ownership?.classId);
@@ -263,9 +279,11 @@ export function TestBuilderShell({
 					type: slot.prompt?.type ?? slot.prompt?.genre ?? "",
 					optionBank: slot.prompt?.optionBank ?? [],
 					questions: slot.prompt?.questions ?? [],
-					readOnly: slot.prompt ? !canEditContent(slot.prompt) : false,
+					readOnly: slot.prompt
+						? !canEditContent(slot.prompt) || isCopiedOnCreate(slot.prompt)
+						: false,
 				})),
-		[slotViews, assigned, canEditContent],
+		[slotViews, assigned, canEditContent, isCopiedOnCreate],
 	);
 
 	const collections = useMemo(
@@ -343,6 +361,12 @@ export function TestBuilderShell({
 	const pendingSaves = useRef(0);
 	/** Vừa tải lại sau một lần lưu không rõ kết quả: chỉ dữ liệu máy chủ là đúng. */
 	const [followServer, setFollowServer] = useState(false);
+	const [wasOutdated, setWasOutdated] = useState(needsReload);
+	if (wasOutdated !== needsReload) {
+		setWasOutdated(needsReload);
+		// Kể cả khi nơi khác tải lại: part trên màn hình vẫn là của dữ liệu cũ.
+		if (!needsReload) setFollowServer(true);
+	}
 
 	/**
 	 * Đổi sang đúng mã đang nằm trong bộ đề, kể cả ở đề đang mở để sửa: giữ mã cũ
@@ -826,13 +850,18 @@ export function TestBuilderShell({
 							qStart={slot.qStart}
 							count={slot.count}
 							// Chưa rõ lần lưu trước ra sao thì chưa biết đang sửa đề nào.
-							busy={submit.saving || submit.submitBlocked}
+							busy={submit.saving || blocked}
 							onPick={() => setPickerPart(slot.part)}
 							onCompose={() => openComposeNew(slot.part)}
 							onEdit={
 								slot.prompt && !canEditContent(slot.prompt)
 									? undefined
 									: () => openEditAssigned(slot.part)
+							}
+							editLockedReason={
+								slot.prompt && isCopiedOnCreate(slot.prompt)
+									? COPIED_ON_CREATE
+									: undefined
 							}
 							onRemove={() => handleRemoveSlot(slot.part)}
 						/>
@@ -845,7 +874,7 @@ export function TestBuilderShell({
 							slots={answerSlots}
 							keyText={answersKeyText}
 							onKeyTextChange={setAnswersKeyText}
-							busy={submit.saving}
+							busy={submit.saving || needsReload}
 							onPatchPart={patchAnswerKeyPart}
 						/>
 					</Card>
@@ -893,7 +922,10 @@ export function TestBuilderShell({
 								<Button
 									type="button"
 									disabled={
-										!composerCanSave || submit.saving || composerAudioUploading
+										!composerCanSave ||
+										submit.saving ||
+										needsReload ||
+										composerAudioUploading
 									}
 									onClick={() => void handleComposerSave()}
 								>
@@ -917,6 +949,23 @@ export function TestBuilderShell({
 							disabled={submit.saving}
 							className="mb-3"
 						/>
+					)}
+					{needsReload && !submit.notice && (
+						<div role="alert" className="mb-3 flex items-center gap-3">
+							<p className="flex-1 text-danger text-xs">
+								Chưa tải được dữ liệu mới nhất nên bộ đề có thể đang hiện thiếu
+								part. Hãy tải lại rồi mới sửa tiếp.
+							</p>
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								disabled={submit.saving}
+								onClick={() => void handleReconcile()}
+							>
+								Tải lại
+							</Button>
+						</div>
 					)}
 					{submit.error && (
 						<p role="alert" className="mb-2 text-destructive text-xs">
@@ -947,7 +996,7 @@ export function TestBuilderShell({
 							</Button>
 							<Button
 								type="submit"
-								disabled={!built.ok || submit.saving || submit.submitBlocked}
+								disabled={!built.ok || submit.saving || blocked}
 							>
 								{submit.saving
 									? "Đang lưu…"

@@ -24,11 +24,12 @@ Quy ước khi cập nhật:
 - **Học liệu riêng của giáo viên đứng lớp (`apps/web`, `apps/server`, `packages/api`, `packages/db`):** Self Study Plan, giáo trình mẫu và bộ từ vựng của giáo viên đứng lớp giờ là của riêng họ, như đề và tài liệu trước đây; đồng nghiệp không thấy. Họ nhân bản nội dung của trung tâm thành bản riêng rồi sửa, và có nhóm menu Học liệu ở `/teacher`. Chủ trung tâm thấy ai soạn nội dung nào và bấm Đưa vào kho chung để mọi giáo viên dùng được; đề hay tài liệu riêng nằm bên trong thì được nhắc đưa vào trước. Tài khoản giáo viên hiện có không thay đổi gì. (#1362)
 
 ### Changed
-- **Gắn đề riêng của đồng nghiệp vào bộ đề của mình (`apps/server`):** bộ đề nhận một bản sao đứng tên người gắn, thay vì dùng thẳng đề gốc. Đồng nghiệp sửa đề gốc sau đó thì bản sao không đổi theo. (#1362)
+- **Gắn đề riêng của đồng nghiệp vào bộ đề của mình (`apps/server`, `apps/web`):** bộ đề nhận một bản sao đứng tên người gắn, thay vì dùng thẳng đề gốc. Đồng nghiệp sửa đề gốc sau đó thì bản sao không đổi theo. Trong lúc soạn bộ đề mới, nút Chỉnh sửa của đề đó khóa cho tới khi bộ đề được tạo. (#1362)
 - **Khảo sát ở cổng quản trị nền tảng (`apps/admin`, `apps/server`):** `/platform/feedback` chỉ còn biểu mẫu dùng chung và khảo sát của các tổ chức chưa phải trung tâm; khảo sát của mỗi trung tâm do trung tâm đó quản lý. (#1362)
 - **Lưu dữ liệu khi tài khoản đang được chuyển (`apps/web`):** giáo viên được báo rõ là tạm thời chưa lưu được và nên thử lại sau ít phút. Nội dung đang nhập giữ nguyên trên trang; bản chấm đang soạn tự lưu lại khi chuyển xong. File tải lên quá lâu trong lúc đó cũng được báo như vậy, thay vì mất mà không ai biết. (#1362)
 
 ### Fixed
+- **Mất part khi mạng lỗi ngay sau khi tạo bộ đề (`apps/web`):** trang sửa có thể mở ra với các part trống dù part đã được lưu, và lần lưu tiếp theo xóa mất chúng. Nay trang khóa việc lưu, nói rõ lý do và có nút Tải lại; tải xong thì hiện đủ part rồi mới sửa được. (#1362)
 - **Hóa đơn và khảo sát khi dữ liệu của trung tâm đang được chuyển (`apps/server`):** tiền học phí vào đúng lúc đó và câu trả lời khảo sát học viên vừa gửi vẫn được ghi đủ, đúng hóa đơn và đúng trung tâm. (#1362)
 - **Nhân bản Self Study Plan (`apps/server`):** bản sao có luôn các bộ đề riêng nằm bên trong, nên người nhân bản giao được cả bộ. (#1362)
 - **Hộp thoại bật, tắt khu chủ trung tâm (`apps/admin`):** luôn giữ đúng thao tác đã chọn khi dữ liệu được tải lại lúc hộp thoại đang mở. (#1362)

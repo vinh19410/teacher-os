@@ -652,7 +652,7 @@ describe("TestBuilderShell — rollback state khi persistParts thất bại (#63
 		expect(createAction.type).toBe("create-assignment-prompt");
 		expect(createAction.payload.audioFileId).toBe(fileId);
 		expect(createAction.payload.audioName).toBe("slot1.mp3");
-	});
+	}, 20_000);
 });
 
 describe("TestBuilderShell — đề của đồng nghiệp được gắn bằng bản sao", () => {

@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { selectedTypeOf } from "@/components/assignments/assignment-presets";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,7 @@ export function TestPartSlot({
 	onPick,
 	onCompose,
 	onEdit,
+	editLockedReason,
 	onRemove,
 }: {
 	skill: string;
@@ -38,8 +40,11 @@ export function TestPartSlot({
 	onCompose: () => void;
 	/** Vắng mặt khi đề thuộc kho chung mà người xem không được sửa. */
 	onEdit?: () => void;
+	/** Vì sao chưa sửa được đề này; nút Chỉnh sửa khi đó hiện mờ. */
+	editLockedReason?: string;
 	onRemove: () => void;
 }) {
+	const reasonId = useId();
 	if (!prompt) {
 		return (
 			<Card
@@ -104,12 +109,21 @@ export function TestPartSlot({
 					{prompt.status === "ready" ? "Sẵn sàng" : "Bản nháp"}
 				</Badge>
 			</div>
-			<div className="flex justify-end gap-2">
-				{onEdit && (
+			<div className="flex flex-wrap items-center justify-end gap-2">
+				{editLockedReason && (
+					<p
+						id={reasonId}
+						className="min-w-0 flex-1 basis-60 text-muted-foreground text-xs"
+					>
+						{editLockedReason}
+					</p>
+				)}
+				{(onEdit || editLockedReason) && (
 					<Button
 						variant="secondary"
 						size="sm"
-						disabled={busy}
+						disabled={busy || editLockedReason !== undefined}
+						aria-describedby={editLockedReason ? reasonId : undefined}
 						onClick={onEdit}
 					>
 						Chỉnh sửa

@@ -20,6 +20,11 @@ export function isPrivateContent({ ownership }: OwnedContent): boolean {
 	return ownership !== undefined && !ownership.shared;
 }
 
+/** Nội dung riêng của người khác: gắn vào bộ đề của mình thì thành bản sao. */
+export function isSomeoneElsesPrivate(item: OwnedContent): boolean {
+	return isPrivateContent(item) && item.ownership?.isMine === false;
+}
+
 /**
  * Các mục riêng nằm bên trong một nội dung khác: đề trong bộ đề hay Self Study
  * Plan, tài liệu trong giáo trình. Nội dung của kho chung không được chứa mục
