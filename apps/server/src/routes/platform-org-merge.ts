@@ -12,6 +12,7 @@ import {
 	orgMergeDryRunRequestSchema,
 	orgMergeFinishRequestSchema,
 	orgMergeReleaseRequestSchema,
+	orgMergeSourceSearchSchema,
 	orgMergeUndoRequestSchema,
 } from "@teacher-os/api/org-merge-contracts";
 import { student } from "@teacher-os/db/schema/student";
@@ -193,10 +194,17 @@ export function platformOrgMergeRoutes(deps: PlatformOrgMergeDeps) {
 	);
 
 	router.get("/sources", async (c) =>
-		c.json<OrgMergeSourceListResponse>({
-			sources: await listMergeSources(deps.getDb()),
-		}),
+		c.json<OrgMergeSourceListResponse>(await listMergeSources(deps.getDb())),
 	);
+
+	// Tìm bằng POST: tên và email không được nằm trong đường dẫn, vì đường dẫn vào log.
+	router.post("/sources", async (c) => {
+		const body = await readBody(c, orgMergeSourceSearchSchema);
+		if (!body) return invalidBody(c);
+		return c.json<OrgMergeSourceListResponse>(
+			await listMergeSources(deps.getDb(), body.search),
+		);
+	});
 
 	router.post("/dry-run", async (c) => {
 		const body = await readBody(c, orgMergeDryRunRequestSchema);

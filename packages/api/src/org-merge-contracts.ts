@@ -271,6 +271,15 @@ export const orgMergeDryRunRequestSchema = z
 	.strict();
 export type OrgMergeDryRunRequest = z.input<typeof orgMergeDryRunRequestSchema>;
 
+/**
+ * Body của `POST /sources`. Từ tìm nằm trong body vì có thể là tên hay email, còn
+ * đường dẫn thì vào log. Rỗng là không lọc.
+ */
+export const orgMergeSourceSearchSchema = z
+	.object({ search: z.string().trim().max(200).default("") })
+	.strict();
+export type OrgMergeSourceSearch = z.input<typeof orgMergeSourceSearchSchema>;
+
 /** Body của `apply`, `cancel`, `undo-check` và `resume`. */
 export const orgMergeBatchRequestSchema = z.object({ batchId: id }).strict();
 export type OrgMergeBatchRequest = z.infer<typeof orgMergeBatchRequestSchema>;
@@ -364,6 +373,8 @@ export interface OrgMergeState {
 	targetOrgId: string;
 	targetName: string;
 	teacherName: string;
+	/** Để phân biệt hai giáo viên trùng tên. */
+	teacherEmail: string | null;
 	phase: OrgMergePhase;
 	/** Các bước gọi được lúc này; màn hình chỉ hiện nút cho các bước này. */
 	actions: OrgMergeAction[];
@@ -435,6 +446,8 @@ export interface OrgMergeListResponse {
 }
 export interface OrgMergeSourceListResponse {
 	sources: OrgMergeSource[];
+	/** Còn nơi khác khớp mà không có trong danh sách: phải tìm cụ thể hơn. */
+	truncated: boolean;
 }
 export interface OrgMergeDryRunResponse {
 	report: OrgMergeDryRun;

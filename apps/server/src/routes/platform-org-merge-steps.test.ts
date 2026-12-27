@@ -165,6 +165,71 @@ describe("who may use it", () => {
 			studentCount: 2,
 		});
 	});
+
+	test("a teacher is found by name or e-mail, and a cut list says so", async () => {
+		const each =
+			"WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 214)";
+		// Người cuối xếp sau mọi người khác, nên không nằm trong 200 dòng đầu.
+		await h.client.migrate([
+			`INSERT INTO "user" (id, name, email, email_verified) ${each} SELECT 'many-' || i, iif(i = 214, 'Ứng Thị Đào', 'An ' || i), iif(i = 214, 'last.one', 'many-' || i) || '@example.com', 1 FROM n`,
+			`INSERT INTO organization (id, name) ${each} SELECT 'many-' || i, 'Nơi ' || i FROM n`,
+			`INSERT INTO membership (id, user_id, org_id, role) ${each} SELECT 'many-' || i, 'many-' || i, 'many-' || i, 'teacher' FROM n`,
+		]);
+		const all = (await (
+			await h.request(ADMIN, `${BASE}/sources`)
+		).json()) as OrgMergeSourceListResponse;
+		expect(all.sources).toHaveLength(200);
+		expect(all.truncated).toBe(true);
+		expect(all.sources.map(({ orgId }) => orgId)).not.toContain("many-214");
+
+		const find = (search: string) =>
+			ok<OrgMergeSourceListResponse>("sources", { search });
+		for (const search of [
+			"Ứng Thị Đào",
+			"ung thi dao",
+			"ỨNG THỊ",
+			"ứng thị".normalize("NFD"),
+			" LAST.one@example.com ",
+			"nơi 214",
+		]) {
+			expect(await find(search), search).toEqual({
+				sources: [
+					{
+						orgId: "many-214",
+						name: "Nơi 214",
+						teacherName: "Ứng Thị Đào",
+						teacherEmail: "last.one@example.com",
+						classCount: 0,
+						studentCount: 0,
+					},
+				],
+				truncated: false,
+			});
+		}
+		for (const nobody of ["%", "_", "không có ai tên này ".repeat(9)]) {
+			expect(await find(nobody), nobody).toEqual({
+				sources: [],
+				truncated: false,
+			});
+		}
+		expect(await find("")).toEqual(all);
+		expect((await post("sources", { search: "x".repeat(201) })).status).toBe(
+			400,
+		);
+		expect((await post("sources", { search: "dao" }, TEACHER)).status).toBe(
+			403,
+		);
+		expect(logs.join("\n")).not.toMatch(/last\.one|dao|Đào/i);
+	});
+
+	test("tells apart two teachers of the same name", async () => {
+		const { state } = await dryRun();
+		expect(state).toMatchObject({
+			teacherName: expect.any(String),
+			teacherEmail: `${TEACHER}@example.com`,
+		});
+		expect(logs.join("\n")).not.toContain("@example.com");
+	});
 });
 
 test("merge, wait, check, take back: every row is as before", async () => {

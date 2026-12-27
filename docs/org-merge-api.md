@@ -13,7 +13,8 @@ path, because the server logs paths.
 | Route | Body | Answer |
 | --- | --- | --- |
 | `GET /` | | `merges`: every batch, the one holding a lock first |
-| `GET /sources` | | `sources`: organizations that can be chosen |
+| `GET /sources` | | `sources`: organizations that can be chosen, `truncated` |
+| `POST /sources` | `search` (optional, at most 200 characters) | the same, only those that match |
 | `POST /dry-run` | `sourceOrgId`, `targetOrgId`, `studentPairs` | `report`, `studentPairs`, `state` |
 | `POST /apply` | `batchId` | `state` |
 | `POST /finish` | `batchId`, `acceptedChanges` (optional) | `state` |
@@ -23,7 +24,16 @@ path, because the server logs paths.
 | `POST /release` | `batchId`, `reason` (10 to 500 characters) | `state` |
 | `POST /resume` | `batchId` | `state` |
 
+`sources` holds at most 200 organizations, ordered by the name of the teacher.
+`truncated: true` says that more of them match: tell the admin to search. `search`
+matches part of the name of the teacher, the name of the organization or the e-mail,
+without regard to accents and capitals. It is a `POST` that changes nothing, because
+a name or an e-mail must not be in a logged path.
+
 ## State
+
+`state.teacherEmail` tells apart two teachers of the same name. Show it on the
+screen only.
 
 `state.actions` lists the steps that work now; show buttons for those only.
 `phase` says where the batch is. Everything is read from the database, so the

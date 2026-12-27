@@ -1,7 +1,7 @@
 import type {
 	OrgMergeAction,
 	OrgMergePhase,
-	OrgMergeSource,
+	OrgMergeSourceListResponse,
 	OrgMergeState,
 } from "@teacher-os/api/org-merge-contracts";
 import { user } from "@teacher-os/db/schema/auth";
@@ -10,6 +10,7 @@ import { organization } from "@teacher-os/db/schema/organization";
 import { desc, eq, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { Db } from "../../app";
+import { normalizeVietnameseSearch } from "../message-templates";
 import { isListedStudentSql } from "../students/listed-students";
 import { SETTLE_MS } from "./merge-run";
 import { releaseOf } from "./release";
@@ -36,6 +37,7 @@ export async function readMergeStates(
 			sourceName: source.name,
 			targetName: target.name,
 			teacherName: user.name,
+			teacherEmail: user.email,
 			lockedAt: userWriteLock.lockedAt,
 			releasedBy: releaser.name,
 		})
@@ -54,7 +56,15 @@ export async function readMergeStates(
 		)
 		.limit(LIST_LIMIT);
 	return rows.map(
-		({ batch, sourceName, targetName, teacherName, lockedAt, releasedBy }) => {
+		({
+			batch,
+			sourceName,
+			targetName,
+			teacherName,
+			teacherEmail,
+			lockedAt,
+			releasedBy,
+		}) => {
 			const changedAt = !lockedAt
 				? null
 				: batch.status === "applied"
@@ -81,6 +91,7 @@ export async function readMergeStates(
 				targetOrgId: batch.targetOrgId,
 				targetName,
 				teacherName,
+				teacherEmail,
 				phase,
 				actions,
 				teacherLocked: lockedAt !== null,
@@ -147,16 +158,21 @@ function describe(
 	}
 }
 
-/** Không gian riêng có thể chọn để gộp: có đúng một thành viên và không là trung tâm. */
-export async function listMergeSources(db: Db): Promise<OrgMergeSource[]> {
-	return db
+/**
+ * Không gian riêng có thể chọn để gộp: có đúng một thành viên và không là trung tâm.
+ * Tìm theo tên hoặc email, không phân biệt dấu và chữ hoa; SQLite không làm được việc
+ * đó nên phần so tên nằm ở đây, và chỉ những nơi được trả về mới phải đếm.
+ */
+export async function listMergeSources(
+	db: Db,
+	search = "",
+): Promise<OrgMergeSourceListResponse> {
+	const all = await db
 		.select({
 			orgId: sql<string>`o.id`,
 			name: sql<string>`o.name`.as("org_name"),
 			teacherName: sql<string>`u.name`.as("teacher_name"),
 			teacherEmail: sql<string>`u.email`.as("teacher_email"),
-			classCount: sql<number>`(SELECT count(*) FROM class k WHERE k.org_id = o.id)`,
-			studentCount: sql<number>`(SELECT count(*) FROM student s WHERE s.org_id = o.id AND ${isListedStudentSql(sql`s.id`)})`,
 		})
 		.from(
 			sql`organization o JOIN membership m ON m.org_id = o.id JOIN "user" u ON u.id = m.user_id`,
@@ -165,6 +181,31 @@ export async function listMergeSources(db: Db): Promise<OrgMergeSource[]> {
 			sql`NOT EXISTS (SELECT 1 FROM center ct WHERE ct.org_id = o.id)
 				AND (SELECT count(*) FROM membership other WHERE other.org_id = o.id) = 1`,
 		)
-		.orderBy(sql`u.name`, sql`o.id`)
-		.limit(LIST_LIMIT);
+		.orderBy(sql`u.name`, sql`o.id`);
+	const wanted = normalizeVietnameseSearch(search);
+	const found = all.filter(({ name, teacherName, teacherEmail }) =>
+		[name, teacherName, teacherEmail].some((text) =>
+			normalizeVietnameseSearch(text).includes(wanted),
+		),
+	);
+	const listed = found.slice(0, LIST_LIMIT);
+	const counts = await db
+		.select({
+			orgId: sql<string>`o.id`,
+			classCount: sql<number>`(SELECT count(*) FROM class k WHERE k.org_id = o.id)`,
+			studentCount: sql<number>`(SELECT count(*) FROM student s WHERE s.org_id = o.id AND ${isListedStudentSql(sql`s.id`)})`,
+		})
+		.from(sql`organization o`)
+		.where(
+			sql`o.id IN (SELECT value FROM json_each(${JSON.stringify(listed.map(({ orgId }) => orgId))}))`,
+		);
+	const byOrg = new Map(counts.map((row) => [row.orgId, row]));
+	return {
+		sources: listed.map((source) => ({
+			...source,
+			classCount: byOrg.get(source.orgId)?.classCount ?? 0,
+			studentCount: byOrg.get(source.orgId)?.studentCount ?? 0,
+		})),
+		truncated: found.length > listed.length,
+	};
 }
