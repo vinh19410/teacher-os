@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import type {
 	CenterClassTeachersResponse,
 	ClassStaffing,
@@ -8,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import {
 	classTeachersErrorMessage,
+	classTeachersQueryOptions,
+	classTeachersSavedMessage,
 	useUpdateClassTeachers,
 } from "@/lib/repos/class-teachers";
 import { ClassTeacherPicker } from "./class-teacher-picker";
@@ -35,28 +38,52 @@ export function ClassTeachersModal({
 	// lúc đó thì thay đổi của họ được giữ.
 	const [initial] = useState(staffing.teacherIds);
 	const [selected, setSelected] = useState<string[]>(initial);
-	const [confirming, setConfirming] = useState(false);
+	/** Lớp như máy chủ vừa trả, khi lưu xong sẽ không còn ai. */
+	const [emptied, setEmptied] = useState<ClassStaffing | null>(null);
+	const [checking, setChecking] = useState(false);
+	const query = useQuery(classTeachersQueryOptions());
 	const update = useUpdateClassTeachers();
 	const assign = selected.filter((id) => !initial.includes(id));
 	const unassign = initial.filter((id) => !selected.includes(id));
-	const emptied = initial.length > 0 && selected.length === 0;
+	const busy = checking || update.isPending;
 
-	function submit(event: FormEvent) {
+	/** Đọc lại lớp: trang có thể đã mở lâu và người khác vừa gỡ giáo viên. */
+	async function findEmptied(): Promise<ClassStaffing | null> {
+		if (assign.length > 0 || unassign.length === 0) return null;
+		setChecking(true);
+		const { data } = await query.refetch();
+		setChecking(false);
+		const current =
+			data?.classes.find((cls) => cls.classId === staffing.classId) ?? staffing;
+		return current.teacherIds.every((id) => unassign.includes(id))
+			? current
+			: null;
+	}
+
+	async function submit(event: FormEvent) {
 		event.preventDefault();
-		if (update.isPending) return;
+		if (busy) return;
 		if (assign.length + unassign.length === 0) {
 			onClose();
 			return;
 		}
-		if (emptied && !confirming) {
-			setConfirming(true);
-			return;
+		if (!emptied) {
+			const found = await findEmptied();
+			if (found) {
+				setEmptied(found);
+				return;
+			}
 		}
 		update.mutate(
 			{ classId: staffing.classId, assign, unassign },
 			{
-				onSuccess: () => {
-					toast.success(`Đã lưu giáo viên của lớp ${staffing.className}.`);
+				onSuccess: (saved) => {
+					toast.success(
+						classTeachersSavedMessage(
+							saved,
+							`Đã lưu giáo viên của lớp ${saved.className}.`,
+						),
+					);
 					onClose();
 				},
 			},
@@ -66,27 +93,27 @@ export function ClassTeachersModal({
 	return (
 		<Modal
 			open
-			onClose={update.isPending ? () => undefined : onClose}
+			onClose={busy ? () => undefined : onClose}
 			title="Giáo viên của lớp"
 			description={staffing.className}
 		>
-			<form onSubmit={submit}>
+			<form onSubmit={(event) => void submit(event)}>
 				<ClassTeacherPicker
 					teachers={teachers}
 					value={selected}
 					onChange={(next) => {
 						setSelected(next);
-						setConfirming(false);
+						setEmptied(null);
 						update.reset();
 					}}
-					disabled={update.isPending}
+					disabled={busy}
 				/>
-				{confirming && emptied && (
+				{emptied && (
 					<p
 						role="alert"
 						className="rounded-md border border-warn/50 bg-warn-soft p-3 text-sm"
 					>
-						{noTeacherWarning(staffing)}
+						{noTeacherWarning(emptied)}
 					</p>
 				)}
 				{update.isError && (
@@ -99,14 +126,14 @@ export function ClassTeachersModal({
 						variant="secondary"
 						size="sm"
 						onClick={onClose}
-						disabled={update.isPending}
+						disabled={busy}
 					>
 						Hủy
 					</Button>
-					<Button type="submit" size="sm" disabled={update.isPending}>
-						{update.isPending
+					<Button type="submit" size="sm" disabled={busy}>
+						{busy
 							? "Đang lưu…"
-							: confirming && emptied
+							: emptied
 								? "Vẫn để lớp chưa có giáo viên"
 								: "Lưu"}
 					</Button>

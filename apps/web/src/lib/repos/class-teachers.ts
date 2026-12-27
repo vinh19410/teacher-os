@@ -93,6 +93,19 @@ export function useUpdateClassTeachers() {
 	});
 }
 
+/**
+ * Câu báo sau khi lưu, theo danh sách máy chủ vừa trả: người khác có thể đã gỡ
+ * giáo viên còn lại, nên không suy từ dữ liệu đang có trên trang.
+ */
+export function classTeachersSavedMessage(
+	saved: ClassStaffing,
+	message: string,
+): string {
+	return saved.teacherIds.length === 0
+		? `${message} Lớp ${saved.className} hiện chưa có giáo viên.`
+		: message;
+}
+
 export function classTeachersErrorMessage(
 	error: unknown,
 	teachers: readonly CenterTeacherRow[],

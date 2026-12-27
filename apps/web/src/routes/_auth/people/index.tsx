@@ -13,9 +13,11 @@ import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/field";
 import { PageHead } from "@/components/ui/page-head";
 import { requireCenterPortal } from "@/lib/center-only-route";
 import { initialsFromName } from "@/lib/initials";
+import { normalizeVi } from "@/lib/normalize-vi";
 import { classTeachersQueryOptions } from "@/lib/repos/class-teachers";
 
 export const Route = createFileRoute("/_auth/people/")({
@@ -23,10 +25,29 @@ export const Route = createFileRoute("/_auth/people/")({
 	component: PeopleRoute,
 });
 
+/** Danh sách dài hơn mức này mới cần ô tìm. */
+const SEARCH_THRESHOLD = 6;
+const UNSTAFFED_PREVIEW = 3;
+
 function PeopleRoute() {
 	const query = useQuery(classTeachersQueryOptions());
 	const [editing, setEditing] = useState<ClassStaffing | null>(null);
+	const [showAllUnstaffed, setShowAllUnstaffed] = useState(false);
+	const [search, setSearch] = useState("");
 	const { data } = query;
+	const needle = normalizeVi(search.trim());
+	const teachers =
+		data?.teachers.filter(
+			(teacher) =>
+				!needle ||
+				normalizeVi(
+					[
+						teacher.name,
+						teacher.email,
+						...classNamesOf(teacher, data.classes),
+					].join(" "),
+				).includes(needle),
+		) ?? [];
 	const unstaffed =
 		data?.classes.filter(
 			(cls) => cls.classStatus === "active" && cls.teacherIds.length === 0,
@@ -55,12 +76,18 @@ function PeopleRoute() {
 						<section aria-labelledby="unstaffed-title">
 							<h2
 								id="unstaffed-title"
-								className="mb-3 font-semibold text-lg tracking-tight"
+								className="font-semibold text-lg tracking-tight"
 							>
-								{`${unstaffed.length} lớp chưa có giáo viên`}
+								{`${unstaffed.length} lớp chưa gán giáo viên`}
 							</h2>
+							<p className="mb-3 text-muted-foreground text-sm">
+								Lớp bạn tự dạy thì không cần gán.
+							</p>
 							<ul className="divide-y rounded-xl border bg-card shadow-sm">
-								{unstaffed.map((cls) => (
+								{(showAllUnstaffed
+									? unstaffed
+									: unstaffed.slice(0, UNSTAFFED_PREVIEW)
+								).map((cls) => (
 									<li
 										key={cls.classId}
 										className="flex flex-wrap items-center justify-between gap-3 p-4"
@@ -79,16 +106,45 @@ function PeopleRoute() {
 									</li>
 								))}
 							</ul>
+							{unstaffed.length > UNSTAFFED_PREVIEW && (
+								<Button
+									variant="ghost"
+									size="sm"
+									className="mt-1"
+									aria-expanded={showAllUnstaffed}
+									onClick={() => setShowAllUnstaffed((shown) => !shown)}
+								>
+									{showAllUnstaffed
+										? "Thu gọn"
+										: `Xem thêm ${unstaffed.length - UNSTAFFED_PREVIEW} lớp`}
+								</Button>
+							)}
 						</section>
 					)}
 					<section aria-label="Danh sách giáo viên">
-						<ul className="divide-y overflow-hidden rounded-xl border bg-card shadow-sm">
-							{data.teachers.map((teacher) => (
-								<li key={teacher.userId}>
-									<TeacherRow teacher={teacher} classes={data.classes} />
-								</li>
-							))}
-						</ul>
+						{data.teachers.length > SEARCH_THRESHOLD && (
+							<Input
+								type="search"
+								value={search}
+								onChange={(event) => setSearch(event.target.value)}
+								aria-label="Tìm giáo viên"
+								placeholder="Tìm theo tên, email hoặc lớp"
+								className="mb-3 sm:max-w-sm"
+							/>
+						)}
+						{teachers.length === 0 ? (
+							<Card role="status" className="p-6 text-muted-foreground text-sm">
+								Không có giáo viên nào khớp với từ đang tìm.
+							</Card>
+						) : (
+							<ul className="divide-y overflow-hidden rounded-xl border bg-card shadow-sm">
+								{teachers.map((teacher) => (
+									<li key={teacher.userId}>
+										<TeacherRow teacher={teacher} classes={data.classes} />
+									</li>
+								))}
+							</ul>
+						)}
 					</section>
 				</div>
 			)}
@@ -103,6 +159,15 @@ function PeopleRoute() {
 	);
 }
 
+function classNamesOf(
+	teacher: CenterTeacherRow,
+	classes: readonly ClassStaffing[],
+): string[] {
+	return classes
+		.filter((cls) => teacher.classIds.includes(cls.classId))
+		.map((cls) => cls.className);
+}
+
 function TeacherRow({
 	teacher,
 	classes,
@@ -110,9 +175,7 @@ function TeacherRow({
 	teacher: CenterTeacherRow;
 	classes: readonly ClassStaffing[];
 }) {
-	const names = classes
-		.filter((cls) => teacher.classIds.includes(cls.classId))
-		.map((cls) => cls.className);
+	const names = classNamesOf(teacher, classes);
 	return (
 		<Link
 			to="/people/$teacherId"

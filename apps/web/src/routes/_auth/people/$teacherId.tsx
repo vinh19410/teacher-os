@@ -5,7 +5,7 @@ import {
 	BackButtonIcon,
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { noTeacherWarning } from "@/components/classes/class-teachers-modal";
 import { AssignClassesModal } from "@/components/people/assign-classes-modal";
@@ -19,6 +19,7 @@ import { requireCenterPortal } from "@/lib/center-only-route";
 import {
 	classTeachersErrorMessage,
 	classTeachersQueryOptions,
+	classTeachersSavedMessage,
 	useUpdateClassTeachers,
 } from "@/lib/repos/class-teachers";
 
@@ -31,9 +32,16 @@ function TeacherRoute() {
 	const { teacherId } = Route.useParams();
 	const query = useQuery(classTeachersQueryOptions());
 	const [assigning, setAssigning] = useState(false);
-	const [removing, setRemoving] = useState<ClassStaffing | null>(null);
+	const [removingId, setRemovingId] = useState<string | null>(null);
 	const update = useUpdateClassTeachers();
+	const headingRef = useRef<HTMLHeadingElement>(null);
+	const [removedCount, setRemovedCount] = useState(0);
 	const { data } = query;
+
+	// Nút vừa bấm đã biến mất cùng dòng lớp, nên tiêu điểm phải về danh sách.
+	useEffect(() => {
+		if (removedCount > 0) headingRef.current?.focus();
+	}, [removedCount]);
 	const teacher = data?.teachers.find((row) => row.userId === teacherId);
 
 	const back = (
@@ -72,11 +80,28 @@ function TeacherRoute() {
 			cls.classStatus === "active" && !teacher.classIds.includes(cls.classId),
 	);
 
+	const removing = data.classes.find((cls) => cls.classId === removingId);
+
+	function askRemove(cls: ClassStaffing) {
+		setRemovingId(cls.classId);
+		// Trang có thể đã mở lâu: đọc lại để cảnh báo đúng khi lớp chỉ còn người này.
+		void query.refetch();
+	}
+
 	async function remove(cls: ClassStaffing) {
-		setRemoving(null);
+		setRemovingId(null);
 		try {
-			await update.mutateAsync({ classId: cls.classId, unassign: [teacherId] });
-			toast.success(`Đã gỡ ${teacher?.name} khỏi lớp ${cls.className}.`);
+			const saved = await update.mutateAsync({
+				classId: cls.classId,
+				unassign: [teacherId],
+			});
+			toast.success(
+				classTeachersSavedMessage(
+					saved,
+					`Đã gỡ ${teacher?.name} khỏi lớp ${saved.className}.`,
+				),
+			);
+			setRemovedCount((count) => count + 1);
 		} catch (error) {
 			toast.error(classTeachersErrorMessage(error, teacher ? [teacher] : []));
 		}
@@ -110,7 +135,9 @@ function TeacherRoute() {
 			<section aria-labelledby="teacher-classes-title">
 				<h2
 					id="teacher-classes-title"
-					className="mb-3 font-semibold text-lg tracking-tight"
+					ref={headingRef}
+					tabIndex={-1}
+					className="mb-3 font-semibold text-lg tracking-tight outline-none"
 				>
 					{`Lớp phụ trách (${classes.length})`}
 				</h2>
@@ -148,7 +175,7 @@ function TeacherRoute() {
 									size="sm"
 									aria-label={`Gỡ khỏi lớp ${cls.className}`}
 									disabled={update.isPending}
-									onClick={() => setRemoving(cls)}
+									onClick={() => askRemove(cls)}
 								>
 									Gỡ khỏi lớp
 								</Button>
@@ -173,18 +200,20 @@ function TeacherRoute() {
 							<p>
 								{`${teacher.name} sẽ không còn thấy lớp ${removing.className}. Bài đã chấm và điểm danh giữ nguyên.`}
 							</p>
-							{removing.teacherIds.length === 1 &&
-								removing.teacherIds[0] === teacherId && (
-									<p className="mt-2 rounded-md border border-warn/50 bg-warn-soft p-3 text-foreground">
-										{noTeacherWarning(removing)}
-									</p>
-								)}
+							<div role="status">
+								{removing.teacherIds.length === 1 &&
+									removing.teacherIds[0] === teacherId && (
+										<p className="mt-2 rounded-md border border-warn/50 bg-warn-soft p-3 text-foreground">
+											{noTeacherWarning(removing)}
+										</p>
+									)}
+							</div>
 						</>
 					}
 					confirmLabel="Gỡ khỏi lớp"
 					cancelLabel="Hủy"
 					onConfirm={() => void remove(removing)}
-					onClose={() => setRemoving(null)}
+					onClose={() => setRemovingId(null)}
 				/>
 			)}
 		</div>

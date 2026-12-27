@@ -8,16 +8,19 @@ import { cn } from "@/lib/cn";
 export function CenterSetupGuide({
 	hasClass,
 	hasStudent,
+	hasTeacher,
 }: {
 	hasClass: boolean;
 	hasStudent: boolean;
+	hasTeacher: boolean;
 }) {
 	const steps = [
 		{
-			title: "Lập lớp học đầu tiên",
+			title: "Tạo lớp học đầu tiên",
 			note: "Đặt tên, lịch học và học phí. Giáo trình có thể chọn sau.",
 			done: hasClass,
-			action: "Lập lớp",
+			optional: false,
+			action: "Tạo lớp",
 			to: "/classes",
 			search: { action: "create" as const },
 		},
@@ -25,12 +28,22 @@ export function CenterSetupGuide({
 			title: "Thêm học viên",
 			note: "Nhập tên và số điện thoại, rồi xếp học viên vào lớp.",
 			done: hasStudent,
+			optional: false,
 			action: "Thêm học viên",
 			to: "/students",
 			search: undefined,
 		},
+		{
+			title: "Có thêm giáo viên (không bắt buộc)",
+			note: "Gửi email của giáo viên cho người quản trị nền tảng để họ gửi lời mời. Bạn tự dạy thì bỏ qua bước này.",
+			done: hasTeacher,
+			optional: true,
+			action: "Xem giáo viên",
+			to: "/people",
+			search: undefined,
+		},
 	];
-	const nextStep = steps.findIndex((step) => !step.done);
+	const nextStep = steps.findIndex((step) => !step.done && !step.optional);
 
 	return (
 		<section aria-labelledby="center-setup-title" className="mb-8">

@@ -97,7 +97,12 @@ describe("Trang giáo viên", () => {
 			"Tạm ngưng",
 		);
 
-		expect(screen.getByText("1 lớp chưa có giáo viên")).toBeTruthy();
+		const unstaffed = screen.getByRole("region", {
+			name: "1 lớp chưa gán giáo viên",
+		});
+		expect(unstaffed.textContent).toContain(
+			"Lớp bạn tự dạy thì không cần gán.",
+		);
 		fireEvent.click(
 			screen.getByRole("button", { name: "Gán giáo viên cho lớp Lớp tối" }),
 		);
@@ -112,8 +117,46 @@ describe("Trang giáo viên", () => {
 			["/api/classes/c-3/teachers", { assign: ["lan", "minh"], unassign: [] }],
 		]);
 		await waitFor(() =>
-			expect(screen.queryByText("1 lớp chưa có giáo viên")).toBeNull(),
+			expect(screen.queryByText("1 lớp chưa gán giáo viên")).toBeNull(),
 		);
+	});
+
+	it("keeps a long list short: a few unassigned classes and a search box", async () => {
+		const many = (count: number) => Array.from({ length: count }, (_, i) => i);
+		serve({
+			teachers: many(7).map((i) =>
+				teacherRow({
+					userId: `t-${i}`,
+					name: `Giáo viên ${i}`,
+					classIds: i === 4 ? ["staffed"] : [],
+				}),
+			),
+			classes: [
+				...many(5).map((i) => staffingRow({ classId: `c-${i}` })),
+				staffingRow({
+					classId: "staffed",
+					className: "Đọc hiểu",
+					teacherIds: ["t-4"],
+				}),
+			],
+		});
+		renderWithKernel(<People />);
+		const unstaffed = await screen.findByRole("region", {
+			name: "5 lớp chưa gán giáo viên",
+		});
+		expect(within(unstaffed).getAllByRole("listitem")).toHaveLength(3);
+		fireEvent.click(
+			within(unstaffed).getByRole("button", { name: "Xem thêm 2 lớp" }),
+		);
+		expect(within(unstaffed).getAllByRole("listitem")).toHaveLength(5);
+
+		const search = screen.getByRole("searchbox", { name: "Tìm giáo viên" });
+		fireEvent.change(search, { target: { value: "doc hieu" } });
+		expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual([
+			expect.stringContaining("Giáo viên 4"),
+		]);
+		fireEvent.change(search, { target: { value: "không ai" } });
+		expect(screen.getByText(/Không có giáo viên nào khớp/)).toBeTruthy();
 	});
 
 	it("says what to do when the center has no teachers, and retries a failed load", async () => {
@@ -152,6 +195,50 @@ describe("Trang một giáo viên", () => {
 		expect(patches(server)).toEqual([
 			["/api/classes/c-1/teachers", { unassign: ["lan"] }],
 		]);
+		// Dòng lớp và nút của nó đã mất: tiêu điểm về đầu danh sách.
+		await waitFor(() =>
+			expect(document.activeElement?.textContent).toBe("Lớp phụ trách (1)"),
+		);
+	});
+
+	it("notices that a colleague left the class after the page was opened", async () => {
+		routerState.params = { teacherId: "lan" };
+		const data = staff();
+		data.classes[0]?.teacherIds.push("minh");
+		serve(data);
+		renderWithKernel(<Teacher />);
+		const ask = await screen.findByRole("button", {
+			name: "Gỡ khỏi lớp Lớp sáng",
+		});
+		data.classes[0]?.teacherIds.pop();
+		fireEvent.click(ask);
+		expect(await within(dialog()).findByText(/không còn giáo viên nào/)).toBe(
+			within(dialog()).getByRole("status").firstElementChild,
+		);
+	});
+
+	it("says a class has nobody left even when the warning came too late", async () => {
+		routerState.params = { teacherId: "lan" };
+		const data = staff();
+		data.classes[0]?.teacherIds.push("minh");
+		serve(data);
+		renderWithKernel(<Teacher />);
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Gỡ khỏi lớp Lớp sáng" }),
+		);
+		await waitFor(() =>
+			expect(within(dialog()).queryByText(/không còn giáo viên/)).toBeNull(),
+		);
+		// Thầy Minh bị gỡ ngay trước khi bấm xác nhận.
+		if (data.classes[0]) data.classes[0].teacherIds = ["lan"];
+		fireEvent.click(
+			within(dialog()).getByRole("button", { name: "Gỡ khỏi lớp" }),
+		);
+		await waitFor(() =>
+			expect(toast.success).toHaveBeenCalledWith(
+				"Đã gỡ Cô Lan khỏi lớp Lớp sáng. Lớp Lớp sáng hiện chưa có giáo viên.",
+			),
+		);
 	});
 
 	it("keeps only the classes that failed when assigning several at once", async () => {
@@ -212,14 +299,14 @@ describe("Giáo viên ở trang lớp", () => {
 		renderWithKernel(<ClassTeachersLine classId="c-1" />);
 		expect(await screen.findByText("Cô Lan")).toBeTruthy();
 		fireEvent.click(screen.getByRole("button", { name: "Đổi giáo viên" }));
-		// Người khác vừa gán thêm thầy Minh: thay đổi của họ phải được giữ.
-		data.classes[0]?.teacherIds.push("minh");
 		fireEvent.click(within(dialog()).getByLabelText(/Cô Lan/));
 		fireEvent.click(within(dialog()).getByRole("button", { name: "Lưu" }));
 		expect((await within(dialog()).findByRole("alert")).textContent).toContain(
 			"4 bài đã nộp đang chờ chấm",
 		);
 		expect(patches(server)).toEqual([]);
+		// Người khác vừa gán thêm thầy Minh: thay đổi của họ phải được giữ.
+		data.classes[0]?.teacherIds.push("minh");
 		fireEvent.click(
 			within(dialog()).getByRole("button", {
 				name: "Vẫn để lớp chưa có giáo viên",
@@ -230,6 +317,36 @@ describe("Giáo viên ở trang lớp", () => {
 			["/api/classes/c-1/teachers", { assign: [], unassign: ["lan"] }],
 		]);
 		expect(await screen.findByText("Thầy Minh")).toBeTruthy();
+		expect(toast.success).toHaveBeenCalledWith(
+			"Đã lưu giáo viên của lớp Lớp sáng.",
+		);
+	});
+
+	it("asks again when a colleague left the class after the dialog was opened", async () => {
+		const data = staff();
+		data.classes[0]?.teacherIds.push("minh");
+		const server = serve(data);
+		renderWithKernel(<ClassTeachersLine classId="c-1" />);
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Đổi giáo viên" }),
+		);
+		if (data.classes[0]) data.classes[0].teacherIds = ["lan"];
+		fireEvent.click(within(dialog()).getByLabelText(/Cô Lan/));
+		fireEvent.click(within(dialog()).getByRole("button", { name: "Lưu" }));
+		expect((await within(dialog()).findByRole("alert")).textContent).toContain(
+			"không còn giáo viên nào",
+		);
+		expect(patches(server)).toEqual([]);
+		fireEvent.click(
+			within(dialog()).getByRole("button", {
+				name: "Vẫn để lớp chưa có giáo viên",
+			}),
+		);
+		await waitFor(() =>
+			expect(toast.success).toHaveBeenCalledWith(
+				"Đã lưu giáo viên của lớp Lớp sáng. Lớp Lớp sáng hiện chưa có giáo viên.",
+			),
+		);
 	});
 
 	it("shows a class without teachers as such", async () => {

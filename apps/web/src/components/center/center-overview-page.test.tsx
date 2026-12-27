@@ -176,23 +176,15 @@ describe("Tổng quan của chủ trung tâm", () => {
 		expect(screen.queryByText(/Không còn việc nào/)).toBeNull();
 	});
 
-	it("names the classes nobody teaches, unless the center has no teachers at all", async () => {
-		const classes = [
-			staffingRow({ classId: "cl-1", className: "Lớp sáng" }),
-			staffingRow({ classId: "cl-2", classStatus: "paused" }),
-		];
+	it("does not ask for a teacher in a class the owner may teach themselves", async () => {
 		await open(running(), {
-			staff: { teachers: [teacherRow({ userId: "lan" })], classes },
+			staff: {
+				teachers: [teacherRow({ userId: "lan" })],
+				classes: [staffingRow({ classId: "cl-1", className: "Lớp sáng" })],
+			},
 		});
-		const task = await screen.findByTestId("today-task-staffing");
-		expect(task.textContent).toContain("1 lớp chưa có giáo viên");
-		expect(
-			within(task).getByRole("link", { name: "Lớp sáng" }).getAttribute("href"),
-		).toBe("/classes/cl-1");
-		cleanup();
-
-		await open(running(), { staff: { teachers: [], classes } });
 		expect(await screen.findByText(/Không còn việc nào/)).toBeTruthy();
+		expect(screen.queryByText(/giáo viên/i)).toBeNull();
 	});
 
 	it("walks a brand-new center through its first steps", async () => {
@@ -209,8 +201,17 @@ describe("Tổng quan của chủ trung tâm", () => {
 			name: "Bắt đầu với trung tâm của bạn",
 		});
 		expect(
-			within(guide).getByRole("link", { name: "Lập lớp" }).getAttribute("href"),
+			within(guide).getByRole("link", { name: "Tạo lớp" }).getAttribute("href"),
 		).toBe("/classes?action=create");
+		expect(guide.textContent).toContain("Có thêm giáo viên (không bắt buộc)");
+		expect(
+			within(guide)
+				.getByRole("link", { name: "Xem giáo viên" })
+				.getAttribute("href"),
+		).toBe("/people");
+		// Trung tâm trống chưa có gì để làm xong.
+		expect(await screen.findByText(/Việc cần làm sẽ hiện ở đây/)).toBeTruthy();
+		expect(screen.queryByText(/Không còn việc nào/)).toBeNull();
 		expect(screen.queryByText("Toàn trung tâm")).toBeNull();
 
 		server.snapshot = snapshotFixture({
@@ -220,7 +221,7 @@ describe("Tổng quan của chủ trung tâm", () => {
 		});
 		fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
 		await waitFor(() =>
-			expect(within(guide).queryByRole("link", { name: "Lập lớp" })).toBeNull(),
+			expect(within(guide).queryByRole("link", { name: "Tạo lớp" })).toBeNull(),
 		);
 		expect(guide.textContent).toContain("Đã xong");
 		expect(screen.getByText("Toàn trung tâm")).toBeTruthy();
