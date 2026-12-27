@@ -337,6 +337,7 @@ function useCenterSwitch({
 		updateCenter(center.orgId, { [field]: enable }),
 	);
 	const finished = useRef(false);
+	const sending = useRef(false);
 	const finish = () => {
 		if (finished.current) return;
 		finished.current = true;
@@ -349,7 +350,17 @@ function useCenterSwitch({
 	return {
 		enable,
 		mutation,
-		confirm: () => mutation.mutate(undefined, { onSuccess: finish }),
+		confirm: () => {
+			// Bấm hai lần liền: nút chưa kịp khóa ở lượt thứ hai.
+			if (sending.current) return;
+			sending.current = true;
+			mutation.mutate(undefined, {
+				onSuccess: finish,
+				onSettled: () => {
+					sending.current = false;
+				},
+			});
+		},
 	};
 }
 

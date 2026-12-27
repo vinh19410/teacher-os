@@ -542,6 +542,20 @@ describe("center detail", () => {
 		},
 	);
 
+	it("sends one request when a switch is confirmed twice in a row", async () => {
+		const stored = { status: 200, body: { center: centerRow() } };
+		writeReplies = [stored, stored];
+		await openDetail();
+		await click("Bật khu chủ trung tâm");
+		const confirm = button("Bật", dialog());
+		await act(async () => {
+			confirm.click();
+			confirm.click();
+		});
+		await vi.waitFor(() => expect(dialog()).toBeNull());
+		expect(writes).toHaveLength(1);
+	});
+
 	it("says the data may be old when it cannot be read again after a write", async () => {
 		writeReplies = [
 			() => {
