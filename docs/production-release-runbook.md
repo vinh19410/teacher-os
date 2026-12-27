@@ -482,8 +482,9 @@ teacher. It locks nobody and moves nothing.
 5. The teacher's MCP tokens are revoked for good. Taking the merge back does not
    return them; the teacher creates new ones.
 6. Tell the center what changes until `finish`. "Đã nhận" on an invoice is refused
-   for the whole center, with a message that points to "Thu học phí". That one
-   keeps working: it records a payment and does not stop `finish`. The teacher's
+   for the whole center, with a message that points to the button "Thu" on the
+   page "Công nợ". That one keeps working, also for cash: it records a payment and
+   does not stop `finish`. "Thu học phí" only shows the QR code. The teacher's
    classes must not be given to somebody else; the app does not prevent it, and it
    stops `finish`.
 7. Choose the hour. Scheduled jobs do not read the write lock. Avoid 05:50 to
@@ -588,8 +589,8 @@ It does not repair anything. The batch stays open as `released` or
    and "not known" are not zero.
 2. Tell the teacher that they can work, and that a few entries from the minutes
    around the move may be missing until the check is done. "Đã nhận" on an invoice
-   stays refused, for them and for the center, until `finish` has passed. "Thu học
-   phí" works.
+   stays refused, for them and for the center, until `finish` has passed. The
+   button "Thu" on the page "Công nợ" works.
 3. **Scheduled jobs do not read the lock.** Up to the release, `finish` would have
    collected the rows they wrote late; a released batch keeps them in the old
    organization until somebody finishes it. No job adds rows for an organization it

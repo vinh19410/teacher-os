@@ -2989,7 +2989,7 @@ export type InvoiceMarkPaid = z.infer<typeof invoiceMarkPaidSchema>;
 export const ORG_MERGE_UNVERIFIED_ERROR = {
 	code: "ORG_MERGE_UNVERIFIED",
 	error:
-		"Dữ liệu vừa được gộp hoặc hoàn tác và đang chờ đối chiếu nên chưa dùng được «Đã nhận». Hãy ghi khoản tiền bằng «Thu học phí», hoặc thử lại sau khi đối chiếu xong.",
+		"Dữ liệu vừa được gộp hoặc hoàn tác và đang chờ đối chiếu nên chưa dùng được «Đã nhận». Hãy ghi khoản tiền bằng nút «Thu» ở trang Công nợ, hoặc thử lại sau khi đối chiếu xong.",
 } as const;
 
 /**

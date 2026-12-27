@@ -473,7 +473,7 @@ export const ORG_MERGE_STEP_MESSAGES = {
 		"Một lần gộp hoặc hoàn tác khác chưa xong. Hãy làm nốt lần đó trước.",
 	TOO_EARLY: "Chưa hết thời gian chờ để đối chiếu.",
 	VERIFICATION_FAILED:
-		"Đối chiếu thấy lệch nên giáo viên vẫn bị khóa ghi. Dữ liệu đã chuyển và vẫn còn trong hệ thống. Xem từng chỗ lệch: chỗ nào do trung tâm tự sửa hoặc xóa trong lúc chờ thì xác nhận được, chỗ còn lại phải được sửa trước khi đối chiếu lại.",
+		"Đối chiếu thấy lệch nên giáo viên vẫn bị khóa ghi. Dữ liệu đã chuyển và vẫn còn trong hệ thống. Xem từng chỗ lệch: chỗ nào xác nhận được thì có thể do người đang dùng dữ liệu tự sửa hoặc xóa từ lúc chuyển, hãy hỏi họ trước; chỗ còn lại phải được sửa trước khi đối chiếu lại.",
 	LATE_ROWS_REFUSED:
 		"Dữ liệu đã chuyển, nhưng còn dòng ghi muộn chưa chuyển theo được nên giáo viên vẫn bị khóa ghi. Mục dòng ghi muộn cho biết bảng, số dòng và mã. Sửa các dòng đó rồi đối chiếu lại.",
 	OUTCOME_UNKNOWN:
@@ -502,7 +502,8 @@ export interface OrgMergeDifference {
 	 */
 	direction: "more" | "fewer" | "changed";
 	/**
-	 * Người của trung tâm có thể đã đổi trong lúc chờ, nên xác nhận được. Không có cờ
+	 * Người đang dùng dữ liệu có thể đã đổi trong lúc chờ, nên xác nhận được: người của
+	 * trung tâm sau khi gộp, giáo viên hoặc học viên sau khi hoàn tác. Không có cờ
 	 * này thì không xác nhận được.
 	 */
 	acceptable?: boolean;

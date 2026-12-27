@@ -152,8 +152,9 @@ unit depends on the check:
 | every other `money:*` | invoices or payments |
 | everything else | rows |
 
-An entry with `acceptable: true` can come from people of the center who deleted or
-edited something during the wait. It also has `seen`, a fingerprint of exactly the
+An entry with `acceptable: true` can come from people who deleted or edited
+something during the wait: those of the center after a merge, the teacher or a
+student after a take-back. It also has `seen`, a fingerprint of exactly the
 rows behind it. After reading the entry, the super admin may call `finish` again
 with `{ check, rows, seen }` of every entry in `acceptedChanges`.
 
