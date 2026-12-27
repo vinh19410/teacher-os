@@ -424,9 +424,116 @@ and pending invitations stay revoked. The older build also ignores the default
 intake center and routes website leads by `TEACHER_EMAILS` again, so keep that
 variable unchanged.
 
+**Teachers merged into a center.** Builds released before the merge tool cannot
+take a merge back and ignore the write lock. Take back every merge with the
+current release first ("Merging a teacher into a center" below).
+`deploy.yml` runs [check-open-org-merges.mjs](../scripts/check-open-org-merges.mjs)
+and refuses such a build while a merge or a lock is open. The check lives in the
+commit being deployed, so keep it when going back:
+
+```bash
+git checkout "$newest" -- .github/workflows/deploy.yml scripts/check-open-org-merges.mjs
+```
+
+Do this before the `git commit` above. If the older tree needs its own version of
+`deploy.yml`, keep that one and add only the check step. A `workflow_dispatch`
+run on an old commit uses the old workflow **without** the check: look at the
+merge list yourself first.
+
 If a migration must be undone, that is a **restore**, not a rollback: stop,
 rehearse the restore path on staging first (Phase 2 drill), and only the
 restore authority below may execute it against production.
+
+## Merging a teacher into a center
+
+A super admin runs the steps in [org-merge-api.md](org-merge-api.md). Until the
+console has a screen for them, call the routes from the browser console of
+`/platform`, as in the staging rehearsal below. IDs go in the body only; do not
+copy answers that contain names, emails or IDs into an issue or a log.
+
+### Before the first merge in production
+
+1. Rehearse on staging (next section) with the release that will be used.
+2. Set `MAX_MOVED_ROWS` in
+   [blockers.ts](../apps/server/src/lib/org-merge/blockers.ts) from the times
+   measured there. The current value is provisional.
+3. Take a D1 bookmark right before `apply`. Taking back uses the ledger; the
+   bookmark is for the case where the ledger itself is not enough.
+4. Tell the teacher: they can read but not write from `apply` until `finish`, at
+   least 330 seconds. Students are not affected. A merge refuses to start while a
+   student has an open attempt or has just submitted one.
+
+### Rehearsal on staging
+
+Use test accounts only, never a copy of production data.
+
+```js
+const call = async (step, body) => {
+	const started = performance.now();
+	const res = await fetch(`https://api.<staging-domain>/api/admin/org-merge${step}`, {
+		method: body ? "POST" : "GET",
+		credentials: "include",
+		headers: body ? { "Content-Type": "application/json" } : {},
+		body: body && JSON.stringify(body),
+	});
+	return { ms: Math.round(performance.now() - started), status: res.status, ...(await res.json()) };
+};
+```
+
+1. **Atomicity.** `await call("/batch-atomicity-probe", {})` must answer
+   `atomic: true`. Anything else: stop, the tool must not be used.
+2. **Data.** Prepare a teacher with about as many students, classes, submissions
+   and files as the real one. Export the staging database and keep the file
+   outside the repository.
+3. **Merge.** `/dry-run`, then `/apply`. Write down `ms` and the row counts of the
+   report. In the locked time check that the teacher gets "locked" when saving and
+   that a student can still submit. Call `/finish` after `continueAt`.
+4. **Continued use.** Sign in as the teacher, the center owner and a student.
+   Teach for a while: attendance, a new assignment on an old and on a new
+   exercise, a submission, a recording, a new student in an old class. Check that
+   the teacher sees only their own classes and that their own exercises, study
+   packs, syllabus templates and word sets are not in the common bank.
+5. **Take back.** `/undo-check`, `/undo`, wait, `/finish`. Write down `ms`.
+6. **Compare.** Export again. Every row of the first export must be there with the
+   same values, apart from what was changed on purpose in step 4 and the tables
+   `org_merge_batch`, `org_merge_ledger`, `user_write_lock` and the session
+   tables. Open an old file, recording and submission as the teacher and as a
+   student.
+7. **Interruption.** Repeat `/apply`, close the tab before the answer, open the
+   list from another browser and finish from there.
+
+`/apply` and `/undo` each change everything in one D1 batch, which D1 stops after
+30 seconds. If either takes more than 10 seconds on staging, lower
+`MAX_MOVED_ROWS` before production.
+
+### When a run stops halfway
+
+The state is in the database, so any super admin can continue from any browser.
+Nothing continues by itself: **until somebody does, the teacher stays locked.**
+`GET /api/admin/org-merge` lists the locked batch first, with `teacherLocked` and
+the `actions` that work now. No other merge can start in the meantime.
+
+| `phase` | What happened | How the lock is released |
+| --- | --- | --- |
+| `interrupted` | the merge is running, or died before changing data | wait one minute and reload; then `cancel`, or `apply` again |
+| `settling`, `to-verify` | data moved, not checked yet | `finish` after `continueAt`, or take back |
+| `undo-interrupted` | taking back is running, or died before changing data | wait one minute and reload; then `cancel` (the merge stays), or `undo-check` and `undo` |
+| `undo-settling`, `undo-to-verify` | data returned, not checked yet | `finish` after `continueAt` |
+
+`cancel` works only while no data has changed, so it needs no verification. Every
+other way out passes the check. If `finish` answers `VERIFICATION_FAILED`, its
+`differences` name the check, the table and the number of rows. Find and correct
+those rows, or after a merge take it back, and call `finish` again. Never delete
+the row in `user_write_lock` or change `org_merge_batch.status` by hand: the
+teacher could then write into half-moved data, and later steps would trust a
+check that never passed.
+
+### Taking back stops with a list
+
+`undo-check` answers `manual` with reasons and changes nothing.
+`CLASS_HAS_OTHER_TEACHER`: remove the other teachers from the teacher's classes,
+then run it again. The other reasons are explained in Vietnamese in
+`ORG_MERGE_UNDO_MESSAGES`.
 
 ## D1 ledger, migration 0006, and recovery drill
 
