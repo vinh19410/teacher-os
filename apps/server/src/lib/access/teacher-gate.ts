@@ -7,6 +7,7 @@ import { session } from "@teacher-os/db/schema/auth";
 import { center } from "@teacher-os/db/schema/center";
 import { membership } from "@teacher-os/db/schema/membership";
 import { membershipSuspension } from "@teacher-os/db/schema/membership-suspension";
+import { userWriteLock } from "@teacher-os/db/schema/org-merge";
 import { staffInvitation } from "@teacher-os/db/schema/staff-invitation";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "../../app";
@@ -23,6 +24,8 @@ export interface MembershipAccess {
 	 * phiên khác, nên một request đã xác thực trước đó không được mang quyền mới.
 	 */
 	sessionEnded: boolean;
+	/** Dữ liệu của người này đang được chuyển; xem `isWriteLocked`. */
+	writeLocked: boolean;
 }
 
 /** Điều kiện nối: org của tư cách thành viên là trung tâm đang hoạt động. */
@@ -53,6 +56,9 @@ export async function loadMembershipAccess(
 				SELECT 1 FROM ${session} live
 				WHERE live.id = ${caller.sessionId ?? ""} AND live.user_id = ${membership.userId}
 			) END`,
+			writeLocked: sql<number>`EXISTS (
+				SELECT 1 FROM ${userWriteLock} held WHERE held.user_id = ${membership.userId}
+			)`,
 		})
 		.from(membership)
 		.leftJoin(center, activeCenterOfMembership)
@@ -71,6 +77,7 @@ export async function loadMembershipAccess(
 		inActiveCenter: row.centerStatus !== null,
 		suspended: row.suspensionId !== null,
 		sessionEnded: Number(row.sessionEnded) === 1,
+		writeLocked: Number(row.writeLocked) === 1,
 	}));
 }
 

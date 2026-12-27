@@ -568,14 +568,13 @@ function bootstrapMiddleware(
 		const teacherEmails = deps.teacherEmails ?? [];
 		const roleError = accountRoleError(session);
 		if (roleError) return deny(roleError);
-		if (
-			!isReadMethod(c.req.method) &&
-			(await isWriteLocked(deps.getDb(), session.userId))
-		) {
-			return c.json(WRITE_LOCKED_ERROR, 423);
-		}
+		const writes = !isReadMethod(c.req.method);
 
 		if (hitPayload?.oid && hitPayload?.mr) {
+			// Bản lưu tạm có thể nhớ nơi vừa rời đi, nên khóa ghi luôn được đọc lại.
+			if (writes && (await isWriteLocked(deps.getDb(), session.userId))) {
+				return c.json(WRITE_LOCKED_ERROR, 423);
+			}
 			// Bản lưu tạm chỉ được ký sau khi đã qua cổng, nên không cần đọc lại
 			// tư cách thành viên; danh sách email vẫn được xét ở mỗi request.
 			const gateError = teacherGateError(session, teacherEmails, {
@@ -609,6 +608,9 @@ function bootstrapMiddleware(
 				);
 			}
 			return c.json({ error: "unauthorized" }, 401);
+		}
+		if (writes && rows[0]?.writeLocked) {
+			return c.json(WRITE_LOCKED_ERROR, 423);
 		}
 		const gateError = teacherGateError(session, teacherEmails, rows[0]);
 		if (gateError) return deny(gateError);
