@@ -481,11 +481,11 @@ teacher. It locks nobody and moves nothing.
    student has an open attempt or has just submitted one.
 5. The teacher's MCP tokens are revoked for good. Taking the merge back does not
    return them; the teacher creates new ones.
-6. Tell the center what to leave alone until `finish`: do not use "Đã nhận" on an
-   invoice, which marks it as paid and cannot be undone in the app, and do not
-   give the teacher's classes to somebody else. Each of these stops `finish`. To
-   note money that came in, use "Thu học phí": it records a payment and does not
-   stop `finish`.
+6. Tell the center what changes until `finish`. "Đã nhận" on an invoice is refused
+   for the whole center, with a message that points to "Thu học phí". That one
+   keeps working: it records a payment and does not stop `finish`. The teacher's
+   classes must not be given to somebody else; the app does not prevent it, and it
+   stops `finish`.
 7. Choose the hour. Scheduled jobs do not read the write lock. Avoid 05:50 to
    06:20 Vietnam time, when the daily homework reminder runs, and Saturday, when
    the weekly reports go out. The jobs that run every ten minutes are short, and
@@ -586,9 +586,9 @@ It does not repair anything. The batch stays open as `released` or
 1. Give a reason, without names. Read `state.release`: the last failed step, its
    code, and the rows left per table. "Not measured" is not zero.
 2. Tell the teacher that they can work, and that a few entries from the minutes
-   around the move may be missing until the check is done. Tell them not to use
-   "Đã nhận" on an invoice: `finish` then stops, and after a take-back only a
-   matching bank payment can repair that.
+   around the move may be missing until the check is done. "Đã nhận" on an invoice
+   stays refused, for them and for the center, until `finish` has passed. "Thu học
+   phí" works.
 3. **Scheduled jobs do not read the lock.** Up to the release, `finish` would have
    collected the rows they wrote late; a released batch keeps them in the old
    organization until somebody finishes it. No job adds rows for an organization it
@@ -607,9 +607,15 @@ without the merge tool cannot be deployed.
 
 ### An invoice was marked as paid during the wait
 
-`finish` answers `money:paid-without-payment`. It cannot be accepted: "Đã nhận"
-leaves no time and no name, so the check cannot tell it from damage. The app has
-no way to set the status back. What works:
+The app refuses "Đã nhận" (`409 ORG_MERGE_UNVERIFIED`) in both organizations from
+the move until `finish` has passed, also while the merge is released. Used before
+the move, it is recorded as the state from before and does not matter. So this
+section is for an invoice that got into this state another way: through a server
+build without the refusal, or a change in D1 by hand.
+
+`finish` answers `money:paid-without-payment`. It cannot be accepted: the mark
+has no time and no name, so the check cannot tell it from damage. The app has no
+way to set the status back. What works:
 
 1. **The money came through the bank.** The invoice still has an open amount, so
    it is in the list of invoices at "Giao dịch chưa khớp" on the tuition page.
@@ -618,8 +624,7 @@ no way to set the status back. What works:
 2. **There is no such payment** (cash, or marked by mistake). After a merge, take
    the merge back. The invoice returns to the teacher's own workspace still marked
    as paid; the later merge treats that as the state from before and does not
-   stop. While taking back this cannot happen through the app, because nobody can
-   write in the teacher's workspace.
+   stop. In a take-back that is not checked yet, only the first way works.
 
 Do not change the invoice in D1 by hand.
 

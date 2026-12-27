@@ -154,9 +154,12 @@ with `{ check, rows, seen }` of every entry in `acceptedChanges`.
   for everything about payments, invoices and students, and after a take-back for
   everything except recordings that students deleted, unless the teacher was
   released in between.
-- That includes `money:paid-without-payment`, an invoice marked as paid by hand
-  during the wait. Marking writes only the status and the method, not who did it
-  or when, so the check cannot tell it from damage. The way out is in
+- That includes `money:paid-without-payment`, an invoice that became paid without
+  money. `POST /api/invoices/:id/mark-paid` would cause it, because it writes only
+  the status and the method, not who did it or when. So that route answers
+  `409 ORG_MERGE_UNVERIFIED` in both organizations from the move until `finish`
+  has passed, also while released. For an invoice already in that state, the way
+  out is in
   [the runbook](production-release-runbook.md#an-invoice-was-marked-as-paid-during-the-wait).
 - The accepted entries of the merge and of the take-back are both kept with the
   batch.
