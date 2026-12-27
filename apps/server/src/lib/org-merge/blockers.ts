@@ -1,0 +1,210 @@
+import type {
+	OrgMergeBlockerCode,
+	OrgMergeNotices,
+} from "@teacher-os/api/org-merge-contracts";
+import { resolveSelfRegistrationOrgId } from "@teacher-os/auth/student-provisioning";
+import { placementTest } from "@teacher-os/db/schema/placement-test";
+import { and, eq, isNotNull, type SQL, sql } from "drizzle-orm";
+import type { Db } from "../../app";
+import {
+	type ResolveLeadOrgDeps,
+	resolveLeadTargetOrg,
+} from "../resolve-lead-org";
+import { isPartOfMerge } from "./row-selection";
+import { type MergeScope, ruleOf, TABLE_RULES } from "./rules";
+
+export interface MergeEnvironment extends ResolveLeadOrgDeps {
+	now: Date;
+}
+
+const MINUTE_MS = 60_000;
+/** Lượt làm mở trong khoảng này được coi là đang có người làm. */
+const OPEN_ATTEMPT_MS = 180 * MINUTE_MS;
+/** Bài vừa nộp hoặc vừa tải file còn có thể được ghi tiếp. */
+const RECENT_WRITE_MS = 10 * MINUTE_MS;
+
+/** Bảng chỉ có nghĩa ở trung tâm; `center` có lý do từ chối riêng. */
+const CENTER_ONLY_TABLES = Object.keys(TABLE_RULES).filter(
+	(table) => ruleOf(table).action.type === "empty" && table !== "center",
+);
+
+const rowsIn = (table: string, orgId: string, where?: SQL): SQL =>
+	sql`(SELECT count(*) FROM ${sql.identifier(table)} t WHERE t.org_id = ${orgId}${where ? sql` AND ${where}` : sql``})`;
+
+/** Một lý do cho mỗi truy vấn; kết quả lớn hơn 0 thì chặn. */
+export function blockerCountQueries(
+	{ sourceOrgId, targetOrgId, studentPairs }: MergeScope,
+	now: Date,
+): Partial<Record<OrgMergeBlockerCode, SQL>> {
+	const openSince = now.getTime() - OPEN_ATTEMPT_MS;
+	const recently = now.getTime() - RECENT_WRITE_MS;
+	const inSource = (table: string, where?: SQL) =>
+		rowsIn(table, sourceOrgId, where);
+	const pairs = JSON.stringify(
+		studentPairs.map((p) => [p.sourceStudentId, p.targetStudentId]),
+	);
+	return {
+		SOURCE_NOT_FOUND: sql`(SELECT NOT EXISTS (SELECT 1 FROM organization WHERE id = ${sourceOrgId}))`,
+		SOURCE_IS_CENTER: inSource("center"),
+		SAME_ORG: sql`(SELECT ${sourceOrgId} = ${targetOrgId})`,
+		TARGET_NOT_ACTIVE_CENTER: sql`(SELECT NOT EXISTS (SELECT 1 FROM center WHERE org_id = ${targetOrgId} AND status = 'active'))`,
+		SOURCE_ALREADY_MERGING: sql`(SELECT count(*) FROM org_merge_batch WHERE source_org_id = ${sourceOrgId} AND status IN ('planned', 'applied', 'verified'))`,
+		// Số thành viên lệch so với một.
+		SOURCE_MEMBER_COUNT: sql`(SELECT abs(count(*) - 1) FROM membership WHERE org_id = ${sourceOrgId})`,
+		TEACHER_HAS_OTHER_MEMBERSHIPS: sql`(SELECT
+			(SELECT count(*) FROM membership other WHERE other.org_id <> ${sourceOrgId} AND other.user_id IN (SELECT own.user_id FROM membership own WHERE own.org_id = ${sourceOrgId}))
+			+ (SELECT count(*) FROM membership_suspension ms WHERE ms.restored_at IS NULL AND ms.user_id IN (SELECT own.user_id FROM membership own WHERE own.org_id = ${sourceOrgId})))`,
+		SOURCE_HAS_CENTER_DATA: sql`(SELECT ${sql.join(
+			CENTER_ONLY_TABLES.map((table) => inSource(table)),
+			sql` + `,
+		)})`,
+		TRANSACTIONS_UNMATCHED: inSource(
+			"payment_transaction",
+			sql`t.match_status = 'unmatched'`,
+		),
+		AI_GRADING_RUNNING: inSource(
+			"ai_grading_draft",
+			sql`t.status = 'ai_processing'`,
+		),
+		SPEAKING_ANALYSIS_RUNNING: inSource(
+			"speaking_transcript_analysis",
+			sql`t.status = 'processing'`,
+		),
+		PLACEMENT_GRADING_RUNNING: inSource(
+			"placement_test_submission",
+			sql`t.ai_status = 'processing'`,
+		),
+		EXAM_IMPORT_RUNNING: inSource(
+			"exam_import_job",
+			sql`t.import_status = 'processing'`,
+		),
+		CREDIT_HELD: inSource("credit_wallet", sql`t.held <> 0`),
+		NOTIFICATIONS_QUEUED: inSource(
+			"notification_record",
+			sql`t.status = 'queued'`,
+		),
+		WEEKLY_REPORT_RUNNING: inSource(
+			"weekly_student_report_run",
+			sql`t.status = 'running'`,
+		),
+		// `pending` là trạng thái của mọi buổi chưa có video, kể cả buổi sắp học;
+		// chỉ hợp đồng tải còn hạn mới nói rằng một lượt tải đang chạy.
+		RECORDINGS_SYNCING: inSource(
+			"class_session_meeting",
+			sql`t.recording_reup_lease_until > ${now.getTime()}`,
+		),
+		ATTEMPTS_ACTIVE: inSource(
+			"quiz_attempt",
+			sql`(
+				(t.status = 'in_progress' AND t.started_at > ${openSince})
+				OR t.submitted_at > ${recently}
+				OR t.media_uploaded_at > ${recently}
+				OR EXISTS (SELECT 1 FROM quiz_attempt_media m WHERE m.attempt_id = t.id AND m.uploaded_at > ${recently})
+			)`,
+		),
+		// Học viên tìm hồ sơ bằng email. Ghép vào hồ sơ có email khác thì người đang
+		// đăng nhập bằng email ở nguồn sẽ mất đường vào.
+		STUDENT_PAIRS_INVALID: sql`(SELECT count(*) FROM json_each(${pairs}) pair WHERE NOT EXISTS (
+			SELECT 1 FROM student old_one JOIN student kept
+			WHERE old_one.id = json_extract(pair.value, '$[0]') AND ${isPartOfMerge("student", sql.raw("old_one"), { sourceOrgId })}
+				AND kept.id = json_extract(pair.value, '$[1]') AND kept.org_id = ${targetOrgId}
+				AND kept.id <> 'demo-student:' || kept.org_id
+				AND (trim(old_one.email) = '' OR lower(trim(old_one.email)) = lower(trim(kept.email)))
+		))`,
+		DEFAULT_COURSE_WITHOUT_MATCH: sql`(SELECT count(*) FROM placement_test_submission t
+			JOIN course k ON k.id = t.final_course_id AND k.org_id = ${sourceOrgId}
+			JOIN course_category g ON g.id = k.category_id
+			WHERE t.org_id = ${sourceOrgId} AND NOT ${isPartOfMerge("course", sql.raw("k"), { sourceOrgId })}
+				AND NOT EXISTS (
+					SELECT 1 FROM course same JOIN course_category same_group ON same_group.id = same.category_id
+					WHERE same.org_id = ${targetOrgId} AND lower(same.name) = lower(k.name) AND lower(same_group.name) = lower(g.name)
+				))`,
+	};
+}
+
+/** Một hồ sơ chỉ được xuất hiện trong một cặp, ở cả hai phía. */
+export function repeatedPairs({ studentPairs }: MergeScope): number {
+	const extra = (ids: string[]) => ids.length - new Set(ids).size;
+	return (
+		extra(studentPairs.map((pair) => pair.sourceStudentId)) +
+		extra(studentPairs.map((pair) => pair.targetStudentId))
+	);
+}
+
+type CountedNotice = Exclude<
+	keyof OrgMergeNotices,
+	"duplicateStudentInvitations" | "sameBankAccountAsTarget"
+>;
+
+export function noticeCountQueries({
+	sourceOrgId,
+	targetOrgId,
+}: MergeScope): Record<CountedNotice, SQL> {
+	const inSource = (table: string, where?: SQL) =>
+		rowsIn(table, sourceOrgId, where);
+	const t = sql.raw("t");
+	const own = (table: string) =>
+		inSource(table, isPartOfMerge(table, t, { sourceOrgId }));
+	const authored = (table: string) =>
+		inSource(
+			table,
+			sql`t.library_ref IS NULL AND ${isPartOfMerge(table, t, { sourceOrgId })}`,
+		);
+	return {
+		idleAttempts: inSource(
+			"quiz_attempt",
+			sql`t.status = 'in_progress' AND ${isPartOfMerge("quiz_attempt", t, { sourceOrgId })}`,
+		),
+		orgWideHolidays: inSource("organization_holiday", sql`t.scope = 'org'`),
+		orgWideSurveyRules: inSource(
+			"feedback_trigger_rule",
+			sql`t.scope = 'org' AND t.enabled = 1`,
+		),
+		orgEvents: inSource("org_event"),
+		studyPacks: inSource("study_pack"),
+		syllabusTemplates: inSource("syllabus", sql`t.class_id IS NULL`),
+		sharedVocabDecks: inSource("vocab_deck", sql`t.class_id IS NULL`),
+		activeMcpTokens: inSource("mcp_token", sql`t.revoked_at IS NULL`),
+		targetNotSeeded: sql`(SELECT count(*) FROM (SELECT 1) WHERE
+			NOT EXISTS (SELECT 1 FROM credit_wallet WHERE org_id = ${targetOrgId})
+			OR NOT EXISTS (SELECT 1 FROM course_catalog_seed WHERE org_id = ${targetOrgId})
+			OR NOT EXISTS (SELECT 1 FROM message_template_seed WHERE org_id = ${targetOrgId}))`,
+		privatePrompts: authored("assignment_prompt"),
+		privateTests: authored("assignment_test"),
+		privateMaterials: own("material"),
+	};
+}
+
+/**
+ * Nơi website và học viên lạ đang được đưa tới, hỏi bằng chính hàm mà các route
+ * dùng. Gộp khi nguồn còn là nơi nhận thì đăng ký mới sẽ rơi vào chỗ trống.
+ */
+export async function intakeFindings(
+	db: Db,
+	{ sourceOrgId, targetOrgId }: MergeScope,
+	environment: MergeEnvironment,
+): Promise<Partial<Record<OrgMergeBlockerCode, number>>> {
+	const published = (orgId: string) =>
+		db
+			.select({ orgId: placementTest.orgId })
+			.from(placementTest)
+			.where(
+				and(eq(placementTest.orgId, orgId), isNotNull(placementTest.published)),
+			);
+	const [leadOrgId, studentOrgId, sourceTest, targetTest] = await Promise.all([
+		resolveLeadTargetOrg(db, environment),
+		resolveSelfRegistrationOrgId(db, environment.teacherEmails),
+		published(sourceOrgId),
+		published(targetOrgId),
+	]);
+	const websiteUsesEither =
+		leadOrgId === sourceOrgId || leadOrgId === targetOrgId;
+	return {
+		WEBSITE_INTAKE_POINTS_TO_SOURCE: leadOrgId === sourceOrgId ? 1 : 0,
+		STUDENT_INTAKE_POINTS_TO_SOURCE: studentOrgId === sourceOrgId ? 1 : 0,
+		TARGET_PLACEMENT_TEST_MISSING:
+			websiteUsesEither && sourceTest.length > 0 && targetTest.length === 0
+				? 1
+				: 0,
+	};
+}
