@@ -29,6 +29,7 @@ Quy ước khi cập nhật:
 - **Khảo sát ở cổng quản trị nền tảng (`apps/admin`, `apps/server`):** `/platform/feedback` chỉ còn biểu mẫu dùng chung và khảo sát của các tổ chức chưa phải trung tâm; khảo sát của mỗi trung tâm do trung tâm đó quản lý. (#1362)
 - **Lưu dữ liệu khi tài khoản đang được chuyển (`apps/web`):** giáo viên được báo rõ là tạm thời chưa lưu được và nên thử lại sau ít phút. Nội dung đang nhập giữ nguyên trên trang; bản chấm đang soạn tự lưu lại khi chuyển xong. File tải lên quá lâu trong lúc đó cũng được báo như vậy, thay vì mất mà không ai biết. (#1362)
 - **Nút «Đã nhận» khi dữ liệu vừa chuyển chưa đối chiếu xong (`apps/web`, `apps/server`):** nút tạm không dùng được và trang nói rõ lý do; hóa đơn giữ nguyên trạng thái. Tiền đã thu ghi bằng nút «Thu» ở trang Công nợ. (#1362)
+- **Xóa khảo sát ở cổng quản trị nền tảng (`apps/server`, `packages/ui`):** quản trị viên tạm thời chưa xóa được biểu mẫu, quy tắc tự động hay câu hỏi khảo sát của một tổ chức có lần gộp hoặc hoàn tác chưa đối chiếu xong. Trang nói rõ lý do và giữ nguyên những gì đang soạn. (#1362)
 
 ### Fixed
 - **Lời báo khi không lưu được giáo trình và Self Study Plan (`apps/web`):** lý do máy chủ từ chối chỉ hiện một lần ở cuối form, không còn lặp lại dưới ô tên. Self Study Plan vừa được đưa vào kho chung trong lúc đang sửa thì được báo đúng như vậy, kèm cách nhân bản để sửa tiếp. (#1362)
