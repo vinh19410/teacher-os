@@ -2225,6 +2225,33 @@ describe("confirming differences", () => {
 		expect(damaged).not.toContain("Chỗ lệch khác");
 	});
 
+	it("shows which part was wrong before the release and offers no confirmation", async () => {
+		merges = [toVerify()];
+		writeReplies = [
+			refuse("VERIFICATION_FAILED", toVerify(), {
+				differences: [
+					{
+						check: "rows:lesson",
+						rows: 3,
+						direction: "fewer",
+						refusedBefore: 1,
+					},
+				],
+			}),
+		];
+		renderPage();
+		await seen("Cần hoàn tất");
+		await click("Hoàn tất");
+		await vi.waitFor(() => expect(cardOf("merge-damaged")).toBeTruthy());
+		const { textContent } = cardOf("merge-damaged");
+		expect(textContent).toContain("mất 3 dòng");
+		expect(textContent).toMatch(
+			/Trước khi mở khóa đã thiếu 1 dòng; phải sửa phần đó trước\. Phần lệch thêm có từ sau/,
+		);
+		expect(textContent).toContain("bộ phận kỹ thuật");
+		expect(cardOf("merge-changed")).toBeNull();
+	});
+
 	it("says that nobody can have changed the price of a package", async () => {
 		merges = [toVerify()];
 		writeReplies = [

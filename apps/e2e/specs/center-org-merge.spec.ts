@@ -508,6 +508,17 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 			studentEmail: `${unique("student")}@test.local`,
 			prompts: [],
 		});
+		const addEvent = (id: string) => ({
+			sql: "INSERT INTO org_event (id, org_id, title, date, start_time, end_time, created_by_user_id) VALUES (?, ?, 'Họp phụ huynh', '2027-01-10', '09:00', '10:00', ?)",
+			args: [id, sourceOrgId, teacherId],
+		});
+		const deleteEvent = (id: string) => ({
+			sql: "DELETE FROM org_event WHERE id = ?",
+			args: [id],
+		});
+		const lostEventId = crypto.randomUUID();
+		const deletedEventId = crypto.randomUUID();
+		await writeDb([lostEventId, deletedEventId].map(addEvent));
 
 		const first = await openMerges(browser);
 		await first.getByRole("button", { name: "Gộp một giáo viên" }).click();
@@ -601,8 +612,15 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		await expect(card).toContainText("Dữ liệu đã trả về nơi cũ");
 		await expect(card).toContainText("cả hai bên tạm không dùng được");
 
+		// Mất một dòng khi giáo viên còn bị khóa: không ai làm việc đó, nên là hỏng.
+		await writeDb([deleteEvent(lostEventId)]);
 		await afterTheWait(request, async () => {
 			await admin.reload();
+			await card.getByRole("button", { name: "Hoàn tất" }).click();
+			await expect(card.getByTestId("merge-damaged")).toContainText(
+				"mất 1 dòng",
+			);
+			await expect(card).not.toContainText("Trước khi mở khóa đã thiếu");
 			await card
 				.getByRole("button", { name: "Mở khóa khi chưa đối chiếu…" })
 				.click();
@@ -617,7 +635,12 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 			await expect(card).toContainText("Lần hoàn tác này còn dở");
 		});
 		await expect(admin.getByTestId("locked-merge")).toHaveCount(0);
+		await expect(card.getByTestId("merge-earlier-damage")).toContainText(
+			"1 dòng",
+		);
 		await checkViewports(admin, "undo-released");
+		// Được mở khóa rồi, giáo viên tự xóa thêm một sự kiện nữa.
+		await writeDb([deleteEvent(deletedEventId)]);
 		await card.getByRole("button", { name: "Khóa lại để đối chiếu…" }).click();
 		await admin
 			.getByRole("dialog")
@@ -627,6 +650,37 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 			admin.getByTestId("locked-merge").getByTestId("merge-countdown"),
 		).toHaveText(/^5:\d\d$/);
 		await admin.context().close();
-		await finishElsewhere(browser, request, "undo-resumed", /Đã hoàn tác xong/);
+		await finishElsewhere(
+			browser,
+			request,
+			"undo-resumed",
+			/Đã hoàn tác xong/,
+			async (page) => {
+				const locked = page.getByTestId("locked-merge");
+				const damaged = locked.getByTestId("merge-damaged");
+				await expect(damaged).toContainText("mất 2 dòng");
+				await expect(damaged).toContainText(
+					"Trước khi mở khóa đã thiếu 1 dòng; phải sửa phần đó trước.",
+				);
+				await expect(damaged).toContainText("Phần lệch thêm có từ sau");
+				await expect(locked.getByTestId("merge-changed")).toHaveCount(0);
+				await checkViewports(page, "undo-lost-before-release");
+				await fitsOnPhone(page, damaged.getByRole("table"));
+
+				// Dòng mất từ trước đã được đưa về: phần giáo viên xóa thì xác nhận được.
+				await writeDb([addEvent(lostEventId)]);
+				await locked
+					.getByRole("button", { name: "Hoàn tất", exact: true })
+					.click();
+				const changed = locked.getByTestId("merge-changed");
+				await expect(changed).toContainText("mất 1 dòng");
+				await expect(changed).toContainText("Hỏi giáo viên");
+				await expect(damaged).toHaveCount(0);
+				await changed.getByRole("checkbox").check();
+				await changed
+					.getByRole("button", { name: "Xác nhận và hoàn tất" })
+					.click();
+			},
+		);
 	});
 });
