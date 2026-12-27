@@ -488,11 +488,14 @@ export interface OrgMergeStepResponse {
 
 export const ORG_MERGE_STEP_MESSAGES = {
 	MERGE_NOT_FOUND: "Không tìm thấy lần gộp này.",
-	WRONG_PHASE: "Bước này không dùng được ở trạng thái hiện tại.",
+	WRONG_PHASE:
+		"Bước này không dùng được ở trạng thái hiện tại, có thể vì người khác vừa làm một bước. Hãy xem lại trạng thái.",
 	BLOCKED: "Còn việc phải xử lý trước. Chưa có dữ liệu nào thay đổi.",
 	DATA_CHANGED:
 		"Dữ liệu đã khác lần xem trước. Chưa có gì thay đổi; hãy xem trước lại.",
 	CHECK_EXPIRED: "Kết quả xem trước không còn dùng được. Hãy xem trước lại.",
+	CHECK_REPLACED:
+		"Có người vừa xem trước lại nên kết quả bạn đang xem đã cũ. Lần bấm này không thay đổi gì. Hãy tải lại trạng thái trước khi làm tiếp.",
 	ANOTHER_RUN_ACTIVE:
 		"Một lần gộp hoặc hoàn tác khác chưa xong. Hãy làm nốt lần đó trước.",
 	TOO_EARLY: "Chưa hết thời gian chờ để đối chiếu.",

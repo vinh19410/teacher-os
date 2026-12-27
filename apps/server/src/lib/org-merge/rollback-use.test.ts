@@ -477,11 +477,25 @@ describe("the steps of taking back", () => {
 	test("nothing happens without the lock", async () => {
 		const batchId = await merge(h);
 		const before = await snapshot(h);
-		succeeded(await check(batchId));
-		const input = { batchId, adminUserId: OWNER };
+		const { checkId } = succeeded(await check(batchId));
+		const input = { batchId, checkId: checkId ?? "", adminUserId: OWNER };
 		expect(await rollbackOrgMerge(h.db, input, now())).toEqual({
 			ok: false,
 			reason: "changed",
+		});
+		expect(compare(before, await snapshot(h))).toEqual(NOTHING);
+	});
+
+	test("a check made by someone else just before the lock does not stand in", async () => {
+		const batchId = await merge(h);
+		const { checkId } = succeeded(await check(batchId));
+		const input = { batchId, checkId: checkId ?? "", adminUserId: OWNER };
+		succeeded(await check(batchId));
+		expect(await lock(batchId)).toBe(true);
+		const before = await snapshot(h);
+		expect(await rollbackOrgMerge(h.db, input, now())).toEqual({
+			ok: false,
+			reason: "replaced",
 		});
 		expect(compare(before, await snapshot(h))).toEqual(NOTHING);
 	});

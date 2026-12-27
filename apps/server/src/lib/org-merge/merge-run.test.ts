@@ -130,7 +130,7 @@ describe("the steps of a merge", () => {
 		});
 		expect(
 			await startMerge(h.db, run(first.batchId), environment),
-		).toMatchObject({ reason: "wrong-status" });
+		).toMatchObject({ reason: "replaced" });
 
 		const batch = await readMergeBatch(h.db, batchId);
 		if (!batch) throw new Error("no batch");

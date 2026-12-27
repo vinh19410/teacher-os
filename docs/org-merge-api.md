@@ -143,9 +143,10 @@ for `OUTCOME_UNKNOWN`, 409 for the rest. An invalid body answers 400 without a
 | --- | --- | --- |
 | `BLOCKED` | no | show `mergeReport.blockers` or `undoReport.reasons` |
 | `DATA_CHANGED` | not by this step | show `state`, then check again |
-| `CHECK_EXPIRED` | no | check again; also sent when someone else checked later |
+| `CHECK_EXPIRED` | no | check again |
+| `CHECK_REPLACED` | no | say that someone else checked later; show `state`, then check again |
 | `ANOTHER_RUN_ACTIVE` | no | open the first batch of the list and finish it |
-| `WRONG_PHASE` | no | show `state` |
+| `WRONG_PHASE` | no | show `state`; someone else may have taken a step, for example cancelled |
 | `TOO_EARLY` | no | wait until `state.continueAt` |
 | `VERIFICATION_FAILED` | earlier step stays | show `differences`; the teacher stays locked |
 | `LATE_ROWS_REFUSED` | earlier step stays | show `lateRows`; the teacher stays locked |
@@ -209,6 +210,11 @@ is mandatory.
 `lateRows` names a table, or `table.column` for a link that would be cut, with the
 number of rows and at most ten IDs. Show the IDs to the super admin; never log
 them.
+
+Two admins can work at once. `apply` and `undo` run only on the newest check:
+`undo` compares `checkId` before and after it locks the teacher, and refuses when
+more students would leave than that check showed. The server does not record who read
+a check, so the screen must send only a `checkId` whose `details` it has shown.
 
 Repeating a step after a lost answer is safe: a step that is already done answers
 200 with the current state and changes nothing.

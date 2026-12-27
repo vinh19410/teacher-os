@@ -304,13 +304,49 @@ describe("a run needs the check it was approved on", () => {
 		const again = await checked();
 		expect(again).not.toBe(batchId);
 		expect(await refused("apply", { batchId })).toMatchObject({
-			code: "WRONG_PHASE",
+			code: "CHECK_REPLACED",
 			state: { phase: "cancelled" },
 		});
 		h.clock.now += CHECK_TTL_MS;
 		expect(await refused("apply", { batchId: again })).toMatchObject({
 			code: "CHECK_EXPIRED",
 			state: { phase: "check-expired", teacherLocked: false },
+		});
+	});
+
+	test("a preview that somebody cancelled is not called replaced", async () => {
+		const batchId = await checked();
+		await ok("cancel", { batchId });
+		expect(await refused("apply", { batchId })).toMatchObject({
+			code: "WRONG_PHASE",
+			state: { phase: "cancelled" },
+		});
+	});
+
+	test("a preview replaced between reading and locking says so", async () => {
+		const batchId = await checked();
+		const { insert } = h.db;
+		let raced = false;
+		h.db.insert = ((table: Parameters<typeof insert>[0]) => {
+			const query = insert.call(h.db, table);
+			if (raced || table !== schema.userWriteLock) return query;
+			raced = true;
+			const { select } = query;
+			query.select = ((from: never) => {
+				const locking = select.call(query, from);
+				const { onConflictDoNothing } = locking;
+				locking.onConflictDoNothing = (() =>
+					checked().then(() => onConflictDoNothing.call(locking))) as never;
+				return locking;
+			}) as never;
+			return query;
+		}) as never;
+		const answer = await refused("apply", { batchId });
+		h.db.insert = insert;
+		expect(raced).toBe(true);
+		expect(answer).toMatchObject({
+			code: "CHECK_REPLACED",
+			state: { phase: "cancelled", teacherLocked: false },
 		});
 	});
 
@@ -322,7 +358,8 @@ describe("a run needs the check it was approved on", () => {
 		const first = await undoCheck(batchId);
 		const second = await undoCheck(batchId);
 		expect(await refused("undo", undoBody(first))).toMatchObject({
-			code: "CHECK_EXPIRED",
+			code: "CHECK_REPLACED",
+			state: { phase: "merged", teacherLocked: false },
 		});
 		await addNewStudent("one-more");
 		expect(await refused("undo", undoBody(second))).toMatchObject({

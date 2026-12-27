@@ -4,7 +4,7 @@ import type {
 	OrgMergeStepErrorCode,
 } from "@teacher-os/api/org-merge-contracts";
 import { orgMergeBatch } from "@teacher-os/db/schema/org-merge";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Db } from "../../app";
 import type { MergeEnvironment } from "./blockers";
 import { isSettled, type MergeBatch, readMergeBatch } from "./merge-batch";
@@ -32,6 +32,8 @@ export type StepFailure =
 	| RollbackFailure
 	/** Chưa xem trước, kết quả xem trước đã quá hạn, hoặc không phải lần mới nhất. */
 	| { ok: false; reason: "stale" }
+	/** Người khác đã xem trước lại sau lần mà người bấm đang nhìn. */
+	| { ok: false; reason: "replaced" }
 	/** Một lần gộp hoặc hoàn tác khác còn chưa xong. */
 	| { ok: false; reason: "busy" };
 
@@ -47,6 +49,7 @@ export const STEP_CODES: Readonly<
 	manual: "BLOCKED",
 	changed: "DATA_CHANGED",
 	stale: "CHECK_EXPIRED",
+	replaced: "CHECK_REPLACED",
 	busy: "ANOTHER_RUN_ACTIVE",
 	"too-early": "TOO_EARLY",
 	mismatch: "VERIFICATION_FAILED",
@@ -59,6 +62,7 @@ const NEVER_RAN: ReadonlySet<StepFailure["reason"]> = new Set([
 	"not-found",
 	"wrong-status",
 	"stale",
+	"replaced",
 	"busy",
 	"too-early",
 ]);
@@ -95,6 +99,20 @@ async function noted(
 
 const NOT_FOUND: MergeFailure = { ok: false, reason: "not-found" };
 
+/** Lô chưa chuyển đã bị bỏ: vì có lần xem trước mới hơn, hay vì ai đó đã hủy nó. */
+async function whyNotPlanned(db: Db, batch: MergeBatch): Promise<StepFailure> {
+	if (batch.status !== "cancelled") return wrongStatus(batch);
+	const [newer] = await db
+		.select({ id: orgMergeBatch.id })
+		.from(orgMergeBatch)
+		.where(
+			sql`${orgMergeBatch.sourceOrgId} = ${batch.scope.sourceOrgId} AND ${orgMergeBatch.id} <> ${batch.id}
+				AND ${orgMergeBatch.createdAt} >= (SELECT mine.created_at FROM org_merge_batch mine WHERE mine.id = ${batch.id})`,
+		)
+		.limit(1);
+	return newer ? { ok: false, reason: "replaced" } : wrongStatus(batch);
+}
+
 /**
  * Khóa giáo viên, chạy phần đổi dữ liệu rồi trả khóa nếu nó không đổi gì. Lỗi bất
  * ngờ (mất kết nối, hết giờ) thì giữ khóa: chưa biết lô đã ghi hay chưa.
@@ -120,7 +138,13 @@ async function runLocked(
 		return { ok: false, reason: "stale" };
 	}
 	if (!(await lockForRun(db, batch, step.adminUserId, step.now))) {
-		return { ok: false, reason: "busy" };
+		// Không khóa được vì lô khác đang giữ khóa, hoặc vì chính lô này vừa đổi.
+		const current = await readMergeBatch(db, batch.id);
+		if (!current) return NOT_FOUND;
+		if (step.isDone(current)) return { ok: true };
+		return current.status === before && !current.releasedAt
+			? { ok: false, reason: "busy" }
+			: whyNotPlanned(db, current);
 	}
 	const result = await step.run();
 	if (result.ok) return { ok: true };
@@ -140,7 +164,7 @@ export async function startMerge(
 	const isDone = ({ status }: MergeBatch) =>
 		status === "applied" || status === "verified";
 	if (isDone(batch)) return { ok: true };
-	if (batch.status !== "planned") return wrongStatus(batch);
+	if (batch.status !== "planned") return whyNotPlanned(db, batch);
 	return runLocked(db, batch, {
 		adminUserId: input.adminUserId,
 		now: environment.now,
@@ -167,7 +191,9 @@ export async function startUndo(
 		return wrongStatus(batch);
 	}
 	// Người khác đã xem trước lại: con số mà người bấm nhìn thấy không còn là mới nhất.
-	if (batch.checkId !== input.checkId) return { ok: false, reason: "stale" };
+	if (batch.checkId !== input.checkId) {
+		return { ok: false, reason: batch.checkId ? "replaced" : "stale" };
+	}
 	return noted(db, batch, "undo", now, () =>
 		runLocked(db, batch, {
 			adminUserId: input.adminUserId,

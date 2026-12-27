@@ -99,6 +99,8 @@ export type RollbackFailure =
 	| MergeFailure
 	/** Cần xử lý bằng tay trước; chưa đổi gì. */
 	| { ok: false; reason: "manual"; report: OrgMergeUndoReport }
+	/** Người khác đã xem trước lại, nên điều người này đã đồng ý không còn được giữ. */
+	| { ok: false; reason: "replaced" }
 	/** Đối chiếu sau khi tách thấy lệch; giáo viên vẫn bị khóa ghi. */
 	| { ok: false; reason: "split-mismatch"; verification: Settlement };
 
@@ -420,7 +422,7 @@ async function rollbackPlanOf(
  */
 export async function rollbackOrgMerge(
 	db: Db,
-	input: { batchId: string; adminUserId: string },
+	input: { batchId: string; checkId: string; adminUserId: string },
 	now: Date,
 	clock: () => Date = () => now,
 ): Promise<Outcome<{ rolledBackAt: Date }>> {
@@ -429,6 +431,9 @@ export async function rollbackOrgMerge(
 	if (batch.status === "rolled_back" && batch.rolledBackAt) {
 		return { ok: true, rolledBackAt: batch.rolledBackAt };
 	}
+	// Phần đã đồng ý được đọc cùng một lần với mã này: người khác xem trước lại ngay
+	// trước lúc khóa thì không được dùng danh sách của họ thay cho danh sách đã đọc.
+	if (batch.checkId !== input.checkId) return { ok: false, reason: "replaced" };
 	const report = await previewRollback(db, batch.id, now);
 	if (!report) return wrongStatus(batch);
 	if (report.state !== "clean") return { ok: false, reason: "manual", report };
