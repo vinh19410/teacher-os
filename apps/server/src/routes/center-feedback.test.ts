@@ -674,6 +674,29 @@ describe("shared forms of the platform", () => {
 		}
 	});
 
+	test("results stay readable after the platform gives the form to one organization", async () => {
+		// Quy tắc cũ trỏ vào trung tâm không hiện với super admin nên không được chặn.
+		await addSharedRule("rule-shared-org", "org-a");
+		const moved = await h.request("root", `${PLATFORM}/forms/form-shared`, {
+			method: "PUT",
+			body: {
+				expectedVersion: 1,
+				orgId: "org-legacy",
+				title: "Khảo sát form-shared",
+				allowSkip: true,
+				questions: [{ ...QUESTION, id: "q-form-shared" }],
+			},
+		});
+		expect(moved.status).toBe(200);
+		const responses = (await (
+			await call("a", { method: "GET", path: "/forms/form-shared/responses" })
+		).json()) as { items: AdminFeedbackResponseListItem[] };
+		expect(responses.items.map((item) => item.studentId)).toEqual(["stu-a"]);
+		expect(
+			(await call("a", { method: "GET", path: "/forms/form-shared" })).status,
+		).toBe(404);
+	});
+
 	test("copies a published form into an own draft and leaves the source alone", async () => {
 		const before = await rowsOutsideA();
 		const res = await call("a", {

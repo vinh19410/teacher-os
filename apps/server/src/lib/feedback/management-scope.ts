@@ -24,8 +24,9 @@ export interface FeedbackScope {
 	 */
 	target(orgColumn: SQLWrapper): SQL | undefined;
 	/**
-	 * Biểu mẫu xem được kết quả. Trung tâm xem được cả biểu mẫu dùng chung từng gửi
-	 * cho học viên của mình; kết quả vẫn chỉ gồm phần của trung tâm đó.
+	 * Biểu mẫu xem được kết quả. Trung tâm xem được cả biểu mẫu của nền tảng từng
+	 * gửi cho học viên của mình, kể cả khi biểu mẫu đó về sau được gắn riêng cho tổ
+	 * chức khác; kết quả vẫn chỉ gồm phần của trung tâm đó.
 	 */
 	hasResults(): SQL;
 }
@@ -52,12 +53,9 @@ export function centerFeedbackScope(orgId: string): FeedbackScope {
 		target: visible,
 		hasResults: () => sql`(
 			${visible(feedbackForm.orgId)}
-			OR (
-				${feedbackForm.orgId} IS NULL
-				AND EXISTS (
-					SELECT 1 FROM ${feedbackDispatch} sent
-					WHERE sent.form_id = ${feedbackForm.id} AND sent.org_id = ${orgId}
-				)
+			OR EXISTS (
+				SELECT 1 FROM ${feedbackDispatch} sent
+				WHERE sent.form_id = ${feedbackForm.id} AND sent.org_id = ${orgId}
 			)
 		)`,
 	};

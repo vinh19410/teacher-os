@@ -749,7 +749,14 @@ export function feedbackManagementRoutes(deps: FeedbackManagementDeps) {
 					orgId: feedbackTriggerRule.orgId,
 				})
 				.from(feedbackTriggerRule)
-				.where(eq(feedbackTriggerRule.formId, formId));
+				.where(
+					and(
+						eq(feedbackTriggerRule.formId, formId),
+						// Quy tắc cũ trỏ vào một trung tâm không gửi gì và không hiện ở
+						// đây, nên không được chặn người gọi vì thứ họ không thấy.
+						scope.visible(feedbackTriggerRule.orgId),
+					),
+				);
 
 			const hasConflict = incompatibleRules.some(
 				(r) =>
