@@ -1,13 +1,20 @@
-import type { OrgMergeDryRun } from "@teacher-os/api/org-merge-contracts";
+import {
+	type OrgMergeDryRun,
+	type OrgMergeLateRows,
+	orgMergeDryRunSchema,
+} from "@teacher-os/api/org-merge-contracts";
 import { membership } from "@teacher-os/db/schema/membership";
 import { orgMergeBatch } from "@teacher-os/db/schema/org-merge";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "../../app";
+import { releaseStaleGradings } from "../ai-grading/release-stale";
 import { ensureDefaultCourseCatalog } from "../course-catalog";
 import { ensureWallet } from "../credits/wallet";
+import { releaseStaleImports } from "../exam-import/release-stale";
 import { ensureDefaultMessageTemplates } from "../message-templates";
 import type { MergeEnvironment } from "./blockers";
 import { dryRunOrgMerge } from "./dry-run";
+import { findLateRows } from "./late-rows";
 import {
 	type MergeBatch,
 	NO_CHECK,
@@ -17,8 +24,14 @@ import {
 	runMergeStatements,
 } from "./merge-batch";
 import { buildApplyStatements, buildSweepStatements } from "./merge-statements";
+import { movingRows } from "./row-selection";
 import type { MergeScope } from "./rules";
-import { type MergeVerification, verifyMerged } from "./verify";
+import {
+	type AcceptedChange,
+	acceptedInto,
+	type MergeVerification,
+	verifyMerged,
+} from "./verify";
 import { unlockStatement } from "./write-lock-steps";
 
 /**
@@ -26,6 +39,48 @@ import { unlockStatement } from "./write-lock-steps";
  * thế rồi mới quét và mở khóa, để không yêu cầu nào còn mang trung tâm cũ.
  */
 export const SETTLE_MS = 330_000;
+
+/** Bắt đầu tính thời gian chờ, khi lô ở `status` chắc chắn đã ghi xong. */
+export async function startSettling(
+	db: Db,
+	batchId: string,
+	status: "applied" | "rolled_back",
+	now: Date,
+): Promise<void> {
+	await db
+		.update(orgMergeBatch)
+		.set({ settleFrom: now })
+		.where(
+			and(
+				eq(orgMergeBatch.id, batchId),
+				eq(orgMergeBatch.status, status),
+				isNull(orgMergeBatch.settleFrom),
+			),
+		);
+}
+
+/**
+ * Lúc sớm nhất được đối chiếu, khi chưa tới. Máy chủ có thể đã dừng ngay sau lô,
+ * trước khi kịp ghi giờ; khi đó thời gian chờ bắt đầu từ bây giờ.
+ */
+export async function waitUntilSettled(
+	db: Db,
+	batch: MergeBatch,
+	status: "applied" | "rolled_back",
+	now: Date,
+): Promise<{ ok: false; reason: "too-early"; retryAt: Date } | null> {
+	const from = batch.settleFrom ?? now;
+	if (!batch.settleFrom) await startSettling(db, batch.id, status, now);
+	const retryAt = new Date(from.getTime() + SETTLE_MS);
+	return now < retryAt ? { ok: false, reason: "too-early", retryAt } : null;
+}
+
+/** Những gì người duyệt đã đồng ý; số dòng của nơi đang hoạt động luôn thay đổi. */
+const approvedMoney = ({ notices }: OrgMergeDryRun): string =>
+	JSON.stringify([
+		notices.sameBankAccountAsTarget > 0,
+		notices.monthlyCreditPlan > 0,
+	]);
 
 export type MergeFailure =
 	| { ok: false; reason: "not-found" }
@@ -37,13 +92,15 @@ export type MergeFailure =
 	| { ok: false; reason: "changed" }
 	| { ok: false; reason: "too-early"; retryAt: Date }
 	/** Đối chiếu thấy lệch; giáo viên vẫn bị khóa ghi. */
-	| { ok: false; reason: "mismatch"; verification: MergeVerification };
+	| { ok: false; reason: "mismatch"; verification: MergeVerification }
+	/** Lượt quét bị cơ sở dữ liệu từ chối; giáo viên vẫn bị khóa ghi. */
+	| { ok: false; reason: "sweep-refused"; late: OrgMergeLateRows[] };
 
 type Outcome<T> = ({ ok: true } & T) | MergeFailure;
 
 /**
- * Bước 1: kiểm điều kiện và lập lô, chưa khóa ai. Lô giữ lại các con số vừa xem;
- * bước chuyển chỉ chạy khi đếm lại vẫn ra đúng như vậy.
+ * Bước 1: kiểm điều kiện và lập lô, chưa khóa ai. Lô giữ lại báo cáo vừa xem; bước
+ * chuyển kiểm lại mọi lý do chặn và chỉ chạy khi điều kiện về tiền vẫn như vậy.
  */
 export async function planOrgMerge(
 	db: Db,
@@ -51,6 +108,10 @@ export async function planOrgMerge(
 	environment: MergeEnvironment,
 ): Promise<Outcome<{ batchId: string; report: OrgMergeDryRun }>> {
 	const { scope, adminUserId } = input;
+	// Việc AI đã chết giữa chừng giữ credit và trạng thái "đang chạy" tới khi có người
+	// mở màn hình của nó; dọn luôn để không phải nhờ giáo viên làm việc đó.
+	await releaseStaleGradings(db, scope.sourceOrgId);
+	await releaseStaleImports(db, scope.sourceOrgId);
 	const first = await dryRunOrgMerge(db, scope, environment);
 	if (!first.ready) return { ok: false, reason: "blocked", report: first };
 
@@ -123,14 +184,25 @@ export async function applyOrgMerge(
 		ownBatchId: batchId,
 	});
 	if (!report.ready) return { ok: false, reason: "blocked", report };
-	if (JSON.stringify(report) !== batch.checkJson) {
+	const approved = orgMergeDryRunSchema.safeParse(
+		JSON.parse(batch.checkJson ?? "null"),
+	);
+	if (
+		!approved.success ||
+		approvedMoney(approved.data) !== approvedMoney(report)
+	) {
 		return { ok: false, reason: "changed" };
 	}
 	const plan = await planOf(db, batch, environment.now);
 	const result = await runMergeStatements(db, buildApplyStatements(db, plan));
-	return result === "done"
-		? { ok: true, appliedAt: environment.now }
-		: { ok: false, reason: "changed" };
+	if (result !== "done") return { ok: false, reason: "changed" };
+	await startSettling(
+		db,
+		batchId,
+		"applied",
+		environment.clock?.() ?? environment.now,
+	);
+	return { ok: true, appliedAt: environment.now };
 }
 
 /** Bước 3, sau khi chờ đủ: chuyển nốt dòng ghi muộn, đối chiếu rồi mở khóa. */
@@ -138,17 +210,29 @@ export async function finishOrgMerge(
 	db: Db,
 	batchId: string,
 	now: Date,
+	accepted: readonly AcceptedChange[] = [],
 ): Promise<Outcome<{ verification: MergeVerification }>> {
 	const batch = await readMergeBatch(db, batchId);
 	if (!batch) return { ok: false, reason: "not-found" };
 	if (batch.status !== "applied" || !batch.appliedAt) return wrongStatus(batch);
-	const retryAt = new Date(batch.appliedAt.getTime() + SETTLE_MS);
-	if (now < retryAt) return { ok: false, reason: "too-early", retryAt };
+	const tooEarly = await waitUntilSettled(db, batch, "applied", now);
+	if (tooEarly) return tooEarly;
 
 	const plan = await planOf(db, batch, now);
 	const swept = await runMergeStatements(db, buildSweepStatements(db, plan));
-	if (swept !== "done") return { ok: false, reason: "changed" };
-	const verification = await verifyMerged(db, batch);
+	if (swept !== "done") {
+		const current = await readMergeBatch(db, batchId);
+		return current?.status === "applied"
+			? {
+					ok: false,
+					reason: "sweep-refused",
+					late: await findLateRows(db, (table, t) =>
+						movingRows(table, t, batch.scope),
+					),
+				}
+			: { ok: false, reason: "changed" };
+	}
+	const verification = await verifyMerged(db, batch, accepted);
 	if (!verification.clean) {
 		return { ok: false, reason: "mismatch", verification };
 	}
@@ -158,7 +242,11 @@ export async function finishOrgMerge(
 			table: "org_merge_batch",
 			query: db
 				.update(orgMergeBatch)
-				.set({ status: "verified", verifiedAt: now })
+				.set({
+					status: "verified",
+					verifiedAt: now,
+					...acceptedInto(accepted),
+				})
 				.where(
 					and(
 						eq(orgMergeBatch.id, batchId),

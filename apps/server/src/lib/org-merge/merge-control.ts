@@ -14,6 +14,7 @@ import {
 	type RollbackFailure,
 	rollbackOrgMerge,
 } from "./rollback-run";
+import type { AcceptedChange } from "./verify";
 import { isCheckFresh, lockForRun, unlockIn } from "./write-lock-steps";
 
 /**
@@ -91,6 +92,7 @@ export async function startUndo(
 	db: Db,
 	input: { batchId: string; checkId: string; adminUserId: string },
 	now: Date,
+	clock?: () => Date,
 ): Promise<StepResult> {
 	const batch = await readMergeBatch(db, input.batchId);
 	if (!batch) return NOT_FOUND;
@@ -104,7 +106,7 @@ export async function startUndo(
 	return runLocked(db, batch, {
 		adminUserId: input.adminUserId,
 		now,
-		run: () => rollbackOrgMerge(db, input, now),
+		run: () => rollbackOrgMerge(db, input, now, clock),
 		isDone,
 	});
 }
@@ -114,14 +116,15 @@ export async function finishStep(
 	db: Db,
 	batchId: string,
 	now: Date,
+	accepted: readonly AcceptedChange[] = [],
 ): Promise<StepResult> {
 	const batch = await readMergeBatch(db, batchId);
 	if (!batch) return NOT_FOUND;
 	if (batch.status === "verified" && !batch.locked) return { ok: true };
 	const result =
 		batch.status === "rolled_back"
-			? await finishRollback(db, batchId, now)
-			: await finishOrgMerge(db, batchId, now);
+			? await finishRollback(db, batchId, now, accepted)
+			: await finishOrgMerge(db, batchId, now, accepted);
 	return result.ok ? { ok: true } : result;
 }
 

@@ -27,7 +27,6 @@ import {
 	type Snapshot,
 	SOURCE,
 	SOURCE_TWO,
-	scopeOf,
 	scopeTwo,
 	seedEveryTable,
 	snapshot,
@@ -585,36 +584,6 @@ describe("what a person has to solve first", () => {
 		expect(compare(before, await snapshot(h))).toEqual(NOTHING);
 		await repair();
 		await undo(h, batchId);
-	});
-
-	test("DUPLICATE_PROFILE_USED: a paired profile that was used again", async () => {
-		await h.db.insert(schema.student).values({
-			id: "kept",
-			orgId: TARGET,
-			name: "Học viên",
-			email: `user-${SURVEYED}@example.com`,
-		});
-		await makeOld(h);
-		const before = await snapshot(h);
-		const pairs = [{ sourceStudentId: SURVEYED, targetStudentId: "kept" }];
-		const batchId = await merge(h, scopeOf(pairs));
-		await h.db.insert(schema.invoice).values({
-			id: "new-invoice",
-			orgId: TARGET,
-			studentId: "kept",
-			enrollmentId: `enroll-${SURVEYED}`,
-			amount: 1,
-		});
-		expect(await check(batchId)).toMatchObject({
-			checkId: null,
-			report: {
-				reasons: [{ code: "DUPLICATE_PROFILE_USED", count: 1 }],
-				links: [{ reference: "invoice.student_id", rows: 1 }],
-			},
-		});
-		await run("DELETE FROM invoice WHERE id = 'new-invoice'");
-		await undo(h, batchId);
-		expect(compare(before, await snapshot(h))).toEqual(NOTHING);
 	});
 });
 

@@ -10,6 +10,7 @@ import {
 	type OrgMergeUndoCheckResponse,
 	orgMergeBatchRequestSchema,
 	orgMergeDryRunRequestSchema,
+	orgMergeFinishRequestSchema,
 	orgMergeUndoRequestSchema,
 } from "@teacher-os/api/org-merge-contracts";
 import { student } from "@teacher-os/db/schema/student";
@@ -64,6 +65,7 @@ const CODE_OF: Record<StepFailure["reason"], OrgMergeStepErrorCode> = {
 	"too-early": "TOO_EARLY",
 	mismatch: "VERIFICATION_FAILED",
 	"split-mismatch": "VERIFICATION_FAILED",
+	"sweep-refused": "LATE_ROWS_REFUSED",
 };
 
 /**
@@ -115,6 +117,7 @@ export function platformOrgMergeRoutes(deps: PlatformOrgMergeDeps) {
 		leadOrgId: deps.leadOrgId,
 		teacherEmails: deps.teacherEmails,
 		now: now(),
+		clock: now,
 	});
 
 	router.use("*", createRequireAdmin(deps));
@@ -172,10 +175,12 @@ export function platformOrgMergeRoutes(deps: PlatformOrgMergeDeps) {
 		const differences =
 			"verification" in failure ? failure.verification.differences : undefined;
 		const report = "report" in failure ? failure.report : undefined;
+		const lateRows = "late" in failure ? failure.late : undefined;
 		logStep(
 			step,
 			code,
 			differences?.map(({ check, rows }) => ({ code: check, count: rows })) ??
+				lateRows?.map(({ table, rows }) => ({ code: table, count: rows })) ??
 				(report && "blockers" in report ? report.blockers : report?.reasons),
 		);
 		return c.json<OrgMergeStepErrorResponse>(
@@ -184,6 +189,7 @@ export function platformOrgMergeRoutes(deps: PlatformOrgMergeDeps) {
 				code,
 				state,
 				...(differences ? { differences } : {}),
+				...(lateRows ? { lateRows } : {}),
 				...(report && "blockers" in report ? { mergeReport: report } : {}),
 				...(report && "reasons" in report ? { undoReport: report } : {}),
 			},
@@ -239,9 +245,14 @@ export function platformOrgMergeRoutes(deps: PlatformOrgMergeDeps) {
 	});
 
 	router.post("/finish", async (c) => {
-		const body = await readBody(c, orgMergeBatchRequestSchema);
+		const body = await readBody(c, orgMergeFinishRequestSchema);
 		if (!body) return invalidBody(c);
-		const result = await finishStep(deps.getDb(), body.batchId, now());
+		const result = await finishStep(
+			deps.getDb(),
+			body.batchId,
+			now(),
+			body.acceptedChanges,
+		);
 		return answer(c, "finish", body.batchId, result);
 	});
 
@@ -265,7 +276,11 @@ export function platformOrgMergeRoutes(deps: PlatformOrgMergeDeps) {
 			});
 		}
 		logStep("undo-check", checked.report.state, checked.report.reasons);
-		return c.json<OrgMergeUndoCheckResponse>({ report: checked.report, state });
+		return c.json<OrgMergeUndoCheckResponse>({
+			report: checked.report,
+			details: checked.details,
+			state,
+		});
 	});
 
 	router.post("/undo", async (c) => {
@@ -277,6 +292,7 @@ export function platformOrgMergeRoutes(deps: PlatformOrgMergeDeps) {
 			deps.getDb(),
 			{ ...body, adminUserId },
 			now(),
+			now,
 		);
 		return answer(c, "undo", body.batchId, result);
 	});

@@ -1,5 +1,5 @@
 import { creditUsageLog } from "@teacher-os/db/schema/credit-wallet";
-import { orgMergeBatch } from "@teacher-os/db/schema/org-merge";
+import { orgMergeBatch, orgMergeLedger } from "@teacher-os/db/schema/org-merge";
 import { type SQL, sql } from "drizzle-orm";
 import type { Db } from "../../app";
 import {
@@ -9,6 +9,7 @@ import {
 	rowInserts,
 } from "./apply-changes";
 import { blockerCountQueries } from "./blockers";
+import { metricsOf, recordMetrics } from "./integrity";
 import { inventoryOf } from "./inventory";
 import {
 	guard,
@@ -22,6 +23,7 @@ import {
 } from "./ledger-statements";
 import { NO_CHECK } from "./merge-batch";
 import { MOVING_TABLES, movingRows, rowIdOf } from "./row-selection";
+import { recomputeSweptInvoices } from "./swept-invoices";
 import { totalsOfBatch, totalsOfSource } from "./totals";
 
 /**
@@ -52,6 +54,7 @@ export function buildApplyStatements(
 			},
 		),
 		setCounts(db, plan, "arrived", totalsOfBatch(batchId, targetOrgId)),
+		...recordMetrics(db, plan, "merge", metricsOf(plan, "merge")),
 	];
 }
 
@@ -61,9 +64,11 @@ export function buildApplyStatements(
  */
 export function buildSweepStatements(
 	db: Db,
-	plan: MergePlan,
+	applied: MergePlan,
 ): MergeStatement[] {
+	const plan: MergePlan = { ...applied, late: true };
 	const { batchId, scope } = plan;
+	const metrics = metricsOf(plan, "merge");
 	const counted = (name: string) =>
 		sql`json_extract(counts_json, ${sql.raw(`'$.${name}'`)})`;
 	const atTarget = (sign: "+" | "-") =>
@@ -75,13 +80,63 @@ export function buildSweepStatements(
 			"batch-not-applied",
 			sql`NOT EXISTS (SELECT 1 FROM org_merge_batch b WHERE b.id = ${batchId} AND b.status = 'applied')`,
 		),
+		// Trước khi đếm: tiền tới muộn làm lệch hóa đơn cho tới khi được tính lại.
+		recomputeSweptInvoices(db, batchId, {
+			transactionsIn: scope.sourceOrgId,
+			invoicesIn: scope.targetOrgId,
+		}),
 		setCounts(db, plan, "moved", totalsOfSource(scope, counted("moved"))),
 		// Chỉ tính phần lượt quét này đưa sang: trong lúc chờ, trung tâm có thể đã
 		// sửa hay xóa dòng của lượt trước.
 		setCounts(db, plan, "arrived", atTarget("-")),
+		...recordMetrics(db, plan, "merge", metrics, "-"),
+		...lateSettings(db, plan),
 		...conversion(db, plan, repeatableChanges(plan)),
 		setCounts(db, plan, "arrived", atTarget("+")),
+		...recordMetrics(db, plan, "merge", metrics, "+"),
 	];
+}
+
+/**
+ * Liên kết ngân hàng và báo cáo tuần có đúng một dòng cho mỗi nơi, nên lần ghi muộn
+ * là sửa dòng cũ chứ không thêm dòng. Giá trị vừa ghi thay cho giá trị cũ trong sổ
+ * để hoàn tác trả lại đúng nó, rồi ô được đưa về trạng thái đã gộp.
+ */
+function lateSettings(db: Db, plan: MergePlan): MergeStatement[] {
+	const { batchId, scope } = plan;
+	const cells = oneTimeChanges(plan).filter(({ table }) =>
+		["org_bank_link", "weekly_student_report_config"].includes(table),
+	);
+	return cells.flatMap((change) => {
+		const { table, field, rows, value } = change;
+		const t = tableName(table);
+		const current = sql`(SELECT ${t}.${sql.identifier(field)} FROM ${t} WHERE ${rows})`;
+		const entry = sql`batch_id = ${batchId} AND table_name = ${table} AND field = ${field} AND ${current} IS NOT ${value}`;
+		// Danh sách của trung tâm chỉ dài thêm; phần có từ trước lần gộp không đổi.
+		const isCenter = sql`row_id = ${scope.targetOrgId}`;
+		return [
+			{
+				purpose: "ledger",
+				table: "org_merge_ledger",
+				query: db
+					.update(orgMergeLedger)
+					.set({
+						newValue: sql`(SELECT json_group_array(account) FROM (SELECT value AS account FROM json_each(new_value) UNION SELECT value FROM json_each(${JSON.stringify(plan.bank.added)})))`,
+					})
+					.where(sql`${entry} AND ${isCenter}`),
+			},
+			{
+				purpose: "ledger",
+				table: "org_merge_ledger",
+				query: db
+					.update(orgMergeLedger)
+					.set({ oldValue: current })
+					.where(sql`${entry} AND NOT ${isCenter}`),
+			},
+			ledgerCells(db, batchId, change),
+			updateColumns(db, table, { [field]: value }, rows),
+		] satisfies MergeStatement[];
+	});
 }
 
 function setCounts(
@@ -219,6 +274,7 @@ function markApplied(db: Db, plan: MergePlan): MergeStatement {
 				status: "applied",
 				appliedAt: plan.now,
 				...NO_CHECK,
+				settleFrom: null,
 				countsJson: sql`json_object('moved', ${totalsOfSource(plan.scope)})`,
 			})
 			.where(sql`id = ${plan.batchId}`),

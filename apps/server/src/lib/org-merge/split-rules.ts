@@ -11,7 +11,7 @@ export type HomeRule =
 	| { type: "owner"; kind: PromptOwnerKind }
 	/** Do chính giáo viên tạo sau khi gộp. */
 	| { type: "creator"; column: string; createdAt: string }
-	/** Học viên mới chỉ học các lớp được trả về. */
+	/** Học viên mới, đang học các lớp được trả về và không nợ hay trả tiền cho lớp nào khác. */
 	| { type: "new-student" }
 	/** Của chung trung tâm, ở lại. */
 	| { type: "stays" };
@@ -104,9 +104,27 @@ export type SplitLink =
 	/** Nơi còn dùng nhận một bản sao của nội dung. */
 	| "clone"
 	/** Bỏ liên kết: chỉ là chỗ xếp hoặc nguồn gốc, không mất nội dung. */
-	| "detach";
+	| "detach"
+	/**
+	 * Học viên ở lại nơi họ đang học. Nơi kia giữ lịch sử bằng một hồ sơ không có
+	 * thông tin liên hệ và không đăng nhập được.
+	 */
+	| "student";
 
 export const SPLIT_LINKS: Readonly<Record<string, SplitLink>> = {
+	"assignment.student_id": "student",
+	"class_assignment_target.student_id": "student",
+	"enrollment.student_id": "student",
+	"feedback_dispatch.student_id": "student",
+	"feedback_response.student_id": "student",
+	"invoice.student_id": "student",
+	"notification_record.student_id": "student",
+	"placement_test_submission.student_id": "student",
+	"quiz_attempt.student_id": "student",
+	"report.student_id": "student",
+	"session_package.student_id": "student",
+	"teacher_notification.student_id": "student",
+	"vocab_suggestion.student_id": "student",
 	"assignment_test_part.prompt_id": "clone",
 	"class_assignment.prompt_id": "clone",
 	"class_material.material_id": "clone",

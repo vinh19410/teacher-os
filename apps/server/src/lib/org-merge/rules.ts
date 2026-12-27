@@ -241,8 +241,7 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
 			stays: isUntouchedCourse,
 			note: "Khóa mặc định chưa sửa ở lại; trung tâm đích có bộ mặc định riêng.",
 		},
-		// Chỉ trùng khi khóa ở hai nơi chung một nhóm, tức là đã trỏ sang nhau.
-		uniques: { course_org_category_name_uq: { probe: "block" } },
+		uniques: { course_org_category_name_uq: { probe: "suffix" } },
 		references: { category_id: TOGETHER },
 	},
 	course_catalog_seed: {
@@ -292,7 +291,7 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
 		action: MOVE,
 		uniques: {
 			feedback_dispatch_auto_dedupe_uq: "unchanged",
-			feedback_dispatch_pending_manual_uq: { probe: "block" },
+			feedback_dispatch_pending_manual_uq: { probe: "suffix" },
 		},
 		references: {
 			form_id: TOGETHER,
@@ -427,7 +426,7 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
 		pk: ID,
 		action: {
 			type: "convert",
-			note: "Thu hồi token của giáo viên; mã trung tâm giữ nguyên.",
+			note: "Thu hồi token của giáo viên; tách ngược cũng không mở lại, giáo viên tạo token mới.",
 		},
 		uniques: { mcp_token_hash_uq: "unchanged" },
 	},
@@ -460,7 +459,7 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
 	notification_record: {
 		pk: ID,
 		action: MOVE,
-		uniques: { notification_record_org_idempotency_key: { probe: "block" } },
+		uniques: { notification_record_org_idempotency_key: { probe: "suffix" } },
 		references: { student_id: STUDENT, ref_id: HISTORY },
 	},
 	org_bank_link: {
@@ -540,9 +539,11 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
 	prompt_owner: {
 		pk: ["kind", "item_id"],
 		action: {
-			type: "empty",
-			note: "Chỉ trung tâm mới có nội dung riêng; công cụ thêm dòng ở trung tâm đích.",
+			type: "convert",
+			note: "Đánh dấu mọi nội dung được chuyển là của riêng giáo viên ở trung tâm đích.",
 		},
+		// Bảng mà `item_id` trỏ tới tùy theo `kind`, nên dấu được đổi cùng nội dung.
+		references: { class_id: TOGETHER, item_id: HISTORY },
 	},
 	quiz_attempt: {
 		pk: ID,
@@ -651,7 +652,7 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
 	teacher_notification: {
 		pk: ID,
 		action: MOVE,
-		uniques: { teacher_notification_org_idempotency_key: { probe: "block" } },
+		uniques: { teacher_notification_org_idempotency_key: { probe: "suffix" } },
 		references: { student_id: STUDENT, ref_id: HISTORY },
 	},
 	teacher_notification_read: {

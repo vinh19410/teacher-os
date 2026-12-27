@@ -43,6 +43,23 @@ describe("every table has a way back", () => {
 		]);
 	});
 
+	test("every column that names a student has an answer for one who moved on", () => {
+		// Bảng đi theo chính học viên thì hai đầu luôn cùng bên.
+		const others = [...MOVING_TABLES, ...FOLLOWING_TABLES].filter((table) => {
+			const rule = HOME_RULES[table];
+			return !(rule?.type === "parent" && rule.columns.join() === "student_id");
+		});
+		const students = others.flatMap((table) =>
+			Object.entries(ruleOf(table).references ?? {})
+				.filter(([, { type }]) => type === "student")
+				.map(([column]) => `${table}.${column}`),
+		);
+		expect(students.length).toBeGreaterThan(5);
+		expect(students.filter((name) => SPLIT_LINKS[name] !== "student")).toEqual(
+			[],
+		);
+	});
+
 	test("a link that is dropped can be empty", () => {
 		for (const [name, type] of Object.entries(SPLIT_LINKS)) {
 			if (type !== "detach") continue;

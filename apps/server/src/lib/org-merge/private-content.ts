@@ -18,6 +18,9 @@ const PRIVATE_CONTENT: Readonly<
 	vocab_deck: { table: "vocab_deck", authored: sql`item.class_id IS NULL` },
 };
 
+export const privateTable = (kind: PromptOwnerKind): string =>
+	PRIVATE_CONTENT[kind].table;
+
 export const PRIVATE_KINDS = Object.keys(PRIVATE_CONTENT) as PromptOwnerKind[];
 
 export function privateContent(

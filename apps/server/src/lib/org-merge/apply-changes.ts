@@ -13,6 +13,12 @@ import {
 	studentAfterMerge,
 } from "./row-selection";
 import { type MergeScope, ruleOf } from "./rules";
+import {
+	lateStudentId,
+	STUDENT_KEY_TABLES,
+	studentCopyValues,
+	studentKeyTaken,
+} from "./student-copies";
 
 /** Mọi thứ cần để dựng các câu lệnh của một lần gộp. */
 export interface MergePlan {
@@ -25,6 +31,11 @@ export interface MergePlan {
 	createdBy: string | null;
 	now: Date;
 	bank: BankHandover;
+	/**
+	 * Lượt quét dòng ghi muộn. Khóa trùng mà lúc gộp phải dừng lại để người duyệt xử
+	 * lý thì ở đây phải tự giải quyết được: dừng nghĩa là giáo viên bị khóa mãi.
+	 */
+	late?: boolean;
 }
 
 const t = (table: string): SQL => tableName(table);
@@ -69,7 +80,15 @@ const NAME_KEYS: Readonly<Record<string, readonly NameKey[]>> = {
 		{
 			table: "course_category",
 			column: "name",
-			matches: (name) => sql`lower(other.name) = lower(${name})`,
+			matches: (name) => sql`lower(trim(other.name)) = lower(trim(${name}))`,
+		},
+	],
+	course_org_category_name_uq: [
+		{
+			table: "course",
+			column: "name",
+			matches: (name) =>
+				sql`other.category_id = ${col("course", "category_id")} AND lower(trim(other.name)) = lower(trim(${name}))`,
 		},
 	],
 	vocab_group_org_normalized_name_uq: [
@@ -118,6 +137,17 @@ function nameChanges(plan: MergePlan): CellChange[] {
 	);
 }
 
+const SURVEY_RULE = "feedback_trigger_rule";
+const DISPATCH = "feedback_dispatch";
+const PROMPT_OWNER = "prompt_owner";
+const STUDENT_TABLE = "student";
+
+const IDEMPOTENT_ROWS = [
+	["notification_record", "idempotency_key"],
+	["teacher_notification", "idempotency_key"],
+	[DISPATCH, "manual_dedupe_key"],
+] as const;
+
 const LIBRARY_COPIES = ["assignment_prompt", "assignment_test"] as const;
 
 /** Khóa của bản chuyển sang nhường chỗ cho dòng đã có ở đích. */
@@ -154,6 +184,18 @@ function yieldedKeyChanges(plan: MergePlan): CellChange[] {
 			rows: sameKey("comment_bank", "operation_id"),
 			value: col("comment_bank", "id"),
 		},
+		// Khóa chống gửi trùng: cả hai thông báo đều đã có, nên giữ cả hai dòng.
+		...IDEMPOTENT_ROWS.map(
+			([table, field]): CellChange => ({
+				table,
+				field,
+				rows:
+					table === DISPATCH
+						? sql`${sameKey(table, field)} AND ${col(table, "status")} = 'pending'`
+						: sameKey(table, field),
+				value: sql`(${col(table, field)} || ':' || ${col(table, "id")})`,
+			}),
+		),
 		cleared("study_pack", "source_pack_id"),
 		cleared("message_template", "default_slug"),
 		{
@@ -166,6 +208,65 @@ function yieldedKeyChanges(plan: MergePlan): CellChange[] {
 }
 
 /* ---------- Học viên trùng, khóa phải tính lại, khóa học mặc định ---------- */
+
+/** Hồ sơ đích đã có một dòng cùng khóa, do trung tâm tạo trong lúc chờ. */
+const lateKeyTaken = (table: string, plan: MergePlan): SQL => {
+	const student = studentAfterMerge(col(table, "student_id"), plan.scope);
+	return studentKeyTaken(
+		table,
+		t(table),
+		table === "vocab_card"
+			? sql`other.student_id = ${student}`
+			: sql`other.org_id = ${plan.scope.targetOrgId} AND other.student_id = ${student}`,
+	);
+};
+
+/** Dòng ghi muộn mà hồ sơ đích đã có dòng cùng khóa. */
+const lateDuplicates = (table: string, plan: MergePlan): SQL =>
+	table === "vocab_card"
+		? sql`(${isReplacedStudent(col(table, "student_id"), plan.scope)} AND ${lateKeyTaken(table, plan)})`
+		: sql`(${moving(table, plan)} AND ${lateKeyTaken(table, plan)})`;
+
+/** Khóa trùng chỉ sinh ra được trong lúc chờ quét. */
+function lateChanges(plan: MergePlan): CellChange[] {
+	if (!plan.late) return [];
+	const email = col(STUDENT_TABLE, "email");
+	const isRule = sql`${moving(SURVEY_RULE, plan)} AND ${col(SURVEY_RULE, "scope")} = 'class'`;
+	const ruleKey = ruleOf(SURVEY_RULE).recomputed?.uniqueness_key;
+	if (!ruleKey) throw new Error("survey rules have no recomputed key");
+	const newKey = ruleKey(t(SURVEY_RULE), plan.scope);
+	const ruleIsTaken = sql`${isRule} AND EXISTS (SELECT 1 FROM feedback_trigger_rule other WHERE other.uniqueness_key = ${newKey} AND other.id <> ${col(SURVEY_RULE, "id")})`;
+	return [
+		...STUDENT_KEY_TABLES.map(
+			(table): CellChange => ({
+				table,
+				field: "student_id",
+				rows: lateDuplicates(table, plan),
+				value: lateStudentId(plan.batchId, col(table, "student_id")),
+			}),
+		),
+		{
+			table: "enrollment",
+			field: "status",
+			rows: lateDuplicates("enrollment", plan),
+			value: sql`'removed'`,
+		},
+		// Hồ sơ đã có ở trung tâm giữ đường đăng nhập.
+		{
+			table: STUDENT_TABLE,
+			field: "email",
+			rows: sql`${moving(STUDENT_TABLE, plan)} AND NOT ${isReplacedStudent(col(STUDENT_TABLE, "id"), plan.scope)} AND trim(${email}) <> '' AND ${takenAtTarget(STUDENT_TABLE, plan, sql`lower(trim(other.email)) = lower(trim(${email}))`)}`,
+			value: sql`''`,
+		},
+		{
+			table: SURVEY_RULE,
+			field: "uniqueness_key",
+			rows: ruleIsTaken,
+			value: sql`(${newKey} || ':' || ${col(SURVEY_RULE, "id")})`,
+		},
+		{ table: SURVEY_RULE, field: "enabled", rows: ruleIsTaken, value: sql`0` },
+	];
+}
 
 function studentChanges(plan: MergePlan): CellChange[] {
 	if (plan.scope.studentPairs.length === 0) return [];
@@ -226,9 +327,6 @@ function finalCourseChange(plan: MergePlan): CellChange {
 const classRuleId = (plan: MergePlan, ruleId: SQL, classId: SQL): SQL =>
 	sql`(${`merge:${plan.batchId}:`} || ${ruleId} || ':' || ${classId})`;
 
-const SURVEY_RULE = "feedback_trigger_rule";
-const DISPATCH = "feedback_dispatch";
-
 /**
  * Quy tắc cho mọi lớp sẽ tính cả lớp của giáo viên khác khi sang trung tâm, nên
  * được thay bằng một quy tắc cho mỗi lớp được chuyển. Chỉ xét biểu mẫu của chính
@@ -280,6 +378,9 @@ function surveyChanges(plan: MergePlan): CellChange[] {
 	const replacement = classRuleId(plan, rule, col(DISPATCH, "class_id"));
 	const enrollmentId = col(DISPATCH, "enrollment_id");
 	const rows = sql`${moving(DISPATCH, plan)} AND ${inLedger(plan.batchId, SURVEY_RULE, replacement, "")}`;
+	const dedupeKey = sql`('auto:' || ${replacement} || ':' || ${enrollmentId})`;
+	// Trong lúc chờ, trung tâm có thể đã gửi đúng khảo sát này theo quy tắc mới.
+	const isSent = sql`EXISTS (SELECT 1 FROM feedback_dispatch other WHERE other.auto_dedupe_key = ${dedupeKey})`;
 	return [
 		{
 			table: SURVEY_RULE,
@@ -292,7 +393,7 @@ function surveyChanges(plan: MergePlan): CellChange[] {
 			table: DISPATCH,
 			field: "auto_dedupe_key",
 			rows: sql`${rows} AND ${col(DISPATCH, "auto_dedupe_key")} = 'auto:' || ${rule} || ':' || ${enrollmentId}`,
-			value: sql`('auto:' || ${replacement} || ':' || ${enrollmentId})`,
+			value: sql`(${dedupeKey} || CASE WHEN ${isSent} THEN ':' || ${col(DISPATCH, "id")} ELSE '' END)`,
 		},
 	];
 }
@@ -301,8 +402,11 @@ function surveyChanges(plan: MergePlan): CellChange[] {
 
 /** Đổi được nhiều lần: mỗi lần chỉ chạm tới dòng còn ở trung tâm nguồn. */
 export function repeatableChanges(plan: MergePlan): CellChange[] {
-	const { sourceOrgId } = plan.scope;
+	const { sourceOrgId, targetOrgId } = plan.scope;
+	const ownedRows = sql`${col(PROMPT_OWNER, "org_id")} = ${sourceOrgId}`;
 	return [
+		// Mỗi ô chỉ được ghi sổ một lần, nên cách giải quyết khóa trùng đứng trước.
+		...lateChanges(plan),
 		...studentChanges(plan),
 		...recomputedChanges(plan),
 		...nameChanges(plan),
@@ -321,6 +425,29 @@ export function repeatableChanges(plan: MergePlan): CellChange[] {
 			rows: sql`${col("mcp_token", "org_id")} = ${sourceOrgId} AND ${col("mcp_token", "revoked_at")} IS NULL`,
 			value: nowSql(plan),
 		},
+		// Nội dung đã được đánh dấu là riêng từ một lần gộp trước: dấu cũ phải đổi
+		// theo, nếu không cả trung tâm sẽ thấy nội dung đó.
+		{
+			table: PROMPT_OWNER,
+			field: "org_id",
+			rows: ownedRows,
+			value: sql`${targetOrgId}`,
+		},
+		{
+			table: PROMPT_OWNER,
+			field: "owner_user_id",
+			rows: ownedRows,
+			value: sql`${plan.teacherUserId}`,
+		},
+		// Chia sẻ ở trung tâm cũ, hay soạn cho lớp ở đó, không có nghĩa ở trung tâm mới.
+		...["class_id", "shared_at", "shared_by"].map(
+			(field): CellChange => ({
+				table: PROMPT_OWNER,
+				field,
+				rows: ownedRows,
+				value: sql`NULL`,
+			}),
+		),
 	];
 }
 
@@ -397,7 +524,25 @@ export function rowInserts(plan: MergePlan): RowInsert[] {
 	const ruleId = classRuleId(plan, sql`r.id`, sql`c.id`);
 	const holidayClassId = mergeId(sql`h.id`, sql`c.id`);
 	const assignmentId = mergeId(sql`c.id`);
+	const lateId = lateStudentId(plan.batchId, sql`s.id`);
+	const history: RowInsert = {
+		table: STUDENT_TABLE,
+		rowId: lateId,
+		values: studentCopyValues(sql.raw("s"), {
+			id: lateId,
+			orgId: targetOrgId,
+			history: sql.raw("1"),
+		}),
+		from: sql`FROM student s WHERE NOT EXISTS (SELECT 1 FROM student made WHERE made.id = ${lateId}) AND (${sql.join(
+			STUDENT_KEY_TABLES.map(
+				(table) =>
+					sql`s.id IN (SELECT ${col(table, "student_id")} FROM ${t(table)} WHERE ${lateDuplicates(table, plan)})`,
+			),
+			sql` OR `,
+		)})`,
+	};
 	return [
+		...(plan.late ? [history] : []),
 		{
 			table: "class_teacher_assignment",
 			rowId: assignmentId,
@@ -484,4 +629,7 @@ export const RESOLVED_KEYS: ReadonlySet<string> = new Set([
 	"study_pack_org_source_pack_uq",
 	"message_template_org_default_slug_uq",
 	"student_invitation_org_email_pending_uq",
+	"notification_record_org_idempotency_key",
+	"teacher_notification_org_idempotency_key",
+	"feedback_dispatch_pending_manual_uq",
 ]);

@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { Db } from "../../app";
+import { isListedStudentSql } from "../students/listed-students";
 import { isPartOfMerge } from "./row-selection";
 import type { MergeScope, StudentPair } from "./rules";
 
@@ -27,7 +28,7 @@ export async function findStudentPairCandidates(
 			required: sql<number>`(trim(s.email) <> '')`.as("same_email"),
 		})
 		.from(sql`student s JOIN student kept ON kept.org_id = ${targetOrgId}
-			AND kept.id <> 'demo-student:' || kept.org_id
+			AND ${isListedStudentSql(sql`kept.id`)}
 			AND (
 				(trim(s.email) <> '' AND lower(trim(s.email)) = lower(trim(kept.email)))
 				OR (trim(s.email) = '' AND trim(s.phone) <> '' AND trim(s.phone) = trim(kept.phone) AND lower(trim(s.name)) = lower(trim(kept.name)))

@@ -98,10 +98,23 @@ async function merged(): Promise<string> {
 	return batchId;
 }
 async function undoCheck(batchId: string) {
-	const { state, report } = await ok<OrgMergeUndoCheckResponse>("undo-check", {
-		batchId,
+	const { state, report, details } = await ok<OrgMergeUndoCheckResponse>(
+		"undo-check",
+		{ batchId },
+	);
+	return { batchId, checkId: state.check?.checkId ?? "", report, details };
+}
+/** Học viên trung tâm thêm vào lớp của giáo viên sau khi gộp. */
+async function addNewStudent(id: string) {
+	await h.db
+		.insert(schema.student)
+		.values({ id, orgId: TARGET, name: `Học viên ${id}` });
+	await h.db.insert(schema.enrollment).values({
+		id: `enroll-${id}`,
+		orgId: TARGET,
+		studentId: id,
+		classId: CLASS,
 	});
-	return { batchId, checkId: state.check?.checkId ?? "", report };
 }
 const addNotice = (id: string, orgId = SOURCE) =>
 	h.db.insert(schema.notif).values({ id, orgId, text: "Mới", time: "" });
@@ -203,9 +216,13 @@ const undoBody = ({
 });
 
 describe("a run needs the check it was approved on", () => {
-	test("changed or old numbers refuse the merge and leave nobody locked", async () => {
+	test("another condition or an old check refuses the merge and leaves nobody locked", async () => {
 		const batchId = await checked();
+		// Dòng mới của nơi đang hoạt động thì không cản; điều kiện về tiền thì có.
 		await addNotice("one-more");
+		await h.db
+			.insert(schema.creditWallet)
+			.values({ orgId: SOURCE, balance: 0, planKind: "monthly" });
 		expect(await refused("apply", { batchId })).toMatchObject({
 			code: "DATA_CHANGED",
 			state: { phase: "checked", teacherLocked: false },
@@ -223,7 +240,7 @@ describe("a run needs the check it was approved on", () => {
 		});
 	});
 
-	test("changed, old or replaced numbers refuse taking back", async () => {
+	test("another student who would leave, or an old or replaced check, refuses taking back", async () => {
 		const batchId = await merged();
 		expect(await refused("undo", { batchId, checkId: "none" })).toMatchObject({
 			code: "CHECK_EXPIRED",
@@ -233,20 +250,19 @@ describe("a run needs the check it was approved on", () => {
 		expect(await refused("undo", undoBody(first))).toMatchObject({
 			code: "CHECK_EXPIRED",
 		});
-		await h.db.insert(schema.lesson).values({
-			id: "one-more",
-			orgId: TARGET,
-			classId: CLASS,
-			enrollmentId: `enroll-${SURVEYED}`,
-			day: 1,
-			time: "19:00",
-			dur: 90,
-		});
+		await addNewStudent("one-more");
 		expect(await refused("undo", undoBody(second))).toMatchObject({
 			code: "DATA_CHANGED",
 			state: { phase: "merged", teacherLocked: false },
 		});
 		const third = await undoCheck(batchId);
+		expect(third.report.leavingStudents).toBe(1);
+		expect(third.details.leavingStudents).toEqual([
+			{
+				name: "Học viên one-more",
+				classes: [{ name: expect.any(String), returns: true }],
+			},
+		]);
 		h.clock.now += CHECK_TTL_MS;
 		expect(await refused("undo", undoBody(third))).toMatchObject({
 			code: "CHECK_EXPIRED",
@@ -406,6 +422,50 @@ describe("a run that died", () => {
 		});
 	});
 
+	test("the admin accepts what the center deleted itself, and only that", async () => {
+		const batchId = await checked();
+		await ok("apply", { batchId });
+		await h.db.delete(schema.invoice);
+		h.clock.now += SETTLE_MS;
+		const { code, differences = [] } = await refused("finish", { batchId });
+		expect(code).toBe("VERIFICATION_FAILED");
+		expect(differences).toContainEqual({
+			check: "rows:invoice",
+			rows: 1,
+			acceptable: true,
+		});
+		const acceptedChanges = differences.map(({ check, rows }) => ({
+			check,
+			rows,
+		}));
+		await refused("finish", {
+			batchId,
+			acceptedChanges: acceptedChanges.slice(1),
+		});
+		expect(
+			(await ok<Stepped>("finish", { batchId, acceptedChanges })).state,
+		).toMatchObject({ phase: "merged", teacherLocked: false });
+	});
+
+	test("a late row that cannot follow is named to the admin, not to the log", async () => {
+		const batchId = await merged();
+		await ok("undo", undoBody(await undoCheck(batchId)));
+		await h.db
+			.insert(schema.syllabus)
+			.values({ id: "late-syllabus", orgId: TARGET, name: "Của trung tâm" });
+		await h.db
+			.update(schema.classTable)
+			.set({ syllabusId: "late-syllabus" })
+			.where(eq(schema.classTable.id, CLASS));
+		h.clock.now += SETTLE_MS;
+		expect(await refused("finish", { batchId })).toMatchObject({
+			code: "LATE_ROWS_REFUSED",
+			lateRows: [{ table: "class.syllabus_id", rows: 1 }],
+			state: { phase: "undo-to-verify", teacherLocked: true },
+		});
+		expect(logs.join("\n")).not.toContain("late-syllabus");
+	});
+
 	test("a take-back that starts during the final check keeps the lock", async () => {
 		const batchId = await checked();
 		await ok("apply", { batchId });
@@ -434,6 +494,7 @@ describe("a run that died", () => {
 
 test("nothing personal and no ID reaches the log, also when a step breaks", async () => {
 	const batchId = await merged();
+	await addNewStudent("someone-new");
 	await ok("undo", undoBody(await undoCheck(batchId)));
 	h.clock.now += SETTLE_MS;
 	await ok("finish", { batchId });
@@ -457,6 +518,8 @@ test("nothing personal and no ID reaches the log, also when a step breaks", asyn
 		TEACHER,
 		CLASS,
 		SURVEYED,
+		"someone-new",
+		"Lớp tối",
 		"@example.com",
 	]) {
 		expect(text, secret).not.toContain(secret);

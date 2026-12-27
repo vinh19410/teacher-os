@@ -33,7 +33,7 @@ export function estimateMergeCost(
 		teacherName: "Giáo viên",
 		createdBy: "admin-id",
 		now: new Date(0),
-		bank: { targetPastAfter: "[]", read: [] },
+		bank: { targetPastAfter: "[]", added: [], targetAccounts: [], read: [] },
 	}).map(({ query }) => query.toSQL());
 	const encoder = new TextEncoder();
 	return {

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "8a7f3c21-fe6d-462c-902c-b868f353b4f6",
+  "id": "df3339a6-1474-4415-823c-39e30a55bbd9",
   "prevId": "35739356-c38d-4d64-abd9-ddb11bbd2ff0",
   "tables": {
     "ai_grading_draft": {
@@ -7720,6 +7720,13 @@
         },
         "applied_at": {
           "name": "applied_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "settle_from": {
+          "name": "settle_from",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,

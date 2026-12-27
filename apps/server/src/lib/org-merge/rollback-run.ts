@@ -1,15 +1,26 @@
 import {
 	ORG_MERGE_BLOCKER_CODES,
 	ORG_MERGE_UNDO_CODES,
+	type OrgMergeLateRows,
+	type OrgMergeUndoDetails,
 	type OrgMergeUndoReport,
 } from "@teacher-os/api/org-merge-contracts";
 import { orgMergeBatch } from "@teacher-os/db/schema/org-merge";
 import { type SQL, sql } from "drizzle-orm";
+import { z } from "zod";
 import type { Db } from "../../app";
-import { rowInserts } from "./apply-changes";
+import { releaseStaleGradings } from "../ai-grading/release-stale";
+import { releaseStaleImports } from "../exam-import/release-stale";
 import { type BankReturn, readBankReturn } from "./bank-accounts";
 import { runningWork } from "./blockers";
-import { ledgerRowIds, ledgerValue, tableName } from "./ledger-statements";
+import { compareMetrics, metricsOf } from "./integrity";
+import { findLateRows } from "./late-rows";
+import {
+	inLedger,
+	ledgerRowIds,
+	ledgerValue,
+	tableName,
+} from "./ledger-statements";
 import {
 	type MergeBatch,
 	NO_CHECK,
@@ -17,18 +28,25 @@ import {
 	readMergeBatch,
 	runMergeStatements,
 } from "./merge-batch";
-import { type MergeFailure, SETTLE_MS, wrongStatus } from "./merge-run";
+import {
+	type MergeFailure,
+	startSettling,
+	waitUntilSettled,
+	wrongStatus,
+} from "./merge-run";
+import { PRIVATE_KINDS, privateTable } from "./private-content";
 import { readScalars, type ScalarQueries } from "./read-scalars";
 import {
 	buildPreviewStatements,
 	buildRollbackStatements,
 	buildRollbackSweepStatements,
 	carriedCredits,
+	lateRowNotes,
 	liveCenterTokens,
-	mergedCells,
-	NEVER_RETURNED,
 	type RollbackPlan,
+	removedTables,
 	returnableCredits,
+	returnedCells,
 } from "./rollback-statements";
 import { MOVING_TABLES, referenceProbes, rowIdOf } from "./row-selection";
 import { SPLIT_LINKS } from "./split-rules";
@@ -38,15 +56,27 @@ import {
 	newRowGoesHome,
 	otherSide,
 	parentIsAt,
-	referenceAfterRestore,
 	SIDES,
 	type SplitContext,
+	STAYS_AT_CENTER,
 } from "./split-sides";
-import { constant } from "./sql-constant";
+import { learnsAwayFromProfile } from "./split-students";
+import { literal } from "./sql-constant";
 import {
+	openInvoices,
+	readLeavingStudentIds,
+	readUndoDetails,
+	STAYING_TABLES,
+	stayingRows,
+} from "./undo-details";
+import {
+	type AcceptedChange,
+	acceptedInto,
 	collectDifferences,
 	crossingReferences,
+	type Difference,
 	misplacedRows,
+	withoutAccepted,
 } from "./verify";
 import { unlockIn } from "./write-lock-steps";
 
@@ -61,7 +91,7 @@ type Outcome<T> = ({ ok: true } & T) | RollbackFailure;
 
 export interface SplitVerification {
 	clean: boolean;
-	differences: { check: string; rows: number }[];
+	differences: Difference[];
 }
 
 const UNDO_CODES = [...ORG_MERGE_UNDO_CODES, ...ORG_MERGE_BLOCKER_CODES];
@@ -93,15 +123,11 @@ const count = (table: string, alias: string, where: SQL): SQL =>
 	sql`(SELECT count(*) FROM ${tableName(table)} ${sql.raw(alias)} WHERE ${where})`;
 
 /**
- * Tham chiếu không được phép bị cắt mà hai đầu sẽ về hai nơi. Lý do được đặt tên
- * theo việc người vận hành phải làm. Mỗi cột một câu riêng: gộp lại thì vượt độ
- * dài câu lệnh của D1.
+ * Tham chiếu không được phép bị cắt mà hai đầu sẽ về hai nơi. Mỗi cột một câu
+ * riêng: gộp lại thì vượt độ dài câu lệnh của D1.
  */
 function brokenLinks(ctx: SplitContext): UndoCheck[] {
 	const c = sql.raw("c");
-	const kept = ctx.scope.studentPairs.map(({ targetStudentId }) =>
-		constant(targetStudentId),
-	);
 	return referenceProbes().flatMap(({ table, column, reference }) => {
 		const name = `${table}.${column}`;
 		if (SPLIT_LINKS[name]) return [];
@@ -109,23 +135,15 @@ function brokenLinks(ctx: SplitContext): UndoCheck[] {
 			reference.type === "together" && reference.when
 				? sql` AND ${reference.when(c)}`
 				: sql``;
-		const across = (code: UndoCode, extra = sql``): UndoCheck[] =>
-			SIDES.map((side) => ({
-				code,
-				reference: name,
-				count: count(
-					table,
-					"c",
-					sql`${isAt(ctx, table, c, side)} AND ${parentIsAt(ctx, table, c, column, otherSide(side))}${used}${extra}`,
-				),
-			}));
-		if (reference.type !== "student") return across("LINKS_ACROSS");
-		if (kept.length === 0) return across("STUDENT_IN_BOTH_PLACES");
-		const isKept = sql`${referenceAfterRestore(ctx, table, c, column)} IN (${sql.join(kept, sql`, `)})`;
-		return [
-			...across("STUDENT_IN_BOTH_PLACES", sql` AND NOT ${isKept}`),
-			...across("DUPLICATE_PROFILE_USED", sql` AND ${isKept}`),
-		];
+		return SIDES.map((side) => ({
+			code: "LINKS_ACROSS" as const,
+			reference: name,
+			count: count(
+				table,
+				"c",
+				sql`${isAt(ctx, table, c, side)} AND ${parentIsAt(ctx, table, c, column, otherSide(side))}${used}`,
+			),
+		}));
 	});
 }
 
@@ -142,6 +160,15 @@ function undoChecks(ctx: SplitContext, now: Date): UndoCheck[] {
 			code: "CLASS_HAS_OTHER_TEACHER",
 			count: sql`(SELECT count(DISTINCT a.class_id) FROM class_teacher_assignment a JOIN class c ON c.id = a.class_id WHERE a.user_id <> ${teacherUserId} AND ${isAt(ctx, "class", sql.raw("c"), "home")})`,
 		},
+		...SIDES.map((side) => ({
+			code: "STUDENT_IN_BOTH_PLACES" as const,
+			reference: "enrollment.student_id",
+			count: count(
+				"enrollment",
+				"en",
+				learnsAwayFromProfile(ctx, sql.raw("en"), side),
+			),
+		})),
 		...brokenLinks(ctx),
 		...runningWork(now).map(({ code, table, when }) => ({
 			code,
@@ -170,8 +197,23 @@ export async function previewRollback(
 		checks: Object.fromEntries(checks.map((check, i) => [i, check.count])),
 		notes: {
 			newRows: noteCount(batchId, sql`field = ${GOES_HOME}`),
-			copies: noteCount(batchId, sql`field LIKE 'clone:%'`),
+			copies: noteCount(
+				batchId,
+				sql`field LIKE 'clone:%' AND table_name <> 'student'`,
+			),
+			historyProfiles: noteCount(
+				batchId,
+				sql`field LIKE 'clone:%' AND table_name = 'student'`,
+			),
+			leavingStudents: noteCount(
+				batchId,
+				sql`field = ${GOES_HOME} AND table_name = 'student'`,
+			),
+			studentsStaying: noteCount(batchId, sql`field = ${STAYS_AT_CENTER}`),
 		},
+		stays: Object.fromEntries(
+			STAYING_TABLES.map((table) => [table, stayingRows(ctx, table)]),
+		),
 		money: moneyQueries(ctx, bank),
 		tokens: {
 			revoked: noteCount(
@@ -212,6 +254,14 @@ export async function previewRollback(
 		oldAccountAmount: number(values.money.amount),
 		tokensNotReturned:
 			number(values.tokens.revoked) + number(values.tokens.atCenter),
+		historyProfiles: number(values.notes.historyProfiles),
+		leavingStudents: number(values.notes.leavingStudents),
+		studentsStaying: number(values.notes.studentsStaying),
+		openInvoices: number(values.money.openInvoices),
+		staysInCenter: STAYING_TABLES.map((table) => ({
+			table,
+			rows: number(values.stays[table]),
+		})).filter(({ rows }) => rows > 0),
 	};
 }
 
@@ -222,24 +272,40 @@ function moneyQueries(ctx: SplitContext, { added }: BankReturn): ScalarQueries {
 		creditsNotReturned: sql`(SELECT ${carriedCredits(ctx)} - ${returnableCredits(ctx)})`,
 		transactions: count("payment_transaction", "p", arrived),
 		amount: sql`(SELECT coalesce(sum(p.amount), 0) FROM payment_transaction p WHERE ${arrived})`,
+		openInvoices: sql`(SELECT count(*) ${openInvoices(ctx)})`,
 	};
 }
 
+/** Những gì người duyệt đã đồng ý, lưu trong lô: chỉ có mã học viên sẽ rời đi. */
+const approvalSchema = z.object({ leavingStudents: z.array(z.string()) });
+
 /**
- * Bước 1: xem trước và giữ lại các con số vừa xem, chưa khóa ai. Chỉ kết quả tách
- * được ngay mới có `checkId` để chạy bước sau.
+ * Bước 1: xem trước và giữ lại điều phải được đồng ý, chưa khóa ai. Chỉ kết quả
+ * tách được ngay mới có `checkId` để chạy bước sau.
  */
 export async function checkRollback(
 	db: Db,
 	batchId: string,
 	now: Date,
-): Promise<Outcome<{ report: OrgMergeUndoReport; checkId: string | null }>> {
-	const report = await previewRollback(db, batchId, now);
-	if (!report) {
-		const batch = await readMergeBatch(db, batchId);
-		return batch ? wrongStatus(batch) : { ok: false, reason: "not-found" };
+): Promise<
+	Outcome<{
+		report: OrgMergeUndoReport;
+		details: OrgMergeUndoDetails;
+		checkId: string | null;
+	}>
+> {
+	const planned = await readMergeBatch(db, batchId);
+	if (planned && UNDOABLE.has(planned.status)) {
+		await releaseStaleGradings(db, planned.scope.targetOrgId);
+		await releaseStaleImports(db, planned.scope.targetOrgId);
 	}
+	const report = await previewRollback(db, batchId, now);
+	const batch = await readMergeBatch(db, batchId);
+	if (!batch) return { ok: false, reason: "not-found" };
+	if (!report) return wrongStatus(batch);
+	const ctx = contextOf(batch);
 	const checkId = report.state === "clean" ? crypto.randomUUID() : null;
+	const approval = { leavingStudents: await readLeavingStudentIds(db, ctx) };
 	await runMergeStatements(db, [
 		{
 			purpose: "write",
@@ -248,13 +314,13 @@ export async function checkRollback(
 				.update(orgMergeBatch)
 				.set(
 					checkId
-						? { checkId, checkedAt: now, checkJson: JSON.stringify(report) }
+						? { checkId, checkedAt: now, checkJson: JSON.stringify(approval) }
 						: NO_CHECK,
 				)
 				.where(sql`id = ${batchId} AND status IN ('applied', 'verified')`),
 		},
 	]);
-	return { ok: true, report, checkId };
+	return { ok: true, report, details: await readUndoDetails(db, ctx), checkId };
 }
 
 /** Đổi ý trước khi tách: chỉ mở khóa, vì chưa có dữ liệu nào đổi. */
@@ -272,6 +338,12 @@ export async function cancelRollback(
 		: { ok: false, reason: "changed" };
 }
 
+/** Lần gộp gồm cả lượt quét, vì lượt quét có thể đã đổi thêm ô và thêm dòng. */
+const mergePlanOf = async (db: Db, batch: MergeBatch, now: Date) => ({
+	...(await planOf(db, batch, now)),
+	late: true,
+});
+
 async function rollbackPlanOf(
 	db: Db,
 	batch: MergeBatch,
@@ -280,7 +352,7 @@ async function rollbackPlanOf(
 ): Promise<RollbackPlan> {
 	return {
 		...contextOf(batch),
-		merge: await planOf(db, batch, now),
+		merge: await mergePlanOf(db, batch, now),
 		bank: await readBankReturn(db, batch.id, batch.scope.targetOrgId),
 		performedBy,
 		now,
@@ -295,6 +367,7 @@ export async function rollbackOrgMerge(
 	db: Db,
 	input: { batchId: string; adminUserId: string },
 	now: Date,
+	clock: () => Date = () => now,
 ): Promise<Outcome<{ rolledBackAt: Date }>> {
 	const batch = await readMergeBatch(db, input.batchId);
 	if (!batch) return { ok: false, reason: "not-found" };
@@ -304,17 +377,52 @@ export async function rollbackOrgMerge(
 	const report = await previewRollback(db, batch.id, now);
 	if (!report) return wrongStatus(batch);
 	if (report.state !== "clean") return { ok: false, reason: "manual", report };
-	if (JSON.stringify(report) !== batch.checkJson) {
-		return { ok: false, reason: "changed" };
-	}
-	const plan = await rollbackPlanOf(db, batch, input.adminUserId, now);
+	// Trung tâm vẫn đang hoạt động nên các con số luôn thay đổi. Chỉ những gì phải
+	// được đồng ý mới giữ: mọi lý do chặn ở trên, và ai sẽ rời trung tâm.
+	const approval = approvalSchema.safeParse(
+		JSON.parse(batch.checkJson ?? "null"),
+	);
+	if (!approval.success) return { ok: false, reason: "changed" };
+	const plan: RollbackPlan = {
+		...(await rollbackPlanOf(db, batch, input.adminUserId, now)),
+		sweepFirst: batch.status === "applied",
+		approvedLeaving: approval.data.leavingStudents,
+	};
 	const result = await runMergeStatements(
 		db,
 		buildRollbackStatements(db, plan, undoChecks(plan, now)),
 	);
-	return result === "done"
-		? { ok: true, rolledBackAt: now }
-		: { ok: false, reason: "changed" };
+	if (result !== "done") return { ok: false, reason: "changed" };
+	await startSettling(db, batch.id, "rolled_back", clock());
+	return { ok: true, rolledBackAt: now };
+}
+
+/** Dòng ghi muộn chưa về được, kèm cột nối hai nơi nếu đó là lý do. */
+async function rowsNotReturned(
+	db: Db,
+	ctx: SplitContext,
+	links: readonly UndoCheck[],
+): Promise<OrgMergeLateRows[]> {
+	// Một liên kết chỉ đúng là bị cắt khi đã biết dòng ghi muộn nào sẽ về. Ghi chú đó
+	// mất theo lô vừa bị từ chối, nên ghi lại để đếm rồi bỏ đi.
+	const { note, forget } = lateRowNotes(db, ctx);
+	await runMergeStatements(db, note);
+	const late = await findLateRows(
+		db,
+		(table, t) =>
+			sql`t.org_id = ${ctx.scope.targetOrgId} AND ${newRowGoesHome(ctx, table, t)}`,
+	);
+	const crossed = await readScalars(db, {
+		links: Object.fromEntries(links.map((link, i) => [i, link.count])),
+	});
+	await runMergeStatements(db, forget);
+	return [
+		...late,
+		...links.flatMap(({ reference = "" }, i) => {
+			const rows = Number(crossed.links[i] ?? 0);
+			return rows > 0 ? [{ table: reference, rows, ids: [] }] : [];
+		}),
+	];
 }
 
 /** Bước 3, sau khi chờ đủ: trả nốt dòng ghi muộn, đối chiếu rồi mở khóa. */
@@ -322,6 +430,7 @@ export async function finishRollback(
 	db: Db,
 	batchId: string,
 	now: Date,
+	accepted: readonly AcceptedChange[] = [],
 ): Promise<Outcome<{ verification: SplitVerification }>> {
 	const batch = await readMergeBatch(db, batchId);
 	if (!batch) return { ok: false, reason: "not-found" };
@@ -331,19 +440,33 @@ export async function finishRollback(
 	if (!batch.locked) {
 		return { ok: true, verification: await verifySplit(db, batch, now) };
 	}
-	const retryAt = new Date(batch.rolledBackAt.getTime() + SETTLE_MS);
-	if (now < retryAt) return { ok: false, reason: "too-early", retryAt };
+	const tooEarly = await waitUntilSettled(db, batch, "rolled_back", now);
+	if (tooEarly) return tooEarly;
 
 	const plan = await rollbackPlanOf(db, batch, null, now);
+	// Lúc này giáo viên đã về nhà và học viên đã học tiếp ở nơi cũ, nên chỉ còn
+	// phải xét các liên kết.
+	const links = brokenLinks(plan);
 	const swept = await runMergeStatements(
 		db,
-		// Lúc này giáo viên đã về nhà và học viên đã học tiếp ở nơi cũ, nên chỉ còn
-		// phải xét các liên kết.
-		buildRollbackSweepStatements(db, plan, brokenLinks(plan)),
+		buildRollbackSweepStatements(db, plan, links),
 	);
-	const verification = await verifySplit(db, batch, now);
-	if (swept !== "done" || !verification.clean) {
+	if (swept !== "done") {
+		return {
+			ok: false,
+			reason: "sweep-refused",
+			late: await rowsNotReturned(db, plan, links),
+		};
+	}
+	const verification = await verifySplit(db, batch, now, accepted);
+	if (!verification.clean) {
 		return { ok: false, reason: "split-mismatch", verification };
+	}
+	if (accepted.length > 0) {
+		await db
+			.update(orgMergeBatch)
+			.set(acceptedInto(accepted))
+			.where(sql`id = ${batchId}`);
 	}
 	await unlockIn(db, batchId, "rolled_back");
 	return { ok: true, verification };
@@ -353,19 +476,26 @@ export async function verifySplit(
 	db: Db,
 	batch: MergeBatch,
 	now: Date,
+	accepted: readonly AcceptedChange[] = [],
 ): Promise<SplitVerification> {
 	const ctx = contextOf(batch);
 	const { id: batchId, scope } = batch;
 	const { sourceOrgId, targetOrgId } = scope;
 	const c = sql.raw("c");
 	const t = sql.raw("t");
-	const merge = await planOf(db, batch, now);
-	const inserted = new Set(rowInserts(merge).map(({ table }) => table));
+	const merge = await mergePlanOf(db, batch, now);
+	const metrics = metricsOf(ctx, "split");
+	const { added } = await readBankReturn(db, batchId, targetOrgId);
 	const values = await readScalars(db, {
 		misplaced: Object.fromEntries(
 			MOVING_TABLES.map((table) => [
 				table,
-				misplacedRows(batchId, table, sourceOrgId),
+				misplacedRows(
+					batchId,
+					table,
+					sourceOrgId,
+					table === "student" ? STAYS_AT_CENTER : undefined,
+				),
 			]),
 		),
 		leftBehind: Object.fromEntries(
@@ -381,23 +511,22 @@ export async function verifySplit(
 		homeToCenter: crossingReferences(sourceOrgId, targetOrgId),
 		centerToHome: crossingReferences(targetOrgId, sourceOrgId),
 		notRestored: Object.fromEntries(
-			mergedCells(merge)
-				.filter(
-					({ table, field }) =>
-						!/^(credit_wallet|org_bank_link)$/.test(table) &&
-						!NEVER_RETURNED.has(`${table}.${field}`),
-				)
-				.map(({ table, field }) => {
-					const t = tableName(table);
-					const rowId = rowIdOf(table, t);
-					return [
-						`${table}.${field}`,
-						sql`(SELECT count(*) FROM ${t} WHERE ${rowId} IN ${ledgerRowIds(batchId, table, field, "update")} AND ${t}.${sql.identifier(field)} IS ${ledgerValue(batchId, table, rowId, field, "new_value")})`,
-					];
-				}),
+			[
+				...returnedCells(ctx, merge).filter(
+					({ table }) => !/^(credit_wallet|org_bank_link)$/.test(table),
+				),
+				{ table: "membership", field: "role", where: undefined },
+			].map(({ table, field, where }) => {
+				const t = tableName(table);
+				const rowId = rowIdOf(table, t);
+				return [
+					`${table}.${field}`,
+					sql`(SELECT count(*) FROM ${t} WHERE ${rowId} IN ${ledgerRowIds(batchId, table, field, "update")} AND ${t}.${sql.identifier(field)} IS ${ledgerValue(batchId, table, rowId, field, "new_value")}${where ? sql` AND ${where}` : sql``})`,
+				];
+			}),
 		),
 		notRemoved: Object.fromEntries(
-			[...inserted].map((table) => {
+			removedTables(merge).map((table) => {
 				const t = tableName(table);
 				return [
 					table,
@@ -408,10 +537,50 @@ export async function verifySplit(
 		people: {
 			membership: sql`(SELECT count(*) <> 1 FROM membership m WHERE m.user_id = ${batch.teacherUserId} AND m.org_id = ${sourceOrgId} AND m.role <> 'class_teacher')`,
 			tokensLeftAtCenter: count("mcp_token", "t", liveCenterTokens(ctx, t)),
+			// Dấu "của riêng" còn ở trung tâm trong khi nội dung đã về.
+			owners: sql`(SELECT count(*) FROM prompt_owner o WHERE o.org_id = ${targetOrgId} AND (${sql.join(
+				PRIVATE_KINDS.map(
+					(kind) =>
+						sql`(o.kind = ${literal(kind)} AND EXISTS (SELECT 1 FROM ${tableName(privateTable(kind))} item WHERE item.id = o.item_id AND item.org_id = ${sourceOrgId}))`,
+				),
+				sql` OR `,
+			)}))`,
+			ownersLost: sql`(SELECT count(*) FROM org_merge_ledger e WHERE e.batch_id = ${batchId} AND e.table_name = 'prompt_owner' AND e.field IN ('org_id', 'undo:org_id')
+				AND NOT EXISTS (SELECT 1 FROM org_merge_ledger made WHERE made.batch_id = e.batch_id AND made.table_name = 'prompt_owner' AND made.row_id = e.row_id AND made.field = '')
+				AND NOT EXISTS (SELECT 1 FROM prompt_owner o WHERE o.kind = json_extract(e.row_id, '$[0]') AND o.item_id = json_extract(e.row_id, '$[1]'))
+				AND (${sql.join(
+					PRIVATE_KINDS.map(
+						(kind) =>
+							sql`(json_extract(e.row_id, '$[0]') = ${literal(kind)} AND EXISTS (SELECT 1 FROM ${tableName(privateTable(kind))} item WHERE item.id = json_extract(e.row_id, '$[1]')))`,
+					),
+					sql` OR `,
+				)}))`,
+		},
+		bank: {
+			// Liên kết phải đúng như trước khi gộp, và số cũ không còn ở trung tâm.
+			sourceLink: sql`(SELECT ${sql.join(
+				["status", "account_number", "va_code", "past_bank_account_xids"].map(
+					(field) =>
+						sql`(${inLedger(batchId, "org_bank_link", sql`${sourceOrgId}`, field)} AND (SELECT l.${sql.identifier(field)} FROM org_bank_link l WHERE l.org_id = ${sourceOrgId}) IS NOT ${ledgerValue(batchId, "org_bank_link", sql`${sourceOrgId}`, field, "old_value")})`,
+				),
+				sql` + `,
+			)})`,
+			formerAccounts: sql`(SELECT count(*) FROM org_bank_link l, json_each(l.past_bank_account_xids) past WHERE l.org_id = ${targetOrgId} AND past.value IN (SELECT value FROM json_each(${JSON.stringify(added)})))`,
+		},
+		metrics: Object.fromEntries(
+			Object.entries(metrics).map(([name, { value }]) => [name, value]),
+		),
+		recorded: {
+			split: sql`(SELECT json_extract(counts_json, '$.split') FROM org_merge_batch WHERE id = ${batchId})`,
 		},
 	});
-	const differences = collectDifferences(
-		Object.entries(values).map(([group, found]) => [group, found]),
-	);
+	const { metrics: found, recorded, ...checks } = values;
+	const differences = [
+		...collectDifferences(Object.entries(checks)),
+		...withoutAccepted(
+			compareMetrics(metrics, recorded.split, found),
+			accepted,
+		),
+	];
 	return { clean: differences.length === 0, differences };
 }

@@ -6,6 +6,7 @@ import {
 } from "@teacher-os/db/schema/org-merge";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
+
 import type { Db } from "../../app";
 import type { MergePlan } from "./apply-changes";
 import { readBankHandover } from "./bank-accounts";
@@ -30,6 +31,8 @@ export interface MergeBatch {
 	createdBy: string | null;
 	appliedAt: Date | null;
 	rolledBackAt: Date | null;
+	/** Thời gian chờ tính từ đây; rỗng khi chưa ai ghi lại lúc lô xong. */
+	settleFrom: Date | null;
 	countsJson: string;
 	checkId: string | null;
 	checkedAt: Date | null;
@@ -61,6 +64,7 @@ export async function readMergeBatch(
 			createdBy: orgMergeBatch.createdBy,
 			appliedAt: orgMergeBatch.appliedAt,
 			rolledBackAt: orgMergeBatch.rolledBackAt,
+			settleFrom: orgMergeBatch.settleFrom,
 			lockBatchId: userWriteLock.batchId,
 		})
 		.from(orgMergeBatch)
@@ -80,6 +84,7 @@ export async function readMergeBatch(
 		createdBy: row.createdBy,
 		appliedAt: row.appliedAt,
 		rolledBackAt: row.rolledBackAt,
+		settleFrom: row.settleFrom,
 		countsJson: row.countsJson,
 		checkId: row.checkId,
 		checkedAt: row.checkedAt,

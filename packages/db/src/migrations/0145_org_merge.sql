@@ -12,6 +12,7 @@ CREATE TABLE `org_merge_batch` (
 	`created_by` text,
 	`created_at` integer DEFAULT (cast(unixepoch('subsecond') * 1000 as integer)) NOT NULL,
 	`applied_at` integer,
+	`settle_from` integer,
 	`verified_at` integer,
 	`rolled_back_at` integer,
 	FOREIGN KEY (`source_org_id`) REFERENCES `organization`(`id`) ON UPDATE no action ON DELETE restrict,

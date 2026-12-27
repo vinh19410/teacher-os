@@ -10,19 +10,23 @@ import {
 	ruleKeySql,
 } from "./apply-changes";
 import type { BankReturn } from "./bank-accounts";
+import { metricsOf, recordMetrics } from "./integrity";
 import { inventoryOf } from "./inventory";
 import {
 	guard,
 	inLedger,
 	ledgerInsert,
 	ledgerRowIds,
+	ledgerValue,
 	type MergeStatement,
 	tableName,
 	updateColumns,
 	writeCells,
 } from "./ledger-statements";
 import { NO_CHECK } from "./merge-batch";
-import { MOVING_TABLES, rowIdOf } from "./row-selection";
+import { buildSweepStatements } from "./merge-statements";
+import { PRIVATE_KINDS, privateTable } from "./private-content";
+import { MOVING_TABLES, rowIdOf, rowMatches } from "./row-selection";
 import { ruleOf } from "./rules";
 import {
 	CLONES,
@@ -35,6 +39,7 @@ import {
 	GOES_HOME,
 	HOME_ORDER,
 	isAt,
+	isKeptLateCopy,
 	newRowGoesHome,
 	orgOfSide,
 	otherSide,
@@ -44,13 +49,30 @@ import {
 	SIDES,
 	type Side,
 	type SplitContext,
+	STAYS_AT_CENTER,
 } from "./split-sides";
+import {
+	activeField,
+	historyField,
+	recordStudentCopies,
+	recordStudentsWhoStay,
+	studentAtSide,
+} from "./split-students";
 import { constant, literal } from "./sql-constant";
+import { studentCopyValues } from "./student-copies";
+import { recomputeSweptInvoices } from "./swept-invoices";
 
 export interface RollbackPlan extends SplitContext {
 	/** Lần gộp như lúc nó được chạy; dùng để biết những ô và dòng nào đã đổi. */
 	merge: MergePlan;
 	bank: BankReturn;
+	/**
+	 * Lần gộp chưa được đối chiếu nên có thể còn dòng ghi muộn ở nơi cũ. Chúng được
+	 * chuyển nốt rồi trả về cùng cả lô, để mọi khóa trùng chỉ có một cách giải quyết.
+	 */
+	sweepFirst?: boolean;
+	/** Học viên mới sẽ rời trung tâm mà người duyệt đã thấy tên. */
+	approvedLeaving?: readonly string[];
 	performedBy: string | null;
 	now: Date;
 }
@@ -78,6 +100,7 @@ export function buildRollbackStatements(
 	const { batchId } = plan;
 	return [
 		...stateGuards(db, plan, "IN ('applied', 'verified')"),
+		...(plan.sweepFirst ? buildSweepStatements(db, plan.merge) : []),
 		...plan.bank.read.map((link) =>
 			guard(
 				db,
@@ -88,6 +111,12 @@ export function buildRollbackStatements(
 		),
 		...planningNotes(db, plan),
 		...checkGuards(db, batchId, checks),
+		guard(
+			db,
+			batchId,
+			"more-students-leave",
+			sql`EXISTS (SELECT 1 FROM org_merge_ledger WHERE batch_id = ${batchId} AND table_name = 'student' AND field = ${literal(GOES_HOME)} AND row_id NOT IN (SELECT value FROM json_each(${JSON.stringify(plan.approvedLeaving ?? [])})))`,
+		),
 		...separation(db, plan),
 		...restoredCells(db, plan),
 		...removeInsertedRows(db, plan),
@@ -98,9 +127,15 @@ export function buildRollbackStatements(
 			table: "org_merge_batch",
 			query: db
 				.update(orgMergeBatch)
-				.set({ status: "rolled_back", rolledBackAt: plan.now, ...NO_CHECK })
+				.set({
+					status: "rolled_back",
+					rolledBackAt: plan.now,
+					settleFrom: null,
+					...NO_CHECK,
+				})
 				.where(sql`id = ${batchId}`),
 		},
+		...recordMetrics(db, plan, "split", metricsOf(plan, "split")),
 	];
 }
 
@@ -128,12 +163,32 @@ function planningNotes(db: Db, ctx: SplitContext): MergeStatement[] {
 			query: db
 				.delete(orgMergeLedger)
 				.where(
-					sql`batch_id = ${ctx.batchId} AND (field LIKE 'undo:%' OR field LIKE 'clone:%')`,
+					sql`batch_id = ${ctx.batchId} AND (field LIKE 'undo:%' OR field LIKE 'clone:%' OR field LIKE 'live:%')`,
 				),
 		},
+		recordStudentsWhoStay(db, ctx),
 		...recordNewRows(db, ctx),
 		...recordClones(db, ctx),
 	];
+}
+
+/** Ghi chú dòng ghi muộn nào sẽ về, và cách bỏ ghi chú của dòng chưa về. */
+export function lateRowNotes(
+	db: Db,
+	ctx: SplitContext,
+): { note: MergeStatement[]; forget: MergeStatement[] } {
+	return {
+		note: recordNewRows(db, ctx),
+		forget: HOME_ORDER.map((table) => ({
+			purpose: "ledger",
+			table: "org_merge_ledger",
+			query: db
+				.delete(orgMergeLedger)
+				.where(
+					sql`batch_id = ${ctx.batchId} AND table_name = ${table} AND field = ${GOES_HOME} AND EXISTS (SELECT 1 FROM ${tableName(table)} t WHERE ${rowMatches(table, sql.raw("t"), sql.raw("row_id"))} AND t.org_id = ${ctx.scope.targetOrgId})`,
+				),
+		})),
+	};
 }
 
 /** Trả nốt dòng ghi muộn; chạy bao nhiêu lần cũng được. */
@@ -142,12 +197,19 @@ export function buildRollbackSweepStatements(
 	plan: RollbackPlan,
 	checks: RollbackChecks,
 ): MergeStatement[] {
+	const metrics = metricsOf(plan, "split");
 	return [
 		...stateGuards(db, plan, "= 'rolled_back'"),
 		...recordNewRows(db, plan),
 		...recordClones(db, plan),
 		...checkGuards(db, plan.batchId, checks),
+		recomputeSweptInvoices(db, plan.batchId, {
+			transactionsIn: plan.scope.targetOrgId,
+			invoicesIn: plan.scope.sourceOrgId,
+		}),
+		...recordMetrics(db, plan, "split", metrics, "-"),
 		...separation(db, plan),
+		...recordMetrics(db, plan, "split", metrics, "+"),
 	];
 }
 
@@ -191,15 +253,32 @@ const checkGuards = (
 function separation(db: Db, plan: RollbackPlan): MergeStatement[] {
 	return [
 		...recordLinks(db, plan),
+		...insertStudentCopies(db, plan),
 		...insertClones(db, plan),
+		// Khóa trùng nhường chỗ trước, để khóa duy nhất không từ chối việc đổi mã.
+		...YIELDING_CELLS.map(({ table, column }) =>
+			writeCells(
+				db,
+				plan.batchId,
+				{ table, field: column },
+				{ entry: undoField(column) },
+			),
+		),
 		...MOVING_TABLES.map((table) => {
 			const t = tableName(table);
 			const rowId = rowIdOf(table, t);
+			const noted = (field: string) =>
+				inLedger(plan.batchId, table, rowId, field);
+			// Hồ sơ giữ lịch sử do lượt quét lúc gộp tạo ra về cùng dòng nó đang giữ.
+			const extra =
+				table === "student"
+					? sql` OR ${noted("")}) AND NOT ${noted(STAYS_AT_CENTER)}`
+					: sql`)`;
 			return updateColumns(
 				db,
 				table,
 				{ org_id: sql`${plan.scope.sourceOrgId}` },
-				sql`${t}.org_id = ${plan.scope.targetOrgId} AND (${inLedger(plan.batchId, table, rowId, "org_id")} OR ${inLedger(plan.batchId, table, rowId, GOES_HOME)})`,
+				sql`${t}.org_id = ${plan.scope.targetOrgId} AND (${noted("org_id")} OR ${noted(GOES_HOME)}${extra}`,
 			);
 		}),
 		...linkCells().map(({ table, column }) =>
@@ -281,7 +360,7 @@ const recordClone = (
 
 function recordClones(db: Db, plan: SplitContext): MergeStatement[] {
 	const c = sql.raw("c");
-	return SIDES.flatMap((side) => [
+	const content = SIDES.flatMap((side) => [
 		// Nội dung mà dòng ở bên này đang dùng còn bản gốc sẽ ở bên kia.
 		...LINKS.filter(({ type }) => type === "clone").map(
 			({ table, column, parent }) => {
@@ -327,6 +406,7 @@ function recordClones(db: Db, plan: SplitContext): MergeStatement[] {
 			];
 		}),
 	]);
+	return [...recordStudentCopies(db, plan), ...content];
 }
 
 /** Cột chỉ là tham chiếu khi thỏa điều kiện của quy tắc. */
@@ -342,6 +422,36 @@ const LIBRARY_COPIES: ReadonlySet<string> = new Set([
 	"assignment_prompt",
 	"assignment_test",
 ]);
+
+/** Đường đăng nhập chỉ thuộc về một hồ sơ ở mỗi nơi. */
+const emailIsTaken = (plan: RollbackPlan, side: Side, email: SQL): SQL =>
+	sql`EXISTS (SELECT 1 FROM student other WHERE other.org_id = ${constant(orgOfSide(side, plan))} AND trim(other.email) <> '' AND lower(trim(other.email)) = lower(trim(${email})))`;
+
+function insertStudentCopies(db: Db, plan: RollbackPlan): MergeStatement[] {
+	const c = sql.raw("c");
+	const id = sql.raw("e.new_value");
+	return SIDES.flatMap((side) =>
+		[historyField(side), activeField(side)].map(
+			(field): MergeStatement => ({
+				purpose: "write",
+				table: "student",
+				query: db.insert(inventoryOf("student").table).select(
+					sql`SELECT ${sql.join(
+						studentCopyValues(c, {
+							id,
+							orgId: orgOfSide(side, plan),
+							email: sql`(CASE WHEN ${emailIsTaken(plan, side, sql.raw("c.email"))} THEN '' ELSE c.email END)`,
+							history: sql.raw(field === historyField(side) ? "1" : "0"),
+						}),
+						sql`, `,
+					)} FROM student c JOIN org_merge_ledger e ON e.row_id = c.id
+						WHERE e.batch_id = ${plan.batchId} AND e.table_name = 'student' AND e.field = ${literal(field)}
+							AND NOT EXISTS (SELECT 1 FROM student made WHERE made.id = ${id})`,
+				),
+			}),
+		),
+	);
+}
 
 function insertClones(db: Db, plan: RollbackPlan): MergeStatement[] {
 	const c = sql.raw("c");
@@ -417,6 +527,54 @@ const RULE = "feedback_trigger_rule";
 const FOLDER = "material_folder";
 const NOTIFICATION = "teacher_notification";
 const TOKEN = "mcp_token";
+const PROMPT_OWNER = "prompt_owner";
+
+/**
+ * Khóa của dòng mới về nhà nhường chỗ cho dòng đã có ở đó, hoặc sắp trở lại đó với
+ * giá trị cũ. Cùng cách với lúc gộp.
+ */
+const HOME_KEYS: readonly {
+	table: string;
+	column: string;
+	give: (t: SQL) => SQL;
+	when?: (t: SQL) => SQL;
+}[] = [
+	...["notification_record", NOTIFICATION].map((table) => ({
+		table,
+		column: "idempotency_key",
+		give: (t: SQL) => sql`(${t}.idempotency_key || ':' || ${t}.id)`,
+	})),
+	{
+		table: DISPATCH,
+		column: "manual_dedupe_key",
+		give: (t) => sql`(${t}.manual_dedupe_key || ':' || ${t}.id)`,
+		when: (t) => sql`${t}.status = 'pending'`,
+	},
+	...["assignment_prompt", "assignment_test"].map((table) => ({
+		table,
+		column: "library_ref",
+		give: (t: SQL) => sql`(${t}.library_ref || '@superseded:' || ${t}.id)`,
+	})),
+	{ table: "study_pack", column: "source_pack_id", give: () => sql`NULL` },
+	{ table: "student", column: "email", give: () => sql`''` },
+];
+
+const YIELDING_CELLS = HOME_KEYS.map(({ table, column }) => ({
+	table,
+	column,
+}));
+
+/** Giá trị của một ô sau khi sổ được trả lại. */
+function restoredValue(
+	{ batchId }: SplitContext,
+	table: string,
+	t: SQL,
+	column: string,
+): SQL {
+	const id = sql`${t}.id`;
+	const current = col(t, column);
+	return sql`(CASE WHEN ${inLedger(batchId, table, id, column)} AND ${current} IS ${ledgerValue(batchId, table, id, column, "new_value")} THEN ${ledgerValue(batchId, table, id, column, "old_value")} ELSE ${current} END)`;
+}
 
 /** Các ô mà việc tách ngược ghi giá trị mới, ngoài những ô trả về từ sổ. */
 function linkCells(): { table: string; column: string }[] {
@@ -424,9 +582,11 @@ function linkCells(): { table: string; column: string }[] {
 		...LINKS.map(({ table, column }) => ({ table, column })),
 		{ table: DISPATCH, column: "auto_dedupe_key" },
 		{ table: RULE, column: "uniqueness_key" },
+		{ table: RULE, column: "enabled" },
 		{ table: FOLDER, column: "name" },
 		{ table: NOTIFICATION, column: "read_at" },
 		{ table: TOKEN, column: "revoked_at" },
+		{ table: PROMPT_OWNER, column: "org_id" },
 	];
 }
 
@@ -436,6 +596,7 @@ function linkValue(
 	t: SQL,
 	side: Side,
 ): SQL {
+	if (type === "student") return studentAtSide(plan, table, t, side);
 	const reference = referenceAfterRestore(plan, table, t, column);
 	return type === "clone"
 		? atSide(plan, parent, reference, side)
@@ -491,16 +652,42 @@ function recordLinks(db: Db, plan: RollbackPlan): MergeStatement[] {
 	const notification = tableName(NOTIFICATION);
 	const token = tableName(TOKEN);
 	const readAt = sql`(SELECT seen.read_at FROM teacher_notification_read seen WHERE seen.notification_id = ${notification}.id AND seen.user_id = ${plan.teacherUserId} AND seen.read_at >= ${plan.appliedAt.getTime()})`;
+	const dispatchKey = autoKey(originalRule);
+	const promptOwner = tableName(PROMPT_OWNER);
+	const ownedAtHome = PRIVATE_KINDS.map(
+		(kind) =>
+			sql`(${promptOwner}.kind = ${literal(kind)} AND EXISTS (SELECT 1 FROM ${tableName(privateTable(kind))} item WHERE item.id = ${promptOwner}.item_id AND ${isAt(plan, privateTable(kind), sql.raw("item"), "home")}))`,
+	);
 	return [
+		...HOME_KEYS.map(({ table, column, give, when }) => {
+			const t = tableName(table);
+			const other = sql.raw("other");
+			const key = (value: SQL) =>
+				column === "email" ? sql`nullif(lower(trim(${value})), '')` : value;
+			return recordCell(
+				table,
+				column,
+				give(t),
+				sql`${t}.org_id = ${plan.scope.targetOrgId} AND ${inLedger(plan.batchId, table, sql`${t}.id`, GOES_HOME)}${when ? sql` AND ${when(t)}` : sql``}
+					AND EXISTS (SELECT 1 FROM ${t} other WHERE other.id <> ${t}.id AND ${isAt(plan, table, other, "home")} AND ${key(restoredValue(plan, table, other, column))} = ${key(col(t, column))})`,
+			);
+		}),
 		...linkStatements,
+		// Dấu "của riêng" đi cùng nội dung, để lần gộp sau còn nhận ra.
+		recordCell(
+			PROMPT_OWNER,
+			"org_id",
+			sql`${plan.scope.sourceOrgId}`,
+			sql`${promptOwner}.org_id = ${plan.scope.targetOrgId} AND (${sql.join(ownedAtHome, sql` OR `)}) AND NOT ${inLedger(plan.batchId, PROMPT_OWNER, rowIdOf(PROMPT_OWNER, promptOwner), "")}`,
+		),
 		// Lượt gửi từ quy tắc theo lớp trở về quy tắc ban đầu, để không gửi lại.
 		recordCell(
 			DISPATCH,
 			"auto_dedupe_key",
-			autoKey(originalRule),
+			sql`(${dispatchKey} || CASE WHEN EXISTS (SELECT 1 FROM feedback_dispatch other WHERE other.id <> ${dispatch}.id AND ${restoredValue(plan, DISPATCH, sql.raw("other"), "auto_dedupe_key")} = ${dispatchKey}) THEN ':' || ${dispatch}.id ELSE '' END)`,
 			sql`${isAt(plan, DISPATCH, dispatch, "home")} AND ${dispatch}.auto_dedupe_key = ${autoKey(col(dispatch, "trigger_rule_id"))}`,
 		),
-		...SIDES.map((side) => recordRuleKey(plan, side, recordCell)),
+		...SIDES.flatMap((side) => recordRuleKey(plan, side, recordCell)),
 		// Thư mục mất thư mục cha lên ngoài cùng, nơi có thể đã có tên này.
 		recordCell(
 			FOLDER,
@@ -536,7 +723,7 @@ function recordRuleKey(
 		value: SQL,
 		where: SQL,
 	) => MergeStatement,
-): MergeStatement {
+): MergeStatement[] {
 	const rule = tableName(RULE);
 	const formId = atSide(plan, "feedback_form", sql`${rule}.form_id`, side);
 	const formChanges = sql`${formId} <> ${rule}.form_id`;
@@ -544,12 +731,22 @@ function recordRuleKey(
 		side === "home"
 			? sql`(${formChanges} OR NOT ${inLedger(plan.batchId, RULE, sql`${rule}.id`, "org_id")})`
 			: formChanges;
-	return recordCell(
-		RULE,
-		"uniqueness_key",
-		ruleKeySql(rule, { formId, orgId: sql`${orgOfSide(side, plan)}` }),
-		sql`${isNewHere} AND ${isAt(plan, RULE, rule, side)}`,
-	);
+	const key = ruleKeySql(rule, {
+		formId,
+		orgId: sql`${orgOfSide(side, plan)}`,
+	});
+	const rows = sql`${isNewHere} AND ${isAt(plan, RULE, rule, side)}`;
+	const taken = sql`EXISTS (SELECT 1 FROM feedback_trigger_rule other WHERE ${restoredValue(plan, RULE, sql.raw("other"), "uniqueness_key")} = ${key} AND other.id <> ${rule}.id)`;
+	return [
+		recordCell(
+			RULE,
+			"uniqueness_key",
+			sql`(${key} || CASE WHEN ${taken} THEN ':' || ${rule}.id ELSE '' END)`,
+			rows,
+		),
+		// Hai quy tắc giống nhau thì học viên nhận khảo sát hai lần.
+		recordCell(RULE, "enabled", sql`0`, sql`${rows} AND ${taken}`),
+	];
 }
 
 /* ---------- Trả ô, gỡ dòng, tiền ---------- */
@@ -557,10 +754,12 @@ function recordRuleKey(
 /**
  * Token MCP đã thu hồi thì không bao giờ sống lại: trong lúc ở trung tâm, người này
  * có thể đã bị ngưng, và lệnh ngưng cũng phải còn hiệu lực với token đó. Giáo viên
- * tạo token mới.
+ * tạo token mới. Ghi danh chỉ bị gỡ khi trung tâm đã có một ghi danh y hệt, và ghi
+ * danh đó về cùng lớp.
  */
-export const NEVER_RETURNED: ReadonlySet<string> = new Set([
+const NEVER_RETURNED: ReadonlySet<string> = new Set([
 	"mcp_token.revoked_at",
+	"enrollment.status",
 ]);
 
 /** Những ô có cách trả riêng, không trả theo từng ô. */
@@ -572,9 +771,7 @@ const RETURNED_SEPARATELY: ReadonlySet<string> = new Set([
 ]);
 
 /** Mọi ô mà lần gộp đã đổi, trừ `org_id` của các bảng được chuyển. */
-export function mergedCells(
-	merge: MergePlan,
-): { table: string; field: string }[] {
+function mergedCells(merge: MergePlan): { table: string; field: string }[] {
 	const cells = new Map(
 		[...repeatableChanges(merge), ...oneTimeChanges(merge)].map(
 			({ table, field }) => [`${table}.${field}`, { table, field }],
@@ -583,16 +780,35 @@ export function mergedCells(
 	return [...cells.values()];
 }
 
+/** Những ô được trả theo sổ, kèm điều kiện khi chỉ một phần số dòng được trả. */
+export function returnedCells(
+	ctx: SplitContext,
+	merge: MergePlan,
+): { table: string; field: string; where?: SQL }[] {
+	return mergedCells(merge)
+		.filter(({ table, field }) => !RETURNED_SEPARATELY.has(`${table}.${field}`))
+		.map((cell) => {
+			const t = tableName(cell.table);
+			// Hồ sơ ở lại trung tâm giữ thông tin mà nó đang có ở đó.
+			if (cell.table === "student") {
+				return {
+					...cell,
+					where: sql`student.org_id = ${ctx.scope.sourceOrgId}`,
+				};
+			}
+			const kept = isKeptLateCopy(ctx, cell.table, cell.field, t);
+			return kept ? { ...cell, where: sql`NOT ${kept}` } : cell;
+		});
+}
+
 function restoredCells(db: Db, plan: RollbackPlan): MergeStatement[] {
 	const { batchId, teacherUserId, scope } = plan;
 	const membership = tableName("membership");
 	const membershipId = sql`${membership}.id`;
 	return [
-		...mergedCells(plan.merge)
-			.filter(
-				({ table, field }) => !RETURNED_SEPARATELY.has(`${table}.${field}`),
-			)
-			.map((cell) => writeCells(db, batchId, cell, { to: "old_value" })),
+		...returnedCells(plan, plan.merge).map(({ where, ...cell }) =>
+			writeCells(db, batchId, cell, { to: "old_value", where }),
+		),
 		// Ở trung tâm, vai trò có thể đã đổi; về nhà thì luôn là vai trò cũ.
 		updateColumns(
 			db,
@@ -613,10 +829,18 @@ function restoredCells(db: Db, plan: RollbackPlan): MergeStatement[] {
 	];
 }
 
+/** Bảng có dòng công cụ thêm vào phải gỡ; hồ sơ giữ lịch sử thì về nhà. */
+export const removedTables = (merge: MergePlan): string[] => [
+	...new Set(
+		rowInserts(merge)
+			.map(({ table }) => table)
+			.filter((table) => table !== "student"),
+	),
+];
+
 /** Chỉ gỡ đúng những dòng công cụ đã thêm lúc gộp. */
 function removeInsertedRows(db: Db, plan: RollbackPlan): MergeStatement[] {
-	const tables = new Set(rowInserts(plan.merge).map(({ table }) => table));
-	return [...tables].map((table) => {
+	return removedTables(plan.merge).map((table) => {
 		const t = tableName(table);
 		return {
 			purpose: "write",

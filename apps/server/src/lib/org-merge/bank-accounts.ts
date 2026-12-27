@@ -63,6 +63,10 @@ async function readLinks(db: Db): Promise<BankLink[]> {
 export interface BankHandover {
 	/** Danh sách "tài khoản trước đây" mới của trung tâm đích. */
 	targetPastAfter: string;
+	/** Các số của giáo viên mà danh sách đó phải có. */
+	added: readonly string[];
+	/** Mọi số mà tiền vào sẽ tìm về trung tâm đích, theo dữ liệu hiện tại. */
+	targetAccounts: readonly string[];
 	/** Dòng liên kết đã đọc; lô ghi bị hủy nếu chúng đổi trước khi ghi. */
 	read: readonly BankLink[];
 }
@@ -87,6 +91,8 @@ export async function readBankHandover(
 		targetPastAfter: JSON.stringify([
 			...new Set([...pastAccounts(target), ...added]),
 		]),
+		added,
+		targetAccounts: [...knownAccounts(target)],
 		read: [source, target].filter((link) => link !== undefined),
 	};
 }

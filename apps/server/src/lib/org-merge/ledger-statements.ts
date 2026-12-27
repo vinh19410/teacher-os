@@ -61,8 +61,11 @@ export function inLedger(
 	table: string,
 	rowId: SQL,
 	field: string,
+	/** Tên khác khi câu truy vấn ngoài cũng đọc sổ với tên `entry`. */
+	alias = "entry",
 ): SQL {
-	return sql`EXISTS (SELECT 1 FROM org_merge_ledger entry WHERE entry.batch_id = ${constant(batchId)} AND entry.table_name = ${literal(table)} AND entry.row_id = ${rowId} AND entry.field = ${literal(field)})`;
+	const e = sql.raw(alias);
+	return sql`EXISTS (SELECT 1 FROM org_merge_ledger ${e} WHERE ${e}.batch_id = ${constant(batchId)} AND ${e}.table_name = ${literal(table)} AND ${e}.row_id = ${rowId} AND ${e}.field = ${literal(field)})`;
 }
 
 /**

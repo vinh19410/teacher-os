@@ -178,7 +178,7 @@ export const ORG_MERGE_UNDO_MESSAGES = {
 	CLASS_HAS_OTHER_TEACHER:
 		"Có lớp sẽ trả về đang được phân cho giáo viên khác. Gỡ người đó khỏi lớp rồi chạy lại.",
 	STUDENT_IN_BOTH_PLACES:
-		"Có học viên đang học cả lớp sẽ trả về lẫn lớp ở lại trung tâm, hoặc học viên của nơi khác đã vào lớp sẽ trả về.",
+		"Có học viên đang học cả lớp sẽ trả về lẫn lớp ở lại trung tâm, hoặc học viên của trung tâm đã vào lớp sẽ trả về. Gỡ học viên khỏi lớp ở một bên rồi xem trước lại.",
 	DUPLICATE_PROFILE_USED:
 		"Hồ sơ học viên trùng đã ghép có hoạt động mới sau khi gộp, nên không tự tách được.",
 	LINKS_ACROSS:
@@ -212,6 +212,16 @@ export const orgMergeUndoReportSchema = z.object({
 	oldAccountAmount: count,
 	/** Token MCP bị thu hồi và không được trả lại; giáo viên phải tạo token mới. */
 	tokensNotReturned: count,
+	/** Hồ sơ không có liên hệ, chỉ giữ lịch sử ở nơi học viên không còn học. */
+	historyProfiles: count,
+	/** Học viên mới sẽ rời trung tâm cùng lớp; tên nằm ở `details`. */
+	leavingStudents: count,
+	/** Học viên cũ của giáo viên nay chỉ học ở trung tâm nên ở lại. */
+	studentsStaying: count,
+	/** Hóa đơn chưa thu đủ sẽ về; phụ huynh cần mã QR mới. */
+	openInvoices: count,
+	/** Dòng dùng chung tạo sau khi gộp, theo bảng; chúng ở lại trung tâm. */
+	staysInCenter: z.array(z.object({ table: z.string(), rows: count })),
 });
 export type OrgMergeUndoReport = z.infer<typeof orgMergeUndoReportSchema>;
 
@@ -236,9 +246,21 @@ export const orgMergeDryRunRequestSchema = z
 	.strict();
 export type OrgMergeDryRunRequest = z.input<typeof orgMergeDryRunRequestSchema>;
 
-/** Body của `apply`, `finish`, `cancel` và `undo-check`. */
+/** Body của `apply`, `cancel` và `undo-check`. */
 export const orgMergeBatchRequestSchema = z.object({ batchId: id }).strict();
 export type OrgMergeBatchRequest = z.infer<typeof orgMergeBatchRequestSchema>;
+
+/** `acceptedChanges`: các chỗ lệch có `acceptable` mà super admin đã đọc và đồng ý. */
+export const orgMergeFinishRequestSchema = z
+	.object({
+		batchId: id,
+		acceptedChanges: z
+			.array(z.object({ check: id, rows: count }).strict())
+			.max(200)
+			.default([]),
+	})
+	.strict();
+export type OrgMergeFinishRequest = z.input<typeof orgMergeFinishRequestSchema>;
 
 /** `checkId` là mã của lần xem trước hoàn tác mà người bấm vừa đọc. */
 export const orgMergeUndoRequestSchema = z
@@ -334,8 +356,20 @@ export interface OrgMergeDryRunResponse {
 	/** `null` khi còn lý do chặn: chưa có lô nào để gộp. */
 	state: OrgMergeState | null;
 }
+/** Tên để người duyệt xử lý; mỗi danh sách có tối đa 200 dòng. */
+export interface OrgMergeUndoDetails {
+	studentsInBothPlaces: OrgMergeStudentClasses[];
+	leavingStudents: OrgMergeStudentClasses[];
+	openInvoices: { studentName: string; amountDue: number }[];
+}
+export interface OrgMergeStudentClasses {
+	name: string;
+	/** Lớp đang học; `returns` là lớp sẽ về không gian riêng. */
+	classes: { name: string; returns: boolean }[];
+}
 export interface OrgMergeUndoCheckResponse {
 	report: OrgMergeUndoReport;
+	details: OrgMergeUndoDetails;
 	state: OrgMergeState;
 }
 export interface OrgMergeStepResponse {
@@ -353,11 +387,31 @@ export const ORG_MERGE_STEP_MESSAGES = {
 		"Một lần gộp hoặc hoàn tác khác chưa xong. Hãy làm nốt lần đó trước.",
 	TOO_EARLY: "Chưa hết thời gian chờ để đối chiếu.",
 	VERIFICATION_FAILED:
-		"Đối chiếu thấy lệch nên giáo viên vẫn bị khóa ghi. Dữ liệu không mất.",
+		"Đối chiếu thấy lệch nên giáo viên vẫn bị khóa ghi. Dữ liệu đã chuyển và vẫn còn trong hệ thống. Xem từng chỗ lệch: chỗ nào do trung tâm tự sửa hoặc xóa trong lúc chờ thì xác nhận được, chỗ còn lại phải được sửa trước khi đối chiếu lại.",
+	LATE_ROWS_REFUSED:
+		"Dữ liệu đã chuyển, nhưng còn dòng ghi muộn chưa chuyển theo được nên giáo viên vẫn bị khóa ghi. Mục dòng ghi muộn cho biết bảng, số dòng và mã. Sửa các dòng đó rồi đối chiếu lại.",
 	OUTCOME_UNKNOWN:
 		"Không rõ bước vừa rồi đã chạy xong chưa. Hãy tải lại trạng thái rồi làm tiếp.",
 } as const;
 export type OrgMergeStepErrorCode = keyof typeof ORG_MERGE_STEP_MESSAGES;
+
+export interface OrgMergeDifference {
+	check: string;
+	rows: number;
+	/**
+	 * Người của trung tâm có thể đã đổi trong lúc chờ. Gửi lại đúng `check` và `rows`
+	 * trong `acceptedChanges` của `finish` để xác nhận. Không có cờ này thì không xác
+	 * nhận được.
+	 */
+	acceptable?: boolean;
+}
+
+/** Dòng ghi muộn chưa chuyển được. `ids` có tối đa 10 mã, để tra trong dữ liệu. */
+export interface OrgMergeLateRows {
+	table: string;
+	rows: number;
+	ids: string[];
+}
 
 export interface OrgMergeStepErrorResponse {
 	error: string;
@@ -365,7 +419,9 @@ export interface OrgMergeStepErrorResponse {
 	/** Trạng thái sau bước lỗi; `null` khi không đọc được. */
 	state: OrgMergeState | null;
 	/** Chỗ lệch khi đối chiếu: tên phép kiểm và số dòng. */
-	differences?: { check: string; rows: number }[];
+	differences?: OrgMergeDifference[];
+	/** Đi cùng `LATE_ROWS_REFUSED`. */
+	lateRows?: OrgMergeLateRows[];
 	mergeReport?: OrgMergeDryRun;
 	undoReport?: OrgMergeUndoReport;
 }

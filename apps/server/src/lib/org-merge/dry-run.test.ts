@@ -116,7 +116,7 @@ describe("reasons to refuse", () => {
 			"SOURCE_HAS_CENTER_DATA",
 			() =>
 				run(
-					`INSERT INTO prompt_owner (kind, item_id, org_id) VALUES ('prompt', 'x', '${SOURCE}')`,
+					`INSERT INTO class_teacher_assignment (id, org_id, class_id, user_id) VALUES ('x', '${SOURCE}', 'class:a', '${TEACHER}')`,
 				),
 		],
 		[
@@ -139,21 +139,31 @@ describe("reasons to refuse", () => {
 		],
 		[
 			"AI_GRADING_RUNNING",
-			() => run("UPDATE ai_grading_draft SET status = 'ai_processing'"),
+			() =>
+				run(
+					`UPDATE ai_grading_draft SET status = 'ai_processing', started_at = ${NOW.getTime() - 1000}`,
+				),
 		],
 		[
 			"SPEAKING_ANALYSIS_RUNNING",
 			() =>
-				run("UPDATE speaking_transcript_analysis SET status = 'processing'"),
+				run(
+					`UPDATE speaking_transcript_analysis SET status = 'processing', started_at = ${NOW.getTime() - 1000}`,
+				),
 		],
 		[
 			"PLACEMENT_GRADING_RUNNING",
 			() =>
-				run("UPDATE placement_test_submission SET ai_status = 'processing'"),
+				run(
+					`UPDATE placement_test_submission SET ai_status = 'processing', ai_started_at = ${NOW.getTime() - 1000}`,
+				),
 		],
 		[
 			"EXAM_IMPORT_RUNNING",
-			() => run("UPDATE exam_import_job SET import_status = 'processing'"),
+			() =>
+				run(
+					`UPDATE exam_import_job SET import_status = 'processing', started_at = ${NOW.getTime() - 1000}`,
+				),
 		],
 		[
 			"CREDIT_HELD",
@@ -219,6 +229,24 @@ describe("reasons to refuse", () => {
 		await seedEveryTable(h.db, SOURCE, "a");
 		await breakIt();
 		expect(await codes()).toEqual([code]);
+	});
+
+	test("an AI job that died long ago does not hold the merge up", async () => {
+		await seedEveryTable(h.db, SOURCE, "a");
+		const long = NOW.getTime() - 3_600_000;
+		await run(
+			`UPDATE ai_grading_draft SET status = 'ai_processing', started_at = ${long}`,
+		);
+		await run(
+			`UPDATE speaking_transcript_analysis SET status = 'processing', started_at = ${long}`,
+		);
+		await run(
+			`UPDATE placement_test_submission SET ai_status = 'processing', ai_started_at = ${long}`,
+		);
+		await run(
+			`UPDATE exam_import_job SET import_status = 'processing', started_at = ${long}`,
+		);
+		expect(await codes()).toEqual([]);
 	});
 
 	test("a center that is switched off", async () => {

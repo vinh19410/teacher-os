@@ -7,16 +7,23 @@ import { placementTest } from "@teacher-os/db/schema/placement-test";
 import type { PromptOwnerKind } from "@teacher-os/db/schema/prompt-owner";
 import { and, eq, isNotNull, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../../app";
+import { STALE_GRADING_AFTER_MS } from "../ai-grading/release-stale";
+import { STALE_IMPORT_AFTER_MS } from "../exam-import/release-stale";
+import { PLACEMENT_AI_STALE_AFTER_MS } from "../placement-ai/run-placement-grading";
 import {
 	type ResolveLeadOrgDeps,
 	resolveLeadTargetOrg,
 } from "../resolve-lead-org";
+import { SPEAKING_ANALYSIS_STALE_AFTER_MS } from "../speaking-analysis/service";
+import { isListedStudentSql } from "../students/listed-students";
 import { privateContent } from "./private-content";
 import { broughtByOtherMerge, isPartOfMerge } from "./row-selection";
 import { type MergeScope, ruleOf, TABLE_RULES } from "./rules";
 
 export interface MergeEnvironment extends ResolveLeadOrgDeps {
 	now: Date;
+	/** Giờ thật sau khi lô chạy xong; lô lớn có thể mất hàng chục giây. */
+	clock?: () => Date;
 	/** Lô đang được chuẩn bị; nó không tự chặn chính nó. */
 	ownBatchId?: string;
 	/** Thay cho `MAX_MOVED_ROWS`, để test không phải tạo hàng vạn dòng. */
@@ -53,31 +60,33 @@ interface RunningWork {
 
 /**
  * Việc đang chạy dở sẽ ghi kết quả vào trung tâm mà nó nhớ từ lúc bắt đầu, nên
- * không được đổi chỗ dữ liệu lúc này, dù là gộp hay tách ra.
+ * không được đổi chỗ dữ liệu lúc này, dù là gộp hay tách ra. Việc AI quá hạn của
+ * chính nó đã chết: kết quả đến muộn bị bỏ, nên nó không chặn mãi.
  */
 export function runningWork(now: Date): readonly RunningWork[] {
 	const openSince = now.getTime() - OPEN_ATTEMPT_MS;
 	const recently = now.getTime() - RECENT_WRITE_MS;
+	const aliveSince = (staleAfterMs: number) => now.getTime() - staleAfterMs;
 	return [
 		{
 			code: "AI_GRADING_RUNNING",
 			table: "ai_grading_draft",
-			when: sql`t.status = 'ai_processing'`,
+			when: sql`t.status = 'ai_processing' AND t.started_at > ${aliveSince(STALE_GRADING_AFTER_MS)}`,
 		},
 		{
 			code: "SPEAKING_ANALYSIS_RUNNING",
 			table: "speaking_transcript_analysis",
-			when: sql`t.status = 'processing'`,
+			when: sql`t.status = 'processing' AND t.started_at > ${aliveSince(SPEAKING_ANALYSIS_STALE_AFTER_MS)}`,
 		},
 		{
 			code: "PLACEMENT_GRADING_RUNNING",
 			table: "placement_test_submission",
-			when: sql`t.ai_status = 'processing'`,
+			when: sql`t.ai_status = 'processing' AND t.ai_started_at > ${aliveSince(PLACEMENT_AI_STALE_AFTER_MS)}`,
 		},
 		{
 			code: "EXAM_IMPORT_RUNNING",
 			table: "exam_import_job",
-			when: sql`t.import_status = 'processing'`,
+			when: sql`t.import_status = 'processing' AND t.started_at > ${aliveSince(STALE_IMPORT_AFTER_MS)}`,
 		},
 		{
 			// `pending` là trạng thái của mọi buổi chưa có video, kể cả buổi sắp học;
@@ -152,7 +161,7 @@ export function blockerCountQueries(
 			SELECT 1 FROM student old_one JOIN student kept
 			WHERE old_one.id = json_extract(pair.value, '$[0]') AND ${isPartOfMerge("student", sql.raw("old_one"), { sourceOrgId })}
 				AND kept.id = json_extract(pair.value, '$[1]') AND kept.org_id = ${targetOrgId}
-				AND kept.id <> 'demo-student:' || kept.org_id
+				AND ${isListedStudentSql(sql`kept.id`)}
 				AND (trim(old_one.email) = '' OR lower(trim(old_one.email)) = lower(trim(kept.email)))
 		))`,
 		DEFAULT_COURSE_WITHOUT_MATCH: sql`(SELECT count(*) FROM placement_test_submission t

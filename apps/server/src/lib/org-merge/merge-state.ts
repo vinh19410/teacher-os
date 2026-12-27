@@ -10,6 +10,7 @@ import { organization } from "@teacher-os/db/schema/organization";
 import { desc, eq, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { Db } from "../../app";
+import { isListedStudentSql } from "../students/listed-students";
 import { SETTLE_MS } from "./merge-run";
 import { CHECK_TTL_MS, isCheckFresh } from "./write-lock-steps";
 
@@ -56,7 +57,10 @@ export async function readMergeStates(
 					: batch.status === "rolled_back" && lockedAt
 						? batch.rolledBackAt
 						: null;
-			const continueAt = changedAt && new Date(changedAt.getTime() + SETTLE_MS);
+			// Chưa ghi giờ bắt đầu chờ thì đây là ước lượng; `finish` sẽ ghi giờ thật.
+			const continueAt =
+				changedAt &&
+				new Date((batch.settleFrom ?? changedAt).getTime() + SETTLE_MS);
 			const fresh = isCheckFresh(batch, now);
 			const { phase, actions } = describe(batch.status, {
 				locked: lockedAt !== null,
@@ -138,7 +142,7 @@ export async function listMergeSources(db: Db): Promise<OrgMergeSource[]> {
 			teacherName: sql<string>`u.name`.as("teacher_name"),
 			teacherEmail: sql<string>`u.email`.as("teacher_email"),
 			classCount: sql<number>`(SELECT count(*) FROM class k WHERE k.org_id = o.id)`,
-			studentCount: sql<number>`(SELECT count(*) FROM student s WHERE s.org_id = o.id AND s.id <> 'demo-student:' || o.id)`,
+			studentCount: sql<number>`(SELECT count(*) FROM student s WHERE s.org_id = o.id AND ${isListedStudentSql(sql`s.id`)})`,
 		})
 		.from(
 			sql`organization o JOIN membership m ON m.org_id = o.id JOIN "user" u ON u.id = m.user_id`,

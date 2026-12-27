@@ -1,4 +1,5 @@
 import { type SQL, sql } from "drizzle-orm";
+import { HISTORY_STUDENT_PREFIX } from "../students/listed-students";
 import { inventoryOf } from "./inventory";
 import { ledgerValue, tableName } from "./ledger-statements";
 import { broughtByOtherMerge, referencedTable, rowIdOf } from "./row-selection";
@@ -25,7 +26,7 @@ export const orgOfSide = (side: Side, { scope }: SplitContext): string =>
 const columnOf = (t: SQL, column: string): SQL =>
 	sql`${t}.${sql.identifier(column)}`;
 
-const entryExists = (
+export const entryExists = (
 	{ batchId }: SplitContext,
 	table: string,
 	rowId: SQL,
@@ -39,6 +40,9 @@ const WITH_INSERTED_ROWS: ReadonlySet<string> = new Set([
 	"organization_holiday_class",
 	"teacher_notification_read",
 ]);
+
+/** Ghi chú trong sổ: học viên được chuyển sang nhưng nay chỉ còn học ở trung tâm. */
+export const STAYS_AT_CENTER = "undo:stays";
 
 export function parentTable(table: string, column: string): string {
 	const reference = ruleOf(table).references?.[column];
@@ -55,8 +59,8 @@ function wasRepointed(
 ): boolean {
 	return (
 		`${table}.${column}` === "placement_test_submission.final_course_id" ||
-		(ruleOf(table).references?.[column]?.type === "student" &&
-			scope.studentPairs.length > 0)
+		(scope.studentPairs.length > 0 &&
+			ruleOf(table).references?.[column]?.type === "student")
 	);
 }
 
@@ -75,7 +79,24 @@ export function referenceAfterRestore(
 	const rowId = rowIdOf(table, t);
 	const from = ledgerValue(ctx.batchId, table, rowId, column, "new_value");
 	const to = ledgerValue(ctx.batchId, table, rowId, column, "old_value");
-	return sql`(CASE WHEN ${current} IS ${from} THEN coalesce(${to}, ${current}) ELSE ${current} END)`;
+	const kept = isKeptLateCopy(ctx, table, column, t);
+	return sql`(CASE WHEN ${current} IS ${from}${kept ? sql` AND NOT ${kept}` : sql``} THEN coalesce(${to}, ${current}) ELSE ${current} END)`;
+}
+
+/**
+ * Dòng ghi muộn đã nhường khóa cho một dòng của trung tâm và nằm dưới hồ sơ giữ
+ * lịch sử. Dòng kia về cùng chỗ với nó, nên nó ở yên như vậy: trả lại hồ sơ chính
+ * thì hai dòng lại trùng khóa.
+ */
+export function isKeptLateCopy(
+	{ batchId }: Pick<SplitContext, "batchId">,
+	table: string,
+	column: string,
+	t: SQL,
+): SQL | undefined {
+	return ruleOf(table).references?.[column]?.type === "student"
+		? sql`${columnOf(t, column)} LIKE ${constant(`${HISTORY_STUDENT_PREFIX}${batchId}:%`)}`
+		: undefined;
 }
 
 /** Quy tắc ban đầu của một lượt gửi do quy tắc theo lớp của công cụ sinh ra. */
@@ -123,9 +144,12 @@ function matchesRule(
 			return sql`EXISTS (SELECT 1 FROM prompt_owner o WHERE o.kind = ${literal(rule.kind)} AND o.item_id = ${t}.id AND o.owner_user_id = ${constant(ctx.teacherUserId)} AND o.shared_at IS NULL)
 				AND NOT EXISTS (SELECT 1 FROM org_merge_ledger made WHERE made.batch_id = ${constant(ctx.batchId)} AND made.table_name = ${literal(table)} AND made.field = 'clone:center' AND made.new_value = ${t}.id)`;
 		case "new-student": {
-			const learnsAt = (side: Side) =>
-				sql`EXISTS (SELECT 1 FROM enrollment en JOIN class k ON k.id = en.class_id WHERE en.student_id = ${t}.id AND ${isAt(ctx, "class", sql.raw("k"), side)})`;
-			return sql`(${t}.created_at >= ${since} AND ${learnsAt("home")} AND NOT ${learnsAt("center")})`;
+			const id = sql`${t}.id`;
+			// Tiền của trung tâm không bao giờ đi theo học viên: còn hóa đơn nào không
+			// thuộc lớp được trả về thì hồ sơ ở lại.
+			const centerMoney = sql`EXISTS (SELECT 1 FROM invoice i WHERE i.student_id = ${id} AND NOT EXISTS (
+				SELECT 1 FROM enrollment en JOIN class k ON k.id = en.class_id WHERE en.id = i.enrollment_id AND ${isAt(ctx, "class", sql.raw("k"), "home")}))`;
+			return sql`(${t}.created_at >= ${since} AND ${learnsAt(ctx, id, "home")} AND NOT ${learnsAt(ctx, id, "center")} AND NOT ${centerMoney})`;
 		}
 		case "parent": {
 			const otherwise = rule.otherwise
@@ -142,6 +166,10 @@ function matchesRule(
 		}
 	}
 }
+
+/** Đang học một lớp ở `side`. Ghi danh đã gỡ chỉ còn là lịch sử. */
+export const learnsAt = (ctx: SplitContext, studentId: SQL, side: Side): SQL =>
+	sql`EXISTS (SELECT 1 FROM enrollment en JOIN class k ON k.id = en.class_id WHERE en.student_id = ${studentId} AND en.status <> 'removed' AND ${isAt(ctx, "class", sql.raw("k"), side)})`;
 
 /** Bảng được chuyển, dòng cha đứng trước dòng con theo `HOME_RULES`. */
 export const HOME_ORDER: readonly string[] = (() => {
@@ -205,7 +233,11 @@ export function isAt(
 	}
 	const home = constant(ctx.scope.sourceOrgId);
 	const center = constant(ctx.scope.targetOrgId);
-	const leaves = sql`(${entryExists(ctx, table, rowId, "org_id")} OR ${entryExists(ctx, table, rowId, GOES_HOME)})`;
+	const wasMoved =
+		table === "student"
+			? sql`((${entryExists(ctx, table, rowId, "org_id")} OR ${entryExists(ctx, table, rowId, "")}) AND NOT ${entryExists(ctx, table, rowId, STAYS_AT_CENTER)})`
+			: entryExists(ctx, table, rowId, "org_id");
+	const leaves = sql`(${wasMoved} OR ${entryExists(ctx, table, rowId, GOES_HOME)})`;
 	return side === "home"
 		? sql`((${t}.org_id = ${home} OR (${t}.org_id = ${center} AND ${leaves}))${present})`
 		: sql`(${t}.org_id = ${center} AND NOT ${leaves}${present})`;

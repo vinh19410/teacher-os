@@ -49,11 +49,15 @@ export const orgMergeBatch = sqliteTable(
 		status: text("status").$type<OrgMergeStatus>().notNull().default("planned"),
 		/** JSON các lựa chọn đã duyệt (cặp hồ sơ trùng…); chỉ chứa mã, không chứa tên. */
 		optionsJson: text("options_json").notNull().default("{}"),
-		/** JSON số đếm ghi lúc đối chiếu; không chứa mã dòng hay dữ liệu cá nhân. */
+		/**
+		 * JSON các con số ghi ngay trong lô để đối chiếu về sau; không chứa mã dòng hay
+		 * dữ liệu cá nhân.
+		 */
 		countsJson: text("counts_json").notNull().default("{}"),
 		/**
 		 * Lần xem trước gần nhất của bước kế tiếp (gộp hoặc hoàn tác). Bước đó chỉ
-		 * chạy khi đếm lại vẫn ra đúng `check_json`, là JSON chỉ gồm số đếm.
+		 * chạy khi điều đã duyệt vẫn đúng như trong `check_json`: số đếm, và mã các học
+		 * viên sẽ rời trung tâm. Không chứa tên hay thông tin liên hệ.
 		 */
 		checkId: text("check_id"),
 		checkedAt: integer("checked_at", { mode: "timestamp_ms" }),
@@ -65,6 +69,11 @@ export const orgMergeBatch = sqliteTable(
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
 		appliedAt: integer("applied_at", { mode: "timestamp_ms" }),
+		/**
+		 * Lúc lô gộp hoặc lô hoàn tác chắc chắn đã ghi xong; thời gian chờ tính từ đây.
+		 * Rỗng khi máy chủ dừng ngay sau lô: bước đối chiếu sẽ tự đặt rồi chờ đủ.
+		 */
+		settleFrom: integer("settle_from", { mode: "timestamp_ms" }),
 		verifiedAt: integer("verified_at", { mode: "timestamp_ms" }),
 		rolledBackAt: integer("rolled_back_at", { mode: "timestamp_ms" }),
 	},

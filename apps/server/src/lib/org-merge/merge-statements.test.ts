@@ -218,7 +218,9 @@ describe("keys that exist in both places", () => {
 			expect(report.collisions.map((c) => [c.index, c.rows])).toEqual([
 				[name, 1],
 			]);
-			if (resolution === "block") {
+			// Trùng khóa này trước khi gộp nghĩa là hai khóa học đã chung một nhóm; công
+			// cụ chỉ tự giải quyết nó cho dòng ghi muộn.
+			if (resolution === "block" || name === "course_org_category_name_uq") {
 				expect(await plan()).toMatchObject({ ok: false, reason: "blocked" });
 				return;
 			}

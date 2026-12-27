@@ -213,6 +213,16 @@ export async function merge(
 
 /** Trả một nguồn về nơi cũ, cả ba bước. */
 export async function undo(h: MergeHarness, batchId: string): Promise<void> {
+	await takeBack(h, batchId);
+	h.clock.now += SETTLE_MS;
+	succeeded(await finishRollback(h.db, batchId, new Date(h.clock.now)));
+}
+
+/** Xem trước rồi trả dữ liệu; giáo viên còn bị khóa ghi. */
+export async function takeBack(
+	h: MergeHarness,
+	batchId: string,
+): Promise<void> {
 	const now = () => new Date(h.clock.now);
 	const { report, checkId } = succeeded(
 		await checkRollback(h.db, batchId, now()),
@@ -220,8 +230,6 @@ export async function undo(h: MergeHarness, batchId: string): Promise<void> {
 	if (!checkId) throw new Error(JSON.stringify(report));
 	const input = { batchId, checkId, adminUserId: "center-owner" };
 	succeeded(await startUndo(h.db, input, now()));
-	h.clock.now += SETTLE_MS;
-	succeeded(await finishRollback(h.db, batchId, now()));
 }
 
 /**
@@ -268,6 +276,7 @@ const fixedValues = (tag: string): Readonly<Record<string, Values>> => ({
 	feedback_response_answer: { questionType: "textarea", textValue: "Tốt" },
 	feedback_trigger_rule: { scope: "class", triggerType: "course_end" },
 	grading_feedback_audio_draft: { action: "delete" },
+	invoice: { paidAmount: 1, status: "paid" },
 	material: { kind: "link", url: "https://example.com" },
 	message_template: { category: "tuition" },
 	notification_record: { status: "sent" },
@@ -292,7 +301,11 @@ function parentOf(table: string, column: string): string | undefined {
 }
 
 /** Dòng mà cột này trỏ tới mang nhãn nào; mặc định cùng nhãn với chính dòng. */
-type ParentTag = (table: string, column: string, parent: string) => string;
+export type ParentTag = (
+	table: string,
+	column: string,
+	parent: string,
+) => string;
 
 function valueFor(
 	table: string,
@@ -366,14 +379,15 @@ export async function seedActivity(
 	{ people, content }: { people: string; content: string },
 ): Promise<void> {
 	await seedTables(db, orgId, tag, ACTIVITY_TABLES, (table, column, parent) => {
-		if (Object.hasOwn(SPLIT_LINKS, `${table}.${column}`)) {
+		const link = SPLIT_LINKS[`${table}.${column}`];
+		if (link && link !== "student") {
 			return ACTIVITY_TABLES.includes(parent) ? tag : content;
 		}
 		return ACTIVITY_TABLES.includes(parent) ? tag : people;
 	});
 }
 
-async function seedTables(
+export async function seedTables(
 	db: Db,
 	orgId: string,
 	tag: string,

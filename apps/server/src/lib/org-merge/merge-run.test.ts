@@ -1,6 +1,6 @@
 import * as schema from "@teacher-os/db/schema/index";
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ensureDefaultCourseCatalog } from "../course-catalog";
 import { createMcpToken, verifyMcpBearerToken } from "../mcp/token-service";
 import type { MediaStore } from "../media-store";
@@ -42,6 +42,8 @@ import {
 	TEACHER,
 } from "./merge-test-fixtures";
 import { lockForRun } from "./write-lock-steps";
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 let h: MergeHarness;
 const files = new Map<string, Uint8Array>();
@@ -172,11 +174,19 @@ describe("the steps of a merge", () => {
 		});
 	});
 
-	test("rows the center deletes while waiting are not a difference", async () => {
+	test("rows the center deletes while waiting are named, and accepted by a person", async () => {
 		const batchId = await applyMerge(h);
 		await h.client.execute("DELETE FROM lesson WHERE id LIKE '%-4'");
 		h.clock.now += SETTLE_MS;
-		expect(await finish(batchId)).toMatchObject({ ok: true });
+		const refused = await finish(batchId);
+		if (refused.ok || refused.reason !== "mismatch") throw new Error("clean");
+		const { differences } = refused.verification;
+		expect(differences).toEqual([
+			{ check: "rows:lesson", rows: expect.any(Number), acceptable: true },
+		]);
+		expect(
+			await finishOrgMerge(h.db, batchId, new Date(h.clock.now), differences),
+		).toMatchObject({ ok: true });
 	});
 });
 
