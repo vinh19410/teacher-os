@@ -1,14 +1,20 @@
 import * as schema from "@teacher-os/db/schema/index";
-import { and, eq } from "drizzle-orm";
+import { and, eq, type SQL } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { syncLibraryTestsToOrg } from "../library-test-sync";
 import { dryRunOrgMerge } from "./dry-run";
 import { finishOrgMerge, SETTLE_MS } from "./merge-run";
-import { asStudent, SURVEYED, seedLiveClass } from "./merge-scenario-fixtures";
+import {
+	asStudent,
+	PENDING,
+	SURVEYED,
+	seedLiveClass,
+} from "./merge-scenario-fixtures";
 import {
 	applyMerge,
 	compare,
 	createMergeHarness,
+	daysAgo,
 	environmentAt,
 	type MergeHarness,
 	makeOld,
@@ -104,6 +110,17 @@ beforeEach(async () => {
 		classId: "colleague-class",
 		userId: COLLEAGUE,
 	});
+	await h.db.insert(schema.student).values({
+		id: "colleague-student",
+		orgId: TARGET,
+		name: "Học viên lớp khác",
+	});
+	await h.db.insert(schema.enrollment).values({
+		id: "colleague-enrollment",
+		orgId: TARGET,
+		classId: "colleague-class",
+		studentId: "colleague-student",
+	});
 	await h.db.insert(schema.libraryTest).values({
 		id: LIBRARY,
 		title: "Đề thư viện",
@@ -133,7 +150,11 @@ afterEach(() => h.close());
 
 const assign = (who: string, classId: string) =>
 	call(who, `/api/classes/${classId}/assignments`, {
-		body: { promptId: own, studentIds: [], due: "2026-07-01" },
+		body: {
+			promptId: own,
+			studentIds: ["colleague-student"],
+			due: "2026-07-01",
+		},
 	});
 
 describe("a library test in which the teacher replaced a part", () => {
@@ -193,6 +214,91 @@ describe("a library test in which the teacher replaced a part", () => {
 			body: { title: "Tên mới" },
 		});
 		expect(saved.status, saved.body).toBe(200);
+	});
+
+	test("lets a student finish the attempt that was open, and start no other", async () => {
+		const path = `/practice/${testId}`;
+		const practise = async (
+			studentId: string,
+			orgId: string,
+			action: string,
+			options: { method?: string; body?: unknown } = {},
+		) => {
+			const res = await asStudent(h, studentId, `${path}/${action}`, {
+				orgId,
+				...options,
+			});
+			return { status: res.status, body: await res.json() };
+		};
+		const start = (studentId: string, orgId: string) =>
+			practise(studentId, orgId, "attempts", { body: {} });
+
+		const attemptsBefore = (await h.db.select().from(schema.quizAttempt))
+			.length;
+		const started = await start(SURVEYED, SOURCE);
+		expect(started.status).toBe(201);
+		const { attemptId } = started.body as { attemptId: string };
+		// Lượt làm phải nghỉ đủ lâu thì mới gộp được.
+		await h.db
+			.update(schema.quizAttempt)
+			.set({ startedAt: daysAgo(3) })
+			.where(eq(schema.quizAttempt.id, attemptId));
+		await merge(h);
+
+		const resumed = await practise(SURVEYED, TARGET, "quiz");
+		expect(resumed.status).toBe(200);
+		expect(resumed.body).toMatchObject({
+			attempt: { id: attemptId, status: "in_progress" },
+		});
+		expect(await start(SURVEYED, TARGET)).toEqual({
+			status: 200,
+			body: { attemptId },
+		});
+		// Bạn cùng lớp chưa làm bài này thì không mở được.
+		for (const action of ["quiz", "audio"]) {
+			expect((await practise(PENDING, TARGET, action)).status).toBe(404);
+		}
+		expect((await start(PENDING, TARGET)).status).toBe(404);
+
+		// Lượt làm được nộp ở nơi khác đúng lúc đang mở lại thì không sinh lượt mới.
+		const setStatus = (status: "in_progress" | "submitted") =>
+			h.db
+				.update(schema.quizAttempt)
+				.set({ status })
+				.where(eq(schema.quizAttempt.id, attemptId));
+		const selectDistinct = h.db.selectDistinct.bind(h.db);
+		const raced = vi
+			.spyOn(h.db, "selectDistinct")
+			.mockImplementation(((fields: { status: never }) => ({
+				from: (table: typeof schema.quizAttempt) => ({
+					where: async (condition: SQL) => {
+						const rows = await selectDistinct(fields)
+							.from(table)
+							.where(condition);
+						await setStatus("submitted");
+						return rows;
+					},
+				}),
+			})) as never);
+		expect((await start(SURVEYED, TARGET)).status).toBe(404);
+		expect(raced).toHaveBeenCalledOnce();
+		raced.mockRestore();
+		await setStatus("in_progress");
+
+		const submitted = await asStudent(
+			h,
+			SURVEYED,
+			`/attempts/${attemptId}/submit`,
+			{ orgId: TARGET, body: {} },
+		);
+		expect(submitted.status, await submitted.clone().text()).toBe(200);
+		expect((await start(SURVEYED, TARGET)).status).toBe(404);
+		expect((await practise(SURVEYED, TARGET, "quiz")).body).toMatchObject({
+			attempt: null,
+		});
+		expect(await h.db.select().from(schema.quizAttempt)).toHaveLength(
+			attemptsBefore + 1,
+		);
 	});
 
 	test("is counted before the merge", async () => {
