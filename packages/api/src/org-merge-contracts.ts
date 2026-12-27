@@ -170,7 +170,7 @@ export const ORG_MERGE_UNDO_MESSAGES = {
 	TEACHER_NOT_IN_CENTER:
 		"Giáo viên không còn là thành viên của trung tâm, hoặc đang bị ngưng. Khôi phục thành viên trước.",
 	CLASS_HAS_OTHER_TEACHER:
-		"Có lớp đã được phân cho giáo viên khác. Gỡ phân công hoặc chốt lớp ở lại trung tâm trước.",
+		"Có lớp đã được phân cho giáo viên khác. Gỡ phân công của người đó trước.",
 	STUDENT_IN_BOTH_PLACES:
 		"Có học viên đang học cả lớp sẽ trả về lẫn lớp ở lại trung tâm, hoặc học viên của nơi khác đã vào lớp sẽ trả về.",
 	DUPLICATE_PROFILE_USED:
