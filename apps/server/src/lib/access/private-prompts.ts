@@ -14,9 +14,12 @@ import {
 import { promptOwner } from "@teacher-os/db/schema/prompt-owner";
 import { studyPackItem } from "@teacher-os/db/schema/study-pack";
 import { syllabusLesson, syllabusModule } from "@teacher-os/db/schema/syllabus";
-import { and, eq, type SQL, type SQLWrapper, sql } from "drizzle-orm";
+import { and, eq, isNull, type SQL, type SQLWrapper, sql } from "drizzle-orm";
+import { getTableColumns } from "drizzle-orm/utils";
 import type { Db } from "../../app";
+import { SUPERSEDED_LIBRARY_REF_MARKER } from "../study-pack-clone";
 import { idListSql, privateIds } from "./class-scope";
+import { contentOwnerInserts, type NewContentOwner } from "./content-ownership";
 
 /*
  * Nội dung của kho chung không được chứa đề riêng: người soạn vẫn sửa được đề
@@ -173,3 +176,61 @@ export const privateMaterialsFailure = (
 	code: PRIVATE_MATERIALS_CODE,
 	privateMaterials,
 });
+
+/**
+ * Mã mới cho từng đề riêng của người khác trong `promptIds`. Đề chung và đề của
+ * chính người sao chép không cần chép lại.
+ */
+export async function planPrivatePromptCopies(
+	db: Db,
+	orgId: string,
+	owner: NewContentOwner,
+	promptIds: readonly string[],
+): Promise<Map<string, string>> {
+	if (promptIds.length === 0) return new Map();
+	const rows = await db
+		.select({ id: promptOwner.itemId })
+		.from(promptOwner)
+		.where(
+			and(
+				eq(promptOwner.orgId, orgId),
+				eq(promptOwner.kind, "prompt"),
+				isNull(promptOwner.sharedAt),
+				sql`${promptOwner.ownerUserId} IS NOT ${owner.userId}`,
+				sql`${promptOwner.itemId} IN ${idListSql(promptIds)}`,
+			),
+		);
+	return new Map(rows.map(({ id }) => [id, crypto.randomUUID()]));
+}
+
+/**
+ * Chép các đề trong `copies` (mã cũ sang mã mới) thành đề riêng của `owner`. File
+ * nghe được dùng chung; nơi xóa file đã kiểm tra còn đề nào dùng nó hay không.
+ */
+export function promptCopyInserts(
+	db: Db,
+	orgId: string,
+	owner: NewContentOwner,
+	copies: ReadonlyMap<string, string>,
+) {
+	if (copies.size === 0) return [];
+	const pairs = JSON.stringify(Object.fromEntries(copies));
+	// `library_ref` là duy nhất trong một trung tâm nên bản sao mang hậu tố riêng.
+	const copied: Readonly<Record<string, SQL>> = {
+		id: sql`pair.value`,
+		library_ref: sql`source.library_ref || ${SUPERSEDED_LIBRARY_REF_MARKER} || pair.value`,
+	};
+	const values = Object.values(getTableColumns(assignmentPrompt)).map(
+		({ name }) => copied[name] ?? sql`source.${sql.identifier(name)}`,
+	);
+	return [
+		db.insert(assignmentPrompt).select(
+			sql`SELECT ${sql.join(values, sql`, `)}
+					FROM json_each(${pairs}) pair JOIN assignment_prompt source ON source.id = pair.key
+					WHERE source.org_id = ${orgId}`,
+		),
+		...[...copies.values()].flatMap((id) =>
+			contentOwnerInserts(db, orgId, "prompt", id, owner),
+		),
+	];
+}

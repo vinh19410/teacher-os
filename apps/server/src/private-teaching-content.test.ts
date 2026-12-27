@@ -306,6 +306,91 @@ describe("sửa, sao chép và xóa", () => {
 		expect(await sourcesOf("pack-own-a")).toEqual(["prm-a"]);
 	});
 
+	test("chép bộ đề chứa đề riêng của người khác thì đề thành bản của mình", async () => {
+		await assignPack("cls-a", "pack-own-a");
+		await h.db
+			.update(schema.assignmentPrompt)
+			.set({ libraryRef: "lib:1", passage: "Đoạn văn riêng", audioKey: "k" })
+			.where(eq(schema.assignmentPrompt.id, "prm-own-a"));
+		await h.db.insert(schema.classAssignment).values({
+			id: "ca-own-a",
+			orgId: "org-1",
+			classId: "cls-a",
+			promptId: "prm-own-a",
+			title: "Bài riêng",
+			due: "2026-12-30",
+		});
+		const res = await h.call("ct-a2", "/api/study-packs/pack-own-a/clone", {
+			body: {},
+		});
+		expect(res.status, await res.clone().text()).toBe(201);
+		const { pack } = (await res.json()) as { pack: StudyPackDetailView };
+		const [copyId = ""] = await sourcesOf(pack.id);
+		expect(copyId).not.toBe("prm-own-a");
+		const [copy] = await h.db
+			.select()
+			.from(schema.assignmentPrompt)
+			.where(eq(schema.assignmentPrompt.id, copyId));
+		expect(copy).toMatchObject({
+			orgId: "org-1",
+			passage: "Đoạn văn riêng",
+			audioKey: "k",
+			libraryRef: `lib:1@superseded:${copyId}`,
+		});
+		expect(await ownerRow("prompt", copyId)).toMatchObject({
+			ownerUserId: "u-ct-a2",
+			classId: null,
+			sharedAt: null,
+		});
+		// Rời lớp rồi thì bản sao vẫn là của họ, đề gốc thì không.
+		await h.db
+			.delete(schema.classTeacherAssignment)
+			.where(eq(schema.classTeacherAssignment.userId, "u-ct-a2"));
+		const item = `/api/study-packs/${pack.id}/items/${pack.items[0]?.id}`;
+		expect((await h.call("ct-a2", item)).status).toBe(200);
+		expect(
+			(await h.call("ct-a2", "/api/assignments/prompts/prm-own-a")).status,
+		).not.toBe(200);
+	});
+
+	test("bộ đề cũ còn trỏ tới đề riêng của người khác thì không mở, nghe hay giao được đề đó", async () => {
+		await h.db.insert(schema.studyPackItem).values({
+			id: "item-crossed",
+			packId: "pack-own-a",
+			dayIndex: 2,
+			sourceKind: "org_prompt",
+			sourceId: "prm-own-b",
+		});
+		await h.db
+			.update(schema.assignmentPrompt)
+			.set({ title: "Đề của người khác" })
+			.where(eq(schema.assignmentPrompt.id, "prm-own-b"));
+		const base = "/api/study-packs/pack-own-a";
+		expect((await h.call("ct", `${base}/items/item-own-a`)).status).toBe(200);
+		for (const path of ["items/item-crossed", "items/item-crossed/audio"]) {
+			expect((await h.call("ct", `${base}/${path}`)).status, path).toBe(403);
+		}
+		expect((await h.call("teacher", `${base}/items/item-crossed`)).status).toBe(
+			200,
+		);
+		expect(await (await h.call("ct", base)).text()).not.toContain(
+			"Đề của người khác",
+		);
+		const before = (await packsOf("ct")).length;
+		const assign = await h.call("ct", "/api/classes/cls-a/study-packs", {
+			body: {
+				packId: "pack-own-a",
+				title: "Lộ trình",
+				startDate: "2026-12-28",
+			},
+		});
+		expect(assign.status).toBe(403);
+		expect((await h.call("ct", `${base}/clone`, { body: {} })).status).toBe(
+			403,
+		);
+		expect(await packsOf("ct")).toHaveLength(before);
+	});
+
 	test("mỗi lần sao chép là một bộ đề riêng mới", async () => {
 		const clone = async (key: string, id: string) => {
 			const res = await h.call(key, `/api/study-packs/${id}/clone`, {

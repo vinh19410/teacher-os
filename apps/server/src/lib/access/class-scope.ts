@@ -274,6 +274,28 @@ export async function hasUnreadablePrompt(
 }
 
 /**
+ * Các đề còn tồn tại nhưng người này không đọc được. Khác `hasUnreadablePrompt` ở
+ * chỗ bỏ qua mã của đề đã xóa: bộ đề cũ có thể còn trỏ tới đề như vậy.
+ */
+export async function unreadablePromptIds(
+	db: Db,
+	scope: ClassScope,
+	promptIds: readonly string[],
+): Promise<string[]> {
+	if (promptIds.length === 0) return [];
+	const rows = await db
+		.select({ id: assignmentPrompt.id })
+		.from(assignmentPrompt)
+		.where(
+			and(
+				sql`${assignmentPrompt.id} IN ${idListSql(promptIds)}`,
+				sql`NOT (${assignmentPrompt.orgId} = ${scope.orgId} AND ${canReadPromptSql(scope, assignmentPrompt.id)})`,
+			),
+		);
+	return rows.map(({ id }) => id);
+}
+
+/**
  * Đề đang giao cho lớp ngoài phạm vi, hoặc nằm trong bộ đề của lớp đó. Bộ đề không
  * gắn lớp nào phải loại ra trước: với người chưa có lớp, `classIds` rỗng nên
  * `NULL NOT IN` cho kết quả đúng.
