@@ -122,28 +122,53 @@ async function seedMaterials(orgId: string, ownerId: string) {
 	return { ids, titles };
 }
 
+/** Số yêu cầu đưa vào kho chung mà trang gửi từ lúc này. */
+function countShares(page: Page): () => number {
+	let sent = 0;
+	page.on("request", (request) => {
+		if (
+			request.method() === "POST" &&
+			request.url().endsWith("/api/content-bank/share")
+		) {
+			sent += 1;
+		}
+	});
+	return () => sent;
+}
+
 /** Bấm "Đưa vào kho chung" của đúng một nội dung và chờ máy chủ nhận. */
 async function share(page: Page, title: string): Promise<void> {
 	const button = page.getByRole("button", {
 		name: `Đưa vào kho chung: ${title}`,
 	});
+	const requests = countShares(page);
 	await button.click();
-	await confirmShare(page, title);
+	await confirmShare(page, title, 2);
 	await expect(page.getByText(SHARED_TOAST).first()).toBeVisible();
 	await expect(button).toHaveCount(0);
+	expect(requests()).toBe(1);
 	// Nút vừa bấm đã biến mất: tiêu điểm bàn phím vẫn phải ở trong trang.
 	await expect(page.locator("body:focus")).toHaveCount(0);
 	await expect(page.locator(":focus")).toHaveCount(1);
 }
 
-/** Đọc hai hệ quả rồi mới đồng ý; việc này không rút lại được. */
-async function confirmShare(page: Page, title: string): Promise<void> {
+/**
+ * Đọc hai hệ quả rồi mới đồng ý; việc này không rút lại được. `clicks` là 2 khi thử
+ * bấm đúp.
+ */
+async function confirmShare(
+	page: Page,
+	title: string,
+	clicks = 1,
+): Promise<void> {
 	const dialog = page.getByRole("dialog", { name: "Đưa vào kho chung?" });
 	await expect(dialog).toContainText(title);
 	await expect(dialog).toContainText("Mọi giáo viên của trung tâm đều thấy");
 	await expect(dialog).toContainText("không sửa hay xóa được nữa");
 	await checkViewports(page, "share-confirm");
-	await dialog.getByRole("button", { name: "Đưa vào kho" }).click();
+	await dialog
+		.getByRole("button", { name: "Đưa vào kho" })
+		.click({ clickCount: clicks });
 }
 
 test.describe("Học liệu riêng và kho chung của trung tâm", () => {
@@ -237,6 +262,19 @@ test.describe("Học liệu riêng và kho chung của trung tâm", () => {
 			owner.getByRole("button", { name: `Đưa vào kho chung: ${titles.pack}` }),
 		).toBeDisabled();
 		await checkViewports(owner, "owner-pack-with-private-prompt");
+		// Mất mạng thì báo ngay, và có mạng lại cũng không tự gửi.
+		await owner.context().setOffline(true);
+		await promptNotice.getByRole("button").click();
+		await confirmShare(owner, titles.prompt);
+		await expect(
+			owner.getByText("Không kết nối được máy chủ").first(),
+		).toBeVisible();
+		await expect(owner.getByRole("dialog")).toHaveCount(0);
+		const sentLater = countShares(owner);
+		await owner.context().setOffline(false);
+		await owner.waitForTimeout(1_000);
+		expect(sentLater()).toBe(0);
+		await expect(promptNotice).toContainText(titles.prompt);
 		await share(owner, titles.prompt);
 		await expect(promptNotice).toHaveCount(0);
 		await share(owner, titles.pack);

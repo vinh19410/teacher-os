@@ -56,6 +56,8 @@ function ShareButton({
 	const [asking, setAsking] = useState(false);
 	const button = useRef<HTMLButtonElement>(null);
 	const landings = useRef<HTMLElement[]>([]);
+	// Bấm đúp thì lượt thứ hai tới trước khi nút kịp khóa.
+	const sent = useRef(false);
 	// Vào kho chung rồi thì nút này biến mất, có khi cùng cả khung chứa nó, nên đưa tiêu
 	// điểm về phần gần nhất còn trên trang.
 	useEffect(
@@ -68,6 +70,9 @@ function ShareButton({
 		[],
 	);
 	const share = useMutation({
+		// Mặc định thì yêu cầu chờ tới khi có mạng rồi tự gửi, trong khi việc này không rút
+		// lại được và người bấm có thể đã đổi ý.
+		networkMode: "always",
 		mutationFn: async () => {
 			await shareToContentBank({ kind, itemId: item.id });
 			landings.current = enclosing(button.current);
@@ -88,8 +93,14 @@ function ShareButton({
 				void onShared();
 				return;
 			}
+			if (!isHttpError(error)) {
+				toast.error(
+					"Không kết nối được máy chủ. Hãy kiểm tra mạng rồi thử lại.",
+				);
+				return;
+			}
 			toast.error(
-				isHttpError(error) && error.status === 404
+				error.status === 404
 					? "Nội dung này không còn tồn tại. Hãy tải lại trang."
 					: "Chưa đưa được vào kho chung. Vui lòng thử lại.",
 			);
@@ -107,7 +118,10 @@ function ShareButton({
 				aria-label={`Đưa vào kho chung: ${item.title}`}
 				aria-describedby={blockedNoteId}
 				disabled={blockedNoteId !== undefined}
-				onClick={() => setAsking(true)}
+				onClick={() => {
+					sent.current = false;
+					setAsking(true);
+				}}
 			>
 				<Library aria-hidden="true" />
 				Đưa vào kho chung
@@ -139,7 +153,11 @@ function ShareButton({
 						confirmLabel="Đưa vào kho"
 						cancelLabel="Hủy"
 						busyLabel={share.isPending ? "Đang đưa vào kho…" : undefined}
-						onConfirm={() => share.mutate()}
+						onConfirm={() => {
+							if (sent.current) return;
+							sent.current = true;
+							share.mutate();
+						}}
 						onClose={() => setAsking(false)}
 					/>,
 					document.body,

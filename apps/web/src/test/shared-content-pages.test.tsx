@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { onlineManager } from "@tanstack/react-query";
 /**
  * Self Study Plan, giáo trình và bộ từ vựng của trung tâm nhiều giáo viên: ai thấy
  * nhãn riêng, ai sửa, ai đưa vào kho chung, và giáo viên của trung tâm một người
@@ -13,6 +14,7 @@ import {
 	WRITE_LOCKED_ERROR,
 } from "@teacher-os/api/contracts";
 import {
+	act,
 	cleanup,
 	fireEvent,
 	screen,
@@ -459,6 +461,64 @@ describe("syllabus templates", () => {
 			kind: "material",
 			itemId: "mat-1",
 		});
+	});
+
+	const askToShare = async () => {
+		fireEvent.click(
+			await screen.findByRole("button", {
+				name: "Đưa vào kho chung: Giáo trình riêng",
+			}),
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: "Đưa vào kho chung?",
+		});
+		return within(dialog).getByRole("button", { name: "Đưa vào kho" });
+	};
+	const sent = (server: KernelServer) =>
+		server.writes.filter((req) => req.path === sharePath);
+
+	it("fails at once without a network and never sends the request later", async () => {
+		const server = await open("syllabus/index.tsx", {
+			snapshot: snapshot("owner", byOther),
+		});
+		const confirm = await askToShare();
+		const online = globalThis.fetch;
+		vi.stubGlobal("fetch", () => Promise.reject(new TypeError("offline")));
+		onlineManager.setOnline(false);
+		try {
+			fireEvent.click(confirm);
+			await waitFor(() =>
+				expect(toast.error).toHaveBeenCalledWith(
+					"Không kết nối được máy chủ. Hãy kiểm tra mạng rồi thử lại.",
+				),
+			);
+			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+			vi.stubGlobal("fetch", online);
+		} finally {
+			act(() => onlineManager.setOnline(true));
+		}
+		await act(async () => {
+			await new Promise((done) => setTimeout(done, 50));
+		});
+		expect(sent(server)).toEqual([]);
+		// Có mạng lại thì tự bấm lại được.
+		fireEvent.click(await askToShare());
+		await waitFor(() => expect(sent(server)).toHaveLength(1));
+	});
+
+	it("sends one request and shows one message for a double click", async () => {
+		const server = await open("syllabus/index.tsx", {
+			snapshot: snapshot("owner", byOther),
+		});
+		const confirm = await askToShare();
+		act(() => {
+			confirm.click();
+			confirm.click();
+		});
+		await waitFor(() => expect(toast.success).toHaveBeenCalled());
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(sent(server)).toHaveLength(1);
+		expect(toast.success).toHaveBeenCalledTimes(1);
 	});
 
 	it("shows the materials that made the server refuse a template, without opening it", async () => {
