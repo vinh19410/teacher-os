@@ -2183,14 +2183,18 @@ export async function setAssignmentTestParts(
 		// Bản sao từng gắn vào bộ đề này được dùng lại, và chủ của nó có thể đã đổi nó
 		// thành đề không ghép được nữa.
 		const made = await db
-			.select({ id: assignmentPrompt.id })
+			.select({ id: assignmentPrompt.id, orgId: assignmentPrompt.orgId })
 			.from(assignmentPrompt)
-			.where(
-				and(
-					eq(assignmentPrompt.orgId, orgId),
-					sql`${assignmentPrompt.id} IN ${idListSql([...copies.values()])}`,
-				),
-			);
+			.where(sql`${assignmentPrompt.id} IN ${idListSql([...copies.values()])}`);
+		// Mã bản sao tính ra được, nên bản sao có thể đã theo chủ của nó sang nơi khác.
+		if (made.some((copy) => copy.orgId !== orgId)) {
+			return {
+				ok: false,
+				status: 409,
+				error:
+					"Không gắn được đề này vì bản sao của nó đang ở nơi khác. Hãy chọn đề khác.",
+			};
+		}
 		const madeIds = new Set(made.map(({ id }) => id));
 		const reused = await validateTestPartsForSkill(
 			db,

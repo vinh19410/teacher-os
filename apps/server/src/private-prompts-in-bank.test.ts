@@ -320,6 +320,25 @@ describe("ghép đề vào bộ đề", () => {
 			expect(await promptIds("ct-b")).not.toContain(copy);
 		});
 
+		test("bản sao đang ở trung tâm khác thì từ chối, không gắn sang đó", async () => {
+			const [copy = ""] = (
+				await saved(await setParts("ct-a2", "tst-a2", "prm-own-a"))
+			).promptIds;
+			await saved(await setParts("ct-a2", "tst-a2", "prm-a"));
+			await h.db
+				.insert(schema.organization)
+				.values({ id: "org-elsewhere", name: "Nơi khác" });
+			await h.db
+				.update(schema.assignmentPrompt)
+				.set({ orgId: "org-elsewhere" })
+				.where(eq(schema.assignmentPrompt.id, copy));
+			const before = await allPrompts();
+			const res = await setParts("ct-a2", "tst-a2", "prm-own-a");
+			expect(res.status, await res.clone().text()).toBe(409);
+			expect(await partsOf("tst-a2")).toEqual(["prm-a"]);
+			expect(await allPrompts()).toEqual(before);
+		});
+
 		test("mã trả về theo đúng thứ tự đã gửi, đề không phải chép giữ mã cũ", async () => {
 			await h.db.insert(schema.assignmentPrompt).values({
 				id: "prm-task1",
