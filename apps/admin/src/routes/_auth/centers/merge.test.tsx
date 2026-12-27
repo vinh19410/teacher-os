@@ -468,7 +468,7 @@ describe("merge list", () => {
 			"Không xác nhận được",
 		);
 		expect(cardOf("merge-changed").textContent).toContain(
-			"Ít hơn lúc vừa chuyển: Buổi học của từng học viên",
+			"Số dòng khác lúc vừa chuyển: Buổi học của từng học viên",
 		);
 		expect(problem.querySelector("input")).toBeNull();
 		expect(() => button("Xác nhận và hoàn tất")).toThrow();
@@ -510,7 +510,7 @@ describe("merge list", () => {
 		]);
 	});
 
-	it("asks again with every number after one of them moved", async () => {
+	it("replaces the list with the last answer and asks for all of it again", async () => {
 		merges = [toVerify()];
 		writeReplies = [
 			refuse("VERIFICATION_FAILED", toVerify(), {
@@ -519,9 +519,12 @@ describe("merge list", () => {
 					{ check: "rows:invoice", rows: 2, acceptable: true },
 				],
 			}),
-			// Máy chủ chỉ trả lại chỗ mà lời xác nhận không còn đúng.
+			// Một chỗ đổi số, một chỗ hết lệch, một chỗ mới: chỉ danh sách này còn đúng.
 			refuse("VERIFICATION_FAILED", toVerify(), {
-				differences: [{ check: "rows:lesson", rows: 4, acceptable: true }],
+				differences: [
+					{ check: "rows:lesson", rows: 4, acceptable: true },
+					{ check: "rows:material", rows: 1, acceptable: true },
+				],
 			}),
 			ok(merged()),
 		];
@@ -536,7 +539,8 @@ describe("merge list", () => {
 		await seen("Số liệu đã đổi sau khi bạn xác nhận");
 		expect(writes).toHaveLength(2);
 		expect(cardOf("merge-changed").textContent).toContain("4 dòng");
-		expect(cardOf("merge-changed").textContent).toContain("rows:invoice");
+		expect(cardOf("merge-changed").textContent).toContain("rows:material");
+		expect(cardOf("merge-changed").textContent).not.toContain("rows:invoice");
 		expect(box().checked).toBe(false);
 		expect(button("Xác nhận và hoàn tất").disabled).toBe(true);
 
@@ -547,7 +551,7 @@ describe("merge list", () => {
 			batchId: "batch-secret-1",
 			acceptedChanges: [
 				{ check: "rows:lesson", rows: 4 },
-				{ check: "rows:invoice", rows: 2 },
+				{ check: "rows:material", rows: 1 },
 			],
 		});
 	});
@@ -1039,13 +1043,21 @@ it("has words for every reason and notice", () => {
 });
 
 it.each([
-	["rows:comment_bank", "Ít hơn lúc vừa chuyển: Nhận xét mẫu", "3 dòng"],
-	["kept:credit_usage_log", "Bị mất ở nơi cũ: Sổ credit", "3 dòng"],
+	[
+		"rows:comment_bank",
+		"Số dòng khác lúc vừa chuyển: Nhận xét mẫu",
+		"lệch 3 dòng",
+	],
+	[
+		"kept:credit_usage_log",
+		"Số dòng ở nơi cũ khác lúc vừa chuyển: Sổ credit",
+		"lệch 3 dòng",
+	],
 	["unowned:prompt", "Mất dấu giữ riêng cho giáo viên: Đề bài", "3 dòng"],
 	["total:attempts", /không bằng nhau: Lượt làm bài$/, "3 dòng"],
 	["total:invoiceAmount", /^Tổng tiền hóa đơn/, "3 đ"],
-	["students:active", /đang học/, "3 lượt"],
-	["money:matched-transactions", /đã khớp hóa đơn ít hơn/, "3 giao dịch"],
+	["students:active", /đang học/, "lệch 3 lượt"],
+	["money:matched-transactions", /đã khớp hóa đơn/, "lệch 3 giao dịch"],
 	["notRestored:class.syllabus_id", /^Chưa trả lại.*: Lớp học$/, "3 dòng"],
 	["people:tokensLeftAtCenter", /ở trung tâm chưa tắt/, "3 kết nối"],
 	["new-check:thing", "Chỗ lệch khác", "3 dòng"],
@@ -1053,4 +1065,17 @@ it.each([
 	const text = differenceText({ check, rows: 3 });
 	expect(text.what).toMatch(what);
 	expect(text.value).toBe(value);
+});
+
+it("never reads a rise, a fall and an edit the same", () => {
+	const value = (
+		check: string,
+		direction: "more" | "fewer" | "changed",
+	): string => differenceText({ check, rows: 2, direction }).value;
+	expect(value("rows:lesson", "more")).toBe("thêm 2 dòng");
+	expect(value("rows:lesson", "fewer")).toBe("mất 2 dòng");
+	expect(value("rows:lesson", "changed")).toBe("đã đổi 2 dòng");
+	expect(value("money:invoice-amount", "fewer")).toBe("mất 2 đ");
+	// Dòng nằm sai nơi không phải là thêm hay mất.
+	expect(value("misplaced:invoice", "more")).toBe("2 dòng");
 });

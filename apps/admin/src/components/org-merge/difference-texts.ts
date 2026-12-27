@@ -1,87 +1,91 @@
 import type { OrgMergeDifference } from "@teacher-os/api/org-merge-contracts";
 import { knownTableLabel } from "./merge-texts";
 
-const count = (rows: number): string => rows.toLocaleString("vi-VN");
+/** Nhiều lên, ít đi, hay vẫn từng ấy dòng nhưng nội dung khác. */
+type Direction = "more" | "fewer" | "changed";
+const DIRECTIONS: Record<Direction, string> = {
+	more: "thêm",
+	fewer: "mất",
+	changed: "đã đổi",
+};
 
-type Text = readonly [what: string, value: (rows: number) => string];
-const unit =
-	(name: string) =>
-	(rows: number): string =>
-		`${count(rows)} ${name}`;
+type Text = readonly [what: string, unit: string];
 
-/** Các phép kiểm chỉ có một tên. */
-const CHECKS: Record<string, Text> = {
-	// Hai phép này so tổng tiền, nên số lệch là đồng chứ không phải số dòng.
-	"money:invoice-amount": [
-		"Tổng tiền các hóa đơn khác lúc vừa chuyển",
-		unit("đ"),
-	],
+/**
+ * Phép so với con số ghi lại lúc vừa chuyển: giá trị phải nói rõ là thêm hay mất.
+ * Đơn vị `đ` nghĩa là số lệch là tiền chứ không phải số dòng.
+ */
+const COMPARED: Record<string, Text> = {
+	"money:invoice-amount": ["Tổng tiền các hóa đơn khác lúc vừa chuyển", "đ"],
 	"money:transaction-amount": [
 		"Tổng tiền các giao dịch ngân hàng khác lúc vừa chuyển",
-		unit("đ"),
+		"đ",
 	],
 	"money:matched-transactions": [
-		"Giao dịch đã khớp hóa đơn ít hơn lúc vừa chuyển",
-		unit("giao dịch"),
+		"Số giao dịch đã khớp hóa đơn khác lúc vừa chuyển",
+		"giao dịch",
 	],
 	"money:invoices-not-matching": [
 		"Hóa đơn có số đã thu không khớp giao dịch",
-		unit("hóa đơn"),
+		"hóa đơn",
 	],
 	"money:wallet-source": [
 		"Số dư credit ở nơi cũ không khớp sổ credit",
-		unit("credit"),
+		"credit",
 	],
 	"money:wallet-center": [
 		"Số dư credit của trung tâm không khớp sổ credit",
-		unit("credit"),
+		"credit",
 	],
 	"students:active": [
 		"Số lượt học viên đang học trong lớp khác lúc vừa chuyển",
-		unit("lượt"),
+		"lượt",
 	],
 	"surveys:enabled-rules": [
 		"Số quy tắc khảo sát đang bật khác lúc vừa chuyển",
-		unit("quy tắc"),
+		"quy tắc",
 	],
-	"people:membership": ["Vai trò của giáo viên chưa đúng", unit("chỗ")],
-	"people:otherMemberships": ["Giáo viên còn thuộc một nơi khác", unit("nơi")],
-	"people:classesWithoutTeacher": [
-		"Lớp chưa được phân cho giáo viên",
-		unit("lớp"),
-	],
+};
+const COMPARED_GROUPS: Record<string, string> = {
+	rows: "Số dòng khác lúc vừa chuyển",
+	kept: "Số dòng ở nơi cũ khác lúc vừa chuyển",
+};
+
+/** Các phép kiểm khác chỉ có một tên. */
+const CHECKS: Record<string, Text> = {
+	"people:membership": ["Vai trò của giáo viên chưa đúng", "chỗ"],
+	"people:otherMemberships": ["Giáo viên còn thuộc một nơi khác", "nơi"],
+	"people:classesWithoutTeacher": ["Lớp chưa được phân cho giáo viên", "lớp"],
 	"people:tokensLeftBehind": [
 		"Kết nối ứng dụng AI ở nơi cũ chưa tắt",
-		unit("kết nối"),
+		"kết nối",
 	],
 	"people:tokensLeftAtCenter": [
 		"Kết nối ứng dụng AI ở trung tâm chưa tắt",
-		unit("kết nối"),
+		"kết nối",
 	],
 	"people:owners": [
 		"Dấu giữ riêng còn ở trung tâm trong khi nội dung đã về",
-		unit("mục"),
+		"mục",
 	],
-	"people:ownersLost": ["Nội dung riêng mất dấu giữ riêng", unit("mục")],
-	"bank:sourceLink": ["Liên kết ngân hàng ở nơi cũ chưa đúng", unit("chỗ")],
+	"people:ownersLost": ["Nội dung riêng mất dấu giữ riêng", "mục"],
+	"bank:sourceLink": ["Liên kết ngân hàng ở nơi cũ chưa đúng", "chỗ"],
 	"bank:formerAccounts": [
 		"Số tài khoản cũ của giáo viên nằm sai nơi",
-		unit("tài khoản"),
+		"tài khoản",
 	],
 	"total:invoiceAmount": [
 		"Tổng tiền hóa đơn trước và sau khi chuyển không bằng nhau",
-		unit("đ"),
+		"đ",
 	],
 	"total:transactionAmount": [
 		"Tổng tiền giao dịch trước và sau khi chuyển không bằng nhau",
-		unit("đ"),
+		"đ",
 	],
 };
 
 /** Các phép kiểm lặp lại cho từng bảng: `<nhóm>:<bảng>` hoặc `<nhóm>:<bảng>.<cột>`. */
 const GROUPS: Record<string, string> = {
-	rows: "Ít hơn lúc vừa chuyển",
-	kept: "Bị mất ở nơi cũ",
 	unowned: "Mất dấu giữ riêng cho giáo viên",
 	total: "Số trước và sau khi chuyển không bằng nhau",
 	"left-behind": "Chưa chuyển hết",
@@ -112,18 +116,29 @@ const TABLE_OF: Record<string, string> = {
 export function differenceText({
 	check,
 	rows,
-}: Pick<OrgMergeDifference, "check" | "rows">): {
+	direction,
+}: Pick<OrgMergeDifference, "check" | "rows"> & { direction?: Direction }): {
 	what: string;
 	value: string;
 } {
+	const amount = rows.toLocaleString("vi-VN");
+	const way = direction ? DIRECTIONS[direction] : "lệch";
+	const compared = COMPARED[check];
+	if (compared) {
+		return { what: compared[0], value: `${way} ${amount} ${compared[1]}` };
+	}
 	const known = CHECKS[check];
-	if (known) return { what: known[0], value: known[1](rows) };
+	if (known) return { what: known[0], value: `${amount} ${known[1]}` };
+
 	const [group = "", name = ""] = check.split(":");
-	const title = GROUPS[group] ?? "Chỗ lệch khác";
 	const table = name.split(".")[0] ?? "";
 	const place = knownTableLabel(TABLE_OF[table] ?? table);
-	return {
-		what: place ? `${title}: ${place}` : title,
-		value: `${count(rows)} dòng`,
-	};
+	const named = (title: string) => (place ? `${title}: ${place}` : title);
+	const comparedGroup = COMPARED_GROUPS[group];
+	return comparedGroup
+		? { what: named(comparedGroup), value: `${way} ${amount} dòng` }
+		: {
+				what: named(GROUPS[group] ?? "Chỗ lệch khác"),
+				value: `${amount} dòng`,
+			};
 }

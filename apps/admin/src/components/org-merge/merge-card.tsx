@@ -87,6 +87,11 @@ export function MergeCard({
 	const busy = control.running !== null;
 	const problem = control.problem?.batchId === batchId ? control.problem : null;
 
+	// Chỉ còn chờ xác nhận thì nút chính nằm trong khung báo lệch.
+	const awaitsAccept =
+		(problem?.differences?.length ?? 0) > 0 &&
+		(problem?.differences ?? []).every(({ acceptable }) => acceptable);
+
 	const step = async (
 		name: "apply" | "finish" | "cancel",
 		accepted: OrgMergeDifference[] = [],
@@ -101,16 +106,9 @@ export function MergeCard({
 		if (!result.answer) {
 			const { problem: found } = result;
 			if (accepted.length > 0 && found.differences) {
-				// Máy chủ chỉ trả các chỗ chưa được xác nhận, trong khi lần sau phải gửi
-				// đủ. Hiện lại cả danh sách để người bấm đọc và xác nhận từ đầu.
-				const returned = new Set(found.differences.map(({ check }) => check));
 				control.showProblem({
 					...found,
 					note: "Số liệu đã đổi sau khi bạn xác nhận nên lời xác nhận đó không được dùng. Đọc lại danh sách mới dưới đây.",
-					differences: [
-						...found.differences,
-						...accepted.filter(({ check }) => !returned.has(check)),
-					],
 				});
 			}
 			return;
@@ -275,7 +273,7 @@ export function MergeCard({
 						<Button
 							key={action}
 							variant={
-								action === "finish" || action === "apply"
+								(action === "finish" && !awaitsAccept) || action === "apply"
 									? "default"
 									: "outline"
 							}

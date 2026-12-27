@@ -115,7 +115,7 @@ export function CountTable({
 }) {
 	return (
 		// biome-ignore lint/a11y/noNoninteractiveTabindex: vùng cuộn ngang phải tới được bằng bàn phím.
-		<div className="overflow-x-auto rounded-lg border" tabIndex={0}>
+		<div className="overflow-x-auto rounded-lg border bg-card" tabIndex={0}>
 			<table className="w-full text-sm">
 				<caption className="sr-only">{caption}</caption>
 				<thead className="bg-muted/50 text-muted-foreground text-xs">
@@ -140,7 +140,7 @@ export function CountTable({
 							{counts.map((value, index) => (
 								<td
 									key={headers[index + 1]}
-									className="px-3 py-2 text-right tabular-nums"
+									className="whitespace-nowrap px-3 py-2 text-right tabular-nums"
 								>
 									{typeof value === "number" ? formatCount(value) : value}
 								</td>

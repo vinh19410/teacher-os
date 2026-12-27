@@ -78,6 +78,9 @@ export const runMergeStep = (
 	batchId: string,
 ) => post<OrgMergeStepResponse>(step, { batchId });
 
+/** Phần của một chỗ lệch được gửi lại khi xác nhận nó. */
+const acceptanceOf = ({ check, rows }: OrgMergeDifference) => ({ check, rows });
+
 /** `accepted` là đúng những thay đổi người bấm vừa đọc trên màn hình. */
 export const finishMerge = (
 	batchId: string,
@@ -87,7 +90,7 @@ export const finishMerge = (
 		batchId,
 		...(accepted.length > 0
 			? {
-					acceptedChanges: accepted.map(({ check, rows }) => ({ check, rows })),
+					acceptedChanges: accepted.map(acceptanceOf),
 				}
 			: {}),
 	};

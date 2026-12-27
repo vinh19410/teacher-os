@@ -40,15 +40,15 @@ function DifferenceTable({
 	);
 }
 
-/** Chỗ lệch không ai xác nhận được: dữ liệu hỏng, phải sửa trước. */
+/** Chỗ lệch mà máy chủ không cho xác nhận: phải kiểm tra và sửa trước. */
 function DamagedPart({ differences }: { differences: OrgMergeDifference[] }) {
 	return (
 		<div className="flex flex-col gap-2" data-testid="merge-damaged">
 			<p>
 				<span className="font-medium">Không xác nhận được:</span> các chỗ dưới
-				đây là dữ liệu sai, không phải do người dùng tự sửa. Gửi bảng này cho bộ
-				phận kỹ thuật. Sau khi họ sửa xong, bấm Hoàn tất để đối chiếu lại. Từ
-				giờ tới lúc đó giáo viên vẫn bị khóa.
+				đây phải được bộ phận kỹ thuật kiểm tra và sửa trước. Gửi bảng này cho
+				họ. Khi họ báo xong, bấm Hoàn tất để đối chiếu lại. Từ giờ tới lúc đó
+				giáo viên vẫn bị khóa.
 			</p>
 			<DifferenceTable
 				caption="Chỗ lệch phải sửa trước"
@@ -60,7 +60,7 @@ function DamagedPart({ differences }: { differences: OrgMergeDifference[] }) {
 
 /**
  * Chỗ lệch có thể do người của trung tâm tự sửa trong lúc chờ. Chỉ xác nhận được khi
- * không còn chỗ nào hỏng, và luôn xác nhận đúng những con số đang hiện.
+ * không còn chỗ nào phải sửa, và luôn xác nhận đúng những con số đang hiện.
  */
 function ChangedPart({
 	differences,
@@ -77,12 +77,12 @@ function ChangedPart({
 		<div className="flex flex-col gap-3" data-testid="merge-changed">
 			<p>
 				<span className="font-medium">
-					Có thể do người của trung tâm tự sửa hoặc xóa trong lúc chờ:
+					Có thể do người của trung tâm tự thêm, sửa hoặc xóa trong lúc chờ:
 				</span>{" "}
 				hỏi lại chủ trung tâm về từng dòng dưới đây.{" "}
 				{onAccept
 					? "Đúng là họ đã làm thì xác nhận để đi tiếp. Không ai làm thì đừng xác nhận, hãy gửi bảng này cho bộ phận kỹ thuật."
-					: "Xác nhận được phần này sau khi các chỗ sai ở trên đã sửa xong."}
+					: "Xác nhận được phần này sau khi các chỗ ở trên đã sửa xong."}
 			</p>
 			<DifferenceTable
 				caption="Thay đổi trong lúc chờ"
@@ -220,7 +220,7 @@ export function ProblemPanel({
 			{changed.length > 0 && (
 				<ChangedPart
 					// Số khác đi thì phải đọc và đánh dấu lại từ đầu.
-					key={changed.map(({ check, rows }) => `${check}=${rows}`).join()}
+					key={JSON.stringify(changed)}
 					differences={changed}
 					disabled={control.blocked}
 					onAccept={
