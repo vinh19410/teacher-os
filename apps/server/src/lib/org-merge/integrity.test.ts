@@ -4,6 +4,7 @@ import type {
 } from "@teacher-os/api/org-merge-contracts";
 import * as schema from "@teacher-os/db/schema/index";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { ensureWallet } from "../credits/wallet";
 import { DELETABLE_TABLES } from "./integrity";
 import { inventoryOf } from "./inventory";
 import { finishStep } from "./merge-control";
@@ -328,6 +329,104 @@ describe.each(["merge", "take-back"] as const)(
 				{ check: "money:paid-without-payment", rows: 1, direction: "more" },
 			]);
 			await run("UPDATE invoice SET status = 'unpaid' WHERE id = 'invoice:a2'");
+			expect(await finish(batchId)).toEqual({ ok: true });
+		});
+
+		test("credits taken from the teacher's own wallet are noticed", async () => {
+			const batchId = await waiting();
+			const take = (by: number) =>
+				run(
+					`UPDATE credit_wallet SET balance = balance - ${by} WHERE org_id = '${SOURCE}'`,
+				);
+			expect((await take(5)).rowsAffected).toBe(1);
+			const lost = [
+				{ check: "money:wallet-source", rows: 5, direction: "fewer" },
+			];
+			expect(await differencesOf(batchId)).toEqual(lost);
+			expect(
+				await differencesOf(batchId, [
+					{ check: "money:wallet-source", rows: 5, seen: "any" },
+				]),
+			).toEqual(lost);
+			await take(-5);
+			expect(await finish(batchId)).toEqual({ ok: true });
+		});
+
+		test("a wallet that appears during the wait holds the trial credits, nothing else", async () => {
+			await run(`DELETE FROM credit_wallet WHERE org_id = '${SOURCE}'`);
+			const batchId = await waiting();
+			// Màn hình còn mở từ trước hỏi tới ví nên ví được tạo.
+			await ensureWallet(h.db, SOURCE);
+			await run(
+				`UPDATE credit_wallet SET balance = balance - 5 WHERE org_id = '${SOURCE}'`,
+			);
+			expect(await differencesOf(batchId)).toEqual([
+				{ check: "money:wallet-source", rows: 5, direction: "fewer" },
+			]);
+			await run(
+				`UPDATE credit_wallet SET balance = balance + 5 WHERE org_id = '${SOURCE}'`,
+			);
+			expect(await finish(batchId)).toEqual({ ok: true });
+		});
+
+		test("a package that lost its price, or itself, is noticed", async () => {
+			const batchId = await waiting();
+			const byPeople = stage === "merge";
+			const PACKAGE = "id = 'session_package:a'";
+			for (const [column, back] of [
+				["price", "- 7"],
+				["total", "- 7"],
+			]) {
+				await run(
+					`UPDATE session_package SET ${column} = ${column} + 7 WHERE ${PACKAGE}`,
+				);
+				expect(await differencesOf(batchId), column).toEqual([
+					{
+						check: "packages:changed",
+						rows: 1,
+						direction: "changed",
+						...(byPeople
+							? {
+									acceptable: true,
+									seen: expect.any(String),
+									examples: [expect.any(String)],
+								}
+							: {}),
+					},
+				]);
+				await run(
+					`UPDATE session_package SET ${column} = ${column} ${back} WHERE ${PACKAGE}`,
+				);
+			}
+			const { rows } = await run(
+				`SELECT * FROM session_package WHERE ${PACKAGE}`,
+			);
+			await run(`DELETE FROM session_package WHERE ${PACKAGE}`);
+			expect(await differencesOf(batchId)).toEqual([
+				{ check: "rows:session_package", rows: 1, direction: "fewer" },
+				{ check: "packages:changed", rows: 1, direction: "changed" },
+			]);
+			// Gói mất cùng ghi danh của nó là việc mà ứng dụng có làm.
+			const [row = {}] = rows;
+			const { rows: enrollments } = await run(
+				"SELECT * FROM enrollment WHERE id = 'enrollment:a'",
+			);
+			await run("DELETE FROM enrollment WHERE id = 'enrollment:a'");
+			const found = await differencesOf(batchId);
+			expect(found.map(({ check }) => check)).not.toContain("packages:changed");
+			expect(
+				found.find(({ check }) => check === "rows:session_package")?.acceptable,
+			).toBe(byPeople ? true : undefined);
+			for (const [table, values] of [
+				["enrollment", enrollments[0] ?? {}],
+				["session_package", row],
+			] as const) {
+				const columns = Object.keys(values);
+				await run(
+					`INSERT INTO ${table} (${columns.map((c) => `"${c}"`).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+					Object.values(values),
+				);
+			}
 			expect(await finish(batchId)).toEqual({ ok: true });
 		});
 

@@ -5,7 +5,12 @@ import type { Db } from "../../app";
 import { type MergeBatch, readMergeBatch } from "./merge-batch";
 import { finishStep, startMerge, startUndo } from "./merge-control";
 import { planOrgMerge, SETTLE_MS } from "./merge-run";
-import { CLASS, SURVEYED, seedLiveClass } from "./merge-scenario-fixtures";
+import {
+	CLASS,
+	ORG_RULE,
+	SURVEYED,
+	seedLiveClass,
+} from "./merge-scenario-fixtures";
 import { readMergeStates } from "./merge-state";
 import {
 	addSecondSource,
@@ -609,6 +614,118 @@ describe("damage while the teacher is locked at home", () => {
 		succeeded(await resume(id));
 		wait();
 		expect(await found(id)).toEqual([ACCEPTABLE[0], REFUSED[1]]);
+	});
+
+	test("a release during the merge says nothing about the take-back", async () => {
+		const id = await applyMerge(h);
+		wait();
+		await releaseAndResume(id);
+		succeeded(await finish(id));
+		await takeBack(h, id);
+		wait();
+		const { rowsAffected } = await h.client.execute(
+			`DELETE FROM lesson WHERE class_id = '${CLASS}'`,
+		);
+		await h.db
+			.delete(schema.orgBankLink)
+			.where(eq(schema.orgBankLink.orgId, SOURCE));
+		expect(await found(id)).toEqual([
+			{ check: BANK, rows: 2, direction: "changed" },
+			{ check: "rows:lesson", rows: rowsAffected, direction: "fewer" },
+		]);
+	});
+
+	/** Giáo viên được mở khóa trong lúc hoàn tác, rồi làm `work`. */
+	async function workedAtHome(work: () => Promise<unknown>) {
+		const id = await takenBack();
+		succeeded(await release(id));
+		await work();
+		succeeded(await resume(id));
+		wait();
+		return id;
+	}
+	const setLink = (values: Partial<typeof schema.orgBankLink.$inferInsert>) =>
+		h.db
+			.update(schema.orgBankLink)
+			.set(values)
+			.where(eq(schema.orgBankLink.orgId, SOURCE));
+	const EMPTY = { status: "none", accountNumber: "", vaCode: "" };
+	const OLD = JSON.stringify(["1111111111"]);
+	const LINKS: [string, () => Promise<unknown>, number, boolean][] = [
+		["is still as the merge left it", () => setLink(EMPTY), 2, false],
+		[
+			"is linked, but to no account",
+			() => setLink({ accountNumber: "" }),
+			1,
+			false,
+		],
+		[
+			"is missing",
+			() =>
+				h.db
+					.delete(schema.orgBankLink)
+					.where(eq(schema.orgBankLink.orgId, SOURCE)),
+			2,
+			false,
+		],
+		[
+			"was removed by the teacher",
+			() => setLink({ ...EMPTY, pastBankAccountXids: OLD }),
+			2,
+			true,
+		],
+		[
+			"was replaced by the teacher",
+			() => setLink({ accountNumber: "7777777777", pastBankAccountXids: OLD }),
+			1,
+			true,
+		],
+	];
+	test.each(LINKS)("the bank link %s", async (_, work, rows, acceptable) => {
+		const id = await workedAtHome(work);
+		const [one, ...rest] = await found(id);
+		expect(rest).toEqual([]);
+		expect(one).toMatchObject({ check: BANK, rows, direction: "changed" });
+		expect(one?.acceptable).toBe(acceptable ? true : undefined);
+	});
+
+	test("a survey rule that the teacher turned off can be accepted, one that never came back cannot", async () => {
+		const RULE = `${ORG_RULE}-2`;
+		const turnOff = () =>
+			h.db
+				.update(schema.feedbackTriggerRule)
+				.set({ enabled: false })
+				.where(eq(schema.feedbackTriggerRule.id, RULE));
+		const locked = await takenBack();
+		await turnOff();
+		const off = refused("surveys:enabled-rules", "fewer");
+		expect(await found(locked)).toEqual([off]);
+
+		h.close();
+		await open();
+		const id = await workedAtHome(turnOff);
+		const [one, ...rest] = await found(id);
+		expect(rest).toEqual([]);
+		expect(one).toEqual({
+			...off,
+			acceptable: true,
+			seen: expect.any(String),
+			examples: [expect.any(String)],
+		});
+		// Lô hoàn tác không bật lại quy tắc thì ghi chú của nó nói đúng như vậy.
+		const note = (value: string) =>
+			h.client.execute(
+				`UPDATE org_merge_ledger SET new_value = '${value}' WHERE row_id = '${RULE}' AND field = 'check:split:surveys:enabled-rules'`,
+			);
+		expect((await note("0")).rowsAffected).toBe(1);
+		expect(await found(id)).toEqual([
+			refused("notRestored:feedback_trigger_rule.enabled", "changed"),
+		]);
+		await note("1");
+		const { check = "", rows = 0, seen = "" } = one ?? {};
+		expect(await finishStep(h.db, id, now(), [{ check, rows, seen }])).toEqual({
+			ok: true,
+		});
 	});
 
 	test("a later run that dies does not hide what the last check found", async () => {

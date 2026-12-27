@@ -127,6 +127,7 @@ interface Growth {
 }
 
 const growsTooFast = ({ small, large }: Growth): boolean =>
+			["packages:changed", 5],
 	large > FLOOR_MICROS && large > MAX_GROWTH * (small + CLOCK_TICK_MICROS);
 
 /** Đo lại tới khi không còn câu nào đáng ngờ, mỗi câu giữ lần nhanh nhất. */

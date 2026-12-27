@@ -4,12 +4,7 @@ import { z } from "zod";
 import type { Db } from "../../app";
 import { readBankHandover } from "./bank-accounts";
 import { type FoundDifference, type Settlement, settle } from "./differences";
-import {
-	compareMetrics,
-	exposedPrompts,
-	metricsOf,
-	unownedContent,
-} from "./integrity";
+import { exposedPrompts, metricsOf, unownedContent } from "./integrity";
 import { inLedger, tableName } from "./ledger-statements";
 import type { MergeBatch } from "./merge-batch";
 import { readScalars, type ScalarQueries } from "./read-scalars";
@@ -21,7 +16,7 @@ import {
 	rowMatches,
 } from "./row-selection";
 import { MERGE_TOTALS, type MergeTotal } from "./totals";
-import { watchedCellDifferences, watchedCellQueries } from "./watched-cells";
+import { differencesSinceMove, watchedCellQueries } from "./watched-cells";
 
 const totalsSchema = z.record(z.enum(MERGE_TOTALS), z.number());
 type Totals = Record<MergeTotal, number>;
@@ -164,8 +159,11 @@ export async function verifyMerged(
 					},
 				];
 			}),
-			...compareMetrics(metrics, values.recorded.merge, values.metrics),
-			...watchedCellDifferences(input, "merge", values.watched),
+			...differencesSinceMove(input, "merge", metrics, {
+				recorded: values.recorded.merge,
+				metrics: values.metrics,
+				watched: values.watched,
+			}),
 		],
 		accepted,
 	);

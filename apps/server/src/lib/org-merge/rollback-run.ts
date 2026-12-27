@@ -21,7 +21,7 @@ import {
 	type Settlement,
 	settle,
 } from "./differences";
-import { compareMetrics, isInUse, metricsOf } from "./integrity";
+import { isInUse, metricsOf } from "./integrity";
 import { findLateRows } from "./late-rows";
 import {
 	inLedger,
@@ -92,7 +92,11 @@ import {
 	crossingReferences,
 	misplacedRows,
 } from "./verify";
-import { watchedCellDifferences, watchedCellQueries } from "./watched-cells";
+import {
+	differencesSinceMove,
+	ruleWasReturnedOn,
+	watchedCellQueries,
+} from "./watched-cells";
 import { unlockIn } from "./write-lock-steps";
 
 export type RollbackFailure =
@@ -597,6 +601,25 @@ export async function verifySplit(
 	const ctx = contextOf(batch);
 	const { id: batchId, scope } = batch;
 	const { sourceOrgId, targetOrgId } = scope;
+/**
+ * Các ô của liên kết ngân hàng còn y như lần gộp để lại. Khi giáo viên tự hủy hay đổi
+ * liên kết, ứng dụng giữ số tài khoản cũ trong danh sách đã dùng; không có dấu đó thì
+ * liên kết chưa từng được trả lại, và tiền vào tài khoản ấy không về đúng nơi.
+ */
+function bankCellsNotReturned({ batchId, scope }: SplitContext): SQL {
+	const oldAccount = sql`(SELECT lower(replace(replace(e.old_value, ' ', ''), '-', '')) FROM org_merge_ledger e WHERE e.batch_id = ${batchId} AND e.table_name = 'org_bank_link' AND e.row_id = ${scope.sourceOrgId} AND e.field = 'account_number')`;
+	const givenUp = sql`coalesce(${oldAccount} IN (SELECT lower(past.value) FROM org_bank_link link JOIN json_each(link.past_bank_account_xids) past WHERE link.org_id = ${scope.sourceOrgId}), 0)`;
+	const current = sql.join(
+		Object.keys(BANK_CELLS).map(
+			(field) => sql`WHEN ${literal(field)} THEN l.${sql.identifier(field)}`,
+		),
+		sql` `,
+	);
+	return sql`(SELECT count(*) FROM org_merge_ledger cell LEFT JOIN org_bank_link l ON l.org_id = cell.row_id
+		WHERE cell.batch_id = ${batchId} AND cell.table_name = 'org_bank_link' AND cell.row_id = ${scope.sourceOrgId} AND cell.field IN (${sql.join(Object.keys(BANK_CELLS).map(literal), sql`, `)})
+			AND (l.org_id IS NULL OR (CASE cell.field ${current} END IS cell.new_value AND NOT ${givenUp})))`;
+}
+
 	const t = sql.raw("t");
 	const merge = await mergePlanOf(db, batch, now);
 	const metrics = metricsOf(ctx, "split");
@@ -624,13 +647,19 @@ export async function verifySplit(
 				const rowId = rowIdOf(table, t);
 				return [
 					`${table}.${field}`,
-					sql`(SELECT count(*) FROM ${t} WHERE ${rowId} IN ${ledgerRowIds(batchId, table, field, "update")} AND ${t}.${sql.identifier(field)} IS ${ledgerValue(batchId, table, rowId, field, "new_value")}${where ? sql` AND ${where}` : sql``})`,
+					sql`(SELECT count(*) FROM ${t} WHERE ${rowId} IN ${ledgerRowIds(batchId, table, field, "update")} AND ${t}.${sql.identifier(field)} IS ${ledgerValue(batchId, table, rowId, field, "new_value")}${where ? sql` AND ${where}` : sql``}${changedSince})`,
 				];
 			}),
 		),
 		notRemoved: Object.fromEntries(
 			removedTables(merge).map((table) => {
 				const t = tableName(table);
+				// Quy tắc khảo sát đã được bật lại rồi mới tắt thì không phải là chưa trả;
+				// `surveys:enabled-rules` thấy việc đó và nói ai có thể đã làm.
+				const changedSince =
+					`${table}.${field}` === "feedback_trigger_rule.enabled"
+						? sql` AND NOT ${ruleWasReturnedOn(batchId, rowId)}`
+						: sql``;
 				return [
 					table,
 					sql`(SELECT count(*) FROM ${t} WHERE ${rowIdOf(table, t)} IN ${ledgerRowIds(batchId, table, "", "insert")})`,
@@ -672,17 +701,19 @@ export async function verifySplit(
 			split: sql`(SELECT json_extract(counts_json, '$.split') FROM org_merge_batch WHERE id = ${batchId})`,
 		},
 	});
-	const { metrics: found, watched, recorded, ...checks } = values;
+	const { metrics: found, watched, recorded, bankCells, ...checks } = values;
 	return settle(
 		db,
 		[
+		bankCells: { notReturned: bankCellsNotReturned(ctx) },
 			...collectDifferences(Object.entries(checks)).map((difference) =>
 				// Giáo viên đã được mở khóa thì có thể đã tự liên kết lại ngân hàng.
 				difference.check === "bank:sourceLink"
 					? {
 							...difference,
 							rowsBehind: changedBankCells,
-							acceptable: isInUse(ctx, "split"),
+							acceptable:
+								isInUse(ctx, "split") && Number(bankCells.notReturned) === 0,
 							examplesOf: async (_db: Db, rowIds: readonly string[]) =>
 								rowIds.map(
 									(id) => BANK_CELLS[id.slice(0, id.indexOf("="))] ?? "",
@@ -690,8 +721,11 @@ export async function verifySplit(
 						}
 					: difference,
 			),
-			...compareMetrics(metrics, recorded.split, found),
-			...watchedCellDifferences(ctx, "split", watched),
+			...differencesSinceMove(ctx, "split", metrics, {
+				recorded: recorded.split,
+				metrics: found,
+				watched,
+			}),
 		],
 		accepted,
 		refusedIn(batch.countsJson, "split") ?? [],

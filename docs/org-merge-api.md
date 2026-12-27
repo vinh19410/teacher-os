@@ -169,6 +169,7 @@ unit depends on the check:
 An entry with `acceptable: true` can come from people who deleted or edited
 something during the wait: those of the center after a merge, the teacher or a
 student after a take-back. It also has `seen`, a fingerprint of exactly the
+| `packages:changed` | enrollments whose session package has another price or number of sessions, or is gone |
 rows behind it. After reading the entry, the super admin may call `finish` again
 with `{ check, rows, seen }` of every entry in `acceptedChanges`.
 
@@ -179,7 +180,8 @@ with `{ check, rows, seen }` of every entry in `acceptedChanges`.
 - An entry for a difference that is gone is ignored.
 - `examples` names at most five of the rows, so that the admin knows whom to ask:
   students with their class for `students:active`, survey forms with their class for
-  `surveys:enabled-rules`, and the changed fields for `bank:sourceLink`. It is absent
+  `surveys:enabled-rules`, students with their class for `packages:changed`, and the
+  changed fields for `bank:sourceLink`. It is absent
   when nothing can be named, which is always so for `rows:*`: those rows are gone.
   It can hold names, is never logged or stored, and is not part of the confirmation.
 - A difference without `acceptable` is damage and cannot be accepted. That holds
@@ -191,6 +193,11 @@ with `{ check, rows, seen }` of every entry in `acceptedChanges`.
   the status and the method, not who did it or when. So that route answers
   `409 ORG_MERGE_UNVERIFIED` in both organizations from the move until `finish`
   has passed, also while released. For an invoice already in that state, the way
+- Two cases stay damage also then: a session package that is gone while its
+  enrollment is still there (`rows:session_package` and `packages:changed`, both
+  without `acceptable`), and a bank link that was not given back
+  (`bank:sourceLink`). A link that the teacher removed or replaced in the app is
+  recognized by the old account in the list of former accounts, and is acceptable.
   out is in
   [the runbook](production-release-runbook.md#an-invoice-was-marked-as-paid-during-the-wait).
 - The accepted entries of the merge and of the take-back are both kept with the
@@ -210,6 +217,7 @@ with `{ check, rows, seen }` of every entry in `acceptedChanges`.
 
 The center may work during the wait, so an edited score is no reason to refuse.
 Comparing two exports is the only check that finds an edited cell; on staging it
+| price and number of sessions of the package of each enrollment | the same of a package that belongs to no enrollment |
 is mandatory.
 
 `lateRows` names a table, or `table.column` for a link that would be cut, with the

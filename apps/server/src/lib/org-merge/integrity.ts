@@ -1,3 +1,4 @@
+import { TRIAL_CREDITS } from "@teacher-os/api/contracts";
 import { orgMergeBatch } from "@teacher-os/db/schema/org-merge";
 import { type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -31,6 +32,8 @@ interface Metric {
 	/** Xem `FoundDifference`. */
 	rowsBehind?: SQL;
 	acceptable?: boolean;
+	/** Giá trị đúng khi thứ được đo chỉ ra đời sau lô, lúc đó sổ ghi `null`. */
+	whenCreatedLater?: number;
 }
 export type Metrics = Readonly<Record<string, Metric>>;
 
@@ -96,7 +99,10 @@ const KEPT_TABLES = Object.keys(TABLE_RULES).filter((table) => {
 	);
 });
 
-/** Số dư của ví so với những gì sổ credit đã ghi; `NULL` khi chưa có ví. */
+/**
+ * Số dư của ví so với những gì sổ credit đã ghi; `NULL` khi chưa có ví. Ví mới tạo có
+ * sẵn credit dùng thử mà sổ không ghi, nên hiệu này của nó phải đúng bằng số đó.
+ */
 const walletDrift = (orgId: string): SQL =>
 	sql`(SELECT w.balance - (SELECT coalesce(sum(log.credit_delta), 0) FROM credit_usage_log log WHERE log.org_id = ${constant(orgId)} AND log.tx_status IN ('settled', 'transferred')) FROM credit_wallet w WHERE w.org_id = ${constant(orgId)})`;
 
@@ -189,7 +195,11 @@ export function metricsOf(input: IntegrityScope, stage: Stage): Metrics {
 				: {}),
 		},
 	];
-	const same = (value: SQL): Metric => ({ value, keep: "same" });
+	const wallet = (orgId: string): Metric => ({
+		value: walletDrift(orgId),
+		keep: "same",
+		whenCreatedLater: TRIAL_CREDITS,
+	});
 	return {
 		...Object.fromEntries([
 			...MOVING_TABLES.map((table) => rows(table, "same")),
@@ -208,8 +218,8 @@ export function metricsOf(input: IntegrityScope, stage: Stage): Metrics {
 				],
 			),
 		]),
-		"money:wallet-source": same(walletDrift(scope.sourceOrgId)),
-		"money:wallet-center": same(walletDrift(scope.targetOrgId)),
+		"money:wallet-source": wallet(scope.sourceOrgId),
+		"money:wallet-center": wallet(scope.targetOrgId),
 	};
 }
 
@@ -291,11 +301,11 @@ export function compareMetrics(
 	const before = recordedSchema.parse(JSON.parse(String(recorded)));
 	return Object.entries(metrics).flatMap(([check, metric]) => {
 		const { keep, rowsBehind, acceptable } = metric;
-		const recorded = before[check];
+		const value = found[check];
 		// Khi đó chưa có gì để giữ: ví của nơi cũ có thể ra đời sau, lúc màn hình còn
 		// mở hỏi tới nó.
-		if (recorded === null) return [];
-		const value = found[check];
+		if (before[check] === null && value === null) return [];
+		const recorded = before[check] ?? metric.whenCreatedLater;
 		const change = value === null ? -1 : Number(value) - (recorded ?? 0);
 		if (change === 0 || (keep === "at-least" && change > 0)) return [];
 		return [

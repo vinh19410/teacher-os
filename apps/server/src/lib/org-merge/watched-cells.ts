@@ -3,13 +3,16 @@ import type { Db } from "../../app";
 import { LEDGER_SUM } from "../payments/recompute-invoice";
 import type { FoundDifference } from "./differences";
 import {
+	compareMetrics,
 	type IntegrityScope,
 	inOwnRows,
 	isInUse,
+	type Metrics,
 	type Stage,
 } from "./integrity";
 import {
 	ledgerInsert,
+	ledgerValue,
 	type MergeStatement,
 	tableName,
 } from "./ledger-statements";
@@ -31,6 +34,8 @@ interface WatchedCell {
 	byCenter?: boolean;
 	/** Tên để người duyệt nhận ra dòng, viết với tên thật của bảng. */
 	label?: SQL<string>;
+	/** Chữ ghi kèm trong cùng dòng sổ, để không thêm dòng nào; xem `changedPackages`. */
+	remark?: SQL;
 }
 
 const inClass = (table: string): SQL =>
@@ -39,6 +44,11 @@ const inClass = (table: string): SQL =>
 /** Hóa đơn có số đã thu hoặc trạng thái không khớp các giao dịch đã khớp. */
 export const paymentIsWrong = sql`(paid_amount <> ${LEDGER_SUM} OR (status <> 'paid' AND amount > 0 AND ${LEDGER_SUM} >= amount))`;
 
+/** Số buổi và giá của gói học gắn với một ghi danh; mỗi ghi danh có tối đa một gói. */
+const packageOf = sql`(SELECT p.total || ':' || p.price FROM session_package p WHERE p.enrollment_id = enrollment.id)`;
+
+const ACTIVE_STUDENTS = "students:active";
+const SURVEY_RULES_ON = "surveys:enabled-rules";
 const WATCHED: Readonly<Record<string, WatchedCell>> = {
 	"money:invoice-amount": { table: "invoice", value: sql`amount` },
 	"money:transaction-amount": {
@@ -64,13 +74,14 @@ const WATCHED: Readonly<Record<string, WatchedCell>> = {
 		value: sql`(status = 'paid' AND amount > ${LEDGER_SUM})`,
 		wrong: "more",
 	},
-	"students:active": {
+	[ACTIVE_STUDENTS]: {
 		table: "enrollment",
 		value: sql`(status <> 'removed')`,
 		byCenter: true,
 		label: sql`(SELECT s.name FROM student s WHERE s.id = enrollment.student_id) || ${inClass("enrollment")}`,
+		remark: packageOf,
 	},
-	"surveys:enabled-rules": {
+	[SURVEY_RULES_ON]: {
 		table: "feedback_trigger_rule",
 		value: sql`enabled`,
 		byCenter: true,
@@ -78,8 +89,14 @@ const WATCHED: Readonly<Record<string, WatchedCell>> = {
 	},
 };
 
+const fieldNameOf = (stage: Stage, name: string): string =>
+	`check:${stage}:${name}`;
 const fieldOf = (stage: Stage, name: string): SQL =>
-	literal(`check:${stage}:${name}`);
+	literal(fieldNameOf(stage, name));
+
+/** Ghi chú rằng một quy tắc khảo sát đang bật ngay sau khi lô hoàn tác chạy xong. */
+export const ruleWasReturnedOn = (batchId: string, ruleId: SQL): SQL =>
+	sql`coalesce(${ledgerValue(batchId, "feedback_trigger_rule", ruleId, fieldNameOf("split", SURVEY_RULES_ON), "new_value")} = '1', 0)`;
 
 /** Ghi giá trị của mọi dòng vừa tới nơi; dòng đã ghi trước đó giữ giá trị đầu. */
 export const recordWatchedCells = (
@@ -87,12 +104,12 @@ export const recordWatchedCells = (
 	input: IntegrityScope,
 	stage: Stage,
 ): MergeStatement[] =>
-	Object.entries(WATCHED).map(([name, { table, value }]) =>
+	Object.entries(WATCHED).map(([name, { table, value, remark }]) =>
 		ledgerInsert(db, input.batchId, table, {
 			rowId: sql`${tableName(table)}.id`,
 			field: fieldOf(stage, name),
 			action: "update",
-			oldValue: sql`NULL`,
+			oldValue: remark ?? sql`NULL`,
 			newValue: sql`CAST(${value} AS INTEGER)`,
 			from: sql`FROM ${tableName(table)} WHERE ${inOwnRows(input, stage, table)}`,
 		}),
@@ -114,24 +131,36 @@ function changedRows(
 	return sql`FROM org_merge_ledger note JOIN ${t} ON ${t}.id = note.row_id WHERE note.batch_id = ${constant(batchId)} AND note.table_name = ${literal(table)} AND note.field = ${fieldOf(stage, name)} AND ${value} ${compare} ${recorded}`;
 }
 
+const PACKAGES = "packages:changed";
+
+/**
+ * Ghi danh còn đó mà gói học của nó đã mất, hay có số buổi hoặc giá khác lúc ghi. Gói
+ * mất cùng ghi danh thì không có ở đây: xóa ghi danh là xóa luôn gói của nó.
+ */
+const changedPackages = ({ batchId }: IntegrityScope, stage: Stage): SQL =>
+	sql`FROM org_merge_ledger note JOIN enrollment ON enrollment.id = note.row_id WHERE note.batch_id = ${constant(batchId)} AND note.table_name = 'enrollment' AND note.field = ${fieldOf(stage, ACTIVE_STUDENTS)} AND note.old_value IS NOT NULL AND ${packageOf} IS NOT note.old_value`;
+
 export const watchedCellQueries = (
 	input: IntegrityScope,
 	stage: Stage,
-): ScalarQueries =>
-	Object.fromEntries(
+): ScalarQueries => ({
+	[PACKAGES]: sql`(SELECT json_array(count(*), coalesce(sum(${packageOf} IS NULL), 0)) ${changedPackages(input, stage)})`,
+	...Object.fromEntries(
 		Object.entries(WATCHED).map(([name, cell]) => [
 			name,
 			sql`(SELECT json_array(count(*), coalesce(sum(${cell.value} > ${recorded}), 0)) ${changedRows(input, stage, name, cell)})`,
 		]),
-	);
+	),
+});
 
 /** `rowIds` có dạng `mã=giá trị` như trong `rowsBehind`. */
 async function readLabels(
 	db: Db,
-	{ table, label }: WatchedCell,
+	cell: WatchedCell | undefined,
 	rowIds: readonly string[],
 ): Promise<string[]> {
-	if (!label) return [];
+	if (!cell?.label) return [];
+	const { table, label } = cell;
 	const t = tableName(table);
 	const ids = rowIds.map((id) => id.slice(0, id.lastIndexOf("=")));
 	const rows = await db
@@ -144,13 +173,52 @@ async function readLabels(
 	return rows.map((row) => row.label ?? "");
 }
 
-export function watchedCellDifferences(
+const pairOf = (found: unknown) => JSON.parse(String(found)) as number[];
+
+/** Mọi thay đổi từ lúc chuyển: số đếm đã ghi trong lô, và giá trị của từng dòng. */
+export function differencesSinceMove(
+	input: IntegrityScope,
+	stage: Stage,
+	metrics: Metrics,
+	found: {
+		recorded: unknown;
+		metrics: Readonly<Record<string, unknown>>;
+		watched: Readonly<Record<string, unknown>>;
+	},
+): FoundDifference[] {
+	const [packages = 0, lost = 0] = pairOf(found.watched[PACKAGES]);
+	// Ứng dụng không có chỗ nào xóa riêng một gói học, nên đó không phải là việc của ai.
+	const byPeople = isInUse(input, stage) && lost === 0;
+	return [
+		...compareMetrics(metrics, found.recorded, found.metrics).map((one) =>
+			one.check === "rows:session_package"
+				? { ...one, acceptable: byPeople }
+				: one,
+		),
+		...watchedCellDifferences(input, stage, found.watched),
+		...(packages > 0
+			? [
+					{
+						check: PACKAGES,
+						rows: packages,
+						direction: "changed" as const,
+						rowsBehind: sql`SELECT note.row_id || '=' || coalesce(${packageOf}, '') AS id ${changedPackages(input, stage)}`,
+						acceptable: byPeople,
+						examplesOf: (db: Db, rowIds: readonly string[]) =>
+							readLabels(db, WATCHED[ACTIVE_STUDENTS], rowIds),
+					},
+				]
+			: []),
+	];
+}
+
+function watchedCellDifferences(
 	input: IntegrityScope,
 	stage: Stage,
 	found: Readonly<Record<string, unknown>>,
 ): FoundDifference[] {
 	return Object.entries(WATCHED).flatMap(([name, cell]) => {
-		const [rows = 0, more = 0] = JSON.parse(String(found[name])) as number[];
+		const [rows = 0, more = 0] = pairOf(found[name]);
 		if (rows === 0) return [];
 		const direction = more === rows ? "more" : more === 0 ? "fewer" : "changed";
 		return [
