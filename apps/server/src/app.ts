@@ -60,6 +60,7 @@ import { githubWebhookRoutes } from "./routes/github-webhooks";
 import { kernelRoutes } from "./routes/kernel";
 import { mcpRoutes } from "./routes/mcp";
 import { platformCenterRoutes } from "./routes/platform-centers";
+import { platformOrgMergeRoutes } from "./routes/platform-org-merge";
 import { publicLeadRoutes } from "./routes/public-leads";
 import { publicLibraryImagesRoutes } from "./routes/public-library-images";
 import { publicPayRoutes } from "./routes/public-pay";
@@ -174,6 +175,8 @@ export interface AppDeps {
 	 * write /api/admin bị 403 (fail-closed).
 	 */
 	adminOrigins?: string | string[];
+	/** Route thử tính nguyên tử của lô trên D1 thật; chỉ bật ở staging. */
+	batchProbeEnabled?: boolean;
 	/**
 	 * SePay cá nhân thường (#320) — vắng mặt (thiếu SEPAY_WEBHOOK_SECRET) thì
 	 * các route ngân hàng trả 503 SEPAY_DISABLED, y hệt hợp đồng của `getMediaStore`.
@@ -1158,6 +1161,16 @@ export function buildApp(deps: AppDeps) {
 			appOrigin: deps.appOrigin,
 			inviteResendCooldownMs: deps.inviteResendCooldownMs,
 			now: deps.now,
+		}),
+	);
+	app.route(
+		"/api/admin/org-merge",
+		platformOrgMergeRoutes({
+			getDb: deps.getDb,
+			getSessionUser: wrappedGetSessionUser,
+			adminEmails: deps.adminEmails ?? [],
+			adminOrigins: deps.adminOrigins ?? [],
+			batchProbeEnabled: deps.batchProbeEnabled,
 		}),
 	);
 	app.route(

@@ -1028,6 +1028,14 @@ ngoài kernel tree.
 3. Diễn tập lời mời nhân sự: email thử không nhận được thư, nên sau khi mời hoặc gửi lại, chạy `-f mode=invitation-links`. Mã trong link của lời mời đang chờ được thay bằng `HMAC-SHA256(mật khẩu thử, "staff-invitation:<id lời mời>")` dạng base64url. Mã không xuất hiện trong log.
 4. Khi xong: chạy `-f mode=disable`, xóa secret, gỡ email thử khỏi hai biến rồi deploy lại staging.
 
+**Thử tính nguyên tử của `db.batch` trên D1 staging (bắt buộc trước khi gộp giáo viên nào vào trung tâm):** đăng nhập `/platform` của staging bằng tài khoản super admin, mở Console của trình duyệt và chạy:
+
+```js
+await (await fetch("https://api.<staging-domain>/api/admin/org-merge/batch-atomicity-probe", { method: "POST", credentials: "include" })).json()
+```
+
+Kết quả phải là `{ batchRejected: true, rowsLeft: 0, atomic: true }`. Khác đi thì dừng: không được dùng công cụ gộp. Route chỉ tạo dòng `organization` do nó tự đặt tên và tự dọn; nó trả `404` ở production và local vì chỉ mở khi `BETTER_AUTH_COOKIE_PREFIX` khác rỗng.
+
 ### Single-org allowlist giáo viên (`TEACHER_EMAILS`, #513)
 
 1. **Hard Gate kiểm tra trước khi deploy production (#513, #524):** chạy truy vấn đọc `SELECT id, email, email_verified, created_at FROM user WHERE role = 'teacher';` trên D1 production để đối chiếu chính xác địa chỉ email và trạng thái xác thực của chủ app. **Bắt buộc tài khoản đưa vào `TEACHER_EMAILS` phải đã tồn tại (`role = 'teacher'`) VÀ có `email_verified = 1`** trước khi deploy (vì `bootstrapMiddleware` đòi `session.emailVerified === true` và trả 403 `ACCOUNT_TEACHER_EMAIL_UNVERIFIED` nếu chưa xác thực nhằm chống đăng ký chiếm chỗ). Nếu tài khoản chủ app trên D1 đang có `email_verified = 0`, chủ app phải xác thực qua email (hoặc nếu cập nhật `UPDATE user SET email_verified = 1` thủ công trên D1 thì bắt buộc chạy kèm `DELETE FROM session WHERE user_id = '<id>';` để thu hồi mọi session cũ trước khi mở gate).

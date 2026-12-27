@@ -246,6 +246,9 @@ const app = buildApp({
 	teacherEmails: parseCORSOrigins(env.TEACHER_EMAILS ?? ""),
 	assumeEmailVerified,
 	adminOrigins: parseCORSOrigins(env.ADMIN_ORIGINS || env.CORS_ORIGIN),
+	// Hạ tầng chỉ đặt tiền tố cookie cho stage nằm cạnh production (staging);
+	// production và local để rỗng, nên route thử này không mở ở đó.
+	batchProbeEnabled: Boolean(env.BETTER_AUTH_COOKIE_PREFIX),
 	// Thiếu SEPAY_WEBHOOK_SECRET (#320) → undefined → route ngân hàng
 	// trả 503 SEPAY_DISABLED; local/dev không cần cấu hình gì.
 	getSepay: () => {
