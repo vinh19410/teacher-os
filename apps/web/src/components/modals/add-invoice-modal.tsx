@@ -6,6 +6,7 @@ import { Modal } from "@/components/ui/modal";
 import { useData } from "@/lib/data-store";
 import { formatDateInputValue, isRealDateInputValue } from "@/lib/date-input";
 import { parseVndAmount } from "@/lib/format-currency";
+import { historyStudentIds } from "@/lib/history-students";
 import { useKernelFormSubmit } from "@/lib/use-kernel-form-submit";
 import { KernelSubmitNotice } from "./kernel-submit-notice";
 
@@ -45,8 +46,9 @@ export function AddInvoiceModal({
 		}
 	}, [open]);
 
+	const moved = historyStudentIds(data);
 	const activeEnrollments = (data.enrollments ?? []).filter(
-		(e) => e.status === "active",
+		(e) => e.status === "active" && !moved.has(e.studentId),
 	);
 
 	function resetFields() {

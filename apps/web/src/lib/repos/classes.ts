@@ -8,6 +8,7 @@
  */
 import type { KernelSnapshot } from "@teacher-os/api/contracts";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
+import { historyStudentIds } from "@/lib/history-students";
 import type { ClassGroup } from "@/lib/mock-data";
 
 /**
@@ -30,7 +31,9 @@ import type { ClassGroup } from "@/lib/mock-data";
 export function mapClasses(snapshot: KernelSnapshot): ClassGroup[] {
 	const activeRosterByClass = new Map<string, string[]>();
 	const invitedRosterByClass = new Map<string, string[]>();
+	const moved = historyStudentIds(snapshot);
 	for (const row of snapshot.enrollments) {
+		if (moved.has(row.studentId)) continue;
 		if (row.status === "invited") {
 			const list = invitedRosterByClass.get(row.classId) ?? [];
 			list.push(row.studentId);

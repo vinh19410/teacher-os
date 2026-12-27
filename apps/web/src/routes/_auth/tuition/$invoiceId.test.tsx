@@ -93,6 +93,7 @@ function invoiceFixture(overrides?: Partial<Invoice>): Invoice {
 	};
 }
 
+let storeHistoryStudents: Student[] = [];
 let storeInvoices: Invoice[] = [invoiceFixture()];
 let storeViewer = { role: "teacher", canAccessFinance: true };
 
@@ -100,6 +101,7 @@ vi.mock("@/lib/data-store", () => ({
 	useData: () => ({
 		data: {
 			students: [studentFixture],
+			historyStudents: storeHistoryStudents,
 			classes: [classFixture],
 			enrollments: [
 				{
@@ -116,7 +118,9 @@ vi.mock("@/lib/data-store", () => ({
 			viewer: storeViewer,
 		},
 		studentById: (id: string) =>
-			[studentFixture].find((student) => student.id === id),
+			[studentFixture, ...storeHistoryStudents].find(
+				(student) => student.id === id,
+			),
 	}),
 }));
 
@@ -187,6 +191,7 @@ async function renderDetail(): Promise<string> {
 
 beforeEach(() => {
 	storeInvoices = [invoiceFixture()];
+	storeHistoryStudents = [];
 	transactionsFixture = TRANSACTIONS;
 	paymentFixture = PAYABLE_PAYMENT;
 	vi.stubGlobal(
@@ -513,6 +518,27 @@ describe("Invoice detail template composer trigger", () => {
 		await waitFor(() => {
 			expect(writeText).toHaveBeenCalledWith(preview.value);
 		});
+	});
+
+	it("an old invoice of a student who moved elsewhere keeps the name, without a profile link", async () => {
+		storeHistoryStudents = [
+			{ ...studentFixture, id: "moved", name: "Học viên Cũ" },
+		];
+		storeInvoices = [invoiceFixture({ sid: "moved" })];
+		await renderDetail();
+		const name = screen.getByText("Học viên Cũ");
+		expect(name.closest("a")).toBeNull();
+		expect(screen.getByText("Không còn học ở đây")).toBeTruthy();
+
+		fireEvent.click(screen.getByTestId("invoice-open-template-btn"));
+		const select = (await screen.findByTestId(
+			"composer-student-select",
+		)) as HTMLSelectElement;
+		expect(select.selectedOptions[0]?.textContent).toBe("Học viên Cũ");
+		const preview = (await screen.findByTestId(
+			"template-composer-preview",
+		)) as HTMLTextAreaElement;
+		await waitFor(() => expect(preview.value).toContain("Học viên Cũ"));
 	});
 
 	it("still renders Soạn tin học phí button when invoice is already paid", async () => {

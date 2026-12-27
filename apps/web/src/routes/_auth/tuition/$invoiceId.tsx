@@ -21,6 +21,7 @@ import { DataTable } from "@/components/ui/data-table";
 import { PageHead } from "@/components/ui/page-head";
 import { useData } from "@/lib/data-store";
 import { invoiceCode, invoiceType } from "@/lib/format-invoice";
+import { historyStudentIds } from "@/lib/history-students";
 import { fmtVND } from "@/lib/mock-data";
 import {
 	invoiceTransactionsQueryOptions,
@@ -261,7 +262,15 @@ function InvoiceDetailContent() {
 					<Card className="flex flex-col gap-4">
 						<h2 className="font-semibold leading-none">Học viên &amp; lớp</h2>
 						<div className="flex flex-wrap items-center gap-x-8 gap-y-3">
-							{student ? (
+							{student && historyStudentIds(data).has(student.id) ? (
+								<span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+									<Avatar text={student.avatar} size="sm" />
+									<span className="font-medium">{student.name}</span>
+									<span className="text-muted-foreground">
+										Không còn học ở đây
+									</span>
+								</span>
+							) : student ? (
 								<Link
 									to="/students/$studentId"
 									params={{ studentId: student.id }}
