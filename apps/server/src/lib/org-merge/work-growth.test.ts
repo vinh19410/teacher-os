@@ -36,6 +36,13 @@ const CLOCK_TICK_MICROS = 1_000;
 /** Câu lệnh nhanh hơn mức này ở cỡ lớn thì sai số đo lớn hơn chính nó. */
 const FLOOR_MICROS = 20_000;
 const ATTEMPTS = 3;
+/**
+ * Vượt một trong hai mức này ở bất kỳ cỡ nào là hỏng, không cần đo tiếp; cả hai gấp
+ * khoảng mười lần mức thường thấy. Một câu đang chạy thì không ngắt được, nhưng cỡ nhỏ
+ * chạy trước, nên câu qua được ở đó chỉ còn chậm hơn vài chục lần ở cỡ lớn.
+ */
+const STATEMENT_LIMIT_MICROS = 2_000_000;
+const TOTAL_LIMIT_MICROS = 240_000_000;
 /** Không để phép đo lúc mở khóa bị cắt ngang vì máy đang bận. */
 const MEASURE_ALL_MS = 600_000;
 
@@ -48,15 +55,35 @@ async function measure(size: number, withPairs: boolean): Promise<Measured[]> {
 	const h = await createMergeHarness();
 	const scope = await seedForGrowth(h, size, withPairs ? size / 2 : 0);
 	const measured: Measured[] = [];
+	let spent = 0;
 	const step = async <T extends { ok: boolean }>(
 		name: string,
 		run: () => Promise<T>,
 	) => {
-		h.client.observe((statement) =>
-			measured.push({ step: name, ...statement }),
-		);
+		let tooSlow: string | undefined;
+		h.client.observe((statement) => {
+			measured.push({ step: name, ...statement });
+			spent += statement.cpuMicros;
+			if (
+				statement.cpuMicros <= STATEMENT_LIMIT_MICROS &&
+				spent <= TOTAL_LIMIT_MICROS
+			) {
+				return;
+			}
+			const slowest = measured.reduce((a, b) =>
+				b.cpuMicros > a.cpuMicros ? b : a,
+			);
+			tooSlow ??= `stopped in ${name} at ${size} rows after ${milliseconds(spent)} ms, slowest: ${milliseconds(slowest.cpuMicros)} ms: ${oneLine(slowest.sql).slice(0, 400)}`;
+			// Dừng ngay: các câu còn lại, và các lần đo lại, có thể mất hàng giờ.
+			throw new Error(tooSlow);
+		});
 		try {
-			return succeeded(await run());
+			const result = await run();
+			// Bước đang chạy có thể đã bắt lỗi, như lúc đếm phần còn lại khi mở khóa.
+			if (tooSlow) throw new Error(tooSlow);
+			return succeeded(result);
+		} catch (error) {
+			throw tooSlow ? new Error(tooSlow) : error;
 		} finally {
 			h.client.observe(undefined);
 		}
@@ -100,6 +127,7 @@ async function measure(size: number, withPairs: boolean): Promise<Measured[]> {
 		expect(named).toEqual([
 			["students:active", 5],
 			["surveys:enabled-rules", 5],
+			["packages:changed", 5],
 		]);
 		return { ok: true };
 	});
@@ -127,7 +155,6 @@ interface Growth {
 }
 
 const growsTooFast = ({ small, large }: Growth): boolean =>
-			["packages:changed", 5],
 	large > FLOOR_MICROS && large > MAX_GROWTH * (small + CLOCK_TICK_MICROS);
 
 /** Đo lại tới khi không còn câu nào đáng ngờ, mỗi câu giữ lần nhanh nhất. */
@@ -156,6 +183,7 @@ async function growthOf(
 	return found;
 }
 
+const milliseconds = (micros: number) => (micros / 1000).toFixed(1);
 const oneLine = (sql: string): string => sql.replace(/\s+/g, " ");
 
 /** Câu ghi, gọi tên theo bảng và cột mà nó ghi; `undefined` cho câu chỉ đọc. */
@@ -194,7 +222,6 @@ test.each([true, false])(
 			);
 			expect(idle, "not exercised").toEqual(Object.keys(NEVER_WRITES));
 		}
-		const milliseconds = (micros: number) => (micros / 1000).toFixed(1);
 		expect(
 			(await growthOf(withPairs, small))
 				.filter(growsTooFast)
