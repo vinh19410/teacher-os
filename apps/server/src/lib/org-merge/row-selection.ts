@@ -35,14 +35,14 @@ function pairsJson(scope: MergeScope): string {
 }
 
 /** Hồ sơ trùng đã duyệt: ở lại, còn mọi tham chiếu chuyển sang hồ sơ đích. */
-function isReplacedStudent(studentId: SQL, scope: MergeScope): SQL {
+export function isReplacedStudent(studentId: SQL, scope: MergeScope): SQL {
 	return scope.studentPairs.length === 0
 		? NOTHING_STAYS
 		: sql`${studentId} IN (SELECT json_extract(pair.value, '$[0]') FROM json_each(${pairsJson(scope)}) pair)`;
 }
 
 /** Mã học viên sau khi gộp. */
-function studentAfterMerge(studentId: SQL, scope: MergeScope): SQL {
+export function studentAfterMerge(studentId: SQL, scope: MergeScope): SQL {
 	return scope.studentPairs.length === 0
 		? studentId
 		: sql`coalesce((SELECT json_extract(pair.value, '$[1]') FROM json_each(${pairsJson(scope)}) pair WHERE json_extract(pair.value, '$[0]') = ${studentId}), ${studentId})`;
@@ -83,7 +83,7 @@ export function movingRows(table: string, t: SQL, scope: MergeScope): SQL {
 }
 
 /** Trung tâm mà một dòng đang thuộc về; bảng không có `org_id` hỏi dòng cha. */
-function orgOf(table: string, t: SQL): SQL {
+export function orgOf(table: string, t: SQL): SQL {
 	const { action } = ruleOf(table);
 	if (action.type !== "follow") return sql`${t}.org_id`;
 	const parent = inventoryOf(table).foreignKeys[action.via];
@@ -104,6 +104,21 @@ export function rowsOfSource(
 	return sql`${columnOf(t, action.via)} IN (SELECT home.id FROM ${nameOf(parent)} home WHERE home.org_id = ${scope.sourceOrgId})`;
 }
 
+/**
+ * Dòng `id` của một bảng là của một nguồn khác đã gộp vào `targetOrgId` và chưa
+ * tách ra: nó sẽ rời trung tâm khi nguồn đó được trả lại.
+ */
+export function broughtByOtherMerge(
+	table: string,
+	id: SQL,
+	targetOrgId: string,
+	ownBatchId = "",
+): SQL {
+	return sql`EXISTS (SELECT 1 FROM org_merge_batch open_batch
+		WHERE open_batch.target_org_id = ${targetOrgId} AND open_batch.status IN ('applied', 'verified') AND open_batch.id <> ${ownBatchId}
+			AND EXISTS (SELECT 1 FROM org_merge_ledger origin WHERE origin.batch_id = open_batch.id AND origin.table_name = ${sql.raw(`'${table}'`)} AND origin.row_id = ${id} AND origin.field = 'org_id'))`;
+}
+
 /** Khóa chính dưới dạng văn bản; khóa nhiều cột thành mảng JSON. */
 export function rowIdOf(table: string, t: SQL): SQL {
 	const columns = ruleOf(table).pk.map((column) => columnOf(t, column));
@@ -111,6 +126,21 @@ export function rowIdOf(table: string, t: SQL): SQL {
 	return columns.length === 1 && only
 		? only
 		: sql`json_array(${sql.join(columns, sql`, `)})`;
+}
+
+/** Dòng có khóa chính bằng `rowId` của sổ, viết để dùng được chỉ mục khóa chính. */
+export function rowMatches(table: string, t: SQL, rowId: SQL): SQL {
+	const { pk } = ruleOf(table);
+	const [only] = pk;
+	return pk.length === 1 && only
+		? sql`${columnOf(t, only)} = ${rowId}`
+		: sql.join(
+				pk.map(
+					(column, index) =>
+						sql`${columnOf(t, column)} = json_extract(${rowId}, ${sql.raw(`'$[${index}]'`)})`,
+				),
+				sql` AND `,
+			);
 }
 
 /** Cột mà phép gộp làm thay đổi ở một bảng. */
@@ -241,6 +271,20 @@ export function referencedTable(
 		throw new Error(`${table}.${column} has no known parent table`);
 	}
 	return parent;
+}
+
+/** Mọi cột tham chiếu phải dò ở các bảng được chuyển, kèm bảng cha. */
+export function referenceProbes() {
+	return Object.keys(TABLE_RULES).flatMap((table) => {
+		const { action, references } = ruleOf(table);
+		if (action.type !== "move" && action.type !== "follow") return [];
+		return Object.entries(references ?? {}).flatMap(([column, reference]) => {
+			// Dòng đi theo cha qua cột này thì hai đầu luôn cùng phía.
+			if (action.type === "follow" && action.via === column) return [];
+			const parent = referencedTable(table, column, reference);
+			return parent ? [{ table, column, parent, reference }] : [];
+		});
+	});
 }
 
 /**

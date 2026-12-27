@@ -38,7 +38,7 @@ export type TableAction =
 export type CollisionResolution =
 	/** Thêm hậu tố vào tên ở bản chuyển sang. */
 	| "suffix"
-	/** Bỏ giá trị khóa ở bản chuyển sang; giá trị cũ nằm trong sổ. */
+	/** Bỏ (hoặc thay) giá trị khóa ở bản chuyển sang; giá trị cũ nằm trong sổ. */
 	| "clear"
 	/** Đánh dấu `library_ref` của bản chuyển sang là bản cũ, giữ cả hai. */
 	| "supersede"

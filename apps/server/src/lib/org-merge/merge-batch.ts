@@ -1,0 +1,124 @@
+import { user } from "@teacher-os/db/schema/auth";
+import {
+	type OrgMergeStatus,
+	orgMergeBatch,
+	userWriteLock,
+} from "@teacher-os/db/schema/org-merge";
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+import type { Db } from "../../app";
+import type { MergePlan } from "./apply-changes";
+import { readBankHandover } from "./bank-accounts";
+import type { MergeStatement } from "./ledger-statements";
+import type { MergeScope } from "./rules";
+
+const optionsSchema = z.object({
+	studentPairs: z.array(
+		z.object({
+			sourceStudentId: z.string().min(1),
+			targetStudentId: z.string().min(1),
+		}),
+	),
+});
+
+export interface MergeBatch {
+	id: string;
+	status: OrgMergeStatus;
+	scope: MergeScope;
+	teacherUserId: string;
+	teacherName: string;
+	createdBy: string | null;
+	appliedAt: Date | null;
+	rolledBackAt: Date | null;
+	countsJson: string;
+	/** Giáo viên đang bị khóa ghi vì chính lô này. */
+	locked: boolean;
+}
+
+export const optionsJson = (scope: MergeScope): string =>
+	JSON.stringify(optionsSchema.parse({ studentPairs: scope.studentPairs }));
+
+export async function readMergeBatch(
+	db: Db,
+	batchId: string,
+): Promise<MergeBatch | null> {
+	const [row] = await db
+		.select({
+			id: orgMergeBatch.id,
+			status: orgMergeBatch.status,
+			sourceOrgId: orgMergeBatch.sourceOrgId,
+			targetOrgId: orgMergeBatch.targetOrgId,
+			teacherUserId: orgMergeBatch.teacherUserId,
+			teacherName: user.name,
+			optionsJson: orgMergeBatch.optionsJson,
+			countsJson: orgMergeBatch.countsJson,
+			createdBy: orgMergeBatch.createdBy,
+			appliedAt: orgMergeBatch.appliedAt,
+			rolledBackAt: orgMergeBatch.rolledBackAt,
+			lockBatchId: userWriteLock.batchId,
+		})
+		.from(orgMergeBatch)
+		.innerJoin(user, eq(user.id, orgMergeBatch.teacherUserId))
+		.leftJoin(userWriteLock, eq(userWriteLock.userId, user.id))
+		.where(eq(orgMergeBatch.id, batchId))
+		.limit(1);
+	if (!row) return null;
+	const { sourceOrgId, targetOrgId, lockBatchId, optionsJson: raw } = row;
+	const { studentPairs } = optionsSchema.parse(JSON.parse(raw));
+	return {
+		id: row.id,
+		status: row.status,
+		scope: { sourceOrgId, targetOrgId, studentPairs },
+		teacherUserId: row.teacherUserId,
+		teacherName: row.teacherName,
+		createdBy: row.createdBy,
+		appliedAt: row.appliedAt,
+		rolledBackAt: row.rolledBackAt,
+		countsJson: row.countsJson,
+		locked: lockBatchId === row.id,
+	};
+}
+
+export async function planOf(
+	db: Db,
+	batch: MergeBatch,
+	now: Date,
+): Promise<MergePlan> {
+	return {
+		batchId: batch.id,
+		scope: batch.scope,
+		teacherUserId: batch.teacherUserId,
+		teacherName: batch.teacherName,
+		createdBy: batch.createdBy,
+		now,
+		bank: await readBankHandover(db, batch.scope),
+	};
+}
+
+/**
+ * Nơi duy nhất ghi dữ liệu của phép gộp và phép tách. Tất cả nằm trong một lô:
+ * hoặc chạy hết, hoặc không để lại gì. `refused` nghĩa là một điều kiện đã đổi từ
+ * lúc xem trước, hoặc cơ sở dữ liệu từ chối một khóa trùng; chưa có gì thay đổi.
+ */
+export async function runMergeStatements(
+	db: Db,
+	statements: readonly MergeStatement[],
+): Promise<"done" | "refused"> {
+	const [first, ...rest] = statements.map(({ query }) => query);
+	if (!first) return "done";
+	try {
+		await db.batch([first, ...rest]);
+		return "done";
+	} catch (err) {
+		if (isConstraintViolation(err)) return "refused";
+		throw err;
+	}
+}
+
+/** Drizzle bọc lỗi gốc của D1 trong `cause`. */
+function isConstraintViolation(err: unknown): boolean {
+	for (let e = err; e instanceof Error; e = e.cause) {
+		if (/constraint failed|SQLITE_CONSTRAINT/i.test(e.message)) return true;
+	}
+	return false;
+}

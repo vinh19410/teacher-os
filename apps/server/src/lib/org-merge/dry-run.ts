@@ -10,6 +10,7 @@ import { bankAccountFindings } from "./bank-accounts";
 import {
 	blockerCountQueries,
 	intakeFindings,
+	MAX_MOVED_ROWS,
 	type MergeEnvironment,
 	noticeCountQueries,
 	repeatedPairs,
@@ -23,7 +24,7 @@ import {
 	MOVING_TABLES,
 	movingRows,
 	referenceCountsSql,
-	referencedTable,
+	referenceProbes,
 	rowsOfSource,
 } from "./row-selection";
 import { type MergeScope, ruleOf, TABLE_RULES } from "./rules";
@@ -82,19 +83,6 @@ export function uniqueProbes() {
 	);
 }
 
-function referenceProbes() {
-	return Object.keys(TABLE_RULES).flatMap((table) => {
-		const { action, references } = ruleOf(table);
-		if (action.type !== "move" && action.type !== "follow") return [];
-		return Object.entries(references ?? {}).flatMap(([column, reference]) => {
-			// Dòng đi theo cha qua cột này thì hai đầu luôn cùng phía.
-			if (action.type === "follow" && action.via === column) return [];
-			const parent = referencedTable(table, column, reference);
-			return parent ? [{ table, column, parent, reference }] : [];
-		});
-	});
-}
-
 /**
  * Xem trước một lần gộp. Chỉ đọc, và mọi truy vấn nằm trong một lô nên các con số
  * cùng thuộc một thời điểm. Báo cáo chỉ gồm tên bảng, tên cột và số đếm: ghi vào
@@ -122,7 +110,11 @@ export async function dryRunOrgMerge(
 					referenceCountsSql(table, column, parent, reference, scope),
 				]),
 			),
-			blockers: blockerCountQueries(scope, environment.now),
+			blockers: blockerCountQueries(
+				scope,
+				environment.now,
+				environment.ownBatchId,
+			),
 			notices: noticeCountQueries(scope),
 		}),
 		intakeFindings(db, scope, environment),
@@ -175,6 +167,11 @@ export async function dryRunOrgMerge(
 					index !== "membership_org_user_uq",
 			)
 			.reduce((total, { rows }) => total + rows, 0),
+		TOO_MANY_ROWS: Math.max(
+			0,
+			[...movedRows.values()].reduce((a, b) => a + b, 0) -
+				(environment.maxMovedRows ?? MAX_MOVED_ROWS),
+		),
 		REFERENCES_LEFT_BEHIND: crossings
 			.filter(({ repointed }) => !repointed)
 			.reduce((total, { leftBehind }) => total + leftBehind, 0),

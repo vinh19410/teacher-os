@@ -110,10 +110,8 @@ describe("reasons to refuse", () => {
 				await h.addMember("helper", SOURCE, "ta");
 			},
 		],
-		[
-			"TEACHER_HAS_OTHER_MEMBERSHIPS",
-			() => h.addMember(TEACHER, TARGET, "owner"),
-		],
+		["TEACHER_HAS_OTHER_MEMBERSHIPS", () => h.addMember(TEACHER, TARGET, "ta")],
+		["TEACHER_IS_CENTER_OWNER", () => h.addMember(TEACHER, TARGET, "owner")],
 		[
 			"SOURCE_HAS_CENTER_DATA",
 			() =>
@@ -434,7 +432,10 @@ describe("duplicate keys", () => {
 		await rule(SOURCE, "org");
 		await rule(TARGET, "org");
 		expect((await dryRun()).blockers).toEqual([]);
-		expect((await dryRun()).notices.orgWideSurveyRules).toBe(1);
+		expect((await dryRun()).notices).toMatchObject({
+			orgWideSurveyRules: 0,
+			surveyRulesOnSharedForms: 1,
+		});
 
 		await rule(SOURCE, "class", "class:a");
 		await rule(TARGET, "class", "class:b");
@@ -665,6 +666,14 @@ describe("duplicate student profiles", () => {
 });
 
 describe("size of the batch", () => {
+	test("more rows than the measured limit is a reason to refuse", async () => {
+		await seedEveryTable(h.db, SOURCE, "a");
+		const report = await dryRun(undefined, { maxMovedRows: 50 });
+		expect(report.blockers).toEqual([
+			{ code: "TOO_MANY_ROWS", count: MOVING_TABLES.length - 50 },
+		]);
+	});
+
 	test("statements do not grow with rows and stay far below the D1 limits", async () => {
 		await seedEveryTable(h.db, SOURCE, "a");
 		const small = await dryRun();

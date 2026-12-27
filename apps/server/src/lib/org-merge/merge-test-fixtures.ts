@@ -2,10 +2,16 @@ import * as schema from "@teacher-os/db/schema/index";
 import { eq } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { getTableColumns } from "drizzle-orm/utils";
-import type { Db } from "../../app";
+import type { AppDeps, Db } from "../../app";
 import { createCenterHarness } from "../center-test-fixtures";
 import type { MergeEnvironment } from "./blockers";
-import { inventoryOf } from "./inventory";
+import { inventoryOf, SCHEMA_INVENTORY } from "./inventory";
+import {
+	applyOrgMerge,
+	finishOrgMerge,
+	planOrgMerge,
+	SETTLE_MS,
+} from "./merge-run";
 import {
 	FOLLOWING_TABLES,
 	MOVING_TABLES,
@@ -58,8 +64,11 @@ export async function insertRows<T extends SQLiteTable>(
  * Một giáo viên có không gian riêng gọn gàng và một trung tâm mới đã sẵn sàng:
  * gộp được ngay. Mỗi test làm hỏng đúng một điều kiện.
  */
-export async function createMergeHarness() {
-	const h = await createCenterHarness();
+export async function createMergeHarness(overrides: Partial<AppDeps> = {}) {
+	const h = await createCenterHarness({
+		teacherEmails: [`${TEACHER}@example.com`],
+		...overrides,
+	});
 	const { db } = h;
 	h.clock.now = NOW.getTime();
 	await h.addUser(TEACHER);
@@ -81,6 +90,102 @@ export async function createMergeHarness() {
 }
 
 type Values = Record<string, unknown>;
+export type Snapshot = Readonly<Record<string, readonly Values[]>>;
+
+/** Toàn bộ cơ sở dữ liệu, đọc thẳng nên giữ nguyên kiểu lưu của từng ô. */
+export async function snapshot({ client }: MergeHarness): Promise<Snapshot> {
+	const result: Record<string, Values[]> = {};
+	for (const name of SCHEMA_INVENTORY.keys()) {
+		const key = inventoryOf(name).primaryKey.join(", ");
+		const { rows } = await client.execute(
+			`SELECT * FROM "${name}" ORDER BY ${key}`,
+		);
+		result[name] = rows.map((row) => ({ ...row }));
+	}
+	return result;
+}
+
+export interface Differences {
+	/** `bảng.cột` và giá trị cũ, mới của từng dòng. */
+	changed: { cell: string; id: string; from: unknown; to: unknown }[];
+	added: Record<string, string[]>;
+	removed: Record<string, string[]>;
+}
+
+const isMergeRecord = (table: string): boolean =>
+	table.startsWith("org_merge_") || table === "user_write_lock";
+
+/** So hai bản chụp, bỏ qua các bảng ghi lại chính việc gộp. */
+export function compare(before: Snapshot, after: Snapshot): Differences {
+	const found: Differences = { changed: [], added: {}, removed: {} };
+	for (const [table, { primaryKey, columns }] of SCHEMA_INVENTORY) {
+		if (isMergeRecord(table)) continue;
+		const byId = (rows: readonly Values[] = []) =>
+			new Map(
+				rows.map((row) => [primaryKey.map((c) => row[c]).join("|"), row]),
+			);
+		const old = byId(before[table]);
+		const now = byId(after[table]);
+		const added = [...now.keys()].filter((id) => !old.has(id));
+		const removed = [...old.keys()].filter((id) => !now.has(id));
+		if (added.length > 0) found.added[table] = added;
+		if (removed.length > 0) found.removed[table] = removed;
+		for (const [id, row] of old) {
+			const next = now.get(id);
+			for (const column of next ? columns : []) {
+				if (row[column] !== next?.[column]) {
+					found.changed.push({
+						cell: `${table}.${column}`,
+						id,
+						from: row[column],
+						to: next?.[column],
+					});
+				}
+			}
+		}
+	}
+	return found;
+}
+
+/** Kết quả thành công, hoặc báo rõ lý do trong thông báo lỗi của test. */
+export function succeeded<T extends { ok: boolean }>(
+	result: T,
+): Extract<T, { ok: true }> {
+	if (!result.ok) throw new Error(JSON.stringify(result));
+	return result as Extract<T, { ok: true }>;
+}
+
+export const environmentAt = (h: MergeHarness): MergeEnvironment => ({
+	...environment,
+	now: new Date(h.clock.now),
+});
+
+/** Lập lô và chuyển dữ liệu; giáo viên còn bị khóa ghi. */
+export async function applyMerge(
+	h: MergeHarness,
+	scope: MergeScope = scopeOf(),
+): Promise<string> {
+	const { batchId } = succeeded(
+		await planOrgMerge(
+			h.db,
+			{ scope, adminUserId: "center-owner" },
+			environmentAt(h),
+		),
+	);
+	succeeded(await applyOrgMerge(h.db, batchId, environmentAt(h)));
+	return batchId;
+}
+
+/** Cả ba bước, có chờ như thật. */
+export async function merge(
+	h: MergeHarness,
+	scope: MergeScope = scopeOf(),
+): Promise<string> {
+	const batchId = await applyMerge(h, scope);
+	h.clock.now += SETTLE_MS;
+	succeeded(await finishOrgMerge(h.db, batchId, new Date(h.clock.now)));
+	return batchId;
+}
 
 /** Giá trị cần đúng định dạng để qua ràng buộc CHECK, hoặc để dòng có nghĩa. */
 const fixedValues = (tag: string): Readonly<Record<string, Values>> => ({

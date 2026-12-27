@@ -258,6 +258,7 @@ export async function createCenterHarness(overrides: Partial<AppDeps> = {}) {
 			return null;
 		},
 		apiCtxCookieName: COOKIES.apiCtxCookieName,
+		sessionCookieName: COOKIES.sessionCookieName,
 		close: () => client.close(),
 	};
 }

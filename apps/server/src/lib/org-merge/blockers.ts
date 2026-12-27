@@ -4,18 +4,31 @@ import type {
 } from "@teacher-os/api/org-merge-contracts";
 import { resolveSelfRegistrationOrgId } from "@teacher-os/auth/student-provisioning";
 import { placementTest } from "@teacher-os/db/schema/placement-test";
+import type { PromptOwnerKind } from "@teacher-os/db/schema/prompt-owner";
 import { and, eq, isNotNull, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../../app";
 import {
 	type ResolveLeadOrgDeps,
 	resolveLeadTargetOrg,
 } from "../resolve-lead-org";
-import { isPartOfMerge } from "./row-selection";
+import { privateContent } from "./private-content";
+import { broughtByOtherMerge, isPartOfMerge } from "./row-selection";
 import { type MergeScope, ruleOf, TABLE_RULES } from "./rules";
 
 export interface MergeEnvironment extends ResolveLeadOrgDeps {
 	now: Date;
+	/** Lô đang được chuẩn bị; nó không tự chặn chính nó. */
+	ownBatchId?: string;
+	/** Thay cho `MAX_MOVED_ROWS`, để test không phải tạo hàng vạn dòng. */
+	maxMovedRows?: number;
 }
+
+/**
+ * Số dòng tối đa của một lần gộp. Lô phải xong trong 30 giây của D1; con số này
+ * đặt thận trọng theo phép đo trên SQLite trong bộ nhớ và chỉ được nâng sau khi
+ * đo trên D1 thật.
+ */
+export const MAX_MOVED_ROWS = 100_000;
 
 const MINUTE_MS = 60_000;
 /** Lượt làm mở trong khoảng này được coi là đang có người làm. */
@@ -35,6 +48,7 @@ const rowsIn = (table: string, orgId: string, where?: SQL): SQL =>
 export function blockerCountQueries(
 	{ sourceOrgId, targetOrgId, studentPairs }: MergeScope,
 	now: Date,
+	ownBatchId = "",
 ): Partial<Record<OrgMergeBlockerCode, SQL>> {
 	const openSince = now.getTime() - OPEN_ATTEMPT_MS;
 	const recently = now.getTime() - RECENT_WRITE_MS;
@@ -48,11 +62,12 @@ export function blockerCountQueries(
 		SOURCE_IS_CENTER: inSource("center"),
 		SAME_ORG: sql`(SELECT ${sourceOrgId} = ${targetOrgId})`,
 		TARGET_NOT_ACTIVE_CENTER: sql`(SELECT NOT EXISTS (SELECT 1 FROM center WHERE org_id = ${targetOrgId} AND status = 'active'))`,
-		SOURCE_ALREADY_MERGING: sql`(SELECT count(*) FROM org_merge_batch WHERE source_org_id = ${sourceOrgId} AND status IN ('planned', 'applied', 'verified'))`,
+		SOURCE_ALREADY_MERGING: sql`(SELECT count(*) FROM org_merge_batch WHERE source_org_id = ${sourceOrgId} AND status IN ('planned', 'applied', 'verified') AND id <> ${ownBatchId})`,
 		// Số thành viên lệch so với một.
 		SOURCE_MEMBER_COUNT: sql`(SELECT abs(count(*) - 1) FROM membership WHERE org_id = ${sourceOrgId})`,
+		TEACHER_IS_CENTER_OWNER: sql`(SELECT count(*) FROM membership other WHERE other.org_id <> ${sourceOrgId} AND other.role = 'owner' AND other.user_id IN (SELECT own.user_id FROM membership own WHERE own.org_id = ${sourceOrgId}))`,
 		TEACHER_HAS_OTHER_MEMBERSHIPS: sql`(SELECT
-			(SELECT count(*) FROM membership other WHERE other.org_id <> ${sourceOrgId} AND other.user_id IN (SELECT own.user_id FROM membership own WHERE own.org_id = ${sourceOrgId}))
+			(SELECT count(*) FROM membership other WHERE other.org_id <> ${sourceOrgId} AND other.role <> 'owner' AND other.user_id IN (SELECT own.user_id FROM membership own WHERE own.org_id = ${sourceOrgId}))
 			+ (SELECT count(*) FROM membership_suspension ms WHERE ms.restored_at IS NULL AND ms.user_id IN (SELECT own.user_id FROM membership own WHERE own.org_id = ${sourceOrgId})))`,
 		SOURCE_HAS_CENTER_DATA: sql`(SELECT ${sql.join(
 			CENTER_ONLY_TABLES.map((table) => inSource(table)),
@@ -118,6 +133,7 @@ export function blockerCountQueries(
 				AND NOT EXISTS (
 					SELECT 1 FROM course same JOIN course_category same_group ON same_group.id = same.category_id
 					WHERE same.org_id = ${targetOrgId} AND lower(same.name) = lower(k.name) AND lower(same_group.name) = lower(g.name)
+						AND NOT ${broughtByOtherMerge("course", sql`same.id`, targetOrgId)}
 				))`,
 	};
 }
@@ -143,35 +159,41 @@ export function noticeCountQueries({
 	const inSource = (table: string, where?: SQL) =>
 		rowsIn(table, sourceOrgId, where);
 	const t = sql.raw("t");
-	const own = (table: string) =>
-		inSource(table, isPartOfMerge(table, t, { sourceOrgId }));
-	const authored = (table: string) =>
+	const own = (table: string, where?: SQL) =>
 		inSource(
 			table,
-			sql`t.library_ref IS NULL AND ${isPartOfMerge(table, t, { sourceOrgId })}`,
+			sql`${isPartOfMerge(table, t, { sourceOrgId })}${where ? sql` AND ${where}` : sql``}`,
 		);
+	const owned = (kind: PromptOwnerKind) =>
+		sql`(SELECT count(*) ${privateContent(kind, { sourceOrgId })})`;
+	const onSharedForm = sql`EXISTS (SELECT 1 FROM feedback_form f WHERE f.id = t.form_id AND f.org_id IS NULL)`;
 	return {
-		idleAttempts: inSource(
-			"quiz_attempt",
-			sql`t.status = 'in_progress' AND ${isPartOfMerge("quiz_attempt", t, { sourceOrgId })}`,
-		),
+		idleAttempts: own("quiz_attempt", sql`t.status = 'in_progress'`),
 		orgWideHolidays: inSource("organization_holiday", sql`t.scope = 'org'`),
 		orgWideSurveyRules: inSource(
 			"feedback_trigger_rule",
-			sql`t.scope = 'org' AND t.enabled = 1`,
+			sql`t.scope = 'org' AND t.enabled = 1 AND NOT ${onSharedForm}`,
+		),
+		surveyRulesOnSharedForms: inSource(
+			"feedback_trigger_rule",
+			sql`t.enabled = 1 AND ${onSharedForm}`,
 		),
 		orgEvents: inSource("org_event"),
-		studyPacks: inSource("study_pack"),
-		syllabusTemplates: inSource("syllabus", sql`t.class_id IS NULL`),
-		sharedVocabDecks: inSource("vocab_deck", sql`t.class_id IS NULL`),
+		comments: own("comment_bank"),
+		messageTemplates: own("message_template"),
+		courses: own("course"),
 		activeMcpTokens: inSource("mcp_token", sql`t.revoked_at IS NULL`),
 		targetNotSeeded: sql`(SELECT count(*) FROM (SELECT 1) WHERE
 			NOT EXISTS (SELECT 1 FROM credit_wallet WHERE org_id = ${targetOrgId})
 			OR NOT EXISTS (SELECT 1 FROM course_catalog_seed WHERE org_id = ${targetOrgId})
 			OR NOT EXISTS (SELECT 1 FROM message_template_seed WHERE org_id = ${targetOrgId}))`,
-		privatePrompts: authored("assignment_prompt"),
-		privateTests: authored("assignment_test"),
-		privateMaterials: own("material"),
+		monthlyCreditPlan: inSource("credit_wallet", sql`t.plan_kind = 'monthly'`),
+		privatePrompts: owned("prompt"),
+		privateTests: owned("test"),
+		privateMaterials: owned("material"),
+		privateStudyPacks: owned("study_pack"),
+		privateSyllabusTemplates: owned("syllabus"),
+		privateVocabDecks: owned("vocab_deck"),
 	};
 }
 

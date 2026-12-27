@@ -24,9 +24,12 @@ function currentAccount(link: BankLink | undefined): string {
 }
 
 function pastAccounts(link: BankLink | undefined): string[] {
-	if (!link) return [];
+	return link ? parseAccounts(link.pastBankAccountXids) : [];
+}
+
+function parseAccounts(raw: string): string[] {
 	try {
-		const parsed: unknown = JSON.parse(link.pastBankAccountXids);
+		const parsed: unknown = JSON.parse(raw);
 		return Array.isArray(parsed)
 			? parsed.filter((x) => typeof x === "string").map(normalize)
 			: [];
@@ -35,10 +38,66 @@ function pastAccounts(link: BankLink | undefined): string[] {
 	}
 }
 
-/** Số tài khoản một nơi đang hoặc từng dùng. */
+/** Số tài khoản một nơi đang hoặc từng dùng, đã chuẩn hóa. */
 function knownAccounts(link: BankLink | undefined): Set<string> {
 	const written = link ? normalize(link.accountNumber) : "";
 	return new Set([written, ...pastAccounts(link)].filter(Boolean));
+}
+
+async function readLinks(db: Db): Promise<BankLink[]> {
+	return db
+		.select({
+			orgId: orgBankLink.orgId,
+			status: orgBankLink.status,
+			accountNumber: orgBankLink.accountNumber,
+			vaCode: orgBankLink.vaCode,
+			pastBankAccountXids: orgBankLink.pastBankAccountXids,
+			lastReconciledAt: orgBankLink.lastReconciledAt,
+		})
+		.from(orgBankLink);
+}
+
+/** Đổi danh sách tài khoản khi gộp, tính sẵn để ghi trong lô. */
+export interface BankHandover {
+	/** Danh sách "tài khoản trước đây" mới của trung tâm đích. */
+	targetPastAfter: string;
+	/** Dòng liên kết đã đọc; lô ghi bị hủy nếu chúng đổi trước khi ghi. */
+	read: readonly BankLink[];
+}
+
+/**
+ * Số tài khoản cũ của giáo viên chuyển sang danh sách của trung tâm đích, để tiền
+ * chuyển theo mã QR cũ vẫn về đúng hóa đơn. Số mà đích đang liên kết thì không cần
+ * thêm: webhook tìm liên kết đang dùng trước.
+ */
+export async function readBankHandover(
+	db: Db,
+	scope: MergeScope,
+): Promise<BankHandover> {
+	const links = await readLinks(db);
+	const source = links.find((link) => link.orgId === scope.sourceOrgId);
+	const target = links.find((link) => link.orgId === scope.targetOrgId);
+	const targetAccount = currentAccount(target);
+	const added = [...knownAccounts(source)].filter(
+		(account) => account !== targetAccount,
+	);
+	return {
+		targetPastAfter: JSON.stringify([
+			...new Set([...pastAccounts(target), ...added]),
+		]),
+		read: [source, target].filter((link) => link !== undefined),
+	};
+}
+
+/** Danh sách của trung tâm đích sau khi trả các số mà lần gộp đã thêm. */
+export function withoutAddedAccounts(
+	current: string,
+	before: string,
+	after: string,
+): string {
+	const kept = new Set(parseAccounts(before));
+	const added = new Set(parseAccounts(after).filter((acc) => !kept.has(acc)));
+	return JSON.stringify(parseAccounts(current).filter((a) => !added.has(a)));
 }
 
 /**
@@ -55,16 +114,7 @@ export async function bankAccountFindings(
 	blockers: Partial<Record<OrgMergeBlockerCode, number>>;
 	sameAccountAsTarget: number;
 }> {
-	const links: BankLink[] = await db
-		.select({
-			orgId: orgBankLink.orgId,
-			status: orgBankLink.status,
-			accountNumber: orgBankLink.accountNumber,
-			vaCode: orgBankLink.vaCode,
-			pastBankAccountXids: orgBankLink.pastBankAccountXids,
-			lastReconciledAt: orgBankLink.lastReconciledAt,
-		})
-		.from(orgBankLink);
+	const links = await readLinks(db);
 	const source = links.find((link) => link.orgId === scope.sourceOrgId);
 	const target = links.find((link) => link.orgId === scope.targetOrgId);
 	const others = links.filter((link) => link !== source && link !== target);

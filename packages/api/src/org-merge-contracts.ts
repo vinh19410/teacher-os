@@ -14,6 +14,8 @@ export const ORG_MERGE_BLOCKER_MESSAGES = {
 		"Giáo viên này đã có một lần gộp chưa hoàn tác hoặc chưa hủy.",
 	SOURCE_MEMBER_COUNT:
 		"Không gian riêng phải có đúng một thành viên là chính giáo viên đó.",
+	TEACHER_IS_CENTER_OWNER:
+		"Tài khoản này là chủ một trung tâm nên không gộp được dữ liệu dạy học của chính nó. Chủ trung tâm phải dùng một tài khoản khác với tài khoản đang có lớp và học viên.",
 	TEACHER_HAS_OTHER_MEMBERSHIPS:
 		"Giáo viên còn là thành viên của nơi khác, hoặc đang bị ngưng.",
 	SOURCE_HAS_CENTER_DATA:
@@ -45,6 +47,8 @@ export const ORG_MERGE_BLOCKER_MESSAGES = {
 	UNIQUE_KEYS_COLLIDE: "Còn dữ liệu trùng khóa mà công cụ không tự xử lý được.",
 	REFERENCES_LEFT_BEHIND:
 		"Còn dữ liệu được chuyển đi đang trỏ tới dòng phải ở lại.",
+	TOO_MANY_ROWS:
+		"Dữ liệu của giáo viên này lớn hơn mức đã được đo là chạy trọn trong một lần. Cần đo lại trước khi nâng giới hạn.",
 	DEFAULT_COURSE_WITHOUT_MATCH:
 		"Có bài kiểm tra đầu vào xếp vào khóa mặc định mà trung tâm đích chưa có khóa cùng tên.",
 } as const;
@@ -68,14 +72,22 @@ export const orgMergeNoticesSchema = z
 		idleAttempts: count,
 		/** Kỳ nghỉ toàn trung tâm sẽ thành kỳ nghỉ của các lớp được chuyển. */
 		orgWideHolidays: count,
-		/** Quy tắc khảo sát đang bật cho mọi lớp của giáo viên này. */
+		/**
+		 * Quy tắc khảo sát đang bật cho mọi lớp của giáo viên này, sẽ được thay
+		 * bằng một quy tắc cho mỗi lớp được chuyển. Lớp tạo sau đó không có quy tắc.
+		 */
 		orgWideSurveyRules: count,
-		/** Sự kiện không gắn với lớp nào. */
+		/**
+		 * Quy tắc đang bật trên biểu mẫu dùng chung của nền tảng: trung tâm không tự
+		 * gửi các biểu mẫu này cho tới khi chủ trung tâm sao chép chúng.
+		 */
+		surveyRulesOnSharedForms: count,
+		/** Sự kiện lịch không gắn với lớp nào; chuyển sang và cả trung tâm cùng thấy. */
 		orgEvents: count,
-		/** Bộ đề, giáo trình mẫu và bộ từ sẽ thành kho chung của trung tâm. */
-		studyPacks: count,
-		syllabusTemplates: count,
-		sharedVocabDecks: count,
+		/** Nhận xét mẫu, mẫu tin nhắn và khóa học thành của chung trung tâm. */
+		comments: count,
+		messageTemplates: count,
+		courses: count,
 		/** Token truy cập còn hiệu lực sẽ bị thu hồi. */
 		activeMcpTokens: count,
 		/** Lời mời học viên trùng ở cả hai nơi; bản ở nguồn sẽ bị hủy. */
@@ -84,10 +96,15 @@ export const orgMergeNoticesSchema = z
 		sameBankAccountAsTarget: count,
 		/** Trung tâm đích chưa mở lần nào nên thiếu ví hoặc danh mục mặc định. */
 		targetNotSeeded: count,
-		/** Đề, bài test và tài liệu sẽ được đánh dấu là nội dung riêng. */
+		/** Gói credit theo tháng của nguồn không chuyển sang; chỉ số dư chuyển. */
+		monthlyCreditPlan: count,
+		/** Học liệu được đánh dấu là của riêng giáo viên. */
 		privatePrompts: count,
 		privateTests: count,
 		privateMaterials: count,
+		privateStudyPacks: count,
+		privateSyllabusTemplates: count,
+		privateVocabDecks: count,
 	})
 	.strict();
 export type OrgMergeNotices = z.infer<typeof orgMergeNoticesSchema>;
