@@ -220,6 +220,7 @@ test.describe("Unified LMS Domain E2E", () => {
 				name: "Học Viên Hợp Nhất",
 				email: studentEmail,
 				onboarded: true,
+				placementPromptDismissed: true,
 			});
 			await createAccountViaApi({
 				name: "Học Viên Hợp Nhất",
@@ -361,6 +362,7 @@ test.describe("Unified LMS Domain E2E", () => {
 				name: "Học Viên Cross Role",
 				email: studentEmail,
 				onboarded: true,
+				placementPromptDismissed: true,
 			});
 			await createAccountViaApi({
 				name: "Học Viên Cross Role",
@@ -472,6 +474,7 @@ test.describe("Unified LMS Domain E2E", () => {
 				name: "Học Viên Notice",
 				email: studentEmail,
 				onboarded: true,
+				placementPromptDismissed: true,
 			});
 			await createAccountViaApi({
 				name: "Học Viên Notice",
@@ -564,6 +567,7 @@ test.describe("Unified LMS Domain E2E", () => {
 				name: "Học Viên ReturnUrl",
 				email: studentEmail,
 				onboarded: true,
+				placementPromptDismissed: true,
 			});
 			await createAccountViaApi({
 				name: "Học Viên ReturnUrl",
@@ -673,6 +677,7 @@ test.describe("Unified LMS Domain E2E", () => {
 				name: "HV Signout",
 				email: studentEmail,
 				onboarded: true,
+				placementPromptDismissed: true,
 			});
 			await createAccountViaApi({
 				name: "HV Signout",
