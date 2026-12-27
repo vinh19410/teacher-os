@@ -25,6 +25,7 @@ import {
 	GRADING_AUTOSAVE_BACKUP_TTL_MS,
 	GRADING_AUTOSAVE_DEBOUNCE_MS,
 	GRADING_AUTOSAVE_STORAGE_PREFIX,
+	GRADING_AUTOSAVE_WRITE_LOCKED_RETRY_MS,
 	pruneExpiredGradingBackups,
 	readGradingBackup,
 	type SaveDraftResult,
@@ -252,6 +253,50 @@ describe("useGradingAutoSave (#1181)", () => {
 		expect(saveDraft).toHaveBeenCalledTimes(4);
 		expect(result.current.status).toBe("saved");
 		expect(result.current.currentVersion).toBe(1);
+	});
+
+	it("keeps the draft and retries every minute until a locked account is writable again", async () => {
+		vi.useFakeTimers();
+		let locked = true;
+		const saveDraft = vi.fn(
+			async (_data: SampleDraft, version: number): Promise<SaveDraftResult> => {
+				if (locked) throw new HttpError(423, "locked");
+				return { version: version + 1 };
+			},
+		);
+		const storageKey = "attempt:locked-1";
+		const { result } = renderHook(() =>
+			useGradingAutoSave<SampleDraft>({
+				storageKey,
+				enabled: true,
+				serverVersion: 0,
+				saveDraft,
+			}),
+		);
+		const draft = { score: 7, note: "Viết tốt" };
+		act(() => result.current.scheduleSave(draft));
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(GRADING_AUTOSAVE_DEBOUNCE_MS);
+		});
+		// Lâu hơn hẳn số lượt thử lại của lỗi mạng.
+		for (let minute = 0; minute < 6; minute += 1) {
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(
+					GRADING_AUTOSAVE_WRITE_LOCKED_RETRY_MS,
+				);
+			});
+		}
+		expect(saveDraft).toHaveBeenCalledTimes(7);
+		expect(result.current.status).toBe("error");
+		expect(readGradingBackup<SampleDraft>(storageKey)?.data).toEqual(draft);
+
+		locked = false;
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(GRADING_AUTOSAVE_WRITE_LOCKED_RETRY_MS);
+		});
+		expect(saveDraft).toHaveBeenLastCalledWith(draft, 0);
+		expect(result.current.status).toBe("saved");
+		expect(readGradingBackup<SampleDraft>(storageKey)).toBeNull();
 	});
 
 	it("surfaces newer localStorage backup (TTL 7d) without silently overwriting, prunes expired entries, and supports restore/dismiss", () => {

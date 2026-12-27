@@ -13,6 +13,7 @@ import { type HttpError, isHttpError } from "@/lib/kernel-load-state";
 import { privatePromptsMessage } from "@/lib/private-prompts-error";
 import type { KernelAction } from "./data-actions";
 import type { KernelCommandResult } from "./repos/kernel";
+import { WRITE_LOCKED_CODE, WRITE_LOCKED_MESSAGE } from "./write-lock";
 
 const GENERIC_FAILURE_MESSAGE =
 	"Không lưu được — dữ liệu chưa được ghi lên máy chủ. Vui lòng kiểm tra và thử lại.";
@@ -50,6 +51,8 @@ export function kernelFailureMessage(error: unknown): string {
 			return "Lớp đã đến ngày khai giảng hoặc đã có buổi học thực tế nên không sửa được lịch học hoặc số buổi. Dữ liệu lớp đã được tải lại.";
 		case CLASS_ERROR_CODES.START_DATE_LOCKED:
 			return "Lớp đã bắt đầu học hoặc lịch không hỗ trợ dời tự động nên không sửa được ngày khai giảng. Dữ liệu lớp đã được tải lại.";
+		case WRITE_LOCKED_CODE:
+			return WRITE_LOCKED_MESSAGE;
 		case CLASS_SCOPE_FORBIDDEN_CODE:
 			return CONTENT_FORBIDDEN_MESSAGE;
 		case CLASS_ERROR_CODES.CLASS_PAUSED:
