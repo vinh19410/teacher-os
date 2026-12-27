@@ -244,7 +244,12 @@ function conversion(
 		// Tên và khóa trùng nhường chỗ trước, để khóa duy nhất không từ chối việc
 		// đổi mã.
 		...[...cells.values()].map(({ table, field }) =>
-			writeCells(db, batchId, { table, field }, sourceRowsOnly(table, plan)),
+			writeCells(
+				db,
+				batchId,
+				{ table, field },
+				sourceRowsOnly({ table, field }, plan),
+			),
 		),
 		...MOVING_TABLES.map((table) => {
 			const t = tableName(table);
@@ -258,9 +263,16 @@ function conversion(
 	];
 }
 
-/** Bảng được chuyển: chỉ sửa dòng còn ở nguồn, không đụng dòng đã sang đích. */
-function sourceRowsOnly(table: string, plan: MergePlan): { where?: SQL } {
-	return MOVING_TABLES.includes(table)
+/**
+ * Bảng được chuyển: chỉ sửa dòng còn ở nguồn, không đụng dòng đã sang đích. Riêng
+ * khóa thư viện của bộ đề đã sang đích vẫn phải nhường khi đề riêng tới muộn.
+ */
+function sourceRowsOnly(
+	{ table, field }: { table: string; field: string },
+	plan: MergePlan,
+): { where?: SQL } {
+	return MOVING_TABLES.includes(table) &&
+		!(table === "assignment_test" && field === "library_ref")
 		? { where: sql`${tableName(table)}.org_id = ${plan.scope.sourceOrgId}` }
 		: {};
 }

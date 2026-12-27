@@ -103,6 +103,11 @@ export const orgMergeNoticesSchema = z
 		/** Học liệu được đánh dấu là của riêng giáo viên. */
 		privatePrompts: count,
 		privateTests: count,
+		/**
+		 * Bản sao bộ đề thư viện mà giáo viên đã thay phần bằng đề của mình; đã tính
+		 * trong `privateTests`. Trung tâm nhận bản sạch của thư viện.
+		 */
+		libraryTestsWithOwnPrompts: count,
 		privateMaterials: count,
 		privateStudyPacks: count,
 		privateSyllabusTemplates: count,

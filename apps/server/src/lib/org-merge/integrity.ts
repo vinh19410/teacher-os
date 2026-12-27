@@ -2,9 +2,10 @@ import { orgMergeBatch } from "@teacher-os/db/schema/org-merge";
 import { type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../../app";
+import { isBankTestSql, privateIds } from "../access/class-scope";
 import type { FoundDifference } from "./differences";
 import { inventoryOf } from "./inventory";
-import { type MergeStatement, tableName } from "./ledger-statements";
+import { inLedger, type MergeStatement, tableName } from "./ledger-statements";
 import { PRIVATE_KINDS, privateTable } from "./private-content";
 import {
 	FOLLOWING_TABLES,
@@ -290,6 +291,23 @@ export function compareMetrics(
 			},
 		];
 	});
+}
+
+/**
+ * Bộ đề kho chung có chứa đề riêng, do lần gộp này mang tới. Kho chung ai cũng đọc
+ * được nên đề đó sẽ lộ ra, còn người soạn thì mất quyền với chính đề của mình.
+ */
+export function exposedPrompts({ batchId, scope }: IntegrityScope): {
+	test: SQL;
+} {
+	const org = scope.targetOrgId;
+	return {
+		test: sql`(SELECT count(DISTINCT part.test_id) FROM assignment_test_part part
+			JOIN assignment_test item ON item.id = part.test_id
+			WHERE part.prompt_id IN ${privateIds(org, "prompt")}
+				AND item.org_id = ${org} AND ${isBankTestSql(org, sql`item.id`)}
+				AND (${inLedger(batchId, "assignment_test", sql`item.id`, "org_id")} OR ${inLedger(batchId, "assignment_prompt", sql`part.prompt_id`, "org_id")}))`,
+	};
 }
 
 /** Nội dung riêng đã mất dấu chủ sở hữu, nên cả trung tâm sẽ thấy. */

@@ -4,7 +4,12 @@ import { z } from "zod";
 import type { Db } from "../../app";
 import { readBankHandover } from "./bank-accounts";
 import { type FoundDifference, type Settlement, settle } from "./differences";
-import { compareMetrics, metricsOf, unownedContent } from "./integrity";
+import {
+	compareMetrics,
+	exposedPrompts,
+	metricsOf,
+	unownedContent,
+} from "./integrity";
 import { inLedger, tableName } from "./ledger-statements";
 import type { MergeBatch } from "./merge-batch";
 import { readScalars, type ScalarQueries } from "./read-scalars";
@@ -113,6 +118,7 @@ export async function verifyMerged(
 				AND NOT EXISTS (SELECT 1 FROM class_teacher_assignment a WHERE a.class_id = c.id AND a.user_id = ${batch.teacherUserId}))`,
 		},
 		unowned: unownedContent(input),
+		exposed: { ...exposedPrompts(input) },
 		bank: {
 			// Liên kết ở nơi cũ phải rỗng, và số tài khoản cũ phải có ở trung tâm: thiếu
 			// một trong hai thì tiền vào không biết thuộc về ai.
@@ -140,6 +146,7 @@ export async function verifyMerged(
 		["points-back", values.pointsBack],
 		["people", values.people],
 		["unowned", values.unowned],
+		["exposed", values.exposed],
 		["bank", values.bank],
 	];
 	const settlement = await settle(

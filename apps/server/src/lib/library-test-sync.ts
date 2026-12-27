@@ -13,6 +13,7 @@ import type { Db } from "../app";
 import {
 	D1_IN_ARRAY_CHUNK,
 	materializePrompts,
+	SUPERSEDED_LIBRARY_REF_MARKER,
 	studyPackSourceKey,
 } from "./study-pack-clone";
 
@@ -74,6 +75,8 @@ export async function syncLibraryTestsToOrg(
 			(row) =>
 				row.status === "ready" &&
 				row.libraryRef !== null &&
+				// Bản đã nhường khóa là của riêng người soạn, không theo thư viện nữa.
+				!row.libraryRef.includes(SUPERSEDED_LIBRARY_REF_MARKER) &&
 				!readyIds.includes(row.libraryRef),
 		)
 		.map((row) => row.id);

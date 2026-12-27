@@ -237,6 +237,7 @@ export function noticeCountQueries({
 		monthlyCreditPlan: inSource("credit_wallet", sql`t.plan_kind = 'monthly'`),
 		privatePrompts: owned("prompt"),
 		privateTests: owned("test"),
+		libraryTestsWithOwnPrompts: sql`(SELECT count(*) ${privateContent("test", { sourceOrgId })} AND item.library_ref IS NOT NULL)`,
 		privateMaterials: owned("material"),
 		privateStudyPacks: owned("study_pack"),
 		privateSyllabusTemplates: owned("syllabus"),

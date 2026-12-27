@@ -1,9 +1,14 @@
 import { normalizeVocabGroupName } from "@teacher-os/api/contracts";
 import { CLASS_SCOPED_ROLE } from "@teacher-os/auth/role";
 import { type SQL, sql } from "drizzle-orm";
+import { SUPERSEDED_LIBRARY_REF_MARKER } from "../study-pack-clone";
 import type { BankHandover } from "./bank-accounts";
 import { type CellChange, inLedger, tableName } from "./ledger-statements";
-import { PRIVATE_KINDS, privateContent } from "./private-content";
+import {
+	holdsOwnPrompt,
+	PRIVATE_KINDS,
+	privateContent,
+} from "./private-content";
 import {
 	broughtByOtherMerge,
 	FOLLOWING_TABLES,
@@ -149,6 +154,25 @@ const IDEMPOTENT_ROWS = [
 ] as const;
 
 const LIBRARY_COPIES = ["assignment_prompt", "assignment_test"] as const;
+const TEST = "assignment_test";
+
+/**
+ * Bộ đề đã sang trung tâm từ lượt trước. Lệnh ghép đề đang chạy dở lúc gộp vẫn có
+ * thể gắn đề riêng vào nó, và khi đó cả trung tâm đọc được đề ấy.
+ */
+const movedEarlier = (row: SQL, plan: MergePlan): SQL | undefined =>
+	plan.late
+		? sql`(${row}.org_id = ${plan.scope.targetOrgId} AND ${row}.library_ref IS NOT NULL AND ${inLedger(plan.batchId, TEST, sql`${row}.id`, "org_id")})`
+		: undefined;
+
+/** Bản sao bộ đề thư viện mà giáo viên đã thay ít nhất một phần bằng đề của mình. */
+const ownLibraryTests = (plan: MergePlan): SQL => {
+	const earlier = movedEarlier(t(TEST), plan);
+	const included = moving(TEST, plan);
+	return sql`(${earlier ? sql`(${included} OR ${earlier})` : included}
+		AND instr(${col(TEST, "library_ref")}, ${SUPERSEDED_LIBRARY_REF_MARKER}) = 0
+		AND ${holdsOwnPrompt(col(TEST, "id"), plan.scope)})`;
+};
 
 /** Khóa của bản chuyển sang nhường chỗ cho dòng đã có ở đích. */
 function yieldedKeyChanges(plan: MergePlan): CellChange[] {
@@ -166,15 +190,19 @@ function yieldedKeyChanges(plan: MergePlan): CellChange[] {
 			(table): CellChange => ({
 				table,
 				field: "library_ref",
-				rows: sameKey(table, "library_ref"),
+				// Bộ đề có đề riêng cũng nhường khóa, để trung tâm nhận bản sạch của thư viện.
+				rows:
+					table === TEST
+						? sql`(${sameKey(table, "library_ref")} OR ${ownLibraryTests(plan)})`
+						: sameKey(table, "library_ref"),
 				value: sql`${col(table, "library_ref")} || '@superseded:' || ${col(table, "id")}`,
 			}),
 		),
 		// Bản cũ của bài test thư viện không được mở cho học viên tự luyện nữa.
 		{
-			table: "assignment_test",
+			table: TEST,
 			field: "status",
-			rows: sameKey("assignment_test", "library_ref"),
+			rows: sameKey(TEST, "library_ref"),
 			value: sql`'draft'`,
 		},
 		// Cột này bắt buộc có giá trị; mã dòng là giá trị chắc chắn không trùng.
@@ -572,7 +600,7 @@ export function rowInserts(plan: MergePlan): RowInsert[] {
 					sql`NULL`,
 					now,
 				],
-				from: sql`${privateContent(kind, plan.scope)} AND NOT EXISTS (
+				from: sql`${privateContent(kind, plan.scope, kind === "test" ? movedEarlier(sql.raw("item"), plan) : undefined)} AND NOT EXISTS (
 					SELECT 1 FROM prompt_owner o WHERE o.kind = ${sql.raw(`'${kind}'`)} AND o.item_id = item.id
 				)`,
 			}),
