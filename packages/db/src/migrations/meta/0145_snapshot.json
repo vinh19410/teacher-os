@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "df3339a6-1474-4415-823c-39e30a55bbd9",
+  "id": "1478f841-9907-4b98-aebd-623ff55f49e2",
   "prevId": "35739356-c38d-4d64-abd9-ddb11bbd2ff0",
   "tables": {
     "ai_grading_draft": {
@@ -7745,6 +7745,34 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "last_failure_json": {
+          "name": "last_failure_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "released_at": {
+          "name": "released_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "released_by": {
+          "name": "released_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "release_json": {
+          "name": "release_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -7811,6 +7839,19 @@
           "tableTo": "user",
           "columnsFrom": [
             "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "org_merge_batch_released_by_user_id_fk": {
+          "name": "org_merge_batch_released_by_user_id_fk",
+          "tableFrom": "org_merge_batch",
+          "tableTo": "user",
+          "columnsFrom": [
+            "released_by"
           ],
           "columnsTo": [
             "id"

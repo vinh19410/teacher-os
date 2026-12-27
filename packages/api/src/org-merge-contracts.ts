@@ -26,6 +26,8 @@ export const ORG_MERGE_BLOCKER_MESSAGES = {
 		"Học viên tự đăng ký vẫn đang được xếp vào không gian riêng này. Hãy đặt trung tâm đích làm nơi nhận mặc định.",
 	TARGET_PLACEMENT_TEST_MISSING:
 		"Trung tâm đích chưa phát hành bài kiểm tra đầu vào, trong khi website đang dùng bài của giáo viên này.",
+	RELEASED_MERGE_UNVERIFIED:
+		"Giáo viên này hoặc trung tâm này có một lần gộp hay hoàn tác đã mở khóa mà chưa đối chiếu. Khóa lại và đối chiếu xong lần đó trước.",
 	TARGET_BANK_NOT_LINKED: "Trung tâm đích chưa liên kết tài khoản ngân hàng.",
 	BANK_ACCOUNT_SHARED:
 		"Số tài khoản của giáo viên này cũng xuất hiện ở một nơi khác, nên không biết tiền vào thuộc về ai.",
@@ -232,8 +234,21 @@ export const orgMergeUndoReportSchema = z.object({
 	openInvoices: count,
 	/** Dòng dùng chung tạo sau khi gộp, theo bảng; chúng ở lại trung tâm. */
 	staysInCenter: z.array(z.object({ table: z.string(), rows: count })),
+	/**
+	 * Khối lượng của lô hoàn tác đo lại lúc này, cùng đơn vị với `cost.takeBackLoad`.
+	 * Lớn hơn `maxTakeBackLoad` thì cảnh báo bằng `ORG_MERGE_LOAD_WARNING`, không chặn.
+	 */
+	takeBackLoad: count,
+	maxTakeBackLoad: count,
 });
 export type OrgMergeUndoReport = z.infer<typeof orgMergeUndoReportSchema>;
+
+/**
+ * Vẫn hoàn tác được: lô chạy quá lâu thì cơ sở dữ liệu bỏ cả lô, không đổi gì, còn
+ * từ chối trước thì mất luôn đường quay lại.
+ */
+export const ORG_MERGE_LOAD_WARNING =
+	"Trung tâm đã lớn lên từ khi gộp, nên lần hoàn tác này nặng hơn mức đã được đo. Nó có thể bị dừng vì quá thời gian; khi đó chưa có gì thay đổi. Nên chọn giờ vắng.";
 
 /**
  * API của màn hình gộp, dưới `/api/admin/org-merge`, chỉ dành cho super admin. Mô
@@ -256,7 +271,7 @@ export const orgMergeDryRunRequestSchema = z
 	.strict();
 export type OrgMergeDryRunRequest = z.input<typeof orgMergeDryRunRequestSchema>;
 
-/** Body của `apply`, `cancel` và `undo-check`. */
+/** Body của `apply`, `cancel`, `undo-check` và `resume`. */
 export const orgMergeBatchRequestSchema = z.object({ batchId: id }).strict();
 export type OrgMergeBatchRequest = z.infer<typeof orgMergeBatchRequestSchema>;
 
@@ -286,6 +301,24 @@ export const orgMergeUndoRequestSchema = z
 	.strict();
 export type OrgMergeUndoRequest = z.infer<typeof orgMergeUndoRequestSchema>;
 
+/** Lý do mở khóa mà chưa đối chiếu, để người làm tiếp hiểu. Không vào log. */
+export const ORG_MERGE_RELEASE_REASON_MIN = 10;
+export const ORG_MERGE_RELEASE_REASON_MAX = 500;
+
+export const orgMergeReleaseRequestSchema = z
+	.object({
+		batchId: id,
+		reason: z
+			.string()
+			.trim()
+			.min(ORG_MERGE_RELEASE_REASON_MIN)
+			.max(ORG_MERGE_RELEASE_REASON_MAX),
+	})
+	.strict();
+export type OrgMergeReleaseRequest = z.infer<
+	typeof orgMergeReleaseRequestSchema
+>;
+
 /**
  * - `checked`: đã xem trước, gộp được ngay. `check-expired`: phải xem trước lại.
  * - `interrupted`: đang chạy, hoặc đã dừng trước khi chuyển dữ liệu; gọi `apply`
@@ -294,6 +327,8 @@ export type OrgMergeUndoRequest = z.infer<typeof orgMergeUndoRequestSchema>;
  * - `merged`: xong, giáo viên đã được mở khóa.
  * - `undo-interrupted`: đang chạy, hoặc hoàn tác đã dừng trước khi trả dữ liệu.
  * - `undo-settling`, `undo-to-verify`, `undone`: như trên, cho phần hoàn tác.
+ * - `released`, `undo-released`: dữ liệu đã chuyển, giáo viên đã được mở khóa mà
+ *   **chưa đối chiếu**. Gọi `resume` để khóa lại, chờ, rồi `finish`.
  */
 export const ORG_MERGE_PHASES = [
 	"checked",
@@ -306,6 +341,8 @@ export const ORG_MERGE_PHASES = [
 	"undo-settling",
 	"undo-to-verify",
 	"undone",
+	"released",
+	"undo-released",
 	"cancelled",
 ] as const;
 export type OrgMergePhase = (typeof ORG_MERGE_PHASES)[number];
@@ -316,7 +353,9 @@ export type OrgMergeAction =
 	| "finish"
 	| "cancel"
 	| "undo-check"
-	| "undo";
+	| "undo"
+	| "release"
+	| "resume";
 
 export interface OrgMergeState {
 	batchId: string;
@@ -339,6 +378,26 @@ export interface OrgMergeState {
 	appliedAt: string | null;
 	verifiedAt: string | null;
 	rolledBackAt: string | null;
+	/** Chỉ có khi `phase` là `released` hoặc `undo-released`. */
+	release: OrgMergeRelease | null;
+}
+
+export interface OrgMergeRelease {
+	releasedAt: string;
+	/** Tên super admin đã mở khóa; `null` khi tài khoản không còn. */
+	releasedBy: string | null;
+	reason: string;
+	/** Lần chạy hỏng gần nhất trước khi mở khóa; `null` khi chưa chạy hỏng lần nào. */
+	lastFailure: {
+		step: "finish" | "undo";
+		code: OrgMergeStepErrorCode;
+		at: string;
+	} | null;
+	/**
+	 * Số dòng chưa về đúng nơi, theo bảng, lúc mở khóa. `null` là không đo được, không
+	 * phải là không còn dòng nào.
+	 */
+	rowsLeft: { table: string; rows: number }[] | null;
 }
 
 export interface OrgMergeSource {

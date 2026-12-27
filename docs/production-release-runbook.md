@@ -438,7 +438,8 @@ git checkout "$newest" -- .github/workflows/deploy.yml scripts/check-open-org-me
 Do this before the `git commit` above. If the older tree needs its own version of
 `deploy.yml`, keep that one and add only the check step. A `workflow_dispatch`
 run on an old commit uses the old workflow **without** the check: look at the
-merge list yourself first.
+merge list yourself first. A merge or take-back that was released without its
+check also counts as open.
 
 The check only sees a deploy that runs this version of the workflows. It does not
 see a run of an older workflow file, a rollback or an upload in the Cloudflare
@@ -552,8 +553,9 @@ the `actions` that work now. No other merge can start in the meantime.
 | `undo-interrupted` | taking back is running, or died before changing data | wait one minute and reload; then `cancel` (the merge stays), or `undo-check` and `undo` |
 | `undo-settling`, `undo-to-verify` | data returned, not checked yet | `finish` after `continueAt` |
 
-`cancel` works only while no data has changed, so it needs no verification. Every
-other way out passes the check. If `finish` answers `VERIFICATION_FAILED`, its
+`cancel` works only while no data has changed, so it needs no verification. The
+normal way out is `finish`, which passes the check; `release` below is the last
+resort. If `finish` answers `VERIFICATION_FAILED`, its
 `differences` name the check, the table and the number of rows. Find and correct
 those rows, or after a merge take it back, and call `finish` again. A difference
 marked `acceptable` may be the work of the center itself, for example an owner who
@@ -566,9 +568,42 @@ merged teacher again, and before taking back remove the other one.
 `lateRows` names the table, the count and up to ten IDs. Most collisions are
 resolved without help, so look at those rows, remove the link or the duplicate
 through the app, and call `finish` again. Never delete
-the row in `user_write_lock` or change `org_merge_batch.status` by hand: the
-teacher could then write into half-moved data, and later steps would trust a
-check that never passed.
+the row in `user_write_lock` or change `org_merge_batch` by hand: the teacher
+could then write into half-moved data, and later steps would trust a check that
+never passed.
+
+### Releasing the teacher without the check
+
+Use `release` when `finish` or `undo` keeps failing and the teacher has to work:
+the same request ends in `OUTCOME_UNKNOWN` again and again, or a difference cannot
+be repaired today. It works from `continueAt` on, in any state in which the data
+has moved, and it reads no data to unlock, so its cost does not grow with the
+data.
+
+It does not repair anything. The batch stays open as `released` or
+`undo-released`:
+
+1. Give a reason, without names. Read `state.release`: the last failed step, its
+   code, and the rows left per table. "Not measured" is not zero.
+2. Tell the teacher that they can work, and that a few entries from the minutes
+   around the move may be missing until the check is done. Tell them not to use
+   "Đã nhận" on an invoice: `finish` then stops, and after a take-back only a
+   matching bank payment can repair that.
+3. **Scheduled jobs do not read the lock.** Up to the release, `finish` would have
+   collected the rows they wrote late; a released batch keeps them in the old
+   organization until somebody finishes it. No job adds rows for an organization it
+   read longer than the 330 seconds ago: the weekly reports and the recovery of
+   stuck notifications stop after 25 seconds, and both reminder jobs write all
+   their records before they send the first mail. The recording job, at most a few
+   minutes, only updates rows by their ID. So nothing new goes to the old
+   organization after the release.
+4. Find the cause, then `resume`. It locks the teacher again, so agree on the hour.
+   After 330 seconds call `finish`. After a merge, taking back also works then.
+   What the teacher deleted or changed in between shows up as `acceptable`: ask
+   them, then accept it.
+
+Until then no other merge can start for this teacher or this center, and a build
+without the merge tool cannot be deployed.
 
 ### An invoice was marked as paid during the wait
 
@@ -591,6 +626,9 @@ Do not change the invoice in D1 by hand.
 ### Taking back stops with a list
 
 `undo-check` answers `manual` with reasons and changes nothing.
+`report.takeBackLoad` above `report.maxTakeBackLoad` is not a reason to stop: the
+center has grown, and the batch may run into the limit of D1. It then changes
+nothing. Choose a quiet hour.
 `CLASS_HAS_OTHER_TEACHER`: remove the other teachers from the teacher's classes,
 then run it again. `STUDENT_IN_BOTH_PLACES`: `details.studentsInBothPlaces` names
 the students and their classes; remove each from the classes on one side. A

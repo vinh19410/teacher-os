@@ -1,0 +1,464 @@
+import * as schema from "@teacher-os/db/schema/index";
+import { eq } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { Db } from "../../app";
+import { type MergeBatch, readMergeBatch } from "./merge-batch";
+import { finishStep, startMerge, startUndo } from "./merge-control";
+import { planOrgMerge, SETTLE_MS } from "./merge-run";
+import { CLASS, SURVEYED, seedLiveClass } from "./merge-scenario-fixtures";
+import { readMergeStates } from "./merge-state";
+import {
+	addSecondSource,
+	applyMerge,
+	compare,
+	createMergeHarness,
+	environment,
+	environmentAt,
+	type MergeHarness,
+	makeOld,
+	merge,
+	openCenter,
+	SOURCE,
+	SOURCE_TWO,
+	scopeOf,
+	scopeTwo,
+	seedEveryTable,
+	snapshot,
+	succeeded,
+	TARGET,
+	TEACHER,
+	takeBack,
+	undo,
+} from "./merge-test-fixtures";
+import { releaseStep, resumeStep } from "./release";
+import { checkRollback } from "./rollback-run";
+
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
+
+const ADMIN = "center-owner";
+const REASON = "Bước đối chiếu bị dừng nhiều lần";
+let h: MergeHarness;
+
+async function open() {
+	h = await createMergeHarness();
+	h.clock.now = environment.now.getTime();
+	await openCenter(h);
+	await seedEveryTable(h.db, TARGET, "b");
+	await seedLiveClass(h);
+	await makeOld(h);
+}
+beforeEach(open);
+afterEach(() => h.close());
+
+const now = () => new Date(h.clock.now);
+const wait = () => {
+	h.clock.now += SETTLE_MS;
+};
+const finish = (batchId: string, db: Db = h.db) =>
+	finishStep(db, batchId, now());
+const release = (batchId: string, db: Db = h.db, timeoutMs?: number) =>
+	releaseStep(
+		db,
+		{ batchId, adminUserId: ADMIN, reason: REASON },
+		now(),
+		timeoutMs,
+	);
+const resume = (batchId: string) =>
+	resumeStep(h.db, { batchId, adminUserId: ADMIN }, now);
+async function stateOf(batchId: string) {
+	const [state] = await readMergeStates(h.db, now(), batchId);
+	if (!state) throw new Error("no such batch");
+	return state;
+}
+async function batchOf(batchId: string): Promise<MergeBatch> {
+	const batch = await readMergeBatch(h.db, batchId);
+	if (!batch) throw new Error("no such batch");
+	return batch;
+}
+const addNotice = (id: string, orgId: string) =>
+	h.db.insert(schema.notif).values({ id, orgId, text: "Mới", time: "" });
+
+/** Cơ sở dữ liệu mà lô thứ `k` không tới nơi. */
+function failingAt(k: number) {
+	let count = 0;
+	const db = new Proxy(h.db, {
+		get(target, name, receiver) {
+			if (name !== "batch") return Reflect.get(target, name, receiver);
+			const batch: Db["batch"] = async (statements) => {
+				count += 1;
+				if (count === k) throw new Error("the database did not answer");
+				return target.batch(statements);
+			};
+			return batch;
+		},
+	});
+	return { db, failed: () => count >= k };
+}
+
+/** Mọi lúc mà giáo viên đang bị khóa và dữ liệu đã chuyển, và bước chạy lúc đó. */
+const LOCKED: Readonly<
+	Record<string, () => Promise<{ id: string; run(db: Db): Promise<unknown> }>>
+> = {
+	"finishing a merge": async () => {
+		const id = await applyMerge(h);
+		await addNotice("late", SOURCE);
+		wait();
+		return { id, run: (db) => finish(id, db) };
+	},
+	"taking back an unchecked merge": async () => {
+		const id = await applyMerge(h);
+		wait();
+		return {
+			id,
+			run: async (db) => {
+				const { checkId } = succeeded(await checkRollback(h.db, id, now()));
+				if (!checkId) throw new Error("cannot be taken back");
+				return startUndo(
+					db,
+					{ batchId: id, checkId, adminUserId: ADMIN },
+					now(),
+				);
+			},
+		};
+	},
+	"finishing a take-back": async () => {
+		const id = await merge(h);
+		await takeBack(h, id);
+		await h.db.insert(schema.lesson).values({
+			id: "late",
+			orgId: TARGET,
+			classId: CLASS,
+			enrollmentId: `enroll-${SURVEYED}`,
+			date: "2026-06-20",
+			day: 6,
+			time: "18:00",
+			dur: 90,
+		});
+		wait();
+		return { id, run: (db) => finish(id, db) };
+	},
+};
+
+describe.each(Object.keys(LOCKED))("a run that breaks while %s", (name) => {
+	test("the teacher can always be released, and the check still ends clean", async () => {
+		let breaks = 0;
+		for (let k = 1; ; k += 1) {
+			if (k > 1) {
+				h.close();
+				await open();
+			}
+			const start = LOCKED[name];
+			if (!start) throw new Error(name);
+			const { id, run } = await start();
+			const { db, failed } = failingAt(k);
+			await run(db).catch(() => undefined);
+			if (!failed()) break;
+			breaks += 1;
+			// Bước đó có thể đã hoàn tác xong trước khi hỏng; khi đó phải chờ thêm.
+			wait();
+
+			expect(await release(id), `batch ${k}`).toEqual({ ok: true });
+			const released = await stateOf(id);
+			expect(released).toMatchObject({
+				phase: expect.stringMatching(/^(undo-)?released$/),
+				actions: ["resume"],
+				teacherLocked: false,
+				release: {
+					reason: REASON,
+					lastFailure: { code: "OUTCOME_UNKNOWN" },
+					rowsLeft: expect.any(Array),
+				},
+			});
+			expect(await finish(id)).toMatchObject({ reason: "wrong-status" });
+
+			expect(await resume(id)).toEqual({ ok: true });
+			expect(await stateOf(id)).toMatchObject({
+				teacherLocked: true,
+				release: null,
+				continueAt: new Date(h.clock.now + SETTLE_MS).toISOString(),
+			});
+			expect(await finish(id)).toMatchObject({ reason: "too-early" });
+			wait();
+			// Không có xác nhận nào đi kèm, nên thành công nghĩa là không còn chỗ lệch.
+			expect(await finish(id), `batch ${k}`).toEqual({ ok: true });
+			expect(await stateOf(id)).toMatchObject({
+				phase: expect.stringMatching(/^(merged|undone)$/),
+				teacherLocked: false,
+			});
+		}
+		expect(breaks).toBeGreaterThan(2);
+	});
+});
+
+describe("releasing", () => {
+	test("is refused before the wait is over and outside a locked run", async () => {
+		const id = await applyMerge(h);
+		expect(await release(id)).toMatchObject({ reason: "too-early" });
+		expect((await batchOf(id)).locked).toBe(true);
+		expect(await resume(id)).toEqual({ ok: true });
+		wait();
+		succeeded(await finish(id));
+		for (const step of [release, resume]) {
+			expect(await step(id)).toMatchObject({ reason: "wrong-status" });
+		}
+		expect(await release("none")).toEqual({ ok: false, reason: "not-found" });
+	});
+
+	test("starts the wait when the server died right after the move", async () => {
+		const id = await applyMerge(h);
+		await h.db.update(schema.orgMergeBatch).set({ settleFrom: null });
+		wait();
+		expect(await release(id)).toMatchObject({ reason: "too-early" });
+		wait();
+		expect(await release(id)).toEqual({ ok: true });
+	});
+
+	test("does not depend on what can be measured", async () => {
+		for (const broken of ["failing", "slow"]) {
+			if (broken === "slow") {
+				h.close();
+				await open();
+			}
+			const id = await applyMerge(h);
+			await addNotice("late", SOURCE);
+			wait();
+			const { batch } = h.db;
+			let first = true;
+			h.db.batch = (statements) => {
+				if (!first) return batch.call(h.db, statements) as never;
+				first = false;
+				return broken === "slow"
+					? new Promise(() => undefined)
+					: Promise.reject(new Error("too slow"));
+			};
+			expect(await release(id, h.db, 20), broken).toEqual({ ok: true });
+			expect((await stateOf(id)).release).toMatchObject({ rowsLeft: null });
+		}
+	});
+
+	test("names the rows that are left and who did it", async () => {
+		const id = await applyMerge(h);
+		await addNotice("late", SOURCE);
+		wait();
+		await release(id);
+		const [owner] = await h.db
+			.select({ name: schema.user.name })
+			.from(schema.user)
+			.where(eq(schema.user.id, ADMIN));
+		expect((await stateOf(id)).release).toEqual({
+			releasedAt: now().toISOString(),
+			releasedBy: owner?.name,
+			reason: REASON,
+			lastFailure: null,
+			rowsLeft: [{ table: "notif", rows: 1 }],
+		});
+		// Bấm lần nữa không ghi đè lần đầu.
+		h.clock.now += 1_000;
+		const before = await snapshot(h);
+		expect(await release(id)).toEqual({ ok: true });
+		expect(await snapshot(h)).toEqual(before);
+	});
+
+	test("lets the teacher write again", async () => {
+		const id = await applyMerge(h);
+		const save = () =>
+			h.request(TEACHER, "/api/kernel/notifs/read-all", { method: "POST" });
+		expect((await save()).status).toBe(423);
+		wait();
+		await release(id);
+		expect((await save()).status).not.toBe(423);
+		await resume(id);
+		expect((await save()).status).toBe(423);
+	});
+});
+
+describe("a released merge is not a verified one", () => {
+	test("no other step works on it until it is resumed", async () => {
+		const id = await applyMerge(h);
+		wait();
+		const { checkId } = succeeded(await checkRollback(h.db, id, now()));
+		await release(id);
+		const input = { batchId: id, checkId: checkId ?? "", adminUserId: ADMIN };
+		expect(await startUndo(h.db, input, now())).toMatchObject({
+			reason: "wrong-status",
+		});
+		expect(await checkRollback(h.db, id, now())).toMatchObject({
+			reason: "wrong-status",
+		});
+		await resume(id);
+		// Lần xem trước từ trước lúc mở khóa không còn dùng được.
+		expect(await startUndo(h.db, input, now())).toMatchObject({
+			reason: "stale",
+		});
+		await undo(h, id);
+		expect((await stateOf(id)).phase).toBe("undone");
+	});
+
+	test("the same teacher or center has to wait, others do not", async () => {
+		const other = "org-center-two";
+		await h.addCenter(other);
+		await openCenter(h, other);
+		await h.db
+			.insert(schema.orgBankLink)
+			.values({ orgId: other, status: "linked", accountNumber: "8888888888" });
+		await addSecondSource(h);
+		const plan = (sourceOrgId: string, targetOrgId: string) =>
+			planOrgMerge(
+				h.db,
+				{
+					scope: { ...scopeOf(), sourceOrgId, targetOrgId },
+					adminUserId: ADMIN,
+				},
+				environmentAt(h),
+			);
+		const blockers = async (sourceOrgId: string, targetOrgId: string) => {
+			const result = await plan(sourceOrgId, targetOrgId);
+			return result.ok || result.reason !== "blocked"
+				? []
+				: result.report.blockers.map(({ code }) => code);
+		};
+		const id = await merge(h);
+		await takeBack(h, id);
+		wait();
+		await release(id);
+		const code = "RELEASED_MERGE_UNVERIFIED";
+		expect(await blockers(SOURCE, TARGET)).toContain(code);
+		expect(await blockers(SOURCE, other)).toContain(code);
+		expect(await blockers(SOURCE_TWO, TARGET)).toContain(code);
+		const elsewhere = succeeded(await plan(SOURCE_TWO, other));
+		succeeded(
+			await startMerge(
+				h.db,
+				{ batchId: elsewhere.batchId, adminUserId: ADMIN },
+				environmentAt(h),
+			),
+		);
+		// Cả hệ thống chỉ có một lô được giữ khóa.
+		expect(await resume(id)).toEqual({ ok: false, reason: "busy" });
+		wait();
+		succeeded(await finish(elsewhere.batchId));
+		succeeded(await resume(id));
+		wait();
+		succeeded(await finish(id));
+		expect(await blockers(SOURCE, TARGET)).toEqual([]);
+	});
+
+	test("a merge that was approved before the release does not start", async () => {
+		await addSecondSource(h);
+		const id = await applyMerge(h);
+		const next = succeeded(
+			await planOrgMerge(
+				h.db,
+				{ scope: scopeTwo, adminUserId: ADMIN },
+				environmentAt(h),
+			),
+		);
+		wait();
+		await release(id);
+		expect(
+			await startMerge(
+				h.db,
+				{ batchId: next.batchId, adminUserId: ADMIN },
+				environmentAt(h),
+			),
+		).toMatchObject({
+			reason: "blocked",
+			report: { blockers: [{ code: "RELEASED_MERGE_UNVERIFIED" }] },
+		});
+	});
+
+	test.each(["merge", "take-back"] as const)(
+		"a check of a %s that was running does not unlock the later run",
+		async (stage) => {
+			const id = await (stage === "merge" ? applyMerge(h) : merge(h));
+			if (stage === "take-back") await takeBack(h, id);
+			wait();
+			const { batch } = h.db;
+			// Mở khóa rồi khóa lại chen vào ngay trước lô mở khóa của bước đối chiếu.
+			let raced = false;
+			h.db.batch = async (statements) => {
+				const last = statements.at(-1);
+				const text =
+					last && "toSQL" in last && typeof last.toSQL === "function"
+						? String(last.toSQL().sql)
+						: "";
+				if (!raced && text.startsWith('delete from "user_write_lock"')) {
+					raced = true;
+					h.db.batch = batch;
+					succeeded(await release(id));
+					h.clock.now += 1_000;
+					succeeded(await resume(id));
+				}
+				return batch.call(h.db, statements) as never;
+			};
+			await finish(id);
+			expect(raced).toBe(true);
+			expect(await batchOf(id)).toMatchObject({
+				status: stage === "merge" ? "applied" : "rolled_back",
+				locked: true,
+			});
+		},
+	);
+});
+
+describe("after a released take-back", () => {
+	test("what the teacher changed at home can be confirmed, damage cannot", async () => {
+		const before = await snapshot(h);
+		const id = await merge(h);
+		await takeBack(h, id);
+		wait();
+		await release(id);
+		await h.db
+			.update(schema.enrollment)
+			.set({ status: "removed" })
+			.where(eq(schema.enrollment.studentId, SURVEYED));
+		await h.db
+			.update(schema.orgBankLink)
+			.set({ accountNumber: "7777777777" })
+			.where(eq(schema.orgBankLink.orgId, SOURCE));
+		await h.db.delete(schema.lesson).where(eq(schema.lesson.classId, CLASS));
+		succeeded(await resume(id));
+		wait();
+		const refused = await finish(id);
+		if (refused.ok || !("verification" in refused)) throw new Error("finished");
+		const { differences } = refused.verification;
+		expect(differences.map(({ check }) => check).sort()).toEqual([
+			"bank:sourceLink",
+			"rows:lesson",
+			"students:active",
+		]);
+		const accepted = differences.map(({ check, rows, seen = "" }) => ({
+			check,
+			rows,
+			seen,
+		}));
+		await h.db.update(schema.invoice).set({ amount: 1 });
+		expect(await finishStep(h.db, id, now(), accepted)).toMatchObject({
+			reason: "split-mismatch",
+		});
+		for (const { id: invoiceId, amount } of before.invoice ?? []) {
+			await h.db
+				.update(schema.invoice)
+				.set({ amount: Number(amount) })
+				.where(eq(schema.invoice.id, String(invoiceId)));
+		}
+		expect(await finishStep(h.db, id, now(), accepted)).toEqual({ ok: true });
+	});
+
+	test("work done in between stays, and the rest is as before the merge", async () => {
+		const before = await snapshot(h);
+		const id = await merge(h);
+		await takeBack(h, id);
+		wait();
+		await release(id);
+		await addNotice("while-released", SOURCE);
+		succeeded(await resume(id));
+		wait();
+		succeeded(await finish(id));
+		expect(compare(before, await snapshot(h))).toMatchObject({
+			changed: [],
+			removed: {},
+			added: { notif: expect.anything() },
+		});
+	});
+});

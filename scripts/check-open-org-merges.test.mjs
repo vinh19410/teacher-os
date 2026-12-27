@@ -23,7 +23,14 @@ const reply = (result, status = 200) => ({
 });
 
 /** Cloudflare D1 API with the given databases and answers. */
-function d1({ names = [PROD], tables = 2, merged = 0, locked = 0, status }) {
+function d1({
+	names = [PROD],
+	tables = 2,
+	merged = 0,
+	locked = 0,
+	released = 0,
+	status,
+}) {
 	const calls = [];
 	const fetchImpl = async (url, init = {}) => {
 		calls.push({ url, ...init });
@@ -32,7 +39,8 @@ function d1({ names = [PROD], tables = 2, merged = 0, locked = 0, status }) {
 			return reply(names.map((name) => ({ name, uuid: `id-of-${name}` })));
 		}
 		const { sql } = JSON.parse(init.body);
-		const row = sql === OPEN_MERGES_SQL ? { merged, locked } : { n: tables };
+		const row =
+			sql === OPEN_MERGES_SQL ? { merged, locked, released } : { n: tables };
 		return reply([{ results: [row] }]);
 	};
 	return { calls, fetchImpl };
@@ -67,14 +75,17 @@ test("an older build passes when no merge is open, or the tables do not exist", 
 	assert.equal(calls.length, 2);
 });
 
-test("an older build is refused while a teacher is merged or locked", async () => {
-	for (const open of [{ merged: 2 }, { locked: 1 }]) {
+test("an older build is refused while a teacher is merged, locked or released", async () => {
+	for (const open of [{ merged: 2 }, { locked: 1 }, { released: 1 }]) {
 		const { code, output } = await run(open);
 		assert.equal(code, 1);
 		assert.match(output, /^::error::This build cannot take a merge back/);
 	}
-	const { output } = await run({ merged: 2, locked: 1 });
-	assert.match(output, /not taken back: 2\. .*unfinished run: 1\./);
+	const { output } = await run({ merged: 2, locked: 1, released: 3 });
+	assert.match(
+		output,
+		/not taken back: 2\. .*unfinished run: 1\. .*without a check: 3\./,
+	);
 });
 
 test("anything it cannot find out is a refusal, without IDs or the token in the log", async () => {
@@ -85,6 +96,7 @@ test("anything it cannot find out is a refusal, without IDs or the token in the 
 		// Same prefix, different kind of database.
 		[{ names: ["teacher-os-database-prod-copy"] }],
 		[{ merged: null }],
+		[{ released: null }],
 		[{}, { apiToken: "" }],
 		[{}, { stage: undefined }],
 	];

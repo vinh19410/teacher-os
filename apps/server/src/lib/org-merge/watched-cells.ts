@@ -2,7 +2,12 @@ import { type SQL, sql } from "drizzle-orm";
 import type { Db } from "../../app";
 import { LEDGER_SUM } from "../payments/recompute-invoice";
 import type { FoundDifference } from "./differences";
-import { type IntegrityScope, inOwnRows, type Stage } from "./integrity";
+import {
+	type IntegrityScope,
+	inOwnRows,
+	isInUse,
+	type Stage,
+} from "./integrity";
 import {
 	ledgerInsert,
 	type MergeStatement,
@@ -22,7 +27,7 @@ interface WatchedCell {
 	value: SQL;
 	/** Chiều nào là hỏng; mặc định cả hai. */
 	wrong?: "more" | "fewer";
-	/** Người của trung tâm tự đổi được trong lúc chờ, sau khi gộp. */
+	/** Người dùng của nơi nhận tự đổi được trong lúc chờ; xem `isInUse`. */
 	byCenter?: boolean;
 }
 
@@ -122,7 +127,7 @@ export function watchedCellDifferences(
 		const [rows = 0, more = 0] = JSON.parse(String(found[name])) as number[];
 		if (rows === 0) return [];
 		const direction = more === rows ? "more" : more === 0 ? "fewer" : "changed";
-		const acceptable = stage === "merge" && cell.byCenter;
+		const acceptable = isInUse(input, stage) && cell.byCenter;
 		return [
 			{
 				check: name,

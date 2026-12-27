@@ -76,6 +76,20 @@ export const orgMergeBatch = sqliteTable(
 		settleFrom: integer("settle_from", { mode: "timestamp_ms" }),
 		verifiedAt: integer("verified_at", { mode: "timestamp_ms" }),
 		rolledBackAt: integer("rolled_back_at", { mode: "timestamp_ms" }),
+		/** JSON bước hỏng gần nhất (tên bước, mã lỗi, giờ); rỗng khi bước đó đã xong. */
+		lastFailureJson: text("last_failure_json"),
+		/**
+		 * Có giá trị nghĩa là giáo viên đã được mở khóa mà dữ liệu **chưa** được đối
+		 * chiếu. `status` giữ nguyên, nên chỗ nào coi "không khóa" là "đã đối chiếu xong"
+		 * phải đọc thêm cột này. Khóa lại thì cột rỗng.
+		 */
+		releasedAt: integer("released_at", { mode: "timestamp_ms" }),
+		/** Của lần mở khóa gần nhất; còn lại sau khi khóa lại. */
+		releasedBy: text("released_by").references(() => user.id, {
+			onDelete: "set null",
+		}),
+		/** JSON lý do, bước hỏng gần nhất và số dòng còn lại theo bảng lúc mở khóa. */
+		releaseJson: text("release_json"),
 	},
 	(table) => [
 		// Một trung tâm nguồn chỉ có một lần gộp đang mở, nên bí danh

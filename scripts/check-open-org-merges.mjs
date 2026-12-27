@@ -1,8 +1,8 @@
 /**
  * Refuses to deploy a build that cannot take a merge back while a merged teacher
- * is still inside a center, or while anyone is locked by an unfinished run. Such
- * a build has no undo and ignores the write lock. A build that has the tool
- * passes without a query.
+ * is still inside a center, while anyone is locked by an unfinished run, or while
+ * a take-back was released before its check. Such a build has no undo and ignores
+ * the write lock. A build that has the tool passes without a query.
  *
  * Usage: node scripts/check-open-org-merges.mjs --stage <staging|prod>
  */
@@ -13,8 +13,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 /** Present in every build that can take a merge back. */
 export const UNDO_MODULE = "apps/server/src/lib/org-merge/rollback-run.ts";
 
+/** A released merge is still `applied`, so it already counts as merged. */
 export const OPEN_MERGES_SQL =
-	"SELECT (SELECT count(*) FROM org_merge_batch WHERE status IN ('applied', 'verified')) AS merged, (SELECT count(*) FROM user_write_lock) AS locked";
+	"SELECT (SELECT count(*) FROM org_merge_batch WHERE status IN ('applied', 'verified')) AS merged, (SELECT count(*) FROM user_write_lock) AS locked, (SELECT count(*) FROM org_merge_batch WHERE status = 'rolled_back' AND released_at IS NOT NULL) AS released";
 const TABLES_SQL =
 	"SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('org_merge_batch', 'user_write_lock')";
 
@@ -72,11 +73,11 @@ export async function countOpenMerges({
 	};
 	const { n } = await query(TABLES_SQL);
 	if (n === 0) return null;
-	const { merged, locked } = await query(OPEN_MERGES_SQL);
-	if (!Number.isInteger(merged) || !Number.isInteger(locked)) {
+	const { merged, locked, released } = await query(OPEN_MERGES_SQL);
+	if (![merged, locked, released].every(Number.isInteger)) {
 		throw new Error("D1 returned an unexpected row");
 	}
-	return { merged, locked };
+	return { merged, locked, released };
 }
 
 /** Exit code; anything it cannot find out counts as a refusal. */
@@ -91,12 +92,12 @@ export async function checkDeploy({
 	}
 	try {
 		const open = await countOpenMerges(connection);
-		if (!open || open.merged + open.locked === 0) {
+		if (!open || open.merged + open.locked + open.released === 0) {
 			log("This build cannot take a merge back, and no merge is open: OK.");
 			return 0;
 		}
 		log(
-			`::error::This build cannot take a merge back. Merged teachers not taken back: ${open.merged}. Teachers locked by an unfinished run: ${open.locked}. Take every merge back with the current release first.`,
+			`::error::This build cannot take a merge back. Merged teachers not taken back: ${open.merged}. Teachers locked by an unfinished run: ${open.locked}. Take-backs released without a check: ${open.released}. Take every merge back and finish it with the current release first.`,
 		);
 	} catch (err) {
 		log(

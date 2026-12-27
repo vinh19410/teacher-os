@@ -1,7 +1,13 @@
-import type { OrgMergeAcceptedChange } from "@teacher-os/api/org-merge-contracts";
+import type {
+	OrgMergeAcceptedChange,
+	OrgMergeRelease,
+	OrgMergeStepErrorCode,
+} from "@teacher-os/api/org-merge-contracts";
+import { orgMergeBatch } from "@teacher-os/db/schema/org-merge";
+import { eq } from "drizzle-orm";
 import type { Db } from "../../app";
 import type { MergeEnvironment } from "./blockers";
-import { type MergeBatch, readMergeBatch } from "./merge-batch";
+import { isSettled, type MergeBatch, readMergeBatch } from "./merge-batch";
 import {
 	applyOrgMerge,
 	cancelOrgMerge,
@@ -30,6 +36,62 @@ export type StepFailure =
 	| { ok: false; reason: "busy" };
 
 export type StepResult = { ok: true } | StepFailure;
+type OrgMergeFailedStep = NonNullable<OrgMergeRelease["lastFailure"]>["step"];
+
+export const STEP_CODES: Readonly<
+	Record<StepFailure["reason"], OrgMergeStepErrorCode>
+> = {
+	"not-found": "MERGE_NOT_FOUND",
+	"wrong-status": "WRONG_PHASE",
+	blocked: "BLOCKED",
+	manual: "BLOCKED",
+	changed: "DATA_CHANGED",
+	stale: "CHECK_EXPIRED",
+	busy: "ANOTHER_RUN_ACTIVE",
+	"too-early": "TOO_EARLY",
+	mismatch: "VERIFICATION_FAILED",
+	"split-mismatch": "VERIFICATION_FAILED",
+	"sweep-refused": "LATE_ROWS_REFUSED",
+};
+
+/** Bị từ chối trước khi chạy: không nói gì thêm về lần chạy hỏng trước đó. */
+const NEVER_RAN: ReadonlySet<StepFailure["reason"]> = new Set([
+	"not-found",
+	"wrong-status",
+	"stale",
+	"busy",
+	"too-early",
+]);
+
+/**
+ * Giữ lại bước hỏng gần nhất trong lô. Ghi "không rõ" trước khi chạy, vì máy chủ bị
+ * dừng giữa chừng thì không còn kịp ghi gì.
+ */
+async function noted(
+	db: Db,
+	batch: MergeBatch,
+	step: OrgMergeFailedStep,
+	now: Date,
+	run: () => Promise<StepResult>,
+): Promise<StepResult> {
+	const note = (lastFailureJson: string | null) =>
+		db
+			.update(orgMergeBatch)
+			.set({ lastFailureJson })
+			.where(eq(orgMergeBatch.id, batch.id));
+	const failure = (code: OrgMergeStepErrorCode) =>
+		JSON.stringify({ step, code, at: now.toISOString() });
+	await note(failure("OUTCOME_UNKNOWN"));
+	const result = await run();
+	await note(
+		result.ok
+			? null
+			: NEVER_RAN.has(result.reason)
+				? batch.lastFailureJson
+				: failure(STEP_CODES[result.reason]),
+	);
+	return result;
+}
 
 const NOT_FOUND: MergeFailure = { ok: false, reason: "not-found" };
 
@@ -98,17 +160,22 @@ export async function startUndo(
 	if (!batch) return NOT_FOUND;
 	const isDone = ({ status }: MergeBatch) => status === "rolled_back";
 	if (isDone(batch)) return { ok: true };
-	if (batch.status !== "applied" && batch.status !== "verified") {
+	if (
+		(batch.status !== "applied" && batch.status !== "verified") ||
+		batch.releasedAt
+	) {
 		return wrongStatus(batch);
 	}
 	// Người khác đã xem trước lại: con số mà người bấm nhìn thấy không còn là mới nhất.
 	if (batch.checkId !== input.checkId) return { ok: false, reason: "stale" };
-	return runLocked(db, batch, {
-		adminUserId: input.adminUserId,
-		now,
-		run: () => rollbackOrgMerge(db, input, now, clock),
-		isDone,
-	});
+	return noted(db, batch, "undo", now, () =>
+		runLocked(db, batch, {
+			adminUserId: input.adminUserId,
+			now,
+			run: () => rollbackOrgMerge(db, input, now, clock),
+			isDone,
+		}),
+	);
 }
 
 /** Bước sau khi chờ, dùng chung cho cả gộp lẫn hoàn tác. */
@@ -120,12 +187,19 @@ export async function finishStep(
 ): Promise<StepResult> {
 	const batch = await readMergeBatch(db, batchId);
 	if (!batch) return NOT_FOUND;
-	if (batch.status === "verified" && !batch.locked) return { ok: true };
-	const result =
-		batch.status === "rolled_back"
-			? await finishRollback(db, batchId, now, accepted)
-			: await finishOrgMerge(db, batchId, now, accepted);
-	return result.ok ? { ok: true } : result;
+	if (isSettled(batch)) return { ok: true };
+	return noted(db, batch, "finish", now, async () => {
+		const result =
+			batch.status === "rolled_back"
+				? await finishRollback(db, batchId, now, accepted)
+				: await finishOrgMerge(db, batchId, now, accepted);
+		// Trong lúc chạy, một yêu cầu trùng có thể đã làm xong trước, hoặc giáo viên đã
+		// được mở khóa. Trả lời theo trạng thái lúc này, không theo lượt chạy vừa thua.
+		const after = await readMergeBatch(db, batchId);
+		if (after && isSettled(after)) return { ok: true };
+		if (after?.releasedAt) return wrongStatus(after);
+		return result.ok ? { ok: true } : result;
+	});
 }
 
 /** Bỏ khi chưa có dữ liệu nào đổi; mở khóa nếu một lượt chạy chết giữa chừng. */

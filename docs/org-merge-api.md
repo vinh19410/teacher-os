@@ -20,6 +20,8 @@ path, because the server logs paths.
 | `POST /undo-check` | `batchId` | `report`, `details`, `state` |
 | `POST /undo` | `batchId`, `checkId` | `state` |
 | `POST /cancel` | `batchId` | `state` |
+| `POST /release` | `batchId`, `reason` (10 to 500 characters) | `state` |
+| `POST /resume` | `batchId` | `state` |
 
 ## State
 
@@ -31,20 +33,51 @@ screen can be closed at any point and opened again, by anyone.
 dry-run -> checked -> apply -> settling -> to-verify -> finish -> merged
 merged (or settling, to-verify) -> undo-check -> undo
         -> undo-settling -> undo-to-verify -> finish -> undone
+
+to-verify      -> release -> released      -> resume -> settling
+undo-to-verify -> release -> undo-released -> resume -> undo-settling
 ```
 
 - **Nothing continues by itself.** `apply` and `undo` lock the teacher and change
   the data in one request. `finish` works from `continueAt`, 330 seconds later,
   and unlocks after checking. If nobody calls it, the teacher can read but not
   write, for as long as it takes: `teacherLocked` stays `true` and the batch stays
-  first in the list. Show this clearly. Both `finish` and taking back are open.
+  first in the list. Show this clearly. `finish`, taking back and, as a last resort,
+  `release` are open.
 - **`interrupted` and `undo-interrupted`** mean the step is running right now or
   stopped before changing any data. Reload after a minute (`lockedAt`); then call
   the same step again or `cancel`.
-- `undo-settling` and `undo-to-verify` offer no way back: finish them.
+- `undo-settling` and `undo-to-verify` offer no way back to the center: finish
+  them.
 - **The 330 seconds start when the data has moved**, not when the button was
   pressed. If the server stopped right after moving it, the first `finish`
   answers `TOO_EARLY` and starts the wait.
+
+### Releasing the teacher without the check
+
+`release` is for a `finish` or `undo` that cannot get through: a statement that is
+too slow, or a difference that nobody can repair. It unlocks the teacher and
+changes no data. It works in `to-verify` and `undo-to-verify`, so never before the
+330 seconds are over (`TOO_EARLY`), and nothing in the data can stop it.
+
+- **`released` and `undo-released` are not finished.** The data was not checked,
+  and rows written late may still be in the wrong organization. Show them as open
+  work, not next to `merged` and `undone`. The only action is `resume`.
+- `state.release` is present in these two phases only: `releasedAt`, `releasedBy`
+  (a name, or `null`), `reason`, `lastFailure` (`step`, `code`, `at`, or `null`
+  when no run failed) and `rowsLeft` (`table`, `rows`). `rowsLeft: null` means
+  that counting failed or took more than 10 seconds, **not** that nothing is left;
+  an empty list means that nothing is left.
+- `resume` locks the teacher again and starts a new wait of 330 seconds; then
+  `finish` as usual. After a merge, taking back is open again too. While another
+  batch holds the lock it answers `ANOTHER_RUN_ACTIVE`.
+- The teacher worked in between. After `resume`, `finish` therefore also marks
+  differences of a take-back as `acceptable` when the teacher can have caused them:
+  deleted rows, removed enrollments, survey rules, and the bank link.
+- Until the batch is finished, a dry-run for the same teacher or the same center
+  answers the blocker `RELEASED_MERGE_UNVERIFIED`. Merges of others can run.
+- The reason is stored with the batch and never logged. Ask for a reason without
+  names or contact data.
 
 ## Checks before a run
 
@@ -66,6 +99,10 @@ merged (or settling, to-verify) -> undo-check -> undo
   rows per list: students who study on both sides (with their classes), new
   students who will leave the center, and invoices that are not fully paid. Show
   them on the screen only. `report` has the counts and no names.
+- `report.takeBackLoad` of `undo-check` is the size of the take-back measured now;
+  the center and the teacher's own data grow after a merge. Above
+  `report.maxTakeBackLoad`, show `ORG_MERGE_LOAD_WARNING`. It is a warning only: a
+  batch that is too slow changes nothing.
 - Both runs check again under the lock. `apply` compares the blockers, the
   approved pairs, the conditions about money and the row limit; new rows in a
   workspace that is in use do not stop it. `undo` also refuses with
@@ -115,7 +152,8 @@ with `{ check, rows, seen }` of every entry in `acceptedChanges`.
 - An entry for a difference that is gone is ignored.
 - A difference without `acceptable` is damage and cannot be accepted. That holds
   for everything about payments, invoices and students, and after a take-back for
-  everything except recordings that students deleted.
+  everything except recordings that students deleted, unless the teacher was
+  released in between.
 - That includes `money:paid-without-payment`, an invoice marked as paid by hand
   during the wait. Marking writes only the status and the method, not who did it
   or when, so the check cannot tell it from damage. The way out is in

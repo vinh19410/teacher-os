@@ -12,6 +12,7 @@ import { alias } from "drizzle-orm/sqlite-core";
 import type { Db } from "../../app";
 import { isListedStudentSql } from "../students/listed-students";
 import { SETTLE_MS } from "./merge-run";
+import { releaseOf } from "./release";
 import { CHECK_TTL_MS, isCheckFresh } from "./write-lock-steps";
 
 const LIST_LIMIT = 200;
@@ -28,6 +29,7 @@ export async function readMergeStates(
 ): Promise<OrgMergeState[]> {
 	const source = alias(organization, "source_org");
 	const target = alias(organization, "target_org");
+	const releaser = alias(user, "releaser");
 	const rows = await db
 		.select({
 			batch: orgMergeBatch,
@@ -35,11 +37,13 @@ export async function readMergeStates(
 			targetName: target.name,
 			teacherName: user.name,
 			lockedAt: userWriteLock.lockedAt,
+			releasedBy: releaser.name,
 		})
 		.from(orgMergeBatch)
 		.innerJoin(source, eq(source.id, orgMergeBatch.sourceOrgId))
 		.innerJoin(target, eq(target.id, orgMergeBatch.targetOrgId))
 		.innerJoin(user, eq(user.id, orgMergeBatch.teacherUserId))
+		.leftJoin(releaser, eq(releaser.id, orgMergeBatch.releasedBy))
 		.leftJoin(userWriteLock, eq(userWriteLock.batchId, orgMergeBatch.id))
 		.where(batchId === undefined ? undefined : eq(orgMergeBatch.id, batchId))
 		// Lô đang giữ khóa đứng đầu: đó là việc phải làm nốt trước.
@@ -50,11 +54,12 @@ export async function readMergeStates(
 		)
 		.limit(LIST_LIMIT);
 	return rows.map(
-		({ batch, sourceName, targetName, teacherName, lockedAt }) => {
-			const changedAt =
-				batch.status === "applied"
+		({ batch, sourceName, targetName, teacherName, lockedAt, releasedBy }) => {
+			const changedAt = !lockedAt
+				? null
+				: batch.status === "applied"
 					? batch.appliedAt
-					: batch.status === "rolled_back" && lockedAt
+					: batch.status === "rolled_back"
 						? batch.rolledBackAt
 						: null;
 			// Chưa ghi giờ bắt đầu chờ thì đây là ước lượng; `finish` sẽ ghi giờ thật.
@@ -64,6 +69,7 @@ export async function readMergeStates(
 			const fresh = isCheckFresh(batch, now);
 			const { phase, actions } = describe(batch.status, {
 				locked: lockedAt !== null,
+				released: batch.releasedAt !== null,
 				waited: continueAt !== null && now >= continueAt,
 				fresh,
 			});
@@ -93,6 +99,7 @@ export async function readMergeStates(
 				appliedAt: iso(batch.appliedAt),
 				verifiedAt: iso(batch.verifiedAt),
 				rolledBackAt: iso(batch.rolledBackAt),
+				release: releaseOf(batch, releasedBy),
 			};
 		},
 	);
@@ -102,13 +109,20 @@ function describe(
 	status: (typeof orgMergeBatch.$inferSelect)["status"],
 	{
 		locked,
+		released,
 		waited,
 		fresh,
-	}: { locked: boolean; waited: boolean; fresh: boolean },
+	}: { locked: boolean; released: boolean; waited: boolean; fresh: boolean },
 ): { phase: OrgMergePhase; actions: OrgMergeAction[] } {
 	const undo: OrgMergeAction[] = fresh
 		? ["undo-check", "undo"]
 		: ["undo-check"];
+	if (released) {
+		return {
+			phase: status === "rolled_back" ? "undo-released" : "released",
+			actions: ["resume"],
+		};
+	}
 	switch (status) {
 		case "planned":
 			return {
@@ -117,7 +131,7 @@ function describe(
 			};
 		case "applied":
 			return waited
-				? { phase: "to-verify", actions: ["finish", ...undo] }
+				? { phase: "to-verify", actions: ["finish", ...undo, "release"] }
 				: { phase: "settling", actions: undo };
 		case "verified":
 			return locked
@@ -126,7 +140,7 @@ function describe(
 		case "rolled_back":
 			if (!locked) return { phase: "undone", actions: [] };
 			return waited
-				? { phase: "undo-to-verify", actions: ["finish"] }
+				? { phase: "undo-to-verify", actions: ["finish", "release"] }
 				: { phase: "undo-settling", actions: [] };
 		case "cancelled":
 			return { phase: "cancelled", actions: [] };

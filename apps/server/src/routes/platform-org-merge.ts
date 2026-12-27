@@ -1,9 +1,9 @@
 import {
 	ORG_MERGE_STEP_MESSAGES,
+	type OrgMergeAction,
 	type OrgMergeDryRunResponse,
 	type OrgMergeListResponse,
 	type OrgMergeSourceListResponse,
-	type OrgMergeStepErrorCode,
 	type OrgMergeStepErrorResponse,
 	type OrgMergeStepResponse,
 	type OrgMergeStudentPairCandidate,
@@ -11,6 +11,7 @@ import {
 	orgMergeBatchRequestSchema,
 	orgMergeDryRunRequestSchema,
 	orgMergeFinishRequestSchema,
+	orgMergeReleaseRequestSchema,
 	orgMergeUndoRequestSchema,
 } from "@teacher-os/api/org-merge-contracts";
 import { student } from "@teacher-os/db/schema/student";
@@ -23,6 +24,7 @@ import type { MergeEnvironment } from "../lib/org-merge/blockers";
 import {
 	cancelStep,
 	finishStep,
+	STEP_CODES,
 	type StepFailure,
 	type StepResult,
 	startMerge,
@@ -33,6 +35,7 @@ import {
 	listMergeSources,
 	readMergeStates,
 } from "../lib/org-merge/merge-state";
+import { releaseStep, resumeStep } from "../lib/org-merge/release";
 import { checkRollback } from "../lib/org-merge/rollback-run";
 import type { MergeScope } from "../lib/org-merge/rules";
 import { findStudentPairCandidates } from "../lib/org-merge/student-pairs";
@@ -52,21 +55,7 @@ export interface PlatformOrgMergeDeps {
 	batchProbeEnabled?: boolean;
 }
 
-type Step = "dry-run" | "apply" | "finish" | "cancel" | "undo-check" | "undo";
-
-const CODE_OF: Record<StepFailure["reason"], OrgMergeStepErrorCode> = {
-	"not-found": "MERGE_NOT_FOUND",
-	"wrong-status": "WRONG_PHASE",
-	blocked: "BLOCKED",
-	manual: "BLOCKED",
-	changed: "DATA_CHANGED",
-	stale: "CHECK_EXPIRED",
-	busy: "ANOTHER_RUN_ACTIVE",
-	"too-early": "TOO_EARLY",
-	mismatch: "VERIFICATION_FAILED",
-	"split-mismatch": "VERIFICATION_FAILED",
-	"sweep-refused": "LATE_ROWS_REFUSED",
-};
+type Step = "dry-run" | OrgMergeAction;
 
 /**
  * Log của máy chủ chỉ ghi bước, kết quả và số đếm. Mã lô, mã trung tâm và mã người
@@ -171,7 +160,7 @@ export function platformOrgMergeRoutes(deps: PlatformOrgMergeDeps) {
 		const failure: StepFailure = result.ok
 			? { ok: false, reason: "not-found" }
 			: result;
-		const code = CODE_OF[failure.reason];
+		const code = STEP_CODES[failure.reason];
 		const differences =
 			"verification" in failure ? failure.verification.differences : undefined;
 		const report = "report" in failure ? failure.report : undefined;
@@ -295,6 +284,32 @@ export function platformOrgMergeRoutes(deps: PlatformOrgMergeDeps) {
 			now,
 		);
 		return answer(c, "undo", body.batchId, result);
+	});
+
+	router.post("/release", async (c) => {
+		const body = await readBody(c, orgMergeReleaseRequestSchema);
+		if (!body) return invalidBody(c);
+		const adminUserId = await adminOf(c);
+		if (!adminUserId) return c.json({ error: "unauthorized" }, 401);
+		const result = await releaseStep(
+			deps.getDb(),
+			{ ...body, adminUserId },
+			now(),
+		);
+		return answer(c, "release", body.batchId, result);
+	});
+
+	router.post("/resume", async (c) => {
+		const body = await readBody(c, orgMergeBatchRequestSchema);
+		if (!body) return invalidBody(c);
+		const adminUserId = await adminOf(c);
+		if (!adminUserId) return c.json({ error: "unauthorized" }, 401);
+		const result = await resumeStep(
+			deps.getDb(),
+			{ ...body, adminUserId },
+			now,
+		);
+		return answer(c, "resume", body.batchId, result);
 	});
 
 	/** Thử trên D1 thật xem một lô hỏng giữa chừng có để lại dòng nào không. */

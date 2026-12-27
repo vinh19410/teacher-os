@@ -39,7 +39,20 @@ export interface MergeBatch {
 	checkJson: string | null;
 	/** Giáo viên đang bị khóa ghi vì chính lô này. */
 	locked: boolean;
+	lastFailureJson: string | null;
+	/** Đã mở khóa mà chưa đối chiếu. */
+	releasedAt: Date | null;
+	/** Đã từng như vậy, kể cả khi nay đã khóa lại. */
+	wasReleased: boolean;
 }
+
+/** Dữ liệu đã chuyển và đã được đối chiếu: không còn việc gì dở. */
+export const isSettled = ({
+	status,
+	locked,
+	releasedAt,
+}: Pick<MergeBatch, "status" | "locked" | "releasedAt">): boolean =>
+	(status === "verified" || status === "rolled_back") && !locked && !releasedAt;
 
 export const optionsJson = (scope: MergeScope): string =>
 	JSON.stringify(optionsSchema.parse({ studentPairs: scope.studentPairs }));
@@ -65,6 +78,9 @@ export async function readMergeBatch(
 			appliedAt: orgMergeBatch.appliedAt,
 			rolledBackAt: orgMergeBatch.rolledBackAt,
 			settleFrom: orgMergeBatch.settleFrom,
+			lastFailureJson: orgMergeBatch.lastFailureJson,
+			releasedAt: orgMergeBatch.releasedAt,
+			releaseJson: orgMergeBatch.releaseJson,
 			lockBatchId: userWriteLock.batchId,
 		})
 		.from(orgMergeBatch)
@@ -95,6 +111,9 @@ export async function readMergeBatch(
 		checkedAt: row.checkedAt,
 		checkJson: row.checkJson,
 		locked: lockBatchId === row.id,
+		lastFailureJson: row.lastFailureJson,
+		releasedAt: row.releasedAt,
+		wasReleased: row.releaseJson !== null,
 	};
 }
 

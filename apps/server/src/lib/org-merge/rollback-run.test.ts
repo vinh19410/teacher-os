@@ -1,8 +1,10 @@
 import * as schema from "@teacher-os/db/schema/index";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { MAX_TAKE_BACK_LOAD } from "./blockers";
 import { uniqueProbes } from "./dry-run";
 import { inventoryOf } from "./inventory";
 import { readMergeBatch } from "./merge-batch";
+import { startMerge } from "./merge-control";
 import { planOrgMerge } from "./merge-run";
 import { seedLiveClass } from "./merge-scenario-fixtures";
 import {
@@ -20,9 +22,11 @@ import {
 	seedActivity,
 	seedEveryTable,
 	snapshot,
+	succeeded,
 	TARGET,
 	undo,
 } from "./merge-test-fixtures";
+import { checkRollback } from "./rollback-run";
 import { ruleOf } from "./rules";
 
 let h: MergeHarness;
@@ -54,6 +58,42 @@ describe("undone right away", () => {
 			status: "rolled_back",
 			locked: false,
 		});
+	});
+
+	test("the load is measured again, because both sides grow after the merge", async () => {
+		const { batchId, report: planned } = succeeded(
+			await planOrgMerge(
+				h.db,
+				{ scope: scopeOf(), adminUserId: "center-owner" },
+				environment,
+			),
+		);
+		succeeded(
+			await startMerge(
+				h.db,
+				{ batchId, adminUserId: "center-owner" },
+				environment,
+			),
+		);
+		const check = async () =>
+			succeeded(await checkRollback(h.db, batchId, new Date(h.clock.now)))
+				.report;
+		const first = await check();
+		expect(first.maxTakeBackLoad).toBe(MAX_TAKE_BACK_LOAD);
+		// Phép gộp đổi vài dòng thành dòng khác, nên hai lần đo chỉ gần bằng nhau.
+		expect(
+			Math.abs(first.takeBackLoad - planned.cost.takeBackLoad),
+		).toBeLessThanOrEqual(planned.cost.takeBackLoad * 0.05);
+		const add = (id: string, orgId: string) => ({
+			id,
+			orgId,
+			text: "Mới",
+			time: "",
+		});
+		await h.db
+			.insert(schema.notif)
+			.values(Array.from({ length: 16 }, (_, i) => add(`more-${i}`, TARGET)));
+		expect((await check()).takeBackLoad - first.takeBackLoad).toBe(2);
 	});
 
 	test("the balance is back; only the four log entries remain", async () => {

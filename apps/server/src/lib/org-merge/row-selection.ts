@@ -111,13 +111,23 @@ export function movingRows(table: string, t: SQL, scope: MergeScope): SQL {
 		: included;
 }
 
+/** Bảng cha và cột trỏ tới nó, của một bảng đi theo dòng cha. */
+export function followedParent(table: string): {
+	parent: string;
+	column: string;
+} {
+	const { action } = ruleOf(table);
+	const column = action.type === "follow" ? action.via : "";
+	const parent = inventoryOf(table).foreignKeys[column];
+	if (!parent) throw new Error(`${table}.${column} has no parent table`);
+	return { parent, column };
+}
+
 /** Trung tâm mà một dòng đang thuộc về; bảng không có `org_id` hỏi dòng cha. */
 export function orgOf(table: string, t: SQL): SQL {
-	const { action } = ruleOf(table);
-	if (action.type !== "follow") return sql`${t}.org_id`;
-	const parent = inventoryOf(table).foreignKeys[action.via];
-	if (!parent) throw new Error(`${table}.${action.via} has no parent table`);
-	return sql`(SELECT home.org_id FROM ${nameOf(parent)} home WHERE home.id = ${columnOf(t, action.via)})`;
+	if (ruleOf(table).action.type !== "follow") return sql`${t}.org_id`;
+	const { parent, column } = followedParent(table);
+	return sql`(SELECT home.org_id FROM ${nameOf(parent)} home WHERE home.id = ${columnOf(t, column)})`;
 }
 
 /** Mọi dòng đang thuộc trung tâm nguồn; viết để dùng được chỉ mục sẵn có. */
@@ -126,16 +136,16 @@ export function rowsOfSource(
 	t: SQL,
 	scope: Pick<MergeScope, "sourceOrgId">,
 ): SQL {
-	const { action } = ruleOf(table);
-	if (action.type !== "follow") return sql`${t}.org_id = ${scope.sourceOrgId}`;
-	const parent = inventoryOf(table).foreignKeys[action.via];
-	if (!parent) throw new Error(`${table}.${action.via} has no parent table`);
-	return sql`${columnOf(t, action.via)} IN (SELECT home.id FROM ${nameOf(parent)} home WHERE home.org_id = ${scope.sourceOrgId})`;
+	if (ruleOf(table).action.type !== "follow") {
+		return sql`${t}.org_id = ${scope.sourceOrgId}`;
+	}
+	const { parent, column } = followedParent(table);
+	return sql`${columnOf(t, column)} IN (SELECT home.id FROM ${nameOf(parent)} home WHERE home.org_id = ${scope.sourceOrgId})`;
 }
 
 /**
  * Dòng `id` của một bảng là của một nguồn khác đã gộp vào `targetOrgId` và chưa
- * tách ra: nó sẽ rời trung tâm khi nguồn đó được trả lại.
+ * tách ra xong: nó sẽ rời trung tâm khi nguồn đó được trả lại.
  */
 export function broughtByOtherMerge(
 	table: string,
@@ -144,7 +154,7 @@ export function broughtByOtherMerge(
 	ownBatchId = "",
 ): SQL {
 	return sql`EXISTS (SELECT 1 FROM org_merge_batch open_batch
-		WHERE open_batch.target_org_id = ${constant(targetOrgId)} AND open_batch.status IN ('applied', 'verified') AND open_batch.id <> ${constant(ownBatchId)}
+		WHERE open_batch.target_org_id = ${constant(targetOrgId)} AND (open_batch.status IN ('applied', 'verified') OR open_batch.released_at IS NOT NULL) AND open_batch.id <> ${constant(ownBatchId)}
 			AND EXISTS (SELECT 1 FROM org_merge_ledger origin WHERE origin.batch_id = open_batch.id AND origin.table_name = ${literal(table)} AND origin.row_id = ${id} AND origin.field = 'org_id'))`;
 }
 

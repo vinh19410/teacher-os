@@ -20,7 +20,8 @@ export const isCheckFresh = (
 /**
  * Khóa ghi giáo viên của lô. Cả hệ thống chỉ có một lô được giữ khóa: lô trước
  * phải đối chiếu xong hoặc được bỏ thì lô sau mới chạy. Khóa sẵn vì chính lô này
- * (lượt trước chết giữa chừng) thì đi tiếp.
+ * (lượt trước chết giữa chừng) thì đi tiếp. Lô đã mở khóa mà chưa đối chiếu chỉ
+ * khóa lại được bằng `resumeStep`, vì bước đó bắt đầu lại thời gian chờ.
  */
 export async function lockForRun(
 	db: Db,
@@ -33,7 +34,7 @@ export async function lockForRun(
 		.select(
 			sql`SELECT ${batch.teacherUserId}, ${batch.id}, ${adminUserId}, ${now.getTime()}
 				WHERE NOT EXISTS (SELECT 1 FROM user_write_lock)
-					AND EXISTS (SELECT 1 FROM org_merge_batch b WHERE b.id = ${batch.id} AND b.status = ${batch.status})`,
+					AND EXISTS (SELECT 1 FROM org_merge_batch b WHERE b.id = ${batch.id} AND b.status = ${batch.status} AND b.released_at IS NULL)`,
 		)
 		.onConflictDoNothing();
 	const [lock] = await db
@@ -52,14 +53,19 @@ export function unlockStatement(
 	db: Db,
 	batchId: string,
 	status: OrgMergeStatus,
+	/** Chỉ mở khóa khi thời gian chờ vẫn là lần bắt đầu lúc này; xem `sameWait`. */
+	waitingSince?: Date | null,
 ): MergeStatement {
+	const sameWait = waitingSince
+		? sql` AND b.settle_from = ${waitingSince.getTime()}`
+		: sql``;
 	return {
 		purpose: "write",
 		table: "user_write_lock",
 		query: db
 			.delete(userWriteLock)
 			.where(
-				sql`${userWriteLock.batchId} = ${batchId} AND EXISTS (SELECT 1 FROM ${orgMergeBatch} b WHERE b.id = ${batchId} AND b.status = ${status})`,
+				sql`${userWriteLock.batchId} = ${batchId} AND EXISTS (SELECT 1 FROM ${orgMergeBatch} b WHERE b.id = ${batchId} AND b.status = ${status}${sameWait})`,
 			),
 	};
 }
@@ -68,6 +74,7 @@ export async function unlockIn(
 	db: Db,
 	batchId: string,
 	status: OrgMergeStatus,
+	waitingSince?: Date | null,
 ): Promise<void> {
-	await db.batch([unlockStatement(db, batchId, status).query]);
+	await db.batch([unlockStatement(db, batchId, status, waitingSince).query]);
 }

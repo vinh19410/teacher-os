@@ -36,6 +36,11 @@ export type Metrics = Readonly<Record<string, Metric>>;
 export interface IntegrityScope {
 	batchId: string;
 	scope: MergeScope;
+	/**
+	 * Giáo viên đã được mở khóa trước khi đối chiếu, nên sau khi hoàn tác cũng có thể đã
+	 * tự sửa hay xóa dữ liệu của mình.
+	 */
+	wasReleased?: boolean;
 }
 
 const entry = (
@@ -153,6 +158,10 @@ const DELETED_BY_THE_CENTER: ReadonlySet<string> = new Set([
 	"vocab_word",
 ]);
 
+/** Người dùng của nơi nhận có thể đã tự sửa hay xóa dữ liệu trong lúc chờ. */
+export const isInUse = (input: IntegrityScope, stage: Stage): boolean =>
+	stage === "merge" || input.wasReleased === true;
+
 /**
  * Sau khi hoàn tác, không gian riêng chỉ có một thành viên và người đó đang bị khóa
  * ghi. Chỉ học viên còn xóa được dòng: file ghi âm của bài chưa nộp.
@@ -169,7 +178,7 @@ export function metricsOf(input: IntegrityScope, stage: Stage): Metrics {
 		{
 			value: amount(table, "count(*)", inOwnRows(input, stage, table)),
 			keep,
-			...(DELETABLE_TABLES[stage].has(table)
+			...(DELETABLE_TABLES[isInUse(input, stage) ? "merge" : "split"].has(table)
 				? { rowsBehind: rowsBehindCount(input, stage, table) }
 				: {}),
 		},

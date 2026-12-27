@@ -7,6 +7,7 @@ import {
 	environmentAt,
 	succeeded,
 } from "./merge-test-fixtures";
+import { releaseStep, resumeStep } from "./release";
 import { checkRollback } from "./rollback-run";
 import {
 	seedForGrowth,
@@ -34,6 +35,8 @@ const CLOCK_TICK_MICROS = 1_000;
 /** Câu lệnh nhanh hơn mức này ở cỡ lớn thì sai số đo lớn hơn chính nó. */
 const FLOOR_MICROS = 20_000;
 const ATTEMPTS = 3;
+/** Không để phép đo lúc mở khóa bị cắt ngang vì máy đang bận. */
+const MEASURE_ALL_MS = 600_000;
 
 interface Measured extends StatementRun {
 	step: string;
@@ -70,7 +73,18 @@ async function measure(size: number, withPairs: boolean): Promise<Measured[]> {
 		startMerge(h.db, { batchId, ...by }, environment()),
 	);
 	await writeLateAtSource(h, size, scope.studentPairs.length);
-	h.clock.now += SETTLE_MS;
+	const reason = "đo khối lượng công việc";
+	const release = async (name: string) => {
+		h.clock.now += SETTLE_MS;
+		await step(`${name}-release`, () =>
+			releaseStep(h.db, { batchId, reason, ...by }, at(), MEASURE_ALL_MS),
+		);
+		await step(`${name}-resume`, () =>
+			resumeStep(h.db, { batchId, ...by }, at),
+		);
+		h.clock.now += SETTLE_MS;
+	};
+	await release("merge");
 	await step("finish", () => finishStep(h.db, batchId, at()));
 	await workAtCenter(h, size);
 	const { checkId, report } = await step("undo-check", () =>
@@ -79,7 +93,7 @@ async function measure(size: number, withPairs: boolean): Promise<Measured[]> {
 	if (!checkId) throw new Error(JSON.stringify(report));
 	await step("undo", () => startUndo(h.db, { batchId, checkId, ...by }, at()));
 	await writeLateAtCenter(h, size);
-	h.clock.now += SETTLE_MS;
+	await release("undo");
 	await step("undo-finish", () => finishStep(h.db, batchId, at()));
 	h.close();
 	return measured;

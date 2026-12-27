@@ -18,6 +18,8 @@ export interface SplitContext {
 	scope: MergeScope;
 	teacherUserId: string;
 	appliedAt: Date;
+	/** Xem `IntegrityScope`. */
+	wasReleased?: boolean;
 }
 
 export const orgOfSide = (side: Side, { scope }: SplitContext): string =>

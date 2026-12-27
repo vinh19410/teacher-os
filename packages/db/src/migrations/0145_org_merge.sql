@@ -15,10 +15,15 @@ CREATE TABLE `org_merge_batch` (
 	`settle_from` integer,
 	`verified_at` integer,
 	`rolled_back_at` integer,
+	`last_failure_json` text,
+	`released_at` integer,
+	`released_by` text,
+	`release_json` text,
 	FOREIGN KEY (`source_org_id`) REFERENCES `organization`(`id`) ON UPDATE no action ON DELETE restrict,
 	FOREIGN KEY (`target_org_id`) REFERENCES `organization`(`id`) ON UPDATE no action ON DELETE restrict,
 	FOREIGN KEY (`teacher_user_id`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE restrict,
 	FOREIGN KEY (`created_by`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE set null,
+	FOREIGN KEY (`released_by`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE set null,
 	CONSTRAINT "org_merge_batch_status_ck" CHECK("org_merge_batch"."status" IN ('planned', 'applied', 'verified', 'rolled_back', 'cancelled')),
 	CONSTRAINT "org_merge_batch_distinct_orgs_ck" CHECK("org_merge_batch"."source_org_id" <> "org_merge_batch"."target_org_id")
 );

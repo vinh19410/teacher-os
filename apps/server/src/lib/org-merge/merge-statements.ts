@@ -115,7 +115,7 @@ export function buildSweepStatements(
 			db,
 			batchId,
 			"batch-not-applied",
-			sql`NOT EXISTS (SELECT 1 FROM org_merge_batch b WHERE b.id = ${batchId} AND b.status = 'applied')`,
+			sql`NOT EXISTS (SELECT 1 FROM org_merge_batch b WHERE b.id = ${batchId} AND b.status = 'applied' AND b.released_at IS NULL)`,
 		),
 		// Trước khi đếm: tiền tới muộn làm lệch hóa đơn cho tới khi được tính lại.
 		recomputeSweptInvoices(db, batchId, {

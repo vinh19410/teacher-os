@@ -72,6 +72,16 @@ export async function waitUntilSettled(
 	return now < retryAt ? { ok: false, reason: "too-early", retryAt } : null;
 }
 
+/**
+ * Vẫn là lần chờ mà bước này đã xét. Trong lúc đối chiếu, giáo viên có thể đã được mở
+ * khóa rồi khóa lại: kết quả đối chiếu cũ không được dùng để mở khóa lần sau.
+ */
+export const sameWait = (batch: MergeBatch) =>
+	and(
+		eq(orgMergeBatch.settleFrom, batch.settleFrom ?? new Date(0)),
+		isNull(orgMergeBatch.releasedAt),
+	);
+
 /** Những gì người duyệt đã đồng ý; số dòng của nơi đang hoạt động luôn thay đổi. */
 const approvedMoney = ({ notices }: OrgMergeDryRun): string =>
 	JSON.stringify([
@@ -211,7 +221,9 @@ export async function finishOrgMerge(
 ): Promise<Outcome<{ verification: MergeVerification }>> {
 	const batch = await readMergeBatch(db, batchId);
 	if (!batch) return { ok: false, reason: "not-found" };
-	if (batch.status !== "applied" || !batch.appliedAt) return wrongStatus(batch);
+	if (batch.status !== "applied" || !batch.appliedAt || batch.releasedAt) {
+		return wrongStatus(batch);
+	}
 	const tooEarly = await waitUntilSettled(db, batch, "applied", now);
 	if (tooEarly) return tooEarly;
 
@@ -219,7 +231,7 @@ export async function finishOrgMerge(
 	const swept = await runMergeStatements(db, buildSweepStatements(db, plan));
 	if (swept !== "done") {
 		const current = await readMergeBatch(db, batchId);
-		return current?.status === "applied"
+		return current?.status === "applied" && !current.releasedAt
 			? {
 					ok: false,
 					reason: "sweep-refused",
@@ -248,6 +260,7 @@ export async function finishOrgMerge(
 					and(
 						eq(orgMergeBatch.id, batchId),
 						eq(orgMergeBatch.status, "applied"),
+						sameWait(batch),
 					),
 				),
 		},

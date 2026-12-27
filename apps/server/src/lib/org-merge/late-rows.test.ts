@@ -204,7 +204,14 @@ test("a late row that cannot follow is named, and removing the link ends the wai
 		reason: "sweep-refused",
 		late: [{ table: "class.syllabus_id", rows: 1, ids: [] }],
 	});
-	expect(await snapshot(h)).toEqual(before);
+	// Chỉ bước hỏng được ghi lại; dữ liệu và sổ không đổi.
+	expect(await snapshot(h)).toEqual({
+		...before,
+		org_merge_batch: (before.org_merge_batch ?? []).map((row) => ({
+			...row,
+			last_failure_json: expect.stringContaining("LATE_ROWS_REFUSED"),
+		})),
+	});
 	await run("UPDATE class SET syllabus_id = NULL WHERE id = 'class:b'");
 	expect(await finishStep(h.db, batchId, now)).toEqual({ ok: true });
 });
@@ -260,7 +267,8 @@ describe("returning late rows takes several steps", () => {
 		h.interruptBefore(pattern, async () => {
 			expect(await finish()).toEqual({ ok: true });
 		});
-		expect(await finish()).toEqual({ ok: false, reason: "changed" });
+		// Lượt đầu bị thay giữa chừng, nhưng việc đã xong nên trả lời là đã xong.
+		expect(await finish()).toEqual({ ok: true });
 		await expectReturnedOnce(late);
 	});
 });
