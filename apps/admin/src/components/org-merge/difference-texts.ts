@@ -189,6 +189,23 @@ export function differenceExamples(
 		: "Không nêu được tên cụ thể.";
 }
 
+/**
+ * Chỗ lệch gộp cả phần đã hỏng từ trước khi mở khóa. Nói riêng phần đó ra để không ai
+ * nghĩ rằng giáo viên đã làm tất cả.
+ */
+export function refusedBeforeNote(
+	{ check, rows }: Pick<OrgMergeDifference, "check" | "rows">,
+	/** Số dòng của phép kiểm này đã lệch khi lần đối chiếu trước bị từ chối. */
+	before: number,
+): string {
+	const unit = EACH_ROW[check]?.[1] ?? CHECKS[check]?.[1] ?? "dòng";
+	const was = check.startsWith("rows:") ? "thiếu" : "lệch";
+	const first = `Trước khi mở khóa đã ${was} ${before.toLocaleString("vi-VN")} ${unit}; phải sửa phần đó trước.`;
+	return rows > before
+		? `${first} Phần lệch thêm có từ sau khi mở khóa, xác nhận được khi phần trước đã sửa xong.`
+		: first;
+}
+
 /** Tên trong phép kiểm khác tên bảng. */
 const TABLE_OF: Record<string, string> = {
 	prompt: "assignment_prompt",

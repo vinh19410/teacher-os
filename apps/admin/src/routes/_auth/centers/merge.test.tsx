@@ -53,6 +53,7 @@ import {
 	canConfirm,
 	differenceExamples,
 	differenceText,
+	refusedBeforeNote,
 } from "@/components/org-merge/difference-texts";
 import {
 	BLOCKER_SOLUTIONS,
@@ -2263,6 +2264,15 @@ describe("confirming differences", () => {
 	])("asks about the lost rows of %s in plain words", (table, question) => {
 		expect(differenceExamples(mayAccept(`rows:${table}`, 1), "ai")).toContain(
 			question,
+		);
+	});
+
+	it("tells what was wrong before the release from what came after", () => {
+		expect(refusedBeforeNote({ check: "rows:lesson", rows: 5 }, 3)).toMatch(
+			/^Trước khi mở khóa đã thiếu 3 dòng; phải sửa phần đó trước\. Phần lệch thêm có từ sau/,
+		);
+		expect(refusedBeforeNote({ check: "students:active", rows: 2 }, 2)).toBe(
+			"Trước khi mở khóa đã lệch 2 lượt học; phải sửa phần đó trước.",
 		);
 	});
 
