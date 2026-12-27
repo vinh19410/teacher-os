@@ -82,13 +82,33 @@ function asD1Error(error: unknown): Error {
 
 export type D1TestClient = ReturnType<typeof createD1TestClient>;
 
+/** Một câu lệnh vừa chạy xong. */
+export interface StatementRun {
+	sql: string;
+	/** Thời gian CPU của riêng luồng này, nên máy bận ít làm sai kết quả. */
+	cpuMicros: number;
+	/** Số dòng đã đổi; câu chỉ đọc là 0. */
+	changes: number;
+}
+
 /** Phần của client libsql mà driver Drizzle và các test dùng. */
 export function createD1TestClient() {
 	const db = openWithLimits();
+	let observer: ((run: StatementRun) => void) | undefined;
 
 	function runOne(statement: InStatement): ResultSet {
+		const before = observer && process.threadCpuUsage();
 		try {
-			return run(statement);
+			const result = run(statement);
+			if (observer && before) {
+				const { user, system } = process.threadCpuUsage(before);
+				observer({
+					sql: typeof statement === "string" ? statement : statement.sql,
+					cpuMicros: user + system,
+					changes: result.rowsAffected,
+				});
+			}
+			return result;
 		} catch (error) {
 			throw asD1Error(error);
 		}
@@ -145,6 +165,9 @@ export function createD1TestClient() {
 				db.exec("PRAGMA foreign_keys = ON");
 				Object.assign(db.limits, D1_LIMITS);
 			}
+		},
+		observe(next: typeof observer): void {
+			observer = next;
 		},
 		close: () => db.close(),
 	};

@@ -283,6 +283,15 @@ export function collisionCountSql(
 	))`;
 }
 
+/**
+ * Khóa học của trung tâm trùng tên và trùng nhóm với khóa `k` thuộc nhóm `g`. Tên được
+ * so như trong khóa duy nhất của hai bảng, để tìm được bằng chính chỉ mục đó.
+ */
+export const coursesWithSameName = (targetOrgId: string): SQL =>
+	sql`FROM course_category same_group CROSS JOIN course same ON same.org_id = same_group.org_id AND same.category_id = same_group.id AND lower(trim(same.name)) = lower(trim(k.name))
+		WHERE same_group.org_id = ${targetOrgId} AND lower(trim(same_group.name)) = lower(trim(g.name))
+			AND NOT ${broughtByOtherMerge("course", sql`same.id`, targetOrgId)}`;
+
 /** Bảng mà một cột trỏ tới, hoặc `undefined` khi không cần dò. */
 export function referencedTable(
 	table: string,
@@ -323,6 +332,9 @@ export function referenceProbes() {
  * - `intoCenter`: dòng chuyển đi vốn đã trỏ sang trung tâm đích từ trước;
  * - `fromCenter`: dòng của trung tâm đích vốn đã trỏ sang dòng chuyển đi;
  * - `foreign`: dòng chuyển đi vốn đã trỏ sang một nơi thứ ba.
+ *
+ * `CROSS JOIN` buộc SQLite đi từ dòng con rồi tra dòng cha bằng khóa chính; để nó tự
+ * chọn thì có bảng bị duyệt lại cho từng dòng của bảng kia.
  */
 export function referenceCountsSql(
 	table: string,
@@ -345,13 +357,13 @@ export function referenceCountsSql(
 		'pointsAcross', coalesce(sum(NOT child_moves AND parent_moves), 0),
 		'intoCenter', coalesce(sum(child_moves AND parent_org = ${scope.targetOrgId}), 0),
 		'fromCenter', (SELECT count(*) FROM ${nameOf(table)} child_row
-			JOIN ${nameOf(parent)} target_row ON target_row.id = ${columnOf(child, column)}
+			CROSS JOIN ${nameOf(parent)} target_row ON target_row.id = ${columnOf(child, column)}
 			WHERE ${rowsOfSource(table, child, { sourceOrgId: scope.targetOrgId })}${when} AND ${parentMoves}),
 		'foreign', coalesce(sum(child_moves AND parent_org IS NOT NULL AND parent_org NOT IN (${scope.sourceOrgId}, ${scope.targetOrgId})), 0)
 	) FROM (
 		SELECT ${childMoves} AS child_moves, ${parentMoves} AS parent_moves, ${parentOrg} AS parent_org
 		FROM ${nameOf(table)} child_row
-		JOIN ${nameOf(parent)} target_row ON target_row.id = ${columnOf(child, column)}
+		CROSS JOIN ${nameOf(parent)} target_row ON target_row.id = ${columnOf(child, column)}
 		WHERE ${rowsOfSource(table, child, scope)}${when}
 	))`;
 }

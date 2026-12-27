@@ -109,13 +109,19 @@ export function isKeptLateCopy(
 	return sql`substr(${columnOf(t, column)}, 1, ${sql.raw(String(prefix.length))}) = ${constant(prefix)}`;
 }
 
-/** Quy tắc ban đầu của một lượt gửi do quy tắc theo lớp của công cụ sinh ra. */
+/**
+ * Quy tắc ban đầu của một lượt gửi do quy tắc theo lớp của công cụ sinh ra. Mã đó nằm
+ * giữa mã lô và mã lớp trong mã quy tắc, nên được cắt ra rồi tra sổ bằng khóa chính;
+ * thử lần lượt từng quy tắc trong sổ thì số lượt gửi nhân với số quy tắc.
+ */
 function originalRule(ctx: SplitContext, t: SQL): SQL {
-	const batch = constant(ctx.batchId);
+	const prefix = `merge:${ctx.batchId}:`;
+	const start = sql.raw(String(prefix.length + 1));
 	return sql`coalesce((
 		SELECT original.row_id FROM org_merge_ledger original
-		WHERE original.batch_id = ${batch} AND original.table_name = 'feedback_trigger_rule' AND original.field = 'org_id'
-			AND ${t}.trigger_rule_id = 'merge:' || ${batch} || ':' || original.row_id || ':' || ${t}.class_id
+		WHERE original.batch_id = ${constant(ctx.batchId)} AND original.table_name = 'feedback_trigger_rule' AND original.field = 'org_id'
+			AND original.row_id = substr(${t}.trigger_rule_id, ${start}, length(${t}.trigger_rule_id) - length(${t}.class_id) - ${start})
+			AND ${t}.trigger_rule_id = ${constant(prefix)} || original.row_id || ':' || ${t}.class_id
 	), ${t}.trigger_rule_id)`;
 }
 
@@ -239,7 +245,7 @@ function matchesRule(
 			// Bản sao mà việc tách để lại cho trung tâm cũng đứng tên giáo viên, nhưng
 			// nó ở lại.
 			return sql`EXISTS (SELECT 1 FROM prompt_owner o WHERE o.kind = ${literal(rule.kind)} AND o.item_id = ${t}.id AND o.owner_user_id = ${constant(ctx.teacherUserId)} AND o.shared_at IS NULL)
-				AND NOT EXISTS (SELECT 1 FROM org_merge_ledger made WHERE made.batch_id = ${constant(ctx.batchId)} AND made.table_name = ${literal(table)} AND made.field = 'clone:center' AND made.new_value = ${t}.id)`;
+				AND ${t}.id NOT IN (SELECT made.new_value FROM org_merge_ledger made WHERE made.batch_id = ${constant(ctx.batchId)} AND made.table_name = ${literal(table)} AND made.field = 'clone:center' AND made.new_value IS NOT NULL)`;
 		case "new-student": {
 			const id = sql`${t}.id`;
 			// Tiền của trung tâm không bao giờ đi theo học viên: còn hóa đơn nào không
@@ -264,9 +270,12 @@ function matchesRule(
 	}
 }
 
-/** Đang học một lớp ở `side`. Ghi danh đã gỡ chỉ còn là lịch sử. */
+/**
+ * Đang học một lớp ở `side`. Ghi danh đã gỡ chỉ còn là lịch sử. `CROSS JOIN` buộc đi
+ * từ ghi danh của học viên, không phải từ mọi lớp của trung tâm.
+ */
 export const learnsAt = (ctx: SplitContext, studentId: SQL, side: Side): SQL =>
-	sql`EXISTS (SELECT 1 FROM enrollment en JOIN class k ON k.id = en.class_id WHERE en.student_id = ${studentId} AND en.status <> 'removed' AND ${isAt(ctx, "class", sql.raw("k"), side)})`;
+	sql`EXISTS (SELECT 1 FROM enrollment en CROSS JOIN class k ON k.id = en.class_id WHERE en.student_id = ${studentId} AND en.status <> 'removed' AND ${isAt(ctx, "class", sql.raw("k"), side)})`;
 
 /** Bảng được chuyển, dòng cha đứng trước dòng con theo `HOME_RULES`. */
 export const HOME_ORDER: readonly string[] = (() => {

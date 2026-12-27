@@ -23,8 +23,10 @@ const STUDENT_KEYS: Readonly<Record<string, (t: SQL) => readonly SQL[]>> = {
 		sql`other.test_id = ${t}.test_id AND other.mode = 'practice' AND ${t}.mode = 'practice'
 			AND other.status = 'in_progress' AND ${t}.status = 'in_progress'`,
 	],
+	// Dấu `+` để SQLite không tìm theo chỉ mục của `enrollment_id`: chỉ mục đó là duy
+	// nhất nên nó tưởng chỉ có một dòng rỗng, trong khi có thể có rất nhiều.
 	session_package: (t) => [
-		sql`other.enrollment_id IS NULL AND ${t}.enrollment_id IS NULL`,
+		sql`+other.enrollment_id IS NULL AND ${t}.enrollment_id IS NULL`,
 	],
 	vocab_card: (t) => [sql`other.word_id = ${t}.word_id`],
 	vocab_suggestion: (t) => [sql`other.deck_id = ${t}.deck_id`],

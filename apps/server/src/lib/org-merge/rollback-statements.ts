@@ -648,16 +648,27 @@ function restoredValue(
 }
 
 /**
- * Điều kiện cần để `restoredValue` của dòng `other` là `key`: nó đang mang khóa đó,
- * hoặc khóa của nó đã bị đổi lúc gộp. Nhờ vậy tìm được bằng chỉ mục.
+ * Một dòng khác `t` giữ `key` sau khi sổ được trả lại: nó đang mang khóa đó, hoặc
+ * khóa của nó đã đổi lúc gộp và sắp trở lại là `key`. Dòng đang mang khóa được tìm
+ * bằng chỉ mục. Khóa của các dòng đã đổi được tính một lần cho cả câu lệnh: hỏi lại
+ * từng dòng đã đổi cho mỗi dòng đang xét thì công việc tăng theo bình phương.
  */
-const mayHoldKey = (
-	{ batchId }: SplitContext,
+function keyIsTaken(
+	ctx: SplitContext,
 	table: string,
 	column: string,
+	t: SQL,
 	key: SQL,
-): SQL =>
-	sql`(other.${sql.identifier(column)} = ${key} OR other.id IN ${ledgerRowIds(batchId, table, column, "update")})`;
+): SQL {
+	const other = sql.raw("other");
+	const changed = ledgerRowIds(ctx.batchId, table, column, "update");
+	const restored = restoredValue(ctx, table, other, column);
+	const returning = sql`SELECT ${restored} FROM ${tableName(table)} other WHERE other.id IN ${changed}`;
+	const returnsHere = sql`(${t}.id IN ${changed} AND ${restoredValue(ctx, table, t, column)} IS ${key})`;
+	return sql`(EXISTS (SELECT 1 FROM ${tableName(table)} other WHERE ${col(other, column)} = ${key} AND other.id <> ${t}.id AND ${restored} = ${key})
+		OR ${key} IN (${returning} GROUP BY 1 HAVING count(*) > 1)
+		OR (NOT ${returnsHere} AND ${key} IN (${returning})))`;
+}
 
 /** Các ô mà việc tách ngược ghi giá trị mới, ngoài những ô trả về từ sổ. */
 function linkCells(): { table: string; column: string }[] {
@@ -741,8 +752,13 @@ function recordLinks(db: Db, plan: RollbackPlan): MergeStatement[] {
 		(kind) =>
 			sql`(${promptOwner}.kind = ${literal(kind)} AND EXISTS (SELECT 1 FROM ${tableName(privateTable(kind))} item WHERE item.id = ${promptOwner}.item_id AND ${isAt(plan, privateTable(kind), sql.raw("item"), "home")}))`,
 	);
-	const sameDispatchKey = sql`EXISTS (SELECT 1 FROM feedback_dispatch other WHERE other.id <> ${dispatch}.id
-		AND ${mayHoldKey(plan, DISPATCH, "auto_dedupe_key", dispatchKey)} AND ${restoredValue(plan, DISPATCH, sql.raw("other"), "auto_dedupe_key")} = ${dispatchKey})`;
+	const sameDispatchKey = keyIsTaken(
+		plan,
+		DISPATCH,
+		"auto_dedupe_key",
+		dispatch,
+		dispatchKey,
+	);
 	return [
 		// Dòng đang xét cũng nằm trong tập này, nên trùng nghĩa là có từ hai dòng.
 		...HOME_KEYS.map(({ table, column, give, when }) => {
@@ -822,7 +838,7 @@ function recordRuleKey(
 		orgId: sql`${orgOfSide(side, plan)}`,
 	});
 	const rows = sql`${isNewHere} AND ${isAt(plan, RULE, rule, side)}`;
-	const taken = sql`EXISTS (SELECT 1 FROM feedback_trigger_rule other WHERE ${mayHoldKey(plan, RULE, "uniqueness_key", key)} AND ${restoredValue(plan, RULE, sql.raw("other"), "uniqueness_key")} = ${key} AND other.id <> ${rule}.id)`;
+	const taken = keyIsTaken(plan, RULE, "uniqueness_key", rule, key);
 	return [
 		recordCell(
 			RULE,

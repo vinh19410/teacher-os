@@ -10,7 +10,7 @@ import {
 	privateContent,
 } from "./private-content";
 import {
-	broughtByOtherMerge,
+	coursesWithSameName,
 	FOLLOWING_TABLES,
 	isPartOfMerge,
 	isReplacedStudent,
@@ -177,7 +177,16 @@ const ownLibraryTests = (plan: MergePlan): SQL => {
 /** Khóa của bản chuyển sang nhường chỗ cho dòng đã có ở đích. */
 function yieldedKeyChanges(plan: MergePlan): CellChange[] {
 	const sameKey = (table: string, column: string): SQL =>
-		sql`${moving(table, plan)} AND ${takenAtTarget(table, plan, sql`other.${sql.identifier(column)} = ${col(table, column)}`)}`;
+		sql`${moving(table, plan)} AND ${takenAtTarget(
+			table,
+			plan,
+			sql`other.${sql.identifier(column)} = ${col(table, column)}${
+				// Khóa này chỉ có hiệu lực khi đang chờ gửi, và chỉ mục cũng vậy.
+				column === "manual_dedupe_key"
+					? sql` AND other.status = 'pending'`
+					: sql``
+			}`,
+		)}`;
 	const cleared = (table: string, field: string): CellChange => ({
 		table,
 		field,
@@ -341,11 +350,8 @@ function finalCourseChange(plan: MergePlan): CellChange {
 			SELECT 1 FROM course k WHERE k.id = ${col(table, "final_course_id")} AND k.org_id = ${sourceOrgId}
 				AND NOT ${isPartOfMerge("course", sql.raw("k"), plan.scope)}
 		)`,
-		value: sql`(SELECT min(same.id) FROM course k
-			JOIN course_category g ON g.id = k.category_id
-			JOIN course same ON same.org_id = ${targetOrgId} AND lower(same.name) = lower(k.name)
-			JOIN course_category same_group ON same_group.id = same.category_id AND lower(same_group.name) = lower(g.name)
-			WHERE k.id = ${col(table, "final_course_id")} AND NOT ${broughtByOtherMerge("course", sql`same.id`, targetOrgId)})`,
+		value: sql`(SELECT (SELECT min(same.id) ${coursesWithSameName(targetOrgId)}) FROM course k CROSS JOIN course_category g ON g.id = k.category_id
+			WHERE k.id = ${col(table, "final_course_id")})`,
 	};
 }
 

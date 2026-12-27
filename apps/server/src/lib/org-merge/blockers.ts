@@ -17,7 +17,7 @@ import {
 import { SPEAKING_ANALYSIS_STALE_AFTER_MS } from "../speaking-analysis/service";
 import { isListedStudentSql } from "../students/listed-students";
 import { privateContent } from "./private-content";
-import { broughtByOtherMerge, isPartOfMerge } from "./row-selection";
+import { coursesWithSameName, isPartOfMerge } from "./row-selection";
 import { type MergeScope, ruleOf, TABLE_RULES } from "./rules";
 
 export interface MergeEnvironment extends ResolveLeadOrgDeps {
@@ -177,11 +177,7 @@ export function blockerCountQueries(
 			JOIN course k ON k.id = t.final_course_id AND k.org_id = ${sourceOrgId}
 			JOIN course_category g ON g.id = k.category_id
 			WHERE t.org_id = ${sourceOrgId} AND NOT ${isPartOfMerge("course", sql.raw("k"), { sourceOrgId })}
-				AND NOT EXISTS (
-					SELECT 1 FROM course same JOIN course_category same_group ON same_group.id = same.category_id
-					WHERE same.org_id = ${targetOrgId} AND lower(same.name) = lower(k.name) AND lower(same_group.name) = lower(g.name)
-						AND NOT ${broughtByOtherMerge("course", sql`same.id`, targetOrgId)}
-				))`,
+				AND NOT EXISTS (SELECT 1 ${coursesWithSameName(targetOrgId)}))`,
 	};
 }
 
