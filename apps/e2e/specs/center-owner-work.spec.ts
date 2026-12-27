@@ -1,4 +1,4 @@
-/** Việc hằng ngày của chủ trung tâm ở `/admin`: từ trung tâm trống tới lập lớp,
+/** Việc hằng ngày của chủ trung tâm ở `/admin`: từ trung tâm trống tới tạo lớp,
  * đưa nội dung của giáo viên vào kho chung và nhận xét bài bằng giọng nói. */
 import { expect, type Page, test } from "@playwright/test";
 import {
@@ -28,8 +28,8 @@ const MENU = [
 	["Công nợ", /công nợ/i],
 	["Giáo trình", /Giáo trình/],
 	["Tài liệu", /Tài liệu/],
-	["Từ vựng", /Từ vựng/],
-	["Đề & bài tập", "Bài tập"],
+	["Từ vựng", "Từ vựng"],
+	["Bài tập & chấm bài", "Bài tập & chấm bài"],
 	["Mẫu tin nhắn", /Mẫu tin/],
 	["Nhật ký gửi tin", "Nhật ký gửi tin"],
 	["Khảo sát học viên", "Khảo sát học viên"],
@@ -41,7 +41,7 @@ const menu = (page: Page) =>
 test.describe("Chủ trung tâm làm việc ở /admin", () => {
 	test.setTimeout(180_000);
 
-	test("trung tâm mới: mọi mục trên menu mở được, lập lớp đầu tiên từ Tổng quan", async ({
+	test("trung tâm mới: mọi mục trên menu mở được, tạo lớp đầu tiên từ Tổng quan", async ({
 		browser,
 		request,
 	}) => {
@@ -58,6 +58,10 @@ test.describe("Chủ trung tâm làm việc ở /admin", () => {
 		await expect(
 			page.getByRole("heading", { name: "Bắt đầu với trung tâm của bạn" }),
 		).toBeVisible();
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await expect(
+			menu(page).getByRole("link", { name: "Khảo sát học viên" }),
+		).toBeInViewport({ ratio: 1 });
 		await checkViewports(page, "new-dashboard");
 
 		for (const [label, heading] of MENU) {
@@ -74,7 +78,7 @@ test.describe("Chủ trung tâm làm việc ở /admin", () => {
 		expect(errors).toEqual([]);
 
 		await menu(page).getByRole("link", { name: "Tổng quan" }).click();
-		await page.getByRole("link", { name: "Lập lớp" }).click();
+		await page.getByRole("link", { name: "Tạo lớp" }).click();
 		const form = page.getByRole("dialog");
 		await form.getByLabel(/Tên lớp/).fill("Writing tối");
 		await form.getByRole("button", { name: "Writing", exact: true }).click();

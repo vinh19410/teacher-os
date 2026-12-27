@@ -33,7 +33,7 @@ async function signInOwner(
 test.describe("Phân công giáo viên đứng lớp", () => {
 	test.setTimeout(180_000);
 
-	test("lập lớp với hai giáo viên và học viên, mỗi giáo viên thấy đúng lớp đó", async ({
+	test("tạo lớp với hai giáo viên và học viên, mỗi giáo viên thấy đúng lớp đó", async ({
 		browser,
 		request,
 	}) => {
@@ -49,7 +49,7 @@ test.describe("Phân công giáo viên đứng lớp", () => {
 			});
 			teachers.push(page);
 		}
-		const students = [unique("Ngọc"), unique("Minh")];
+		const students = [unique("Ngọc"), unique("Minh"), unique("Quang")];
 		for (const name of students) {
 			await seedStudent({
 				teacherEmail: email,
@@ -67,21 +67,33 @@ test.describe("Phân công giáo viên đứng lớp", () => {
 		});
 		const className = unique("Writing tối");
 
-		// Máy chủ ghi xong nhưng câu trả lời bị mất: làm lại đúng bước đó là đủ.
+		// Máy chủ đã gán xong nhưng câu trả lời bị mất: danh sách đọc lại là đủ.
 		let dropped = 0;
 		await owner.route("**/api/classes/*/teachers", async (route) => {
 			if (dropped++ > 0) return route.fallback();
 			await route.fetch();
 			await route.abort();
 		});
-		let enrollDropped = 0;
+		// Người thứ hai không tới được máy chủ; người thứ ba chỉ mất câu trả lời.
+		let enrolls = 0;
+		let finishLast: () => void = () => undefined;
+		const lastHeld = new Promise<void>((resolve) => {
+			finishLast = resolve;
+		});
 		await owner.route("**/api/classes/*/enroll", async (route) => {
-			if (enrollDropped++ > 0) return route.fallback();
+			enrolls += 1;
+			if (enrolls === 2) return route.abort();
+			if (enrolls !== 3) return route.fallback();
+			await lastHeld;
 			await route.fetch();
 			await route.abort();
 		});
 
-		await owner.goto("/admin/classes");
+		await owner.goto("/admin/dashboard");
+		await owner
+			.getByRole("navigation", { name: "Điều hướng chính" })
+			.getByRole("link", { name: "Lớp học", exact: true })
+			.click();
 		await owner.getByRole("button", { name: "Tạo lớp" }).first().click();
 		const form = owner.getByRole("dialog");
 		await form.getByLabel(/Tên lớp/).fill(className);
@@ -94,20 +106,36 @@ test.describe("Phân công giáo viên đứng lớp", () => {
 		await checkViewports(owner, "staffed-class-form");
 		await form.getByRole("button", { name: "Tạo lớp" }).click();
 
-		const setup = owner.getByRole("dialog", {
-			name: `Đã lập lớp ${className}`,
+		const running = owner.getByRole("dialog", { name: "Đang tạo lớp…" });
+		await expect(running).toContainText("Đã thêm 1/3");
+		await checkViewports(owner, "setup-running");
+		// Bấm Quay lại giữa chừng: hỏi trước, từ chối thì vẫn ở lại và chạy tiếp.
+		const questions: string[] = [];
+		owner.on("dialog", (dialog) => {
+			questions.push(dialog.message());
+			void dialog.dismiss();
 		});
-		await expect(setup).toContainText("Chưa gán được giáo viên");
-		await expect(setup).toContainText("Chưa thêm được 1 học viên");
-		await checkViewports(owner, "setup-incomplete");
-		await setup.getByRole("button", { name: "Gán lại giáo viên" }).click();
+		await owner.evaluate(() => history.back());
+		await expect.poll(() => questions.length).toBe(1);
+		expect(questions[0]).toContain("những người còn lại chưa được thêm");
+		await expect(owner).toHaveURL(`${CENTER_BASE_URL}/classes`);
+		finishLast();
+
+		const setup = owner.getByRole("dialog", {
+			name: `Đã tạo lớp ${className}`,
+		});
 		await expect(setup).toContainText("Gán 2 giáo viên");
+		await expect(setup).toContainText(
+			`Đã thêm 2/3 học viên. Chưa thêm được 1 học viên: ${students[1]}`,
+		);
+		await checkViewports(owner, "setup-incomplete");
 		await setup.getByRole("button", { name: "Thêm lại học viên" }).click();
-		await expect(setup).toContainText("Thêm 2 học viên");
+		await expect(setup).toContainText("Thêm 3 học viên");
 		await setup.getByRole("button", { name: "Mở trang lớp" }).click();
 		await expect(owner).toHaveURL(
 			new RegExp(`^${CENTER_BASE_URL}/classes/[^/?]+$`),
 		);
+		expect(questions).toHaveLength(1);
 		const classId = new URL(owner.url()).pathname.split("/").at(-1) ?? "";
 		const line = owner.getByTestId("class-teachers-line");
 		await expect(line).toContainText("Cô An");
@@ -120,7 +148,9 @@ test.describe("Phân công giáo viên đứng lớp", () => {
 
 		await owner.goto("/admin/people");
 		await expect(owner.getByText(/Cô An/).first()).toBeVisible();
-		const unstaffed = owner.getByRole("region", { name: /chưa có giáo viên/i });
+		const unstaffed = owner.getByRole("region", {
+			name: /chưa gán giáo viên/i,
+		});
 		await expect(unstaffed).toContainText("Lớp khác");
 		await expect(unstaffed).not.toContainText(className);
 		await checkViewports(owner, "people");
@@ -189,11 +219,14 @@ test.describe("Phân công giáo viên đứng lớp", () => {
 			essay: "Some people think that studying online is better.",
 		});
 
-		// Lớp chưa có ai: Tổng quan nhắc, trang Giáo viên dẫn tới chỗ gán.
+		// Lớp chưa gán ai có thể do chủ trung tâm tự dạy: chỉ trang Giáo viên nói tới.
 		await owner.goto("/admin/dashboard");
-		await expect(owner.getByTestId("today-task-staffing")).toContainText(
-			"1 lớp chưa có giáo viên",
-		);
+		await expect(owner.getByTestId("today-task-grading")).toBeVisible();
+		await expect(owner.locator("main")).not.toContainText(/lớp chưa/);
+		await owner.goto("/admin/people");
+		await expect(
+			owner.getByRole("region", { name: "1 lớp chưa gán giáo viên" }),
+		).toContainText("Lớp bạn tự dạy thì không cần gán.");
 		await owner.goto(`/admin/people/${teacherId}`);
 		await owner.getByRole("button", { name: "Gán thêm lớp" }).click();
 		const assign = owner.getByRole("dialog", { name: "Gán thêm lớp" });
@@ -224,6 +257,9 @@ test.describe("Phân công giáo viên đứng lớp", () => {
 			.click();
 		await expect(dialog).toBeHidden();
 		await expect(line).toContainText("Chưa có giáo viên");
+		await expect(
+			owner.getByText(`Lớp ${className} hiện chưa có giáo viên.`),
+		).toBeVisible();
 
 		// Bài vẫn ở lớp và chủ trung tâm chấm được; giáo viên cũ không mở được nữa.
 		expect(await classNames(teacher)).toEqual([]);

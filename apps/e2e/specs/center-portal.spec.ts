@@ -21,6 +21,8 @@ import {
 	TEACHER_BASE_URL,
 } from "./origins";
 
+const NOT_FOUND = "Trang không tồn tại";
+
 /** Địa chỉ của mọi trang mà tab này đã mở, theo thứ tự. */
 function recordPages(page: Page): string[] {
 	const urls: string[] = [];
@@ -93,6 +95,15 @@ test.describe("Khu chủ trung tâm ở /admin", () => {
 		await expect(owner).toHaveURL(`${CENTER_BASE_URL}/tuition?ky=year#top`);
 		await expect(owner.getByText("Khu chủ trung tâm").first()).toBeVisible();
 		expect(opened).toEqual(["/teacher/tuition", "/admin/tuition"]);
+		// Trang chỉ có ở khu này, mở nhầm từ địa chỉ /teacher.
+		await owner.goto("/teacher/feedback/new?tu=link");
+		await expect(owner).toHaveURL(`${CENTER_BASE_URL}/feedback/new?tu=link`);
+		await owner.goto("/teacher/people");
+		await expect(owner).toHaveURL(`${CENTER_BASE_URL}/people`);
+		await expect(
+			owner.getByRole("heading", { level: 1, name: "Giáo viên" }),
+		).toBeVisible();
+		await expect(owner).toHaveTitle(`${centerName} · Khu chủ trung tâm`);
 
 		// Mở từ đầu trong tab mới: chỉ tải tài nguyên của khu này, không có lỗi.
 		const fresh = await owner.context().newPage();
@@ -118,6 +129,7 @@ test.describe("Khu chủ trung tâm ở /admin", () => {
 			.getByRole("link", { name: "Lớp học", exact: true })
 			.click();
 		await expect(fresh).toHaveURL(new RegExp(`^${CENTER_BASE_URL}/classes`));
+		await expect(fresh).toHaveTitle(`${centerName} · Khu chủ trung tâm`);
 		await fresh.reload();
 		await expect(fresh.getByText("Khu chủ trung tâm").first()).toBeVisible();
 		await expect(fresh).toHaveURL(new RegExp(`^${CENTER_BASE_URL}/classes`));
@@ -139,6 +151,12 @@ test.describe("Khu chủ trung tâm ở /admin", () => {
 			"/admin/schedule",
 			"/teacher/schedule",
 		]);
+		for (const path of ["/teacher/people", "/teacher/feedback"]) {
+			await classTeacher.goto(path);
+			await expect(classTeacher.getByText(NOT_FOUND)).toBeVisible();
+			await expect(classTeacher).toHaveURL(`${LMS_ORIGIN}${path}`);
+		}
+		await expect(classTeacher).toHaveTitle(/^Cô Mỹ Dạy Tiếng Anh/);
 		const invoices = await classTeacher.request.get(
 			`${API_ORIGIN}/api/invoices`,
 		);
@@ -204,6 +222,8 @@ test.describe("Khu chủ trung tâm ở /admin", () => {
 		await owner.getByRole("button", { name: "Đã hiểu" }).click();
 		await owner.reload();
 		await expect(owner.getByTestId("wrong-role-notice")).toHaveCount(0);
+		await owner.goto("/teacher/people");
+		await expect(owner.getByText(NOT_FOUND)).toBeVisible();
 	});
 
 	test("link cũ của quản trị viên sang /platform, học viên về /student", async ({
