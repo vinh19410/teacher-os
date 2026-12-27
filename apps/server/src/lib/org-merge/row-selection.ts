@@ -1,0 +1,278 @@
+import { type SQL, sql } from "drizzle-orm";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
+import { inventoryOf, SCHEMA_INVENTORY, type UniqueKey } from "./inventory";
+import {
+	type MergeScope,
+	type ReferenceRule,
+	ruleOf,
+	TABLE_RULES,
+} from "./rules";
+
+const STUDENT_TABLE = "student";
+const NOTHING_STAYS = sql.raw("0");
+
+const nameOf = (table: string): SQL => sql`${sql.identifier(table)}`;
+const columnOf = (t: SQL, column: string): SQL =>
+	sql`${t}.${sql.identifier(column)}`;
+
+/** Bảng đổi `org_id`, theo thứ tự khai báo. */
+export const MOVING_TABLES: readonly string[] = Object.keys(TABLE_RULES).filter(
+	(table) => ruleOf(table).action.type === "move",
+);
+
+/** Bảng không có `org_id`, đi theo dòng cha. */
+export const FOLLOWING_TABLES: readonly string[] = Object.keys(
+	TABLE_RULES,
+).filter((table) => ruleOf(table).action.type === "follow");
+
+function pairsJson(scope: MergeScope): string {
+	return JSON.stringify(
+		scope.studentPairs.map((pair) => [
+			pair.sourceStudentId,
+			pair.targetStudentId,
+		]),
+	);
+}
+
+/** Hồ sơ trùng đã duyệt: ở lại, còn mọi tham chiếu chuyển sang hồ sơ đích. */
+function isReplacedStudent(studentId: SQL, scope: MergeScope): SQL {
+	return scope.studentPairs.length === 0
+		? NOTHING_STAYS
+		: sql`${studentId} IN (SELECT json_extract(pair.value, '$[0]') FROM json_each(${pairsJson(scope)}) pair)`;
+}
+
+/** Mã học viên sau khi gộp. */
+function studentAfterMerge(studentId: SQL, scope: MergeScope): SQL {
+	return scope.studentPairs.length === 0
+		? studentId
+		: sql`coalesce((SELECT json_extract(pair.value, '$[1]') FROM json_each(${pairsJson(scope)}) pair WHERE json_extract(pair.value, '$[0]') = ${studentId}), ${studentId})`;
+}
+
+function staysBehind(table: string, t: SQL): SQL {
+	const { action } = ruleOf(table);
+	if (action.type === "move") return action.stays?.(t) ?? NOTHING_STAYS;
+	return sql.raw("1");
+}
+
+/**
+ * Dòng này có thuộc phần được chuyển sang trung tâm đích không. Hồ sơ trùng đã
+ * duyệt vẫn tính là có, vì dữ liệu của hồ sơ đó được chuyển; riêng dòng `student`
+ * thì xem `movingRows`.
+ */
+export function isPartOfMerge(
+	table: string,
+	t: SQL,
+	scope: Pick<MergeScope, "sourceOrgId">,
+): SQL {
+	const { action } = ruleOf(table);
+	if (action.type === "follow") {
+		const parent = inventoryOf(table).foreignKeys[action.via];
+		if (!parent) throw new Error(`${table}.${action.via} has no parent table`);
+		const p = sql.raw("owner_row");
+		return sql`EXISTS (SELECT 1 FROM ${nameOf(parent)} ${p} WHERE ${p}.id = ${columnOf(t, action.via)} AND ${isPartOfMerge(parent, p, scope)})`;
+	}
+	return sql`(${t}.org_id = ${scope.sourceOrgId} AND NOT (${staysBehind(table, t)}))`;
+}
+
+/** Dòng thật sự đổi `org_id`. */
+export function movingRows(table: string, t: SQL, scope: MergeScope): SQL {
+	const included = isPartOfMerge(table, t, scope);
+	return table === STUDENT_TABLE && scope.studentPairs.length > 0
+		? sql`(${included} AND NOT (${isReplacedStudent(sql`${t}.id`, scope)}))`
+		: included;
+}
+
+/** Trung tâm mà một dòng đang thuộc về; bảng không có `org_id` hỏi dòng cha. */
+function orgOf(table: string, t: SQL): SQL {
+	const { action } = ruleOf(table);
+	if (action.type !== "follow") return sql`${t}.org_id`;
+	const parent = inventoryOf(table).foreignKeys[action.via];
+	if (!parent) throw new Error(`${table}.${action.via} has no parent table`);
+	return sql`(SELECT home.org_id FROM ${nameOf(parent)} home WHERE home.id = ${columnOf(t, action.via)})`;
+}
+
+/** Mọi dòng đang thuộc trung tâm nguồn; viết để dùng được chỉ mục sẵn có. */
+export function rowsOfSource(
+	table: string,
+	t: SQL,
+	scope: Pick<MergeScope, "sourceOrgId">,
+): SQL {
+	const { action } = ruleOf(table);
+	if (action.type !== "follow") return sql`${t}.org_id = ${scope.sourceOrgId}`;
+	const parent = inventoryOf(table).foreignKeys[action.via];
+	if (!parent) throw new Error(`${table}.${action.via} has no parent table`);
+	return sql`${columnOf(t, action.via)} IN (SELECT home.id FROM ${nameOf(parent)} home WHERE home.org_id = ${scope.sourceOrgId})`;
+}
+
+/** Khóa chính dưới dạng văn bản; khóa nhiều cột thành mảng JSON. */
+export function rowIdOf(table: string, t: SQL): SQL {
+	const columns = ruleOf(table).pk.map((column) => columnOf(t, column));
+	const [only] = columns;
+	return columns.length === 1 && only
+		? only
+		: sql`json_array(${sql.join(columns, sql`, `)})`;
+}
+
+/** Cột mà phép gộp làm thay đổi ở một bảng. */
+export function changedColumns(table: string): ReadonlySet<string> {
+	const rule = ruleOf(table);
+	const changed = new Set(Object.keys(rule.recomputed ?? {}));
+	if (rule.action.type === "move" || table === "membership") {
+		changed.add("org_id");
+	}
+	for (const [column, reference] of Object.entries(rule.references ?? {})) {
+		if (reference.type === "student" || reference.type === "repoint") {
+			changed.add(column);
+		}
+	}
+	return changed;
+}
+
+const dialect = new SQLiteSyncDialect();
+
+/** Biểu thức của chỉ mục viết với đúng tên bảng, không có tham số. */
+function renderExpression(expression: SQL): SQL {
+	const { sql: text, params } = dialect.sqlToQuery(expression);
+	if (params.length > 0) {
+		throw new Error(`index expression has bound parameters: ${text}`);
+	}
+	return sql.raw(text);
+}
+
+/** Giá trị của một thành phần khóa sau khi gộp. */
+function keyPartAfterMerge(
+	table: string,
+	part: string | SQL,
+	scope: MergeScope,
+): SQL {
+	if (typeof part !== "string") return renderExpression(part);
+	const t = nameOf(table);
+	const current = columnOf(t, part);
+	const { references, recomputed } = ruleOf(table);
+	if (part === "org_id") return sql`${scope.targetOrgId}`;
+	const recompute = recomputed?.[part];
+	if (recompute) {
+		return sql`CASE WHEN ${isPartOfMerge(table, t, scope)} THEN ${recompute(t, scope)} ELSE ${current} END`;
+	}
+	return references?.[part]?.type === "student"
+		? studentAfterMerge(current, scope)
+		: current;
+}
+
+/**
+ * Những dòng có thể cùng khóa sau khi gộp; `undefined` khi khóa không đổi. Khóa
+ * không có `org_id` có hiệu lực trên toàn bảng: nếu nó chỉ đổi vì học viên thì
+ * chỉ dòng của các cặp hồ sơ trùng mới va vào nhau.
+ */
+function collisionCandidates(
+	table: string,
+	key: UniqueKey,
+	t: SQL,
+	scope: MergeScope,
+): SQL | undefined {
+	const moving =
+		table === "membership"
+			? sql`${t}.org_id = ${scope.sourceOrgId}`
+			: movingRows(table, t, scope);
+	if (key.columns.includes("org_id")) {
+		return sql`(${moving} OR ${t}.org_id = ${scope.targetOrgId})`;
+	}
+	const { references, recomputed } = ruleOf(table);
+	if (key.columns.some((column) => Object.hasOwn(recomputed ?? {}, column))) {
+		return sql`(${moving} OR ${t}.org_id IS NOT ${scope.sourceOrgId})`;
+	}
+	const student = key.columns.find(
+		(column) => references?.[column]?.type === "student",
+	);
+	if (!student || scope.studentPairs.length === 0) return undefined;
+	return sql`${columnOf(t, student)} IN (
+		SELECT side.value FROM json_each(${pairsJson(scope)}) pair, json_each(pair.value) side
+	)`;
+}
+
+/**
+ * Số dòng thừa cho mỗi khóa duy nhất nếu mọi dòng chuyển sang trung tâm đích mà
+ * không đổi gì khác. Xét cả dòng đang có ở đích lẫn các dòng chuyển với nhau;
+ * khóa có thành phần NULL không bao giờ trùng, đúng như SQLite.
+ */
+export function collisionCountSql(
+	table: string,
+	key: UniqueKey,
+	scope: MergeScope,
+): SQL {
+	const t = nameOf(table);
+	const names = key.parts.map((_, index) => sql.raw(`k${index}`));
+	const parts = key.parts.map(
+		(part, index) =>
+			sql`${keyPartAfterMerge(table, part, scope)} AS ${sql.raw(`k${index}`)}`,
+	);
+	const candidates = collisionCandidates(table, key, t, scope);
+	if (!candidates) return sql`(SELECT 0)`;
+	const partial = key.where
+		? sql` AND (${renderExpression(key.where)})`
+		: sql``;
+	return sql`(SELECT coalesce(sum(copies - 1), 0) FROM (
+		SELECT count(*) AS copies FROM (
+			SELECT ${sql.join(parts, sql`, `)} FROM ${t}
+			WHERE ${candidates}${partial}
+		)
+		WHERE ${sql.join(
+			names.map((name) => sql`${name} IS NOT NULL`),
+			sql` AND `,
+		)}
+		GROUP BY ${sql.join(names, sql`, `)} HAVING count(*) > 1
+	))`;
+}
+
+/** Bảng mà một cột trỏ tới, hoặc `undefined` khi không cần dò. */
+export function referencedTable(
+	table: string,
+	column: string,
+	reference: ReferenceRule,
+): string | undefined {
+	if (reference.type === "history" || reference.type === "external") {
+		return undefined;
+	}
+	const parent =
+		reference.type === "together" && reference.parent
+			? reference.parent
+			: inventoryOf(table).foreignKeys[column];
+	if (!parent || !SCHEMA_INVENTORY.has(parent)) {
+		throw new Error(`${table}.${column} has no known parent table`);
+	}
+	return parent;
+}
+
+/**
+ * Ba số đếm cho một cột tham chiếu, dưới dạng JSON:
+ * - `leftBehind`: dòng chuyển đi mà dòng nó trỏ tới ở lại;
+ * - `pointsAcross`: dòng ở lại mà dòng nó trỏ tới chuyển đi;
+ * - `foreign`: dòng chuyển đi vốn đã trỏ sang một trung tâm khác từ trước.
+ */
+export function referenceCountsSql(
+	table: string,
+	column: string,
+	parent: string,
+	reference: ReferenceRule,
+	scope: MergeScope,
+): SQL {
+	const child = sql.raw("child_row");
+	const target = sql.raw("target_row");
+	const childMoves = isPartOfMerge(table, child, scope);
+	const parentMoves = isPartOfMerge(parent, target, scope);
+	const parentOrg = orgOf(parent, target);
+	const when =
+		reference.type === "together" && reference.when
+			? sql` AND ${reference.when(child)}`
+			: sql``;
+	return sql`(SELECT json_object(
+		'leftBehind', coalesce(sum(child_moves AND parent_org = ${scope.sourceOrgId} AND NOT parent_moves), 0),
+		'pointsAcross', coalesce(sum(NOT child_moves AND parent_moves), 0),
+		'foreign', coalesce(sum(child_moves AND parent_org IS NOT NULL AND parent_org <> ${scope.sourceOrgId}), 0)
+	) FROM (
+		SELECT ${childMoves} AS child_moves, ${parentMoves} AS parent_moves, ${parentOrg} AS parent_org
+		FROM ${nameOf(table)} child_row
+		JOIN ${nameOf(parent)} target_row ON target_row.id = ${columnOf(child, column)}
+		WHERE ${rowsOfSource(table, child, scope)}${when}
+	))`;
+}
