@@ -1,7 +1,7 @@
 import { type SQL, sql } from "drizzle-orm";
 import { HISTORY_STUDENT_PREFIX } from "../students/listed-students";
 import { inventoryOf } from "./inventory";
-import { ledgerValue, tableName } from "./ledger-statements";
+import { ledgerRowIds, ledgerValue, tableName } from "./ledger-statements";
 import { broughtByOtherMerge, referencedTable, rowIdOf } from "./row-selection";
 import { type MergeScope, ruleOf } from "./rules";
 import { HOME_RULES, type HomeRule } from "./split-rules";
@@ -64,6 +64,15 @@ function wasRepointed(
 	);
 }
 
+/** Cột có thể nhận lại một giá trị khác khi các ô trong sổ được trả về. */
+const isRestored = (
+	ctx: SplitContext,
+	table: string,
+	column: string,
+): boolean =>
+	`${table}.${column}` === "feedback_dispatch.trigger_rule_id" ||
+	wasRepointed(table, column, ctx);
+
 /** Giá trị của một cột tham chiếu sau khi các ô trong sổ được trả về. */
 export function referenceAfterRestore(
 	ctx: SplitContext,
@@ -113,6 +122,93 @@ function originalRule(ctx: SplitContext, t: SQL): SQL {
 /** Ô ghi chú trong sổ: dòng sinh ra sau khi gộp sẽ về nơi cũ. */
 export const GOES_HOME = "undo:org_id";
 
+/* ---------- Bỏ qua nhanh dòng không liên quan ---------- */
+
+/*
+ * Trung tâm có thể lớn gấp nhiều lần phần của giáo viên, mà mỗi điều kiện chính xác
+ * phải tra sổ vài lần. Các điều kiện dưới đây chỉ là điều kiện cần: tập mã được
+ * dựng một lần cho cả câu lệnh, nên loại được gần hết dòng của trung tâm trước khi
+ * xét kỹ. Luôn dùng kèm điều kiện chính xác.
+ */
+
+/** Mã của mọi dòng có thể về nơi cũ, và của mọi dòng đã ở đó. */
+function homeIds(ctx: SplitContext, table: string): SQL {
+	const own = sql.raw("home_row");
+	const fields = ["org_id", GOES_HOME, ...(table === "student" ? [""] : [])];
+	return sql`(SELECT mark.row_id FROM org_merge_ledger mark WHERE mark.batch_id = ${constant(ctx.batchId)} AND mark.table_name = ${literal(table)} AND mark.field IN (${sql.join(fields.map(literal), sql`, `)})
+		UNION ALL SELECT ${rowIdOf(table, own)} FROM ${tableName(table)} home_row WHERE home_row.org_id = ${constant(ctx.scope.sourceOrgId)})`;
+}
+
+/** Điều kiện cần để dòng `t` nằm ở nơi cũ sau khi tách. */
+export function mayBeHome(ctx: SplitContext, table: string, t: SQL): SQL {
+	return inventoryOf(table).hasOrgId
+		? sql`${rowIdOf(table, t)} IN ${homeIds(ctx, table)}`
+		: mayPointHome(ctx, table, t, followedColumn(table));
+}
+
+/** Điều kiện cần để dòng mà `column` trỏ tới nằm ở nơi cũ. */
+export function mayPointHome(
+	ctx: SplitContext,
+	table: string,
+	t: SQL,
+	column: string,
+): SQL {
+	const parent = parentTable(table, column);
+	const held = sql.raw("held_row");
+	const found = inventoryOf(parent).hasOrgId
+		? sql`${columnOf(t, column)} IN ${homeIds(ctx, parent)}`
+		: sql`${columnOf(t, column)} IN (SELECT held_row.id FROM ${tableName(parent)} held_row WHERE ${mayBeHome(ctx, parent, held)})`;
+	// Cột mà phép gộp đã trỏ sang dòng khác chỉ có ở dòng do chính nó mang tới.
+	if (!isRestored(ctx, table, column)) return found;
+	const brought = inventoryOf(table).hasOrgId
+		? mayBeHome(ctx, table, t)
+		: sql`${rowIdOf(table, t)} IN ${ledgerRowIds(ctx.batchId, table, column, "update")}`;
+	return sql`(${found} OR ${brought})`;
+}
+
+/** Cần để dòng ở `side` có `column` trỏ sang bên kia. */
+export const mayCross = (
+	ctx: SplitContext,
+	table: string,
+	t: SQL,
+	column: string,
+	side: Side,
+): SQL =>
+	side === "home"
+		? mayBeHome(ctx, table, t)
+		: mayPointHome(ctx, table, t, column);
+
+/** Điều kiện cần của `matchesRule`. */
+function mayMatchRule(
+	ctx: SplitContext,
+	table: string,
+	t: SQL,
+	rule: HomeRule,
+): SQL {
+	switch (rule.type) {
+		case "stays":
+			return sql.raw("0");
+		case "creator":
+			return sql`${columnOf(t, rule.column)} = ${constant(ctx.teacherUserId)}`;
+		case "owner":
+			return sql`${t}.id IN (SELECT mine.item_id FROM prompt_owner mine WHERE mine.kind = ${literal(rule.kind)} AND mine.owner_user_id = ${constant(ctx.teacherUserId)})`;
+		case "new-student":
+			return sql`${t}.id IN (SELECT joined.student_id FROM enrollment joined WHERE joined.class_id IN ${homeIds(ctx, "class")})`;
+		case "parent":
+			return sql`(${sql.join(
+				[
+					...rule.columns.map((column) => mayPointHome(ctx, table, t, column)),
+					...(rule.otherwise
+						? [mayMatchRule(ctx, table, t, rule.otherwise)]
+						: []),
+				],
+				sql` OR `,
+			)})`;
+	}
+}
+
+/* ---------- Điều kiện chính xác ---------- */
+
 /**
  * Dòng chưa có trong sổ thuộc về phần được trả lại. Chỉ hỏi dòng cha gần nhất,
  * nên các bảng phải được ghi chú theo thứ tự `HOME_ORDER`.
@@ -123,7 +219,7 @@ export function newRowGoesHome(ctx: SplitContext, table: string, t: SQL): SQL {
 	const rowId = rowIdOf(table, t);
 	return rule.type === "stays"
 		? sql.raw("0")
-		: sql`(NOT ${entryExists(ctx, table, rowId, "org_id")} AND NOT ${entryExists(ctx, table, rowId, "")}
+		: sql`(${mayMatchRule(ctx, table, t, rule)} AND NOT ${entryExists(ctx, table, rowId, "org_id")} AND NOT ${entryExists(ctx, table, rowId, "")}
 			AND NOT ${broughtByOtherMerge(table, rowId, ctx.scope.targetOrgId, ctx.batchId)} AND ${matchesRule(ctx, table, t, rule)})`;
 }
 

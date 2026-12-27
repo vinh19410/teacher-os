@@ -50,7 +50,7 @@ export const ORG_MERGE_BLOCKER_MESSAGES = {
 	LINKED_WITH_CENTER:
 		"Dữ liệu của giáo viên này và dữ liệu của trung tâm đang trỏ sang nhau từ trước khi gộp. Gỡ các liên kết ở mục tham chiếu (cột intoCenter và fromCenter) rồi xem trước lại.",
 	TOO_MANY_ROWS:
-		"Dữ liệu của giáo viên này lớn hơn mức đã được đo là chạy trọn trong một lần. Cần đo lại trước khi nâng giới hạn.",
+		"Dữ liệu của giáo viên này, cùng dữ liệu của trung tâm, lớn hơn mức đã được đo là hoàn tác trọn được trong một lần. Cần đo lại trước khi nâng giới hạn.",
 	DEFAULT_COURSE_WITHOUT_MATCH:
 		"Có bài kiểm tra đầu vào xếp vào khóa mặc định mà trung tâm đích chưa có khóa cùng tên.",
 } as const;
@@ -165,6 +165,11 @@ export const orgMergeDryRunSchema = z
 				ledgerRows: count,
 				/** Ước lượng số dòng D1 tính là ghi, gồm cả chỉ mục. */
 				estimatedRowsWritten: count,
+				/**
+				 * Khối lượng của lô hoàn tác, quy ra số dòng phải trả về; vượt mức cho
+				 * phép thì có `TOO_MANY_ROWS`.
+				 */
+				takeBackLoad: count,
 			})
 			.strict(),
 	})
@@ -250,14 +255,22 @@ export type OrgMergeDryRunRequest = z.input<typeof orgMergeDryRunRequestSchema>;
 export const orgMergeBatchRequestSchema = z.object({ batchId: id }).strict();
 export type OrgMergeBatchRequest = z.infer<typeof orgMergeBatchRequestSchema>;
 
-/** `acceptedChanges`: các chỗ lệch có `acceptable` mà super admin đã đọc và đồng ý. */
+/** Lấy nguyên `check`, `rows` và `seen` của chỗ lệch mà super admin đã đọc. */
+const orgMergeAcceptedChangeSchema = z
+	.object({ check: id, rows: count, seen: id })
+	.strict();
+export type OrgMergeAcceptedChange = z.infer<
+	typeof orgMergeAcceptedChangeSchema
+>;
+
+/**
+ * `acceptedChanges`: các chỗ lệch có `acceptable` mà super admin đồng ý. Mỗi lần gọi
+ * phải gửi đủ mọi xác nhận; máy chủ không nhớ xác nhận của lần gọi trước.
+ */
 export const orgMergeFinishRequestSchema = z
 	.object({
 		batchId: id,
-		acceptedChanges: z
-			.array(z.object({ check: id, rows: count }).strict())
-			.max(200)
-			.default([]),
+		acceptedChanges: z.array(orgMergeAcceptedChangeSchema).max(200).default([]),
 	})
 	.strict();
 export type OrgMergeFinishRequest = z.input<typeof orgMergeFinishRequestSchema>;
@@ -395,15 +408,29 @@ export const ORG_MERGE_STEP_MESSAGES = {
 } as const;
 export type OrgMergeStepErrorCode = keyof typeof ORG_MERGE_STEP_MESSAGES;
 
+/**
+ * Một chỗ lệch. Khi `finish` từ chối vì đối chiếu, danh sách luôn là toàn bộ chỗ lệch
+ * đang có, kể cả chỗ vừa được xác nhận.
+ */
 export interface OrgMergeDifference {
 	check: string;
+	/** Số dòng bị lệch; với tiền là số hóa đơn hoặc số giao dịch, không phải số tiền. */
 	rows: number;
 	/**
-	 * Người của trung tâm có thể đã đổi trong lúc chờ. Gửi lại đúng `check` và `rows`
-	 * trong `acceptedChanges` của `finish` để xác nhận. Không có cờ này thì không xác
-	 * nhận được.
+	 * `fewer`: thiếu dòng, hoặc giá trị giảm. `more`: thừa dòng, hoặc giá trị tăng.
+	 * `changed`: dòng còn đó nhưng sai chỗ, sai giá trị, hoặc đổi theo cả hai chiều.
+	 */
+	direction: "more" | "fewer" | "changed";
+	/**
+	 * Người của trung tâm có thể đã đổi trong lúc chờ, nên xác nhận được. Không có cờ
+	 * này thì không xác nhận được.
 	 */
 	acceptable?: boolean;
+	/**
+	 * Chỉ có cùng `acceptable`: dấu của đúng những dòng gây ra chỗ lệch. Gửi lại
+	 * nguyên vẹn trong `acceptedChanges`; các dòng đó khác đi thì dấu cũng khác.
+	 */
+	seen?: string;
 }
 
 /** Dòng ghi muộn chưa chuyển được. `ids` có tối đa 10 mã, để tra trong dữ liệu. */

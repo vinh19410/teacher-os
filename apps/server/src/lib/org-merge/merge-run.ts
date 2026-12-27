@@ -1,4 +1,5 @@
 import {
+	type OrgMergeAcceptedChange,
 	type OrgMergeDryRun,
 	type OrgMergeLateRows,
 	orgMergeDryRunSchema,
@@ -13,6 +14,7 @@ import { ensureWallet } from "../credits/wallet";
 import { releaseStaleImports } from "../exam-import/release-stale";
 import { ensureDefaultMessageTemplates } from "../message-templates";
 import type { MergeEnvironment } from "./blockers";
+import { confirmedInto } from "./differences";
 import { dryRunOrgMerge } from "./dry-run";
 import { findLateRows } from "./late-rows";
 import {
@@ -26,12 +28,7 @@ import {
 import { buildApplyStatements, buildSweepStatements } from "./merge-statements";
 import { movingRows } from "./row-selection";
 import type { MergeScope } from "./rules";
-import {
-	type AcceptedChange,
-	acceptedInto,
-	type MergeVerification,
-	verifyMerged,
-} from "./verify";
+import { type MergeVerification, verifyMerged } from "./verify";
 import { unlockStatement } from "./write-lock-steps";
 
 /**
@@ -210,7 +207,7 @@ export async function finishOrgMerge(
 	db: Db,
 	batchId: string,
 	now: Date,
-	accepted: readonly AcceptedChange[] = [],
+	accepted: readonly OrgMergeAcceptedChange[] = [],
 ): Promise<Outcome<{ verification: MergeVerification }>> {
 	const batch = await readMergeBatch(db, batchId);
 	if (!batch) return { ok: false, reason: "not-found" };
@@ -245,7 +242,7 @@ export async function finishOrgMerge(
 				.set({
 					status: "verified",
 					verifiedAt: now,
-					...acceptedInto(accepted),
+					...confirmedInto("merge", verification.confirmed),
 				})
 				.where(
 					and(

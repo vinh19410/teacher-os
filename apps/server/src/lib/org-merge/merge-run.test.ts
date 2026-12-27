@@ -165,7 +165,13 @@ describe("the steps of a merge", () => {
 		expect(await finish(batchId)).toMatchObject({
 			reason: "mismatch",
 			verification: {
-				differences: [{ check: "people:classesWithoutTeacher", rows: 1 }],
+				differences: [
+					{
+						check: "people:classesWithoutTeacher",
+						rows: 1,
+						direction: "changed",
+					},
+				],
 			},
 		});
 		expect(await readMergeBatch(h.db, batchId)).toMatchObject({
@@ -182,10 +188,21 @@ describe("the steps of a merge", () => {
 		if (refused.ok || refused.reason !== "mismatch") throw new Error("clean");
 		const { differences } = refused.verification;
 		expect(differences).toEqual([
-			{ check: "rows:lesson", rows: expect.any(Number), acceptable: true },
+			{
+				check: "rows:lesson",
+				rows: expect.any(Number),
+				direction: "fewer",
+				acceptable: true,
+				seen: expect.any(String),
+			},
 		]);
+		const accepted = differences.map(({ check, rows, seen = "" }) => ({
+			check,
+			rows,
+			seen,
+		}));
 		expect(
-			await finishOrgMerge(h.db, batchId, new Date(h.clock.now), differences),
+			await finishOrgMerge(h.db, batchId, new Date(h.clock.now), accepted),
 		).toMatchObject({ ok: true });
 	});
 });

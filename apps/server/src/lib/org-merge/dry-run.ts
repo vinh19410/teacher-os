@@ -10,10 +10,11 @@ import { bankAccountFindings } from "./bank-accounts";
 import {
 	blockerCountQueries,
 	intakeFindings,
-	MAX_MOVED_ROWS,
+	MAX_TAKE_BACK_LOAD,
 	type MergeEnvironment,
 	noticeCountQueries,
 	repeatedPairs,
+	takeBackLoad,
 } from "./blockers";
 import { inventoryOf } from "./inventory";
 import { estimateMergeCost } from "./merge-cost";
@@ -116,6 +117,12 @@ export async function dryRunOrgMerge(
 				environment.ownBatchId,
 			),
 			notices: noticeCountQueries(scope),
+			center: Object.fromEntries(
+				MOVING_TABLES.map((table) => [
+					table,
+					sql`(SELECT count(*) FROM ${sql.identifier(table)} t WHERE t.org_id = ${scope.targetOrgId})`,
+				]),
+			),
 		}),
 		intakeFindings(db, scope, environment),
 		bankAccountFindings(db, scope, environment.now),
@@ -159,6 +166,10 @@ export async function dryRunOrgMerge(
 				0,
 		);
 
+	const load = takeBackLoad(
+		tables.reduce((total, { moves }) => total + moves, 0),
+		Object.values(counts.center).reduce<number>((a, b) => a + toCount(b), 0),
+	);
 	const found: Partial<Record<OrgMergeBlockerCode, number>> = {
 		...Object.fromEntries(
 			Object.entries(counts.blockers).map(([code, n]) => [code, toCount(n)]),
@@ -179,8 +190,7 @@ export async function dryRunOrgMerge(
 			.reduce((total, { rows }) => total + rows, 0),
 		TOO_MANY_ROWS: Math.max(
 			0,
-			[...movedRows.values()].reduce((a, b) => a + b, 0) -
-				(environment.maxMovedRows ?? MAX_MOVED_ROWS),
+			load - (environment.maxTakeBackLoad ?? MAX_TAKE_BACK_LOAD),
 		),
 		REFERENCES_LEFT_BEHIND: crossings
 			.filter(({ repointed }) => !repointed)
@@ -216,6 +226,9 @@ export async function dryRunOrgMerge(
 			uniqueKeys: uniques.length,
 			references: references.length,
 		},
-		cost: estimateMergeCost(db, scope, movedRows),
+		cost: {
+			...estimateMergeCost(db, scope, movedRows),
+			takeBackLoad: load,
+		},
 	});
 }

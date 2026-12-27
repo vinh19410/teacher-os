@@ -26,27 +26,55 @@ export const FOLLOWING_TABLES: readonly string[] = Object.keys(
 	TABLE_RULES,
 ).filter((table) => ruleOf(table).action.type === "follow");
 
-function pairsJson(scope: MergeScope): string {
-	return JSON.stringify(
+const pairsJson = (scope: MergeScope): string =>
+	JSON.stringify(
 		scope.studentPairs.map((pair) => [
 			pair.sourceStudentId,
 			pair.targetStudentId,
 		]),
 	);
-}
+
+const targetBySource = (scope: MergeScope): string =>
+	JSON.stringify(
+		Object.fromEntries(
+			scope.studentPairs.map((pair) => [
+				pair.sourceStudentId,
+				pair.targetStudentId,
+			]),
+		),
+	);
+
+/** Tên ô trong sổ giữ các cặp hồ sơ trùng, tra được từ cả hai phía. */
+export const PAIR_FIELDS = {
+	/** Từ hồ sơ của giáo viên sang hồ sơ của trung tâm. */
+	target: "pair:target",
+	/** Từ hồ sơ của trung tâm về hồ sơ của giáo viên. */
+	source: "pair:source",
+} as const;
+
+/** Hồ sơ còn lại trong cặp của `studentId`; `NULL` khi không có cặp nào. */
+export const pairedStudent = (
+	batchId: string,
+	studentId: SQL,
+	to: keyof typeof PAIR_FIELDS,
+): SQL =>
+	sql`(SELECT pair.new_value FROM org_merge_ledger pair WHERE pair.batch_id = ${constant(batchId)} AND pair.table_name = 'student' AND pair.row_id = ${studentId} AND pair.field = ${literal(PAIR_FIELDS[to])})`;
 
 /** Hồ sơ trùng đã duyệt: ở lại, còn mọi tham chiếu chuyển sang hồ sơ đích. */
 export function isReplacedStudent(studentId: SQL, scope: MergeScope): SQL {
-	return scope.studentPairs.length === 0
-		? NOTHING_STAYS
+	if (scope.studentPairs.length === 0) return NOTHING_STAYS;
+	return scope.pairsOf
+		? sql`${pairedStudent(scope.pairsOf, studentId, "target")} IS NOT NULL`
 		: sql`${studentId} IN (SELECT json_extract(pair.value, '$[0]') FROM json_each(${pairsJson(scope)}) pair)`;
 }
 
 /** Mã học viên sau khi gộp. */
 export function studentAfterMerge(studentId: SQL, scope: MergeScope): SQL {
-	return scope.studentPairs.length === 0
-		? studentId
-		: sql`coalesce((SELECT json_extract(pair.value, '$[1]') FROM json_each(${pairsJson(scope)}) pair WHERE json_extract(pair.value, '$[0]') = ${studentId}), ${studentId})`;
+	if (scope.studentPairs.length === 0) return studentId;
+	const target = scope.pairsOf
+		? pairedStudent(scope.pairsOf, studentId, "target")
+		: sql`json_extract(${targetBySource(scope)}, '$.' || json_quote(${studentId}))`;
+	return sql`coalesce(${target}, ${studentId})`;
 }
 
 function staysBehind(table: string, t: SQL): SQL {

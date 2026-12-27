@@ -1,3 +1,4 @@
+import type { OrgMergeAcceptedChange } from "@teacher-os/api/org-merge-contracts";
 import type { Db } from "../../app";
 import type { MergeEnvironment } from "./blockers";
 import { type MergeBatch, readMergeBatch } from "./merge-batch";
@@ -14,7 +15,6 @@ import {
 	type RollbackFailure,
 	rollbackOrgMerge,
 } from "./rollback-run";
-import type { AcceptedChange } from "./verify";
 import { isCheckFresh, lockForRun, unlockIn } from "./write-lock-steps";
 
 /**
@@ -116,7 +116,7 @@ export async function finishStep(
 	db: Db,
 	batchId: string,
 	now: Date,
-	accepted: readonly AcceptedChange[] = [],
+	accepted: readonly OrgMergeAcceptedChange[] = [],
 ): Promise<StepResult> {
 	const batch = await readMergeBatch(db, batchId);
 	if (!batch) return NOT_FOUND;

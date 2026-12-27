@@ -2,7 +2,7 @@ import { orgMergeBatch } from "@teacher-os/db/schema/org-merge";
 import { type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../../app";
-import { LEDGER_SUM } from "../payments/recompute-invoice";
+import type { FoundDifference } from "./differences";
 import { inventoryOf } from "./inventory";
 import { type MergeStatement, tableName } from "./ledger-statements";
 import { PRIVATE_KINDS, privateTable } from "./private-content";
@@ -26,12 +26,9 @@ export type Stage = "merge" | "split";
 interface Metric {
 	value: SQL;
 	/** Giá trị về sau so với giá trị ghi trong lô. */
-	keep: "same" | "at-least" | "at-most";
-	/**
-	 * Người dùng của trung tâm có thể đã đổi chính đáng (xóa một dòng, sửa số tiền),
-	 * nên super admin được xác nhận. Còn lại là hỏng và không ai xác nhận được.
-	 */
-	byUsers: boolean;
+	keep: "same" | "at-least";
+	/** Có khi trung tâm có thể đã tự xóa các dòng đó; xem `FoundDifference`. */
+	rowsBehind?: SQL;
 }
 export type Metrics = Readonly<Record<string, Metric>>;
 
@@ -46,17 +43,29 @@ const entry = (
 	rowId: SQL,
 	fields: readonly string[],
 ): SQL =>
-	sql`EXISTS (SELECT 1 FROM org_merge_ledger e WHERE e.batch_id = ${constant(batchId)} AND e.table_name = ${literal(table)} AND e.row_id = ${rowId} AND e.field IN (${sql.join(fields.map(literal), sql`, `)}))`;
+	sql`${rowId} IN (SELECT e.row_id FROM org_merge_ledger e WHERE e.batch_id = ${constant(batchId)} AND e.table_name = ${literal(table)} AND e.field IN (${sql.join(fields.map(literal), sql`, `)}))`;
 
 const amount = (table: string, value: string, where: SQL): SQL =>
 	sql`(SELECT ${sql.raw(value)} FROM ${tableName(table)} WHERE ${where})`;
 
+const orgAfter = ({ scope }: IntegrityScope, stage: Stage): string =>
+	stage === "merge" ? scope.targetOrgId : scope.sourceOrgId;
+
+/** Ô trong sổ cho biết một dòng thuộc phần đã chuyển; dòng công cụ thêm có ô rỗng. */
+const ownFields = (stage: Stage, table?: string): string[] =>
+	stage === "merge"
+		? ["org_id", ...(table === "feedback_trigger_rule" ? [""] : [])]
+		: ["org_id", "undo:org_id"];
+
 /** Dòng của lần gộp này đang nằm đúng bên sau lô. */
-function ownRows(input: IntegrityScope, stage: Stage, table: string): SQL {
-	const { scope } = input;
+export function inOwnRows(
+	input: IntegrityScope,
+	stage: Stage,
+	table: string,
+): SQL {
 	const t = tableName(table);
-	const orgId = stage === "merge" ? scope.targetOrgId : scope.sourceOrgId;
-	const fields = stage === "merge" ? ["org_id"] : ["org_id", "undo:org_id"];
+	const orgId = orgAfter(input, stage);
+	const fields = ownFields(stage, table);
 	const { action } = ruleOf(table);
 	if (action.type !== "follow") {
 		return sql`${t}.org_id = ${constant(orgId)} AND ${entry(input, table, rowIdOf(table, t), fields)}`;
@@ -87,31 +96,88 @@ const KEPT_TABLES = Object.keys(TABLE_RULES).filter((table) => {
 const walletDrift = (orgId: string): SQL =>
 	sql`(SELECT w.balance - (SELECT coalesce(sum(log.credit_delta), 0) FROM credit_usage_log log WHERE log.org_id = ${constant(orgId)} AND log.tx_status IN ('settled', 'transferred')) FROM credit_wallet w WHERE w.org_id = ${constant(orgId)})`;
 
-/** Hóa đơn có số đã thu hoặc trạng thái không khớp các giao dịch đã khớp. */
-export const paymentIsWrong = sql`(paid_amount <> ${LEDGER_SUM} OR (status <> 'paid' AND amount > 0 AND ${LEDGER_SUM} >= amount))`;
+/**
+ * Bảng mà ứng dụng có thật chức năng xóa dòng, trực tiếp hoặc theo dòng cha. Chỉ ở
+ * những bảng này thì một dòng mất đi mới có thể là do trung tâm tự làm. Hóa đơn, giao
+ * dịch và học viên không bao giờ có mặt: mất một dòng nào là phải tìm ra nguyên nhân.
+ */
+const DELETED_BY_THE_CENTER: ReadonlySet<string> = new Set([
+	"ai_grading_draft",
+	"assignment_prompt",
+	"assignment_test",
+	"assignment_test_part",
+	"attendance_absence_shift",
+	"class_assignment",
+	"class_assignment_target",
+	"class_material",
+	"class_session",
+	"class_session_meeting",
+	"course",
+	"course_category",
+	"enrollment",
+	"exam_import_job",
+	"feedback_dispatch",
+	"feedback_form",
+	"feedback_manual_batch",
+	"feedback_question",
+	"feedback_trigger_rule",
+	"grading_feedback_audio_draft",
+	"holiday_session_cancel",
+	"holiday_session_shift",
+	"lesson",
+	"lesson_material",
+	"material",
+	"material_folder",
+	"message_template",
+	"notification_record",
+	"org_event",
+	"organization_holiday",
+	"organization_holiday_class",
+	"quiz_attempt",
+	"quiz_attempt_annotation",
+	"quiz_attempt_media",
+	"session_package",
+	"speaking_transcript_analysis",
+	"student_invitation",
+	"study_pack",
+	"study_pack_item",
+	"syllabus",
+	"syllabus_lesson",
+	"syllabus_lesson_material",
+	"syllabus_module",
+	"vocab_card",
+	"vocab_deck",
+	"vocab_group",
+	"vocab_suggestion",
+	"vocab_word",
+]);
+
+/**
+ * Sau khi hoàn tác, không gian riêng chỉ có một thành viên và người đó đang bị khóa
+ * ghi. Chỉ học viên còn xóa được dòng: file ghi âm của bài chưa nộp.
+ */
+export const DELETABLE_TABLES: Readonly<Record<Stage, ReadonlySet<string>>> = {
+	merge: DELETED_BY_THE_CENTER,
+	split: new Set(["quiz_attempt_media"]),
+};
 
 export function metricsOf(input: IntegrityScope, stage: Stage): Metrics {
 	const { scope } = input;
-	const own = (table: string) => ownRows(input, stage, table);
-	const same = (value: SQL, byUsers = true): Metric => ({
-		value,
-		keep: "same",
-		byUsers,
-	});
-	const rows = (tables: readonly string[], keep: Metric["keep"]) =>
-		tables.map((table): [string, Metric] => [
-			`rows:${table}`,
-			{ value: amount(table, "count(*)", own(table)), keep, byUsers: true },
-		]);
-	const rule = "feedback_trigger_rule";
-	const ownRule =
-		stage === "merge"
-			? sql`(${own(rule)} OR ${entry(input, rule, sql`${tableName(rule)}.id`, [""])})`
-			: own(rule);
+	const rows = (table: string, keep: Metric["keep"]): [string, Metric] => [
+		`rows:${table}`,
+		{
+			value: amount(table, "count(*)", inOwnRows(input, stage, table)),
+			keep,
+			...(DELETABLE_TABLES[stage].has(table)
+				? { rowsBehind: rowsBehindCount(input, stage, table) }
+				: {}),
+		},
+	];
+	const same = (value: SQL): Metric => ({ value, keep: "same" });
 	return {
 		...Object.fromEntries([
-			...rows(MOVING_TABLES, "same"),
-			...rows(FOLLOWING_TABLES, "at-least"),
+			...MOVING_TABLES.map((table) => rows(table, "same")),
+			...FOLLOWING_TABLES.map((table) => rows(table, "at-least")),
 			...(stage === "merge" ? KEPT_TABLES : []).map(
 				(table): [string, Metric] => [
 					`kept:${table}`,
@@ -122,53 +188,30 @@ export function metricsOf(input: IntegrityScope, stage: Stage): Metrics {
 							sql`org_id = ${constant(scope.sourceOrgId)}`,
 						),
 						keep: "at-least",
-						byUsers: false,
 					},
 				],
 			),
 		]),
-		"money:invoice-amount": same(
-			amount("invoice", "coalesce(sum(amount), 0)", own("invoice")),
-		),
-		"money:transaction-amount": same(
-			amount(
-				"payment_transaction",
-				"coalesce(sum(amount), 0)",
-				own("payment_transaction"),
-			),
-		),
-		"money:matched-transactions": {
-			value: amount(
-				"payment_transaction",
-				"count(*)",
-				sql`${own("payment_transaction")} AND match_status = 'matched'`,
-			),
-			// Người quản lý có thể đang gán nốt giao dịch chưa khớp.
-			keep: "at-least",
-			byUsers: true,
-		},
-		"money:invoices-not-matching": {
-			value: amount(
-				"invoice",
-				"count(*)",
-				sql`${own("invoice")} AND ${paymentIsWrong}`,
-			),
-			keep: "at-most",
-			byUsers: false,
-		},
-		"money:wallet-source": same(walletDrift(scope.sourceOrgId), false),
-		"money:wallet-center": same(walletDrift(scope.targetOrgId), false),
-		"students:active": same(
-			amount(
-				"enrollment",
-				"count(*)",
-				sql`${own("enrollment")} AND status <> 'removed'`,
-			),
-		),
-		"surveys:enabled-rules": same(
-			amount(rule, "count(*)", sql`${ownRule} AND enabled = 1`),
-		),
+		"money:wallet-source": same(walletDrift(scope.sourceOrgId)),
+		"money:wallet-center": same(walletDrift(scope.targetOrgId)),
 	};
+}
+
+/**
+ * Các dòng gây ra số đếm bị lệch: dòng có trong sổ mà không còn ở nơi nhận. Bảng đi
+ * theo dòng cha không có từng dòng trong sổ, nên dùng những dòng còn lại.
+ */
+function rowsBehindCount(
+	input: IntegrityScope,
+	stage: Stage,
+	table: string,
+): SQL {
+	const t = tableName(table);
+	if (ruleOf(table).action.type === "follow") {
+		return sql`SELECT ${rowIdOf(table, t)} AS id FROM ${t} WHERE ${inOwnRows(input, stage, table)}`;
+	}
+	return sql`SELECT DISTINCT e.row_id AS id FROM org_merge_ledger e WHERE e.batch_id = ${constant(input.batchId)} AND e.table_name = ${literal(table)} AND e.field IN (${sql.join(ownFields(stage, table).map(literal), sql`, `)})
+		AND NOT EXISTS (SELECT 1 FROM ${t} WHERE ${rowMatches(table, t, sql.raw("e.row_id"))} AND ${t}.org_id = ${constant(orgAfter(input, stage))})`;
 }
 
 /** D1 nhận tối đa 32 tham số cho một hàm SQL; `json_set` dùng hai cho mỗi số. */
@@ -224,31 +267,28 @@ export function recordMetrics(
 
 const recordedSchema = z.record(z.string(), z.number().nullable());
 
-export interface MetricDifference {
-	check: string;
-	rows: number;
-	byUsers: boolean;
-}
-
 export function compareMetrics(
 	metrics: Metrics,
 	recorded: unknown,
 	found: Readonly<Record<string, unknown>>,
-): MetricDifference[] {
+): FoundDifference[] {
 	const before = recordedSchema.parse(JSON.parse(String(recorded)));
-	return Object.entries(metrics).flatMap(([name, { keep, byUsers }]) => {
-		const recorded = before[name];
+	return Object.entries(metrics).flatMap(([check, { keep, rowsBehind }]) => {
+		const recorded = before[check];
 		// Khi đó chưa có gì để giữ: ví của nơi cũ có thể ra đời sau, lúc màn hình còn
 		// mở hỏi tới nó.
 		if (recorded === null) return [];
-		const value = found[name];
-		if (value === null) return [{ check: name, rows: 1, byUsers }];
-		const change = Number(value) - (recorded ?? 0);
-		const isFine =
-			change === 0 ||
-			(keep === "at-least" && change > 0) ||
-			(keep === "at-most" && change < 0);
-		return isFine ? [] : [{ check: name, rows: Math.abs(change), byUsers }];
+		const value = found[check];
+		const change = value === null ? -1 : Number(value) - (recorded ?? 0);
+		if (change === 0 || (keep === "at-least" && change > 0)) return [];
+		return [
+			{
+				check,
+				rows: Math.abs(change),
+				direction: change > 0 ? "more" : "fewer",
+				...(rowsBehind ? { rowsBehind } : {}),
+			},
+		];
 	});
 }
 

@@ -26,16 +26,25 @@ export interface MergeEnvironment extends ResolveLeadOrgDeps {
 	clock?: () => Date;
 	/** Lô đang được chuẩn bị; nó không tự chặn chính nó. */
 	ownBatchId?: string;
-	/** Thay cho `MAX_MOVED_ROWS`, để test không phải tạo hàng vạn dòng. */
-	maxMovedRows?: number;
+	/** Thay cho `MAX_TAKE_BACK_LOAD`, để test không phải tạo hàng vạn dòng. */
+	maxTakeBackLoad?: number;
 }
 
 /**
- * Số dòng tối đa của một lần gộp. Lô phải xong trong 30 giây của D1; con số này
- * đặt thận trọng theo phép đo trên SQLite trong bộ nhớ và chỉ được nâng sau khi
- * đo trên D1 thật.
+ * Khối lượng tối đa của lô hoàn tác, tính bằng số dòng phải trả về. Lô nặng nhất của
+ * cả quá trình là lô này, không phải lô gộp: lần gộp chỉ được chạy khi chắc chắn trả
+ * lại được trong 30 giây của D1.
+ *
+ * Đo trên workerd và trên SQLite trong bộ nhớ: mỗi dòng được chuyển mất khoảng 0,085
+ * ms; mỗi dòng của trung tâm cũng phải xét, mất khoảng một phần tám. Giới hạn này ứng
+ * với khoảng 5 giây, để dành chỗ cho máy chủ chậm hơn và cho trung tâm lớn lên trước
+ * khi hoàn tác. Chỉ nâng sau khi đo trên D1 thật.
  */
-export const MAX_MOVED_ROWS = 100_000;
+export const MAX_TAKE_BACK_LOAD = 60_000;
+const CENTER_ROWS_PER_MOVED_ROW = 8;
+
+export const takeBackLoad = (movedRows: number, centerRows: number): number =>
+	movedRows + Math.ceil(centerRows / CENTER_ROWS_PER_MOVED_ROW);
 
 const MINUTE_MS = 60_000;
 /** Lượt làm mở trong khoảng này được coi là đang có người làm. */

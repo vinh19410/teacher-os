@@ -25,10 +25,10 @@ export function estimateMergeCost(
 	db: Db,
 	scope: MergeScope,
 	movedRows: ReadonlyMap<string, number>,
-): OrgMergeDryRun["cost"] {
+): Omit<OrgMergeDryRun["cost"], "takeBackLoad"> {
 	const compiled = buildApplyStatements(db, {
 		batchId: "batch-id",
-		scope,
+		scope: { ...scope, pairsOf: "batch-id" },
 		teacherUserId: "teacher-id",
 		teacherName: "Giáo viên",
 		createdBy: "admin-id",

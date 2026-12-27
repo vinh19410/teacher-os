@@ -2,9 +2,9 @@ import { invoice } from "@teacher-os/db/schema/invoice";
 import { sql } from "drizzle-orm";
 import type { Db } from "../../app";
 import { recomputedPayment } from "../payments/recompute-invoice";
-import { paymentIsWrong } from "./integrity";
 import type { MergeStatement } from "./ledger-statements";
 import { constant } from "./sql-constant";
+import { paymentIsWrong } from "./watched-cells";
 
 /** Giao dịch có thể đã ghi trước khi lô bắt đầu mà hóa đơn tính lại sau khi lô xong. */
 const EARLIER_MS = 600_000;

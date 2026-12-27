@@ -78,7 +78,12 @@ export async function readMergeBatch(
 	return {
 		id: row.id,
 		status: row.status,
-		scope: { sourceOrgId, targetOrgId, studentPairs },
+		scope: {
+			sourceOrgId,
+			targetOrgId,
+			studentPairs,
+			...(row.appliedAt ? { pairsOf: row.id } : {}),
+		},
 		teacherUserId: row.teacherUserId,
 		teacherName: row.teacherName,
 		createdBy: row.createdBy,
@@ -103,7 +108,7 @@ export async function planOf(
 ): Promise<MergePlan> {
 	return {
 		batchId: batch.id,
-		scope: batch.scope,
+		scope: { ...batch.scope, pairsOf: batch.id },
 		teacherUserId: batch.teacherUserId,
 		teacherName: batch.teacherName,
 		createdBy: batch.createdBy,

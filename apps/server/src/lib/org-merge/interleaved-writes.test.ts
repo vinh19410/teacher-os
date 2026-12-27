@@ -287,7 +287,7 @@ describe("a workspace that is in use", () => {
 			await startMerge(
 				h.db,
 				{ batchId, adminUserId: OWNER },
-				{ ...environmentAt(h), maxMovedRows: 1 },
+				{ ...environmentAt(h), maxTakeBackLoad: 1 },
 			),
 		).toMatchObject({
 			reason: "blocked",

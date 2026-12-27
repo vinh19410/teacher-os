@@ -1,0 +1,137 @@
+import { type SQL, sql } from "drizzle-orm";
+import type { Db } from "../../app";
+import { LEDGER_SUM } from "../payments/recompute-invoice";
+import type { FoundDifference } from "./differences";
+import { type IntegrityScope, inOwnRows, type Stage } from "./integrity";
+import {
+	ledgerInsert,
+	type MergeStatement,
+	tableName,
+} from "./ledger-statements";
+import type { ScalarQueries } from "./read-scalars";
+import { constant, literal } from "./sql-constant";
+
+/**
+ * Giá trị được ghi lại cho từng dòng lúc chuyển, để so từng dòng với chính nó. So
+ * tổng thì hai thay đổi bù nhau sẽ không thấy được, và một xác nhận cho phần tăng
+ * cũng dùng được cho phần giảm.
+ */
+interface WatchedCell {
+	table: string;
+	/** Giá trị nguyên của dòng, viết với tên thật của bảng. */
+	value: SQL;
+	/** Chiều nào là hỏng; mặc định cả hai. */
+	wrong?: "more" | "fewer";
+	/** Người của trung tâm tự đổi được trong lúc chờ, sau khi gộp. */
+	byCenter?: boolean;
+}
+
+/** Hóa đơn có số đã thu hoặc trạng thái không khớp các giao dịch đã khớp. */
+export const paymentIsWrong = sql`(paid_amount <> ${LEDGER_SUM} OR (status <> 'paid' AND amount > 0 AND ${LEDGER_SUM} >= amount))`;
+
+const WATCHED: Readonly<Record<string, WatchedCell>> = {
+	"money:invoice-amount": { table: "invoice", value: sql`amount` },
+	"money:transaction-amount": {
+		table: "payment_transaction",
+		value: sql`amount`,
+	},
+	"money:matched-transactions": {
+		table: "payment_transaction",
+		value: sql`(match_status = 'matched')`,
+		// Người quản lý có thể đang gán nốt giao dịch chưa khớp.
+		wrong: "fewer",
+	},
+	"money:invoices-not-matching": {
+		table: "invoice",
+		value: paymentIsWrong,
+		wrong: "more",
+	},
+	// Hóa đơn đã được đánh dấu tay từ trước khi gộp thì không tính.
+	"money:paid-without-payment": {
+		table: "invoice",
+		value: sql`(status = 'paid' AND amount > ${LEDGER_SUM})`,
+		wrong: "more",
+	},
+	"students:active": {
+		table: "enrollment",
+		value: sql`(status <> 'removed')`,
+		byCenter: true,
+	},
+	"surveys:enabled-rules": {
+		table: "feedback_trigger_rule",
+		value: sql`enabled`,
+		byCenter: true,
+	},
+};
+
+const fieldOf = (stage: Stage, name: string): SQL =>
+	literal(`check:${stage}:${name}`);
+
+/** Ghi giá trị của mọi dòng vừa tới nơi; dòng đã ghi trước đó giữ giá trị đầu. */
+export const recordWatchedCells = (
+	db: Db,
+	input: IntegrityScope,
+	stage: Stage,
+): MergeStatement[] =>
+	Object.entries(WATCHED).map(([name, { table, value }]) =>
+		ledgerInsert(db, input.batchId, table, {
+			rowId: sql`${tableName(table)}.id`,
+			field: fieldOf(stage, name),
+			action: "update",
+			oldValue: sql`NULL`,
+			newValue: sql`CAST(${value} AS INTEGER)`,
+			from: sql`FROM ${tableName(table)} WHERE ${inOwnRows(input, stage, table)}`,
+		}),
+	);
+
+const recorded = sql.raw("CAST(note.new_value AS INTEGER)");
+
+/** Những dòng còn đó mà giá trị đã khác lúc ghi, theo chiều được coi là hỏng. */
+function changedRows(
+	{ batchId }: IntegrityScope,
+	stage: Stage,
+	name: string,
+	{ table, value, wrong }: WatchedCell,
+): SQL {
+	const t = tableName(table);
+	const compare = sql.raw(
+		wrong === "more" ? ">" : wrong === "fewer" ? "<" : "<>",
+	);
+	return sql`FROM org_merge_ledger note JOIN ${t} ON ${t}.id = note.row_id WHERE note.batch_id = ${constant(batchId)} AND note.table_name = ${literal(table)} AND note.field = ${fieldOf(stage, name)} AND ${value} ${compare} ${recorded}`;
+}
+
+export const watchedCellQueries = (
+	input: IntegrityScope,
+	stage: Stage,
+): ScalarQueries =>
+	Object.fromEntries(
+		Object.entries(WATCHED).map(([name, cell]) => [
+			name,
+			sql`(SELECT json_array(count(*), coalesce(sum(${cell.value} > ${recorded}), 0)) ${changedRows(input, stage, name, cell)})`,
+		]),
+	);
+
+export function watchedCellDifferences(
+	input: IntegrityScope,
+	stage: Stage,
+	found: Readonly<Record<string, unknown>>,
+): FoundDifference[] {
+	return Object.entries(WATCHED).flatMap(([name, cell]) => {
+		const [rows = 0, more = 0] = JSON.parse(String(found[name])) as number[];
+		if (rows === 0) return [];
+		const direction = more === rows ? "more" : more === 0 ? "fewer" : "changed";
+		const acceptable = stage === "merge" && cell.byCenter;
+		return [
+			{
+				check: name,
+				rows,
+				direction,
+				...(acceptable
+					? {
+							rowsBehind: sql`SELECT note.row_id || '=' || ${cell.value} AS id ${changedRows(input, stage, name, cell)}`,
+						}
+					: {}),
+			},
+		];
+	});
+}

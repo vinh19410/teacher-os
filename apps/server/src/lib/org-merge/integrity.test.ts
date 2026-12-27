@@ -1,5 +1,10 @@
+import type {
+	OrgMergeAcceptedChange,
+	OrgMergeDifference,
+} from "@teacher-os/api/org-merge-contracts";
 import * as schema from "@teacher-os/db/schema/index";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { DELETABLE_TABLES } from "./integrity";
 import { inventoryOf } from "./inventory";
 import { finishStep } from "./merge-control";
 import { SETTLE_MS } from "./merge-run";
@@ -13,6 +18,7 @@ import {
 	openCenter,
 	SOURCE,
 	seedEveryTable,
+	seedTables,
 	snapshot,
 	TARGET,
 	TEACHER,
@@ -44,6 +50,13 @@ beforeEach(async () => {
 	});
 	await seedEveryTable(h.db, SOURCE, "a");
 	await seedEveryTable(h.db, TARGET, "b");
+	const invoice = { orgId: SOURCE, studentId: "student:a", amount: 900 };
+	await h.db.insert(schema.invoice).values([
+		{ ...invoice, id: "invoice:a2" },
+		// Đã được đánh dấu tay từ trước khi gộp, nên không phải là hỏng.
+		{ ...invoice, id: "invoice:marked-paid", status: "paid" },
+	]);
+	await seedTables(h.db, SOURCE, "a2", ["lesson"], () => "a");
 	await makeOld(h);
 	// Lô đối chiếu phải tự thấy chỗ hỏng, không nhờ khóa ngoại chặn hộ.
 	await h.client.execute("PRAGMA foreign_keys = OFF");
@@ -53,8 +66,28 @@ afterEach(() => h.close());
 type Row = Record<string, unknown>;
 const run = (sql: string, args: unknown[] = []) =>
 	h.client.execute({ sql, args: args as never[] });
-const finish = (batchId: string) =>
-	finishStep(h.db, batchId, new Date(h.clock.now));
+const finish = (batchId: string, accepted?: OrgMergeAcceptedChange[]) =>
+	finishStep(h.db, batchId, new Date(h.clock.now), accepted);
+async function differencesOf(
+	batchId: string,
+	accepted?: OrgMergeAcceptedChange[],
+): Promise<OrgMergeDifference[]> {
+	const result = await finish(batchId, accepted);
+	if (!("verification" in result)) throw new Error(JSON.stringify(result));
+	return result.verification.differences;
+}
+/** Xác nhận đúng những gì màn hình vừa cho xem. */
+const confirm = (
+	differences: readonly (OrgMergeDifference | undefined)[],
+): OrgMergeAcceptedChange[] =>
+	differences.flatMap((one) =>
+		one?.seen ? [{ check: one.check, rows: one.rows, seen: one.seen }] : [],
+	);
+async function acceptedIn(batchId: string): Promise<unknown> {
+	const { org_merge_batch = [] } = await snapshot(h);
+	const batch = org_merge_batch.find(({ id }) => id === batchId);
+	return JSON.parse(String(batch?.counts_json)).accepted;
+}
 
 /**
  * Bảng mà đối chiếu cố ý không xét, và vì sao. Bảng mới không có tên ở đây thì
@@ -201,30 +234,101 @@ describe.each(["merge", "take-back"] as const)(
 			expect(await finish(batchId)).toEqual({ ok: true });
 		});
 
-		test("the admin can accept what the center changed itself, not damage", async () => {
+		/** Bảng mà người còn dùng được nơi đó có thể tự xóa dòng trong lúc chờ. */
+		const deletable = stage === "merge" ? "lesson" : "quiz_attempt_media";
+
+		test("the admin can accept what people deleted themselves, not damage", async () => {
 			const batchId = await waiting();
-			await run("DELETE FROM comment_bank WHERE id = 'comment_bank:a'");
-			const refused = await finish(batchId);
-			const differences =
-				"verification" in refused ? refused.verification.differences : [];
-			expect(differences).toEqual([
-				{ check: "rows:comment_bank", rows: 1, acceptable: true },
-			]);
-			const accepted = differences.map(({ check, rows }) => ({ check, rows }));
-			const again = (changes: typeof accepted) =>
-				finishStep(h.db, batchId, new Date(h.clock.now), changes);
-			// Lệch thêm một dòng thì phải đọc lại.
-			expect(
-				await again(accepted.map((one) => ({ ...one, rows: 2 }))),
-			).toMatchObject({ ok: false });
+			await run(`DELETE FROM ${deletable} WHERE id = '${deletable}:a'`);
+			const [found] = await differencesOf(batchId);
+			expect(found).toEqual({
+				check: `rows:${deletable}`,
+				rows: 1,
+				direction: "fewer",
+				acceptable: true,
+				seen: expect.stringMatching(/^[0-9a-f]{64}$/),
+			});
+			const [accepted] = confirm([found]);
+			if (!accepted) throw new Error("nothing to accept");
+			for (const other of [
+				{ ...accepted, rows: 2 },
+				{ ...accepted, seen: "0".repeat(64) },
+				{ ...accepted, check: "rows:material" },
+			]) {
+				expect(await differencesOf(batchId, [other])).toEqual([found]);
+			}
 			await run("UPDATE credit_wallet SET balance = balance + 5");
-			expect(
-				await again([...accepted, { check: "money:wallet-center", rows: 5 }]),
-			).toMatchObject({ ok: false });
+			const wallet = { check: "money:wallet-center", rows: 5, seen: "any" };
+			expect(await differencesOf(batchId, [accepted, wallet])).toEqual(
+				expect.arrayContaining([
+					found,
+					{ check: "money:wallet-center", rows: 5, direction: "more" },
+				]),
+			);
 			await run("UPDATE credit_wallet SET balance = balance - 5");
-			expect(await again(accepted)).toEqual({ ok: true });
-			const [batch] = (await snapshot(h)).org_merge_batch ?? [];
-			expect(JSON.parse(String(batch?.counts_json)).accepted).toEqual(accepted);
+			expect(await finish(batchId, [accepted])).toEqual({ ok: true });
+			expect(await acceptedIn(batchId)).toEqual({
+				[stage === "merge" ? "merge" : "split"]: [accepted],
+			});
+		});
+
+		test.each(["invoice", "payment_transaction", "student", "comment_bank"])(
+			"nobody can accept a missing row of %s",
+			async (table) => {
+				const batchId = await waiting();
+				await run(`DELETE FROM ${table} WHERE id = '${table}:a'`);
+				const found = await differencesOf(batchId);
+				expect(found).toContainEqual({
+					check: `rows:${table}`,
+					rows: 1,
+					direction: "fewer",
+				});
+			},
+		);
+
+		test("money is compared invoice by invoice, and says which way it went", async () => {
+			const batchId = await waiting();
+			const change = (table: string, id: string, by: string) =>
+				run(`UPDATE ${table} SET amount = amount ${by} WHERE id = '${id}'`);
+			const amounts = async () =>
+				(await differencesOf(batchId)).filter(({ check }) =>
+					/-amount$/.test(check),
+				);
+			await change("invoice", "invoice:a", "+ 7");
+			const raised = {
+				check: "money:invoice-amount",
+				rows: 1,
+				direction: "more",
+			};
+			expect(await amounts()).toEqual([raised]);
+			// Hai thay đổi bù nhau: tổng vẫn đúng như cũ.
+			await change("invoice", "invoice:a2", "- 7");
+			expect(await amounts()).toEqual([
+				{ ...raised, rows: 2, direction: "changed" },
+			]);
+			await change("invoice", "invoice:a", "- 7");
+			expect(await amounts()).toEqual([{ ...raised, direction: "fewer" }]);
+			await change("invoice", "invoice:a2", "+ 7");
+			await change("payment_transaction", "payment_transaction:a", "- 1");
+			expect(await amounts()).toEqual([
+				{
+					check: "money:transaction-amount",
+					rows: 1,
+					direction: "fewer",
+				},
+			]);
+			await change("payment_transaction", "payment_transaction:a", "+ 1");
+			expect(await finish(batchId)).toEqual({ ok: true });
+		});
+
+		test("an invoice that became paid without money is a contradiction", async () => {
+			const batchId = await waiting();
+			await run("UPDATE invoice SET status = 'paid' WHERE id = 'invoice:a2'");
+			expect(await differencesOf(batchId)).toEqual([
+				{ check: "money:paid-without-payment", rows: 1, direction: "more" },
+			]);
+			await run("UPDATE invoice SET status = 'unpaid' WHERE id = 'invoice:a2'");
+			expect(await finish(batchId)).toEqual({ ok: true });
 		});
 
 		test("new rows of the center are no damage", async () => {
@@ -234,3 +338,85 @@ describe.each(["merge", "take-back"] as const)(
 		});
 	},
 );
+
+describe("confirming several changes", () => {
+	const at = async () => {
+		const batchId = await applyMerge(h);
+		h.clock.now += SETTLE_MS;
+		return batchId;
+	};
+
+	test("a refusal lists everything again, also what was confirmed", async () => {
+		const batchId = await at();
+		const { rows } = await run("SELECT * FROM lesson WHERE id = 'lesson:a'");
+		await run("DELETE FROM lesson WHERE id = 'lesson:a'");
+		await run("DELETE FROM material WHERE id = 'material:a'");
+		const first = await differencesOf(batchId);
+		expect(first.map(({ check }) => check).sort()).toEqual([
+			"rows:lesson",
+			"rows:material",
+		]);
+		// Cùng số dòng nhưng là một buổi học khác: phải đọc lại.
+		const [row = {}] = rows;
+		const columns = Object.keys(row);
+		await run(
+			`INSERT INTO lesson (${columns.map((c) => `"${c}"`).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+			Object.values(row),
+		);
+		await run("DELETE FROM lesson WHERE id = 'lesson:a2'");
+		const second = await differencesOf(batchId, confirm(first));
+		const seenOf = (list: OrgMergeDifference[], check: string) =>
+			list.find((one) => one.check === check)?.seen;
+		expect(second).toHaveLength(2);
+		expect(seenOf(second, "rows:material")).toBe(
+			seenOf(first, "rows:material"),
+		);
+		expect(seenOf(second, "rows:lesson")).not.toBe(
+			seenOf(first, "rows:lesson"),
+		);
+		expect(await finish(batchId, confirm(second))).toEqual({ ok: true });
+	});
+
+	test("a change that is no longer there does not stand in the way", async () => {
+		const batchId = await at();
+		await run("DELETE FROM material WHERE id = 'material:a'");
+		await run(
+			"UPDATE enrollment SET status = 'removed' WHERE id = 'enrollment:a'",
+		);
+		const both = await differencesOf(batchId);
+		expect(both).toHaveLength(2);
+		await run(
+			"UPDATE enrollment SET status = 'active' WHERE id = 'enrollment:a'",
+		);
+		expect(await finish(batchId, confirm(both))).toEqual({ ok: true });
+		expect(await acceptedIn(batchId)).toEqual({
+			merge: confirm(both).filter(({ check }) => check === "rows:material"),
+		});
+	});
+
+	test("what was accepted at the merge is kept when the take-back ends", async () => {
+		const batchId = await at();
+		await run("DELETE FROM material WHERE id = 'material:a'");
+		const merged = confirm(await differencesOf(batchId));
+		expect(await finish(batchId, merged)).toEqual({ ok: true });
+		await takeBack(h, batchId);
+		h.clock.now += SETTLE_MS;
+		await run(
+			"DELETE FROM quiz_attempt_media WHERE id = 'quiz_attempt_media:a'",
+		);
+		const split = confirm(await differencesOf(batchId));
+		expect(split).toHaveLength(1);
+		expect(await finish(batchId, split)).toEqual({ ok: true });
+		expect(await acceptedIn(batchId)).toEqual({ merge: merged, split });
+	});
+});
+
+test("what may be accepted is a table that moves, and never money or people", () => {
+	const moved = new Set([...MOVING_TABLES, ...FOLLOWING_TABLES]);
+	for (const tables of Object.values(DELETABLE_TABLES)) {
+		expect([...tables].filter((table) => !moved.has(table))).toEqual([]);
+		for (const table of ["invoice", "payment_transaction", "student"]) {
+			expect(tables.has(table)).toBe(false);
+		}
+	}
+});

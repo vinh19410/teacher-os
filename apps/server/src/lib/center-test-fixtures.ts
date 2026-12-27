@@ -231,8 +231,9 @@ export async function createCenterHarness(overrides: Partial<AppDeps> = {}) {
 		mailer,
 		clock,
 		/**
-		 * Chạy trọn `run` một lần, ngay trước câu lệnh kế tiếp khớp `pattern`: thứ
-		 * tự chen ngang luôn như nhau, không phụ thuộc tốc độ máy.
+		 * Chạy trọn `run` một lần, ngay trước câu lệnh kế tiếp khớp `pattern`, hoặc
+		 * trước cả lô chứa nó: thứ tự chen ngang luôn như nhau, không phụ thuộc tốc
+		 * độ máy.
 		 */
 		interruptBefore(pattern: RegExp, run: () => Promise<unknown>): void {
 			interruption = { pattern, run };

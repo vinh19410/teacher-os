@@ -417,7 +417,13 @@ describe("a run that died", () => {
 		h.clock.now += SETTLE_MS;
 		expect(await refused("finish", { batchId })).toMatchObject({
 			code: "VERIFICATION_FAILED",
-			differences: [{ check: "people:classesWithoutTeacher", rows: 1 }],
+			differences: [
+				{
+					check: "people:classesWithoutTeacher",
+					rows: 1,
+					direction: "changed",
+				},
+			],
 			state: { phase: "to-verify", teacherLocked: true },
 		});
 	});
@@ -425,23 +431,30 @@ describe("a run that died", () => {
 	test("the admin accepts what the center deleted itself, and only that", async () => {
 		const batchId = await checked();
 		await ok("apply", { batchId });
-		await h.db.delete(schema.invoice);
+		await h.db.delete(schema.lesson);
 		h.clock.now += SETTLE_MS;
 		const { code, differences = [] } = await refused("finish", { batchId });
 		expect(code).toBe("VERIFICATION_FAILED");
-		expect(differences).toContainEqual({
-			check: "rows:invoice",
-			rows: 1,
-			acceptable: true,
-		});
-		const acceptedChanges = differences.map(({ check, rows }) => ({
+		expect(differences).toEqual([
+			{
+				check: "rows:lesson",
+				rows: expect.any(Number),
+				direction: "fewer",
+				acceptable: true,
+				seen: expect.any(String),
+			},
+		]);
+		const acceptedChanges = differences.map(({ check, rows, seen = "" }) => ({
 			check,
 			rows,
+			seen,
 		}));
-		await refused("finish", {
-			batchId,
-			acceptedChanges: acceptedChanges.slice(1),
-		});
+		expect(
+			await refused("finish", {
+				batchId,
+				acceptedChanges: acceptedChanges.map((one) => ({ ...one, seen: "x" })),
+			}),
+		).toMatchObject({ code: "VERIFICATION_FAILED", differences });
 		expect(
 			(await ok<Stepped>("finish", { batchId, acceptedChanges })).state,
 		).toMatchObject({ phase: "merged", teacherLocked: false });

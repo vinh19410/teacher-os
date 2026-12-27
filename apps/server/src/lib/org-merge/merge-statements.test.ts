@@ -107,6 +107,8 @@ describe("one batch moves everything", () => {
 		expect(
 			ledger
 				.filter((row) => row.action === "update")
+				// Ghi chú để đối chiếu về sau, không phải ô bị đổi.
+				.filter((row) => !String(row.field).startsWith("check:"))
 				.map((row) => [
 					`${row.table_name}.${row.field}`,
 					row.old_value,

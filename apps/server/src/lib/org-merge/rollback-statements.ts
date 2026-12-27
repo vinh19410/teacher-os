@@ -40,6 +40,8 @@ import {
 	HOME_ORDER,
 	isAt,
 	isKeptLateCopy,
+	mayBeHome,
+	mayCross,
 	newRowGoesHome,
 	orgOfSide,
 	otherSide,
@@ -61,6 +63,7 @@ import {
 import { constant, literal } from "./sql-constant";
 import { studentCopyValues } from "./student-copies";
 import { recomputeSweptInvoices } from "./swept-invoices";
+import { recordWatchedCells } from "./watched-cells";
 
 export interface RollbackPlan extends SplitContext {
 	/** Lần gộp như lúc nó được chạy; dùng để biết những ô và dòng nào đã đổi. */
@@ -136,6 +139,7 @@ export function buildRollbackStatements(
 				.where(sql`id = ${batchId}`),
 		},
 		...recordMetrics(db, plan, "split", metricsOf(plan, "split")),
+		...recordWatchedCells(db, plan, "split"),
 	];
 }
 
@@ -172,37 +176,90 @@ function planningNotes(db: Db, ctx: SplitContext): MergeStatement[] {
 	];
 }
 
-/** Ghi chú dòng ghi muộn nào sẽ về, và cách bỏ ghi chú của dòng chưa về. */
-export function lateRowNotes(
+/** Ô ghi mã của lượt trả nốt đang chạy. */
+const SWEEP_RUN = "undo:sweep";
+
+/**
+ * Bỏ ghi chú của một lượt trả nốt chưa ghi dữ liệu: dòng còn ở trung tâm, và bản sao
+ * chưa được tạo.
+ */
+export function forgetPendingNotes(
 	db: Db,
 	ctx: SplitContext,
-): { note: MergeStatement[]; forget: MergeStatement[] } {
-	return {
-		note: recordNewRows(db, ctx),
-		forget: HOME_ORDER.map((table) => ({
-			purpose: "ledger",
-			table: "org_merge_ledger",
-			query: db
-				.delete(orgMergeLedger)
-				.where(
-					sql`batch_id = ${ctx.batchId} AND table_name = ${table} AND field = ${GOES_HOME} AND EXISTS (SELECT 1 FROM ${tableName(table)} t WHERE ${rowMatches(table, sql.raw("t"), sql.raw("row_id"))} AND t.org_id = ${ctx.scope.targetOrgId})`,
-				),
-		})),
-	};
+): MergeStatement[] {
+	const forget = (table: string, where: SQL): MergeStatement => ({
+		purpose: "ledger",
+		table: "org_merge_ledger",
+		query: db
+			.delete(orgMergeLedger)
+			.where(
+				sql`batch_id = ${ctx.batchId} AND table_name = ${table} AND ${where}`,
+			),
+	});
+	const t = sql.raw("t");
+	const rowId = sql.raw("org_merge_ledger.row_id");
+	return [
+		forget("org_merge_batch", sql`field = ${SWEEP_RUN}`),
+		...HOME_ORDER.map((table) =>
+			forget(
+				table,
+				sql`field = ${GOES_HOME} AND EXISTS (SELECT 1 FROM ${tableName(table)} t WHERE ${rowMatches(table, t, rowId)} AND t.org_id = ${ctx.scope.targetOrgId})`,
+			),
+		),
+		...["student", ...CLONES.map(({ table }) => table)].map((table) =>
+			forget(
+				table,
+				sql`(field LIKE 'clone:%' OR field LIKE 'live:%') AND NOT EXISTS (SELECT 1 FROM ${tableName(table)} made WHERE made.id = org_merge_ledger.new_value)`,
+			),
+		),
+	];
 }
 
-/** Trả nốt dòng ghi muộn; chạy bao nhiêu lần cũng được. */
-export function buildRollbackSweepStatements(
+/** Lượt trả nốt `runId` vẫn là lượt mới nhất. */
+export const sweepIsMine = (batchId: string, runId: string): SQL =>
+	sql`EXISTS (SELECT 1 FROM org_merge_ledger run WHERE run.batch_id = ${batchId} AND run.table_name = 'org_merge_batch' AND run.row_id = ${batchId} AND run.field = ${literal(SWEEP_RUN)} AND run.new_value = ${runId})`;
+
+function startSweep(db: Db, batchId: string, runId: string): MergeStatement {
+	return ledgerInsert(db, batchId, "org_merge_batch", {
+		rowId: sql`${batchId}`,
+		field: literal(SWEEP_RUN),
+		action: "update",
+		oldValue: sql`NULL`,
+		newValue: sql`${runId}`,
+		from: sql``,
+	});
+}
+
+/**
+ * Trả nốt dòng ghi muộn, theo từng lô nhỏ. Hai lô đầu chỉ ghi chú vào sổ, lô cuối đổi
+ * dữ liệu; mỗi lô là một phần của lô tách ngược đã chạy xong, nên không lô nào quá
+ * thời gian của D1. Dừng ở giữa thì lượt sau bỏ ghi chú dở và làm lại từ đầu.
+ *
+ * `runId`: hai lượt chạy cùng lúc thì lượt bắt đầu trước dừng lại, vì ghi chú của nó
+ * đã bị lượt sau bỏ.
+ */
+export function rollbackSweepSteps(
 	db: Db,
 	plan: RollbackPlan,
 	checks: RollbackChecks,
-): MergeStatement[] {
+	runId: string,
+): MergeStatement[][] {
 	const metrics = metricsOf(plan, "split");
-	return [
+	const step = (statements: MergeStatement[], owned = true) => [
 		...stateGuards(db, plan, "= 'rolled_back'"),
-		...recordNewRows(db, plan),
-		...recordClones(db, plan),
-		...checkGuards(db, plan.batchId, checks),
+		...(owned
+			? [
+					guard(
+						db,
+						plan.batchId,
+						"sweep-replaced",
+						sql`NOT ${sweepIsMine(plan.batchId, runId)}`,
+					),
+				]
+			: []),
+		...statements,
+	];
+	const write = [
 		recomputeSweptInvoices(db, plan.batchId, {
 			transactionsIn: plan.scope.targetOrgId,
 			invoicesIn: plan.scope.sourceOrgId,
@@ -210,6 +267,19 @@ export function buildRollbackSweepStatements(
 		...recordMetrics(db, plan, "split", metrics, "-"),
 		...separation(db, plan),
 		...recordMetrics(db, plan, "split", metrics, "+"),
+		...recordWatchedCells(db, plan, "split"),
+	];
+	return [
+		step(
+			[
+				...forgetPendingNotes(db, plan),
+				startSweep(db, plan.batchId, runId),
+				...recordNewRows(db, plan),
+			],
+			false,
+		),
+		step(recordClones(db, plan)),
+		step([...checkGuards(db, plan.batchId, checks), ...write]),
 	];
 }
 
@@ -278,7 +348,7 @@ function separation(db: Db, plan: RollbackPlan): MergeStatement[] {
 				db,
 				table,
 				{ org_id: sql`${plan.scope.sourceOrgId}` },
-				sql`${t}.org_id = ${plan.scope.targetOrgId} AND (${noted("org_id")} OR ${noted(GOES_HOME)}${extra}`,
+				sql`${t}.org_id = ${plan.scope.targetOrgId} AND ${mayBeHome(plan, table, t)} AND (${noted("org_id")} OR ${noted(GOES_HOME)}${extra}`,
 			);
 		}),
 		...linkCells().map(({ table, column }) =>
@@ -379,7 +449,7 @@ function recordClones(db: Db, plan: SplitContext): MergeStatement[] {
 					root,
 					side,
 					id,
-					sql`FROM ${tableName(table)} c WHERE ${linkIsUsed(table, column, c)} AND ${parentIsAt(plan, table, c, column, otherSide(side))} AND ${isAt(plan, table, c, side)}`,
+					sql`FROM ${tableName(table)} c WHERE ${linkIsUsed(table, column, c)} AND ${mayCross(plan, table, c, column, side)} AND ${parentIsAt(plan, table, c, column, otherSide(side))} AND ${isAt(plan, table, c, side)}`,
 				);
 			},
 		),
@@ -576,6 +646,18 @@ function restoredValue(
 	return sql`(CASE WHEN ${inLedger(batchId, table, id, column)} AND ${current} IS ${ledgerValue(batchId, table, id, column, "new_value")} THEN ${ledgerValue(batchId, table, id, column, "old_value")} ELSE ${current} END)`;
 }
 
+/**
+ * Điều kiện cần để `restoredValue` của dòng `other` là `key`: nó đang mang khóa đó,
+ * hoặc khóa của nó đã bị đổi lúc gộp. Nhờ vậy tìm được bằng chỉ mục.
+ */
+const mayHoldKey = (
+	{ batchId }: SplitContext,
+	table: string,
+	column: string,
+	key: SQL,
+): SQL =>
+	sql`(other.${sql.identifier(column)} = ${key} OR other.id IN ${ledgerRowIds(batchId, table, column, "update")})`;
+
 /** Các ô mà việc tách ngược ghi giá trị mới, ngoài những ô trả về từ sổ. */
 function linkCells(): { table: string; column: string }[] {
 	return [
@@ -634,7 +716,7 @@ function recordLinks(db: Db, plan: RollbackPlan): MergeStatement[] {
 				link.table,
 				link.column,
 				linkValue(plan, link, t, side),
-				sql`${linkIsUsed(link.table, link.column, t)} AND ${isAt(plan, link.table, t, side)}`,
+				sql`${linkIsUsed(link.table, link.column, t)} AND ${mayCross(plan, link.table, t, link.column, side)} AND ${isAt(plan, link.table, t, side)}`,
 			);
 		}),
 	);
@@ -658,7 +740,10 @@ function recordLinks(db: Db, plan: RollbackPlan): MergeStatement[] {
 		(kind) =>
 			sql`(${promptOwner}.kind = ${literal(kind)} AND EXISTS (SELECT 1 FROM ${tableName(privateTable(kind))} item WHERE item.id = ${promptOwner}.item_id AND ${isAt(plan, privateTable(kind), sql.raw("item"), "home")}))`,
 	);
+	const sameDispatchKey = sql`EXISTS (SELECT 1 FROM feedback_dispatch other WHERE other.id <> ${dispatch}.id
+		AND ${mayHoldKey(plan, DISPATCH, "auto_dedupe_key", dispatchKey)} AND ${restoredValue(plan, DISPATCH, sql.raw("other"), "auto_dedupe_key")} = ${dispatchKey})`;
 	return [
+		// Dòng đang xét cũng nằm trong tập này, nên trùng nghĩa là có từ hai dòng.
 		...HOME_KEYS.map(({ table, column, give, when }) => {
 			const t = tableName(table);
 			const other = sql.raw("other");
@@ -668,8 +753,8 @@ function recordLinks(db: Db, plan: RollbackPlan): MergeStatement[] {
 				table,
 				column,
 				give(t),
-				sql`${t}.org_id = ${plan.scope.targetOrgId} AND ${inLedger(plan.batchId, table, sql`${t}.id`, GOES_HOME)}${when ? sql` AND ${when(t)}` : sql``}
-					AND EXISTS (SELECT 1 FROM ${t} other WHERE other.id <> ${t}.id AND ${isAt(plan, table, other, "home")} AND ${key(restoredValue(plan, table, other, column))} = ${key(col(t, column))})`,
+				sql`${t}.org_id = ${plan.scope.targetOrgId} AND ${mayBeHome(plan, table, t)} AND ${inLedger(plan.batchId, table, sql`${t}.id`, GOES_HOME)}${when ? sql` AND ${when(t)}` : sql``}
+					AND ${key(col(t, column))} IN (SELECT ${key(restoredValue(plan, table, other, column))} FROM ${t} other WHERE ${mayBeHome(plan, table, other)} AND ${isAt(plan, table, other, "home")} GROUP BY 1 HAVING count(*) > 1)`,
 			);
 		}),
 		...linkStatements,
@@ -684,7 +769,7 @@ function recordLinks(db: Db, plan: RollbackPlan): MergeStatement[] {
 		recordCell(
 			DISPATCH,
 			"auto_dedupe_key",
-			sql`(${dispatchKey} || CASE WHEN EXISTS (SELECT 1 FROM feedback_dispatch other WHERE other.id <> ${dispatch}.id AND ${restoredValue(plan, DISPATCH, sql.raw("other"), "auto_dedupe_key")} = ${dispatchKey}) THEN ':' || ${dispatch}.id ELSE '' END)`,
+			sql`(${dispatchKey} || CASE WHEN ${sameDispatchKey} THEN ':' || ${dispatch}.id ELSE '' END)`,
 			sql`${isAt(plan, DISPATCH, dispatch, "home")} AND ${dispatch}.auto_dedupe_key = ${autoKey(col(dispatch, "trigger_rule_id"))}`,
 		),
 		...SIDES.flatMap((side) => recordRuleKey(plan, side, recordCell)),
@@ -736,7 +821,7 @@ function recordRuleKey(
 		orgId: sql`${orgOfSide(side, plan)}`,
 	});
 	const rows = sql`${isNewHere} AND ${isAt(plan, RULE, rule, side)}`;
-	const taken = sql`EXISTS (SELECT 1 FROM feedback_trigger_rule other WHERE ${restoredValue(plan, RULE, sql.raw("other"), "uniqueness_key")} = ${key} AND other.id <> ${rule}.id)`;
+	const taken = sql`EXISTS (SELECT 1 FROM feedback_trigger_rule other WHERE ${mayHoldKey(plan, RULE, "uniqueness_key", key)} AND ${restoredValue(plan, RULE, sql.raw("other"), "uniqueness_key")} = ${key} AND other.id <> ${rule}.id)`;
 	return [
 		recordCell(
 			RULE,

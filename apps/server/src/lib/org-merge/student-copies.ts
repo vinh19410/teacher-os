@@ -8,30 +8,41 @@ const columnOf = (t: SQL, column: string): SQL =>
 
 /**
  * Khóa duy nhất có mã học viên. `other` cùng khóa với dòng `t` khi nó mang mã học
- * viên đang xét; `t` là tên hoặc bí danh của bảng.
+ * viên đang xét; `t` là tên hoặc bí danh của bảng. Mỗi khóa một điều kiện riêng:
+ * nối bằng OR thì SQLite bỏ chỉ mục và quét cả bảng cho từng dòng.
  */
-const STUDENT_KEYS: Readonly<Record<string, (t: SQL) => SQL>> = {
-	class_assignment_target: (t) => sql`other.assignment_id = ${t}.assignment_id`,
-	enrollment: (t) =>
+const STUDENT_KEYS: Readonly<Record<string, (t: SQL) => readonly SQL[]>> = {
+	class_assignment_target: (t) => [
+		sql`other.assignment_id = ${t}.assignment_id`,
+	],
+	enrollment: (t) => [
 		sql`other.class_id = ${t}.class_id AND other.status <> 'removed' AND ${t}.status <> 'removed'`,
-	quiz_attempt: (t) =>
-		sql`(other.assignment_id = ${t}.assignment_id OR (
-			other.test_id = ${t}.test_id AND other.mode = 'practice' AND ${t}.mode = 'practice'
-			AND other.status = 'in_progress' AND ${t}.status = 'in_progress'
-		))`,
-	session_package: (t) =>
+	],
+	quiz_attempt: (t) => [
+		sql`other.assignment_id = ${t}.assignment_id`,
+		sql`other.test_id = ${t}.test_id AND other.mode = 'practice' AND ${t}.mode = 'practice'
+			AND other.status = 'in_progress' AND ${t}.status = 'in_progress'`,
+	],
+	session_package: (t) => [
 		sql`other.enrollment_id IS NULL AND ${t}.enrollment_id IS NULL`,
-	vocab_card: (t) => sql`other.word_id = ${t}.word_id`,
-	vocab_suggestion: (t) => sql`other.deck_id = ${t}.deck_id`,
+	],
+	vocab_card: (t) => [sql`other.word_id = ${t}.word_id`],
+	vocab_suggestion: (t) => [sql`other.deck_id = ${t}.deck_id`],
 };
 
 export const STUDENT_KEY_TABLES: readonly string[] = Object.keys(STUDENT_KEYS);
 
 /** Một dòng khác, thỏa `where`, đã giữ khóa mà `t` sẽ có. */
 export function studentKeyTaken(table: string, t: SQL, where: SQL): SQL {
-	const sameKey = STUDENT_KEYS[table];
-	if (!sameKey) return sql.raw("0");
-	return sql`EXISTS (SELECT 1 FROM ${sql.identifier(table)} other WHERE ${sameKey(t)} AND other.id <> ${t}.id AND ${where})`;
+	const keys = STUDENT_KEYS[table]?.(t);
+	if (!keys) return sql.raw("0");
+	return sql`(${sql.join(
+		keys.map(
+			(sameKey) =>
+				sql`EXISTS (SELECT 1 FROM ${sql.identifier(table)} other WHERE ${sameKey} AND other.id <> ${t}.id AND ${where})`,
+		),
+		sql` OR `,
+	)})`;
 }
 
 /** Cột liên hệ và đăng nhập; hồ sơ chỉ giữ lịch sử không có chúng. */

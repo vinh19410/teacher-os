@@ -1,13 +1,10 @@
+import type { OrgMergeAcceptedChange } from "@teacher-os/api/org-merge-contracts";
 import { type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../../app";
 import { readBankHandover } from "./bank-accounts";
-import {
-	compareMetrics,
-	type MetricDifference,
-	metricsOf,
-	unownedContent,
-} from "./integrity";
+import { type FoundDifference, type Settlement, settle } from "./differences";
+import { compareMetrics, metricsOf, unownedContent } from "./integrity";
 import { inLedger, tableName } from "./ledger-statements";
 import type { MergeBatch } from "./merge-batch";
 import { readScalars, type ScalarQueries } from "./read-scalars";
@@ -19,55 +16,12 @@ import {
 	rowMatches,
 } from "./row-selection";
 import { MERGE_TOTALS, type MergeTotal } from "./totals";
+import { watchedCellDifferences, watchedCellQueries } from "./watched-cells";
 
 const totalsSchema = z.record(z.enum(MERGE_TOTALS), z.number());
 type Totals = Record<MergeTotal, number>;
 
-/** Một chỗ lệch. Chỉ chứa tên trong schema và số đếm. */
-export interface Difference {
-	check: string;
-	rows: number;
-	/** Người dùng có thể đã đổi trong lúc chờ, nên super admin xác nhận được. */
-	acceptable?: boolean;
-}
-
-/** Chỗ lệch mà super admin đã đọc và xác nhận là do người dùng đổi. */
-export type AcceptedChange = Pick<Difference, "check" | "rows">;
-
-/**
- * Bỏ những chỗ lệch đã được xác nhận. Con số phải đúng như lúc xác nhận: lệch thêm
- * một dòng là phải đọc lại.
- */
-export function withoutAccepted(
-	changes: readonly MetricDifference[],
-	accepted: readonly AcceptedChange[],
-): Difference[] {
-	return changes
-		.filter(
-			({ check, rows, byUsers }) =>
-				!byUsers ||
-				!accepted.some((one) => one.check === check && one.rows === rows),
-		)
-		.map(({ check, rows, byUsers }) => ({
-			check,
-			rows,
-			...(byUsers ? { acceptable: true } : {}),
-		}));
-}
-
-/** Giữ lại trong lô những gì đã được xác nhận. */
-export const acceptedInto = (accepted: readonly AcceptedChange[]) =>
-	accepted.length === 0
-		? {}
-		: {
-				countsJson: sql`json_set(counts_json, '$.accepted', json(${JSON.stringify(accepted)}))`,
-			};
-
-export interface MergeVerification {
-	/** Không còn lệch gì. */
-	clean: boolean;
-	/** Tên kiểm tra và số dòng lệch; chỉ chứa tên trong schema và số đếm. */
-	differences: Difference[];
+export interface MergeVerification extends Settlement {
 	totals: { before: Totals; after: Totals };
 }
 
@@ -124,10 +78,11 @@ export function crossingReferences(
 export async function verifyMerged(
 	db: Db,
 	batch: MergeBatch,
-	accepted: readonly AcceptedChange[] = [],
+	accepted: readonly OrgMergeAcceptedChange[] = [],
 ): Promise<MergeVerification> {
 	const { scope, id: batchId } = batch;
-	const metrics = metricsOf({ batchId, scope }, "merge");
+	const input = { batchId, scope };
+	const metrics = metricsOf(input, "merge");
 	const bank = await readBankHandover(db, scope);
 	const { sourceOrgId, targetOrgId } = scope;
 	const values = await readScalars(db, {
@@ -157,7 +112,7 @@ export async function verifyMerged(
 				AND c.id IN (SELECT entry.row_id FROM org_merge_ledger entry WHERE entry.batch_id = ${batchId} AND entry.table_name = 'class' AND entry.field = 'org_id')
 				AND NOT EXISTS (SELECT 1 FROM class_teacher_assignment a WHERE a.class_id = c.id AND a.user_id = ${batch.teacherUserId}))`,
 		},
-		unowned: unownedContent({ batchId, scope }),
+		unowned: unownedContent(input),
 		bank: {
 			// Liên kết ở nơi cũ phải rỗng, và số tài khoản cũ phải có ở trung tâm: thiếu
 			// một trong hai thì tiền vào không biết thuộc về ai.
@@ -168,6 +123,7 @@ export async function verifyMerged(
 		metrics: Object.fromEntries(
 			Object.entries(metrics).map(([name, { value }]) => [name, value]),
 		),
+		watched: watchedCellQueries(input, "merge"),
 		recorded: {
 			merge: sql`(SELECT json_extract(counts_json, '$.merge') FROM org_merge_batch WHERE id = ${batchId})`,
 		},
@@ -185,42 +141,44 @@ export async function verifyMerged(
 		["people", values.people],
 		["unowned", values.unowned],
 		["bank", values.bank],
+	];
+	const settlement = await settle(
+		db,
 		[
-			"total",
-			Object.fromEntries(
-				MERGE_TOTALS.map((name) => [
-					name,
-					Math.abs(after[name] - before[name]),
-				]),
-			),
+			...collectDifferences(groups),
+			...MERGE_TOTALS.flatMap((name): FoundDifference[] => {
+				const change = after[name] - before[name];
+				if (change === 0) return [];
+				return [
+					{
+						check: `total:${name}`,
+						rows: Math.abs(change),
+						direction: change > 0 ? "more" : "fewer",
+					},
+				];
+			}),
+			...compareMetrics(metrics, values.recorded.merge, values.metrics),
+			...watchedCellDifferences(input, "merge", values.watched),
 		],
-	];
-	const differences = [
-		...collectDifferences(groups),
-		...withoutAccepted(
-			compareMetrics(metrics, values.recorded.merge, values.metrics),
-			accepted,
-		),
-	];
-	return {
-		clean: differences.length === 0,
-		differences,
-		totals: { before, after },
-	};
+		accepted,
+	);
+	return { ...settlement, totals: { before, after } };
 }
 
 /** Dòng `m` là tư cách của một người đang bị trung tâm này ngưng. */
 const heldWhileSuspended = (orgId: string): SQL =>
 	sql`EXISTS (SELECT 1 FROM membership_suspension s WHERE s.membership_id = m.id AND s.org_id = ${orgId} AND s.holding_org_id = m.org_id AND s.role = 'class_teacher' AND s.restored_at IS NULL)`;
 
+/** Mỗi phép đếm ở đây là số dòng đang ở trạng thái sai, nên phải bằng 0. */
 export function collectDifferences(
 	groups: readonly [string, Record<string, unknown>][],
-): Difference[] {
+): FoundDifference[] {
 	return groups.flatMap(([group, found]) =>
 		Object.entries(found)
 			.map(([name, rows]) => ({
 				check: `${group}:${name}`,
 				rows: Number(rows ?? 0),
+				direction: "changed" as const,
 			}))
 			.filter(({ rows }) => rows !== 0),
 	);

@@ -10,6 +10,11 @@ export interface MergeScope {
 	targetOrgId: string;
 	/** Cặp hồ sơ học viên trùng đã được chủ trung tâm duyệt. */
 	studentPairs: readonly StudentPair[];
+	/**
+	 * Lô có các cặp trên đã nằm trong sổ, tra được theo chỉ mục. Rỗng khi mới xem
+	 * trước, lúc chưa có sổ nào.
+	 */
+	pairsOf?: string;
 }
 
 export interface StudentPair {
@@ -112,7 +117,7 @@ const isUntouchedCourse: RowCondition = (t) =>
 
 const isUntouchedCategory: RowCondition = (t) =>
 	sql`(substr(${t}.id, 1, length(${t}.org_id) + 5) = ${t}.org_id || ':cat:' AND ${t}.updated_at = ${t}.created_at AND NOT EXISTS (
-		SELECT 1 FROM course inside WHERE inside.category_id = ${t}.id AND NOT ${isUntouchedCourse(sql.raw("inside"))}
+		SELECT 1 FROM course inside WHERE inside.org_id = ${t}.org_id AND inside.category_id = ${t}.id AND NOT ${isUntouchedCourse(sql.raw("inside"))}
 	))`;
 
 const isUntouchedTemplate: RowCondition = (t) =>

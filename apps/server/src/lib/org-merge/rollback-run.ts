@@ -1,6 +1,7 @@
 import {
 	ORG_MERGE_BLOCKER_CODES,
 	ORG_MERGE_UNDO_CODES,
+	type OrgMergeAcceptedChange,
 	type OrgMergeLateRows,
 	type OrgMergeUndoDetails,
 	type OrgMergeUndoReport,
@@ -13,6 +14,7 @@ import { releaseStaleGradings } from "../ai-grading/release-stale";
 import { releaseStaleImports } from "../exam-import/release-stale";
 import { type BankReturn, readBankReturn } from "./bank-accounts";
 import { runningWork } from "./blockers";
+import { confirmedInto, type Settlement, settle } from "./differences";
 import { compareMetrics, metricsOf } from "./integrity";
 import { findLateRows } from "./late-rows";
 import {
@@ -39,20 +41,23 @@ import { readScalars, type ScalarQueries } from "./read-scalars";
 import {
 	buildPreviewStatements,
 	buildRollbackStatements,
-	buildRollbackSweepStatements,
 	carriedCredits,
-	lateRowNotes,
+	forgetPendingNotes,
 	liveCenterTokens,
 	type RollbackPlan,
 	removedTables,
 	returnableCredits,
 	returnedCells,
+	rollbackSweepSteps,
+	sweepIsMine,
 } from "./rollback-statements";
 import { MOVING_TABLES, referenceProbes, rowIdOf } from "./row-selection";
 import { SPLIT_LINKS } from "./split-rules";
 import {
 	GOES_HOME,
 	isAt,
+	mayBeHome,
+	mayCross,
 	newRowGoesHome,
 	otherSide,
 	parentIsAt,
@@ -70,14 +75,11 @@ import {
 	stayingRows,
 } from "./undo-details";
 import {
-	type AcceptedChange,
-	acceptedInto,
 	collectDifferences,
 	crossingReferences,
-	type Difference,
 	misplacedRows,
-	withoutAccepted,
 } from "./verify";
+import { watchedCellDifferences, watchedCellQueries } from "./watched-cells";
 import { unlockIn } from "./write-lock-steps";
 
 export type RollbackFailure =
@@ -85,14 +87,9 @@ export type RollbackFailure =
 	/** Cần xử lý bằng tay trước; chưa đổi gì. */
 	| { ok: false; reason: "manual"; report: OrgMergeUndoReport }
 	/** Đối chiếu sau khi tách thấy lệch; giáo viên vẫn bị khóa ghi. */
-	| { ok: false; reason: "split-mismatch"; verification: SplitVerification };
+	| { ok: false; reason: "split-mismatch"; verification: Settlement };
 
 type Outcome<T> = ({ ok: true } & T) | RollbackFailure;
-
-export interface SplitVerification {
-	clean: boolean;
-	differences: Difference[];
-}
 
 const UNDO_CODES = [...ORG_MERGE_UNDO_CODES, ...ORG_MERGE_BLOCKER_CODES];
 type UndoCode = (typeof UNDO_CODES)[number];
@@ -141,7 +138,7 @@ function brokenLinks(ctx: SplitContext): UndoCheck[] {
 			count: count(
 				table,
 				"c",
-				sql`${isAt(ctx, table, c, side)} AND ${parentIsAt(ctx, table, c, column, otherSide(side))}${used}`,
+				sql`${mayCross(ctx, table, c, column, side)} AND ${isAt(ctx, table, c, side)} AND ${parentIsAt(ctx, table, c, column, otherSide(side))}${used}`,
 			),
 		}));
 	});
@@ -172,7 +169,11 @@ function undoChecks(ctx: SplitContext, now: Date): UndoCheck[] {
 		...brokenLinks(ctx),
 		...runningWork(now).map(({ code, table, when }) => ({
 			code,
-			count: count(table, "t", sql`${when} AND ${isAt(ctx, table, t, "home")}`),
+			count: count(
+				table,
+				"t",
+				sql`${when} AND ${mayBeHome(ctx, table, t)} AND ${isAt(ctx, table, t, "home")}`,
+			),
 		})),
 	];
 }
@@ -403,10 +404,8 @@ async function rowsNotReturned(
 	ctx: SplitContext,
 	links: readonly UndoCheck[],
 ): Promise<OrgMergeLateRows[]> {
-	// Một liên kết chỉ đúng là bị cắt khi đã biết dòng ghi muộn nào sẽ về. Ghi chú đó
-	// mất theo lô vừa bị từ chối, nên ghi lại để đếm rồi bỏ đi.
-	const { note, forget } = lateRowNotes(db, ctx);
-	await runMergeStatements(db, note);
+	// Một liên kết chỉ đúng là bị cắt khi đã biết dòng ghi muộn nào sẽ về, nên đếm
+	// trước rồi mới bỏ các ghi chú đó.
 	const late = await findLateRows(
 		db,
 		(table, t) =>
@@ -415,7 +414,7 @@ async function rowsNotReturned(
 	const crossed = await readScalars(db, {
 		links: Object.fromEntries(links.map((link, i) => [i, link.count])),
 	});
-	await runMergeStatements(db, forget);
+	await runMergeStatements(db, forgetPendingNotes(db, ctx));
 	return [
 		...late,
 		...links.flatMap(({ reference = "" }, i) => {
@@ -430,8 +429,8 @@ export async function finishRollback(
 	db: Db,
 	batchId: string,
 	now: Date,
-	accepted: readonly AcceptedChange[] = [],
-): Promise<Outcome<{ verification: SplitVerification }>> {
+	accepted: readonly OrgMergeAcceptedChange[] = [],
+): Promise<Outcome<{ verification: Settlement }>> {
 	const batch = await readMergeBatch(db, batchId);
 	if (!batch) return { ok: false, reason: "not-found" };
 	if (batch.status !== "rolled_back" || !batch.rolledBackAt) {
@@ -447,11 +446,13 @@ export async function finishRollback(
 	// Lúc này giáo viên đã về nhà và học viên đã học tiếp ở nơi cũ, nên chỉ còn
 	// phải xét các liên kết.
 	const links = brokenLinks(plan);
-	const swept = await runMergeStatements(
-		db,
-		buildRollbackSweepStatements(db, plan, links),
-	);
-	if (swept !== "done") {
+	const runId = crypto.randomUUID();
+	for (const step of rollbackSweepSteps(db, plan, links, runId)) {
+		if ((await runMergeStatements(db, step)) === "done") continue;
+		const { state } = await readScalars(db, {
+			state: { isMine: sql`(SELECT ${sweepIsMine(batchId, runId)})` },
+		});
+		if (!state.isMine) return { ok: false, reason: "changed" };
 		return {
 			ok: false,
 			reason: "sweep-refused",
@@ -462,10 +463,10 @@ export async function finishRollback(
 	if (!verification.clean) {
 		return { ok: false, reason: "split-mismatch", verification };
 	}
-	if (accepted.length > 0) {
+	if (verification.confirmed.length > 0) {
 		await db
 			.update(orgMergeBatch)
-			.set(acceptedInto(accepted))
+			.set(confirmedInto("split", verification.confirmed))
 			.where(sql`id = ${batchId}`);
 	}
 	await unlockIn(db, batchId, "rolled_back");
@@ -476,8 +477,8 @@ export async function verifySplit(
 	db: Db,
 	batch: MergeBatch,
 	now: Date,
-	accepted: readonly AcceptedChange[] = [],
-): Promise<SplitVerification> {
+	accepted: readonly OrgMergeAcceptedChange[] = [],
+): Promise<Settlement> {
 	const ctx = contextOf(batch);
 	const { id: batchId, scope } = batch;
 	const { sourceOrgId, targetOrgId } = scope;
@@ -570,17 +571,19 @@ export async function verifySplit(
 		metrics: Object.fromEntries(
 			Object.entries(metrics).map(([name, { value }]) => [name, value]),
 		),
+		watched: watchedCellQueries(ctx, "split"),
 		recorded: {
 			split: sql`(SELECT json_extract(counts_json, '$.split') FROM org_merge_batch WHERE id = ${batchId})`,
 		},
 	});
-	const { metrics: found, recorded, ...checks } = values;
-	const differences = [
-		...collectDifferences(Object.entries(checks)),
-		...withoutAccepted(
-			compareMetrics(metrics, recorded.split, found),
-			accepted,
-		),
-	];
-	return { clean: differences.length === 0, differences };
+	const { metrics: found, watched, recorded, ...checks } = values;
+	return settle(
+		db,
+		[
+			...collectDifferences(Object.entries(checks)),
+			...compareMetrics(metrics, recorded.split, found),
+			...watchedCellDifferences(ctx, "split", watched),
+		],
+		accepted,
+	);
 }

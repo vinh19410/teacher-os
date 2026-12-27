@@ -22,9 +22,16 @@ import {
 	writeCells,
 } from "./ledger-statements";
 import { NO_CHECK } from "./merge-batch";
-import { MOVING_TABLES, movingRows, rowIdOf } from "./row-selection";
+import {
+	MOVING_TABLES,
+	movingRows,
+	PAIR_FIELDS,
+	rowIdOf,
+} from "./row-selection";
+import { literal } from "./sql-constant";
 import { recomputeSweptInvoices } from "./swept-invoices";
 import { totalsOfBatch, totalsOfSource } from "./totals";
+import { recordWatchedCells } from "./watched-cells";
 
 /**
  * Lô đầu tiên của một lần gộp.
@@ -43,6 +50,7 @@ export function buildApplyStatements(
 	const { batchId, scope } = plan;
 	const { targetOrgId } = scope;
 	return [
+		...recordStudentPairs(db, plan),
 		...applyGuards(db, plan),
 		markApplied(db, plan),
 		...conversion(
@@ -55,7 +63,36 @@ export function buildApplyStatements(
 		),
 		setCounts(db, plan, "arrived", totalsOfBatch(batchId, targetOrgId)),
 		...recordMetrics(db, plan, "merge", metricsOf(plan, "merge")),
+		...recordWatchedCells(db, plan, "merge"),
 	];
+}
+
+/** Các câu lệnh sau tra cặp hồ sơ trong sổ, nên việc này đứng đầu lô. */
+function recordStudentPairs(
+	db: Db,
+	{ batchId, scope: { studentPairs } }: MergePlan,
+): MergeStatement[] {
+	if (studentPairs.length === 0) return [];
+	const pairs = JSON.stringify(
+		studentPairs.map((pair) => [pair.sourceStudentId, pair.targetStudentId]),
+	);
+	const [source, target] = [0, 1].map((side) =>
+		sql.raw(`json_extract(pair.value, '$[${side}]')`),
+	);
+	if (!source || !target) return [];
+	return [
+		{ field: PAIR_FIELDS.target, rowId: source, newValue: target },
+		{ field: PAIR_FIELDS.source, rowId: target, newValue: source },
+	].map(({ field, rowId, newValue }) =>
+		ledgerInsert(db, batchId, "student", {
+			rowId,
+			field: literal(field),
+			action: "update",
+			oldValue: sql`NULL`,
+			newValue,
+			from: sql`FROM json_each(${pairs}) pair WHERE true`,
+		}),
+	);
 }
 
 /**
@@ -94,6 +131,7 @@ export function buildSweepStatements(
 		...conversion(db, plan, repeatableChanges(plan)),
 		setCounts(db, plan, "arrived", atTarget("+")),
 		...recordMetrics(db, plan, "merge", metrics, "+"),
+		...recordWatchedCells(db, plan, "merge"),
 	];
 }
 

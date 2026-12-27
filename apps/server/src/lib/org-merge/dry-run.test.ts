@@ -16,7 +16,7 @@ import {
 	TARGET,
 	TEACHER,
 } from "./merge-test-fixtures";
-import { MOVING_TABLES } from "./row-selection";
+import { FOLLOWING_TABLES, MOVING_TABLES } from "./row-selection";
 import type { MergeScope } from "./rules";
 import { findStudentPairCandidates } from "./student-pairs";
 
@@ -728,11 +728,30 @@ describe("duplicate student profiles", () => {
 });
 
 describe("size of the batch", () => {
-	test("more rows than the measured limit is a reason to refuse", async () => {
+	test("more than can be taken back in one batch is a reason to refuse", async () => {
 		await seedEveryTable(h.db, SOURCE, "a");
-		const report = await dryRun(undefined, { maxMovedRows: 50 });
-		expect(report.blockers).toEqual([
-			{ code: "TOO_MANY_ROWS", count: MOVING_TABLES.length - 50 },
+		const moved = MOVING_TABLES.length + FOLLOWING_TABLES.length;
+		const alone = await dryRun(undefined, { maxTakeBackLoad: moved - 1 });
+		const inCenter = Math.ceil(alone.cost.takeBackLoad - moved);
+		expect(alone.blockers).toEqual([
+			{ code: "TOO_MANY_ROWS", count: inCenter + 1 },
+		]);
+
+		// Hoàn tác cũng phải xét dữ liệu của trung tâm, nên trung tâm lớn thì mức còn
+		// lại cho giáo viên nhỏ đi.
+		const limit = { maxTakeBackLoad: alone.cost.takeBackLoad };
+		expect((await dryRun(undefined, limit)).blockers).toEqual([]);
+		for (const tag of ["b", "c"]) await seedEveryTable(h.db, TARGET, tag);
+		const { blockers, cost } = await dryRun(undefined, limit);
+		const more = Math.floor((2 * MOVING_TABLES.length) / 8);
+		expect(cost.takeBackLoad - limit.maxTakeBackLoad).toBeGreaterThanOrEqual(
+			more,
+		);
+		expect(blockers).toEqual([
+			{
+				code: "TOO_MANY_ROWS",
+				count: cost.takeBackLoad - limit.maxTakeBackLoad,
+			},
 		]);
 	});
 

@@ -86,13 +86,15 @@ export function createD1TestDatabase(
 ): DrizzleD1Database<Record<string, never>> {
 	const database = {
 		prepare: (sql: string) => new TestStatement(client, sql, [], before),
-		batch: async (statements: TestStatement[]) =>
-			(
-				await client.batch(
-					statements.map(({ sql, args }) => ({ sql, args })),
-					"write",
-				)
-			).map(toD1Result),
+		batch: async (statements: TestStatement[]) => {
+			// D1 chạy cả lô một mạch, nên chỉ chen ngang được trước khi lô bắt đầu.
+			for (const { sql } of statements) await before?.(sql);
+			const results = await client.batch(
+				statements.map(({ sql, args }) => ({ sql, args })),
+				"write",
+			);
+			return results.map(toD1Result);
+		},
 	};
 	return drizzle(admitWrites(database as unknown as D1Database), {
 		schema,

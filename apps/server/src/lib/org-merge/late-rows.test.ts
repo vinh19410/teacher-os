@@ -208,3 +208,59 @@ test("a late row that cannot follow is named, and removing the link ends the wai
 	await run("UPDATE class SET syllabus_id = NULL WHERE id = 'class:b'");
 	expect(await finishStep(h.db, batchId, now)).toEqual({ ok: true });
 });
+
+describe("returning late rows takes several steps", () => {
+	const NOTES_COPIES =
+		/insert into "org_merge_ledger".*'clone:home', 'insert'/s;
+	const WRITES_ROWS = /insert into "org_merge_ledger".*'undo:student_id'/s;
+
+	/** Học viên của trung tâm nộp bài cho lớp vừa về, nên hồ sơ của họ phải được sao. */
+	async function takenBackWithLateRows() {
+		const batchId = await merge(h);
+		h.clock.now += 60_000;
+		await takeBack(h, batchId);
+		const late = await writeLate(TARGET, "b", "b");
+		h.clock.now += SETTLE_MS;
+		return { batchId, late, finish: () => finishNow(batchId) };
+	}
+	const finishNow = (batchId: string) =>
+		finishStep(h.db, batchId, new Date(h.clock.now));
+	/** Dòng nộp muộn đã về, dưới đúng một hồ sơ sao của học viên đó. */
+	async function expectReturnedOnce(late: string[]) {
+		expect(late).toContain("quiz_attempt");
+		const { student = [], quiz_attempt = [] } = await snapshot(h);
+		const copies = student.filter(({ id }) =>
+			/^(history-student:)?[0-9a-f]{32}$/.test(String(id)),
+		);
+		expect(copies).toMatchObject([{ org_id: SOURCE }]);
+		expect(
+			quiz_attempt.find(({ id }) => id === "quiz_attempt:late"),
+		).toMatchObject({ org_id: SOURCE, student_id: copies[0]?.id });
+	}
+
+	test.each([
+		["before it copies profiles", NOTES_COPIES],
+		["before it moves rows", WRITES_ROWS],
+	])("a run that dies %s is done again by the next one", async (_, pattern) => {
+		const { late, finish } = await takenBackWithLateRows();
+		h.interruptBefore(pattern, async () => {
+			throw new Error("D1_ERROR: Network connection lost");
+		});
+		await expect(finish()).rejects.toThrow();
+		expect(h.isInterruptionPending()).toBe(false);
+		expect(await finish()).toEqual({ ok: true });
+		await expectReturnedOnce(late);
+	});
+
+	test.each([
+		["before it copies profiles", NOTES_COPIES],
+		["before it moves rows", WRITES_ROWS],
+	])("a second run %s takes over from the first", async (_, pattern) => {
+		const { late, finish } = await takenBackWithLateRows();
+		h.interruptBefore(pattern, async () => {
+			expect(await finish()).toEqual({ ok: true });
+		});
+		expect(await finish()).toEqual({ ok: false, reason: "changed" });
+		await expectReturnedOnce(late);
+	});
+});

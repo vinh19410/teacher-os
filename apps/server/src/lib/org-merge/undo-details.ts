@@ -8,6 +8,7 @@ import {
 	entryExists,
 	GOES_HOME,
 	isAt,
+	mayBeHome,
 	SIDES,
 	type SplitContext,
 } from "./split-sides";
@@ -32,7 +33,7 @@ export async function readLeavingStudentIds(
 
 /** Hóa đơn chưa thu đủ sẽ về không gian riêng, trên bí danh `i`. */
 export const openInvoices = (ctx: SplitContext): SQL =>
-	sql`FROM invoice i WHERE i.status <> 'paid' AND i.amount > i.paid_amount AND ${isAt(ctx, "invoice", sql.raw("i"), "home")}`;
+	sql`FROM invoice i WHERE i.status <> 'paid' AND i.amount > i.paid_amount AND ${mayBeHome(ctx, "invoice", sql.raw("i"))} AND ${isAt(ctx, "invoice", sql.raw("i"), "home")}`;
 
 const classNames = (ctx: SplitContext): SQL<string> =>
 	sql<string>`(SELECT json_group_array(json_object('name', k.name, 'returns', ${isAt(ctx, "class", sql.raw("k"), "home")})) FROM enrollment en JOIN class k ON k.id = en.class_id WHERE en.student_id = person.id AND en.status <> 'removed')`;
