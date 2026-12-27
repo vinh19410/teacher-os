@@ -6,6 +6,7 @@ import react from "@vitejs/plugin-react";
 import { type Connect, defineConfig, type Plugin } from "vite";
 import { changelogRawPlugin } from "./src/lib/changelog-plugin";
 import {
+	CENTER_PORTAL_TITLE,
 	PORTAL_BASE_PATHS,
 	parsePortal,
 	splitPortalPath,
@@ -136,6 +137,20 @@ function apiPreconnectPlugin(): Plugin {
 	};
 }
 
+/** `index.html` dùng chung mang tên thương hiệu; khu chủ trung tâm có tên riêng. */
+function centerTitlePlugin(): Plugin {
+	return {
+		name: "center-portal-title",
+		transformIndexHtml: (html) =>
+			portal === "center"
+				? html.replace(
+						/<title>[^<]*<\/title>/,
+						`<title>${CENTER_PORTAL_TITLE}</title>`,
+					)
+				: html,
+	};
+}
+
 const rootPkg = JSON.parse(
 	await fs.readFile(
 		path.resolve(import.meta.dirname, "../../package.json"),
@@ -164,6 +179,7 @@ export default defineConfig({
 	plugins: [
 		changelogRawPlugin(path.resolve(import.meta.dirname, "../../CHANGELOG.md")),
 		apiPreconnectPlugin(),
+		centerTitlePlugin(),
 		tailwindcss(),
 		tanstackRouter({
 			target: "react",

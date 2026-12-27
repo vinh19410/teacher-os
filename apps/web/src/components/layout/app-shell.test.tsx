@@ -834,6 +834,7 @@ describe("Khung của khu chủ trung tâm", () => {
 		expect(
 			screen.getByRole("navigation", { name: "Breadcrumb" }).textContent,
 		).toBe("Trung tâm MộtHọc phíCông nợ");
+		expect(document.title).toBe("Trung tâm Một · Khu chủ trung tâm");
 		fireEvent.click(screen.getByRole("button", { name: "Tài khoản" }));
 		expect(screen.getByRole("menuitem", { name: "Hồ sơ" })).toBeTruthy();
 

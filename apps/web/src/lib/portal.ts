@@ -24,6 +24,18 @@ export const PORTAL: Portal = parsePortal(import.meta.env?.VITE_PORTAL);
 
 export const PORTAL_BASE_PATH = PORTAL_BASE_PATHS[PORTAL];
 
+/** Tiêu đề tab của khu chủ trung tâm khi chưa biết tên trung tâm. */
+export const CENTER_PORTAL_TITLE = "Khu chủ trung tâm";
+
+/** Các trang chỉ có ở khu chủ trung tâm; khu giáo viên không có trang tương ứng. */
+const CENTER_PORTAL_PATHS = ["/people", "/feedback"] as const;
+
+export function isCenterPortalPath(subPath: string): boolean {
+	return CENTER_PORTAL_PATHS.some(
+		(path) => subPath === path || subPath.startsWith(`${path}/`),
+	);
+}
+
 /** Tách base path khỏi `pathname`; `null` khi nó không thuộc hai khu này. */
 export function splitPortalPath(
 	pathname: string,

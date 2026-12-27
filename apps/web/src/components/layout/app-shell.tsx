@@ -20,7 +20,7 @@ import { isCenterOnlyPath, useClassScopeRedirect } from "@/lib/class-scope";
 import { cn } from "@/lib/cn";
 import { DataProvider, useData } from "@/lib/data-store";
 import { initialsFromName } from "@/lib/initials";
-import { PORTAL } from "@/lib/portal";
+import { CENTER_PORTAL_TITLE, PORTAL } from "@/lib/portal";
 import { readCollapsedPref, writeCollapsedPref } from "@/lib/sidebar-prefs";
 import { useTeacherUiMode } from "@/lib/use-teacher-ui-mode";
 import { AccountMenu } from "./account-menu";
@@ -299,7 +299,12 @@ function AppShellFrame({
 		pathname,
 		routeCrumbs,
 	);
-	const orgName = data.viewer?.centerName ?? DEFAULT_ORG_NAME;
+	const centerName = data.viewer?.centerName;
+	const orgName = centerName ?? DEFAULT_ORG_NAME;
+	useEffect(() => {
+		if (PORTAL !== "center" || !centerName) return;
+		document.title = `${centerName} · ${CENTER_PORTAL_TITLE}`;
+	}, [centerName]);
 	const footerUser: ShellUser = simple
 		? {
 				...user,

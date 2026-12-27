@@ -1,19 +1,36 @@
-import { notFound } from "@tanstack/react-router";
+import { notFound, redirect } from "@tanstack/react-router";
+import { env } from "@teacher-os/env/web";
+import { getServerUrl } from "./auth-client";
 import { PORTAL } from "./portal";
+import { portalHref, registerPortalSwitch } from "./portal-switch";
+import { getAppQueryClient } from "./query-client";
+import { kernelQueryOptions } from "./repos/kernel";
 
-/** Các trang chỉ có ở khu chủ trung tâm; khu giáo viên không có trang tương ứng. */
-const CENTER_PORTAL_PATHS = ["/people", "/feedback"] as const;
-
-export function isCenterPortalPath(subPath: string): boolean {
-	return CENTER_PORTAL_PATHS.some(
-		(path) => subPath === path || subPath.startsWith(`${path}/`),
-	);
+/** Người đang mở có khu chủ trung tâm hay không; không đọc được thì coi là không. */
+async function ownsCenterPortal(): Promise<boolean> {
+	try {
+		const snapshot = await getAppQueryClient().ensureQueryData(
+			kernelQueryOptions(getServerUrl(env.VITE_SERVER_URL)),
+		);
+		return snapshot.viewer?.portal === "center";
+	} catch {
+		// Phiên hết hạn đã được xử lý chung ở query client.
+		return false;
+	}
 }
 
 /**
  * Chốt cho trang chỉ có ở khu chủ trung tâm, dùng làm `beforeLoad`. Khu giáo
- * viên dựng từ cùng mã nguồn nên phải tự trả "không tìm thấy".
+ * viên dựng từ cùng mã nguồn nên phải tự trả "không tìm thấy"; riêng chủ trung
+ * tâm đã có khu của mình thì được đưa thẳng sang trang đó.
  */
-export function requireCenterPortal(): void {
-	if (PORTAL !== "center") throw notFound();
+export async function requireCenterPortal(): Promise<void> {
+	if (PORTAL === "center") return;
+	if ((await ownsCenterPortal()) && registerPortalSwitch("center")) {
+		throw redirect({
+			href: portalHref("center", window.location),
+			reloadDocument: true,
+		});
+	}
+	throw notFound();
 }

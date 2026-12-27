@@ -1,5 +1,5 @@
-import { isCenterPortalPath } from "./center-only-route";
 import {
+	isCenterPortalPath,
 	PORTAL,
 	PORTAL_BASE_PATHS,
 	type Portal,
