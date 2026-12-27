@@ -15,10 +15,10 @@ path, because the server logs paths.
 | `GET /` | | `merges`: every batch, the one holding a lock first |
 | `GET /sources` | | `sources`: organizations that can be chosen, `truncated` |
 | `POST /sources` | `search` (optional, at most 200 characters) | the same, only those that match |
-| `POST /dry-run` | `sourceOrgId`, `targetOrgId`, `studentPairs` | `report`, `studentPairs`, `state` |
+| `POST /dry-run` | `sourceOrgId`, `targetOrgId`, `studentPairs` | `report`, `check`, `studentPairs`, `state` |
 | `POST /apply` | `batchId` | `state` |
 | `POST /finish` | `batchId`, `acceptedChanges` (optional) | `state` |
-| `POST /undo-check` | `batchId` | `report`, `details`, `state` |
+| `POST /undo-check` | `batchId` | `report`, `check`, `details`, `state` |
 | `POST /undo` | `batchId`, `checkId` | `state` |
 | `POST /cancel` | `batchId` | `state` |
 | `POST /release` | `batchId`, `reason` (10 to 500 characters) | `state` |
@@ -118,8 +118,13 @@ changes no data. It works in `to-verify` and `undo-to-verify`, so never before t
   that it would not fit into one batch.
 - `studentPairs` in the answer are profiles that look like the same person. A
   `required` pair must be approved. Send the approved pairs in a new dry-run.
-- `undo-check` with `report.state = "clean"` gives `state.check.checkId`, also
-  good for 15 minutes. With `"manual"`, `report.reasons` says what to do first.
+- `undo-check` with `report.state = "clean"` gives `check` (`checkId`,
+  `expiresAt`), also good for 15 minutes. With `"manual"` it is `null`, and
+  `report.reasons` says what to do first.
+- `check` belongs to the report next to it. Send `check.checkId` to `undo`, and
+  `check.batchId` of `dry-run` to `apply`. **Never send `state.check`:** `state` is
+  read afterwards and can already hold the check of another admin, whose report
+  this screen has not shown.
 - `details` of `undo-check` holds names for the person who decides, at most 200
   rows per list: students who study on both sides (with their classes), new
   students who will leave the center, and invoices that are not fully paid. Show
@@ -164,12 +169,12 @@ unit depends on the check:
 | `total:invoiceAmount`, `total:transactionAmount` | money, in VND |
 | `money:wallet-source`, `money:wallet-center` | credits in the wallet |
 | every other `money:*` | invoices or payments |
+| `packages:changed` | enrollments whose session package has another price or number of sessions, or is gone |
 | everything else | rows |
 
 An entry with `acceptable: true` can come from people who deleted or edited
 something during the wait: those of the center after a merge, the teacher or a
 student after a take-back. It also has `seen`, a fingerprint of exactly the
-| `packages:changed` | enrollments whose session package has another price or number of sessions, or is gone |
 rows behind it. After reading the entry, the super admin may call `finish` again
 with `{ check, rows, seen }` of every entry in `acceptedChanges`.
 
@@ -188,16 +193,16 @@ with `{ check, rows, seen }` of every entry in `acceptedChanges`.
   for everything about payments, invoices and students, and after a take-back for
   everything except recordings that students deleted, unless the teacher was
   released during the take-back.
-- That includes `money:paid-without-payment`, an invoice that became paid without
-  money. `POST /api/invoices/:id/mark-paid` would cause it, because it writes only
-  the status and the method, not who did it or when. So that route answers
-  `409 ORG_MERGE_UNVERIFIED` in both organizations from the move until `finish`
-  has passed, also while released. For an invoice already in that state, the way
 - Two cases stay damage also then: a session package that is gone while its
   enrollment is still there (`rows:session_package` and `packages:changed`, both
   without `acceptable`), and a bank link that was not given back
   (`bank:sourceLink`). A link that the teacher removed or replaced in the app is
   recognized by the old account in the list of former accounts, and is acceptable.
+- That includes `money:paid-without-payment`, an invoice that became paid without
+  money. `POST /api/invoices/:id/mark-paid` would cause it, because it writes only
+  the status and the method, not who did it or when. So that route answers
+  `409 ORG_MERGE_UNVERIFIED` in both organizations from the move until `finish`
+  has passed, also while released. For an invoice already in that state, the way
   out is in
   [the runbook](production-release-runbook.md#an-invoice-was-marked-as-paid-during-the-wait).
 - The accepted entries of the merge and of the take-back are both kept with the
@@ -212,12 +217,12 @@ with `{ check, rows, seen }` of every entry in `acceptedChanges`.
 | the amount of each invoice and payment, and that no payment lost its invoice | names and contact data of students and parents |
 | the paid sum and status of each invoice against its payments, and that no invoice became `paid` without money | changes that the center made to its own rows |
 | active enrollments and enabled survey rules, per row | |
+| price and number of sessions of the package of each enrollment | the same of a package that belongs to no enrollment |
 | membership and role of the teacher, their classes, bank link, wallet balance | |
 | no private content lost its owner, and no common test contains a private exercise | |
 
 The center may work during the wait, so an edited score is no reason to refuse.
 Comparing two exports is the only check that finds an edited cell; on staging it
-| price and number of sessions of the package of each enrollment | the same of a package that belongs to no enrollment |
 is mandatory.
 
 `lateRows` names a table, or `table.column` for a link that would be cut, with the
@@ -227,7 +232,9 @@ them.
 Two admins can work at once. `apply` and `undo` run only on the newest check:
 `undo` compares `checkId` before and after it locks the teacher, and refuses when
 more students would leave than that check showed. The server does not record who read
-a check, so the screen must send only a `checkId` whose `details` it has shown.
+a check, so the screen must send only the `check` that came with the `details` it has
+shown. The `differences` of `finish` need no such ID: `seen` comes from the same run
+as the rows it stands for, and `finish` compares both again.
 
 Repeating a step after a lost answer is safe: a step that is already done answers
 200 with the current state and changes nothing.

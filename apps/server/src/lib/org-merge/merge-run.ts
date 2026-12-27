@@ -30,7 +30,7 @@ import { buildApplyStatements, buildSweepStatements } from "./merge-statements";
 import { movingRows } from "./row-selection";
 import type { MergeScope } from "./rules";
 import { type MergeVerification, verifyMerged } from "./verify";
-import { unlockStatement } from "./write-lock-steps";
+import { checkExpiresAt, unlockStatement } from "./write-lock-steps";
 
 /**
  * Phiên của giáo viên nhớ trung tâm và vai trò cũ tối đa 300 giây. Chờ lâu hơn
@@ -136,7 +136,9 @@ export async function planOrgMerge(
 	db: Db,
 	input: { scope: MergeScope; adminUserId: string },
 	environment: MergeEnvironment,
-): Promise<Outcome<{ batchId: string; report: OrgMergeDryRun }>> {
+): Promise<
+	Outcome<{ batchId: string; expiresAt: string; report: OrgMergeDryRun }>
+> {
 	const { scope, adminUserId } = input;
 	// Việc AI đã chết giữa chừng giữ credit và trạng thái "đang chạy" tới khi có người
 	// mở màn hình của nó; dọn luôn để không phải nhờ giáo viên làm việc đó.
@@ -190,7 +192,7 @@ export async function planOrgMerge(
 		},
 	]);
 	return result === "done"
-		? { ok: true, batchId, report }
+		? { ok: true, batchId, expiresAt: checkExpiresAt(environment.now), report }
 		: { ok: false, reason: "changed" };
 }
 

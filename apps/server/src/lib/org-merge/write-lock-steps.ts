@@ -11,6 +11,9 @@ import type { MergeBatch } from "./merge-batch";
 /** Kết quả xem trước chỉ dùng được trong khoảng này. */
 export const CHECK_TTL_MS = 15 * 60_000;
 
+export const checkExpiresAt = (checkedAt: Date): string =>
+	new Date(checkedAt.getTime() + CHECK_TTL_MS).toISOString();
+
 export const isCheckFresh = (
 	{ checkedAt }: Pick<MergeBatch, "checkedAt">,
 	now: Date,

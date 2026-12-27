@@ -14,7 +14,7 @@ import { normalizeVietnameseSearch } from "../message-templates";
 import { isListedStudentSql } from "../students/listed-students";
 import { SETTLE_MS } from "./merge-run";
 import { releaseOf } from "./release";
-import { CHECK_TTL_MS, isCheckFresh } from "./write-lock-steps";
+import { checkExpiresAt, isCheckFresh } from "./write-lock-steps";
 
 const LIST_LIMIT = 200;
 
@@ -101,9 +101,7 @@ export async function readMergeStates(
 					batch.checkId && batch.checkedAt
 						? {
 								checkId: batch.checkId,
-								expiresAt: new Date(
-									batch.checkedAt.getTime() + CHECK_TTL_MS,
-								).toISOString(),
+								expiresAt: checkExpiresAt(batch.checkedAt),
 							}
 						: null,
 				createdAt: batch.createdAt.toISOString(),

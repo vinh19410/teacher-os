@@ -20,17 +20,6 @@ const person = sql.raw("person");
 const leaves = (ctx: SplitContext): SQL =>
 	sql`person.org_id = ${ctx.scope.targetOrgId} AND ${entryExists(ctx, "student", sql.raw("person.id"), GOES_HOME)}`;
 
-export async function readLeavingStudentIds(
-	db: Db,
-	ctx: SplitContext,
-): Promise<string[]> {
-	const rows = await db
-		.select({ id: sql<string>`person.id` })
-		.from(sql`student person`)
-		.where(leaves(ctx));
-	return rows.map(({ id }) => id);
-}
-
 /** Hóa đơn chưa thu đủ sẽ về không gian riêng, trên bí danh `i`. */
 export const openInvoices = (ctx: SplitContext): SQL =>
 	sql`FROM invoice i WHERE i.status <> 'paid' AND i.amount > i.paid_amount AND ${mayBeHome(ctx, "invoice", sql.raw("i"))} AND ${isAt(ctx, "invoice", sql.raw("i"), "home")}`;
@@ -46,12 +35,13 @@ const parseClasses = (value: string) =>
 
 /**
  * Tên học viên, tên lớp và hóa đơn để người duyệt xử lý. Chỉ đi trong câu trả lời;
- * không lưu trong lô và không vào log.
+ * không lưu trong lô và không vào log. Riêng mã của học viên sẽ rời đi được trả về đủ,
+ * để lưu làm điều đã được đồng ý.
  */
 export async function readUndoDetails(
 	db: Db,
 	ctx: SplitContext,
-): Promise<OrgMergeUndoDetails> {
+): Promise<{ details: OrgMergeUndoDetails; leavingStudentIds: string[] }> {
 	const people = (where: SQL) =>
 		db
 			.select({
@@ -63,7 +53,7 @@ export async function readUndoDetails(
 			.orderBy(sql`person.name`, sql`person.id`)
 			.limit(200);
 	const en = sql.raw("crossed");
-	const [both, leaving, invoices] = await db.batch([
+	const [both, leaving, invoices, leavingIds] = await db.batch([
 		people(
 			sql`person.id IN (SELECT crossed.student_id FROM enrollment crossed WHERE ${sql.join(
 				SIDES.map((side) => learnsAwayFromProfile(ctx, en, side)),
@@ -81,13 +71,20 @@ export async function readUndoDetails(
 			)
 			.orderBy(sql`owing.student_name`, sql`owing.id`)
 			.limit(200),
+		db
+			.select({ id: sql<string>`person.id` })
+			.from(sql`student ${person}`)
+			.where(leaves(ctx)),
 	]);
 	const named = (rows: typeof both) =>
 		rows.map(({ name, classes }) => ({ name, classes: parseClasses(classes) }));
 	return {
-		studentsInBothPlaces: named(both),
-		leavingStudents: named(leaving),
-		openInvoices: invoices,
+		details: {
+			studentsInBothPlaces: named(both),
+			leavingStudents: named(leaving),
+			openInvoices: invoices,
+		},
+		leavingStudentIds: leavingIds.map(({ id }) => id),
 	};
 }
 

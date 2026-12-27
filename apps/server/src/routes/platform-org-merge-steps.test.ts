@@ -107,11 +107,11 @@ async function merged(): Promise<string> {
 	return batchId;
 }
 async function undoCheck(batchId: string) {
-	const { state, report, details } = await ok<OrgMergeUndoCheckResponse>(
+	const { check, report, details } = await ok<OrgMergeUndoCheckResponse>(
 		"undo-check",
 		{ batchId },
 	);
-	return { batchId, checkId: state.check?.checkId ?? "", report, details };
+	return { batchId, checkId: check?.checkId ?? "", report, details };
 }
 /** Học viên trung tâm thêm vào lớp của giáo viên sau khi gộp. */
 async function addNewStudent(id: string) {
@@ -381,6 +381,65 @@ describe("a run needs the check it was approved on", () => {
 		});
 	});
 
+	/** Câu đọc trạng thái cho màn hình, chạy sau khi bước đã xong. */
+	const READS_STATE = /user_write_lock[\s\S]* order by /;
+
+	test("a check of somebody else between the report and the state is not mistaken for this one", async () => {
+		const batchId = await merged();
+		let other = "";
+		h.interruptBefore(READS_STATE, async () => {
+			await addNewStudent("one-more");
+			({ checkId: other } = await undoCheck(batchId));
+		});
+		const mine = await ok<OrgMergeUndoCheckResponse>("undo-check", { batchId });
+		expect(h.isInterruptionPending()).toBe(false);
+		expect(mine.report.leavingStudents).toBe(0);
+		expect(mine.details.leavingStudents).toEqual([]);
+		// Trạng thái đã là của lần sau, nhưng mã đi cùng báo cáo thì không.
+		expect(mine.state.check?.checkId).toBe(other);
+		expect(mine.check).toEqual({
+			checkId: expect.any(String),
+			expiresAt: new Date(h.clock.now + CHECK_TTL_MS).toISOString(),
+		});
+		expect(mine.check?.checkId).not.toBe(other);
+		expect(
+			await refused("undo", { batchId, checkId: mine.check?.checkId }),
+		).toMatchObject({
+			code: "CHECK_REPLACED",
+			state: { phase: "merged", teacherLocked: false },
+		});
+	});
+
+	test("what is agreed to is what was shown, also when somebody checks at the same time", async () => {
+		const batchId = await merged();
+		// Lần xem của người khác xong trước khi lần này đọc danh sách học viên rời đi.
+		h.interruptBefore(/from student person/, async () => {
+			await addNewStudent("one-more");
+			await undoCheck(batchId);
+		});
+		const { report, details } = await undoCheck(batchId);
+		expect(h.isInterruptionPending()).toBe(false);
+		expect(details.leavingStudents).toHaveLength(1);
+		expect(report.leavingStudents).toBe(1);
+	});
+
+	test("a preview of a merge that somebody replaced keeps its own batch", async () => {
+		let other = "";
+		h.interruptBefore(READS_STATE, async () => {
+			other = await checked();
+		});
+		const mine = await dryRun();
+		expect(h.isInterruptionPending()).toBe(false);
+		expect(mine.check).toEqual({
+			batchId: expect.any(String),
+			expiresAt: new Date(h.clock.now + CHECK_TTL_MS).toISOString(),
+		});
+		expect(mine.check?.batchId).not.toBe(other);
+		expect(
+			await refused("apply", { batchId: mine.check?.batchId }),
+		).toMatchObject({ code: "CHECK_REPLACED" });
+	});
+
 	test("a blocked preview gives no batch and says why", async () => {
 		await h.db
 			.insert(schema.syllabus)
@@ -389,8 +448,9 @@ describe("a run needs the check it was approved on", () => {
 			.update(schema.classTable)
 			.set({ syllabusId: "center-syllabus" })
 			.where(eq(schema.classTable.id, CLASS));
-		const { state, report } = await dryRun();
+		const { state, report, check } = await dryRun();
 		expect(state).toBeNull();
+		expect(check).toBeNull();
 		expect(report.blockers).toEqual([{ code: "LINKED_WITH_CENTER", count: 1 }]);
 		expect(report.references).toMatchObject([
 			{ column: "class.syllabus_id", intoCenter: 1 },

@@ -394,7 +394,10 @@ export interface OrgMergeState {
 	lockedAt: string | null;
 	/** Từ lúc này gọi `finish` được. */
 	continueAt: string | null;
-	/** Lần xem trước gần nhất còn được lưu. */
+	/**
+	 * Lần xem trước gần nhất còn được lưu, có thể là của người khác. Chỉ để hiện; khi
+	 * gọi `undo` thì gửi `check.checkId` đi cùng báo cáo đã đọc.
+	 */
 	check: { checkId: string; expiresAt: string } | null;
 	createdAt: string;
 	appliedAt: string | null;
@@ -462,6 +465,8 @@ export interface OrgMergeSourceListResponse {
 }
 export interface OrgMergeDryRunResponse {
 	report: OrgMergeDryRun;
+	/** Lô mà chính lần xem trước này tạo ra, để gửi khi gộp; `null` khi bị chặn. */
+	check: { batchId: string; expiresAt: string } | null;
 	studentPairs: OrgMergeStudentPairCandidate[];
 	/** `null` khi còn lý do chặn: chưa có lô nào để gộp. */
 	state: OrgMergeState | null;
@@ -479,6 +484,11 @@ export interface OrgMergeStudentClasses {
 }
 export interface OrgMergeUndoCheckResponse {
 	report: OrgMergeUndoReport;
+	/**
+	 * Mã của chính báo cáo này, để gửi khi hoàn tác; `null` khi phải xử lý bằng tay
+	 * trước. `state` được đọc sau nên `state.check` có thể đã là của người khác.
+	 */
+	check: { checkId: string; expiresAt: string } | null;
 	details: OrgMergeUndoDetails;
 	state: OrgMergeState;
 }

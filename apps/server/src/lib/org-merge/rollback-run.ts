@@ -82,7 +82,6 @@ import { learnsAwayFromProfile } from "./split-students";
 import { literal } from "./sql-constant";
 import {
 	openInvoices,
-	readLeavingStudentIds,
 	readUndoDetails,
 	STAYING_TABLES,
 	stayingRows,
@@ -97,7 +96,7 @@ import {
 	ruleWasReturnedOn,
 	watchedCellQueries,
 } from "./watched-cells";
-import { unlockIn } from "./write-lock-steps";
+import { checkExpiresAt, unlockIn } from "./write-lock-steps";
 
 export type RollbackFailure =
 	| MergeFailure
@@ -353,6 +352,7 @@ export async function checkRollback(
 		report: OrgMergeUndoReport;
 		details: OrgMergeUndoDetails;
 		checkId: string | null;
+		expiresAt: string;
 	}>
 > {
 	const planned = await readMergeBatch(db, batchId);
@@ -366,7 +366,10 @@ export async function checkRollback(
 	if (!report) return wrongStatus(batch);
 	const ctx = contextOf(batch);
 	const checkId = report.state === "clean" ? crypto.randomUUID() : null;
-	const approval = { leavingStudents: await readLeavingStudentIds(db, ctx) };
+	// Danh sách được đồng ý và danh sách được cho xem đọc trong cùng một lô: người khác
+	// xem trước lại ngay lúc này thì ghi chú đổi, nhưng hai danh sách vẫn là một.
+	const { leavingStudentIds, details } = await readUndoDetails(db, ctx);
+	const approval = { leavingStudents: leavingStudentIds };
 	await runMergeStatements(db, [
 		{
 			purpose: "write",
@@ -381,7 +384,13 @@ export async function checkRollback(
 				.where(sql`id = ${batchId} AND status IN ('applied', 'verified')`),
 		},
 	]);
-	return { ok: true, report, details: await readUndoDetails(db, ctx), checkId };
+	return {
+		ok: true,
+		report: { ...report, leavingStudents: leavingStudentIds.length },
+		details,
+		checkId,
+		expiresAt: checkExpiresAt(now),
+	};
 }
 
 /** Đổi ý trước khi tách: chỉ mở khóa, vì chưa có dữ liệu nào đổi. */
@@ -592,15 +601,6 @@ const BANK_CELLS: Readonly<Record<string, string>> = {
 	past_bank_account_xids: "Danh sách tài khoản cũ",
 };
 
-export async function verifySplit(
-	db: Db,
-	batch: MergeBatch,
-	now: Date,
-	accepted: readonly OrgMergeAcceptedChange[] = [],
-): Promise<Settlement> {
-	const ctx = contextOf(batch);
-	const { id: batchId, scope } = batch;
-	const { sourceOrgId, targetOrgId } = scope;
 /**
  * Các ô của liên kết ngân hàng còn y như lần gộp để lại. Khi giáo viên tự hủy hay đổi
  * liên kết, ứng dụng giữ số tài khoản cũ trong danh sách đã dùng; không có dấu đó thì
@@ -620,6 +620,15 @@ function bankCellsNotReturned({ batchId, scope }: SplitContext): SQL {
 			AND (l.org_id IS NULL OR (CASE cell.field ${current} END IS cell.new_value AND NOT ${givenUp})))`;
 }
 
+export async function verifySplit(
+	db: Db,
+	batch: MergeBatch,
+	now: Date,
+	accepted: readonly OrgMergeAcceptedChange[] = [],
+): Promise<Settlement> {
+	const ctx = contextOf(batch);
+	const { id: batchId, scope } = batch;
+	const { sourceOrgId, targetOrgId } = scope;
 	const t = sql.raw("t");
 	const merge = await mergePlanOf(db, batch, now);
 	const metrics = metricsOf(ctx, "split");
@@ -645,6 +654,12 @@ function bankCellsNotReturned({ batchId, scope }: SplitContext): SQL {
 			].map(({ table, field, where }) => {
 				const t = tableName(table);
 				const rowId = rowIdOf(table, t);
+				// Quy tắc khảo sát đã được bật lại rồi mới tắt thì không phải là chưa trả;
+				// `surveys:enabled-rules` thấy việc đó và nói ai có thể đã làm.
+				const changedSince =
+					`${table}.${field}` === "feedback_trigger_rule.enabled"
+						? sql` AND NOT ${ruleWasReturnedOn(batchId, rowId)}`
+						: sql``;
 				return [
 					`${table}.${field}`,
 					sql`(SELECT count(*) FROM ${t} WHERE ${rowId} IN ${ledgerRowIds(batchId, table, field, "update")} AND ${t}.${sql.identifier(field)} IS ${ledgerValue(batchId, table, rowId, field, "new_value")}${where ? sql` AND ${where}` : sql``}${changedSince})`,
@@ -654,12 +669,6 @@ function bankCellsNotReturned({ batchId, scope }: SplitContext): SQL {
 		notRemoved: Object.fromEntries(
 			removedTables(merge).map((table) => {
 				const t = tableName(table);
-				// Quy tắc khảo sát đã được bật lại rồi mới tắt thì không phải là chưa trả;
-				// `surveys:enabled-rules` thấy việc đó và nói ai có thể đã làm.
-				const changedSince =
-					`${table}.${field}` === "feedback_trigger_rule.enabled"
-						? sql` AND NOT ${ruleWasReturnedOn(batchId, rowId)}`
-						: sql``;
 				return [
 					table,
 					sql`(SELECT count(*) FROM ${t} WHERE ${rowIdOf(table, t)} IN ${ledgerRowIds(batchId, table, "", "insert")})`,
@@ -696,6 +705,7 @@ function bankCellsNotReturned({ batchId, scope }: SplitContext): SQL {
 		metrics: Object.fromEntries(
 			Object.entries(metrics).map(([name, { value }]) => [name, value]),
 		),
+		bankCells: { notReturned: bankCellsNotReturned(ctx) },
 		watched: watchedCellQueries(ctx, "split"),
 		recorded: {
 			split: sql`(SELECT json_extract(counts_json, '$.split') FROM org_merge_batch WHERE id = ${batchId})`,
@@ -705,7 +715,6 @@ function bankCellsNotReturned({ batchId, scope }: SplitContext): SQL {
 	return settle(
 		db,
 		[
-		bankCells: { notReturned: bankCellsNotReturned(ctx) },
 			...collectDifferences(Object.entries(checks)).map((difference) =>
 				// Giáo viên đã được mở khóa thì có thể đã tự liên kết lại ngân hàng.
 				difference.check === "bank:sourceLink"

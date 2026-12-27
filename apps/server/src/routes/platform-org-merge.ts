@@ -223,6 +223,9 @@ export function platformOrgMergeRoutes(deps: PlatformOrgMergeDeps) {
 		logStep("dry-run", planned.ok ? "ok" : "BLOCKED", planned.report.blockers);
 		return c.json<OrgMergeDryRunResponse>({
 			report: planned.report,
+			check: planned.ok
+				? { batchId: planned.batchId, expiresAt: planned.expiresAt }
+				: null,
 			studentPairs: await pairCandidates(db, body),
 			state: planned.ok ? await stateOf(planned.batchId) : null,
 		});
@@ -275,6 +278,9 @@ export function platformOrgMergeRoutes(deps: PlatformOrgMergeDeps) {
 		logStep("undo-check", checked.report.state, checked.report.reasons);
 		return c.json<OrgMergeUndoCheckResponse>({
 			report: checked.report,
+			check: checked.checkId
+				? { checkId: checked.checkId, expiresAt: checked.expiresAt }
+				: null,
 			details: checked.details,
 			state,
 		});
