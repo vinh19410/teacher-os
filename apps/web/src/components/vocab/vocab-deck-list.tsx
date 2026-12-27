@@ -18,12 +18,17 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { ShareToBankButton } from "@/components/content/share-to-bank-button";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input, Select } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { SectionLabel } from "@/components/ui/section-label";
-import { defaultAuthoringClassId } from "@/lib/content-ownership";
+import {
+	contentReadOnlyReason,
+	defaultAuthoringClassId,
+	useCanEditContent,
+} from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import { PORTAL } from "@/lib/portal";
 import {
@@ -38,12 +43,14 @@ import {
 import { VocabDeckEditorDialog } from "./vocab-deck-editor";
 import {
 	areAllSelectedDecksInGroup,
+	centerIndependentLabel,
 	chunkBulkDeleteDeckIds,
 	chunkBulkMoveDeckIds,
 	groupTeacherVocabDecks,
 	hasClassId,
 	resolveTeacherVocabSourceScope,
 	resolveVocabBulkDeleteContext,
+	vocabDeckSourceLabel,
 } from "./vocab-deck-folders";
 import { VocabDeckWordsDialog } from "./vocab-deck-words-dialog";
 import {
@@ -224,6 +231,7 @@ function DeckListRow({
 	onRename,
 	onEdit,
 	onDelete,
+	onShared,
 }: {
 	deck: KernelVocabDeckRow;
 	sourceBadgeLabel: string;
@@ -231,12 +239,12 @@ function DeckListRow({
 	pendingCount: number;
 	copied: boolean;
 	selected: boolean;
-	/** Bộ từ của kho chung: giáo viên đứng lớp xem, gợi ý và gán, không sửa. */
+	/** Bộ từ người xem không được sửa: chỉ xem, gợi ý và gán vào lớp. */
 	readOnly: boolean;
 	onToggleSelect: (deckId: string) => void;
 	onCopyLink?: (deck: { id: string; title: string }) => void;
 	onSuggest: (deck: { id: string; title: string }) => void;
-	onView: (deck: { id: string; title: string }) => void;
+	onView: (deck: KernelVocabDeckRow) => void;
 	onRename: (deck: KernelVocabDeckRow) => void;
 	onEdit: (deckId: string) => void;
 	onDelete: (deck: {
@@ -244,6 +252,7 @@ function DeckListRow({
 		title: string;
 		classId: string | null;
 	}) => void;
+	onShared: () => Promise<unknown>;
 }) {
 	const lessonMeta = formatDeckLessonMeta(deck.lessonNumber, deck.topic);
 	const canCopyStudentLink = Boolean(onCopyLink) && hasClassId(deck);
@@ -344,12 +353,18 @@ function DeckListRow({
 				>
 					Gợi ý
 				</Button>
+				<ShareToBankButton
+					kind="vocab_deck"
+					item={deck}
+					compact
+					onShared={onShared}
+				/>
 				{readOnly ? (
 					<Button
 						size="sm"
 						variant="secondary"
 						data-testid={`vocab-view-deck-${deck.id}`}
-						onClick={() => onView({ id: deck.id, title: deck.title })}
+						onClick={() => onView(deck)}
 					>
 						Xem từ
 					</Button>
@@ -424,14 +439,17 @@ export function VocabDeckList({
 		typeof classId === "string" && classId.length > 0 ? classId : null;
 	const isHubMode = targetClassId === null;
 	const isClassScoped = isClassScopedRole(data.viewer?.role);
+	const canEditContent = useCanEditContent();
+	// Trung tâm có nhiều giáo viên gọi bộ từ không gắn lớp là kho chung.
+	const usesBankName = isClassScoped || PORTAL === "center";
 	const isReadOnlyDeck = (deck: KernelVocabDeckRow) =>
-		isClassScoped && !hasClassId(deck);
+		!hasClassId(deck) && !canEditContent(deck);
 	const deckSourceLabel = (deck: KernelVocabDeckRow) =>
-		deck.classId === null
-			? isClassScoped
-				? "Kho chung"
-				: "Riêng"
-			: `Lớp ${classNameById.get(deck.classId) ?? deck.classId}`;
+		vocabDeckSourceLabel(
+			deck,
+			classNameById,
+			usesBankName ? "Kho chung" : undefined,
+		);
 	const normalizedLockedGroupId =
 		typeof lockedGroupId === "string" && lockedGroupId.trim().length > 0
 			? lockedGroupId.trim()
@@ -503,7 +521,9 @@ export function VocabDeckList({
 				isHubMode,
 				sourceFilter: activeSourceFilter,
 				defaultSourceFilter: resolvedDefaultSource,
-				independentLabel: isClassScoped ? "Kho chung" : undefined,
+				independentLabel: usesBankName
+					? centerIndependentLabel(allScopedDecks)
+					: undefined,
 			}),
 		[
 			allScopedDecks,
@@ -511,7 +531,7 @@ export function VocabDeckList({
 			isHubMode,
 			activeSourceFilter,
 			resolvedDefaultSource,
-			isClassScoped,
+			usesBankName,
 		],
 	);
 
@@ -643,10 +663,9 @@ export function VocabDeckList({
 	const [renameGroupId, setRenameGroupId] = useState("");
 	const [renameSaving, setRenameSaving] = useState(false);
 	const [editingDeckId, setEditingDeckId] = useState<string | null>(null);
-	const [viewingDeck, setViewingDeck] = useState<{
-		id: string;
-		title: string;
-	} | null>(null);
+	const [viewingDeck, setViewingDeck] = useState<KernelVocabDeckRow | null>(
+		null,
+	);
 	const [suggestingDeck, setSuggestingDeck] = useState<{
 		id: string;
 		title: string;
@@ -1546,8 +1565,9 @@ export function VocabDeckList({
 					className="mt-4 flex flex-col items-start gap-2 rounded-md border border-border bg-muted/30 p-4 text-muted-foreground text-sm"
 				>
 					<p>
-						Chưa có bộ từ nào trong ngân hàng riêng. Hiện có {classDeckCount} bộ
-						từ đang gắn trong các lớp học.
+						Chưa có bộ từ nào trong{" "}
+						{usesBankName ? "kho chung" : "ngân hàng riêng"}. Hiện có{" "}
+						{classDeckCount} bộ từ đang gắn trong các lớp học.
 					</p>
 					<Button
 						type="button"
@@ -1659,6 +1679,7 @@ export function VocabDeckList({
 											onRename={openRenameModal}
 											onEdit={setEditingDeckId}
 											onDelete={setDeletingDeck}
+											onShared={refresh}
 										/>
 									);
 								})}
@@ -1905,6 +1926,7 @@ export function VocabDeckList({
 													onRename={openRenameModal}
 													onEdit={setEditingDeckId}
 													onDelete={setDeletingDeck}
+													onShared={refresh}
 												/>
 											);
 										})}
@@ -2221,6 +2243,7 @@ export function VocabDeckList({
 				<VocabDeckWordsDialog
 					deckId={viewingDeck.id}
 					deckTitle={viewingDeck.title}
+					description={contentReadOnlyReason(viewingDeck.ownership)}
 					onClose={() => setViewingDeck(null)}
 				/>
 			) : null}

@@ -282,6 +282,8 @@ export interface Syllabus {
 	totalLessons: number;
 	description: string;
 	modules: SyllabusModule[];
+	/** Chỉ có ở giáo trình mẫu do giáo viên đứng lớp soạn. */
+	ownership?: ContentOwnership;
 }
 
 /** Mẫu giáo trình dùng chung — `classId` chắc chắn null (issue #394). */

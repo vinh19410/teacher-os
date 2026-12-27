@@ -10,7 +10,7 @@ import { useCallback, useState } from "react";
 import { CONTENT_FORBIDDEN_MESSAGE } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import { type HttpError, isHttpError } from "@/lib/kernel-load-state";
-import { privatePromptsMessage } from "@/lib/private-prompts-error";
+import { privatePromptsMessage } from "@/lib/private-parts-error";
 import type { KernelAction } from "./data-actions";
 import type { KernelCommandResult } from "./repos/kernel";
 import { WRITE_LOCKED_CODE, WRITE_LOCKED_MESSAGE } from "./write-lock";

@@ -1,6 +1,8 @@
 import type {
 	ContentOwnership,
 	KernelAssignmentTestRow,
+	StudyPackItemView,
+	StudyPackSummaryView,
 } from "@teacher-os/api/contracts";
 import { useIsClassScoped } from "./class-scope";
 
@@ -19,16 +21,40 @@ export function isPrivateContent({ ownership }: OwnedContent): boolean {
 }
 
 /**
- * Các đề riêng nằm trong bộ đề. Bộ đề trong kho chung không được chứa đề riêng,
- * nên những đề này phải vào kho chung trước bộ đề.
+ * Các mục riêng nằm bên trong một nội dung khác: đề trong bộ đề hay Self Study
+ * Plan, tài liệu trong giáo trình. Nội dung của kho chung không được chứa mục
+ * riêng, nên những mục này phải vào kho chung trước.
  */
+export function privateParts<T extends OwnedContent & { id: string }>(
+	partIds: Iterable<string>,
+	candidates: readonly T[],
+): T[] {
+	const ids = new Set(partIds);
+	return candidates.filter(
+		(candidate) => ids.has(candidate.id) && isPrivateContent(candidate),
+	);
+}
+
 export function privateTestPrompts<T extends OwnedContent & { id: string }>(
 	test: Pick<KernelAssignmentTestRow, "parts">,
 	prompts: readonly T[],
 ): T[] {
-	const partIds = new Set(test.parts.map((part) => part.promptId));
-	return prompts.filter(
-		(prompt) => partIds.has(prompt.id) && isPrivateContent(prompt),
+	return privateParts(
+		test.parts.map((part) => part.promptId),
+		prompts,
+	);
+}
+
+/** Chỉ đề của trung tâm mới có thể là đề riêng; bài thư viện thì không. */
+export function privatePackPrompts<T extends OwnedContent & { id: string }>(
+	items: readonly Pick<StudyPackItemView, "sourceKind" | "sourceId">[],
+	prompts: readonly T[],
+): T[] {
+	return privateParts(
+		items
+			.filter((item) => item.sourceKind === "org_prompt")
+			.map((item) => item.sourceId),
+		prompts,
 	);
 }
 
@@ -43,16 +69,26 @@ export function contentOwnershipLabel(
 	return ownership.shared ? `${owner} · đã vào kho chung` : owner;
 }
 
+/** Self Study Plan đến từ đâu: hệ thống, kho của trung tâm hay một giáo viên. */
+export function studyPackSourceLabel(
+	pack: Pick<StudyPackSummaryView, "scope" | "ownership">,
+): string {
+	if (pack.scope === "system") return "Hệ thống";
+	return contentOwnershipLabel(pack.ownership) ?? "Trung tâm";
+}
+
 /** Vì sao giáo viên đứng lớp chỉ đọc được nội dung này. */
 export function contentReadOnlyReason(
 	ownership: ContentOwnership | undefined,
+	/** Việc còn làm được; giáo trình chẳng hạn không giao như bài tập. */
+	allowed = "chỉ xem và giao được",
 ): string {
 	if (!ownership || ownership.shared) {
-		return "Nội dung này nằm trong kho chung nên bạn chỉ xem và giao được.";
+		return `Nội dung này nằm trong kho chung nên bạn ${allowed}.`;
 	}
 	return ownership.isMine
 		? "Nội dung này đang được dùng ở một lớp bạn không còn phụ trách nên không sửa hay xóa được."
-		: "Nội dung này do giáo viên khác soạn nên bạn chỉ xem và giao được.";
+		: `Nội dung này do giáo viên khác soạn nên bạn ${allowed}.`;
 }
 
 /** Nội dung của mình nhưng đang bị khóa vì một lớp không còn phụ trách dùng nó. */

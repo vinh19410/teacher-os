@@ -85,8 +85,11 @@ function EditAssignmentTestRoute() {
 			)}
 			<PrivatePartsNotice
 				noteId={noteId}
-				test={test}
-				prompts={privatePrompts}
+				item={test}
+				kind="prompt"
+				parts={privatePrompts}
+				label="Đề riêng trong bộ đề"
+				explanation={`Bộ đề còn ${privatePrompts.length} đề riêng. Hãy đưa từng đề dưới đây vào kho chung trước, rồi mới đưa được bộ đề.`}
 				onShared={refresh}
 			/>
 			{canEdit ? (

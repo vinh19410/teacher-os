@@ -7,6 +7,7 @@
 
 import {
 	CLASS_SCOPE_FORBIDDEN_CODE,
+	type PrivateMaterialsErrorResponse,
 	type PrivatePromptsErrorResponse,
 } from "@teacher-os/api/contracts";
 import { PORTAL_BASE_PATH, splitPortalPath } from "./portal";
@@ -22,6 +23,8 @@ export interface HttpErrorOptions {
 	code?: string;
 	/** Nội dung kho chung bị từ chối vì còn chứa các đề riêng này. */
 	privatePrompts?: PrivatePromptsErrorResponse;
+	/** Giáo trình bị từ chối vào kho chung vì còn gắn các tài liệu riêng này. */
+	privateMaterials?: PrivateMaterialsErrorResponse;
 	existingStudentId?: string;
 	existingStudentName?: string;
 	portalLinked?: boolean;
@@ -43,6 +46,7 @@ export class HttpError extends Error {
 	readonly reason?: string;
 	readonly code?: string;
 	readonly privatePrompts?: PrivatePromptsErrorResponse;
+	readonly privateMaterials?: PrivateMaterialsErrorResponse;
 	readonly existingStudentId?: string;
 	readonly existingStudentName?: string;
 	readonly portalLinked?: boolean;
@@ -65,6 +69,7 @@ export class HttpError extends Error {
 		this.reason = options?.reason;
 		this.code = options?.code;
 		this.privatePrompts = options?.privatePrompts;
+		this.privateMaterials = options?.privateMaterials;
 		this.existingStudentId = options?.existingStudentId;
 		this.existingStudentName = options?.existingStudentName;
 		this.portalLinked = options?.portalLinked;

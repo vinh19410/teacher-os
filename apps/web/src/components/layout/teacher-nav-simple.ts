@@ -4,6 +4,7 @@ import type {
 	NavItem,
 } from "@teacher-os/ui/components/app-shell/nav-group";
 import {
+	BookOpen,
 	BriefcaseBusiness,
 	CalendarDays,
 	ClipboardList,
@@ -47,6 +48,13 @@ const PRIMARY_KEYS: Record<string, true> = Object.fromEntries(
 /** Mục thuộc menu tài khoản ở chân sidebar thay vì nằm trong nav. */
 const ACCOUNT_KEYS: Record<string, true> = { profile: true, changelog: true };
 
+/** Kho nội dung giáo viên đứng lớp mở trực tiếp; các kho khác nằm trong Bài tập. */
+const CONTENT_KEYS: Record<string, true> = {
+	syllabus: true,
+	materials: true,
+	vocab: true,
+};
+
 const CLASSIC_ITEMS = TEACHER_NAV.flatMap((group) => group.items);
 
 export const TEACHER_ACCOUNT_ITEMS: NavItem[] = CLASSIC_ITEMS.filter(
@@ -56,11 +64,22 @@ export const TEACHER_ACCOUNT_ITEMS: NavItem[] = CLASSIC_ITEMS.filter(
 /**
  * Nav gọn: năm mục chính cộng nhóm "Quản lý" đóng sẵn. Nhóm lấy phần còn lại
  * của nav đầy đủ, nên mục mới thêm vào TEACHER_NAV và mục bị ẩn theo quyền tài
- * chính tự đúng ở đây. `class_teacher` không quản lý trung tâm nên không có nhóm.
+ * chính tự đúng ở đây. `class_teacher` không quản lý trung tâm: thay nhóm đó là
+ * nhóm "Học liệu" gồm các kho nội dung họ đọc, nhân bản và sửa phần của mình.
  */
 export function simpleTeacherNav(viewer?: KernelViewer): NavGroup[] {
 	const primary: NavGroup = { group: "Giảng dạy", items: PRIMARY_ITEMS };
-	if (viewer?.role === "class_teacher") return [primary];
+	if (viewer?.role === "class_teacher") {
+		return [
+			primary,
+			{
+				group: "Học liệu",
+				icon: BookOpen,
+				collapsible: true,
+				items: CLASSIC_ITEMS.filter((item) => CONTENT_KEYS[item.key]),
+			},
+		];
+	}
 	const rest = teacherNavForViewer(viewer?.canAccessFinance ?? true)
 		.flatMap((group) => group.items)
 		.filter((item) => !PRIMARY_KEYS[item.key] && !ACCOUNT_KEYS[item.key]);

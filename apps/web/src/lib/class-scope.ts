@@ -19,7 +19,6 @@ const CENTER_ONLY_PATHS = [
 	"/leads",
 	"/notifications",
 	"/placement-test",
-	"/syllabus",
 ] as const;
 
 export function isCenterOnlyPath(pathname: string): boolean {

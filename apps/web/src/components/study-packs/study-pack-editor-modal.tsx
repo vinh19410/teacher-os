@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { useData } from "@/lib/data-store";
-import { privatePromptsMessage } from "@/lib/private-prompts-error";
+import { privatePromptsMessage } from "@/lib/private-parts-error";
 import {
 	createStudyPack,
 	STUDY_PACK_STALE_TIME_MS,

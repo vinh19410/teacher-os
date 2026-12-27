@@ -19,14 +19,17 @@ async function fetchDeckWords(
 	return ((await res.json()) as { words: VocabTeacherWord[] }).words;
 }
 
-/** Xem từ của một bộ trong kho chung, dành cho người không được sửa bộ đó. */
+/** Xem từ của một bộ, dành cho người không được sửa bộ đó. */
 export function VocabDeckWordsDialog({
 	deckId,
 	deckTitle,
+	description,
 	onClose,
 }: {
 	deckId: string;
 	deckTitle: string;
+	/** Vì sao người xem chỉ đọc được bộ từ này. */
+	description: string;
 	onClose: () => void;
 }) {
 	const wordsQuery = useQuery({
@@ -39,7 +42,7 @@ export function VocabDeckWordsDialog({
 			open
 			onClose={onClose}
 			title={deckTitle}
-			description="Bộ từ của kho chung. Gợi ý cho học viên hoặc gán vào lớp để dùng."
+			description={description}
 			scrollableBody
 			footer={
 				<Button type="button" variant="secondary" onClick={onClose}>

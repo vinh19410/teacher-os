@@ -10,7 +10,11 @@ import type {
 	StudyPackItemView,
 	StudyPackSummaryView,
 } from "@teacher-os/api/contracts";
-import { canManageContentBank, canPublishGrade } from "@teacher-os/auth/role";
+import {
+	canManageContentBank,
+	canPublishGrade,
+	isClassScopedRole,
+} from "@teacher-os/auth/role";
 import {
 	BackButton,
 	BackButtonIcon,
@@ -26,9 +30,19 @@ import {
 	Send,
 	Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { toast } from "sonner";
+import { PrivatePartsNotice } from "@/components/content/private-parts-notice";
+import { ShareToBankButton } from "@/components/content/share-to-bank-button";
 import { AssignPackToClassModal } from "@/components/study-packs/assign-pack-to-class-modal";
+import { CopyStudyPackButton } from "@/components/study-packs/copy-study-pack-button";
 import {
 	formatPackSkillLabel,
 	StudyPackEditorModal,
@@ -41,6 +55,13 @@ import { ChipFilter } from "@/components/ui/chip-filter";
 import { Input } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { cn } from "@/lib/cn";
+import {
+	contentReadOnlyReason,
+	isLockedOwnContent,
+	privatePackPrompts,
+	studyPackSourceLabel,
+	useCanEditContent,
+} from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import {
 	deleteStudyPack,
@@ -105,8 +126,9 @@ function StudyPackDetailRoute() {
 	const searchParams = useSearch({ from: "/_auth/assignments/packs/$packId" });
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
-	const { data } = useData();
-	const canManagePacks = canManageContentBank(data.viewer?.role);
+	const { data, refresh } = useData();
+	const canEditContent = useCanEditContent();
+	const privateNoteId = useId();
 
 	const {
 		data: packRes,
@@ -408,6 +430,17 @@ function StudyPackDetailRoute() {
 		);
 	}
 
+	const canEditPack =
+		canManageContentBank(data.viewer?.role) ||
+		(isClassScopedRole(data.viewer?.role) && canEditContent(pack));
+	const privatePrompts = privatePackPrompts(items, data.assignmentPrompts);
+	const reloadPack = () =>
+		Promise.all([
+			queryClient.invalidateQueries({
+				queryKey: studyPackDetailQueryKey(pack.id),
+			}),
+			queryClient.invalidateQueries({ queryKey: studyPacksQueryKey }),
+		]);
 	const canAssign =
 		canPublishGrade(data.viewer?.role) &&
 		pack.status === "ready" &&
@@ -434,7 +467,7 @@ function StudyPackDetailRoute() {
 							<Badge
 								variant={pack.scope === "system" ? "secondary" : "outline"}
 							>
-								{pack.scope === "system" ? "Hệ thống" : "Trung tâm"}
+								{studyPackSourceLabel(pack)}
 							</Badge>
 							{pack.level && <Badge variant="secondary">{pack.level}</Badge>}
 							<Badge
@@ -457,38 +490,60 @@ function StudyPackDetailRoute() {
 								{pack.description}
 							</p>
 						)}
+						{isLockedOwnContent(pack) && (
+							<p className="max-w-3xl text-muted-foreground text-sm">
+								{contentReadOnlyReason(pack.ownership)}
+							</p>
+						)}
 					</div>
 
-					{(canManagePacks || canAssign) && (
-						<div className="flex shrink-0 flex-wrap items-center gap-2">
-							{canAssign && (
-								<Button onClick={() => setAssignOpen(true)}>
-									<Send className="size-4" />
-									Gán cho lớp
+					<div className="flex shrink-0 flex-wrap items-center gap-2 empty:hidden">
+						{canAssign && (
+							<Button onClick={() => setAssignOpen(true)}>
+								<Send className="size-4" />
+								Gán cho lớp
+							</Button>
+						)}
+						<CopyStudyPackButton pack={pack} />
+						<ShareToBankButton
+							kind="study_pack"
+							item={pack}
+							blockedNoteId={
+								privatePrompts.length > 0 ? privateNoteId : undefined
+							}
+							onShared={reloadPack}
+						/>
+						{canEditPack && (
+							<>
+								<Button variant="outline" onClick={() => setEditorOpen(true)}>
+									<Pencil className="size-4" />
+									Chỉnh sửa
 								</Button>
-							)}
-							{canManagePacks && (
-								<>
-									<Button variant="outline" onClick={() => setEditorOpen(true)}>
-										<Pencil className="size-4" />
-										Chỉnh sửa
-									</Button>
-									<Button
-										variant="danger"
-										onClick={() => {
-											setDeleteError(null);
-											setDeleteOpen(true);
-										}}
-									>
-										<Trash2 className="size-4" />
-										Xoá
-									</Button>
-								</>
-							)}
-						</div>
-					)}
+								<Button
+									variant="danger"
+									onClick={() => {
+										setDeleteError(null);
+										setDeleteOpen(true);
+									}}
+								>
+									<Trash2 className="size-4" />
+									Xoá
+								</Button>
+							</>
+						)}
+					</div>
 				</div>
 			</div>
+
+			<PrivatePartsNotice
+				noteId={privateNoteId}
+				item={pack}
+				kind="prompt"
+				parts={privatePrompts}
+				label="Đề riêng trong Self Study Plan"
+				explanation={`Self Study Plan còn ${privatePrompts.length} đề riêng. Hãy đưa từng đề dưới đây vào kho chung trước, rồi mới đưa được cả bộ.`}
+				onShared={refresh}
+			/>
 
 			{items.length === 0 ? (
 				<Card variant="white" className="space-y-3 p-8 text-center">
@@ -496,11 +551,11 @@ function StudyPackDetailRoute() {
 						Self Study Plan chưa có bài tập nào
 					</h2>
 					<p className="mx-auto max-w-md text-muted-foreground text-sm">
-						{canManagePacks
+						{canEditPack
 							? "Nhấn Chỉnh sửa để thêm bài tập theo ngày cho Self Study Plan này."
 							: "Các buổi học trong Self Study Plan sẽ hiển thị tại đây khi được cập nhật."}
 					</p>
-					{canManagePacks && (
+					{canEditPack && (
 						<div className="pt-1">
 							<Button variant="outline" onClick={() => setEditorOpen(true)}>
 								<Pencil className="size-4" />

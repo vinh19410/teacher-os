@@ -241,10 +241,15 @@ describe("center-level actions", () => {
 	});
 
 	it("names the center-only pages", () => {
-		for (const path of ["/leads", "/courses", "/syllabus/sy-1"]) {
+		for (const path of ["/leads", "/courses", "/placement-test/results"]) {
 			expect(isCenterOnlyPath(path)).toBe(true);
 		}
-		for (const path of ["/classes/cl-1", "/assignments", "/coursesx"]) {
+		for (const path of [
+			"/classes/cl-1",
+			"/assignments",
+			"/syllabus/sy-1",
+			"/coursesx",
+		]) {
 			expect(isCenterOnlyPath(path)).toBe(false);
 		}
 	});

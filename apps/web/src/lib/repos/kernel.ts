@@ -20,7 +20,10 @@ import {
 	MalformedSnapshotError,
 } from "@/lib/kernel-load-state";
 import type { KernelHydratedData } from "@/lib/mock-data";
-import { parsePrivatePromptsError } from "@/lib/private-prompts-error";
+import {
+	parsePrivateMaterialsError,
+	parsePrivatePromptsError,
+} from "@/lib/private-parts-error";
 import { mapAssignmentPrompts } from "./assignment-prompts";
 import { mapAssignmentTests } from "./assignment-tests";
 import { mapAssignments } from "./assignments";
@@ -926,6 +929,8 @@ export async function parseErrorOptions(
 			if (typeof record.code === "string") options.code = record.code;
 			const privatePrompts = parsePrivatePromptsError(record);
 			if (privatePrompts) options.privatePrompts = privatePrompts;
+			const privateMaterials = parsePrivateMaterialsError(record);
+			if (privateMaterials) options.privateMaterials = privateMaterials;
 			if (typeof record.existingStudentId === "string") {
 				options.existingStudentId = record.existingStudentId;
 			}
