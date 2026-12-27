@@ -577,14 +577,23 @@ describe("apps/lms worker fetch handler", () => {
 
 	it("does not redirect center routes, look-alike names, dotfiles, the API path or non-GET requests", async () => {
 		const env = createMockEnv();
-		const own = await handleLmsRequest(
-			new Request("https://lms.msmy.io.vn/admin/feedback", {
-				headers: { Accept: "text/html" },
-			}),
-			env,
-		);
-		expect(own.status).toBe(200);
-		expect(own.headers.get("location")).toBeNull();
+		for (const path of [
+			"/admin/feedback",
+			"/admin/feedback/new",
+			"/admin/feedback/form-123",
+			"/admin/feedback/platform-forms/form-123",
+			"/admin/people",
+			"/admin/people/user-123",
+		]) {
+			const own = await handleLmsRequest(
+				new Request(`https://lms.msmy.io.vn${path}`, {
+					headers: { Accept: "text/html" },
+				}),
+				env,
+			);
+			expect(own.status, path).toBe(200);
+			expect(own.headers.get("location"), path).toBeNull();
+		}
 		for (const path of [
 			"/admin/libraryx",
 			"/admin/constructor",
