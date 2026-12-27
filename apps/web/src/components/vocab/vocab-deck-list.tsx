@@ -27,6 +27,7 @@ import { SectionLabel } from "@/components/ui/section-label";
 import {
 	contentReadOnlyReason,
 	defaultAuthoringClassId,
+	isPrivateContent,
 	useCanEditContent,
 } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
@@ -263,7 +264,13 @@ function DeckListRow({
 				selected ? "bg-muted/60" : "hover:bg-muted/50"
 			}`}
 		>
-			<div className="flex min-w-0 max-w-full flex-1 items-start gap-3">
+			<div
+				className={`flex min-w-0 max-w-full flex-1 items-start gap-3 ${
+					// Bộ riêng có thêm nút chia sẻ: hết chỗ thì hàng nút xuống dòng, không
+					// ép tên bộ từ.
+					isPrivateContent(deck) ? "basis-64" : ""
+				}`}
+			>
 				{!readOnly && (
 					<input
 						type="checkbox"

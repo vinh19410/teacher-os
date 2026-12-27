@@ -217,7 +217,7 @@ describe("buildSearchIndex — giao diện gọn", () => {
 		expect(new Set(nav.items.map((item) => item.id)).size).toBe(hrefs.length);
 	});
 
-	it("ẩn mục tài chính khi không có quyền và ẩn cả Quản lý với class_teacher", () => {
+	it("ẩn mục tài chính khi không có quyền; class_teacher chỉ tìm được học liệu trong Quản lý", () => {
 		const assistant = navLabels({ role: "ta", canAccessFinance: false });
 		expect(assistant).not.toContain("Doanh thu");
 		expect(assistant).toContain("Giáo trình");
@@ -230,6 +230,9 @@ describe("buildSearchIndex — giao diện gọn", () => {
 			"Lớp học",
 			"Học viên",
 			"Bài tập & chấm bài",
+			"Giáo trình",
+			"Tài liệu",
+			"Từ vựng",
 			"Hồ sơ",
 			"Nhật ký cập nhật",
 		]);
