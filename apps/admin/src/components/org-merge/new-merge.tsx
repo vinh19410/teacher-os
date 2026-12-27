@@ -237,7 +237,12 @@ function PairPicker({
 									disabled={disabled}
 									onChange={() => onToggle(pair)}
 								/>
-								<span className="grid min-w-0 flex-1 gap-x-4 gap-y-2 sm:grid-cols-2">
+								<span className="grid min-w-0 flex-1 gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]">
+									<span className="sm:max-lg:col-span-2 lg:order-last">
+										<StatusChip tone={pair.required ? "warn" : "muted"}>
+											{pair.required ? "Bắt buộc ghép" : "Có thể ghép"}
+										</StatusChip>
+									</span>
 									<span className="min-w-0">
 										<span className="block text-muted-foreground text-xs">
 											Hồ sơ của giáo viên
@@ -261,9 +266,6 @@ function PairPicker({
 										</span>
 									</span>
 								</span>
-								<StatusChip tone={pair.required ? "warn" : "muted"}>
-									{pair.required ? "Bắt buộc ghép" : "Có thể ghép"}
-								</StatusChip>
 							</label>
 						</li>
 					);
@@ -456,7 +458,7 @@ export function NewMerge({
 						{checking ? "Đang kiểm tra…" : plan ? "Xem trước lại" : "Xem trước"}
 					</Button>
 					<p className="text-muted-foreground text-sm">
-						Xem trước chỉ đọc dữ liệu, không thay đổi gì.
+						Xem trước chỉ đếm, chưa chuyển dữ liệu nào.
 					</p>
 				</div>
 			</Card>

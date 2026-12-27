@@ -314,11 +314,17 @@ export function MergeSummary({ report }: { report: OrgMergeDryRun }) {
 				{main.length > 0 ? (
 					<dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-4">
 						{main.map(({ table, moves, stays }) => (
-							<div key={table} className="flex min-w-0 flex-col-reverse">
+							<div
+								key={table}
+								className="flex min-w-0 flex-col-reverse justify-end"
+							>
 								<dt className="text-muted-foreground text-xs">
 									{tableLabel(table)}
 									{stays > 0 && (
-										<span className="block">{formatCount(stays)} ở lại</span>
+										<span className="block">
+											{formatCount(stays)}{" "}
+											{table === "student" ? "hồ sơ cũ ở lại" : "ở lại"}
+										</span>
 									)}
 								</dt>
 								<dd className="font-semibold text-lg tabular-nums">

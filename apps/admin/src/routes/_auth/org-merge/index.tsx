@@ -128,8 +128,8 @@ export function AdminOrgMergeRoute() {
 											Chưa có giáo viên nào được gộp
 										</p>
 										<p className="mt-1 text-muted-foreground text-sm">
-											Bắt đầu bằng xem trước. Bước đó chỉ đếm dữ liệu, không
-											thay đổi gì.
+											Bắt đầu bằng xem trước. Bước đó chỉ đếm, chưa chuyển dữ
+											liệu nào.
 										</p>
 									</div>
 								</Card>

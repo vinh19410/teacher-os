@@ -192,7 +192,7 @@ export const NOTICE_TEXTS: Record<
 	(count: number) => string
 > = {
 	targetNotSeeded: () =>
-		"Trung tâm đích chưa được mở lần nào. Nhờ chủ trung tâm đăng nhập một lần trước khi gộp.",
+		"Trung tâm đích chưa được mở lần nào. Khi xem trước đạt, hệ thống tạo sẵn ví credit, danh mục khóa học và mẫu tin mặc định cho nơi đó.",
 	sameBankAccountAsTarget: () =>
 		"Giáo viên và trung tâm đang dùng cùng một số tài khoản. Học phí vẫn khớp bình thường.",
 	activeMcpTokens: (n) =>

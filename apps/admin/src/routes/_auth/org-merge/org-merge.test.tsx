@@ -561,7 +561,7 @@ describe("new merge", () => {
 		await openAndCheck();
 		const plan = cardOf("merge-plan");
 		expect(plan.textContent).toMatch(/3Lớp học|Lớp học3/);
-		expect(plan.textContent).toContain("2 ở lại");
+		expect(plan.textContent).toContain("2 hồ sơ cũ ở lại");
 		expect(plan.textContent).toContain("1.200 dòng dữ liệu đi kèm");
 		expect(plan.textContent).toContain("7 đề bài giữ riêng cho giáo viên.");
 		expect(plan.textContent).toMatch(/Kết quả này dùng được tới \d{2}:\d{2}/);
