@@ -15,7 +15,7 @@ import {
 import { seedQuizFixture, seedSubmittedEssay } from "./helpers-quiz";
 import { ADMIN_BASE_URL, CENTER_BASE_URL, TEACHER_BASE_URL } from "./origins";
 
-const MERGE_URL = `${ADMIN_BASE_URL}/org-merge`;
+const MERGE_URL = `${ADMIN_BASE_URL}/centers/merge`;
 const ESSAY = {
 	skill: "writing",
 	part: "t2",
@@ -121,6 +121,10 @@ test.describe("Gộp giáo viên vào trung tâm", () => {
 		]);
 
 		const admin = await openMerges(browser);
+		await expect(
+			admin.locator("nav a[aria-current=page]").getByText("Gộp trung tâm"),
+		).toBeVisible();
+		await expect(admin.locator("nav a[aria-current=page]")).toHaveCount(1);
 		await admin.getByRole("button", { name: "Gộp một giáo viên" }).click();
 		await admin.getByRole("radio", { name: teacherName }).check();
 		await admin.getByLabel("Trung tâm nhận").selectOption(targetOrgId);
