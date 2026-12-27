@@ -25,17 +25,30 @@ export function unique(prefix: string): string {
 	return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** Ảnh nền sáng và nền tối; hộp thoại chụp đúng khung nhìn, trang chụp hết. */
+async function saveShots(page: Page, path: string): Promise<void> {
+	const fullPage =
+		(await page.locator("[role=dialog], [role=alertdialog]").count()) === 0;
+	for (const dark of [false, true]) {
+		await page.evaluate(
+			(on) => document.documentElement.classList.toggle("dark", on),
+			dark,
+		);
+		await page.screenshot({
+			path: `${path}${dark ? "-dark" : ""}.png`,
+			animations: "disabled",
+			fullPage,
+		});
+	}
+	await page.evaluate(() => document.documentElement.classList.remove("dark"));
+}
+
 export async function checkViewports(page: Page, name: string): Promise<void> {
 	const before = page.viewportSize();
 	for (const viewport of VIEWPORTS) {
 		await page.setViewportSize(viewport);
 		await expectNoHorizontalOverflow(page, `${name} ${viewport.name}`);
-		if (SHOT_DIR) {
-			await page.screenshot({
-				path: `${SHOT_DIR}/${name}-${viewport.name}.png`,
-				animations: "disabled",
-			});
-		}
+		if (SHOT_DIR) await saveShots(page, `${SHOT_DIR}/${name}-${viewport.name}`);
 	}
 	if (before) await page.setViewportSize(before);
 }
