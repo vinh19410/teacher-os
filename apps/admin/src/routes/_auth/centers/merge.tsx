@@ -6,8 +6,8 @@ import { ArrowLeft, Merge, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { QuerySection } from "@/components/centers/center-ui";
 import { MergeCard } from "@/components/org-merge/merge-card";
-import { ProblemPanel } from "@/components/org-merge/merge-details";
 import { isPastMerge } from "@/components/org-merge/merge-phase";
+import { ProblemPanel } from "@/components/org-merge/merge-problem";
 import { NewMerge } from "@/components/org-merge/new-merge";
 import { useMergeControl } from "@/components/org-merge/use-merge-control";
 

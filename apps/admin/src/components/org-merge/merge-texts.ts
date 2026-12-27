@@ -5,7 +5,7 @@ import type {
 	OrgMergeNotices,
 } from "@teacher-os/api/org-merge-contracts";
 
-const ASK_SUPPORT = "Gửi thông tin này cho bộ phận kỹ thuật.";
+export const ASK_SUPPORT = "Gửi thông tin này cho bộ phận kỹ thuật.";
 const WAIT = "Chờ vài phút rồi xem trước lại.";
 
 /** Việc cần làm cho từng lý do chặn, viết cho người không làm kỹ thuật. */
@@ -59,17 +59,17 @@ export const BLOCKER_SOLUTIONS: Record<OrgMergeBlockerCode, string> = {
 		"Chủ trung tâm đích tạo khóa học cùng tên và cùng nhóm với khóa mà giáo viên đang dùng.",
 };
 
+/** `DUPLICATE_PROFILE_USED` vẫn có trong danh sách mã nhưng không còn được trả về. */
 export const UNDO_SOLUTIONS: Record<
-	keyof typeof ORG_MERGE_UNDO_MESSAGES,
+	Exclude<keyof typeof ORG_MERGE_UNDO_MESSAGES, "DUPLICATE_PROFILE_USED">,
 	string
 > = {
 	TEACHER_NOT_IN_CENTER:
-		"Mở mục Trung tâm, vào trung tâm đích rồi khôi phục giáo viên này.",
+		"Mở mục Trung tâm, vào trung tâm đích, tìm giáo viên này trong danh sách thành viên rồi bấm Khôi phục.",
 	CLASS_HAS_OTHER_TEACHER:
 		"Chủ trung tâm mở từng lớp của giáo viên này, gỡ giáo viên khác khỏi lớp, rồi bạn kiểm tra lại.",
 	STUDENT_IN_BOTH_PLACES:
-		"Chủ trung tâm cho học viên đó rời một trong hai lớp, hoặc giữ nguyên bản đã gộp.",
-	DUPLICATE_PROFILE_USED: ASK_SUPPORT,
+		"Chủ trung tâm quyết định từng học viên học tiếp ở đâu rồi gỡ khỏi lớp bên kia. Không chọn được thì giữ nguyên bản đã gộp.",
 	LINKS_ACROSS: `Các mục đang nối với nhau nằm trong bảng bên dưới. ${ASK_SUPPORT}`,
 };
 
@@ -133,6 +133,8 @@ const TABLE_LABELS: Record<string, string> = {
 	lesson_material: "Tài liệu của buổi học",
 	material_folder: "Thư mục tài liệu",
 	mcp_token: "Mã kết nối ứng dụng AI",
+	class_teacher_assignment: "Phân công giáo viên",
+	prompt_owner: "Dấu giữ riêng cho giáo viên",
 	membership: "Tư cách thành viên của giáo viên",
 	message_template: "Mẫu tin nhắn",
 	message_template_seed: "Cờ mẫu tin mặc định",
@@ -168,6 +170,9 @@ const TABLE_LABELS: Record<string, string> = {
 	workspace_settings: "Cài đặt cũ",
 };
 
+export const knownTableLabel = (table: string): string | undefined =>
+	TABLE_LABELS[table];
+
 export const tableLabel = (table: string): string =>
 	TABLE_LABELS[table] ?? table;
 
@@ -196,7 +201,7 @@ export const NOTICE_TEXTS: Record<
 	sameBankAccountAsTarget: () =>
 		"Giáo viên và trung tâm đang dùng cùng một số tài khoản. Học phí vẫn khớp bình thường.",
 	activeMcpTokens: (n) =>
-		`${n} kết nối ứng dụng AI của giáo viên bị tắt. Giáo viên đứng lớp chưa dùng được kết nối này.`,
+		`${n} kết nối ứng dụng AI (MCP) của giáo viên bị tắt hẳn: giáo viên đứng lớp chưa dùng được, và hoàn tác cũng không bật lại.`,
 	monthlyCreditPlan: () =>
 		"Gói credit theo tháng không chuyển sang. Chỉ số dư credit chuyển.",
 	idleAttempts: (n) =>
@@ -234,27 +239,5 @@ export const PRIVATE_NOTICES: ReadonlySet<keyof OrgMergeNotices> = new Set([
 
 /** `<bảng>.<cột>` thành tên đọc được; tên gốc vẫn hiện để gửi cho kỹ thuật. */
 export function referenceLabel(reference: string): string {
-	return tableLabel(reference.split(".")[0] ?? reference);
-}
-
-const DIFFERENCE_GROUPS: Record<string, string> = {
-	"left-behind": "Chưa chuyển hết",
-	misplaced: "Nằm sai nơi",
-	"points-back": "Còn nối về nơi cũ",
-	people: "Vai trò và phân công",
-	total: "Tổng số không khớp",
-	leftBehind: "Chưa trả về hết",
-	homeToCenter: "Còn nối sang trung tâm",
-	centerToHome: "Còn nối về giáo viên",
-	notRestored: "Chưa trả lại giá trị cũ",
-	notRemoved: "Chưa gỡ phần đã thêm",
-};
-
-/** Tên phép kiểm dạng `<nhóm>:<bảng hoặc cột>` thành câu đọc được. */
-export function differenceLabel(check: string): string {
-	const [group = "", name = ""] = check.split(":");
-	const known = DIFFERENCE_GROUPS[group];
-	if (!known) return check;
-	const place = TABLE_LABELS[name.split(".")[0] ?? ""];
-	return place ? `${known}: ${place}` : known;
+	return TABLE_LABELS[reference.split(".")[0] ?? ""] ?? "Dữ liệu khác";
 }

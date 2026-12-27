@@ -1,7 +1,8 @@
 import type {
 	OrgMergeAction,
+	OrgMergeDifference,
 	OrgMergeState,
-	OrgMergeUndoReport,
+	OrgMergeUndoCheckResponse,
 } from "@teacher-os/api/org-merge-contracts";
 import {
 	ConfirmActionDialog,
@@ -14,14 +15,21 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { StatusChip } from "@/components/centers/center-ui";
 import { cn } from "@/lib/cn";
-import { checkMergeUndo, runMergeStep, undoMerge } from "@/lib/repos/org-merge";
-import { ProblemPanel } from "./merge-details";
+import {
+	checkMergeUndo,
+	finishMerge,
+	runMergeStep,
+	undoMerge,
+} from "@/lib/repos/org-merge";
+import { Bullets } from "./merge-details";
 import {
 	actionLabel,
 	formatCountdown,
 	mergeWait,
 	phaseView,
+	UNDONE_LIMITS,
 } from "./merge-phase";
+import { ProblemPanel } from "./merge-problem";
 import { UndoDialog } from "./undo-dialog";
 import { type MergeControl, useNow } from "./use-merge-control";
 
@@ -70,19 +78,43 @@ export function MergeCard({
 }) {
 	const { batchId, phase, actions, teacherLocked } = merge;
 	const now = useNow(teacherLocked);
-	const [undoReport, setUndoReport] = useState<OrgMergeUndoReport | null>(null);
+	const [undoCheck, setUndoCheck] = useState<OrgMergeUndoCheckResponse | null>(
+		null,
+	);
 	const [confirming, setConfirming] = useState<"apply" | "cancel" | null>(null);
 	const view = phaseView(phase);
 	const wait = mergeWait(merge, now);
 	const busy = control.running !== null;
 	const problem = control.problem?.batchId === batchId ? control.problem : null;
 
-	const step = async (name: "apply" | "finish" | "cancel") => {
+	const step = async (
+		name: "apply" | "finish" | "cancel",
+		accepted: OrgMergeDifference[] = [],
+	) => {
 		const result = await control.run(`${name}:${batchId}`, batchId, () =>
-			runMergeStep(name, batchId),
+			name === "finish"
+				? finishMerge(batchId, accepted)
+				: runMergeStep(name, batchId),
 		);
 		setConfirming(null);
-		if (!result?.answer) return;
+		if (!result) return;
+		if (!result.answer) {
+			const { problem: found } = result;
+			if (accepted.length > 0 && found.differences) {
+				// Máy chủ chỉ trả các chỗ chưa được xác nhận, trong khi lần sau phải gửi
+				// đủ. Hiện lại cả danh sách để người bấm đọc và xác nhận từ đầu.
+				const returned = new Set(found.differences.map(({ check }) => check));
+				control.showProblem({
+					...found,
+					note: "Số liệu đã đổi sau khi bạn xác nhận nên lời xác nhận đó không được dùng. Đọc lại danh sách mới dưới đây.",
+					differences: [
+						...found.differences,
+						...accepted.filter(({ check }) => !returned.has(check)),
+					],
+				});
+			}
+			return;
+		}
 		const { state } = result.answer;
 		if (state.phase === "merged") {
 			toast.success(
@@ -91,7 +123,10 @@ export function MergeCard({
 					: "Đã gộp xong và mở khóa cho giáo viên.",
 			);
 		} else if (state.phase === "undone") {
-			toast.success("Đã hoàn tác xong và mở khóa cho giáo viên.");
+			toast.success("Đã hoàn tác xong và mở khóa cho giáo viên.", {
+				description:
+					"Nhắc giáo viên tạo lại kết nối ứng dụng AI (MCP) nếu trước đây có dùng.",
+			});
 		} else if (state.phase === "cancelled") {
 			toast.success("Đã hủy lần gộp.");
 		}
@@ -100,13 +135,13 @@ export function MergeCard({
 		const result = await control.run(`undo-check:${batchId}`, batchId, () =>
 			checkMergeUndo(batchId),
 		);
-		setUndoReport(result?.answer ? result.answer.report : null);
+		setUndoCheck(result?.answer ?? null);
 	};
 	const undo = async (checkId: string) => {
 		await control.run(`undo:${batchId}`, batchId, () =>
 			undoMerge(batchId, checkId),
 		);
-		setUndoReport(null);
+		setUndoCheck(null);
 	};
 
 	const press: Record<Exclude<OrgMergeAction, "undo">, () => void> = {
@@ -201,7 +236,24 @@ export function MergeCard({
 				</div>
 			)}
 
-			{problem && <ProblemPanel problem={problem} control={control} />}
+			{UNDONE_LIMITS.phases.has(phase) && (
+				<div className="text-sm" data-testid="undone-limits">
+					<p className="font-medium">Không trở lại như cũ:</p>
+					<Bullets items={UNDONE_LIMITS.items} />
+				</div>
+			)}
+
+			{problem && (
+				<ProblemPanel
+					problem={problem}
+					control={control}
+					onAccept={
+						actions.includes("finish")
+							? (differences) => void step("finish", differences)
+							: undefined
+					}
+				/>
+			)}
 
 			{(shown.length > 0 || waitsToFinish || RECHECK_PHASES.has(phase)) && (
 				<div className="flex flex-wrap gap-2">
@@ -268,12 +320,13 @@ export function MergeCard({
 					onConfirm={() => void step("apply")}
 				/>
 			)}
-			{undoReport && (
+			{undoCheck && (
 				<UndoDialog
 					merge={merge}
-					report={undoReport}
+					report={undoCheck.report}
+					details={undoCheck.details}
 					busy={busy}
-					onClose={() => setUndoReport(null)}
+					onClose={() => setUndoCheck(null)}
 					onRecheck={() => void checkUndo()}
 					onConfirm={(checkId) => void undo(checkId)}
 				/>
@@ -323,12 +376,14 @@ export function ApplyDialog({
 				</li>
 				<li>
 					<strong className="font-medium">
-						Kết nối ứng dụng AI (MCP) bị tắt.
-					</strong>
+						Kết nối ứng dụng AI (MCP) bị tắt hẳn.
+					</strong>{" "}
+					Hoàn tác cũng không bật lại; khi đó giáo viên phải tạo mới.
 				</li>
 			</ul>
 			<p className="text-muted-foreground text-sm">
-				Học viên vẫn học và nộp bài bình thường. Bạn hoàn tác được sau này.
+				Học viên vẫn học và nộp bài bình thường. Bạn hoàn tác được sau này,
+				nhưng lớp và nội dung dùng chung tạo sau khi gộp sẽ ở lại trung tâm.
 			</p>
 		</ConfirmActionDialog>
 	);

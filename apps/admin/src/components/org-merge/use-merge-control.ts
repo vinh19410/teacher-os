@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
+	OrgMergeDifference,
 	OrgMergeDryRun,
+	OrgMergeLateRows,
 	OrgMergeState,
 	OrgMergeStepErrorCode,
-	OrgMergeStepErrorResponse,
 	OrgMergeUndoReport,
 } from "@teacher-os/api/org-merge-contracts";
 import { useEffect, useRef, useState } from "react";
@@ -20,7 +21,10 @@ export interface MergeProblem {
 	batchId: string | null;
 	code: OrgMergeStepErrorCode | null;
 	message: string;
-	differences?: OrgMergeStepErrorResponse["differences"];
+	/** Thêm một câu khi lời xác nhận vừa gửi không còn đúng. */
+	note?: string;
+	differences?: OrgMergeDifference[];
+	lateRows?: OrgMergeLateRows[];
 	mergeReport?: OrgMergeDryRun;
 	undoReport?: OrgMergeUndoReport;
 }
@@ -113,6 +117,7 @@ export function useMergeControl() {
 						: UNKNOWN_NOT_RELOADED
 					: (known?.error ?? refusalMessage(error)),
 				differences: known?.differences,
+				lateRows: known?.lateRows,
 				mergeReport: known?.mergeReport,
 				undoReport: known?.undoReport,
 			};
@@ -134,6 +139,7 @@ export function useMergeControl() {
 		unsure,
 		problem,
 		clearProblem: () => setProblem(null),
+		showProblem: setProblem,
 		reload,
 		run,
 	};

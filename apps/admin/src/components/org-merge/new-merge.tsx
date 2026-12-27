@@ -23,10 +23,11 @@ import {
 import { ApplyDialog } from "./merge-card";
 import {
 	BlockerList,
+	checkboxClass,
 	MergeSummary,
-	ProblemPanel,
 	ReferenceTable,
 } from "./merge-details";
+import { ProblemPanel } from "./merge-problem";
 import { type MergeControl, useNow } from "./use-merge-control";
 
 export interface MergeChoice {
@@ -69,8 +70,6 @@ function StepHeading({
 
 const radioClass =
 	"mt-0.5 size-4 shrink-0 accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
-const checkboxClass =
-	"mt-0.5 size-4 shrink-0 rounded border-input accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
 function SourcePicker({
 	sources,

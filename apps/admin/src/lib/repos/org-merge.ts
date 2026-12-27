@@ -1,8 +1,10 @@
 import { queryOptions } from "@tanstack/react-query";
 import type {
 	OrgMergeAction,
+	OrgMergeDifference,
 	OrgMergeDryRunRequest,
 	OrgMergeDryRunResponse,
+	OrgMergeFinishRequest,
 	OrgMergeListResponse,
 	OrgMergeSourceListResponse,
 	OrgMergeState,
@@ -72,9 +74,25 @@ export const dryRunMerge = (input: OrgMergeDryRunRequest) =>
 	post<OrgMergeDryRunResponse>("dry-run", input);
 
 export const runMergeStep = (
-	step: Extract<OrgMergeAction, "apply" | "finish" | "cancel">,
+	step: Extract<OrgMergeAction, "apply" | "cancel">,
 	batchId: string,
 ) => post<OrgMergeStepResponse>(step, { batchId });
+
+/** `accepted` là đúng những thay đổi người bấm vừa đọc trên màn hình. */
+export const finishMerge = (
+	batchId: string,
+	accepted: readonly OrgMergeDifference[] = [],
+) => {
+	const input: OrgMergeFinishRequest = {
+		batchId,
+		...(accepted.length > 0
+			? {
+					acceptedChanges: accepted.map(({ check, rows }) => ({ check, rows })),
+				}
+			: {}),
+	};
+	return post<OrgMergeStepResponse>("finish", input);
+};
 
 export const checkMergeUndo = (batchId: string) =>
 	post<OrgMergeUndoCheckResponse>("undo-check", { batchId });

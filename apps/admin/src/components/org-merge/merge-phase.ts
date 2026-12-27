@@ -90,6 +90,22 @@ const PHASES: Record<OrgMergePhase, PhaseView> = {
 	},
 };
 
+/**
+ * Những gì hoàn tác không đưa về được. Hiện từ lúc dữ liệu đã trả về và cả sau khi
+ * xong, vì số liệu của lần kiểm tra trước đó không còn trên màn hình.
+ */
+export const UNDONE_LIMITS: {
+	phases: ReadonlySet<OrgMergePhase>;
+	items: string[];
+} = {
+	phases: new Set(["undo-settling", "undo-to-verify", "undone"]),
+	items: [
+		"Kết nối ứng dụng AI (MCP) của giáo viên vẫn tắt. Giáo viên có dùng thì phải tạo kết nối mới.",
+		"Mã QR học phí đã gửi trong thời gian gộp dẫn về tài khoản của trung tâm. Hóa đơn chưa thu đủ cần gửi mã QR mới.",
+		"Lớp và nội dung dùng chung tạo sau khi gộp ở lại trung tâm.",
+	],
+};
+
 export const phaseView = (phase: OrgMergePhase): PhaseView => PHASES[phase];
 
 /** Lần gộp đã khép lại, chỉ còn để xem lại. */

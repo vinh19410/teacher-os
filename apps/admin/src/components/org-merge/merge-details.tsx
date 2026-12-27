@@ -6,12 +6,11 @@ import {
 	type OrgMergeNotices,
 	type OrgMergeUndoReport,
 } from "@teacher-os/api/org-merge-contracts";
-import { Button } from "@teacher-os/ui/components/web-kit/button";
 import type { ReactNode } from "react";
 import {
+	ASK_SUPPORT,
 	BLOCKER_SOLUTIONS,
 	COLLISION_TEXTS,
-	differenceLabel,
 	MAIN_TABLES,
 	NOTICE_TEXTS,
 	PRIVATE_NOTICES,
@@ -19,14 +18,23 @@ import {
 	tableLabel,
 	UNDO_SOLUTIONS,
 } from "./merge-texts";
-import type { MergeControl, MergeProblem } from "./use-merge-control";
 
 const numberFormat = new Intl.NumberFormat("vi-VN");
 export const formatCount = (value: number): string =>
 	numberFormat.format(value);
 
-const isUndoCode = (code: string): code is keyof typeof UNDO_SOLUTIONS =>
-	code in UNDO_SOLUTIONS;
+export const checkboxClass =
+	"mt-0.5 size-4 shrink-0 rounded border-input accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
+
+/** Lý do chưa hoàn tác được có thể là lý do riêng, hoặc một lý do chặn gộp. */
+const REASON_MESSAGES = {
+	...ORG_MERGE_BLOCKER_MESSAGES,
+	...ORG_MERGE_UNDO_MESSAGES,
+};
+const REASON_SOLUTIONS: Record<string, string> = {
+	...BLOCKER_SOLUTIONS,
+	...UNDO_SOLUTIONS,
+};
 
 /** Một việc phải làm: chuyện gì đang vướng, rồi cách giải quyết. */
 function TaskItem({
@@ -86,17 +94,9 @@ export function UndoReasonList({
 			{reasons.map(({ code, count }) => (
 				<TaskItem
 					key={code}
-					message={
-						isUndoCode(code)
-							? ORG_MERGE_UNDO_MESSAGES[code]
-							: ORG_MERGE_BLOCKER_MESSAGES[code as OrgMergeBlockerCode]
-					}
+					message={REASON_MESSAGES[code]}
 					count={count}
-					solution={
-						isUndoCode(code)
-							? UNDO_SOLUTIONS[code]
-							: BLOCKER_SOLUTIONS[code as OrgMergeBlockerCode]
-					}
+					solution={REASON_SOLUTIONS[code] ?? ASK_SUPPORT}
 				/>
 			))}
 		</ul>
@@ -104,14 +104,14 @@ export function UndoReasonList({
 }
 
 /** Bảng số nhỏ, cuộn ngang được trong khung hẹp. */
-function CountTable({
+export function CountTable({
 	caption,
 	headers,
 	rows,
 }: {
 	caption: string;
 	headers: string[];
-	rows: { key: string; name: ReactNode; counts: number[] }[];
+	rows: { key: string; name: ReactNode; counts: (number | string)[] }[];
 }) {
 	return (
 		// biome-ignore lint/a11y/noNoninteractiveTabindex: vùng cuộn ngang phải tới được bằng bàn phím.
@@ -142,7 +142,7 @@ function CountTable({
 									key={headers[index + 1]}
 									className="px-3 py-2 text-right tabular-nums"
 								>
-									{formatCount(value)}
+									{typeof value === "number" ? formatCount(value) : value}
 								</td>
 							))}
 						</tr>
@@ -154,7 +154,7 @@ function CountTable({
 }
 
 /** Tên đọc được kèm tên gốc, vì phần này được gửi cho bộ phận kỹ thuật. */
-function TechnicalName({ label, raw }: { label: string; raw: string }) {
+export function TechnicalName({ label, raw }: { label: string; raw: string }) {
 	return (
 		<>
 			{label}
@@ -210,78 +210,7 @@ export function UndoLinkTable({
 	);
 }
 
-function DifferenceTable({
-	differences,
-}: {
-	differences: NonNullable<MergeProblem["differences"]>;
-}) {
-	return (
-		<CountTable
-			caption="Chỗ lệch khi đối chiếu"
-			headers={["Chỗ lệch", "Số dòng"]}
-			rows={differences.map(({ check, rows }) => ({
-				key: check,
-				name: <TechnicalName label={differenceLabel(check)} raw={check} />,
-				counts: [rows],
-			}))}
-		/>
-	);
-}
-
-/** Lời báo khi một bước chưa xong, kèm mọi thứ cần để xử lý. */
-export function ProblemPanel({
-	problem,
-	control,
-}: {
-	problem: MergeProblem;
-	control: MergeControl;
-}) {
-	const { differences = [], mergeReport, undoReport } = problem;
-	return (
-		<div
-			className="flex flex-col gap-3 rounded-lg border border-warn/50 bg-warn-soft px-4 py-3 text-sm"
-			data-testid="merge-problem"
-		>
-			<p role="alert" className="font-medium">
-				{problem.message}
-			</p>
-			{control.unsure && (
-				<Button
-					variant="outline"
-					size="sm"
-					className="self-start"
-					disabled={control.query.isFetching}
-					onClick={() => void control.reload()}
-				>
-					{control.query.isFetching ? "Đang tải lại…" : "Tải lại trạng thái"}
-				</Button>
-			)}
-			{mergeReport && (
-				<>
-					<BlockerList blockers={mergeReport.blockers} />
-					<ReferenceTable report={mergeReport} />
-				</>
-			)}
-			{undoReport && (
-				<>
-					<UndoReasonList reasons={undoReport.reasons} />
-					<UndoLinkTable links={undoReport.links} />
-				</>
-			)}
-			{differences.length > 0 && (
-				<>
-					<p>
-						Gửi bảng này cho bộ phận kỹ thuật. Sau khi họ sửa xong, bấm Hoàn tất
-						để đối chiếu lại.
-					</p>
-					<DifferenceTable differences={differences} />
-				</>
-			)}
-		</div>
-	);
-}
-
-function Bullets({ items }: { items: string[] }) {
+export function Bullets({ items }: { items: string[] }) {
 	return (
 		<ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm">
 			{items.map((item) => (
