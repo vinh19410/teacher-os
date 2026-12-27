@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { CheckList } from "@/components/ui/check-list";
 import { Modal } from "@/components/ui/modal";
 import { useData } from "@/lib/data-store";
+import { holdReauth } from "@/lib/reauth";
 import {
 	classTeachersErrorMessage,
 	classTeachersQueryKey,
@@ -199,6 +200,22 @@ function ClassSetupFollowUp({
 		window.addEventListener("beforeunload", onBeforeUnload);
 		return () => window.removeEventListener("beforeunload", onBeforeUnload);
 	}, [busy]);
+	/** Phiên hết hạn giữa chừng: không lượt gửi nào sau đó được nhận nữa. */
+	const expiredRef = useRef(false);
+	const [expired, setExpired] = useState(false);
+	/** Sang trang đăng nhập, rồi về trang của lớp vừa tạo. */
+	const signInRef = useRef<() => void>(() => undefined);
+	useEffect(() => {
+		const signIn = holdReauth(
+			`/classes/${encodeURIComponent(created.id)}`,
+			() => {
+				expiredRef.current = true;
+				setExpired(true);
+			},
+		);
+		signInRef.current = signIn;
+		return signIn;
+	}, [created.id]);
 	/** Người dùng đã rời trang giữa chừng: dừng lại đúng như câu đã báo. */
 	const leftPageRef = useRef(false);
 	useEffect(() => {
@@ -267,6 +284,10 @@ function ClassSetupFollowUp({
 	async function enrollStudents(ids: readonly string[]): Promise<boolean> {
 		if (total === 0) return true;
 		let left = [...ids];
+		if (expiredRef.current) {
+			setStudents({ state: "failed", left });
+			return false;
+		}
 		setStudents({ state: "running", left });
 		let error: string | undefined;
 		let answerLost = false;
@@ -294,10 +315,13 @@ function ClassSetupFollowUp({
 				error =
 					"Máy chủ chưa phản hồi. Kiểm tra mạng rồi thử lại; ai đã ở trong lớp sẽ không bị thêm lần nữa.";
 			} else {
+				if (expiredRef.current) break;
 				error = kernelFailureMessage(result.error);
-				// Phiên đã hết: mọi lượt sau cũng bị từ chối.
-				if (result.kind === "definite-failure" && result.status === 401) break;
 			}
+		}
+		if (expiredRef.current) {
+			setStudents({ state: "failed", left });
+			return false;
 		}
 		const refreshed = await refresh();
 		if (refreshed) {
@@ -360,6 +384,31 @@ function ClassSetupFollowUp({
 					? `${added}. Chưa rõ kết quả của ${students.left.length} học viên: ${leftNames}`
 					: `${added}. Chưa thêm được ${students.left.length} học viên: ${leftNames}`;
 
+	if (expired && !busy) {
+		const missing = [
+			teachers.state === "failed" && "chưa gán được giáo viên",
+			students.left.length > 0 &&
+				`còn ${students.left.length} học viên chưa thêm`,
+		].filter(Boolean);
+		return (
+			<Modal
+				open
+				onClose={() => signInRef.current()}
+				title={`Đã tạo lớp ${created.name}`}
+			>
+				<p role="alert" className="text-sm">
+					{missing.length > 0
+						? `Phiên đã hết hạn. Đăng nhập lại; ${missing.join(", ")}.`
+						: "Phiên đã hết hạn. Đăng nhập lại để mở trang lớp."}
+				</p>
+				<div className="flex justify-end border-t pt-4">
+					<Button size="sm" onClick={() => signInRef.current()}>
+						Đăng nhập lại
+					</Button>
+				</div>
+			</Modal>
+		);
+	}
 	return (
 		<Modal
 			open

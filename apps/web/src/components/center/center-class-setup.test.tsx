@@ -20,6 +20,7 @@ import {
 	renderWithKernel,
 	snapshotFixture,
 	startKernelServer,
+	storedClassRow,
 	studentRow,
 } from "@/test/kernel-harness";
 import { resetRouterState, routerState } from "@/test/router-mock";
@@ -33,9 +34,19 @@ const toast = vi.hoisted(() => ({
 	warning: vi.fn(),
 }));
 vi.mock("sonner", () => ({ toast }));
+const signOut = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/lib/auth-client", async (original) => {
+	const actual = await original<typeof import("@/lib/auth-client")>();
+	return {
+		...actual,
+		authClient: { ...actual.authClient, signOut, clearSessionCache: vi.fn() },
+	};
+});
 
 import { useBlocker } from "@tanstack/react-router";
 import { useState } from "react";
+import { toPortalReturnUrl } from "@/lib/kernel-load-state";
+import { resetReauthForTests } from "@/lib/reauth";
 import { CenterClassSetup } from "./center-class-setup";
 
 function Page() {
@@ -127,8 +138,24 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
+	resetReauthForTests();
 	vi.unstubAllGlobals();
 });
+
+/** Trang có đang hỏi lại trước khi bị đóng hay không. */
+function asksBeforeUnload() {
+	const event = new Event("beforeunload", { cancelable: true });
+	window.dispatchEvent(event);
+	return event.defaultPrevented;
+}
+
+/** Ghi lại địa chỉ mà trang chuyển tới; jsdom không chuyển trang thật. */
+function recordRedirect() {
+	const assign = vi.fn();
+	const { pathname, search, hash, origin, href } = window.location;
+	vi.stubGlobal("location", { pathname, search, hash, origin, href, assign });
+	return assign;
+}
 
 describe("Lập lớp của chủ trung tâm", () => {
 	it("creates the class, assigns its teachers, adds its students and opens it", async () => {
@@ -238,12 +265,7 @@ describe("Lập lớp của chủ trung tâm", () => {
 		expect(await screen.findByText("Đã thêm 8/25")).toBeTruthy();
 		const loadsBefore = server.snapshotLoads;
 
-		const leaving = () => {
-			const event = new Event("beforeunload", { cancelable: true });
-			window.dispatchEvent(event);
-			return event.defaultPrevented;
-		};
-		expect(leaving()).toBe(true);
+		expect(asksBeforeUnload()).toBe(true);
 		const blocker = () =>
 			vi.mocked(useBlocker).mock.lastCall?.[0] as unknown as {
 				disabled: boolean;
@@ -266,7 +288,7 @@ describe("Lập lớp của chủ trung tâm", () => {
 		expect(server.snapshotLoads).toBe(loadsBefore + 1);
 		// Trang lớp tự mở ngay khi xong nên không được hỏi lại.
 		expect(await go("/classes/c-new")).toBe(false);
-		await waitFor(() => expect(leaving()).toBe(false));
+		await waitFor(() => expect(asksBeforeUnload()).toBe(false));
 	});
 
 	it("trusts what the server has, not the answers that got lost", async () => {
@@ -321,6 +343,47 @@ describe("Lập lớp của chủ trung tâm", () => {
 		expect(routerState.navigate).not.toHaveBeenCalled();
 	});
 
+	it("says how many students are left when the session ends, and signs in back to the class", async () => {
+		const assign = recordRedirect();
+		const server = serve((path, current, body) => {
+			if (!path.endsWith("/enroll")) return undefined;
+			if ((body as { studentId: string }).studentId === "s-2") {
+				return { status: 401, body: {} };
+			}
+			enroll(current, body);
+			return { status: 201, body: { id: "e" } };
+		});
+		await fillAndSubmit();
+		expect((await screen.findByRole("alert")).textContent).toBe(
+			"Phiên đã hết hạn. Đăng nhập lại; còn 1 học viên chưa thêm.",
+		);
+		// Chỉ có lượt mở trang và lượt sau khi tạo lớp: không tải lại bằng phiên đã
+		// hết. Việc rời trang cũng không còn bị chặn.
+		expect(server.snapshotLoads).toBe(2);
+		expect(asksBeforeUnload()).toBe(false);
+		expect(assign).not.toHaveBeenCalled();
+		fireEvent.click(
+			within(dialog()).getByRole("button", { name: "Đăng nhập lại" }),
+		);
+		await waitFor(() =>
+			expect(assign).toHaveBeenCalledExactlyOnceWith(
+				`/login?returnUrl=${encodeURIComponent(toPortalReturnUrl("/classes/c-new"))}`,
+			),
+		);
+	});
+
+	it("does not try the students after the session ended on the teachers", async () => {
+		recordRedirect();
+		const server = serve((path) =>
+			path.endsWith("/teachers") ? { status: 401, body: {} } : undefined,
+		);
+		await fillAndSubmit();
+		expect((await screen.findByRole("alert")).textContent).toBe(
+			"Phiên đã hết hạn. Đăng nhập lại; chưa gán được giáo viên, còn 2 học viên chưa thêm.",
+		);
+		expect(writes(server).filter((p) => p.endsWith("/enroll"))).toEqual([]);
+	});
+
 	it("does not pull the owner back when the teachers are saved after they left", async () => {
 		let release: () => void = () => undefined;
 		const paused = new Promise<void>((resolve) => {
@@ -344,12 +407,12 @@ describe("Lập lớp của chủ trung tâm", () => {
 
 	it("finds the class it made when the answer to the first step is lost", async () => {
 		let stored = true;
-		const server = serve((path, current) => {
+		const server = serve((path, current, body) => {
 			if (path !== "/api/classes") return undefined;
 			if (stored) {
 				current.snapshot = {
 					...current.snapshot,
-					classes: [classRow({ id: "c-new", name: "Writing tối" })],
+					classes: [storedClassRow("c-new", body)],
 				};
 			}
 			return { status: 502, body: {} };
@@ -372,5 +435,71 @@ describe("Lập lớp của chủ trung tâm", () => {
 		);
 		expect(await within(dialog()).findByText(/Lớp chưa được tạo/)).toBeTruthy();
 		expect(writes(server)).toEqual(["/api/classes"]);
+	});
+
+	it("asks before adding anyone to a class of the same name that it may not have made", async () => {
+		// Lượt gửi bị rớt; đúng lúc đó một tab khác tạo lớp cùng tên, khác lịch.
+		const server = serve((path, current, body) => {
+			if (path !== "/api/classes") return undefined;
+			current.snapshot = {
+				...current.snapshot,
+				classes: [
+					{
+						...storedClassRow("c-new", body),
+						schedule: JSON.stringify({
+							days: [3],
+							start: "08:00",
+							end: "09:30",
+						}),
+					},
+				],
+			};
+			return { status: 502, body: {} };
+		});
+		await fillAndSubmit();
+		fireEvent.click(
+			await within(dialog()).findByRole("button", { name: /Tải lại/ }),
+		);
+		const question = await within(dialog()).findByText(/chưa chắc là lớp/);
+		expect(dialog().textContent).toContain("T5 · 08:00–09:30");
+		expect(document.activeElement?.contains(question)).toBe(true);
+		const create = within(dialog()).getByRole("button", { name: "Tạo lớp" });
+		expect((create as HTMLButtonElement).disabled).toBe(true);
+		expect(writes(server)).toEqual(["/api/classes"]);
+
+		fireEvent.click(
+			within(dialog()).getByRole("button", {
+				name: "Không phải, tạo lớp mới",
+			}),
+		);
+		expect(within(dialog()).getByText(/Lớp chưa được tạo/)).toBeTruthy();
+		expect(writes(server)).toEqual(["/api/classes"]);
+
+		// Lớp của tab kia nay đã biết; gửi lại thì chỉ lớp mới được nhận.
+		server.onWrite = async (req, current) => {
+			if (req.path !== "/api/classes") return { status: 201, body: {} };
+			current.snapshot = {
+				...current.snapshot,
+				classes: [
+					...current.snapshot.classes,
+					{ ...storedClassRow("c-2", req.body), mode: "Offline" },
+				],
+			};
+			return { status: 502, body: {} };
+		};
+		await waitFor(() => expect(document.activeElement).toBe(create));
+		fireEvent.click(create);
+		fireEvent.click(
+			await within(dialog()).findByRole("button", { name: /Tải lại/ }),
+		);
+		fireEvent.click(
+			await within(dialog()).findByRole("button", { name: /Đúng là lớp này/ }),
+		);
+		await waitFor(() =>
+			expect(writes(server)).toContain("/api/classes/c-2/enroll"),
+		);
+		expect(
+			writes(server).filter((path) => path.startsWith("/api/classes/c-new")),
+		).toEqual([]);
 	});
 });

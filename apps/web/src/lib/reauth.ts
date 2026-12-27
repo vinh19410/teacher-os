@@ -2,11 +2,33 @@ import { authClient } from "@/lib/auth-client";
 import { toPortalReturnUrl, validateReturnUrl } from "@/lib/kernel-load-state";
 
 const REAUTH_SIGNOUT_TIMEOUT_MS = 2_000;
+/** Còn ở lại trang sau chừng này tức là người dùng đã từ chối rời trang. */
+const REAUTH_REFUSED_AFTER_MS = 3_000;
 
 let started = false;
 let reauthEpoch = 0;
 let activeTimer: ReturnType<typeof setTimeout> | undefined;
 const cacheClearers = new Set<() => void>();
+let holder: { path: string; notify: () => void; wait: Promise<void> } | null =
+	null;
+
+/**
+ * Trang đang làm dở việc nhiều bước tự báo phiên hết hạn: `notify` được gọi
+ * ngay, còn việc sang trang đăng nhập đợi tới khi gọi hàm trả về. Đăng nhập xong
+ * thì về `path` thay vì trang đang mở.
+ */
+export function holdReauth(path: string, notify: () => void): () => void {
+	let release: () => void = () => undefined;
+	const wait = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const mine = { path, notify, wait };
+	holder = mine;
+	return () => {
+		if (holder === mine) holder = null;
+		release();
+	};
+}
 
 export function registerReauthCacheClearer(clear: () => void): () => void {
 	cacheClearers.add(clear);
@@ -58,7 +80,10 @@ export function reauth(): void {
 	started = true;
 	const epoch = reauthEpoch;
 	authClient.clearSessionCache?.();
-	const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+	const held = holder;
+	const current =
+		held?.path ??
+		`${window.location.pathname}${window.location.search}${window.location.hash}`;
 	const returnUrl = toPortalReturnUrl(validateReturnUrl(current));
 	const targetUrl = `/login?returnUrl=${encodeURIComponent(returnUrl)}`;
 
@@ -70,6 +95,8 @@ export function reauth(): void {
 	} catch {
 		signOutPromise = Promise.resolve();
 	}
+
+	held?.notify();
 
 	void (async () => {
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -87,6 +114,7 @@ export function reauth(): void {
 				if (activeTimer === timer) activeTimer = undefined;
 			}
 		}
+		await held?.wait;
 		if (epoch !== reauthEpoch || typeof window === "undefined") return;
 		for (const clear of cacheClearers) {
 			try {
@@ -96,5 +124,11 @@ export function reauth(): void {
 			}
 		}
 		window.location.assign(targetUrl);
+		// Người dùng có thể chọn ở lại khi trang hỏi trước lúc rời đi: lần 401 kế
+		// tiếp phải đưa được họ sang trang đăng nhập.
+		activeTimer = setTimeout(() => {
+			started = false;
+			activeTimer = undefined;
+		}, REAUTH_REFUSED_AFTER_MS);
 	})();
 }

@@ -2,6 +2,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 import {
 	type ClassType,
 	classTypeUsesBand,
+	type KernelClassRow,
 	type KernelSnapshot,
 	normalizeClassLevel,
 } from "@teacher-os/api/contracts";
@@ -48,6 +49,11 @@ import {
 	sessionsFromTemplate,
 	skillsFromTemplate,
 } from "./class-form-helpers";
+import {
+	type ClassCreateAttempt,
+	CreatedClassCheck,
+	findCreatedClass,
+} from "./created-class-check";
 import { KernelSubmitNotice } from "./kernel-submit-notice";
 import { ScheduleConflictBanner } from "./schedule-conflict-banner";
 
@@ -99,18 +105,22 @@ export function AddClassModal({
 	const queryClient = useContext(QueryClientContext);
 	/** Lượt tạo vừa gửi, để nhận ra lớp mới khi câu trả lời bị mất. */
 	const attemptRef = useRef<{
-		name: string;
+		payload: ClassCreateAttempt;
 		knownIds: ReadonlySet<string>;
 		id?: string;
 	} | null>(null);
-	const snapshotClasses = () =>
-		queryClient?.getQueryData<KernelSnapshot>(kernelQueryKey)?.classes ?? [];
+	const submitRef = useRef<HTMLButtonElement>(null);
+	/** Các lớp trùng tên mà chưa chắc là lớp vừa tạo, đang chờ người dùng xác nhận. */
+	const [unsure, setUnsure] = useState<KernelClassRow[]>([]);
+	const snapshotNow = () =>
+		queryClient?.getQueryData<KernelSnapshot>(kernelQueryKey);
 
 	useEffect(() => {
 		setStartTimeInvalid(false);
 		setEndTimeInvalid(false);
 		setStartDateInvalid(false);
 		if (!open) {
+			setUnsure([]);
 			setShowFieldErrors(false);
 			return;
 		}
@@ -248,7 +258,7 @@ export function AddClassModal({
 
 	async function submit(e: FormEvent) {
 		e.preventDefault();
-		if (saving) return;
+		if (saving || unsure.length > 0) return;
 		const fieldErrors = collectFieldErrors();
 		if (Object.keys(fieldErrors).length > 0) {
 			setShowFieldErrors(true);
@@ -260,55 +270,69 @@ export function AddClassModal({
 		const parsedTotal =
 			templateId.trim() !== "" ? Number.parseInt(total, 10) : 12;
 		const parsedFee = parseVndAmount(fee);
-		attemptRef.current = {
+		const payload = {
 			name: name.trim(),
-			knownIds: new Set(snapshotClasses().map((cls) => cls.id)),
+			type: classType,
+			level: normalizeClassLevel(classType, level),
+			skills: classType === "ielts" ? skills : [],
+			mode,
+			templateId,
+			schedule: { days, start: startTime, end: endTime },
+			sessionsTotal: parsedTotal,
+			startDate: startDate.trim(),
+			tuitionFee: fee.trim() === "" ? null : parsedFee,
+		};
+		attemptRef.current = {
+			payload,
+			knownIds: new Set(snapshotNow()?.classes.map((cls) => cls.id)),
 		};
 		const result = await run({
 			type: "add-class",
 			payload: {
-				name: name.trim(),
-				type: classType,
-				level: normalizeClassLevel(classType, level),
-				skills: classType === "ielts" ? skills : [],
-				mode,
-				templateId,
+				...payload,
 				schedulingMode: templateId.trim() !== "" ? "auto" : "manual",
-				schedule: { days, start: startTime, end: endTime },
-				sessionsTotal: parsedTotal,
-				startDate: startDate.trim(),
-				tuitionFee: fee.trim() === "" ? null : parsedFee,
 			},
 		});
 		if (result?.kind === "refreshed" || result?.kind === "committed") {
 			attemptRef.current.id = result.id;
 		}
-		if (result?.kind === "refreshed") finish();
+		if (result?.kind !== "refreshed") return;
+		if (attemptRef.current.id || !onCreated) finish(attemptRef.current.id);
+		else finishWhenFound();
 	}
 
-	function finish() {
-		const attempt = attemptRef.current;
-		if (onCreated && attempt) {
-			const id =
-				attempt.id ??
-				snapshotClasses().find(
-					(cls) => !attempt.knownIds.has(cls.id) && cls.name === attempt.name,
-				)?.id;
-			if (!id) {
-				setError("Lớp chưa được tạo. Hãy bấm “Tạo lớp” lần nữa.");
-				return;
-			}
-			resetForm();
-			onClose();
-			onCreated({ id, name: attempt.name });
+	/** `id` trống: nơi gọi không cần biết lớp nào vừa được tạo. */
+	function finish(id: string | undefined) {
+		const createdName = attemptRef.current?.payload.name;
+		if (onCreated && (!id || !createdName)) {
+			setError("Lớp chưa được tạo. Hãy bấm “Tạo lớp” lần nữa.");
 			return;
 		}
+		setUnsure([]);
 		resetForm();
 		onClose();
+		if (id && createdName) onCreated?.({ id, name: createdName });
 	}
 
 	async function reconcileAndFinish() {
-		if (await reconcile()) finish();
+		if (await reconcile()) finishWhenFound();
+	}
+
+	/** Dữ liệu vừa tải lại xong: tìm lớp vừa tạo trong đó, chưa chắc thì hỏi. */
+	function finishWhenFound() {
+		const attempt = attemptRef.current;
+		const snapshot = snapshotNow();
+		if (!attempt || attempt.id || !snapshot) {
+			finish(attempt?.id);
+			return;
+		}
+		const { match, candidates } = findCreatedClass(
+			snapshot,
+			attempt.payload,
+			attempt.knownIds,
+		);
+		if (!match && candidates.length > 0) setUnsure(candidates);
+		else finish(match?.id);
 	}
 
 	const visibleErrors = showFieldErrors ? collectFieldErrors() : {};
@@ -460,6 +484,17 @@ export function AddClassModal({
 							disabled={saving}
 						/>
 					)}
+					{unsure.length > 0 && (
+						<CreatedClassCheck
+							candidates={unsure}
+							onPick={(cls) => finish(cls.id)}
+							onNone={() => {
+								setUnsure([]);
+								requestAnimationFrame(() => submitRef.current?.focus());
+								setError("Lớp chưa được tạo. Hãy bấm “Tạo lớp” lần nữa.");
+							}}
+						/>
+					)}
 				</div>
 				<div className="flex justify-end gap-2 border-border border-t border-solid pt-4">
 					<Button
@@ -470,7 +505,12 @@ export function AddClassModal({
 					>
 						Hủy
 					</Button>
-					<Button type="submit" size="sm" disabled={saving || submitBlocked}>
+					<Button
+						ref={submitRef}
+						type="submit"
+						size="sm"
+						disabled={saving || submitBlocked || unsure.length > 0}
+					>
 						Tạo lớp
 					</Button>
 				</div>

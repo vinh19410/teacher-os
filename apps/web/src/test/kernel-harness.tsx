@@ -80,6 +80,23 @@ export function classRow(overrides: Partial<Row<"classes">> = {}) {
 	} as Row<"classes">;
 }
 
+/** Lớp như máy chủ lưu lại từ thân của lượt `POST /api/classes`. */
+export function storedClassRow(id: string, body: unknown) {
+	const input = body as {
+		templateId: string;
+		schedule: unknown;
+		sessionsTotal: number;
+	} & Partial<Row<"classes">>;
+	const { templateId, schedule, ...rest } = input;
+	return classRow({
+		...rest,
+		id,
+		syllabusId: templateId ? `copy-of-${templateId}` : null,
+		schedule: JSON.stringify(schedule),
+		sessionsTotal: templateId ? input.sessionsTotal : 0,
+	});
+}
+
 export function enrollmentRow(overrides: Partial<Row<"enrollments">> = {}) {
 	return {
 		id: "en-1",
