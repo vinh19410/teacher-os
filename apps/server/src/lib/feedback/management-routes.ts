@@ -5,6 +5,7 @@ import {
 	centerFeedbackRuleCreateSchema,
 	centerFeedbackRuleUpdateSchema,
 } from "@teacher-os/api/center-feedback-contracts";
+import { ORG_MERGE_DELETE_REFUSED_ERROR } from "@teacher-os/api/contracts";
 import {
 	type AdminFeedbackDispatchView,
 	type AdminFeedbackFormListItem,
@@ -68,6 +69,7 @@ import {
 	isNull,
 	lte,
 	ne,
+	not,
 	or,
 	type SQL,
 	sql,
@@ -78,6 +80,8 @@ import { z } from "zod";
 import type { Db } from "../../app";
 import { isListedStudentSql } from "../students/listed-students";
 import {
+	deletesMergedQuestions,
+	deletesMergedRows,
 	type FeedbackActor,
 	type FeedbackScope,
 	managedForm,
@@ -815,13 +819,17 @@ export function feedbackManagementRoutes(deps: FeedbackManagementDeps) {
 
 		const now = getNow();
 		const nextVersion = parsed.data.expectedVersion + 1;
+		const isRefused = deletesMergedQuestions(
+			scope,
+			parsed.data.questions.map((q) => q.id),
+		);
 
 		const stmts: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
 			db
 				.update(feedbackForm)
 				.set({
 					orgId: parsed.data.orgId,
-					title: sql`CASE WHEN ${feedbackForm.version} = ${parsed.data.expectedVersion} THEN ${parsed.data.title} ELSE NULL END`,
+					title: sql`CASE WHEN ${feedbackForm.version} = ${parsed.data.expectedVersion} AND NOT ${isRefused} THEN ${parsed.data.title} ELSE NULL END`,
 					description: parsed.data.description,
 					allowSkip: parsed.data.allowSkip,
 					version: nextVersion,
@@ -844,7 +852,10 @@ export function feedbackManagementRoutes(deps: FeedbackManagementDeps) {
 		} catch (err) {
 			if (isConstraintError(err)) {
 				const [after] = await db
-					.select({ version: feedbackForm.version })
+					.select({
+						version: feedbackForm.version,
+						isRefused: sql<number>`${isRefused}`,
+					})
 					.from(feedbackForm)
 					.where(managedForm(scope, formId))
 					.limit(1);
@@ -856,6 +867,9 @@ export function feedbackManagementRoutes(deps: FeedbackManagementDeps) {
 						},
 						404,
 					);
+				}
+				if (after.isRefused) {
+					return c.json(ORG_MERGE_DELETE_REFUSED_ERROR, 409);
 				}
 				if (
 					after.version === parsed.data.expectedVersion &&
@@ -1061,13 +1075,16 @@ export function feedbackManagementRoutes(deps: FeedbackManagementDeps) {
 					managedForm(scope, formId),
 					sql`NOT EXISTS (SELECT 1 FROM ${feedbackDispatch} WHERE ${feedbackDispatch.formId} = ${formId})`,
 					sql`NOT EXISTS (SELECT 1 FROM ${feedbackResponse} WHERE ${feedbackResponse.formId} = ${formId})`,
+					not(deletesMergedRows(scope, "form")),
 				),
 			)
 			.returning({ id: feedbackForm.id });
 
 		if (deleted.length === 0) {
 			const [stillExists] = await db
-				.select({ id: feedbackForm.id })
+				.select({
+					isInUse: sql<number>`(EXISTS (SELECT 1 FROM ${feedbackDispatch} WHERE ${feedbackDispatch.formId} = ${formId}) OR EXISTS (SELECT 1 FROM ${feedbackResponse} WHERE ${feedbackResponse.formId} = ${formId}))`,
+				})
 				.from(feedbackForm)
 				.where(managedForm(scope, formId))
 				.limit(1);
@@ -1079,6 +1096,9 @@ export function feedbackManagementRoutes(deps: FeedbackManagementDeps) {
 					},
 					404,
 				);
+			}
+			if (!stillExists.isInUse) {
+				return c.json(ORG_MERGE_DELETE_REFUSED_ERROR, 409);
 			}
 			return c.json(
 				{
@@ -1816,23 +1836,28 @@ export function feedbackManagementRoutes(deps: FeedbackManagementDeps) {
 		const { scope } = c.get("feedback");
 		const ruleId = c.req.param("ruleId");
 		const db = withDb();
+		const managedRule = and(
+			eq(feedbackTriggerRule.id, ruleId),
+			scope.visible(feedbackTriggerRule.orgId),
+			inArray(
+				feedbackTriggerRule.formId,
+				db
+					.select({ id: feedbackForm.id })
+					.from(feedbackForm)
+					.where(scope.visible(feedbackForm.orgId)),
+			),
+		);
 		const deleted = await db
 			.delete(feedbackTriggerRule)
-			.where(
-				and(
-					eq(feedbackTriggerRule.id, ruleId),
-					scope.visible(feedbackTriggerRule.orgId),
-					inArray(
-						feedbackTriggerRule.formId,
-						db
-							.select({ id: feedbackForm.id })
-							.from(feedbackForm)
-							.where(scope.visible(feedbackForm.orgId)),
-					),
-				),
-			)
+			.where(and(managedRule, not(deletesMergedRows(scope, "rule"))))
 			.returning({ id: feedbackTriggerRule.id });
 		if (deleted.length === 0) {
+			const [refused] = await db
+				.select({ id: feedbackTriggerRule.id })
+				.from(feedbackTriggerRule)
+				.where(managedRule)
+				.limit(1);
+			if (refused) return c.json(ORG_MERGE_DELETE_REFUSED_ERROR, 409);
 			return c.json(
 				{
 					error: "Không tìm thấy quy tắc tự động.",

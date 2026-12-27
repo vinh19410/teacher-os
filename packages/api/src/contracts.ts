@@ -2993,6 +2993,16 @@ export const ORG_MERGE_UNVERIFIED_ERROR = {
 } as const;
 
 /**
+ * Lỗi 409 cùng mã khi super admin xóa dữ liệu của một nơi như vậy: dòng đã xóa không
+ * tạo lại được, nên lần gộp hay hoàn tác đó sẽ không bao giờ đối chiếu xong.
+ */
+export const ORG_MERGE_DELETE_REFUSED_ERROR = {
+	code: ORG_MERGE_UNVERIFIED_ERROR.code,
+	error:
+		"Dữ liệu của tổ chức này vừa được gộp hoặc hoàn tác và đang chờ đối chiếu nên chưa xóa được. Hãy thử lại sau khi đối chiếu xong.",
+} as const;
+
+/**
  * Issue #450 — record a manual tuition receipt (partial or full) on the
  * debts ledger. `clientRequestId` is the idempotency key: the dialog
  * generates it once per opening and the server stores it as
