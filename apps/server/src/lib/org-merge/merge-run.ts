@@ -1,6 +1,6 @@
 import type { OrgMergeDryRun } from "@teacher-os/api/org-merge-contracts";
 import { membership } from "@teacher-os/db/schema/membership";
-import { orgMergeBatch, userWriteLock } from "@teacher-os/db/schema/org-merge";
+import { orgMergeBatch } from "@teacher-os/db/schema/org-merge";
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../../app";
 import { ensureDefaultCourseCatalog } from "../course-catalog";
@@ -10,6 +10,7 @@ import type { MergeEnvironment } from "./blockers";
 import { dryRunOrgMerge } from "./dry-run";
 import {
 	type MergeBatch,
+	NO_CHECK,
 	optionsJson,
 	planOf,
 	readMergeBatch,
@@ -18,6 +19,7 @@ import {
 import { buildApplyStatements, buildSweepStatements } from "./merge-statements";
 import type { MergeScope } from "./rules";
 import { type MergeVerification, verifyMerged } from "./verify";
+import { unlockStatement } from "./write-lock-steps";
 
 /**
  * Phiên của giáo viên nhớ trung tâm và vai trò cũ tối đa 300 giây. Chờ lâu hơn
@@ -40,8 +42,8 @@ export type MergeFailure =
 type Outcome<T> = ({ ok: true } & T) | MergeFailure;
 
 /**
- * Bước 1: kiểm điều kiện, lập lô và khóa ghi giáo viên. Sau bước này các yêu cầu
- * đang dở của giáo viên có thời gian chạy xong trước khi dữ liệu được chuyển.
+ * Bước 1: kiểm điều kiện và lập lô, chưa khóa ai. Lô giữ lại các con số vừa xem;
+ * bước chuyển chỉ chạy khi đếm lại vẫn ra đúng như vậy.
  */
 export async function planOrgMerge(
 	db: Db,
@@ -72,6 +74,16 @@ export async function planOrgMerge(
 		{
 			purpose: "write",
 			table: "org_merge_batch",
+			query: db
+				.update(orgMergeBatch)
+				.set({ status: "cancelled", ...NO_CHECK })
+				.where(
+					sql`source_org_id = ${scope.sourceOrgId} AND status = 'planned' AND NOT EXISTS (SELECT 1 FROM user_write_lock l WHERE l.batch_id = org_merge_batch.id)`,
+				),
+		},
+		{
+			purpose: "write",
+			table: "org_merge_batch",
 			query: db.insert(orgMergeBatch).values({
 				id: batchId,
 				sourceOrgId: scope.sourceOrgId,
@@ -80,16 +92,21 @@ export async function planOrgMerge(
 				optionsJson: optionsJson(scope),
 				createdBy: adminUserId,
 				createdAt: environment.now,
+				checkId: crypto.randomUUID(),
+				checkedAt: environment.now,
+				checkJson: JSON.stringify(report),
 			}),
 		},
-		lockTeacher(db, batchId, teacher.userId, adminUserId, environment.now),
 	]);
 	return result === "done"
 		? { ok: true, batchId, report }
 		: { ok: false, reason: "changed" };
 }
 
-/** Bước 2: chuyển dữ liệu trong một lô. Chạy lại trên lô đã chuyển thì không làm gì. */
+/**
+ * Bước 2, khi giáo viên đã bị khóa ghi: chuyển dữ liệu trong một lô. Chạy lại trên
+ * lô đã chuyển thì không làm gì.
+ */
 export async function applyOrgMerge(
 	db: Db,
 	batchId: string,
@@ -106,6 +123,9 @@ export async function applyOrgMerge(
 		ownBatchId: batchId,
 	});
 	if (!report.ready) return { ok: false, reason: "blocked", report };
+	if (JSON.stringify(report) !== batch.checkJson) {
+		return { ok: false, reason: "changed" };
+	}
 	const plan = await planOf(db, batch, environment.now);
 	const result = await runMergeStatements(db, buildApplyStatements(db, plan));
 	return result === "done"
@@ -146,9 +166,13 @@ export async function finishOrgMerge(
 					),
 				),
 		},
-		unlockTeacher(db, batchId),
+		unlockStatement(db, batchId, "verified"),
 	]);
-	return { ok: true, verification };
+	// Trong lúc đối chiếu, một yêu cầu khác có thể đã bắt đầu hoàn tác.
+	const after = await readMergeBatch(db, batchId);
+	return after?.status === "verified"
+		? { ok: true, verification }
+		: { ok: false, reason: "changed" };
 }
 
 /** Bỏ một lô chưa chuyển gì. */
@@ -159,7 +183,6 @@ export async function cancelOrgMerge(
 	const batch = await readMergeBatch(db, batchId);
 	if (!batch) return { ok: false, reason: "not-found" };
 	if (batch.status !== "planned") return wrongStatus(batch);
-	const cancelled = sql`EXISTS (SELECT 1 FROM org_merge_batch b WHERE b.id = ${batchId} AND b.status = 'cancelled')`;
 	await runMergeStatements(db, [
 		{
 			purpose: "write",
@@ -174,13 +197,7 @@ export async function cancelOrgMerge(
 					),
 				),
 		},
-		{
-			purpose: "write",
-			table: "user_write_lock",
-			query: db
-				.delete(userWriteLock)
-				.where(and(eq(userWriteLock.batchId, batchId), cancelled)),
-		},
+		unlockStatement(db, batchId, "cancelled"),
 	]);
 	const after = await readMergeBatch(db, batchId);
 	return after?.status === "cancelled"
@@ -193,27 +210,3 @@ export const wrongStatus = (batch: MergeBatch): MergeFailure => ({
 	reason: "wrong-status",
 	status: batch.status,
 });
-
-export function lockTeacher(
-	db: Db,
-	batchId: string,
-	userId: string,
-	lockedBy: string,
-	now: Date,
-) {
-	return {
-		purpose: "write",
-		table: "user_write_lock",
-		query: db
-			.insert(userWriteLock)
-			.values({ userId, batchId, lockedBy, lockedAt: now }),
-	} as const;
-}
-
-export function unlockTeacher(db: Db, batchId: string) {
-	return {
-		purpose: "write",
-		table: "user_write_lock",
-		query: db.delete(userWriteLock).where(eq(userWriteLock.batchId, batchId)),
-	} as const;
-}

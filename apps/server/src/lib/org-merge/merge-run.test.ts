@@ -8,8 +8,8 @@ import { ingestTransaction } from "../payments/ingest-transaction";
 import { findPlacementAudio } from "../placement-audio-lookup";
 import { mp3Bytes } from "../test-media-fixtures";
 import { readMergeBatch } from "./merge-batch";
+import { startMerge } from "./merge-control";
 import {
-	applyOrgMerge,
 	cancelOrgMerge,
 	finishOrgMerge,
 	planOrgMerge,
@@ -33,6 +33,7 @@ import {
 	environmentAt,
 	type MergeHarness,
 	merge,
+	NOW,
 	SOURCE,
 	scopeOf,
 	seedEveryTable,
@@ -41,6 +42,7 @@ import {
 	TARGET,
 	TEACHER,
 } from "./merge-test-fixtures";
+import { lockForRun } from "./write-lock-steps";
 
 let h: MergeHarness;
 const files = new Map<string, Uint8Array>();
@@ -73,6 +75,7 @@ beforeEach(async () => {
 afterEach(() => h.close());
 
 const input = { scope: scopeOf(), adminUserId: "center-owner" };
+const run = (batchId: string) => ({ batchId, adminUserId: "center-owner" });
 const finish = (batchId: string) =>
 	finishOrgMerge(h.db, batchId, new Date(h.clock.now));
 const orgOf = async (table: "class" | "lesson" | "notif", id: string) =>
@@ -89,9 +92,9 @@ describe("the steps of a merge", () => {
 		expect(await readMergeBatch(h.db, batchId)).toMatchObject({
 			status: "planned",
 			teacherUserId: TEACHER,
-			locked: true,
+			locked: false,
 		});
-		succeeded(await applyOrgMerge(h.db, batchId, environment));
+		succeeded(await startMerge(h.db, run(batchId), environment));
 		expect(await finish(batchId)).toEqual({
 			ok: false,
 			reason: "too-early",
@@ -113,13 +116,24 @@ describe("the steps of a merge", () => {
 		});
 		// Chạy lại các bước đã xong không đổi gì.
 		const done = await snapshot(h);
-		succeeded(await applyOrgMerge(h.db, batchId, environment));
+		succeeded(await startMerge(h.db, run(batchId), environment));
 		expect(await finish(batchId)).toMatchObject({ reason: "wrong-status" });
 		expect(await snapshot(h)).toEqual(done);
 	});
 
-	test("a second plan for the same space is refused, and cancelling frees it", async () => {
+	test("a second plan replaces the first, unless that one is running", async () => {
+		const first = succeeded(await planOrgMerge(h.db, input, environment));
 		const { batchId } = succeeded(await planOrgMerge(h.db, input, environment));
+		expect(await readMergeBatch(h.db, first.batchId)).toMatchObject({
+			status: "cancelled",
+		});
+		expect(
+			await startMerge(h.db, run(first.batchId), environment),
+		).toMatchObject({ reason: "wrong-status" });
+
+		const batch = await readMergeBatch(h.db, batchId);
+		if (!batch) throw new Error("no batch");
+		expect(await lockForRun(h.db, batch, "center-owner", NOW)).toBe(true);
 		expect(await planOrgMerge(h.db, input, environment)).toMatchObject({
 			ok: false,
 			reason: "blocked",
@@ -129,9 +143,6 @@ describe("the steps of a merge", () => {
 		expect(await readMergeBatch(h.db, batchId)).toMatchObject({
 			status: "cancelled",
 			locked: false,
-		});
-		expect(await applyOrgMerge(h.db, batchId, environment)).toMatchObject({
-			reason: "wrong-status",
 		});
 		succeeded(await planOrgMerge(h.db, input, environment));
 	});
@@ -221,7 +232,10 @@ describe("requests that still remember the old place", () => {
 				now: () => new Date(h.clock.now),
 			});
 		expect(await verify()).toMatchObject({ ok: true });
-		succeeded(await planOrgMerge(h.db, input, environment));
+		const { batchId } = succeeded(await planOrgMerge(h.db, input, environment));
+		const batch = await readMergeBatch(h.db, batchId);
+		if (!batch) throw new Error("no batch");
+		await lockForRun(h.db, batch, "center-owner", NOW);
 		expect(await verify()).toMatchObject({ ok: false, error: "write_locked" });
 
 		const { token } = await h.invite(`${TEACHER}@example.com`, TARGET);
@@ -571,7 +585,7 @@ describe("what the teacher and the center see afterwards", () => {
 		const batchId = succeeded(
 			await planOrgMerge(h.db, input, environmentAt(h)),
 		).batchId;
-		succeeded(await applyOrgMerge(h.db, batchId, environmentAt(h)));
+		succeeded(await startMerge(h.db, run(batchId), environmentAt(h)));
 		h.clock.now += SETTLE_MS;
 		expect(await finish(batchId)).toMatchObject({ ok: true });
 	});

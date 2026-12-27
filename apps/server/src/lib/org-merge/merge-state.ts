@@ -1,0 +1,152 @@
+import type {
+	OrgMergeAction,
+	OrgMergePhase,
+	OrgMergeSource,
+	OrgMergeState,
+} from "@teacher-os/api/org-merge-contracts";
+import { user } from "@teacher-os/db/schema/auth";
+import { orgMergeBatch, userWriteLock } from "@teacher-os/db/schema/org-merge";
+import { organization } from "@teacher-os/db/schema/organization";
+import { desc, eq, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
+import type { Db } from "../../app";
+import { SETTLE_MS } from "./merge-run";
+import { CHECK_TTL_MS, isCheckFresh } from "./write-lock-steps";
+
+const LIST_LIMIT = 200;
+
+/**
+ * Trạng thái cho màn hình, suy ra từ dữ liệu đã lưu nên mở lại lúc nào cũng thấy
+ * đúng việc còn dở. Không ai làm tiếp thì trạng thái đứng yên và giáo viên vẫn bị
+ * khóa ghi.
+ */
+export async function readMergeStates(
+	db: Db,
+	now: Date,
+	batchId?: string,
+): Promise<OrgMergeState[]> {
+	const source = alias(organization, "source_org");
+	const target = alias(organization, "target_org");
+	const rows = await db
+		.select({
+			batch: orgMergeBatch,
+			sourceName: source.name,
+			targetName: target.name,
+			teacherName: user.name,
+			lockedAt: userWriteLock.lockedAt,
+		})
+		.from(orgMergeBatch)
+		.innerJoin(source, eq(source.id, orgMergeBatch.sourceOrgId))
+		.innerJoin(target, eq(target.id, orgMergeBatch.targetOrgId))
+		.innerJoin(user, eq(user.id, orgMergeBatch.teacherUserId))
+		.leftJoin(userWriteLock, eq(userWriteLock.batchId, orgMergeBatch.id))
+		.where(batchId === undefined ? undefined : eq(orgMergeBatch.id, batchId))
+		// Lô đang giữ khóa đứng đầu: đó là việc phải làm nốt trước.
+		.orderBy(
+			sql`${userWriteLock.batchId} IS NULL`,
+			desc(orgMergeBatch.createdAt),
+			desc(orgMergeBatch.id),
+		)
+		.limit(LIST_LIMIT);
+	return rows.map(
+		({ batch, sourceName, targetName, teacherName, lockedAt }) => {
+			const changedAt =
+				batch.status === "applied"
+					? batch.appliedAt
+					: batch.status === "rolled_back" && lockedAt
+						? batch.rolledBackAt
+						: null;
+			const continueAt = changedAt && new Date(changedAt.getTime() + SETTLE_MS);
+			const fresh = isCheckFresh(batch, now);
+			const { phase, actions } = describe(batch.status, {
+				locked: lockedAt !== null,
+				waited: continueAt !== null && now >= continueAt,
+				fresh,
+			});
+			const iso = (at: Date | null) => at?.toISOString() ?? null;
+			return {
+				batchId: batch.id,
+				sourceOrgId: batch.sourceOrgId,
+				sourceName,
+				targetOrgId: batch.targetOrgId,
+				targetName,
+				teacherName,
+				phase,
+				actions,
+				teacherLocked: lockedAt !== null,
+				lockedAt: iso(lockedAt),
+				continueAt: iso(continueAt),
+				check:
+					batch.checkId && batch.checkedAt
+						? {
+								checkId: batch.checkId,
+								expiresAt: new Date(
+									batch.checkedAt.getTime() + CHECK_TTL_MS,
+								).toISOString(),
+							}
+						: null,
+				createdAt: batch.createdAt.toISOString(),
+				appliedAt: iso(batch.appliedAt),
+				verifiedAt: iso(batch.verifiedAt),
+				rolledBackAt: iso(batch.rolledBackAt),
+			};
+		},
+	);
+}
+
+function describe(
+	status: (typeof orgMergeBatch.$inferSelect)["status"],
+	{
+		locked,
+		waited,
+		fresh,
+	}: { locked: boolean; waited: boolean; fresh: boolean },
+): { phase: OrgMergePhase; actions: OrgMergeAction[] } {
+	const undo: OrgMergeAction[] = fresh
+		? ["undo-check", "undo"]
+		: ["undo-check"];
+	switch (status) {
+		case "planned":
+			return {
+				phase: locked ? "interrupted" : fresh ? "checked" : "check-expired",
+				actions: fresh ? ["apply", "cancel"] : ["cancel"],
+			};
+		case "applied":
+			return waited
+				? { phase: "to-verify", actions: ["finish", ...undo] }
+				: { phase: "settling", actions: undo };
+		case "verified":
+			return locked
+				? { phase: "undo-interrupted", actions: [...undo, "cancel"] }
+				: { phase: "merged", actions: undo };
+		case "rolled_back":
+			if (!locked) return { phase: "undone", actions: [] };
+			return waited
+				? { phase: "undo-to-verify", actions: ["finish"] }
+				: { phase: "undo-settling", actions: [] };
+		case "cancelled":
+			return { phase: "cancelled", actions: [] };
+	}
+}
+
+/** Không gian riêng có thể chọn để gộp: có đúng một thành viên và không là trung tâm. */
+export async function listMergeSources(db: Db): Promise<OrgMergeSource[]> {
+	return db
+		.select({
+			orgId: sql<string>`o.id`,
+			name: sql<string>`o.name`.as("org_name"),
+			teacherName: sql<string>`u.name`.as("teacher_name"),
+			teacherEmail: sql<string>`u.email`.as("teacher_email"),
+			classCount: sql<number>`(SELECT count(*) FROM class k WHERE k.org_id = o.id)`,
+			studentCount: sql<number>`(SELECT count(*) FROM student s WHERE s.org_id = o.id AND s.id <> 'demo-student:' || o.id)`,
+		})
+		.from(
+			sql`organization o JOIN membership m ON m.org_id = o.id JOIN "user" u ON u.id = m.user_id`,
+		)
+		.where(
+			sql`NOT EXISTS (SELECT 1 FROM center ct WHERE ct.org_id = o.id)
+				AND (SELECT count(*) FROM membership other WHERE other.org_id = o.id) = 1`,
+		)
+		.orderBy(sql`u.name`, sql`o.id`)
+		.limit(LIST_LIMIT);
+}

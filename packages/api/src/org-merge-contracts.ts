@@ -212,3 +212,158 @@ export const orgMergeUndoReportSchema = z.object({
 	oldAccountAmount: count,
 });
 export type OrgMergeUndoReport = z.infer<typeof orgMergeUndoReportSchema>;
+
+/**
+ * API của màn hình gộp, dưới `/api/admin/org-merge`, chỉ dành cho super admin. Mô
+ * tả từng bước và cách màn hình nên dùng: `docs/org-merge-api.md`.
+ */
+const id = z.string().trim().min(1).max(200);
+
+/** Số cặp hồ sơ trùng được duyệt trong một lần; giữ câu lệnh dưới trần của D1. */
+export const ORG_MERGE_STUDENT_PAIRS_MAX = 100;
+
+export const orgMergeDryRunRequestSchema = z
+	.object({
+		sourceOrgId: id,
+		targetOrgId: id,
+		studentPairs: z
+			.array(z.object({ sourceStudentId: id, targetStudentId: id }).strict())
+			.max(ORG_MERGE_STUDENT_PAIRS_MAX)
+			.default([]),
+	})
+	.strict();
+export type OrgMergeDryRunRequest = z.input<typeof orgMergeDryRunRequestSchema>;
+
+/** Body của `apply`, `finish`, `cancel` và `undo-check`. */
+export const orgMergeBatchRequestSchema = z.object({ batchId: id }).strict();
+export type OrgMergeBatchRequest = z.infer<typeof orgMergeBatchRequestSchema>;
+
+/** `checkId` là mã của lần xem trước hoàn tác mà người bấm vừa đọc. */
+export const orgMergeUndoRequestSchema = z
+	.object({ batchId: id, checkId: id })
+	.strict();
+export type OrgMergeUndoRequest = z.infer<typeof orgMergeUndoRequestSchema>;
+
+/**
+ * - `checked`: đã xem trước, gộp được ngay. `check-expired`: phải xem trước lại.
+ * - `interrupted`: đang chạy, hoặc đã dừng trước khi chuyển dữ liệu; gọi `apply`
+ *   lại, hoặc `cancel`.
+ * - `settling`: đã chuyển, chờ tới `continueAt`. `to-verify`: gọi `finish`.
+ * - `merged`: xong, giáo viên đã được mở khóa.
+ * - `undo-interrupted`: đang chạy, hoặc hoàn tác đã dừng trước khi trả dữ liệu.
+ * - `undo-settling`, `undo-to-verify`, `undone`: như trên, cho phần hoàn tác.
+ */
+export const ORG_MERGE_PHASES = [
+	"checked",
+	"check-expired",
+	"interrupted",
+	"settling",
+	"to-verify",
+	"merged",
+	"undo-interrupted",
+	"undo-settling",
+	"undo-to-verify",
+	"undone",
+	"cancelled",
+] as const;
+export type OrgMergePhase = (typeof ORG_MERGE_PHASES)[number];
+
+/** Tên bước cũng là tên route `POST`. */
+export type OrgMergeAction =
+	| "apply"
+	| "finish"
+	| "cancel"
+	| "undo-check"
+	| "undo";
+
+export interface OrgMergeState {
+	batchId: string;
+	sourceOrgId: string;
+	sourceName: string;
+	targetOrgId: string;
+	targetName: string;
+	teacherName: string;
+	phase: OrgMergePhase;
+	/** Các bước gọi được lúc này; màn hình chỉ hiện nút cho các bước này. */
+	actions: OrgMergeAction[];
+	/** Giáo viên không ghi được gì tới khi giá trị này về `false`. */
+	teacherLocked: boolean;
+	lockedAt: string | null;
+	/** Từ lúc này gọi `finish` được. */
+	continueAt: string | null;
+	/** Lần xem trước gần nhất còn được lưu. */
+	check: { checkId: string; expiresAt: string } | null;
+	createdAt: string;
+	appliedAt: string | null;
+	verifiedAt: string | null;
+	rolledBackAt: string | null;
+}
+
+export interface OrgMergeSource {
+	orgId: string;
+	name: string;
+	teacherName: string;
+	teacherEmail: string;
+	classCount: number;
+	studentCount: number;
+}
+
+export interface OrgMergeStudentPairCandidate {
+	sourceStudentId: string;
+	sourceName: string;
+	sourceEmail: string;
+	targetStudentId: string;
+	targetName: string;
+	targetEmail: string;
+	/** Cùng email thì phải duyệt cặp này mới gộp được. */
+	required: boolean;
+}
+
+export interface OrgMergeListResponse {
+	/** Lô đang giữ khóa đứng đầu, rồi tới lô mới nhất. */
+	merges: OrgMergeState[];
+}
+export interface OrgMergeSourceListResponse {
+	sources: OrgMergeSource[];
+}
+export interface OrgMergeDryRunResponse {
+	report: OrgMergeDryRun;
+	studentPairs: OrgMergeStudentPairCandidate[];
+	/** `null` khi còn lý do chặn: chưa có lô nào để gộp. */
+	state: OrgMergeState | null;
+}
+export interface OrgMergeUndoCheckResponse {
+	report: OrgMergeUndoReport;
+	state: OrgMergeState;
+}
+export interface OrgMergeStepResponse {
+	state: OrgMergeState;
+}
+
+export const ORG_MERGE_STEP_MESSAGES = {
+	MERGE_NOT_FOUND: "Không tìm thấy lần gộp này.",
+	WRONG_PHASE: "Bước này không dùng được ở trạng thái hiện tại.",
+	BLOCKED: "Còn việc phải xử lý trước. Chưa có dữ liệu nào thay đổi.",
+	DATA_CHANGED:
+		"Dữ liệu đã khác lần xem trước. Chưa có gì thay đổi; hãy xem trước lại.",
+	CHECK_EXPIRED: "Kết quả xem trước không còn dùng được. Hãy xem trước lại.",
+	ANOTHER_RUN_ACTIVE:
+		"Một lần gộp hoặc hoàn tác khác chưa xong. Hãy làm nốt lần đó trước.",
+	TOO_EARLY: "Chưa hết thời gian chờ để đối chiếu.",
+	VERIFICATION_FAILED:
+		"Đối chiếu thấy lệch nên giáo viên vẫn bị khóa ghi. Dữ liệu không mất.",
+	OUTCOME_UNKNOWN:
+		"Không rõ bước vừa rồi đã chạy xong chưa. Hãy tải lại trạng thái rồi làm tiếp.",
+} as const;
+export type OrgMergeStepErrorCode = keyof typeof ORG_MERGE_STEP_MESSAGES;
+
+export interface OrgMergeStepErrorResponse {
+	error: string;
+	code: OrgMergeStepErrorCode;
+	/** Trạng thái sau bước lỗi; `null` khi không đọc được. */
+	state: OrgMergeState | null;
+	/** Chỗ lệch khi đối chiếu: tên phép kiểm và số dòng. */
+	differences?: { check: string; rows: number }[];
+	mergeReport?: OrgMergeDryRun;
+	undoReport?: OrgMergeUndoReport;
+}

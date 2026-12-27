@@ -115,7 +115,8 @@ export function blockerCountQueries(
 		SOURCE_IS_CENTER: inSource("center"),
 		SAME_ORG: sql`(SELECT ${sourceOrgId} = ${targetOrgId})`,
 		TARGET_NOT_ACTIVE_CENTER: sql`(SELECT NOT EXISTS (SELECT 1 FROM center WHERE org_id = ${targetOrgId} AND status = 'active'))`,
-		SOURCE_ALREADY_MERGING: sql`(SELECT count(*) FROM org_merge_batch WHERE source_org_id = ${sourceOrgId} AND status IN ('planned', 'applied', 'verified') AND id <> ${ownBatchId})`,
+		// Lô mới xem trước mà chưa chạy không giữ khóa, và được thay bằng lô mới.
+		SOURCE_ALREADY_MERGING: sql`(SELECT count(*) FROM org_merge_batch WHERE source_org_id = ${sourceOrgId} AND (status IN ('applied', 'verified') OR EXISTS (SELECT 1 FROM user_write_lock l WHERE l.batch_id = org_merge_batch.id)) AND id <> ${ownBatchId})`,
 		// Số thành viên lệch so với một.
 		SOURCE_MEMBER_COUNT: sql`(SELECT abs(count(*) - 1) FROM membership WHERE org_id = ${sourceOrgId})`,
 		TEACHER_IS_CENTER_OWNER: sql`(SELECT count(*) FROM membership other WHERE other.org_id <> ${sourceOrgId} AND other.role = 'owner' AND other.user_id IN (SELECT own.user_id FROM membership own WHERE own.org_id = ${sourceOrgId}))`,

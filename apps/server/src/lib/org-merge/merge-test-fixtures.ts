@@ -9,17 +9,9 @@ import { ensureWallet } from "../credits/wallet";
 import { ensureDefaultMessageTemplates } from "../message-templates";
 import type { MergeEnvironment } from "./blockers";
 import { inventoryOf, SCHEMA_INVENTORY } from "./inventory";
-import {
-	applyOrgMerge,
-	finishOrgMerge,
-	planOrgMerge,
-	SETTLE_MS,
-} from "./merge-run";
-import {
-	finishRollback,
-	rollbackOrgMerge,
-	startRollback,
-} from "./rollback-run";
+import { startMerge, startUndo } from "./merge-control";
+import { finishOrgMerge, planOrgMerge, SETTLE_MS } from "./merge-run";
+import { checkRollback, finishRollback } from "./rollback-run";
 import {
 	FOLLOWING_TABLES,
 	MOVING_TABLES,
@@ -181,7 +173,13 @@ export async function applyMerge(
 			environmentAt(h),
 		),
 	);
-	succeeded(await applyOrgMerge(h.db, batchId, environmentAt(h)));
+	succeeded(
+		await startMerge(
+			h.db,
+			{ batchId, adminUserId: "center-owner" },
+			environmentAt(h),
+		),
+	);
 	return batchId;
 }
 
@@ -215,10 +213,13 @@ export async function merge(
 
 /** Trả một nguồn về nơi cũ, cả ba bước. */
 export async function undo(h: MergeHarness, batchId: string): Promise<void> {
-	const input = { batchId, adminUserId: "center-owner" };
 	const now = () => new Date(h.clock.now);
-	succeeded(await startRollback(h.db, input, now()));
-	succeeded(await rollbackOrgMerge(h.db, input, now()));
+	const { report, checkId } = succeeded(
+		await checkRollback(h.db, batchId, now()),
+	);
+	if (!checkId) throw new Error(JSON.stringify(report));
+	const input = { batchId, checkId, adminUserId: "center-owner" };
+	succeeded(await startUndo(h.db, input, now()));
 	h.clock.now += SETTLE_MS;
 	succeeded(await finishRollback(h.db, batchId, now()));
 }

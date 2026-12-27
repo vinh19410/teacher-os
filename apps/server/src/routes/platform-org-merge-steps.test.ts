@@ -1,0 +1,464 @@
+import type {
+	OrgMergeDryRunResponse,
+	OrgMergeListResponse,
+	OrgMergeSourceListResponse,
+	OrgMergeState,
+	OrgMergeStepErrorResponse,
+	OrgMergeUndoCheckResponse,
+} from "@teacher-os/api/org-merge-contracts";
+import * as schema from "@teacher-os/db/schema/index";
+import { eq } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { ADMIN_EMAIL } from "../lib/center-test-fixtures";
+import { readMergeBatch } from "../lib/org-merge/merge-batch";
+import { SETTLE_MS } from "../lib/org-merge/merge-run";
+import {
+	CLASS,
+	SURVEYED,
+	seedLiveClass,
+} from "../lib/org-merge/merge-scenario-fixtures";
+import {
+	addSecondSource,
+	compare,
+	createMergeHarness,
+	environment,
+	type MergeHarness,
+	makeOld,
+	openCenter,
+	SOURCE,
+	SOURCE_TWO,
+	snapshot,
+	TARGET,
+	TEACHER,
+	TEACHER_TWO,
+} from "../lib/org-merge/merge-test-fixtures";
+import { CHECK_TTL_MS, lockForRun } from "../lib/org-merge/write-lock-steps";
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+const BASE = "/api/admin/org-merge";
+const ADMIN = "platform-admin";
+const STEPS = ["dry-run", "apply", "finish", "cancel", "undo-check", "undo"];
+
+let h: MergeHarness;
+let logs: string[];
+beforeEach(async () => {
+	logs = [];
+	const keep = (...args: unknown[]) => {
+		logs.push(args.map(String).join(" "));
+	};
+	for (const method of ["log", "info", "warn", "error"] as const) {
+		vi.spyOn(console, method).mockImplementation(keep);
+	}
+	h = await createMergeHarness();
+	h.clock.now = environment.now.getTime();
+	await h.addUser(ADMIN, { role: "admin", email: ADMIN_EMAIL });
+	await openCenter(h);
+	await seedLiveClass(h);
+	await makeOld(h);
+});
+afterEach(() => {
+	h.close();
+	vi.restoreAllMocks();
+});
+
+const post = (step: string, body: unknown, who: string | null = ADMIN) =>
+	h.request(who, `${BASE}/${step}`, { method: "POST", body });
+async function ok<T>(step: string, body: unknown): Promise<T> {
+	const res = await post(step, body);
+	const answer: unknown = await res.json();
+	expect(res.status, JSON.stringify(answer)).toBe(200);
+	return answer as T;
+}
+async function refused(step: string, body: unknown) {
+	const res = await post(step, body);
+	const answer = (await res.json()) as OrgMergeStepErrorResponse;
+	expect(res.status, JSON.stringify(answer)).toBeGreaterThanOrEqual(400);
+	return answer;
+}
+type Stepped = { state: OrgMergeState };
+const list = async () =>
+	(await (await h.request(ADMIN, BASE)).json()) as OrgMergeListResponse;
+const dryRun = (sourceOrgId = SOURCE) =>
+	ok<OrgMergeDryRunResponse>("dry-run", {
+		sourceOrgId,
+		targetOrgId: TARGET,
+		studentPairs: [],
+	});
+async function checked(sourceOrgId?: string): Promise<string> {
+	const { state, report } = await dryRun(sourceOrgId);
+	if (!state) throw new Error(JSON.stringify(report.blockers));
+	return state.batchId;
+}
+async function merged(): Promise<string> {
+	const batchId = await checked();
+	await ok("apply", { batchId });
+	h.clock.now += SETTLE_MS;
+	await ok("finish", { batchId });
+	return batchId;
+}
+async function undoCheck(batchId: string) {
+	const { state, report } = await ok<OrgMergeUndoCheckResponse>("undo-check", {
+		batchId,
+	});
+	return { batchId, checkId: state.check?.checkId ?? "", report };
+}
+const addNotice = (id: string, orgId = SOURCE) =>
+	h.db.insert(schema.notif).values({ id, orgId, text: "Mới", time: "" });
+/** Một lượt chạy đã khóa giáo viên rồi chết. */
+async function dieAfterLock(batchId: string) {
+	const batch = await readMergeBatch(h.db, batchId);
+	if (!batch) throw new Error("no batch");
+	await lockForRun(h.db, batch, ADMIN, new Date(h.clock.now));
+}
+
+describe("who may use it", () => {
+	test("only a super admin on the console", async () => {
+		await h.addUser("stranger");
+		for (const step of STEPS) {
+			expect((await post(step, {}, null)).status, step).toBe(401);
+			for (const who of ["stranger", TEACHER, "center-owner"]) {
+				expect((await post(step, {}, who)).status, step).toBe(403);
+			}
+			const elsewhere = await h.request(ADMIN, `${BASE}/${step}`, {
+				method: "POST",
+				body: {},
+				headers: { Origin: "https://elsewhere.example.com" },
+			});
+			expect(elsewhere.status, step).toBe(403);
+			expect((await post(step, { batchId: 1 })).status, step).toBe(400);
+		}
+		for (const path of ["", "/sources"]) {
+			expect((await h.request(TEACHER, `${BASE}${path}`)).status).toBe(403);
+		}
+	});
+
+	test("lists organizations of one teacher, not centers", async () => {
+		const res = await h.request(ADMIN, `${BASE}/sources`);
+		const { sources } = (await res.json()) as OrgMergeSourceListResponse;
+		expect(sources.map(({ orgId }) => orgId)).toContain(SOURCE);
+		expect(sources.map(({ orgId }) => orgId)).not.toContain(TARGET);
+		expect(sources.find(({ orgId }) => orgId === SOURCE)).toMatchObject({
+			classCount: 1,
+			studentCount: 2,
+		});
+	});
+});
+
+test("merge, wait, check, take back: every row is as before", async () => {
+	const before = await snapshot(h);
+	const { state } = await dryRun();
+	expect(state).toMatchObject({
+		phase: "checked",
+		actions: ["apply", "cancel"],
+		teacherLocked: false,
+	});
+	const batchId = state?.batchId ?? "";
+	expect((await ok<Stepped>("apply", { batchId })).state).toMatchObject({
+		phase: "settling",
+		teacherLocked: true,
+		continueAt: new Date(h.clock.now + SETTLE_MS).toISOString(),
+		check: null,
+	});
+	expect(await refused("finish", { batchId })).toMatchObject({
+		code: "TOO_EARLY",
+	});
+	h.clock.now += SETTLE_MS;
+	expect((await ok<Stepped>("finish", { batchId })).state).toMatchObject({
+		phase: "merged",
+		teacherLocked: false,
+	});
+	const undo = await undoCheck(batchId);
+	expect(undo.report.state).toBe("clean");
+	expect((await ok<Stepped>("undo", undoBody(undo))).state).toMatchObject({
+		phase: "undo-settling",
+		actions: [],
+		teacherLocked: true,
+	});
+	h.clock.now += SETTLE_MS;
+	expect((await list()).merges[0]).toMatchObject({
+		phase: "undo-to-verify",
+		actions: ["finish"],
+	});
+	expect((await ok<Stepped>("finish", { batchId })).state).toMatchObject({
+		phase: "undone",
+		teacherLocked: false,
+	});
+	expect(compare(before, await snapshot(h))).toEqual({
+		changed: [],
+		added: {},
+		removed: {},
+	});
+});
+
+const undoBody = ({
+	batchId,
+	checkId,
+}: {
+	batchId: string;
+	checkId: string;
+}) => ({
+	batchId,
+	checkId,
+});
+
+describe("a run needs the check it was approved on", () => {
+	test("changed or old numbers refuse the merge and leave nobody locked", async () => {
+		const batchId = await checked();
+		await addNotice("one-more");
+		expect(await refused("apply", { batchId })).toMatchObject({
+			code: "DATA_CHANGED",
+			state: { phase: "checked", teacherLocked: false },
+		});
+		const again = await checked();
+		expect(again).not.toBe(batchId);
+		expect(await refused("apply", { batchId })).toMatchObject({
+			code: "WRONG_PHASE",
+			state: { phase: "cancelled" },
+		});
+		h.clock.now += CHECK_TTL_MS;
+		expect(await refused("apply", { batchId: again })).toMatchObject({
+			code: "CHECK_EXPIRED",
+			state: { phase: "check-expired", teacherLocked: false },
+		});
+	});
+
+	test("changed, old or replaced numbers refuse taking back", async () => {
+		const batchId = await merged();
+		expect(await refused("undo", { batchId, checkId: "none" })).toMatchObject({
+			code: "CHECK_EXPIRED",
+		});
+		const first = await undoCheck(batchId);
+		const second = await undoCheck(batchId);
+		expect(await refused("undo", undoBody(first))).toMatchObject({
+			code: "CHECK_EXPIRED",
+		});
+		await h.db.insert(schema.lesson).values({
+			id: "one-more",
+			orgId: TARGET,
+			classId: CLASS,
+			enrollmentId: `enroll-${SURVEYED}`,
+			day: 1,
+			time: "19:00",
+			dur: 90,
+		});
+		expect(await refused("undo", undoBody(second))).toMatchObject({
+			code: "DATA_CHANGED",
+			state: { phase: "merged", teacherLocked: false },
+		});
+		const third = await undoCheck(batchId);
+		h.clock.now += CHECK_TTL_MS;
+		expect(await refused("undo", undoBody(third))).toMatchObject({
+			code: "CHECK_EXPIRED",
+			state: { teacherLocked: false },
+		});
+	});
+
+	test("a blocked preview gives no batch and says why", async () => {
+		await h.db
+			.insert(schema.syllabus)
+			.values({ id: "center-syllabus", orgId: TARGET, name: "Của trung tâm" });
+		await h.db
+			.update(schema.classTable)
+			.set({ syllabusId: "center-syllabus" })
+			.where(eq(schema.classTable.id, CLASS));
+		const { state, report } = await dryRun();
+		expect(state).toBeNull();
+		expect(report.blockers).toEqual([{ code: "LINKED_WITH_CENTER", count: 1 }]);
+		expect(report.references).toMatchObject([
+			{ column: "class.syllabus_id", intoCenter: 1 },
+		]);
+		expect((await list()).merges).toEqual([]);
+	});
+
+	test("another teacher in a class stops taking back and says how to go on", async () => {
+		const batchId = await merged();
+		await h.addUser(TEACHER_TWO);
+		await h.addMember(TEACHER_TWO, TARGET, "class_teacher");
+		await h.db.insert(schema.classTeacherAssignment).values({
+			id: "other",
+			orgId: TARGET,
+			classId: CLASS,
+			userId: TEACHER_TWO,
+		});
+		const { report, checkId } = await undoCheck(batchId);
+		expect(checkId).toBe("");
+		expect(report.reasons).toEqual([
+			{ code: "CLASS_HAS_OTHER_TEACHER", count: 1 },
+		]);
+	});
+});
+
+describe("one run at a time, and a lost answer", () => {
+	test("a second teacher waits until the first run is finished", async () => {
+		await addSecondSource(h);
+		const first = await checked();
+		const second = await checked(SOURCE_TWO);
+		await ok("apply", { batchId: first });
+		expect(await refused("apply", { batchId: second })).toMatchObject({
+			code: "ANOTHER_RUN_ACTIVE",
+			state: { phase: "checked", teacherLocked: false },
+		});
+		// Việc phải làm nốt đứng đầu danh sách, dù lô kia mới hơn.
+		expect((await list()).merges.map(({ batchId }) => batchId)).toEqual([
+			first,
+			second,
+		]);
+		h.clock.now += SETTLE_MS;
+		await ok("finish", { batchId: first });
+		await ok("apply", { batchId: await checked(SOURCE_TWO) });
+	});
+
+	test("every step can be repeated", async () => {
+		const batchId = await checked();
+		const twice = async (step: string, body: unknown) => {
+			const first = await ok<Stepped>(step, body);
+			const state = await snapshot(h);
+			expect(await ok<Stepped>(step, body)).toEqual(first);
+			expect(await snapshot(h)).toEqual(state);
+		};
+		await twice("apply", { batchId });
+		h.clock.now += SETTLE_MS;
+		await twice("finish", { batchId });
+		await twice("undo", undoBody(await undoCheck(batchId)));
+		h.clock.now += SETTLE_MS;
+		await twice("finish", { batchId });
+		await twice("cancel", { batchId: await checked() });
+	});
+
+	test("two clicks at once merge once", async () => {
+		const batchId = await checked();
+		const answers = await Promise.all([
+			post("apply", { batchId }),
+			post("apply", { batchId }),
+		]);
+		expect(answers.some(({ status }) => status === 200)).toBe(true);
+		const [state] = (await list()).merges;
+		expect(state).toMatchObject({ phase: "settling", teacherLocked: true });
+		h.clock.now += SETTLE_MS;
+		await ok("finish", { batchId });
+	});
+});
+
+describe("a run that died", () => {
+	test("before moving anything: the same step continues, or cancel unlocks", async () => {
+		const batchId = await checked();
+		await dieAfterLock(batchId);
+		expect((await list()).merges[0]).toMatchObject({
+			phase: "interrupted",
+			actions: ["apply", "cancel"],
+			teacherLocked: true,
+		});
+		expect((await ok<Stepped>("cancel", { batchId })).state).toMatchObject({
+			phase: "cancelled",
+			teacherLocked: false,
+		});
+		const next = await checked();
+		await dieAfterLock(next);
+		expect((await ok<Stepped>("apply", { batchId: next })).state).toMatchObject(
+			{ phase: "settling" },
+		);
+	});
+
+	test("after moving: nothing unlocks without the check, and nobody has to hurry", async () => {
+		const batchId = await checked();
+		await ok("apply", { batchId });
+		expect(await refused("cancel", { batchId })).toMatchObject({
+			code: "WRONG_PHASE",
+			state: { teacherLocked: true },
+		});
+		h.clock.now += 3 * 24 * 60 * 60_000;
+		expect((await list()).merges[0]).toMatchObject({
+			phase: "to-verify",
+			actions: ["finish", "undo-check"],
+			teacherLocked: true,
+		});
+		const undo = await undoCheck(batchId);
+		await ok("undo", undoBody(undo));
+		h.clock.now += SETTLE_MS;
+		await ok("finish", { batchId });
+	});
+
+	test("before giving anything back: cancel leaves the merge in place", async () => {
+		const batchId = await merged();
+		await dieAfterLock(batchId);
+		expect((await list()).merges[0]).toMatchObject({
+			phase: "undo-interrupted",
+			teacherLocked: true,
+		});
+		expect((await ok<Stepped>("cancel", { batchId })).state).toMatchObject({
+			phase: "merged",
+			teacherLocked: false,
+		});
+	});
+
+	test("a difference names the check and keeps the lock until it is repaired", async () => {
+		const batchId = await checked();
+		await ok("apply", { batchId });
+		await h.db
+			.delete(schema.classTeacherAssignment)
+			.where(eq(schema.classTeacherAssignment.classId, CLASS));
+		h.clock.now += SETTLE_MS;
+		expect(await refused("finish", { batchId })).toMatchObject({
+			code: "VERIFICATION_FAILED",
+			differences: [{ check: "people:classesWithoutTeacher", rows: 1 }],
+			state: { phase: "to-verify", teacherLocked: true },
+		});
+	});
+
+	test("a take-back that starts during the final check keeps the lock", async () => {
+		const batchId = await checked();
+		await ok("apply", { batchId });
+		h.clock.now += SETTLE_MS;
+		const undo = undoBody(await undoCheck(batchId));
+		// Yêu cầu hoàn tác chen vào ngay trước lô ghi "đã đối chiếu".
+		const batch = h.db.batch.bind(h.db);
+		let raced = false;
+		vi.spyOn(h.db, "batch").mockImplementation(async (statements) => {
+			const texts = statements.map((s) =>
+				"toSQL" in s && typeof s.toSQL === "function" ? s.toSQL().sql : "",
+			);
+			if (!raced && texts.some((sql) => /set .*"verified_at" =/.test(sql))) {
+				raced = true;
+				await ok("undo", undo);
+			}
+			return batch(statements);
+		});
+		expect(await refused("finish", { batchId })).toMatchObject({
+			code: "DATA_CHANGED",
+			state: { phase: "undo-settling", teacherLocked: true },
+		});
+		expect(raced).toBe(true);
+	});
+});
+
+test("nothing personal and no ID reaches the log, also when a step breaks", async () => {
+	const batchId = await merged();
+	await ok("undo", undoBody(await undoCheck(batchId)));
+	h.clock.now += SETTLE_MS;
+	await ok("finish", { batchId });
+	const next = await checked();
+	await h.client.execute("ALTER TABLE class_teacher_assignment RENAME TO gone");
+	const broken = await post("apply", { batchId: next });
+	expect(broken.status).toBe(500);
+	expect(await broken.json()).toMatchObject({ code: "OUTCOME_UNKNOWN" });
+	expect((await list()).merges[0]).toMatchObject({
+		phase: "interrupted",
+		teacherLocked: true,
+	});
+
+	const text = logs.join("\n");
+	expect(text).toContain('"step":"apply","outcome":"ok"');
+	for (const secret of [
+		batchId,
+		next,
+		SOURCE,
+		TARGET,
+		TEACHER,
+		CLASS,
+		SURVEYED,
+		"@example.com",
+	]) {
+		expect(text, secret).not.toContain(secret);
+	}
+});

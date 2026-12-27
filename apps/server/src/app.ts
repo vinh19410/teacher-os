@@ -1180,6 +1180,9 @@ export function buildApp(deps: AppDeps) {
 			getSessionUser: wrappedGetSessionUser,
 			adminEmails: deps.adminEmails ?? [],
 			adminOrigins: deps.adminOrigins ?? [],
+			leadOrgId: deps.leadOrgId,
+			teacherEmails: deps.teacherEmails,
+			now: deps.now,
 			batchProbeEnabled: deps.batchProbeEnabled,
 		}),
 	);

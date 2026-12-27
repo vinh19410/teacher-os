@@ -20,6 +20,7 @@ import {
 	updateColumns,
 	writeCells,
 } from "./ledger-statements";
+import { NO_CHECK } from "./merge-batch";
 import { MOVING_TABLES, movingRows, rowIdOf } from "./row-selection";
 import { totalsOfBatch, totalsOfSource } from "./totals";
 
@@ -217,6 +218,7 @@ function markApplied(db: Db, plan: MergePlan): MergeStatement {
 			.set({
 				status: "applied",
 				appliedAt: plan.now,
+				...NO_CHECK,
 				countsJson: sql`json_object('moved', ${totalsOfSource(plan.scope)})`,
 			})
 			.where(sql`id = ${plan.batchId}`),

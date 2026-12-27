@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f46484ac-1d3c-4623-9d16-ad2102812dbd",
+  "id": "db786788-d162-4523-a82a-5f5659f81044",
   "prevId": "35739356-c38d-4d64-abd9-ddb11bbd2ff0",
   "tables": {
     "ai_grading_draft": {
@@ -7673,6 +7673,27 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'{}'"
+        },
+        "check_id": {
+          "name": "check_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "check_json": {
+          "name": "check_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         },
         "created_by": {
           "name": "created_by",

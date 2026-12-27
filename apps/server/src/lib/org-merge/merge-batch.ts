@@ -31,6 +31,9 @@ export interface MergeBatch {
 	appliedAt: Date | null;
 	rolledBackAt: Date | null;
 	countsJson: string;
+	checkId: string | null;
+	checkedAt: Date | null;
+	checkJson: string | null;
 	/** Giáo viên đang bị khóa ghi vì chính lô này. */
 	locked: boolean;
 }
@@ -52,6 +55,9 @@ export async function readMergeBatch(
 			teacherName: user.name,
 			optionsJson: orgMergeBatch.optionsJson,
 			countsJson: orgMergeBatch.countsJson,
+			checkId: orgMergeBatch.checkId,
+			checkedAt: orgMergeBatch.checkedAt,
+			checkJson: orgMergeBatch.checkJson,
 			createdBy: orgMergeBatch.createdBy,
 			appliedAt: orgMergeBatch.appliedAt,
 			rolledBackAt: orgMergeBatch.rolledBackAt,
@@ -75,9 +81,15 @@ export async function readMergeBatch(
 		appliedAt: row.appliedAt,
 		rolledBackAt: row.rolledBackAt,
 		countsJson: row.countsJson,
+		checkId: row.checkId,
+		checkedAt: row.checkedAt,
+		checkJson: row.checkJson,
 		locked: lockBatchId === row.id,
 	};
 }
+
+/** Xóa lần xem trước khi bước của nó đã chạy: bước sau cần một lần xem mới. */
+export const NO_CHECK = { checkId: null, checkedAt: null, checkJson: null };
 
 export async function planOf(
 	db: Db,

@@ -21,6 +21,7 @@ import {
 	updateColumns,
 	writeCells,
 } from "./ledger-statements";
+import { NO_CHECK } from "./merge-batch";
 import { MOVING_TABLES, rowIdOf } from "./row-selection";
 import { ruleOf } from "./rules";
 import {
@@ -97,7 +98,7 @@ export function buildRollbackStatements(
 			table: "org_merge_batch",
 			query: db
 				.update(orgMergeBatch)
-				.set({ status: "rolled_back", rolledBackAt: plan.now })
+				.set({ status: "rolled_back", rolledBackAt: plan.now, ...NO_CHECK })
 				.where(sql`id = ${batchId}`),
 		},
 	];

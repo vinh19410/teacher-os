@@ -51,6 +51,13 @@ export const orgMergeBatch = sqliteTable(
 		optionsJson: text("options_json").notNull().default("{}"),
 		/** JSON số đếm ghi lúc đối chiếu; không chứa mã dòng hay dữ liệu cá nhân. */
 		countsJson: text("counts_json").notNull().default("{}"),
+		/**
+		 * Lần xem trước gần nhất của bước kế tiếp (gộp hoặc hoàn tác). Bước đó chỉ
+		 * chạy khi đếm lại vẫn ra đúng `check_json`, là JSON chỉ gồm số đếm.
+		 */
+		checkId: text("check_id"),
+		checkedAt: integer("checked_at", { mode: "timestamp_ms" }),
+		checkJson: text("check_json"),
 		createdBy: text("created_by").references(() => user.id, {
 			onDelete: "set null",
 		}),

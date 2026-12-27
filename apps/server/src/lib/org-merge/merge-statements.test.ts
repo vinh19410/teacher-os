@@ -6,7 +6,8 @@ import { readBankHandover } from "./bank-accounts";
 import { dryRunOrgMerge, uniqueProbes } from "./dry-run";
 import { inventoryOf } from "./inventory";
 import { readMergeBatch, runMergeStatements } from "./merge-batch";
-import { applyOrgMerge, planOrgMerge } from "./merge-run";
+import { startMerge } from "./merge-control";
+import { planOrgMerge } from "./merge-run";
 import { buildApplyStatements } from "./merge-statements";
 import {
 	applyMerge,
@@ -24,6 +25,7 @@ import {
 	TEACHER,
 } from "./merge-test-fixtures";
 import { MOVING_TABLES } from "./row-selection";
+import { lockForRun } from "./write-lock-steps";
 
 let h: MergeHarness;
 beforeEach(async () => {
@@ -41,11 +43,14 @@ const plan = () =>
 		environment,
 	);
 
+const start = (batchId: string) =>
+	startMerge(h.db, { batchId, adminUserId: "center-owner" }, environment);
+
 describe("one batch moves everything", () => {
 	test("changes exactly the listed cells and adds exactly the listed rows", async () => {
 		const { batchId } = succeeded(await plan());
 		const before = await snapshot(h);
-		succeeded(await applyOrgMerge(h.db, batchId, environment));
+		succeeded(await start(batchId));
 		const { changed, added, removed } = compare(before, await snapshot(h));
 
 		expect(removed).toEqual({});
@@ -91,7 +96,7 @@ describe("one batch moves everything", () => {
 	test("every changed cell and added row is in the ledger with its old value", async () => {
 		const { batchId } = succeeded(await plan());
 		const before = await snapshot(h);
-		succeeded(await applyOrgMerge(h.db, batchId, environment));
+		succeeded(await start(batchId));
 		const after = await snapshot(h);
 		const { changed, added } = compare(before, after);
 		const ledger = after.org_merge_ledger ?? [];
@@ -117,7 +122,7 @@ describe("one batch moves everything", () => {
 	test("running it again changes nothing", async () => {
 		const batchId = await applyMerge(h);
 		const once = await snapshot(h);
-		succeeded(await applyOrgMerge(h.db, batchId, environment));
+		succeeded(await start(batchId));
 		expect(await snapshot(h)).toEqual(once);
 	});
 
@@ -128,7 +133,7 @@ describe("one batch moves everything", () => {
 		);
 		const before = await snapshot(h);
 		await expect(
-			applyOrgMerge(h.db, batchId, environment).then((result) => {
+			start(batchId).then((result) => {
 				if (!result.ok) throw new Error(result.reason);
 			}),
 		).rejects.toThrow();
@@ -151,6 +156,7 @@ describe("one batch moves everything", () => {
 			const { batchId } = succeeded(await plan());
 			const batch = await readMergeBatch(h.db, batchId);
 			if (!batch) throw new Error("batch is missing");
+			await lockForRun(h.db, batch, "center-owner", environment.now);
 			const bank = await readBankHandover(h.db, batch.scope);
 			await run(change);
 			const before = await snapshot(h);

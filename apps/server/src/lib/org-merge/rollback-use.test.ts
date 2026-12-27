@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ingestTransaction } from "../payments/ingest-transaction";
 import { readMergeBatch } from "./merge-batch";
+import { startUndo } from "./merge-control";
 import { SETTLE_MS } from "./merge-run";
 import {
 	asStudent,
@@ -38,11 +39,12 @@ import {
 } from "./merge-test-fixtures";
 import {
 	cancelRollback,
+	checkRollback,
 	finishRollback,
 	previewRollback,
 	rollbackOrgMerge,
-	startRollback,
 } from "./rollback-run";
+import { lockForRun } from "./write-lock-steps";
 
 // Mỗi test dựng cả cơ sở dữ liệu rồi gộp và tách, có khi hai lần.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -62,8 +64,20 @@ beforeEach(async () => {
 afterEach(() => h.close());
 
 const now = () => new Date(h.clock.now);
-const start = (batchId: string) =>
-	startRollback(h.db, { batchId, adminUserId: OWNER }, now());
+const check = (batchId: string) => checkRollback(h.db, batchId, now());
+/** Xem trước rồi hoàn tác, chưa đối chiếu. */
+async function takeBack(batchId: string) {
+	const { checkId } = succeeded(await check(batchId));
+	if (!checkId) throw new Error("not clean");
+	const input = { batchId, checkId, adminUserId: OWNER };
+	succeeded(await startUndo(h.db, input, now()));
+	return input;
+}
+async function lock(batchId: string) {
+	const batch = await readMergeBatch(h.db, batchId);
+	if (!batch) throw new Error("no batch");
+	return lockForRun(h.db, batch, OWNER, now());
+}
 const run = (statement: string) => h.client.execute(statement);
 
 async function created(
@@ -451,8 +465,8 @@ describe("the steps of taking back", () => {
 	test("checking writes no data, and changing one's mind unlocks the teacher", async () => {
 		const batchId = await merge(h);
 		const before = await snapshot(h);
-		succeeded(await start(batchId));
-		expect(await readMergeBatch(h.db, batchId)).toMatchObject({ locked: true });
+		succeeded(await check(batchId));
+		expect(await lock(batchId)).toBe(true);
 		expect(compare(before, await snapshot(h))).toEqual(NOTHING);
 		succeeded(await cancelRollback(h.db, batchId));
 		expect(await readMergeBatch(h.db, batchId)).toMatchObject({
@@ -464,6 +478,7 @@ describe("the steps of taking back", () => {
 	test("nothing happens without the lock", async () => {
 		const batchId = await merge(h);
 		const before = await snapshot(h);
+		succeeded(await check(batchId));
 		const input = { batchId, adminUserId: OWNER };
 		expect(await rollbackOrgMerge(h.db, input, now())).toEqual({
 			ok: false,
@@ -474,9 +489,7 @@ describe("the steps of taking back", () => {
 
 	test("the teacher is locked until late rows are home", async () => {
 		const batchId = await merge(h);
-		const input = { batchId, adminUserId: OWNER };
-		succeeded(await start(batchId));
-		succeeded(await rollbackOrgMerge(h.db, input, now()));
+		const input = await takeBack(batchId);
 		// Yêu cầu đã bắt đầu từ trước vẫn ghi vào trung tâm.
 		await h.db.insert(schema.lesson).values({
 			id: "late",
@@ -500,7 +513,7 @@ describe("the steps of taking back", () => {
 		expect(lesson.find((row) => row.id === "late")?.org_id).toBe(SOURCE);
 		// Chạy lại không đổi gì; sau khi tách có thể gộp lại từ đầu.
 		const done = await snapshot(h);
-		succeeded(await rollbackOrgMerge(h.db, input, now()));
+		succeeded(await startUndo(h.db, input, now()));
 		succeeded(await finishRollback(h.db, batchId, now()));
 		expect(await snapshot(h)).toEqual(done);
 		await undo(h, await merge(h));
@@ -565,10 +578,8 @@ describe("what a person has to solve first", () => {
 		const batchId = await merge(h);
 		const repair = await breakIt();
 		const before = await snapshot(h);
-		const refused = await start(batchId);
-		expect(refused).toMatchObject({
-			ok: false,
-			reason: "manual",
+		expect(await check(batchId)).toMatchObject({
+			checkId: null,
 			report: { state: "manual", reasons: [{ code }] },
 		});
 		expect(compare(before, await snapshot(h))).toEqual(NOTHING);
@@ -594,8 +605,8 @@ describe("what a person has to solve first", () => {
 			enrollmentId: `enroll-${SURVEYED}`,
 			amount: 1,
 		});
-		expect(await start(batchId)).toMatchObject({
-			reason: "manual",
+		expect(await check(batchId)).toMatchObject({
+			checkId: null,
 			report: {
 				reasons: [{ code: "DUPLICATE_PROFILE_USED", count: 1 }],
 				links: [{ reference: "invoice.student_id", rows: 1 }],
@@ -669,7 +680,7 @@ describe("two teachers", () => {
 			studentId: SURVEYED,
 		});
 		for (const batchId of [first, second]) {
-			expect(await start(batchId)).toMatchObject({
+			expect(await check(batchId)).toMatchObject({
 				report: {
 					reasons: [{ code: "STUDENT_IN_BOTH_PLACES", count: 1 }],
 					links: [{ reference: "enrollment.student_id", rows: 1 }],

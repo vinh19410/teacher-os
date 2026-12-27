@@ -3,6 +3,7 @@ import {
 	ORG_MERGE_UNDO_CODES,
 	type OrgMergeUndoReport,
 } from "@teacher-os/api/org-merge-contracts";
+import { orgMergeBatch } from "@teacher-os/db/schema/org-merge";
 import { type SQL, sql } from "drizzle-orm";
 import type { Db } from "../../app";
 import { rowInserts } from "./apply-changes";
@@ -11,17 +12,12 @@ import { runningWork } from "./blockers";
 import { ledgerRowIds, ledgerValue, tableName } from "./ledger-statements";
 import {
 	type MergeBatch,
+	NO_CHECK,
 	planOf,
 	readMergeBatch,
 	runMergeStatements,
 } from "./merge-batch";
-import {
-	lockTeacher,
-	type MergeFailure,
-	SETTLE_MS,
-	unlockTeacher,
-	wrongStatus,
-} from "./merge-run";
+import { type MergeFailure, SETTLE_MS, wrongStatus } from "./merge-run";
 import { readScalars, type ScalarQueries } from "./read-scalars";
 import {
 	buildPreviewStatements,
@@ -50,6 +46,7 @@ import {
 	crossingReferences,
 	misplacedRows,
 } from "./verify";
+import { unlockIn } from "./write-lock-steps";
 
 export type RollbackFailure =
 	| MergeFailure
@@ -217,25 +214,36 @@ function moneyQueries(ctx: SplitContext, { added }: BankReturn): ScalarQueries {
 	};
 }
 
-/** Bước 1: kiểm và khóa ghi giáo viên, để yêu cầu đang dở chạy xong. */
-export async function startRollback(
+/**
+ * Bước 1: xem trước và giữ lại các con số vừa xem, chưa khóa ai. Chỉ kết quả tách
+ * được ngay mới có `checkId` để chạy bước sau.
+ */
+export async function checkRollback(
 	db: Db,
-	input: { batchId: string; adminUserId: string },
+	batchId: string,
 	now: Date,
-): Promise<Outcome<{ report: OrgMergeUndoReport }>> {
-	const { batchId, adminUserId } = input;
-	const batch = await readMergeBatch(db, batchId);
-	if (!batch) return { ok: false, reason: "not-found" };
+): Promise<Outcome<{ report: OrgMergeUndoReport; checkId: string | null }>> {
 	const report = await previewRollback(db, batchId, now);
-	if (!report) return wrongStatus(batch);
-	if (report.state !== "clean") return { ok: false, reason: "manual", report };
-	if (batch.locked) return { ok: true, report };
-	const locked = await runMergeStatements(db, [
-		lockTeacher(db, batchId, batch.teacherUserId, adminUserId, now),
+	if (!report) {
+		const batch = await readMergeBatch(db, batchId);
+		return batch ? wrongStatus(batch) : { ok: false, reason: "not-found" };
+	}
+	const checkId = report.state === "clean" ? crypto.randomUUID() : null;
+	await runMergeStatements(db, [
+		{
+			purpose: "write",
+			table: "org_merge_batch",
+			query: db
+				.update(orgMergeBatch)
+				.set(
+					checkId
+						? { checkId, checkedAt: now, checkJson: JSON.stringify(report) }
+						: NO_CHECK,
+				)
+				.where(sql`id = ${batchId} AND status IN ('applied', 'verified')`),
+		},
 	]);
-	return locked === "done"
-		? { ok: true, report }
-		: { ok: false, reason: "changed" };
+	return { ok: true, report, checkId };
 }
 
 /** Đổi ý trước khi tách: chỉ mở khóa, vì chưa có dữ liệu nào đổi. */
@@ -246,8 +254,11 @@ export async function cancelRollback(
 	const batch = await readMergeBatch(db, batchId);
 	if (!batch) return { ok: false, reason: "not-found" };
 	if (batch.status !== "verified") return wrongStatus(batch);
-	await runMergeStatements(db, [unlockTeacher(db, batchId)]);
-	return { ok: true };
+	await unlockIn(db, batchId, "verified");
+	const after = await readMergeBatch(db, batchId);
+	return after?.status === "verified"
+		? { ok: true }
+		: { ok: false, reason: "changed" };
 }
 
 async function rollbackPlanOf(
@@ -265,7 +276,10 @@ async function rollbackPlanOf(
 	};
 }
 
-/** Bước 2: trả dữ liệu trong một lô. Chạy lại trên lô đã tách thì không làm gì. */
+/**
+ * Bước 2, khi giáo viên đã bị khóa ghi: trả dữ liệu trong một lô. Chạy lại trên lô
+ * đã tách thì không làm gì.
+ */
 export async function rollbackOrgMerge(
 	db: Db,
 	input: { batchId: string; adminUserId: string },
@@ -279,6 +293,9 @@ export async function rollbackOrgMerge(
 	const report = await previewRollback(db, batch.id, now);
 	if (!report) return wrongStatus(batch);
 	if (report.state !== "clean") return { ok: false, reason: "manual", report };
+	if (JSON.stringify(report) !== batch.checkJson) {
+		return { ok: false, reason: "changed" };
+	}
 	const plan = await rollbackPlanOf(db, batch, input.adminUserId, now);
 	const result = await runMergeStatements(
 		db,
@@ -317,7 +334,7 @@ export async function finishRollback(
 	if (swept !== "done" || !verification.clean) {
 		return { ok: false, reason: "split-mismatch", verification };
 	}
-	await runMergeStatements(db, [unlockTeacher(db, batchId)]);
+	await unlockIn(db, batchId, "rolled_back");
 	return { ok: true, verification };
 }
 
