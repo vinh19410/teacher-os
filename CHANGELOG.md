@@ -11,6 +11,20 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-27
+
+### Added
+- **Khu chủ trung tâm (`apps/web`, `apps/lms`, `apps/admin`, `packages/auth`, `packages/infra`):** chủ trung tâm được quản trị viên bật khu riêng làm việc ở `lms.<domain>/admin` với menu của người điều hành. Trang Tổng quan cho biết hôm nay cần làm gì và các bước bắt đầu cho trung tâm mới. Link cũ dưới `/teacher` tự mở đúng trang tương ứng. Tài khoản giáo viên hiện có và giáo viên đứng lớp vẫn dùng `/teacher` như trước. (#1362)
+- **Trang Giáo viên (`apps/web`, `apps/server`, `packages/api`):** chủ trung tâm xem ai đang đứng lớp nào, còn bao nhiêu bài chờ chấm, rồi gán hoặc gỡ giáo viên. Gỡ người cuối cùng của một lớp thì được nhắc trước; bài đã nộp vẫn ở lớp và chủ trung tâm chấm tiếp được. (#1362)
+- **Lập lớp trọn gói (`apps/web`):** tạo lớp, gán giáo viên và thêm học viên trong một lần ở khu chủ trung tâm. Bước nào chưa xong thì chỉ làm lại đúng bước đó, lớp đã tạo giữ nguyên. (#1362)
+- **Khảo sát học viên cho từng trung tâm (`apps/web`, `apps/server`, `packages/ui`, `packages/api`):** chủ trung tâm tự soạn biểu mẫu hoặc sao chép biểu mẫu có sẵn của nền tảng, gửi ngay hoặc gửi tự động theo buổi học, và xem câu trả lời của học viên trung tâm mình. (#1362)
+
+### Changed
+- **Khảo sát ở cổng quản trị nền tảng (`apps/admin`, `apps/server`):** `/platform/feedback` chỉ còn biểu mẫu dùng chung và khảo sát của các tổ chức chưa phải trung tâm; khảo sát của mỗi trung tâm do trung tâm đó quản lý. (#1362)
+
+### Fixed
+- **Hộp thoại bật, tắt khu chủ trung tâm (`apps/admin`):** luôn giữ đúng thao tác đã chọn khi dữ liệu được tải lại lúc hộp thoại đang mở. (#1362)
+
 ## 2026-12-26
 
 ### Added
