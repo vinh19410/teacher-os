@@ -5,7 +5,7 @@ import {
 } from "@tanstack/react-router";
 import { Toaster } from "@teacher-os/ui/components/sonner";
 import { NotFoundPage } from "@/components/not-found";
-import { CENTER_PORTAL_TITLE, PORTAL } from "@/lib/portal";
+import { PORTAL } from "@/lib/portal";
 
 import "../index.css";
 
@@ -16,12 +16,12 @@ export const Route = createRootRouteWithContext<RouterAppContext>()({
 	notFoundComponent: NotFoundPage,
 	head: () => ({
 		meta: [
-			{
-				title:
-					PORTAL === "center"
-						? CENTER_PORTAL_TITLE
-						: "Cô Mỹ Dạy Tiếng Anh · Quản lý lớp gia sư 1:1",
-			},
+			// Router ghi lại tiêu đề này sau mỗi lần chuyển trang, nên khu chủ trung
+			// tâm không khai báo: tiêu đề ở đó lấy từ `index.html` rồi `AppShell` thêm
+			// tên trung tâm.
+			...(PORTAL === "center"
+				? []
+				: [{ title: "Cô Mỹ Dạy Tiếng Anh · Quản lý lớp gia sư 1:1" }]),
 			{
 				name: "description",
 				content:

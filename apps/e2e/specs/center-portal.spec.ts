@@ -95,6 +95,9 @@ test.describe("Khu chủ trung tâm ở /admin", () => {
 		await expect(owner).toHaveURL(`${CENTER_BASE_URL}/tuition?ky=year#top`);
 		await expect(owner.getByText("Khu chủ trung tâm").first()).toBeVisible();
 		expect(opened).toEqual(["/teacher/tuition", "/admin/tuition"]);
+		// Trước khi biết tên trung tâm, tab đã mang tên của khu chứ không phải thương hiệu.
+		const shell = await owner.request.get(`${CENTER_BASE_URL}/dashboard`);
+		expect(await shell.text()).toContain("<title>Khu chủ trung tâm</title>");
 		// Trang chỉ có ở khu này, mở nhầm từ địa chỉ /teacher.
 		await owner.goto("/teacher/feedback/new?tu=link");
 		await expect(owner).toHaveURL(`${CENTER_BASE_URL}/feedback/new?tu=link`);
@@ -129,7 +132,12 @@ test.describe("Khu chủ trung tâm ở /admin", () => {
 			.getByRole("link", { name: "Lớp học", exact: true })
 			.click();
 		await expect(fresh).toHaveURL(new RegExp(`^${CENTER_BASE_URL}/classes`));
-		await expect(fresh).toHaveTitle(`${centerName} · Khu chủ trung tâm`);
+		// Tiêu đề tab không được trở lại tên chung sau khi chuyển trang.
+		await expect(
+			fresh.getByRole("heading", { level: 1, name: "Lớp học" }),
+		).toBeVisible();
+		await fresh.waitForTimeout(500);
+		expect(await fresh.title()).toBe(`${centerName} · Khu chủ trung tâm`);
 		await fresh.reload();
 		await expect(fresh.getByText("Khu chủ trung tâm").first()).toBeVisible();
 		await expect(fresh).toHaveURL(new RegExp(`^${CENTER_BASE_URL}/classes`));
