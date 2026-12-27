@@ -592,9 +592,9 @@ It does not repair anything. The batch stays open as `released` or
 3. **Scheduled jobs do not read the lock.** Up to the release, `finish` would have
    collected the rows they wrote late; a released batch keeps them in the old
    organization until somebody finishes it. No job adds rows for an organization it
-   read longer than the 330 seconds ago: the weekly reports and the recovery of
-   stuck notifications stop after 25 seconds, and both reminder jobs write all
-   their records before they send the first mail. The recording job, at most a few
+   read more than 330 seconds before: the weekly reports and the recovery of stuck
+   notifications start nothing new after 25 seconds, and both reminder jobs write
+   all their records before they send the first mail. The recording job, at most a few
    minutes, only updates rows by their ID. So nothing new goes to the old
    organization after the release.
 4. Find the cause, then `resume`. It locks the teacher again, so agree on the hour.
