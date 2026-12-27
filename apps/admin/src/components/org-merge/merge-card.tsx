@@ -24,6 +24,8 @@ import {
 import { Bullets } from "./merge-details";
 import {
 	actionLabel,
+	CENTER_WAIT_NOTE,
+	CENTER_WAIT_PHASES,
 	formatCountdown,
 	mergeWait,
 	phaseView,
@@ -259,6 +261,10 @@ export function MergeCard({
 				</div>
 			)}
 
+			{CENTER_WAIT_PHASES.has(phase) && (
+				<p className="text-sm">{CENTER_WAIT_NOTE}</p>
+			)}
+
 			{UNDONE_LIMITS.phases.has(phase) && (
 				<div className="text-sm" data-testid="undone-limits">
 					<p className="font-medium">Không trở lại như cũ:</p>
@@ -405,6 +411,7 @@ export function ApplyDialog({
 					Hoàn tác cũng không bật lại; khi đó giáo viên phải tạo mới.
 				</li>
 			</ul>
+			<p className="text-sm">{CENTER_WAIT_NOTE}</p>
 			<p className="text-muted-foreground text-sm">
 				Học viên vẫn học và nộp bài bình thường. Bạn hoàn tác được sau này,
 				nhưng lớp và nội dung dùng chung tạo sau khi gộp sẽ ở lại trung tâm.

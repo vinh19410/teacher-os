@@ -106,6 +106,16 @@ export const UNDONE_LIMITS: {
 	],
 };
 
+/** Dữ liệu đã sang trung tâm nhưng chưa đối chiếu. */
+export const CENTER_WAIT_PHASES: ReadonlySet<OrgMergePhase> = new Set([
+	"settling",
+	"to-verify",
+]);
+
+/** Việc người của trung tâm nên để yên cho tới khi Hoàn tất. */
+export const CENTER_WAIT_NOTE =
+	"Nhắc trung tâm: cho tới khi bạn bấm Hoàn tất, đừng đánh dấu đã thu, sửa hay hủy hóa đơn của các lớp vừa chuyển, và đừng đổi giáo viên của các lớp đó. Những thay đổi này có thể làm Hoàn tất dừng lại.";
+
 export const phaseView = (phase: OrgMergePhase): PhaseView => PHASES[phase];
 
 /** Lần gộp đã khép lại, chỉ còn để xem lại. */

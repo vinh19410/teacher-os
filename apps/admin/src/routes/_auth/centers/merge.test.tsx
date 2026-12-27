@@ -360,6 +360,10 @@ const blocked =
 	(report: OrgMergeDryRun, studentPairs: OrgMergeStudentPairCandidate[] = []) =>
 	() => ({ status: 200, body: { report, studentPairs, state: null } });
 
+/** Trung tâm để yên hóa đơn và giáo viên của các lớp vừa chuyển. */
+const CENTER_WAITS =
+	/tới khi bạn bấm Hoàn tất, đừng đánh dấu đã thu, sửa hay hủy hóa đơn.*đừng đổi giáo viên/;
+
 describe("merge list", () => {
 	it("puts the locked teacher first and says since when, what next and from when", async () => {
 		merges = [settling(), merged({ batchId: "other", teacherName: "Cô Hai" })];
@@ -409,6 +413,20 @@ describe("merge list", () => {
 				}
 			}
 		}
+	});
+
+	it("says what the center leaves alone, only while its data waits for the check", async () => {
+		const told: string[] = [];
+		for (const phase of ORG_MERGE_PHASES) {
+			merges = [mergeState({ phase, lockedAt: at(-5 * MINUTE) })];
+			client.clear();
+			act(() => root.unmount());
+			root = createRoot(container);
+			renderPage();
+			await seen("Cô Một");
+			if (CENTER_WAITS.test(container.textContent ?? "")) told.push(phase);
+		}
+		expect(told).toEqual(["settling", "to-verify"]);
 	});
 
 	it("keeps the steps of a running merge shut for one minute", async () => {
@@ -883,6 +901,7 @@ describe("new merge", () => {
 		expect(text).toContain("tài khoản của trung tâm");
 		expect(text).toContain("MCP) bị tắt hẳn");
 		expect(text).toContain("Hoàn tác cũng không bật lại");
+		expect(text).toMatch(CENTER_WAITS);
 		await act(async () => {
 			const confirm = button("Gộp vào trung tâm", dialog());
 			confirm.click();
