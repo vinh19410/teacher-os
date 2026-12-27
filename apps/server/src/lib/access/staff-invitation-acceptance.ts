@@ -18,7 +18,7 @@ import { student } from "@teacher-os/db/schema/student";
 import { studentInvitation } from "@teacher-os/db/schema/student-invitation";
 import { and, eq, isNull, ne, not, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../../app";
-import { hasUnverifiedMerge } from "../org-merge/unverified-merge";
+import { isInUnverifiedMerge } from "../org-merge/unverified-merge";
 import { orgHasDataSql, studentHasDataSql } from "./org-footprint";
 import { hashStaffInvitationToken } from "./staff-invitation-token";
 
@@ -320,9 +320,9 @@ export async function acceptStaffInvitation(
 				isNull(student.onboardingCompletedAt),
 				isNull(student.lastInviteEmailAt),
 				sql`NOT ${studentHasDataSql(student.id)}`,
-				// Nơi đang chờ đối chiếu sau khi gộp thì giữ lại hồ sơ trống: thiếu một học
-				// viên là hỏng, và không ai xác nhận được.
-				not(hasUnverifiedMerge(student.orgId)),
+				// Hồ sơ trống đã có trong sổ của một lần gộp đang chờ đối chiếu thì giữ lại:
+				// thiếu một học viên trong sổ là hỏng, và không ai xác nhận được.
+				not(isInUnverifiedMerge("student", student.id)),
 				claimed,
 			),
 		),

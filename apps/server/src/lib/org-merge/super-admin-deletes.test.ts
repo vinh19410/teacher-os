@@ -8,7 +8,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ADMIN_EMAIL } from "../center-test-fixtures";
 import { finishStep } from "./merge-control";
 import { SETTLE_MS } from "./merge-run";
-import { FORM, ORG_RULE, seedLiveClass } from "./merge-scenario-fixtures";
+import {
+	FORM,
+	ORG_RULE,
+	SURVEYED,
+	seedLiveClass,
+} from "./merge-scenario-fixtures";
 import {
 	applyMerge,
 	createMergeHarness,
@@ -19,6 +24,7 @@ import {
 	merge,
 	openCenter,
 	SOURCE,
+	scopeOf,
 	succeeded,
 	TARGET,
 	takeBack,
@@ -290,26 +296,105 @@ describe("ordinary work never makes a batch impossible to close", () => {
 		}
 		expect(await finish(id)).toEqual({ ok: true });
 	});
+});
 
-	test("a member of staff who had been invited to study", async () => {
-		const profile = {
-			id: "blank",
-			orgId: SOURCE,
-			name: "Hồ sơ trống",
-			email: "guest@example.com",
-		};
+describe("the empty student profile of somebody who joins the staff", () => {
+	const EMAIL = "guest@example.com";
+	beforeEach(() => h.addUser("guest"));
+
+	const profile = (orgId: string, id = "blank") => ({
+		id,
+		orgId,
+		name: "Hồ sơ trống",
+		email: EMAIL,
+	});
+	const askedToStudyAt = async (orgId: string, id?: string) => {
 		await h.db.insert(schema.studentInvitation).values({
-			id: "study",
-			orgId: SOURCE,
+			id: `study-${orgId}`,
+			orgId,
 			inviterUserId: "teacher-one",
-			email: profile.email,
+			email: EMAIL,
 			status: "accepted",
 		});
-		await h.addUser("guest");
-		await h.db.insert(schema.student).values(profile);
-		const id = await takenBack();
-		const { token } = await h.invite(profile.email, TARGET);
+		await h.db.insert(schema.student).values(profile(orgId, id));
+	};
+	async function join() {
+		const { token } = await h.invite(EMAIL, TARGET);
 		expect((await h.accept("guest", token)).status).toBe(200);
+	}
+	const left = async () =>
+		(
+			await h.db
+				.select({ id: schema.student.id, orgId: schema.student.orgId })
+				.from(schema.student)
+				.where(eq(schema.student.email, EMAIL))
+				.orderBy(schema.student.id)
+		).map(({ id, orgId }) => [id, orgId]);
+	const setSurveyed = (status: "active" | "removed") =>
+		h.db
+			.update(schema.enrollment)
+			.set({ status })
+			.where(eq(schema.enrollment.studentId, SURVEYED));
+
+	test("stays when the merge had moved it", async () => {
+		await askedToStudyAt(SOURCE);
+		const id = await takenBack();
+		await join();
+		expect(await left()).toEqual([["blank", SOURCE]]);
+		wait();
+		expect(await finish(id)).toEqual({ ok: true });
+	});
+
+	test.each([
+		["merge", () => applyMerge(h)],
+		["take-back", takenBack],
+	])(
+		"goes when the center had entered it, during the wait of a %s",
+		async (_, move) => {
+			await askedToStudyAt(TARGET);
+			const id = await move();
+			await join();
+			expect(await left()).toEqual([]);
+			wait();
+			expect(await finish(id)).toEqual({ ok: true });
+		},
+	);
+
+	test("goes when it was written too late for the move and is not collected yet", async () => {
+		const id = await applyMerge(h);
+		await askedToStudyAt(SOURCE);
+		await join();
+		expect(await left()).toEqual([]);
+		wait();
+		expect(await finish(id)).toEqual({ ok: true });
+	});
+
+	test("stays when it was written late and a refused check has collected it", async () => {
+		const id = await applyMerge(h);
+		await askedToStudyAt(SOURCE);
+		await setSurveyed("removed");
+		wait();
+		expect(await finish(id)).toMatchObject({ ok: false });
+		await join();
+		expect(await left()).toEqual([["blank", TARGET]]);
+		await setSurveyed("active");
+		expect(await finish(id)).toEqual({ ok: true });
+	});
+
+	test("stays when the merge had joined it with the teacher's profile", async () => {
+		await askedToStudyAt(SOURCE, "blank");
+		await askedToStudyAt(TARGET, "blank-center");
+		const id = await applyMerge(h, {
+			...scopeOf(),
+			studentPairs: [
+				{ sourceStudentId: "blank", targetStudentId: "blank-center" },
+			],
+		});
+		await join();
+		expect(await left()).toEqual([
+			["blank", SOURCE],
+			["blank-center", TARGET],
+		]);
 		wait();
 		expect(await finish(id)).toEqual({ ok: true });
 	});
