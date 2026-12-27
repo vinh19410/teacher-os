@@ -19,7 +19,7 @@ import {
 	STAYS_AT_CENTER,
 } from "./split-sides";
 import { constant, literal } from "./sql-constant";
-import { studentKeyTaken } from "./student-copies";
+import { STUDENT_KEY_TABLES, studentKeyTaken } from "./student-copies";
 
 /**
  * Học viên khi tách. Mỗi người có đúng một hồ sơ đầy đủ, ở nơi họ đang học. Dữ liệu
@@ -30,6 +30,8 @@ const STUDENT = "student";
 
 /** Hồ sơ giữ lịch sử, và hồ sơ thường cho một ghi danh đang học. */
 export const historyField = (side: Side): string => `clone:${side}`;
+/** Hồ sơ lịch sử thứ hai, cho dòng trùng khóa với một dòng của hồ sơ thứ nhất. */
+export const secondHistoryField = (side: Side): string => `clone:${side}:2`;
 export const activeField = (side: Side): string => `live:${side}`;
 
 /** Bảng có cột trỏ tới học viên; ghi danh đứng đầu vì nó quyết định loại hồ sơ. */
@@ -37,6 +39,11 @@ const LINKED_TABLES: readonly string[] = Object.entries(SPLIT_LINKS)
 	.filter(([, type]) => type === "student")
 	.map(([name]) => name.split(".")[0] ?? "")
 	.sort((a, b) => Number(b === "enrollment") - Number(a === "enrollment"));
+
+/** Trong số đó, bảng có khóa duy nhất theo học viên. */
+const KEYED_TABLES = LINKED_TABLES.filter((table) =>
+	STUDENT_KEY_TABLES.includes(table),
+);
 
 /** Học viên của dòng `t` sau khi các ô trong sổ được trả lại. */
 const studentOf = (ctx: SplitContext, table: string, t: SQL): SQL =>
@@ -88,6 +95,20 @@ function canUseProfile(
 const madeAt = ({ batchId }: SplitContext, student: SQL, field: string): SQL =>
 	sql`(SELECT made.new_value FROM org_merge_ledger made WHERE made.batch_id = ${constant(batchId)} AND made.table_name = 'student' AND made.row_id = ${student} AND made.field = ${literal(field)})`;
 
+/** Hồ sơ `profile` ở `side` đã giữ khóa mà dòng `t` sẽ có. */
+const heldBy = (
+	ctx: SplitContext,
+	table: string,
+	t: SQL,
+	side: Side,
+	profile: SQL,
+): SQL =>
+	studentKeyTaken(
+		table,
+		t,
+		sql`other.org_id = ${constant(orgOfSide(side, ctx))} AND other.student_id = ${profile}`,
+	);
+
 /**
  * Giá trị cuối cùng của cột `student_id`. Hồ sơ sao chỉ được ghi cho học viên có ít
  * nhất một dòng không dùng được hồ sơ đầy đủ, nên không có nó thì khỏi phải xét.
@@ -99,7 +120,12 @@ export function studentAtSide(
 	side: Side,
 ): SQL {
 	const student = studentOf(ctx, table, t);
-	const copy = sql`coalesce(${madeAt(ctx, student, activeField(side))}, ${madeAt(ctx, student, historyField(side))})`;
+	const first = madeAt(ctx, student, historyField(side));
+	const second = madeAt(ctx, student, secondHistoryField(side));
+	const history = KEYED_TABLES.includes(table)
+		? sql`CASE WHEN ${second} IS NOT NULL AND ${heldBy(ctx, table, t, side, first)} THEN ${second} ELSE ${first} END`
+		: first;
+	const copy = sql`coalesce(${madeAt(ctx, student, activeField(side))}, ${history})`;
 	return sql`(CASE WHEN ${copy} IS NOT NULL AND NOT ${canUseProfile(ctx, table, t, side)} THEN ${copy} ELSE ${profileAt(ctx, table, t, side)} END)`;
 }
 
@@ -121,6 +147,19 @@ export function recordStudentsWhoStay(
 		from: sql`FROM student person WHERE person.org_id = ${constant(ctx.scope.targetOrgId)} AND ${mayBeHome(ctx, STUDENT, sql.raw("person"))} AND ${entryExists(ctx, STUDENT, id, "org_id")}
 			AND ${learnsAt(ctx, id, "center")} AND NOT ${learnsAt(ctx, id, "home")}`,
 	});
+}
+
+/**
+ * Hồ sơ lịch sử mà một lần gộp rồi hoàn tác trước đã tạo cho người này: dùng lại,
+ * nếu không mỗi lần như vậy lại thêm một hồ sơ nữa.
+ */
+function earlierHistory(ctx: SplitContext, student: SQL, side: Side): SQL {
+	const { sourceOrgId, targetOrgId } = ctx.scope;
+	return sql`(SELECT e.new_value FROM org_merge_ledger e JOIN student kept ON kept.id = e.new_value
+		WHERE e.batch_id IN (SELECT earlier.id FROM org_merge_batch earlier WHERE earlier.source_org_id = ${constant(sourceOrgId)} AND earlier.target_org_id = ${constant(targetOrgId)} AND earlier.status = 'rolled_back')
+			AND e.table_name = 'student' AND e.row_id = ${student} AND e.field = ${literal(historyField(side))}
+			AND ${isAt(ctx, STUDENT, sql.raw("kept"), side)}
+		ORDER BY kept.id LIMIT 1)`;
 }
 
 /** Hồ sơ phải sao cho bên không có hồ sơ đầy đủ. */
@@ -147,6 +186,9 @@ export function recordStudentCopies(
 		});
 	};
 	const random = sql.raw("lower(hex(randomblob(16)))");
+	const newHistory = sql`${literal(HISTORY_STUDENT_PREFIX)} || ${random}`;
+	const isLearning = (table: string, side: Side): SQL =>
+		entryExists(ctx, STUDENT, studentOf(ctx, table, t), activeField(side));
 	return SIDES.flatMap((side) => [
 		record(
 			"enrollment",
@@ -160,8 +202,18 @@ export function recordStudentCopies(
 				table,
 				side,
 				historyField(side),
-				sql`${literal(HISTORY_STUDENT_PREFIX)} || ${random}`,
-				sql`NOT ${entryExists(ctx, STUDENT, studentOf(ctx, table, t), activeField(side))}`,
+				sql`coalesce(${earlierHistory(ctx, studentOf(ctx, table, t), side)}, ${newHistory})`,
+				sql`NOT ${isLearning(table, side)}`,
+			),
+		),
+		// Hồ sơ dùng lại có thể đã giữ một dòng cùng khóa, chẳng hạn cùng một bài giao.
+		...KEYED_TABLES.map((table) =>
+			record(
+				table,
+				side,
+				secondHistoryField(side),
+				newHistory,
+				sql`NOT ${isLearning(table, side)} AND ${heldBy(ctx, table, t, side, madeAt(ctx, studentOf(ctx, table, t), historyField(side)))}`,
 			),
 		),
 	]);

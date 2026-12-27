@@ -205,7 +205,8 @@ export async function previewRollback(
 			),
 			historyProfiles: noteCount(
 				batchId,
-				sql`field LIKE 'clone:%' AND table_name = 'student'`,
+				// Hồ sơ đã có từ lần trước được dùng lại, không tính.
+				sql`field LIKE 'clone:%' AND table_name = 'student' AND NOT EXISTS (SELECT 1 FROM student made WHERE made.id = org_merge_ledger.new_value)`,
 			),
 			leavingStudents: noteCount(
 				batchId,

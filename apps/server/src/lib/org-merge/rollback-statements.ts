@@ -58,6 +58,7 @@ import {
 	historyField,
 	recordStudentCopies,
 	recordStudentsWhoStay,
+	secondHistoryField,
 	studentAtSide,
 } from "./split-students";
 import { constant, literal } from "./sql-constant";
@@ -501,7 +502,7 @@ function insertStudentCopies(db: Db, plan: RollbackPlan): MergeStatement[] {
 	const c = sql.raw("c");
 	const id = sql.raw("e.new_value");
 	return SIDES.flatMap((side) =>
-		[historyField(side), activeField(side)].map(
+		[historyField(side), secondHistoryField(side), activeField(side)].map(
 			(field): MergeStatement => ({
 				purpose: "write",
 				table: "student",
@@ -511,7 +512,7 @@ function insertStudentCopies(db: Db, plan: RollbackPlan): MergeStatement[] {
 							id,
 							orgId: orgOfSide(side, plan),
 							email: sql`(CASE WHEN ${emailIsTaken(plan, side, sql.raw("c.email"))} THEN '' ELSE c.email END)`,
-							history: sql.raw(field === historyField(side) ? "1" : "0"),
+							history: sql.raw(field === activeField(side) ? "0" : "1"),
 						}),
 						sql`, `,
 					)} FROM student c JOIN org_merge_ledger e ON e.row_id = c.id

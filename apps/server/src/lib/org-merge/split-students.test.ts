@@ -57,9 +57,10 @@ async function enroll(
 	classId: string,
 	status: "active" | "removed" = "active",
 	orgId = TARGET,
+	id = `new-${studentId}-${classId}`,
 ) {
 	await h.db.insert(schema.enrollment).values({
-		id: `new-${studentId}-${classId}`,
+		id,
 		orgId,
 		classId,
 		studentId,
@@ -150,6 +151,47 @@ describe("a removed enrollment is only history", () => {
 		);
 		expect(again.status).toBe(404);
 		expect((await kernelOf(TEACHER)).historyStudents).toBeUndefined();
+	});
+
+	test("the same history profile serves every later cycle", async () => {
+		const histories = async () =>
+			((await snapshot(h)).student ?? [])
+				.map(({ id }) => String(id))
+				.filter(isHistoryStudent);
+		const cycle = async (trial: string) => {
+			const batchId = await merge(h);
+			await enroll(SURVEYED, CENTER_CLASS, "removed", TARGET, trial);
+			await h.db.insert(schema.classAssignmentTarget).values({
+				id: `target-${trial}`,
+				orgId: TARGET,
+				assignmentId: "class_assignment:b",
+				studentId: SURVEYED,
+			});
+			expect((await check(batchId)).report).toMatchObject({
+				state: "clean",
+				historyProfiles: 1,
+			});
+			await undo(h, batchId);
+		};
+		await cycle("first-trial");
+		const [first] = await histories();
+		// Hồ sơ cũ đã có một dòng của cùng bài giao, nên dòng mới cần một hồ sơ thứ hai;
+		// ghi danh thì dùng lại hồ sơ cũ.
+		await cycle("second-trial");
+		expect((await histories()).length).toBe(2);
+		for (const [table, id] of [
+			["enrollment", "first-trial"],
+			["enrollment", "second-trial"],
+			["class_assignment_target", "target-first-trial"],
+		] as const) {
+			expect((await personOf(table, id)).id).toBe(first);
+		}
+		const other = await personOf(
+			"class_assignment_target",
+			"target-second-trial",
+		);
+		expect(isHistoryStudent(other.id)).toBe(true);
+		expect(other.id).not.toBe(first);
 	});
 
 	test("the center's student who only tried the teacher's class stays, with their invoices", async () => {
