@@ -169,7 +169,8 @@ unit depends on the check:
 | `total:invoiceAmount`, `total:transactionAmount` | money, in VND |
 | `money:wallet-source`, `money:wallet-center` | credits in the wallet |
 | every other `money:*` | invoices or payments |
-| `packages:changed` | enrollments whose session package has another price or number of sessions, or is gone |
+| `packages:changed` | enrollments whose session package has another number of sessions, or is gone |
+| `packages:price` | enrollments whose session package has another price |
 | everything else | rows |
 
 An entry with `acceptable: true` can come from people who deleted or edited
@@ -193,12 +194,15 @@ with `{ check, rows, seen }` of every entry in `acceptedChanges`.
   for everything about payments, invoices and students, and after a take-back for
   everything except recordings that students deleted, unless the teacher was
   released during the take-back.
-- Two cases stay damage also then: a session package that is gone while its
-  enrollment is still there (`rows:session_package` and `packages:changed`, both
-  without `acceptable`), and a bank link that was not given back
-  (`bank:sourceLink`). A link that the teacher removed or replaced in the app is
-  recognized by the old account in the list of former accounts, and is acceptable.
-- That includes `money:paid-without-payment`, an invoice that became paid without
+- Three cases stay damage also then:
+  - a session package with another price (`packages:price`), because the app never
+    changes the price of an existing package;
+  - a session package that is gone while its enrollment is still there
+    (`rows:session_package` and `packages:changed`, both without `acceptable`);
+  - a bank link that was not given back (`bank:sourceLink`). A link that the teacher
+    removed or replaced in the app is recognized by the old account in the list of
+    former accounts, and is acceptable.
+- Damage includes `money:paid-without-payment`, an invoice that became paid without
   money. `POST /api/invoices/:id/mark-paid` would cause it, because it writes only
   the status and the method, not who did it or when. So that route answers
   `409 ORG_MERGE_UNVERIFIED` in both organizations from the move until `finish`

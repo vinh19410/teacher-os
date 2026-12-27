@@ -128,6 +128,7 @@ async function measure(size: number, withPairs: boolean): Promise<Measured[]> {
 			["students:active", 5],
 			["surveys:enabled-rules", 5],
 			["packages:changed", 5],
+			["packages:price", undefined],
 		]);
 		return { ok: true };
 	});

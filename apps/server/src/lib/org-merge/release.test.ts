@@ -689,6 +689,50 @@ describe("damage while the teacher is locked at home", () => {
 		expect(one?.acceptable).toBe(acceptable ? true : undefined);
 	});
 
+	const PACKAGES: [string, string, boolean, boolean][] = [
+		["price", "price = price + 7", false, true],
+		["number of sessions", "total = total + 1", true, false],
+		["price and number", "price = 1, total = total + 1", true, true],
+	];
+	test.each(PACKAGES)(
+		"a package with another %s",
+		async (_, set, sessions, price) => {
+			const [enrollment] = await h.db
+				.select({ id: schema.enrollment.id })
+				.from(schema.enrollment)
+				.where(eq(schema.enrollment.studentId, SURVEYED));
+			await h.db.insert(schema.sessionPackage).values({
+				id: "bought",
+				orgId: SOURCE,
+				studentId: SURVEYED,
+				enrollmentId: enrollment?.id,
+				total: 24,
+				price: 3_600_000,
+			});
+			const change = async () => {
+				const { rowsAffected } = await h.client.execute(
+					`UPDATE session_package SET ${set} WHERE id = 'bought'`,
+				);
+				expect(rowsAffected).toBe(1);
+			};
+			const id = await workedAtHome(change);
+			// Mở khóa chỉ làm cho số buổi xác nhận được; giá thì không bao giờ.
+			expect(await found(id)).toEqual([
+				...(sessions
+					? [
+							{
+								...refused("packages:changed", "changed"),
+								acceptable: true,
+								seen: expect.any(String),
+								examples: [expect.any(String)],
+							},
+						]
+					: []),
+				...(price ? [refused("packages:price", "changed")] : []),
+			]);
+		},
+	);
+
 	test("a survey rule that the teacher turned off can be accepted, one that never came back cannot", async () => {
 		const RULE = `${ORG_RULE}-2`;
 		const turnOff = () =>

@@ -448,7 +448,7 @@ export async function changeWatchedCells(
 	await h.client.migrate([
 		`UPDATE enrollment AS t SET status = '${off ? "removed" : "active"}' WHERE ${rowsLike("enrollment", `${HOME}s`)} AND t.status = '${off ? "active" : "removed"}'`,
 		`UPDATE feedback_trigger_rule AS t SET enabled = ${off ? 0 : 1} WHERE ${rowsLike("feedback_trigger_rule", `${HOME}s`)} AND t.enabled = ${off ? 1 : 0}`,
-		`UPDATE session_package AS t SET price = t.price ${off ? "+" : "-"} 1 WHERE ${rowsLike("session_package", `${HOME}s`)}`,
+		`UPDATE session_package AS t SET price = t.price ${off ? "+" : "-"} 1, total = t.total ${off ? "+" : "-"} 1 WHERE ${rowsLike("session_package", `${HOME}s`)}`,
 	]);
 }
 

@@ -34,7 +34,7 @@ interface WatchedCell {
 	byCenter?: boolean;
 	/** Tên để người duyệt nhận ra dòng, viết với tên thật của bảng. */
 	label?: SQL<string>;
-	/** Chữ ghi kèm trong cùng dòng sổ, để không thêm dòng nào; xem `changedPackages`. */
+	/** Chữ ghi kèm trong cùng dòng sổ, để không thêm dòng nào; xem `PACKAGES`. */
 	remark?: SQL;
 }
 
@@ -44,8 +44,8 @@ const inClass = (table: string): SQL =>
 /** Hóa đơn có số đã thu hoặc trạng thái không khớp các giao dịch đã khớp. */
 export const paymentIsWrong = sql`(paid_amount <> ${LEDGER_SUM} OR (status <> 'paid' AND amount > 0 AND ${LEDGER_SUM} >= amount))`;
 
-/** Số buổi và giá của gói học gắn với một ghi danh; mỗi ghi danh có tối đa một gói. */
-const packageOf = sql`(SELECT p.total || ':' || p.price FROM session_package p WHERE p.enrollment_id = enrollment.id)`;
+/** `[số buổi, giá]` của gói học gắn với một ghi danh; mỗi ghi danh có tối đa một gói. */
+const packageOf = sql`(SELECT json_array(p.total, p.price) FROM session_package p WHERE p.enrollment_id = enrollment.id)`;
 
 const ACTIVE_STUDENTS = "students:active";
 const SURVEY_RULES_ON = "surveys:enabled-rules";
@@ -131,20 +131,30 @@ function changedRows(
 	return sql`FROM org_merge_ledger note JOIN ${t} ON ${t}.id = note.row_id WHERE note.batch_id = ${constant(batchId)} AND note.table_name = ${literal(table)} AND note.field = ${fieldOf(stage, name)} AND ${value} ${compare} ${recorded}`;
 }
 
+/** Gói đã mất, hoặc có số buổi khác: ứng dụng tự tính lại số buổi khi lịch học đổi. */
 const PACKAGES = "packages:changed";
+const sessionsDiffer = sql`p.total IS NOT json_extract(note.old_value, '$[0]')`;
 
 /**
- * Ghi danh còn đó mà gói học của nó đã mất, hay có số buổi hoặc giá khác lúc ghi. Gói
- * mất cùng ghi danh thì không có ở đây: xóa ghi danh là xóa luôn gói của nó.
+ * Gói còn đó mà giá đã khác. Ứng dụng chỉ ghi giá lúc tạo gói, nên không người dùng nào
+ * gây ra được và không ai xác nhận được.
  */
-const changedPackages = ({ batchId }: IntegrityScope, stage: Stage): SQL =>
-	sql`FROM org_merge_ledger note JOIN enrollment ON enrollment.id = note.row_id WHERE note.batch_id = ${constant(batchId)} AND note.table_name = 'enrollment' AND note.field = ${fieldOf(stage, ACTIVE_STUDENTS)} AND note.old_value IS NOT NULL AND ${packageOf} IS NOT note.old_value`;
+const PACKAGE_PRICE = "packages:price";
+const priceDiffers = sql`p.price <> json_extract(note.old_value, '$[1]')`;
+
+/**
+ * Gói của từng ghi danh còn đó mà lúc ghi đã có gói. Gói mất cùng ghi danh thì không có
+ * ở đây: xóa ghi danh là xóa luôn gói. Ghi danh lại là ghi danh mới với gói mới, nên
+ * giá của gói đó không bị so với gói cũ.
+ */
+const watchedPackages = ({ batchId }: IntegrityScope, stage: Stage): SQL =>
+	sql`FROM org_merge_ledger note JOIN enrollment ON enrollment.id = note.row_id LEFT JOIN session_package p ON p.enrollment_id = enrollment.id WHERE note.batch_id = ${constant(batchId)} AND note.table_name = 'enrollment' AND note.field = ${fieldOf(stage, ACTIVE_STUDENTS)} AND note.old_value IS NOT NULL`;
 
 export const watchedCellQueries = (
 	input: IntegrityScope,
 	stage: Stage,
 ): ScalarQueries => ({
-	[PACKAGES]: sql`(SELECT json_array(count(*), coalesce(sum(${packageOf} IS NULL), 0)) ${changedPackages(input, stage)})`,
+	[PACKAGES]: sql`(SELECT json_array(coalesce(sum(${sessionsDiffer}), 0), coalesce(sum(p.id IS NULL), 0), coalesce(sum(${priceDiffers}), 0)) ${watchedPackages(input, stage)})`,
 	...Object.fromEntries(
 		Object.entries(WATCHED).map(([name, cell]) => [
 			name,
@@ -173,7 +183,7 @@ async function readLabels(
 	return rows.map((row) => row.label ?? "");
 }
 
-const pairOf = (found: unknown) => JSON.parse(String(found)) as number[];
+const countsOf = (found: unknown) => JSON.parse(String(found)) as number[];
 
 /** Mọi thay đổi từ lúc chuyển: số đếm đã ghi trong lô, và giá trị của từng dòng. */
 export function differencesSinceMove(
@@ -186,7 +196,9 @@ export function differencesSinceMove(
 		watched: Readonly<Record<string, unknown>>;
 	},
 ): FoundDifference[] {
-	const [packages = 0, lost = 0] = pairOf(found.watched[PACKAGES]);
+	const [packages = 0, lost = 0, prices = 0] = countsOf(
+		found.watched[PACKAGES],
+	);
 	// Ứng dụng không có chỗ nào xóa riêng một gói học, nên đó không phải là việc của ai.
 	const byPeople = isInUse(input, stage) && lost === 0;
 	return [
@@ -202,12 +214,15 @@ export function differencesSinceMove(
 						check: PACKAGES,
 						rows: packages,
 						direction: "changed" as const,
-						rowsBehind: sql`SELECT note.row_id || '=' || coalesce(${packageOf}, '') AS id ${changedPackages(input, stage)}`,
+						rowsBehind: sql`SELECT note.row_id || '=' || coalesce(p.total, '') AS id ${watchedPackages(input, stage)} AND ${sessionsDiffer}`,
 						acceptable: byPeople,
 						examplesOf: (db: Db, rowIds: readonly string[]) =>
 							readLabels(db, WATCHED[ACTIVE_STUDENTS], rowIds),
 					},
 				]
+			: []),
+		...(prices > 0
+			? [{ check: PACKAGE_PRICE, rows: prices, direction: "changed" as const }]
 			: []),
 	];
 }
@@ -218,7 +233,7 @@ function watchedCellDifferences(
 	found: Readonly<Record<string, unknown>>,
 ): FoundDifference[] {
 	return Object.entries(WATCHED).flatMap(([name, cell]) => {
-		const [rows = 0, more = 0] = pairOf(found[name]);
+		const [rows = 0, more = 0] = countsOf(found[name]);
 		if (rows === 0) return [];
 		const direction = more === rows ? "more" : more === 0 ? "fewer" : "changed";
 		return [

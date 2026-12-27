@@ -369,34 +369,48 @@ describe.each(["merge", "take-back"] as const)(
 			expect(await finish(batchId)).toEqual({ ok: true });
 		});
 
-		test("a package that lost its price, or itself, is noticed", async () => {
+		test("another price of a package is damage, another number of sessions may not be", async () => {
 			const batchId = await waiting();
 			const byPeople = stage === "merge";
 			const PACKAGE = "id = 'session_package:a'";
-			for (const [column, back] of [
-				["price", "- 7"],
-				["total", "- 7"],
-			]) {
-				await run(
-					`UPDATE session_package SET ${column} = ${column} + 7 WHERE ${PACKAGE}`,
-				);
-				expect(await differencesOf(batchId), column).toEqual([
-					{
-						check: "packages:changed",
-						rows: 1,
-						direction: "changed",
-						...(byPeople
-							? {
-									acceptable: true,
-									seen: expect.any(String),
-									examples: [expect.any(String)],
-								}
-							: {}),
-					},
-				]);
-				await run(
-					`UPDATE session_package SET ${column} = ${column} ${back} WHERE ${PACKAGE}`,
-				);
+			const price = { check: "packages:price", rows: 1, direction: "changed" };
+			const sessions = {
+				check: "packages:changed",
+				rows: 1,
+				direction: "changed",
+				...(byPeople
+					? {
+							acceptable: true,
+							seen: expect.any(String),
+							examples: [expect.any(String)],
+						}
+					: {}),
+			};
+			for (const [columns, expected] of [
+				[["price"], [price]],
+				[["total"], [sessions]],
+				[
+					["price", "total"],
+					[sessions, price],
+				],
+			] as const) {
+				const change = (by: string) =>
+					run(
+						`UPDATE session_package SET ${columns.map((c) => `${c} = ${c} ${by}`).join(", ")} WHERE ${PACKAGE}`,
+					);
+				await change("+ 7");
+				const found = await differencesOf(batchId);
+				expect(found, columns.join()).toEqual(expected);
+				// Xác nhận cả giá, với mã của chỗ lệch khác, cũng không qua được.
+				const forged = found.map(({ check, rows }) => ({
+					check,
+					rows,
+					seen: found.find(({ seen }) => seen)?.seen ?? "any",
+				}));
+				if (columns[0] === "price") {
+					expect(await differencesOf(batchId, forged)).toEqual(expected);
+				}
+				await change("- 7");
 			}
 			const { rows } = await run(
 				`SELECT * FROM session_package WHERE ${PACKAGE}`,
@@ -413,20 +427,40 @@ describe.each(["merge", "take-back"] as const)(
 			);
 			await run("DELETE FROM enrollment WHERE id = 'enrollment:a'");
 			const found = await differencesOf(batchId);
-			expect(found.map(({ check }) => check)).not.toContain("packages:changed");
+			expect(found.filter(({ check }) => /^packages:/.test(check))).toEqual([]);
 			expect(
 				found.find(({ check }) => check === "rows:session_package")?.acceptable,
 			).toBe(byPeople ? true : undefined);
-			for (const [table, values] of [
-				["enrollment", enrollments[0] ?? {}],
-				["session_package", row],
-			] as const) {
-				const columns = Object.keys(values);
-				await run(
-					`INSERT INTO ${table} (${columns.map((c) => `"${c}"`).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
-					Object.values(values),
-				);
-			}
+			const insert = async (
+				enrollment: Record<string, unknown>,
+				bought: Record<string, unknown>,
+			) => {
+				for (const [table, values] of [
+					["enrollment", enrollment],
+					["session_package", bought],
+				] as const) {
+					const columns = Object.keys(values);
+					await run(
+						`INSERT INTO ${table} (${columns.map((c) => `"${c}"`).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+						Object.values(values),
+					);
+				}
+			};
+			// Ghi danh lại với giá khác là một gói khác, không phải gói cũ bị đổi giá.
+			const [enrollment = {}] = enrollments;
+			await insert(
+				{ ...enrollment, id: "enrollment:again" },
+				{
+					...row,
+					id: "session_package:again",
+					enrollment_id: "enrollment:again",
+					price: 1,
+				},
+			);
+			const again = await differencesOf(batchId);
+			expect(again.filter(({ check }) => /^packages:/.test(check))).toEqual([]);
+			await run("DELETE FROM enrollment WHERE id = 'enrollment:again'");
+			await insert(enrollment, row);
 			expect(await finish(batchId)).toEqual({ ok: true });
 		});
 

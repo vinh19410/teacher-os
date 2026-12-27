@@ -572,12 +572,18 @@ resort. If `finish` answers `VERIFICATION_FAILED`, its
 `differences` name the check, the table and the number of rows. Find and correct
 those rows, or after a merge take it back, and call `finish` again. A difference
 marked `acceptable` may be the work of the center itself, for example an owner who
-deleted an assignment during the wait: ask them, then accept it. Invoices, payments
-and credits are never acceptable. `packages:changed` is a session package with
-another price or number of sessions; the app changes the number itself when lessons
-are added or removed. A package that is gone while its enrollment is still there is
-damage. A package without an enrollment is only counted: its price and number of
-sessions are not compared.
+deleted an assignment during the wait: ask them, then accept it. Invoices, payments,
+credits and the price of a session package are never acceptable.
+`packages:changed` is a session package with another number of sessions; the app
+changes that number itself when lessons are added or removed. A package that is gone
+while its enrollment is still there is damage. A package without an enrollment is
+only counted: its price and number of sessions are not compared.
+`packages:price` is a package with another price. The app writes the price only when
+it creates the package, so somebody changed it in D1, or it is damage. The price from
+the move is in `org_merge_ledger`: the second number in `old_value` of the row with
+the `row_id` of the enrollment and the field `check:merge:students:active`, or
+`check:split:students:active` after a take-back. Find out why it differs, set the
+price back, and call `finish` again.
 `people:classesWithoutTeacher` after a merge, and `CLASS_HAS_OTHER_TEACHER` when
 taking back, mean that a class was given to another teacher: assign it to the
 merged teacher again, and before taking back remove the other one.
