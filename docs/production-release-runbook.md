@@ -471,9 +471,11 @@ teacher. It locks nobody and moves nothing.
 1. Rehearse on staging (next section) with the release that will be used.
 2. Set `MAX_TAKE_BACK_LOAD` in
    [blockers.ts](../apps/server/src/lib/org-merge/blockers.ts) from the times
-   measured there. The current value is provisional. It limits the rows that move
-   plus one eighth of the rows of the center, because taking back also looks
-   through those; a merge whose take-back would not fit is refused in the preview.
+   measured there. It limits the rows that move plus one eighth of the rows of the
+   center, because taking back also looks through those; a merge whose take-back
+   would not fit is refused in the preview. **The value is not final until the two
+   measurements in step 8 of the rehearsal are done.** It is set for the slowest
+   case measured locally, 0.27 ms per row, so that a batch stays under 10 seconds.
 3. Take a D1 bookmark right before `apply`. Taking back uses the ledger; the
    bookmark is for the case where the ledger itself is not enough.
 4. Tell the teacher: they can read but not write from `apply` until `finish`, at
@@ -534,6 +536,16 @@ const call = async (step, body) => {
    student.
 7. **Interruption.** Repeat `/apply`, close the tab before the answer, open the
    list from another browser and finish from there.
+8. **The two slow cases.** With test data, write down `ms` and
+   `report.takeBackLoad` of `/undo` for:
+   - one student with very many rows in one table, for example several thousand
+     vocabulary reviews, merged as a pair with a profile of the center;
+   - a late take-back: the teacher and the center work on for a while and add many
+     rows, so that `takeBackLoad` is clearly higher than in the preview of the
+     merge.
+
+   Divide `ms` by `takeBackLoad`. The limit is right when the higher of the two
+   results times `MAX_TAKE_BACK_LOAD` stays under 10,000 ms.
 
 `/apply` and `/undo` each change everything in one D1 batch, which D1 stops after
 30 seconds. If either takes more than 10 seconds on staging, lower
@@ -560,8 +572,12 @@ resort. If `finish` answers `VERIFICATION_FAILED`, its
 `differences` name the check, the table and the number of rows. Find and correct
 those rows, or after a merge take it back, and call `finish` again. A difference
 marked `acceptable` may be the work of the center itself, for example an owner who
-deleted an assignment during the wait: ask them, then accept it. Money is never
-acceptable.
+deleted an assignment during the wait: ask them, then accept it. Invoices, payments
+and credits are never acceptable. `packages:changed` is a session package with
+another price or number of sessions; the app changes the number itself when lessons
+are added or removed. A package that is gone while its enrollment is still there is
+damage. A package without an enrollment is only counted: its price and number of
+sessions are not compared.
 `people:classesWithoutTeacher` after a merge, and `CLASS_HAS_OTHER_TEACHER` when
 taking back, mean that a class was given to another teacher: assign it to the
 merged teacher again, and before taking back remove the other one.
@@ -608,6 +624,17 @@ It does not repair anything. The batch stays open as `released` or
    never been released: repair those rows, from the bookmark or an export if
    needed, and call `finish` again. Release the teacher again if the repair takes
    longer. After a merge, taking back is the other way out.
+6. **`notRestored:<table>.<column>` after a take-back** means that a setting has the
+   value again that the merge had given it. If the teacher set it that way while
+   released, for example the weekly report switched off, the check cannot tell it
+   from a value that never came back. Let the teacher switch it back on, call
+   `finish`, and switch it off again. A survey rule needs no detour: when the
+   take-back had switched it on, it is listed as `surveys:enabled-rules` and can be
+   accepted.
+7. **`bank:sourceLink`** can be accepted only when the teacher removed or replaced
+   the account in the app, which keeps the old number in the list of former
+   accounts. Without that trace the link was never given back: the teacher links
+   the account again, then `finish`.
 
 Until then no other merge can start for this teacher or this center, and a build
 without the merge tool cannot be deployed.
@@ -692,6 +719,10 @@ again afterwards.
 - **New students.** A student added at the center leaves with the class only if
   they study in no other class and owe or paid the center nothing outside that
   class. Read `details.leavingStudents` before going on.
+- **Copies in the teacher's library.** Shared content of the center that the
+  teacher's classes used, for example an exercise or a word set, comes along as a
+  private copy. Merging and taking back again adds one more copy each time. The
+  teacher can delete copies that no class uses.
 - **Common content.** Comments, folders, courses, message templates, events, leads
   and forms created since the merge stay in the center; `report.staysInCenter`
   counts them.
