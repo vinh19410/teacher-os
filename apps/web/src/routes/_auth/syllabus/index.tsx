@@ -124,7 +124,7 @@ function SyllabusRoute() {
 								}
 							>
 								<div className="flex items-start justify-between gap-3">
-									<div className="flex gap-1">
+									<div className="flex min-w-0 flex-wrap gap-1">
 										{sy.skills.length > 0 ? (
 											sy.skills.map((sk) => <Tag key={sk}>{sk}</Tag>)
 										) : (
@@ -134,7 +134,7 @@ function SyllabusRoute() {
 											<Tag>{sy.level}</Tag>
 										)}
 									</div>
-									<span className="text-muted-foreground text-xs">
+									<span className="shrink-0 text-muted-foreground text-xs">
 										{sy.totalLessons} buổi
 									</span>
 								</div>
