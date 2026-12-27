@@ -351,8 +351,12 @@ describe("an invoice of the center during the wait", () => {
 	};
 	const invoiceRow = async () =>
 		(await run("SELECT * FROM invoice WHERE id = 'invoice:a2'")).rows[0];
+	// Nút «Đã nhận» bị từ chối trong lúc chờ (xem `mark-paid.test.ts`). Hóa đơn vẫn có
+	// thể đã ở trạng thái này từ một bản máy chủ cũ hơn.
 	const markPaid = () =>
-		asOwner("/api/invoices/invoice:a2/mark-paid", { method: "CK" });
+		run(
+			"UPDATE invoice SET status = 'paid', method = 'CK' WHERE id = 'invoice:a2'",
+		);
 	const REFUSED = [
 		{ check: "money:paid-without-payment", rows: 1, direction: "more" },
 	];

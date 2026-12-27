@@ -39,6 +39,7 @@ import {
 	lessonEditSchema,
 	MAX_EMAIL_ATTEMPTS,
 	normalizeClassLevel,
+	ORG_MERGE_UNVERIFIED_ERROR,
 	occurrenceEditSchema,
 	placementCommentSuggestInputSchema,
 	RECORDING_ERROR_CODES,
@@ -103,6 +104,7 @@ import {
 	isNull,
 	lte,
 	ne,
+	not,
 	notInArray,
 	notLike,
 	or,
@@ -161,6 +163,7 @@ import {
 	scheduleChangedEvents,
 	tuitionReminderEvent,
 } from "../lib/notifications/templates";
+import { hasUnverifiedMerge } from "../lib/org-merge/unverified-merge";
 import {
 	buildEmailPaymentInfo,
 	ensurePaymentRefs,
@@ -5902,18 +5905,26 @@ export function kernelRoutes(deps: {
 
 		// Paid replay intentionally overwrites the method (compatibility lock).
 		// The tenant predicate makes unknown and foreign ids indistinguishable.
-		const [updatedInvoice] = await deps
-			.getDb()
+		const db = deps.getDb();
+		const ownInvoice = and(
+			eq(invoice.id, c.req.param("id")),
+			eq(invoice.orgId, ctx.orgId),
+		);
+		const [updatedInvoice] = await db
 			.update(invoice)
 			.set({ status: "paid", method: body.data.method })
-			.where(
-				and(eq(invoice.id, c.req.param("id")), eq(invoice.orgId, ctx.orgId)),
-			)
+			.where(and(ownInvoice, not(hasUnverifiedMerge(ctx.orgId))))
 			.returning({ id: invoice.id });
-		if (!updatedInvoice) {
-			return c.json({ error: "invoice not found" }, 404);
-		}
-		return c.json({ ok: true });
+		if (updatedInvoice) return c.json({ ok: true });
+
+		const [refused] = await db
+			.select({ id: invoice.id })
+			.from(invoice)
+			.where(ownInvoice)
+			.limit(1);
+		return refused
+			? c.json(ORG_MERGE_UNVERIFIED_ERROR, 409)
+			: c.json({ error: "invoice not found" }, 404);
 	});
 
 	// #450: manual tuition receipt (partial or full) recorded from the debts

@@ -2983,6 +2983,16 @@ export const invoiceMarkPaidSchema = z
 export type InvoiceMarkPaid = z.infer<typeof invoiceMarkPaidSchema>;
 
 /**
+ * Lỗi 409 khi bấm «Đã nhận» trong lúc dữ liệu vừa gộp hoặc vừa hoàn tác chưa được đối
+ * chiếu. Nút đó không để lại giao dịch nào, nên bước đối chiếu sẽ coi là dữ liệu hỏng.
+ */
+export const ORG_MERGE_UNVERIFIED_ERROR = {
+	code: "ORG_MERGE_UNVERIFIED",
+	error:
+		"Dữ liệu vừa được gộp hoặc hoàn tác và đang chờ đối chiếu nên chưa dùng được «Đã nhận». Hãy ghi khoản tiền bằng «Thu học phí», hoặc thử lại sau khi đối chiếu xong.",
+} as const;
+
+/**
  * Issue #450 — record a manual tuition receipt (partial or full) on the
  * debts ledger. `clientRequestId` is the idempotency key: the dialog
  * generates it once per opening and the server stores it as
