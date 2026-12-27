@@ -47,6 +47,13 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 const NOTHING = { changed: [], added: {}, removed: {} };
 
+test("the largest take-back stays under ten seconds in the slowest measured case", () => {
+	const MEASURED = { load: 43_348, milliseconds: 11_700 };
+	expect(
+		(MAX_TAKE_BACK_LOAD / MEASURED.load) * MEASURED.milliseconds,
+	).toBeLessThan(10_000);
+});
+
 describe("undone right away", () => {
 	test("every row and every cell is back", async () => {
 		const before = await snapshot(h);

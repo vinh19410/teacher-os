@@ -35,12 +35,15 @@ export interface MergeEnvironment extends ResolveLeadOrgDeps {
  * cả quá trình là lô này, không phải lô gộp: lần gộp chỉ được chạy khi chắc chắn trả
  * lại được trong 30 giây của D1.
  *
- * Đo trên workerd và trên SQLite trong bộ nhớ: mỗi dòng được chuyển mất khoảng 0,085
- * ms; mỗi dòng của trung tâm cũng phải xét, mất khoảng một phần tám. Giới hạn này ứng
- * với khoảng 5 giây, để dành chỗ cho máy chủ chậm hơn và cho trung tâm lớn lên trước
- * khi hoàn tác. Chỉ nâng sau khi đo trên D1 thật.
+ * Trường hợp nặng nhất đã đo trên workerd: một bảng có rất nhiều dòng, 100 cặp học
+ * viên, khối lượng 43.348 mất 11,7 giây, tức khoảng 0,27 ms mỗi dòng. Dữ liệu trải đều
+ * nhiều bảng nhẹ hơn khoảng ba lần. Mỗi dòng của trung tâm cũng phải xét, mất khoảng
+ * một phần tám. Giới hạn này giữ trường hợp nặng nhất dưới 10 giây.
+ *
+ * Dòng sinh ra sau khi gộp không nằm trong con số này: có lần một lô đã được duyệt mất
+ * 13,4 giây, nên lúc xem trước hoàn tác phải đo lại. Đây là số tạm, chờ đo trên D1 thật.
  */
-export const MAX_TAKE_BACK_LOAD = 60_000;
+export const MAX_TAKE_BACK_LOAD = 35_000;
 const CENTER_ROWS_PER_MOVED_ROW = 8;
 
 export const takeBackLoad = (movedRows: number, centerRows: number): number =>
