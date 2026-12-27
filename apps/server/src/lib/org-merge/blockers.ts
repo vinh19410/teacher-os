@@ -44,14 +44,67 @@ const CENTER_ONLY_TABLES = Object.keys(TABLE_RULES).filter(
 const rowsIn = (table: string, orgId: string, where?: SQL): SQL =>
 	sql`(SELECT count(*) FROM ${sql.identifier(table)} t WHERE t.org_id = ${orgId}${where ? sql` AND ${where}` : sql``})`;
 
+interface RunningWork {
+	code: OrgMergeBlockerCode;
+	table: string;
+	/** Điều kiện trên bí danh `t`. */
+	when: SQL;
+}
+
+/**
+ * Việc đang chạy dở sẽ ghi kết quả vào trung tâm mà nó nhớ từ lúc bắt đầu, nên
+ * không được đổi chỗ dữ liệu lúc này, dù là gộp hay tách ra.
+ */
+export function runningWork(now: Date): readonly RunningWork[] {
+	const openSince = now.getTime() - OPEN_ATTEMPT_MS;
+	const recently = now.getTime() - RECENT_WRITE_MS;
+	return [
+		{
+			code: "AI_GRADING_RUNNING",
+			table: "ai_grading_draft",
+			when: sql`t.status = 'ai_processing'`,
+		},
+		{
+			code: "SPEAKING_ANALYSIS_RUNNING",
+			table: "speaking_transcript_analysis",
+			when: sql`t.status = 'processing'`,
+		},
+		{
+			code: "PLACEMENT_GRADING_RUNNING",
+			table: "placement_test_submission",
+			when: sql`t.ai_status = 'processing'`,
+		},
+		{
+			code: "EXAM_IMPORT_RUNNING",
+			table: "exam_import_job",
+			when: sql`t.import_status = 'processing'`,
+		},
+		{
+			// `pending` là trạng thái của mọi buổi chưa có video, kể cả buổi sắp học;
+			// chỉ hợp đồng tải còn hạn mới nói rằng một lượt tải đang chạy.
+			code: "RECORDINGS_SYNCING",
+			table: "class_session_meeting",
+			when: sql`t.recording_reup_lease_until > ${now.getTime()}`,
+		},
+		{
+			code: "ATTEMPTS_ACTIVE",
+			table: "quiz_attempt",
+			when: sql`(
+				(t.status = 'in_progress' AND t.started_at > ${openSince})
+				OR t.submitted_at > ${recently}
+				OR t.media_uploaded_at > ${recently}
+				OR EXISTS (SELECT 1 FROM quiz_attempt_media m WHERE m.attempt_id = t.id AND m.uploaded_at > ${recently})
+			)`,
+		},
+	];
+}
+
 /** Một lý do cho mỗi truy vấn; kết quả lớn hơn 0 thì chặn. */
 export function blockerCountQueries(
 	{ sourceOrgId, targetOrgId, studentPairs }: MergeScope,
 	now: Date,
 	ownBatchId = "",
 ): Partial<Record<OrgMergeBlockerCode, SQL>> {
-	const openSince = now.getTime() - OPEN_ATTEMPT_MS;
-	const recently = now.getTime() - RECENT_WRITE_MS;
 	const inSource = (table: string, where?: SQL) =>
 		rowsIn(table, sourceOrgId, where);
 	const pairs = JSON.stringify(
@@ -77,22 +130,6 @@ export function blockerCountQueries(
 			"payment_transaction",
 			sql`t.match_status = 'unmatched'`,
 		),
-		AI_GRADING_RUNNING: inSource(
-			"ai_grading_draft",
-			sql`t.status = 'ai_processing'`,
-		),
-		SPEAKING_ANALYSIS_RUNNING: inSource(
-			"speaking_transcript_analysis",
-			sql`t.status = 'processing'`,
-		),
-		PLACEMENT_GRADING_RUNNING: inSource(
-			"placement_test_submission",
-			sql`t.ai_status = 'processing'`,
-		),
-		EXAM_IMPORT_RUNNING: inSource(
-			"exam_import_job",
-			sql`t.import_status = 'processing'`,
-		),
 		CREDIT_HELD: inSource("credit_wallet", sql`t.held <> 0`),
 		NOTIFICATIONS_QUEUED: inSource(
 			"notification_record",
@@ -102,20 +139,11 @@ export function blockerCountQueries(
 			"weekly_student_report_run",
 			sql`t.status = 'running'`,
 		),
-		// `pending` là trạng thái của mọi buổi chưa có video, kể cả buổi sắp học;
-		// chỉ hợp đồng tải còn hạn mới nói rằng một lượt tải đang chạy.
-		RECORDINGS_SYNCING: inSource(
-			"class_session_meeting",
-			sql`t.recording_reup_lease_until > ${now.getTime()}`,
-		),
-		ATTEMPTS_ACTIVE: inSource(
-			"quiz_attempt",
-			sql`(
-				(t.status = 'in_progress' AND t.started_at > ${openSince})
-				OR t.submitted_at > ${recently}
-				OR t.media_uploaded_at > ${recently}
-				OR EXISTS (SELECT 1 FROM quiz_attempt_media m WHERE m.attempt_id = t.id AND m.uploaded_at > ${recently})
-			)`,
+		...Object.fromEntries(
+			runningWork(now).map(({ code, table, when }) => [
+				code,
+				inSource(table, when),
+			]),
 		),
 		// Học viên tìm hồ sơ bằng email. Ghép vào hồ sơ có email khác thì người đang
 		// đăng nhập bằng email ở nguồn sẽ mất đường vào.

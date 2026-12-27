@@ -8,6 +8,7 @@ import { getTableColumns } from "drizzle-orm/utils";
 import type { Db } from "../../app";
 import { inventoryOf } from "./inventory";
 import { rowIdOf } from "./row-selection";
+import { constant, literal } from "./sql-constant";
 
 export type BatchQuery = BatchItem<"sqlite"> & {
 	toSQL(): { sql: string; params: unknown[] };
@@ -32,12 +33,6 @@ export interface CellChange {
 	value: SQL;
 }
 
-/** Tên bảng hoặc giá trị cố định trong mã nguồn, không bao giờ từ người dùng. */
-export function literal(text: string): SQL {
-	if (!/^[a-z0-9_:-]*$/i.test(text)) throw new Error(`unsafe literal: ${text}`);
-	return sql.raw(`'${text}'`);
-}
-
 export const tableName = (table: string): SQL => sql`${sql.identifier(table)}`;
 
 /** Các dòng sổ của một ô ở một bảng. */
@@ -47,7 +42,7 @@ export function ledgerRowIds(
 	field: string,
 	action: OrgMergeLedgerAction,
 ): SQL {
-	return sql`(SELECT row_id FROM org_merge_ledger WHERE batch_id = ${batchId} AND table_name = ${literal(table)} AND field = ${literal(field)} AND action = ${literal(action)})`;
+	return sql`(SELECT row_id FROM org_merge_ledger WHERE batch_id = ${constant(batchId)} AND table_name = ${literal(table)} AND field = ${literal(field)} AND action = ${literal(action)})`;
 }
 
 /** Một ô của sổ, tra bằng khóa chính nên rẻ dù sổ lớn. */
@@ -58,7 +53,7 @@ export function ledgerValue(
 	field: string,
 	value: "old_value" | "new_value",
 ): SQL {
-	return sql`(SELECT entry.${sql.raw(value)} FROM org_merge_ledger entry WHERE entry.batch_id = ${batchId} AND entry.table_name = ${literal(table)} AND entry.row_id = ${rowId} AND entry.field = ${literal(field)})`;
+	return sql`(SELECT entry.${sql.raw(value)} FROM org_merge_ledger entry WHERE entry.batch_id = ${constant(batchId)} AND entry.table_name = ${literal(table)} AND entry.row_id = ${rowId} AND entry.field = ${literal(field)})`;
 }
 
 export function inLedger(
@@ -67,7 +62,7 @@ export function inLedger(
 	rowId: SQL,
 	field: string,
 ): SQL {
-	return sql`EXISTS (SELECT 1 FROM org_merge_ledger entry WHERE entry.batch_id = ${batchId} AND entry.table_name = ${literal(table)} AND entry.row_id = ${rowId} AND entry.field = ${literal(field)})`;
+	return sql`EXISTS (SELECT 1 FROM org_merge_ledger entry WHERE entry.batch_id = ${constant(batchId)} AND entry.table_name = ${literal(table)} AND entry.row_id = ${rowId} AND entry.field = ${literal(field)})`;
 }
 
 /**

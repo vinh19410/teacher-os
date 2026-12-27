@@ -7,6 +7,7 @@ import {
 	ruleOf,
 	TABLE_RULES,
 } from "./rules";
+import { constant, literal } from "./sql-constant";
 
 const STUDENT_TABLE = "student";
 const NOTHING_STAYS = sql.raw("0");
@@ -115,8 +116,8 @@ export function broughtByOtherMerge(
 	ownBatchId = "",
 ): SQL {
 	return sql`EXISTS (SELECT 1 FROM org_merge_batch open_batch
-		WHERE open_batch.target_org_id = ${targetOrgId} AND open_batch.status IN ('applied', 'verified') AND open_batch.id <> ${ownBatchId}
-			AND EXISTS (SELECT 1 FROM org_merge_ledger origin WHERE origin.batch_id = open_batch.id AND origin.table_name = ${sql.raw(`'${table}'`)} AND origin.row_id = ${id} AND origin.field = 'org_id'))`;
+		WHERE open_batch.target_org_id = ${constant(targetOrgId)} AND open_batch.status IN ('applied', 'verified') AND open_batch.id <> ${constant(ownBatchId)}
+			AND EXISTS (SELECT 1 FROM org_merge_ledger origin WHERE origin.batch_id = open_batch.id AND origin.table_name = ${literal(table)} AND origin.row_id = ${id} AND origin.field = 'org_id'))`;
 }
 
 /** Khóa chính dưới dạng văn bản; khóa nhiều cột thành mảng JSON. */

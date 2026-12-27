@@ -260,10 +260,24 @@ const orgWideRulesPerClass = (plan: MergePlan): SQL =>
 					AND (twin.class_type IS NULL OR twin.class_type = c.type)
 			)`;
 
-/** Cùng kết quả với `buildFeedbackRuleUniquenessKey` cho quy tắc theo lớp. */
-export function classRuleKeySql(rule: SQL, orgId: SQL, classId: SQL): SQL {
-	return sql`(${rule}.form_id || ':class:' || ${orgId} || ':' || ${classId} || ':all:' || ${rule}.trigger_type || ':' || coalesce(${rule}.milestone_session_number, 'end'))`;
+/** Cùng kết quả với `buildFeedbackRuleUniquenessKey`; `changes` thay các cột. */
+export function ruleKeySql(
+	rule: SQL,
+	changes: { formId?: SQL; scope?: SQL; orgId?: SQL; classId?: SQL } = {},
+): SQL {
+	const {
+		formId = sql`${rule}.form_id`,
+		scope = sql`${rule}.scope`,
+		orgId = sql`${rule}.org_id`,
+		classId = sql`${rule}.class_id`,
+	} = changes;
+	const classType = changes.scope ? sql`NULL` : sql`${rule}.class_type`;
+	return sql`(${formId} || ':' || ${scope} || ':' || ${orgId} || ':' || coalesce(${classId}, 'all') || ':' || coalesce(${classType}, 'all') || ':' || ${rule}.trigger_type || ':' || coalesce(${rule}.milestone_session_number, 'end'))`;
 }
+
+/** Khóa của quy tắc theo lớp thay cho một quy tắc của cả trung tâm. */
+export const classRuleKeySql = (rule: SQL, orgId: SQL, classId: SQL): SQL =>
+	ruleKeySql(rule, { scope: sql`'class'`, orgId, classId });
 
 /**
  * Lượt gửi cũ được gắn sang quy tắc của lớp. Khóa chống gửi trùng chứa mã quy

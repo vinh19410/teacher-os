@@ -164,3 +164,45 @@ export const orgMergeDryRunSchema = z
 	})
 	.strict();
 export type OrgMergeDryRun = z.infer<typeof orgMergeDryRunSchema>;
+
+/** Lý do chưa tách ngược được; chỉ gồm việc phải làm, không có tên người. */
+export const ORG_MERGE_UNDO_MESSAGES = {
+	TEACHER_NOT_IN_CENTER:
+		"Giáo viên không còn là thành viên của trung tâm, hoặc đang bị ngưng. Khôi phục thành viên trước.",
+	CLASS_HAS_OTHER_TEACHER:
+		"Có lớp đã được phân cho giáo viên khác. Gỡ phân công hoặc chốt lớp ở lại trung tâm trước.",
+	STUDENT_IN_BOTH_PLACES:
+		"Có học viên đang học cả lớp sẽ trả về lẫn lớp ở lại trung tâm, hoặc học viên của nơi khác đã vào lớp sẽ trả về.",
+	DUPLICATE_PROFILE_USED:
+		"Hồ sơ học viên trùng đã ghép có hoạt động mới sau khi gộp, nên không tự tách được.",
+	LINKS_ACROSS:
+		"Có dữ liệu mới nối phần sẽ trả về với phần ở lại trung tâm theo cách không tự tách được.",
+} as const;
+
+export const ORG_MERGE_UNDO_CODES = Object.keys(
+	ORG_MERGE_UNDO_MESSAGES,
+) as (keyof typeof ORG_MERGE_UNDO_MESSAGES)[];
+
+export const orgMergeUndoReportSchema = z.object({
+	batchId: z.string(),
+	/** `clean`: tách được ngay. `manual`: phải xử lý `reasons` trước. */
+	state: z.enum(["clean", "manual"]),
+	reasons: z.array(
+		z.object({
+			code: z.enum([...ORG_MERGE_UNDO_CODES, ...ORG_MERGE_BLOCKER_CODES]),
+			count,
+		}),
+	),
+	/** Cột tham chiếu nối hai phần, và số dòng. */
+	links: z.array(z.object({ reference: z.string(), rows: count })),
+	/** Dòng sinh ra sau khi gộp sẽ về cùng lớp của giáo viên. */
+	newRows: count,
+	/** Dòng nội dung chung được sao chép để cả hai nơi dùng tiếp. */
+	copies: count,
+	/** Credit đã tiêu ở trung tâm nên không trả lại được. */
+	creditsNotReturned: count,
+	/** Tiền đã vào tài khoản cũ của giáo viên trong lúc dữ liệu ở trung tâm. */
+	oldAccountTransactions: count,
+	oldAccountAmount: count,
+});
+export type OrgMergeUndoReport = z.infer<typeof orgMergeUndoReportSchema>;

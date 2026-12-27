@@ -1,6 +1,8 @@
 import { normalizeBankAccountNumber } from "@teacher-os/api/lib/vietnam-banks";
 import type { OrgMergeBlockerCode } from "@teacher-os/api/org-merge-contracts";
 import { orgBankLink } from "@teacher-os/db/schema/org-bank-link";
+import { orgMergeLedger } from "@teacher-os/db/schema/org-merge";
+import { and, eq } from "drizzle-orm";
 import type { Db } from "../../app";
 import type { MergeScope } from "./rules";
 
@@ -89,15 +91,38 @@ export async function readBankHandover(
 	};
 }
 
+export interface BankReturn {
+	/** Danh sách sau khi trả lại; `null` khi lần gộp không thêm số nào. */
+	targetPastAfter: string | null;
+	/** Các số mà lần gộp đã thêm. */
+	added: readonly string[];
+	/** Dòng liên kết đã đọc; lô ghi bị hủy nếu nó đổi trước khi ghi. */
+	read: readonly BankLink[];
+}
+
 /** Danh sách của trung tâm đích sau khi trả các số mà lần gộp đã thêm. */
-export function withoutAddedAccounts(
-	current: string,
-	before: string,
-	after: string,
-): string {
-	const kept = new Set(parseAccounts(before));
-	const added = new Set(parseAccounts(after).filter((acc) => !kept.has(acc)));
-	return JSON.stringify(parseAccounts(current).filter((a) => !added.has(a)));
+export async function readBankReturn(
+	db: Db,
+	batchId: string,
+	targetOrgId: string,
+): Promise<BankReturn> {
+	const [entry] = await db
+		.select({ before: orgMergeLedger.oldValue, after: orgMergeLedger.newValue })
+		.from(orgMergeLedger)
+		.where(
+			and(
+				eq(orgMergeLedger.batchId, batchId),
+				eq(orgMergeLedger.tableName, "org_bank_link"),
+				eq(orgMergeLedger.rowId, targetOrgId),
+				eq(orgMergeLedger.field, "past_bank_account_xids"),
+			),
+		);
+	const link = (await readLinks(db)).find((row) => row.orgId === targetOrgId);
+	if (!entry || !link) return { targetPastAfter: null, added: [], read: [] };
+	const before = new Set(parseAccounts(entry.before ?? ""));
+	const added = parseAccounts(entry.after ?? "").filter((x) => !before.has(x));
+	const kept = pastAccounts(link).filter((x) => !added.includes(x));
+	return { targetPastAfter: JSON.stringify(kept), added, read: [link] };
 }
 
 /**

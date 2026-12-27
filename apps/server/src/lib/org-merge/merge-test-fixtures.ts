@@ -4,6 +4,9 @@ import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { getTableColumns } from "drizzle-orm/utils";
 import type { AppDeps, Db } from "../../app";
 import { createCenterHarness } from "../center-test-fixtures";
+import { ensureDefaultCourseCatalog } from "../course-catalog";
+import { ensureWallet } from "../credits/wallet";
+import { ensureDefaultMessageTemplates } from "../message-templates";
 import type { MergeEnvironment } from "./blockers";
 import { inventoryOf, SCHEMA_INVENTORY } from "./inventory";
 import {
@@ -13,11 +16,17 @@ import {
 	SETTLE_MS,
 } from "./merge-run";
 import {
+	finishRollback,
+	rollbackOrgMerge,
+	startRollback,
+} from "./rollback-run";
+import {
 	FOLLOWING_TABLES,
 	MOVING_TABLES,
 	referencedTable,
 } from "./row-selection";
 import { type MergeScope, ruleOf } from "./rules";
+import { SPLIT_LINKS } from "./split-rules";
 
 export const SOURCE = "org-source";
 export const TARGET = "org-center";
@@ -176,6 +185,23 @@ export async function applyMerge(
 	return batchId;
 }
 
+export const SOURCE_TWO = "org-source-two";
+export const TEACHER_TWO = "teacher-two";
+export const scopeTwo: MergeScope = { ...scopeOf(), sourceOrgId: SOURCE_TWO };
+
+/** Giáo viên thứ hai với không gian riêng và tài khoản ngân hàng riêng. */
+export async function addSecondSource(h: MergeHarness): Promise<void> {
+	await h.addOrg(SOURCE_TWO);
+	await h.addUser(TEACHER_TWO);
+	await h.addMember(TEACHER_TWO, SOURCE_TWO, "teacher", NOW);
+	await h.db.insert(schema.orgBankLink).values({
+		orgId: SOURCE_TWO,
+		status: "linked",
+		accountNumber: "2222222222",
+		lastReconciledAt: NOW.getTime() / 1000,
+	});
+}
+
 /** Cả ba bước, có chờ như thật. */
 export async function merge(
 	h: MergeHarness,
@@ -185,6 +211,48 @@ export async function merge(
 	h.clock.now += SETTLE_MS;
 	succeeded(await finishOrgMerge(h.db, batchId, new Date(h.clock.now)));
 	return batchId;
+}
+
+/** Trả một nguồn về nơi cũ, cả ba bước. */
+export async function undo(h: MergeHarness, batchId: string): Promise<void> {
+	const input = { batchId, adminUserId: "center-owner" };
+	const now = () => new Date(h.clock.now);
+	succeeded(await startRollback(h.db, input, now()));
+	succeeded(await rollbackOrgMerge(h.db, input, now()));
+	h.clock.now += SETTLE_MS;
+	succeeded(await finishRollback(h.db, batchId, now()));
+}
+
+/**
+ * Ví, danh mục và mẫu mặc định của trung tâm được tạo khi lập lô, bằng đúng hàm
+ * mà các màn hình dùng. Tạo trước để so sánh chỉ còn việc của phép gộp.
+ */
+export async function openCenter(
+	h: MergeHarness,
+	orgId = TARGET,
+): Promise<void> {
+	await ensureWallet(h.db, orgId);
+	await ensureDefaultCourseCatalog(h.db, orgId);
+	await ensureDefaultMessageTemplates(h.db, orgId);
+}
+
+/**
+ * Đưa mọi giờ do cơ sở dữ liệu tự điền về trước lúc gộp. Đồng hồ của test đứng ở
+ * `NOW`, còn giá trị mặc định lấy giờ thật, nên dữ liệu cũ sẽ trông như mới.
+ */
+export async function makeOld({ client }: MergeHarness): Promise<void> {
+	const now = NOW.getTime();
+	await client.batch(
+		[...SCHEMA_INVENTORY].flatMap(([table, { table: schemaTable }]) =>
+			Object.values(getTableColumns(schemaTable))
+				.filter((column) => column.dataType === "date" && column.hasDefault)
+				.map(
+					({ name }) =>
+						`UPDATE "${table}" SET "${name}" = ${daysAgo(5).getTime()} WHERE "${name}" > ${now}`,
+				),
+		),
+		"write",
+	);
 }
 
 /** Giá trị cần đúng định dạng để qua ràng buộc CHECK, hoặc để dòng có nghĩa. */
@@ -222,15 +290,19 @@ function parentOf(table: string, column: string): string | undefined {
 	return parent === table ? undefined : parent;
 }
 
+/** Dòng mà cột này trỏ tới mang nhãn nào; mặc định cùng nhãn với chính dòng. */
+type ParentTag = (table: string, column: string, parent: string) => string;
+
 function valueFor(
 	table: string,
 	column: SQLiteColumn,
 	orgId: string,
 	tag: string,
+	parentTag: ParentTag,
 ): unknown {
 	if (column.name === "org_id") return orgId;
 	const parent = parentOf(table, column.name);
-	if (parent) return `${parent}:${tag}`;
+	if (parent) return `${parent}:${parentTag(table, column.name, parent)}`;
 	const { foreignKeys } = inventoryOf(table);
 	if (Object.hasOwn(foreignKeys, column.name)) return undefined;
 	if (column.name === "id") return `${table}:${tag}`;
@@ -267,18 +339,54 @@ export async function seedEveryTable(
 	orgId: string,
 	tag: string,
 ): Promise<void> {
-	const fixed = fixedValues(tag);
-	for (const name of SEEDED_TABLES) {
-		const { table } = inventoryOf(name);
-		const row: Values = {};
-		for (const [key, column] of Object.entries(getTableColumns(table))) {
-			const value = valueFor(name, column, orgId, tag);
-			if (value !== undefined) row[key] = value;
-		}
-		await db.insert(table).values({ ...row, ...fixed[name] });
-	}
+	await seedTables(db, orgId, tag, SEEDED_TABLES, () => tag);
 	await db
 		.update(schema.syllabus)
 		.set({ classId: `class:${tag}` })
 		.where(eq(schema.syllabus.id, `syllabus:${tag}`));
+}
+
+/** Những gì sinh ra khi một lớp hoạt động; phần còn lại là nội dung và con người. */
+export const ACTIVITY_TABLES: readonly string[] = SEEDED_TABLES.filter(
+	(table) =>
+		!/^(class|student|enrollment|session_package|course|course_category|lead|student_invitation|notif|org_event|comment_bank|message_template|material|material_folder|assignment_prompt|assignment_test|assignment_test_part|study_pack|study_pack_item|syllabus|syllabus_module|syllabus_lesson|vocab_group|vocab_word|feedback_form|feedback_question|organization_holiday|exam_import_job)$/.test(
+			table,
+		),
+);
+
+/**
+ * Lớp nhãn `people` tiếp tục dạy bằng nội dung nhãn `content`: mỗi bảng hoạt động
+ * thêm một dòng, trỏ tới lớp và học viên của một bên, nội dung của bên kia.
+ */
+export async function seedActivity(
+	db: Db,
+	orgId: string,
+	tag: string,
+	{ people, content }: { people: string; content: string },
+): Promise<void> {
+	await seedTables(db, orgId, tag, ACTIVITY_TABLES, (table, column, parent) => {
+		if (Object.hasOwn(SPLIT_LINKS, `${table}.${column}`)) {
+			return ACTIVITY_TABLES.includes(parent) ? tag : content;
+		}
+		return ACTIVITY_TABLES.includes(parent) ? tag : people;
+	});
+}
+
+async function seedTables(
+	db: Db,
+	orgId: string,
+	tag: string,
+	tables: readonly string[],
+	parentTag: ParentTag,
+): Promise<void> {
+	const fixed = fixedValues(tag);
+	for (const name of tables) {
+		const { table } = inventoryOf(name);
+		const row: Values = {};
+		for (const [key, column] of Object.entries(getTableColumns(table))) {
+			const value = valueFor(name, column, orgId, tag, parentTag);
+			if (value !== undefined) row[key] = value;
+		}
+		await db.insert(table).values({ ...row, ...fixed[name] });
+	}
 }
