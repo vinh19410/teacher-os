@@ -149,6 +149,39 @@ describe("mark an invoice paid", () => {
 	});
 });
 
+describe("marking an invoice while a merge waits for its check", () => {
+	const refusal = {
+		error:
+			"Chưa đánh dấu đã nhận được khi lần gộp chưa đối chiếu xong. Hãy ghi khoản thu thay thế.",
+		code: "ORG_MERGE_UNVERIFIED",
+	};
+
+	it("says why, keeps the invoice open and leaves the way to collect money", async () => {
+		const server = start([invoiceRow()], (req) =>
+			req.path.endsWith("/mark-paid")
+				? { status: 409, body: refusal }
+				: undefined,
+		);
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		renderWithKernel(<Tuition />);
+		fireEvent.click(await screen.findByRole("button", { name: "Đã nhận" }));
+		await waitFor(() =>
+			expect(toast.error).toHaveBeenCalledWith(refusal.error),
+		);
+		expect(toast.success).not.toHaveBeenCalled();
+		expect(kernelWrites(server)).toHaveLength(1);
+		// Vẫn là hóa đơn chưa thu, và cả hai nút của nó vẫn bấm được.
+		const mark = (await screen.findByRole("button", {
+			name: "Đã nhận",
+		})) as HTMLButtonElement;
+		expect(mark.disabled).toBe(false);
+		expect(kpi("Đã thu (VND)").textContent).not.toContain("400.000");
+		expect(kpi("Còn phải thu (VND)").textContent).toContain("400.000");
+		fireEvent.click(screen.getByRole("button", { name: "Thu học phí" }));
+		expect(await screen.findByRole("dialog")).toBeTruthy();
+	});
+});
+
 describe("finance role guard on /tuition (TOS-17 #451)", () => {
 	it("redirects to /dashboard with toast and skips rendering when viewer.canAccessFinance is false", async () => {
 		const server = startKernelServer(

@@ -71,6 +71,31 @@ describe("planDirectOutcome", () => {
 		expect(plan.reconcile).toBe("heal-409");
 	});
 
+	test.each([
+		["Câu của máy chủ.", /^Câu của máy chủ\.$/],
+		[undefined, /chờ đối chiếu.*nút Thu ở trang Công nợ/],
+	])(
+		"409 of an unverified merge is a refusal, not a late success (%s)",
+		(reason, message) => {
+			const plan = planDirectOutcome(
+				{
+					kind: "definite-failure",
+					status: 409,
+					reason,
+					error: new HttpError(409, "mark-paid failed: 409", {
+						code: "ORG_MERGE_UNVERIFIED",
+						reason,
+					}),
+				},
+				"Đã ghi nhận thanh toán.",
+				"mark-invoice-paid",
+			);
+			expect(plan.toastKind).toBe("error");
+			expect(plan.message).toMatch(message);
+			expect(plan.reconcile).toBe("none");
+		},
+	);
+
 	test("409 on reorder/delete uses set-mismatch copy, not duplicate-guard", () => {
 		const plan = planDirectOutcome(
 			{
