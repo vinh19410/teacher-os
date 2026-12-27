@@ -148,6 +148,112 @@ describe("ghép đề vào bộ đề", () => {
 		});
 	});
 
+	describe("bộ đề riêng nhận đề riêng của đồng nghiệp cùng lớp", () => {
+		/** `ct-a2` dạy cùng lớp với `ct` nên đọc được đề của `ct`. */
+		const COLLEAGUE = { userId: "u-ct-a2", classId: null };
+		beforeEach(async () => {
+			await h.db
+				.update(schema.promptOwner)
+				.set({ classId: "cls-a" })
+				.where(eq(schema.promptOwner.itemId, "prm-own-a"));
+			await seedBankTest("tst-a2");
+			await h.db.insert(schema.promptOwner).values({
+				kind: "test",
+				itemId: "tst-a2",
+				orgId: "org-1",
+				ownerUserId: COLLEAGUE.userId,
+			});
+		});
+		const leaveClass = () =>
+			h.db
+				.delete(schema.classTeacherAssignment)
+				.where(eq(schema.classTeacherAssignment.userId, COLLEAGUE.userId));
+		const promptIds = async (key: string) => {
+			const res = await h.call(key, "/api/kernel");
+			const { assignmentPrompts } = (await res.json()) as {
+				assignmentPrompts: { id: string }[];
+			};
+			return assignmentPrompts.map(({ id }) => id);
+		};
+		const ownerOf = async (promptId = "") =>
+			(
+				await h.db
+					.select()
+					.from(schema.promptOwner)
+					.where(eq(schema.promptOwner.itemId, promptId))
+			)[0]?.ownerUserId;
+
+		test.each(["ct-a2", "teacher"])(
+			"%s gắn thì đề được chép thành đề của chủ bộ đề",
+			async (key) => {
+				const res = await setParts(key, "tst-a2", "prm-own-a");
+				expect(res.status, await res.clone().text()).toBe(200);
+				const [copy = ""] = await partsOf("tst-a2");
+				expect(copy).not.toBe("prm-own-a");
+				expect(await ownerOf(copy)).toBe(COLLEAGUE.userId);
+				expect(await ownerOf("prm-own-a")).toBe("u-ct");
+
+				await leaveClass();
+				const visible = await promptIds("ct-a2");
+				expect(visible).toContain(copy);
+				expect(visible).not.toContain("prm-own-a");
+			},
+		);
+
+		test("tạo bộ đề kèm sẵn các phần cũng chép", async () => {
+			const created = await createAssignmentTest(
+				h.db,
+				"org-1",
+				{ title: "Bộ mới", skill: "writing", timeLimitSeconds: null },
+				[{ part: "task2", promptId: "prm-own-a" }],
+				COLLEAGUE,
+			);
+			if (!created.ok) throw new Error(created.error);
+			const [copy] = await partsOf(created.data.id);
+			expect(copy).not.toBe("prm-own-a");
+			expect(await ownerOf(copy)).toBe(COLLEAGUE.userId);
+		});
+
+		test("đề đã gắn thẳng từ trước không đọc được nữa sau khi rời lớp", async () => {
+			await seedPart("tst-a2", "prm-own-a");
+			expect(await promptIds("ct-a2")).toContain("prm-own-a");
+			await leaveClass();
+			expect(await promptIds("ct-a2")).not.toContain("prm-own-a");
+		});
+
+		test("bộ đề được chia sẻ ngay trước lúc ghi thì không để lại bản sao", async () => {
+			const count = async () =>
+				(await h.db.select().from(schema.assignmentPrompt)).length;
+			const before = await count();
+			const batch = h.db.batch.bind(h.db);
+			vi.spyOn(h.db, "batch").mockImplementationOnce(async (statements) => {
+				expect((await share("test", "tst-a2")).status).toBe(200);
+				return batch(statements);
+			});
+			const result = await setAssignmentTestParts(h.db, "org-1", "tst-a2", [
+				{ part: "task2", promptId: "prm-own-a" },
+			]);
+			expect(result).toMatchObject({ ok: false, status: 409, ...REFUSED });
+			expect(await count()).toBe(before);
+		});
+
+		test("thay bản nháp không đưa đề đó vào bộ đề của người khác", async () => {
+			await h.db
+				.update(schema.assignmentPrompt)
+				.set({ status: "draft" })
+				.where(eq(schema.assignmentPrompt.id, "prm-library-a"));
+			await seedPart("tst-a2", "prm-library-a");
+			await expectRefused(
+				await h.call(
+					"teacher",
+					"/api/assignments/prompts/prm-library-a/replace",
+					{ body: { replacementId: "prm-own-a", confirmedInProgressCount: 0 } },
+				),
+			);
+			expect(await partsOf("tst-a2")).toEqual(["prm-library-a"]);
+		});
+	});
+
 	test("công cụ MCP từ chối và nêu tên đề", async () => {
 		await seedBankTest("tst-bank");
 		const token = await createMcpToken(

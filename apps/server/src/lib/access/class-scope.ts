@@ -218,7 +218,9 @@ export function canReadTestSql(scope: ClassScope, testId: SQLWrapper): SQL {
 
 /**
  * Đề đọc được: thuộc kho chung, của mình hoặc của lớp mình, đang giao cho lớp
- * mình, hoặc nằm trong một bộ đề đọc được.
+ * mình, hoặc nằm trong một bộ đề riêng đọc được của chính người soạn đề. Đề của
+ * người khác lọt vào bộ đề của mình thì không: gắn đề không được thành cách giữ
+ * quyền đọc sau khi rời lớp.
  */
 export function canReadPromptSql(scope: ClassScope, promptId: SQLWrapper): SQL {
 	return sql`(
@@ -230,8 +232,9 @@ export function canReadPromptSql(scope: ClassScope, promptId: SQLWrapper): SQL {
 		)
 		OR ${promptId} IN (
 			SELECT ptp.prompt_id FROM ${assignmentTestPart} ptp
-			JOIN ${assignmentTest} pt ON pt.id = ptp.test_id
-			WHERE pt.org_id = ${scope.orgId} AND ${canReadTestSql(scope, sql`pt.id`)}
+			JOIN ${promptOwner} pt ON pt.kind = 'test' AND pt.item_id = ptp.test_id
+			JOIN ${promptOwner} pp ON pp.kind = 'prompt' AND pp.item_id = ptp.prompt_id
+			WHERE pp.owner_user_id = pt.owner_user_id AND pt.item_id IN ${ownedIds(scope, "test")}
 		)
 	)`;
 }

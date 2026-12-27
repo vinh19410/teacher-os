@@ -19,7 +19,7 @@ import { getTableColumns } from "drizzle-orm/utils";
 import type { Db } from "../../app";
 import { SUPERSEDED_LIBRARY_REF_MARKER } from "../study-pack-clone";
 import { idListSql, privateIds } from "./class-scope";
-import { contentOwnerInserts, type NewContentOwner } from "./content-ownership";
+import type { NewContentOwner } from "./content-ownership";
 
 /*
  * Nội dung của kho chung không được chứa đề riêng: người soạn vẫn sửa được đề
@@ -203,17 +203,28 @@ export async function planPrivatePromptCopies(
 	return new Map(rows.map(({ id }) => [id, crypto.randomUUID()]));
 }
 
+/** Các phần của một bộ đề, trỏ sang bản sao ở những chỗ đã lên kế hoạch chép. */
+export const withPromptCopies = <T extends { promptId: string }>(
+	parts: readonly T[],
+	copies: ReadonlyMap<string, string>,
+): T[] =>
+	parts.map((item) => ({
+		...item,
+		promptId: copies.get(item.promptId) ?? item.promptId,
+	}));
+
 /**
- * Chép các đề trong `copies` (mã cũ sang mã mới) thành đề riêng của `owner`. File
- * nghe được dùng chung; nơi xóa file đã kiểm tra còn đề nào dùng nó hay không.
+ * Chép các đề trong `copies` (mã cũ sang mã mới) thành đề riêng của `owner`, chỉ
+ * khi `when` đúng. File nghe được dùng chung; nơi xóa file đã kiểm tra còn đề nào
+ * dùng nó hay không.
  */
 export function promptCopyInserts(
 	db: Db,
 	orgId: string,
 	owner: NewContentOwner,
 	copies: ReadonlyMap<string, string>,
+	when: SQL = sql`1`,
 ) {
-	if (copies.size === 0) return [];
 	const pairs = JSON.stringify(Object.fromEntries(copies));
 	// `library_ref` là duy nhất trong một trung tâm nên bản sao mang hậu tố riêng.
 	const copied: Readonly<Record<string, SQL>> = {
@@ -227,10 +238,12 @@ export function promptCopyInserts(
 		db.insert(assignmentPrompt).select(
 			sql`SELECT ${sql.join(values, sql`, `)}
 					FROM json_each(${pairs}) pair JOIN assignment_prompt source ON source.id = pair.key
-					WHERE source.org_id = ${orgId}`,
+					WHERE source.org_id = ${orgId} AND ${when}`,
 		),
-		...[...copies.values()].flatMap((id) =>
-			contentOwnerInserts(db, orgId, "prompt", id, owner),
+		// Chỉ ghi chủ cho bản sao có thật.
+		db.insert(promptOwner).select(
+			sql`SELECT 'prompt', copied.id, ${orgId}, ${owner.userId}, ${owner.classId}, NULL, NULL, cast(unixepoch('subsecond') * 1000 as integer)
+				FROM json_each(${JSON.stringify([...copies.values()])}) made JOIN assignment_prompt copied ON copied.id = made.value`,
 		),
-	];
+	] as const;
 }

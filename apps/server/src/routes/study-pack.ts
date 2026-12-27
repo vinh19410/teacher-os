@@ -716,7 +716,9 @@ export function studyPackRoutes(deps: {
 		}
 		statements.push(
 			...contentOwnerInserts(db, ctx.orgId, "study_pack", newPackId, owner),
-			...(owner ? promptCopyInserts(db, ctx.orgId, owner, promptCopies) : []),
+			...(owner && promptCopies.size > 0
+				? promptCopyInserts(db, ctx.orgId, owner, promptCopies)
+				: []),
 		);
 		try {
 			await db.batch(statements);

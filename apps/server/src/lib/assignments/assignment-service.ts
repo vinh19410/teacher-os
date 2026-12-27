@@ -55,6 +55,7 @@ import {
 	assignmentTestPart,
 } from "@teacher-os/db/schema/assignment-test";
 import { classAssignment } from "@teacher-os/db/schema/class-assignment";
+import { promptOwner } from "@teacher-os/db/schema/prompt-owner";
 import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
 import { studyPack, studyPackItem } from "@teacher-os/db/schema/study-pack";
 import {
@@ -88,7 +89,10 @@ import {
 import {
 	findPrivatePrompts,
 	hasPrivatePromptSql,
+	planPrivatePromptCopies,
 	privatePromptsFailure,
+	promptCopyInserts,
+	withPromptCopies,
 } from "../access/private-prompts";
 import {
 	locateAssignmentAudioKey,
@@ -1887,6 +1891,14 @@ export async function createAssignmentTest(
 			}
 		}
 		const { preset } = check.data;
+		const copies = owner
+			? await planPrivatePromptCopies(
+					db,
+					orgId,
+					owner,
+					initialParts.map((item) => item.promptId),
+				)
+			: new Map<string, string>();
 		const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
 			db.insert(assignmentTest).values({
 				id: testId,
@@ -1899,7 +1911,10 @@ export async function createAssignmentTest(
 				testGroup: data.testGroup ?? null,
 				status: "draft",
 			}),
-			...initialParts.map((item) =>
+			...(owner && copies.size > 0
+				? promptCopyInserts(db, orgId, owner, copies)
+				: []),
+			...withPromptCopies(initialParts, copies).map((item) =>
 				db.insert(assignmentTestPart).values({
 					id: crypto.randomUUID(),
 					testId,
@@ -2003,6 +2018,26 @@ export async function updateAssignmentTest(
 	};
 }
 
+/** Người soạn của một bộ đề riêng; `null` khi bộ đề thuộc kho chung. */
+async function privateTestOwner(
+	db: Db,
+	orgId: string,
+	testId: string,
+): Promise<NewContentOwner | null> {
+	const [row] = await db
+		.select({ userId: promptOwner.ownerUserId, classId: promptOwner.classId })
+		.from(promptOwner)
+		.where(
+			and(
+				eq(promptOwner.kind, "test"),
+				eq(promptOwner.itemId, testId),
+				eq(promptOwner.orgId, orgId),
+				isNull(promptOwner.sharedAt),
+			),
+		);
+	return row?.userId ? { userId: row.userId, classId: row.classId } : null;
+}
+
 export async function setAssignmentTestParts(
 	db: Db,
 	orgId: string,
@@ -2082,16 +2117,22 @@ export async function setAssignmentTestParts(
 	const privatePrompts = await findPrivatePrompts(db, orgId, promptIds, inBank);
 	if (privatePrompts.length > 0) return privatePromptsFailure(privatePrompts);
 
+	// Đề riêng của người khác được chép lại cho chủ bộ đề: gắn thẳng thì người đó
+	// vẫn đọc được bản đang sửa của đồng nghiệp sau khi rời lớp.
+	const testOwner = await privateTestOwner(db, orgId, testId);
+	const copies = testOwner
+		? await planPrivatePromptCopies(db, orgId, testOwner, promptIds)
+		: new Map<string, string>();
+
 	// Mỗi câu ghi tự kiểm lại, vì bộ đề có thể vừa được chia sẻ vào kho chung.
 	const allowed = sql`NOT (${inBank} AND ${hasPrivatePromptSql(orgId, promptIds)})`;
-	const [, inserted] = await db.batch([
-		db
-			.delete(assignmentTestPart)
-			.where(and(eq(assignmentTestPart.testId, testId), allowed)),
-		db
-			.insert(assignmentTestPart)
-			.select(
-				sql`SELECT
+	const deleteParts = db
+		.delete(assignmentTestPart)
+		.where(and(eq(assignmentTestPart.testId, testId), allowed));
+	const insertParts = db
+		.insert(assignmentTestPart)
+		.select(
+			sql`SELECT
 					json_extract(item.value, '$.id'),
 					${testId},
 					json_extract(item.value, '$.promptId'),
@@ -2099,7 +2140,7 @@ export async function setAssignmentTestParts(
 					json_extract(item.value, '$.position'),
 					json_extract(item.value, '$.qStartOverride')
 				FROM json_each(${JSON.stringify(
-					parts.map((item) => ({
+					withPromptCopies(parts, copies).map((item) => ({
 						id: crypto.randomUUID(),
 						promptId: item.promptId,
 						part: item.part,
@@ -2108,9 +2149,18 @@ export async function setAssignmentTestParts(
 					})),
 				)}) item
 				WHERE ${allowed}`,
-			)
-			.returning({ id: assignmentTestPart.id }),
-	]);
+		)
+		.returning({ id: assignmentTestPart.id });
+	const inserted =
+		testOwner && copies.size > 0
+			? (
+					await db.batch([
+						deleteParts,
+						...promptCopyInserts(db, orgId, testOwner, copies, allowed),
+						insertParts,
+					])
+				)[3]
+			: (await db.batch([deleteParts, insertParts]))[1];
 	if (inserted.length < parts.length) {
 		// Bộ đề đã vào kho chung thì không quay lại riêng tư, nên lượt sau hoặc trả
 		// lỗi ở bước kiểm tra, hoặc ghi được vì đề cũng vừa được chia sẻ.
