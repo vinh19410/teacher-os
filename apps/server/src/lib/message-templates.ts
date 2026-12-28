@@ -287,14 +287,16 @@ export async function resetDefaultMessageTemplates(
 
 	if (targetSeeds.length > 0) {
 		if (opts.mode === "missing_only") {
-			const inserted = await db
-				.insert(messageTemplate)
-				.values(targetSeeds.map((seed) => toSeedRow(orgId, seed, now)))
-				.onConflictDoNothing({
-					target: [messageTemplate.orgId, messageTemplate.defaultSlug],
-				})
-				.returning({ id: messageTemplate.id });
-			restoredCount = inserted.length;
+			const [firstInsert, ...restInserts] = insertSeedStatements(
+				db,
+				orgId,
+				targetSeeds,
+				now,
+			).map((insert) => insert.returning({ id: messageTemplate.id }));
+			if (firstInsert) {
+				const inserted = await db.batch([firstInsert, ...restInserts]);
+				restoredCount = inserted.flat().length;
+			}
 		} else {
 			const upserts = targetSeeds.map((seed) =>
 				db

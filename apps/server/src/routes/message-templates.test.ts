@@ -17,6 +17,8 @@ import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { beforeEach, describe, expect, test } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
+import { createD1TestClient } from "../lib/d1-test-client";
+import { createD1TestDatabase } from "../lib/d1-test-database";
 
 const CORS_ORIGIN = "http://localhost:8001";
 const MIGRATIONS_DIR = fileURLToPath(
@@ -37,10 +39,13 @@ describe("message template bank routes (/api/message-templates)", () => {
 	let app: ServerApp;
 
 	beforeEach(async () => {
-		client = createClient({ url: "file::memory:" });
-		const raw = drizzle(client, { schema });
-		await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
-		db = raw as unknown as Db;
+		// Giới hạn như D1: libsql nhận cả câu lệnh mà production từ chối.
+		const d1 = createD1TestClient();
+		client = d1 as unknown as Client;
+		await migrateTestDb(drizzle(client, { schema }), {
+			migrationsFolder: MIGRATIONS_DIR,
+		});
+		db = createD1TestDatabase(d1);
 
 		await db.insert(schema.organization).values([
 			{ id: "org-1", name: "Trung tâm Cô Mỹ" },
@@ -408,6 +413,35 @@ describe("message template bank routes (/api/message-templates)", () => {
 		expect(restoreAllBody.items.find((i) => i.id === moved.id)?.category).toBe(
 			"feedback",
 		);
+	});
+
+	test("missing_only restores every default template after all are deleted and counts only what it adds", async () => {
+		await app.request("/api/message-templates", {
+			headers: { "x-test-user": "teacher" },
+		});
+		await db
+			.delete(schema.messageTemplate)
+			.where(eq(schema.messageTemplate.orgId, "org-1"));
+
+		const restoreMissing = async () => {
+			const res = await app.request("/api/message-templates/reset-defaults", {
+				method: "POST",
+				headers: jsonHeaders("teacher"),
+				body: JSON.stringify({ mode: "missing_only" }),
+			});
+			expect(res.status).toBe(200);
+			return (await res.json()) as MessageTemplateResetResponse;
+		};
+
+		const first = await restoreMissing();
+		expect(first.restoredCount).toBe(DEFAULT_MESSAGE_TEMPLATES.length);
+		expect(first.items.map((i) => i.defaultSlug).sort()).toEqual(
+			DEFAULT_MESSAGE_TEMPLATES.map((seed) => seed.slug).sort(),
+		);
+
+		const second = await restoreMissing();
+		expect(second.restoredCount).toBe(0);
+		expect(second.items).toHaveLength(DEFAULT_MESSAGE_TEMPLATES.length);
 	});
 
 	test("enforces TOS-17 RBAC matrix across teacher/owner/admin/class_teacher/ta/unauthenticated/unknown", async () => {

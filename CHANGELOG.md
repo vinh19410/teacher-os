@@ -11,6 +11,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-28
+
+### Fixed
+- **Khôi phục mẫu tin nhắn mặc định (`apps/server`):** chọn chỉ thêm mẫu còn thiếu cho mọi nhóm không còn báo lỗi. Số mẫu vừa được thêm hiện đúng, mẫu đã sửa giữ nguyên. (#1377)
+
 ## 2026-12-27
 
 ### Added
