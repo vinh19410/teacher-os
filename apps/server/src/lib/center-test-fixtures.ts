@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { createClient } from "@libsql/client";
+import type { Client } from "@libsql/client";
 import type { StaffInvitationRole } from "@teacher-os/api/center-contracts";
 import type { MailInput } from "@teacher-os/auth/mail/mailer";
 import { resolveUserRole } from "@teacher-os/auth/role";
@@ -17,6 +17,7 @@ import {
 	type ApiCtxCookieConfig,
 	resolveApiCtxCookieNames,
 } from "./api-ctx-cookie";
+import { createD1TestClient } from "./d1-test-client";
 import { createD1TestDatabase } from "./d1-test-database";
 
 export const LMS_ORIGIN = "https://lms.example.com";
@@ -40,9 +41,9 @@ export type CenterHarness = Awaited<ReturnType<typeof createCenterHarness>>;
  * từ bảng `session`, nên phiên bị xóa thì hết dùng được như trên môi trường thật.
  */
 export async function createCenterHarness(overrides: Partial<AppDeps> = {}) {
-	const client = createClient({ url: "file::memory:" });
-	await client.execute("PRAGMA foreign_keys = ON;");
-	const raw = drizzle(client, { schema });
+	const client = createD1TestClient();
+	// Chỉ để chạy migration, vốn không gọi tới phần còn thiếu của client này.
+	const raw = drizzle(client as unknown as Client, { schema });
 	await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 	let interruption: { pattern: RegExp; run: () => Promise<unknown> } | null =
 		null;
@@ -230,8 +231,9 @@ export async function createCenterHarness(overrides: Partial<AppDeps> = {}) {
 		mailer,
 		clock,
 		/**
-		 * Chạy trọn `run` một lần, ngay trước câu lệnh kế tiếp khớp `pattern`: thứ
-		 * tự chen ngang luôn như nhau, không phụ thuộc tốc độ máy.
+		 * Chạy trọn `run` một lần, ngay trước câu lệnh kế tiếp khớp `pattern`, hoặc
+		 * trước cả lô chứa nó: thứ tự chen ngang luôn như nhau, không phụ thuộc tốc
+		 * độ máy.
 		 */
 		interruptBefore(pattern: RegExp, run: () => Promise<unknown>): void {
 			interruption = { pattern, run };
@@ -258,6 +260,7 @@ export async function createCenterHarness(overrides: Partial<AppDeps> = {}) {
 			return null;
 		},
 		apiCtxCookieName: COOKIES.apiCtxCookieName,
+		sessionCookieName: COOKIES.sessionCookieName,
 		close: () => client.close(),
 	};
 }

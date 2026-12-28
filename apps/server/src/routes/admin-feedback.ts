@@ -3,7 +3,7 @@ import {
 	FEEDBACK_LIMITS,
 } from "@teacher-os/api/feedback-contracts";
 import { classTable, organization, student } from "@teacher-os/db/schema/index";
-import { and, asc, eq, inArray, notLike, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Db } from "../app";
@@ -15,6 +15,7 @@ import {
 import { PLATFORM_FEEDBACK_SCOPE } from "../lib/feedback/management-scope";
 import { FEEDBACK_D1_IN_ARRAY_CHUNK } from "../lib/feedback/trigger-engine";
 import { type AdminEnv, createRequireAdmin } from "../lib/require-admin";
+import { isListedStudentSql } from "../lib/students/listed-students";
 import type { SessionUser } from "../session";
 
 export interface AdminFeedbackDeps {
@@ -107,10 +108,7 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 					})
 					.from(student)
 					.where(
-						and(
-							inArray(student.orgId, slice),
-							notLike(student.id, "demo-student:%"),
-						),
+						and(inArray(student.orgId, slice), isListedStudentSql(student.id)),
 					)
 					.groupBy(student.orgId),
 			]);

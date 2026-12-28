@@ -3,9 +3,11 @@ import { AI_GRADING_CONFLICT_CODE } from "@teacher-os/api/contracts";
 import { PLACEMENT_DRAFT_CONFLICT_CODE } from "@teacher-os/api/placement-test-contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isHttpError } from "@/lib/kernel-load-state";
+import { isWriteLockedError } from "@/lib/write-lock";
 
 export const GRADING_AUTOSAVE_DEBOUNCE_MS = 1_500;
 export const GRADING_AUTOSAVE_RETRY_DELAYS_MS = [2_000, 5_000, 15_000] as const;
+export const GRADING_AUTOSAVE_WRITE_LOCKED_RETRY_MS = 60_000;
 export const GRADING_AUTOSAVE_BACKUP_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
 export const GRADING_AUTOSAVE_PUBLISH_FLUSH_TIMEOUT_MS = 3_000;
 export const GRADING_AUTOSAVE_STORAGE_PREFIX = "teacher-os:grading-draft:";
@@ -526,6 +528,17 @@ export function useGradingAutoSave<TData>(
 				setStatusSafe("error");
 				const delays = retryDelaysRef.current;
 				if (
+					mountedRef.current &&
+					!isLockedForPublish() &&
+					isWriteLockedError(error)
+				) {
+					// Khóa ghi kéo dài vài phút: chờ và thử lại mãi, để bản nháp tự lên
+					// máy chủ khi chuyển xong thay vì hết lượt giữa chừng.
+					retryTimerRef.current = setTimeout(() => {
+						retryTimerRef.current = null;
+						void executeFlush();
+					}, GRADING_AUTOSAVE_WRITE_LOCKED_RETRY_MS);
+				} else if (
 					mountedRef.current &&
 					!isLockedForPublish() &&
 					isRetryableAutoSaveError(error) &&

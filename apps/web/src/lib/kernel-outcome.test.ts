@@ -5,6 +5,7 @@
 import {
 	CLASS_ERROR_CODES,
 	ENROLLMENT_ERROR_CODES,
+	ORG_MERGE_UNVERIFIED_ERROR,
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -69,6 +70,25 @@ describe("planDirectOutcome", () => {
 		expect(plan.toastKind).toBe("info");
 		expect(plan.message).toMatch(/được cập nhật trước đó/);
 		expect(plan.reconcile).toBe("heal-409");
+	});
+
+	test("409 of an unverified merge is a refusal, not a late success", () => {
+		const { code, error } = ORG_MERGE_UNVERIFIED_ERROR;
+		expect(
+			planDirectOutcome(
+				{
+					kind: "definite-failure",
+					status: 409,
+					reason: error,
+					error: new HttpError(409, "mark-paid failed: 409", {
+						code,
+						reason: error,
+					}),
+				},
+				"Đã ghi nhận thanh toán.",
+				"mark-invoice-paid",
+			),
+		).toEqual({ toastKind: "error", message: error, reconcile: "none" });
 	});
 
 	test("409 on reorder/delete uses set-mismatch copy, not duplicate-guard", () => {

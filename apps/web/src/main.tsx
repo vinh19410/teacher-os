@@ -8,9 +8,11 @@ import Loader from "./components/loader";
 import NotFoundPage from "./components/not-found";
 import { PORTAL_BASE_PATH } from "./lib/portal";
 import { getAppQueryClient } from "./lib/query-client";
+import { installWriteLockNotice } from "./lib/write-lock";
 import { routeTree } from "./routeTree.gen";
 
 installGlobalAudioExclusivity();
+installWriteLockNotice();
 
 const router = createRouter({
 	routeTree,

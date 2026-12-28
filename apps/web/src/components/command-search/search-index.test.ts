@@ -97,7 +97,12 @@ function dataFixture(
 	overrides: Partial<
 		Pick<
 			MockData,
-			"students" | "classes" | "assignments" | "invoices" | "viewer"
+			| "students"
+			| "historyStudents"
+			| "classes"
+			| "assignments"
+			| "invoices"
+			| "viewer"
 		>
 	> = {},
 ): MockData {
@@ -136,6 +141,24 @@ describe("isSnapshotLoaded", () => {
 });
 
 describe("buildSearchIndex", () => {
+	it("học viên đã sang nơi khác: tìm được bài và hóa đơn cũ, không có mục học viên", () => {
+		const index = buildSearchIndex(
+			dataFixture({
+				historyStudents: [studentFixture("moved", "Trần Đã Chuyển")],
+				assignments: [assignmentFixture("a-1", "moved", "Essay cũ")],
+				invoices: [invoiceFixture("inv-1", "moved")],
+			}),
+		);
+		const items = index.groups.flatMap((group) => group.items);
+		expect(items.filter(({ kind }) => kind === "student")).toEqual([]);
+		expect(items.find(({ kind }) => kind === "assignment")?.hint).toBe(
+			"Trần Đã Chuyển",
+		);
+		expect(items.find(({ kind }) => kind === "invoice")?.label).toBe(
+			"Trần Đã Chuyển",
+		);
+	});
+
 	it("store chưa tải → loaded false, không nhóm nào", () => {
 		const index = buildSearchIndex(null);
 		expect(index.loaded).toBe(false);
@@ -217,7 +240,7 @@ describe("buildSearchIndex — giao diện gọn", () => {
 		expect(new Set(nav.items.map((item) => item.id)).size).toBe(hrefs.length);
 	});
 
-	it("ẩn mục tài chính khi không có quyền và ẩn cả Quản lý với class_teacher", () => {
+	it("ẩn mục tài chính khi không có quyền; class_teacher chỉ tìm được học liệu trong Quản lý", () => {
 		const assistant = navLabels({ role: "ta", canAccessFinance: false });
 		expect(assistant).not.toContain("Doanh thu");
 		expect(assistant).toContain("Giáo trình");
@@ -230,6 +253,9 @@ describe("buildSearchIndex — giao diện gọn", () => {
 			"Lớp học",
 			"Học viên",
 			"Bài tập & chấm bài",
+			"Giáo trình",
+			"Tài liệu",
+			"Từ vựng",
 			"Hồ sơ",
 			"Nhật ký cập nhật",
 		]);

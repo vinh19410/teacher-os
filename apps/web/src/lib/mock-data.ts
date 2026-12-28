@@ -282,6 +282,8 @@ export interface Syllabus {
 	totalLessons: number;
 	description: string;
 	modules: SyllabusModule[];
+	/** Chỉ có ở giáo trình mẫu do giáo viên đứng lớp soạn. */
+	ownership?: ContentOwnership;
 }
 
 /** Mẫu giáo trình dùng chung — `classId` chắc chắn null (issue #394). */
@@ -292,6 +294,8 @@ export type ClassCurriculum = Syllabus & { classId: string };
 
 export interface MockData {
 	students: Student[];
+	/** Hồ sơ chỉ giữ lịch sử: tra tên cho hóa đơn và bài cũ, không bao giờ liệt kê. */
+	historyStudents?: Student[];
 	lessons: Lesson[];
 	invoices: Invoice[];
 	assignments: Assignment[];
@@ -310,6 +314,7 @@ export interface MockData {
 export type KernelHydratedData = Pick<
 	MockData,
 	| "students"
+	| "historyStudents"
 	| "classes"
 	| "syllabi"
 	| "lessons"

@@ -115,7 +115,12 @@ const REVIEWED_NON_ID_FIELDS_BY_ROUTE: Readonly<
 	materials: [
 		"POST /api/classes/:id/curriculum/modules/:mid/lessons",
 		"POST /api/classes/:id/curriculum/modules/:mid/lessons/:lid",
+		"POST /api/syllabus-templates/:id/replace-content",
+		"POST /api/syllabus-templates/:id/modules/:mid/lessons",
+		"POST /api/syllabus-templates/:id/modules/:mid/lessons/:lid",
 	],
+	// Tên của bản sao.
+	name: ["POST /api/syllabus-templates/:id/duplicate"],
 	// Nội dung đề và câu hỏi ví dụ.
 	prompt: [
 		"POST /api/assignments/prompts",

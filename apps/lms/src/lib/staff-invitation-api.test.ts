@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import {
+	acceptStaffInvitation,
 	lookupStaffInvitation,
 	StaffInvitationRequestError,
 } from "./staff-invitation-api";
@@ -30,4 +31,17 @@ it("gives up on a request that never answers", async () => {
 	timeout.abort(new DOMException("timeout", "TimeoutError"));
 	await expect(request).rejects.toBeInstanceOf(StaffInvitationRequestError);
 	expect(timeoutSpy.mock.calls[0]?.[0]).toBeLessThanOrEqual(30_000);
+});
+
+it("says the account is being moved when the server refuses the write", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () =>
+			Response.json({ code: "WRITE_LOCKED", error: "x" }, { status: 423 }),
+		),
+	);
+	await expect(acceptStaffInvitation("token")).rejects.toMatchObject({
+		code: null,
+		message: expect.stringContaining("đang được chuyển"),
+	});
 });

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { ORG_MERGE_UNVERIFIED_ERROR } from "@teacher-os/api/contracts";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -146,6 +147,35 @@ describe("mark an invoice paid", () => {
 		fireEvent.click(await screen.findByRole("button", { name: "Đã nhận" }));
 		await waitFor(() => expect(toast.error).toHaveBeenCalled());
 		expect(toast.success).not.toHaveBeenCalled();
+	});
+});
+
+describe("marking an invoice while a merge waits for its check", () => {
+	it("says why, keeps the invoice open and leaves the way to collect money", async () => {
+		const server = start([invoiceRow()], (req) =>
+			req.path.endsWith("/mark-paid")
+				? { status: 409, body: ORG_MERGE_UNVERIFIED_ERROR }
+				: undefined,
+		);
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		renderWithKernel(<Tuition />);
+		fireEvent.click(await screen.findByRole("button", { name: "Đã nhận" }));
+		await waitFor(() =>
+			expect(toast.error).toHaveBeenCalledWith(
+				ORG_MERGE_UNVERIFIED_ERROR.error,
+			),
+		);
+		expect(toast.success).not.toHaveBeenCalled();
+		expect(kernelWrites(server)).toHaveLength(1);
+		// Vẫn là hóa đơn chưa thu, và cả hai nút của nó vẫn bấm được.
+		const mark = (await screen.findByRole("button", {
+			name: "Đã nhận",
+		})) as HTMLButtonElement;
+		expect(mark.disabled).toBe(false);
+		expect(kpi("Đã thu (VND)").textContent).not.toContain("400.000");
+		expect(kpi("Còn phải thu (VND)").textContent).toContain("400.000");
+		fireEvent.click(screen.getByRole("button", { name: "Thu học phí" }));
+		expect(await screen.findByRole("dialog")).toBeTruthy();
 	});
 });
 

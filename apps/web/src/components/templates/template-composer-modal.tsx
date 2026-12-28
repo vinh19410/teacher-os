@@ -27,6 +27,7 @@ import { resolveClassSessions, sessionLessonInfo } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
 import { invoiceCode } from "@/lib/format-invoice";
+import { historyStudentIds } from "@/lib/history-students";
 import { fmtVND } from "@/lib/mock-data";
 import { messageTemplatesQueryOptions } from "@/lib/repos/message-templates";
 import { invoicePaymentQueryOptions } from "@/lib/repos/payments";
@@ -260,6 +261,10 @@ export function TemplateComposerModal({
 	}, [open, selectedTemplateIdValue]);
 
 	const students = data.students ?? [];
+	const moved = useMemo(
+		() => historyStudentIds({ historyStudents: data.historyStudents }),
+		[data.historyStudents],
+	);
 	const classes = data.classes ?? [];
 	const enrollments = data.enrollments ?? [];
 	const invoices = canAccessFinance ? (data.invoices ?? []) : [];
@@ -288,7 +293,7 @@ export function TemplateComposerModal({
 		const todayVN = todayISOVietnam();
 		const filtered = selectedStudentId
 			? invoices.filter((inv) => inv.sid === selectedStudentId)
-			: invoices;
+			: invoices.filter((inv) => !moved.has(inv.sid));
 		return [...filtered].sort((a, b) => {
 			const sa = effectiveInvoiceStatus(a, todayVN);
 			const sb = effectiveInvoiceStatus(b, todayVN);
@@ -298,7 +303,7 @@ export function TemplateComposerModal({
 			if (diff !== 0) return diff;
 			return b.createdAt - a.createdAt;
 		});
-	}, [canAccessFinance, invoices, selectedStudentId]);
+	}, [canAccessFinance, invoices, selectedStudentId, moved]);
 
 	const effectiveInvoiceId = useMemo(() => {
 		if (!canAccessFinance || activeCategory !== "tuition") return "";
@@ -753,8 +758,8 @@ export function TemplateComposerModal({
 		(cat) => MESSAGE_TEMPLATE_CATEGORY_LABELS[cat],
 	);
 	const studentOptions = useMemo(() => {
-		if (sessionContext) return sessionContext.students;
-		if (classStudents) return classStudents;
+		const given = sessionContext?.students ?? classStudents;
+		if (given) return given.filter((st) => !moved.has(st.id));
 		if (lockedClass && selectedClass) {
 			const activeIds = enrollments
 				.filter(
@@ -768,6 +773,7 @@ export function TemplateComposerModal({
 		}
 		return students;
 	}, [
+		moved,
 		sessionContext,
 		classStudents,
 		lockedClass,

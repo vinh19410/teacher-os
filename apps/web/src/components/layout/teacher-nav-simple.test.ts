@@ -46,10 +46,20 @@ describe("simpleTeacherNav", () => {
 		expect(denied).toContain("create-class");
 	});
 
-	it("gives a class teacher no management group", () => {
-		expect(
-			simpleTeacherNav({ role: "class_teacher", canAccessFinance: false }),
-		).toHaveLength(1);
+	it("gives a class teacher the teaching content instead of the management group", () => {
+		const groups = simpleTeacherNav({
+			role: "class_teacher",
+			canAccessFinance: false,
+		});
+		expect(groups.map((group) => group.group)).toEqual([
+			"Giảng dạy",
+			"Học liệu",
+		]);
+		expect(groups[1]?.items.map((item) => item.href)).toEqual([
+			"/syllabus",
+			"/materials",
+			"/vocab",
+		]);
 	});
 });
 

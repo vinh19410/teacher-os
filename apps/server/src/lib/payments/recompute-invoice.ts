@@ -1,8 +1,8 @@
 import { invoice } from "@teacher-os/db/schema/invoice";
-import { and, eq, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Db } from "../../app";
 
-const LEDGER_SUM = sql`(SELECT COALESCE(SUM(amount), 0) FROM payment_transaction
+export const LEDGER_SUM = sql`(SELECT COALESCE(SUM(amount), 0) FROM payment_transaction
 	WHERE invoice_id = invoice.id AND match_status = 'matched')`;
 
 /**
@@ -16,23 +16,31 @@ const LEDGER_SUM = sql`(SELECT COALESCE(SUM(amount), 0) FROM payment_transaction
  * The correlated subquery references `invoice.id` so the fragment is valid
  * inside the UPDATE.
  */
+export function recomputedPayment(methodHint = "Chuyển khoản") {
+	return {
+		paidAmount: LEDGER_SUM,
+		status: sql`CASE
+			WHEN ${invoice.status} = 'paid' THEN 'paid'
+			WHEN ${LEDGER_SUM} >= ${invoice.amount} THEN 'paid'
+			ELSE ${invoice.status} END`,
+		method: sql`CASE
+			WHEN ${invoice.status} <> 'paid' AND ${LEDGER_SUM} >= ${invoice.amount} THEN ${methodHint}
+			ELSE ${invoice.method} END`,
+	};
+}
+
+/**
+ * Nơi gọi đã kiểm hóa đơn thuộc trung tâm nào. Ở đây chỉ tìm theo mã: giữa lúc đọc
+ * và lúc ghi, hóa đơn có thể đã chuyển trung tâm, và tiền đã vào thì hóa đơn của nó
+ * phải được tính lại dù đang ở đâu.
+ */
 export function recomputeInvoiceStatement(
 	db: Db,
-	orgId: string,
 	invoiceId: string,
-	methodHint = "Chuyển khoản",
+	methodHint?: string,
 ) {
 	return db
 		.update(invoice)
-		.set({
-			paidAmount: LEDGER_SUM,
-			status: sql`CASE
-				WHEN ${invoice.status} = 'paid' THEN 'paid'
-				WHEN ${LEDGER_SUM} >= ${invoice.amount} THEN 'paid'
-				ELSE ${invoice.status} END`,
-			method: sql`CASE
-				WHEN ${invoice.status} <> 'paid' AND ${LEDGER_SUM} >= ${invoice.amount} THEN ${methodHint}
-				ELSE ${invoice.method} END`,
-		})
-		.where(and(eq(invoice.id, invoiceId), eq(invoice.orgId, orgId)));
+		.set(recomputedPayment(methodHint))
+		.where(eq(invoice.id, invoiceId));
 }

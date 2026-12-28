@@ -7,6 +7,7 @@ import {
 	LIBRARY_AUDIO_MAX_BYTES,
 	LIBRARY_AUDIO_MIME,
 } from "@teacher-os/api/library-contracts";
+import { notifyWriteLocked, WRITE_LOCKED_STATUS } from "@/lib/write-lock";
 import { getApiBaseUrl } from "./api-base-url";
 
 export interface UploadedAssignmentAudio {
@@ -135,6 +136,7 @@ export function uploadAssignmentAudio(
 				return;
 			}
 		}
+		if (xhr.status === WRITE_LOCKED_STATUS) notifyWriteLocked();
 		reject(new Error(mapUploadErrorMessage(xhr.status)));
 	};
 

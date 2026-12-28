@@ -6,7 +6,10 @@
  *   may already be saved, and close once a reconcile confirms it;
  * - ignore close requests (Escape) while the write is in flight.
  */
-import type { KernelSnapshot } from "@teacher-os/api/contracts";
+import {
+	type KernelSnapshot,
+	WRITE_LOCKED_ERROR,
+} from "@teacher-os/api/contracts";
 import {
 	cleanup,
 	fireEvent,
@@ -16,6 +19,7 @@ import {
 } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { WRITE_LOCKED_MESSAGE } from "@/lib/write-lock";
 import {
 	type KernelRequest,
 	renderWithKernel,
@@ -81,6 +85,21 @@ export function itFollowsTheKernelFormContract(contract: KernelFormContract) {
 			expect(submitButton(dialog, contract.submit).disabled).toBe(false),
 		);
 		expect(onClose).not.toHaveBeenCalled();
+	});
+
+	it("says once why the whole form was refused, away from any field", async () => {
+		startKernelServer(contract.snapshot(), () => ({
+			status: 423,
+			body: WRITE_LOCKED_ERROR,
+		}));
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const dialog = await openDialog(contract, vi.fn());
+		fireEvent.click(submitButton(dialog, contract.submit));
+
+		expect(
+			await within(dialog).findAllByText(WRITE_LOCKED_MESSAGE),
+		).toHaveLength(1);
+		expect(dialog.querySelectorAll('[aria-invalid="true"]')).toHaveLength(0);
 	});
 
 	it("blocks a blind replay after a committed write, then closes once reconciled", async () => {

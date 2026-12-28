@@ -42,6 +42,7 @@ import {
 } from "../lib/access/staff-invitation-service";
 import { resolveMailer } from "../lib/notifications/emit";
 import { type AdminEnv, createRequireAdmin } from "../lib/require-admin";
+import { isListedStudentSql } from "../lib/students/listed-students";
 import type { SessionUser } from "../session";
 
 export interface PlatformCenterDeps {
@@ -127,7 +128,7 @@ async function loadCenters(db: Db, orgId?: string): Promise<AdminCenterRow[]> {
 			classCount: sql<number>`(SELECT count(*) FROM class k WHERE k.org_id = ${CENTER_ORG_ID})`,
 			studentCount: sql<number>`(
 				SELECT count(*) FROM student s
-				WHERE s.org_id = ${CENTER_ORG_ID} AND s.id NOT LIKE 'demo-student:%'
+				WHERE s.org_id = ${CENTER_ORG_ID} AND ${isListedStudentSql(sql`s.id`)}
 			)`,
 			pendingInvitationCount: sql<number>`(
 				SELECT count(*) FROM staff_invitation i

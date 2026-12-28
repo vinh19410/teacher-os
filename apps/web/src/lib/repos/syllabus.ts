@@ -59,6 +59,7 @@ export function mapSyllabi(snapshot: KernelSnapshot): Syllabus[] {
 			level: row.level,
 			type: row.type === "communication" ? "communication" : "ielts",
 			classId: row.classId,
+			...(row.ownership ? { ownership: row.ownership } : {}),
 			sourceTemplateId: row.sourceTemplateId,
 			skills,
 			totalLessons: row.modules.reduce((sum, m) => sum + m.lessons.length, 0),

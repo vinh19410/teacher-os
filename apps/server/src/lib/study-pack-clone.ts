@@ -1238,6 +1238,8 @@ export async function loadStudyPackSummaries(
 export async function loadStudyPackDetailFromRow(
 	db: Db,
 	row: typeof studyPack.$inferSelect,
+	/** Đề mà người xem không còn đọc được: mục vẫn hiện nhưng không có tên đề. */
+	hiddenPromptIds?: (promptIds: readonly string[]) => Promise<string[]>,
 ): Promise<StudyPackDetailView> {
 	const itemRows = await db
 		.select()
@@ -1249,6 +1251,14 @@ export async function loadStudyPackDetailFromRow(
 			asc(studyPackItem.id),
 		);
 	const metaMap = await resolveStudyPackItemMetadata(db, row.orgId, itemRows);
+	if (hiddenPromptIds) {
+		const promptIds = itemRows.flatMap((item) =>
+			item.sourceKind === "org_prompt" ? [item.sourceId] : [],
+		);
+		for (const id of await hiddenPromptIds(promptIds)) {
+			metaMap.delete(studyPackSourceKey("org_prompt", id));
+		}
+	}
 	const items: StudyPackItemView[] = itemRows.map((item) =>
 		toStudyPackItemView(
 			item,

@@ -22,8 +22,9 @@ export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
 	if (!res.ok) {
 		let code: string | undefined;
 		let serverMessage: string | undefined;
+		let body: unknown;
 		try {
-			const body: unknown = await res.json();
+			body = await res.json();
 			if (body && typeof body === "object") {
 				if ("code" in body && typeof body.code === "string") {
 					code = body.code;
@@ -47,6 +48,7 @@ export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
 				code,
 				serverMessage,
 				retryAfterSeconds: retryAfter > 0 ? retryAfter : undefined,
+				body,
 			},
 		);
 	}

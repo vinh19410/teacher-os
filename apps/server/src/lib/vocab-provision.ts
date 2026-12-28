@@ -8,7 +8,9 @@ import {
 import { compareVocabDecksByLesson } from "@teacher-os/api/lib/vocab-sort";
 import {
 	classTable,
+	classTeacherAssignment,
 	enrollment,
+	promptOwner,
 	vocabCard,
 	vocabDeck,
 	vocabGroup,
@@ -115,8 +117,9 @@ export function studentCanAccessDeckCondition(
 }
 
 /**
- * Bộ từ mà từ điển của học viên được tra: kho chung của trung tâm, hoặc bộ gắn
- * lớp mà học viên học được. Từ của lớp khác không hiện qua từ điển.
+ * Bộ từ mà từ điển của học viên được tra: kho chung của trung tâm, bộ gắn lớp mà
+ * học viên học được, hoặc bộ riêng của giáo viên đang dạy học viên đó. Từ của
+ * lớp khác và của giáo viên khác không hiện qua từ điển.
  */
 export function studentCanLookUpDeckCondition(
 	studentId: string,
@@ -125,7 +128,22 @@ export function studentCanLookUpDeckCondition(
 	return and(
 		eq(vocabDeck.orgId, orgId),
 		or(
-			isNull(vocabDeck.classId),
+			and(
+				isNull(vocabDeck.classId),
+				sql`NOT EXISTS (
+					SELECT 1 FROM ${promptOwner} po
+					WHERE po.org_id = ${orgId} AND po.kind = 'vocab_deck'
+						AND po.item_id = ${vocabDeck.id} AND po.shared_at IS NULL
+						AND NOT EXISTS (
+							SELECT 1 FROM ${enrollment} e
+							LEFT JOIN ${classTeacherAssignment} cta
+								ON cta.class_id = e.class_id AND cta.org_id = e.org_id
+							WHERE e.org_id = ${orgId} AND e.student_id = ${studentId}
+								AND e.status = 'active'
+								AND (cta.user_id = po.owner_user_id OR e.class_id = po.class_id)
+						)
+				)`,
+			),
 			studentCanAccessDeckCondition(studentId, orgId),
 		),
 	);

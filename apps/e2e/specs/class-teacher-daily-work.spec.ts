@@ -336,7 +336,6 @@ test("lớp chưa được phân công và trang của chủ trung tâm bị ch�
 	for (const path of [
 		"leads",
 		"courses",
-		"syllabus",
 		"notifications",
 		"placement-test",
 		"assignments/tests/import",

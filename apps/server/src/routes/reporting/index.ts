@@ -6,10 +6,11 @@ import {
 import { commentBank } from "@teacher-os/db/schema/comment-bank";
 import { type ReportStatus, report } from "@teacher-os/db/schema/report";
 import { student } from "@teacher-os/db/schema/student";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { Db, KernelCtx } from "../../app";
 import { type ClassScope, classScopeOf } from "../../lib/access/class-scope";
+import { isHistoryStudentSql } from "../../lib/students/listed-students";
 import { loadCommentBank, loadNotifs, loadReports } from "./loaders";
 
 type Env = { Variables: { kernelCtx: KernelCtx } };
@@ -75,7 +76,11 @@ export function reportRoutes(deps: Deps) {
 			.select({ id: student.id })
 			.from(student)
 			.where(
-				and(eq(student.id, body.data.studentId), eq(student.orgId, ctx.orgId)),
+				and(
+					eq(student.id, body.data.studentId),
+					eq(student.orgId, ctx.orgId),
+					sql`NOT ${isHistoryStudentSql(student.id)}`,
+				),
 			);
 		if (!target) return c.json({ error: "unknown student" }, 400);
 

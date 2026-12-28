@@ -14,6 +14,11 @@ import { getServerUrl } from "@/lib/auth-client";
 const UNREACHABLE_MESSAGE =
 	"Chưa kết nối được tới hệ thống. Vui lòng kiểm tra mạng rồi thử lại.";
 
+/** Máy chủ khóa ghi khi dữ liệu của tài khoản đang được chuyển trung tâm. */
+const WRITE_LOCKED_STATUS = 423;
+const WRITE_LOCKED_MESSAGE =
+	"Tài khoản của bạn đang được chuyển nên tạm thời chưa nhận được lời mời. Vui lòng thử lại sau ít phút.";
+
 /** Quá thời gian này coi như mất mạng, để nút đang khóa được mở lại. */
 const REQUEST_TIMEOUT_MS = 20_000;
 
@@ -27,8 +32,9 @@ export class StaffInvitationRequestError extends Error {
 	constructor(
 		code: StaffInvitationErrorCode | null = null,
 		retryAfterSeconds: number | null = null,
+		fallbackMessage = UNREACHABLE_MESSAGE,
 	) {
-		super(code ? STAFF_INVITATION_ERROR_MESSAGES[code] : UNREACHABLE_MESSAGE);
+		super(code ? STAFF_INVITATION_ERROR_MESSAGES[code] : fallbackMessage);
 		this.name = "StaffInvitationRequestError";
 		this.code = code;
 		this.retryAfterSeconds = retryAfterSeconds;
@@ -75,6 +81,9 @@ async function post<T>(
 		throw new StaffInvitationRequestError(
 			errorCodeOf(body),
 			seconds > 0 ? seconds : null,
+			response.status === WRITE_LOCKED_STATUS
+				? WRITE_LOCKED_MESSAGE
+				: UNREACHABLE_MESSAGE,
 		);
 	}
 	const parsed = schema.safeParse(body);

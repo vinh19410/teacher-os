@@ -216,7 +216,7 @@ describe("tự luyện chỉ có nội dung của kho chung", () => {
 		expect(await catalogIds()).toEqual(["tst-a", "tst-mixed", "tst-own-a"]);
 	});
 
-	test("học viên đã nộp vẫn xem lại được nhưng không làm tiếp", async () => {
+	test("học viên làm nốt lượt đang dở và xem lại được, nhưng không mở lượt mới", async () => {
 		const attempt = {
 			orgId: "org-1",
 			testId: "tst-own-a",
@@ -236,7 +236,20 @@ describe("tự luyện chỉ có nội dung của kho chung", () => {
 		const base = "/api/student/practice/tst-own-a";
 		const quiz = await asStudent(`${base}/quiz`);
 		expect(quiz.status).toBe(200);
-		expect(await quiz.json()).toMatchObject({ attempt: null });
+		expect(await quiz.json()).toMatchObject({
+			attempt: { id: "att-dang-lam" },
+		});
+		const resumed = await asStudent(`${base}/attempts`, "POST");
+		expect(resumed.status).toBe(200);
+		expect(await resumed.json()).toEqual({ attemptId: "att-dang-lam" });
+
+		await h.db
+			.update(schema.quizAttempt)
+			.set({ status: "submitted", submittedAt: new Date() })
+			.where(eq(schema.quizAttempt.id, "att-dang-lam"));
+		expect(await (await asStudent(`${base}/quiz`)).json()).toMatchObject({
+			attempt: null,
+		});
 		expect((await asStudent("/api/student/attempts/att-cu")).status).toBe(200);
 		expect((await asStudent(`${base}/attempts`, "POST")).status).toBe(404);
 		expect(await catalogIds()).toEqual(["tst-a"]);

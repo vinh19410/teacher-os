@@ -109,6 +109,15 @@ const openClass = (
 		search: { tab },
 		...options,
 	});
+/** Bấm nút chia sẻ rồi đồng ý trong hộp thoại xác nhận. */
+async function shareWith(trigger: HTMLElement) {
+	fireEvent.click(trigger);
+	const dialog = await screen.findByRole("dialog", {
+		name: "Đưa vào kho chung?",
+	});
+	fireEvent.click(within(dialog).getByRole("button", { name: "Đưa vào kho" }));
+}
+
 const button = (name: string | RegExp) =>
 	screen.queryByRole("button", { name });
 
@@ -241,10 +250,15 @@ describe("center-level actions", () => {
 	});
 
 	it("names the center-only pages", () => {
-		for (const path of ["/leads", "/courses", "/syllabus/sy-1"]) {
+		for (const path of ["/leads", "/courses", "/placement-test/results"]) {
 			expect(isCenterOnlyPath(path)).toBe(true);
 		}
-		for (const path of ["/classes/cl-1", "/assignments", "/coursesx"]) {
+		for (const path of [
+			"/classes/cl-1",
+			"/assignments",
+			"/syllabus/sy-1",
+			"/coursesx",
+		]) {
 			expect(isCenterOnlyPath(path)).toBe(false);
 		}
 	});
@@ -427,7 +441,7 @@ describe("own content", () => {
 		const share = await screen.findByRole("button", {
 			name: "Đưa vào kho chung: Đề của giáo viên lớp",
 		});
-		fireEvent.click(share);
+		await shareWith(share);
 		await waitFor(() =>
 			expect(button("Đưa vào kho chung: Đề của giáo viên lớp")).toBeNull(),
 		);
@@ -561,7 +575,7 @@ describe("own content", () => {
 			"trước, rồi mới đưa được bộ đề",
 		);
 
-		fireEvent.click(
+		await shareWith(
 			within(notice).getByRole("button", {
 				name: "Đưa vào kho chung: Đề tôi soạn",
 			}),
@@ -584,7 +598,7 @@ describe("own content", () => {
 			srv.snapshot.assignmentTests = testWithParts(["pr-mine"]).assignmentTests;
 			return refusePrivate;
 		});
-		fireEvent.click(await screen.findByRole("button", { name: shareTest }));
+		await shareWith(await screen.findByRole("button", { name: shareTest }));
 		await waitFor(() =>
 			expect(toast.error).toHaveBeenCalledWith(PRIVATE_REFUSAL),
 		);
@@ -634,6 +648,25 @@ describe("own content", () => {
 		fireEvent.click(option("Đề tôi soạn"));
 		expect((await screen.findByRole("alert")).textContent).toBe(
 			PRIVATE_REFUSAL,
+		);
+	});
+
+	it("shows the sentence of a refusal that has no code, but no technical one", async () => {
+		const sentence =
+			"Không gắn được đề này vì bản sao của nó đang ở nơi khác. Hãy chọn đề khác.";
+		let error = sentence;
+		await openTest(testWithParts([]), (req) =>
+			req.method === "PUT" ? { status: 409, body: { error } } : undefined,
+		);
+		const option = await openPicker();
+		fireEvent.click(option("Đề tôi soạn"));
+		expect((await screen.findByRole("alert")).textContent).toBe(sentence);
+		error = "revision conflict";
+		fireEvent.click((await openPicker())("Đề tôi soạn"));
+		await waitFor(() =>
+			expect(screen.getByRole("alert").textContent).toMatch(
+				/^(?!.*(revision|nơi khác)).+/,
+			),
 		);
 	});
 

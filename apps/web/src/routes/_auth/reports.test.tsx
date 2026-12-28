@@ -54,6 +54,8 @@ vi.mock("@/lib/data-store", () => ({
 	useData: () => ({
 		data: mockStoreData,
 		dispatch: vi.fn(),
+		studentById: (id: string) =>
+			mockStoreData.students.find((student) => student.id === id),
 	}),
 }));
 

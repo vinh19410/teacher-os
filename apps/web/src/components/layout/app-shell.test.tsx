@@ -612,7 +612,7 @@ describe("Web AppShell — giao diện gọn", () => {
 		expect(navLinks(nav)).not.toContain("Hồ sơ");
 	});
 
-	it("hides the management group from a class teacher", async () => {
+	it("gives a class teacher the teaching content instead of the management group", async () => {
 		renderWebShell("/_auth/dashboard", "/dashboard", {
 			role: "class_teacher",
 			canAccessFinance: false,
@@ -620,7 +620,11 @@ describe("Web AppShell — giao diện gọn", () => {
 		});
 		const nav = await mainNav();
 		expect(navLinks(nav)).toEqual(PRIMARY_LABELS);
-		expect(within(nav).queryByRole("button")).toBeNull();
+		expect(
+			within(nav)
+				.getAllByRole("button")
+				.map((el) => el.textContent),
+		).toEqual(["Học liệu"]);
 	});
 
 	it("keeps a class teacher out of center-only pages before they mount", async () => {

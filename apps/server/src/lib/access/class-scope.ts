@@ -1,4 +1,4 @@
-import { buildAssignmentAudioKey } from "@teacher-os/api/contracts";
+import { ASSIGNMENT_AUDIO_R2_PREFIX } from "@teacher-os/api/contracts";
 import { CLASS_SCOPED_ROLE, isClassScopedRole } from "@teacher-os/auth/role";
 import { assignment } from "@teacher-os/db/schema/assignment";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
@@ -25,6 +25,11 @@ import {
 import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
 import { student } from "@teacher-os/db/schema/student";
 import {
+	classStudyPack,
+	studyPack,
+	studyPackItem,
+} from "@teacher-os/db/schema/study-pack";
+import {
 	syllabus,
 	syllabusLesson,
 	syllabusModule,
@@ -35,9 +40,19 @@ import {
 	vocabWord,
 } from "@teacher-os/db/schema/vocab";
 import { vocabLibraryDeck } from "@teacher-os/db/schema/vocab-library";
-import { and, eq, type SQL, type SQLWrapper, sql } from "drizzle-orm";
+import {
+	and,
+	eq,
+	isNull,
+	not,
+	or,
+	type SQL,
+	type SQLWrapper,
+	sql,
+} from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db, KernelCtx } from "../../app";
+import { linkedOrgIdsSql } from "../org-merge/linked-orgs";
 
 /**
  * Phạm vi của một giáo viên đứng lớp trong đúng một request. `classIds` là
@@ -148,6 +163,28 @@ export function isBankTestSql(orgId: string, testId: SQLWrapper): SQL {
 	return sql`${testId} NOT IN ${privateIds(orgId, "test")}`;
 }
 
+export function isBankStudyPackSql(orgId: string, packId: SQLWrapper): SQL {
+	return sql`${packId} NOT IN ${privateIds(orgId, "study_pack")}`;
+}
+
+/** Bộ đề tự học đang chứa ít nhất một đề riêng. */
+export function studyPackHasPrivatePromptSql(
+	orgId: string,
+	packId: SQLWrapper,
+): SQL {
+	return sql`EXISTS (
+		SELECT 1 FROM ${studyPackItem} xpi
+		WHERE xpi.pack_id = ${packId}
+			AND xpi.source_kind = 'org_prompt'
+			AND xpi.source_id IN ${privateIds(orgId, "prompt")}
+	)`;
+}
+
+/** Bộ từ của kho chung: không gắn lớp và không phải nội dung riêng của ai. */
+export function isBankDeckSql(orgId: string): SQL {
+	return sql`(${vocabDeck.classId} IS NULL AND ${vocabDeck.id} NOT IN ${privateIds(orgId, "vocab_deck")})`;
+}
+
 /** Bộ đề đang chứa ít nhất một đề riêng. */
 export function testHasPrivatePromptSql(
 	orgId: string,
@@ -181,7 +218,9 @@ export function canReadTestSql(scope: ClassScope, testId: SQLWrapper): SQL {
 
 /**
  * Đề đọc được: thuộc kho chung, của mình hoặc của lớp mình, đang giao cho lớp
- * mình, hoặc nằm trong một bộ đề đọc được.
+ * mình, hoặc nằm trong một bộ đề riêng đọc được của chính người soạn đề. Đề của
+ * người khác lọt vào bộ đề của mình thì không: gắn đề không được thành cách giữ
+ * quyền đọc sau khi rời lớp.
  */
 export function canReadPromptSql(scope: ClassScope, promptId: SQLWrapper): SQL {
 	return sql`(
@@ -193,10 +232,70 @@ export function canReadPromptSql(scope: ClassScope, promptId: SQLWrapper): SQL {
 		)
 		OR ${promptId} IN (
 			SELECT ptp.prompt_id FROM ${assignmentTestPart} ptp
-			JOIN ${assignmentTest} pt ON pt.id = ptp.test_id
-			WHERE pt.org_id = ${scope.orgId} AND ${canReadTestSql(scope, sql`pt.id`)}
+			JOIN ${promptOwner} pt ON pt.kind = 'test' AND pt.item_id = ptp.test_id
+			JOIN ${promptOwner} pp ON pp.kind = 'prompt' AND pp.item_id = ptp.prompt_id
+			WHERE pp.owner_user_id = pt.owner_user_id AND pt.item_id IN ${ownedIds(scope, "test")}
 		)
 	)`;
+}
+
+/** Tài liệu của trung tâm mà người này không đọc được; rỗng khi không bị giới hạn. */
+export async function unreadableMaterialIds(
+	db: Db,
+	scope: ClassScope | null,
+): Promise<ReadonlySet<string>> {
+	if (!scope) return new Set();
+	const rows = await db
+		.select({ id: material.id })
+		.from(material)
+		.where(
+			and(
+				eq(material.orgId, scope.orgId),
+				not(canReadMaterialSql(scope, material.id)),
+			),
+		);
+	return new Set(rows.map(({ id }) => id));
+}
+
+export async function hasUnreadablePrompt(
+	db: Db,
+	scope: ClassScope,
+	promptIds: readonly string[],
+): Promise<boolean> {
+	if (promptIds.length === 0) return false;
+	const rows = await db
+		.select({ id: assignmentPrompt.id })
+		.from(assignmentPrompt)
+		.where(
+			and(
+				sql`${assignmentPrompt.id} IN ${idListSql(promptIds)}`,
+				eq(assignmentPrompt.orgId, scope.orgId),
+				canReadPromptSql(scope, assignmentPrompt.id),
+			),
+		);
+	return rows.length < new Set(promptIds).size;
+}
+
+/**
+ * Các đề còn tồn tại nhưng người này không đọc được. Khác `hasUnreadablePrompt` ở
+ * chỗ bỏ qua mã của đề đã xóa: bộ đề cũ có thể còn trỏ tới đề như vậy.
+ */
+export async function unreadablePromptIds(
+	db: Db,
+	scope: ClassScope,
+	promptIds: readonly string[],
+): Promise<string[]> {
+	if (promptIds.length === 0) return [];
+	const rows = await db
+		.select({ id: assignmentPrompt.id })
+		.from(assignmentPrompt)
+		.where(
+			and(
+				sql`${assignmentPrompt.id} IN ${idListSql(promptIds)}`,
+				sql`NOT (${assignmentPrompt.orgId} = ${scope.orgId} AND ${canReadPromptSql(scope, assignmentPrompt.id)})`,
+			),
+		);
+	return rows.map(({ id }) => id);
 }
 
 /**
@@ -269,6 +368,44 @@ function materialUsedOutsideSql(scope: ClassScope, materialId: SQL): SQL {
 	)`;
 }
 
+function studyPackUsedOutsideSql(scope: ClassScope, packId: SQL): SQL {
+	return sql`EXISTS (
+		SELECT 1 FROM ${classStudyPack} osp
+		WHERE osp.pack_id = ${packId}
+			AND osp.org_id = ${scope.orgId}
+			AND osp.class_id NOT IN ${scope.classIds}
+	)`;
+}
+
+/** Lớp thường dùng bản sao riêng; chỉ lớp cũ còn trỏ thẳng vào giáo trình mẫu. */
+function syllabusUsedOutsideSql(scope: ClassScope, syllabusId: SQL): SQL {
+	return sql`EXISTS (
+		SELECT 1 FROM ${classTable} osc
+		WHERE osc.syllabus_id = ${syllabusId}
+			AND osc.org_id = ${scope.orgId}
+			AND osc.id NOT IN ${scope.classIds}
+	)`;
+}
+
+/** Bộ từ của lớp ngoài phạm vi, hoặc học viên ngoài phạm vi đã nhận để học. */
+function deckUsedOutsideSql(scope: ClassScope, deckId: SQL): SQL {
+	return sql`(
+		EXISTS (
+			SELECT 1 FROM ${vocabDeck} odk
+			WHERE odk.id = ${deckId}
+				AND odk.class_id IS NOT NULL
+				AND odk.class_id NOT IN ${scope.classIds}
+		)
+		OR EXISTS (
+			SELECT 1 FROM ${vocabSuggestion} osg
+			WHERE osg.deck_id = ${deckId}
+				AND osg.org_id = ${scope.orgId}
+				AND osg.status = 'accepted'
+				AND NOT ${inScopeStudent(scope, sql`osg.student_id`)}
+		)
+	)`;
+}
+
 const USED_OUTSIDE_SQL: Record<
 	PromptOwnerKind,
 	(scope: ClassScope, itemId: SQL) => SQL
@@ -276,6 +413,9 @@ const USED_OUTSIDE_SQL: Record<
 	prompt: promptUsedOutsideSql,
 	test: testUsedOutsideSql,
 	material: materialUsedOutsideSql,
+	study_pack: studyPackUsedOutsideSql,
+	syllabus: syllabusUsedOutsideSql,
+	vocab_deck: deckUsedOutsideSql,
 };
 
 /**
@@ -331,9 +471,72 @@ export function canReadMaterialSql(
 	)`;
 }
 
-/** Bộ từ không gắn lớp là kho chung; bộ gắn lớp chỉ thuộc giáo viên lớp đó. */
-export function canReadDeckSql(scope: ClassScope, classId: SQLWrapper): SQL {
-	return sql`(${classId} IS NULL OR ${inScopeClass(scope, classId)})`;
+/** Kho chung, hoặc nội dung riêng mà người này xem được. */
+function inBankOrOwnedSql(
+	scope: ClassScope,
+	kind: PromptOwnerKind,
+	itemId: SQLWrapper,
+): SQL {
+	return sql`(
+		${itemId} NOT IN ${privateIds(scope.orgId, kind)}
+		OR ${itemId} IN ${ownedIds(scope, kind)}
+	)`;
+}
+
+interface ClassLinkedColumns {
+	id: SQLWrapper;
+	classId: SQLWrapper;
+}
+
+/**
+ * Bộ từ gắn lớp chỉ thuộc giáo viên lớp đó. Bộ không gắn lớp là kho chung, trừ
+ * khi nó là nội dung riêng của người khác.
+ */
+export function canReadDeckSql(
+	scope: ClassScope,
+	deck: ClassLinkedColumns,
+): SQL {
+	return sql`(CASE WHEN ${deck.classId} IS NOT NULL
+		THEN ${inScopeClass(scope, deck.classId)}
+		ELSE ${inBankOrOwnedSql(scope, "vocab_deck", deck.id)} END)`;
+}
+
+function canEditDeckSql(scope: ClassScope, deck: ClassLinkedColumns): SQL {
+	return sql`(CASE WHEN ${deck.classId} IS NOT NULL
+		THEN ${inScopeClass(scope, deck.classId)}
+		ELSE ${canEditOwnedSql(scope, "vocab_deck", deck.id)} END)`;
+}
+
+/**
+ * Bản sao giáo trình của lớp chỉ thuộc giáo viên lớp đó. Giáo trình mẫu đọc được
+ * khi thuộc kho chung, của mình, hoặc lớp mình còn trỏ thẳng vào nó.
+ */
+export function canReadSyllabusSql(
+	scope: ClassScope,
+	row: ClassLinkedColumns,
+): SQL {
+	return sql`(CASE WHEN ${row.classId} IS NOT NULL
+		THEN ${inScopeClass(scope, row.classId)}
+		ELSE (${inBankOrOwnedSql(scope, "syllabus", row.id)} OR ${row.id} IN (
+			SELECT rsc.syllabus_id FROM ${classTable} rsc
+			WHERE rsc.org_id = ${scope.orgId}
+				AND rsc.syllabus_id IS NOT NULL
+				AND rsc.id IN ${scope.classIds}
+		)) END)`;
+}
+
+/**
+ * Bộ đề tự học đọc được: của nền tảng, thuộc kho chung, của mình, hoặc đang giao
+ * cho lớp mình.
+ */
+export function canReadStudyPackSql(
+	scope: ClassScope,
+	packId: SQLWrapper,
+): SQL {
+	return sql`(${inBankOrOwnedSql(scope, "study_pack", packId)} OR ${packId} IN (
+		SELECT rsp.pack_id FROM ${classStudyPack} rsp
+		WHERE rsp.org_id = ${scope.orgId} AND rsp.class_id IN ${scope.classIds}
+	))`;
 }
 
 /** Gợi ý từ vựng: cả học viên lẫn bộ từ được gợi ý đều phải thuộc phạm vi. */
@@ -350,7 +553,7 @@ export function canReadSuggestionSql(
 function readableDeckIds(scope: ClassScope): SQL {
 	return sql`(
 		SELECT rd.id FROM ${vocabDeck} rd
-		WHERE rd.org_id = ${scope.orgId} AND ${canReadDeckSql(scope, sql`rd.class_id`)}
+		WHERE rd.org_id = ${scope.orgId} AND ${canReadDeckSql(scope, { id: sql`rd.id`, classId: sql`rd.class_id` })}
 	)`;
 }
 
@@ -389,15 +592,20 @@ export type ScopedIdKind =
 	| "deck-edit"
 	| "word-read"
 	| "word-edit"
-	| "suggestion";
+	| "suggestion"
+	| "study-pack-read"
+	| "study-pack-edit"
+	| "syllabus-read"
+	| "syllabus-edit";
 
 /** `allowed`: id có trong kết quả thì được. `denied`: id có trong kết quả thì chặn. */
 interface ScopedIdResolver {
 	result: "allowed" | "denied";
 	query(db: Db, scope: ClassScope, ids: readonly string[]): BatchItem<"sqlite">;
-	/** Giá trị cần tìm trong DB khi khác với id client gửi. */
-	toStored?(orgId: string, id: string): string;
 }
+
+/** Tên file trong khóa `assignment-audio/<org>/<file>`. */
+const promptAudioFileName = sql<string>`substr(${assignmentPrompt.audioKey}, 18 + instr(substr(${assignmentPrompt.audioKey}, 18), '/'))`;
 
 const inIds = (column: SQLWrapper, ids: readonly string[]) =>
 	sql`${column} IN ${idListSql(ids)}`;
@@ -536,18 +744,22 @@ const SCOPED_ID_RESOLVERS: Record<ScopedIdKind, ScopedIdResolver> = {
 	},
 	/**
 	 * File vừa tải lên chưa gắn đề nào nên chỉ người tải biết id (UUID ngẫu
-	 * nhiên). Khi file đã gắn đề thì phải đọc được ít nhất một đề dùng nó.
+	 * nhiên). Khi file đã gắn đề thì phải đọc được ít nhất một đề dùng nó. So với
+	 * các khóa mà file có thể mang: file tải lên trước khi gộp giữ mã nơi cũ.
 	 */
 	"prompt-audio-file": {
 		result: "denied",
-		toStored: buildAssignmentAudioKey,
-		query: (db, scope, keys) =>
+		query: (db, scope, fileIds) =>
 			db
-				.select({ id: assignmentPrompt.audioKey })
+				.select({ id: promptAudioFileName })
 				.from(assignmentPrompt)
 				.where(
 					and(
-						inIds(assignmentPrompt.audioKey, keys),
+						sql`${assignmentPrompt.audioKey} IN (
+							SELECT ${ASSIGNMENT_AUDIO_R2_PREFIX} || place.org_id || '/' || file.value
+							FROM json_each(${JSON.stringify(fileIds)}) file
+							CROSS JOIN ${linkedOrgIdsSql(scope.orgId)} place
+						)`,
 						sql`NOT EXISTS (
 							SELECT 1 FROM ${assignmentPrompt} visible
 							WHERE visible.org_id = ${scope.orgId}
@@ -595,7 +807,7 @@ const SCOPED_ID_RESOLVERS: Record<ScopedIdKind, ScopedIdResolver> = {
 					and(
 						inIds(vocabDeck.id, ids),
 						eq(vocabDeck.orgId, scope.orgId),
-						canReadDeckSql(scope, vocabDeck.classId),
+						canReadDeckSql(scope, vocabDeck),
 					),
 				),
 	},
@@ -609,7 +821,7 @@ const SCOPED_ID_RESOLVERS: Record<ScopedIdKind, ScopedIdResolver> = {
 					and(
 						inIds(vocabDeck.id, ids),
 						eq(vocabDeck.orgId, scope.orgId),
-						inScopeClass(scope, vocabDeck.classId),
+						canEditDeckSql(scope, vocabDeck),
 					),
 				),
 	},
@@ -624,7 +836,7 @@ const SCOPED_ID_RESOLVERS: Record<ScopedIdKind, ScopedIdResolver> = {
 					and(
 						inIds(vocabWord.id, ids),
 						eq(vocabDeck.orgId, scope.orgId),
-						canReadDeckSql(scope, vocabDeck.classId),
+						canReadDeckSql(scope, vocabDeck),
 					),
 				),
 	},
@@ -639,7 +851,7 @@ const SCOPED_ID_RESOLVERS: Record<ScopedIdKind, ScopedIdResolver> = {
 					and(
 						inIds(vocabWord.id, ids),
 						eq(vocabDeck.orgId, scope.orgId),
-						inScopeClass(scope, vocabDeck.classId),
+						canEditDeckSql(scope, vocabDeck),
 					),
 				),
 	},
@@ -654,6 +866,64 @@ const SCOPED_ID_RESOLVERS: Record<ScopedIdKind, ScopedIdResolver> = {
 						inIds(vocabSuggestion.id, ids),
 						eq(vocabSuggestion.orgId, scope.orgId),
 						canReadSuggestionSql(scope, vocabSuggestion),
+					),
+				),
+	},
+	"study-pack-read": {
+		result: "allowed",
+		query: (db, scope, ids) =>
+			db
+				.select({ id: studyPack.id })
+				.from(studyPack)
+				.where(
+					and(
+						inIds(studyPack.id, ids),
+						or(eq(studyPack.orgId, scope.orgId), isNull(studyPack.orgId)),
+						canReadStudyPackSql(scope, studyPack.id),
+					),
+				),
+	},
+	"study-pack-edit": {
+		result: "allowed",
+		query: (db, scope, ids) =>
+			db
+				.select({ id: studyPack.id })
+				.from(studyPack)
+				.where(
+					and(
+						inIds(studyPack.id, ids),
+						eq(studyPack.orgId, scope.orgId),
+						canEditOwnedSql(scope, "study_pack", studyPack.id),
+					),
+				),
+	},
+	"syllabus-read": {
+		result: "allowed",
+		query: (db, scope, ids) =>
+			db
+				.select({ id: syllabus.id })
+				.from(syllabus)
+				.where(
+					and(
+						inIds(syllabus.id, ids),
+						eq(syllabus.orgId, scope.orgId),
+						canReadSyllabusSql(scope, syllabus),
+					),
+				),
+	},
+	/** Chỉ giáo trình mẫu; bản sao của lớp sửa qua route của lớp. */
+	"syllabus-edit": {
+		result: "allowed",
+		query: (db, scope, ids) =>
+			db
+				.select({ id: syllabus.id })
+				.from(syllabus)
+				.where(
+					and(
+						inIds(syllabus.id, ids),
+						eq(syllabus.orgId, scope.orgId),
+						isNull(syllabus.classId),
+						canEditOwnedSql(scope, "syllabus", syllabus.id),
 					),
 				),
 	},
@@ -699,8 +969,6 @@ export async function resolveClassScope(
 		idsByKind.set(kind, ids);
 	}
 	const kinds = [...idsByKind.keys()];
-	const stored = (kind: ScopedIdKind, id: string) =>
-		SCOPED_ID_RESOLVERS[kind].toStored?.(owner.orgId, id) ?? id;
 
 	const [memberRows, assignedRows, ...resolvedRows] = await db.batch([
 		db
@@ -724,11 +992,9 @@ export async function resolveClassScope(
 			)
 			.orderBy(classTable.id),
 		...kinds.map((kind) =>
-			SCOPED_ID_RESOLVERS[kind].query(
-				db,
-				pending,
-				[...(idsByKind.get(kind) ?? [])].map((id) => stored(kind, id)),
-			),
+			SCOPED_ID_RESOLVERS[kind].query(db, pending, [
+				...(idsByKind.get(kind) ?? []),
+			]),
 		),
 	]);
 
@@ -738,7 +1004,7 @@ export async function resolveClassScope(
 		kinds.map((kind, index) => [kind, new Set(readIds(resolvedRows[index]))]),
 	);
 	const denied = requests.find(({ kind, id }) => {
-		const found = foundByKind.get(kind)?.has(stored(kind, id)) ?? false;
+		const found = foundByKind.get(kind)?.has(id) ?? false;
 		return SCOPED_ID_RESOLVERS[kind].result === "allowed" ? !found : found;
 	});
 	if (denied) return { status: "denied", request: denied };

@@ -30,6 +30,7 @@ import type { Db, KernelCtx } from "../app";
 import { mediaObjectResponse } from "../lib/media-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import { type PeekedStream, peekStream } from "../lib/peek-stream";
+import { findPlacementAudio } from "../lib/placement-audio-lookup";
 import { resolveLeadTargetOrg } from "../lib/resolve-lead-org";
 
 type Env = { Variables: { kernelCtx: KernelCtx } };
@@ -420,16 +421,12 @@ export function placementTestRoutes(deps: PlacementTestRouteDeps) {
 			return c.json({ error: "not found" }, 404);
 		}
 
-		const [row] = await deps
-			.getDb()
-			.select()
-			.from(placementTestAudio)
-			.where(
-				and(
-					eq(placementTestAudio.id, audioId),
-					eq(placementTestAudio.orgId, ctx.orgId),
-				),
-			);
+		const row = await findPlacementAudio(
+			deps.getDb(),
+			ctx.orgId,
+			audioId,
+			"signed-in",
+		);
 		if (!row) {
 			return c.json({ error: "not found" }, 404);
 		}

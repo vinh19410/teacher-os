@@ -1406,7 +1406,13 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 		}
 		if (objectKey !== null && store) {
 			try {
-				await store.delete(objectKey);
+				// Bản sao giữa hai trung tâm dùng chung một file.
+				const [copy] = await db
+					.select({ id: material.id })
+					.from(material)
+					.where(eq(material.objectKey, objectKey))
+					.limit(1);
+				if (!copy) await store.delete(objectKey);
 			} catch (error) {
 				console.error("[materials] object delete failed after row delete", {
 					materialId: id,

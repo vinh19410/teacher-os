@@ -147,6 +147,10 @@ test.describe("Chủ trung tâm làm việc ở /admin", () => {
 		await page
 			.getByRole("button", { name: `Đưa vào kho chung: ${title}` })
 			.click();
+		await page
+			.getByRole("dialog", { name: "Đưa vào kho chung?" })
+			.getByRole("button", { name: "Đưa vào kho" })
+			.click();
 		await expect(
 			page.getByText("Đã đưa vào kho chung. Mọi giáo viên đều dùng được."),
 		).toBeVisible();

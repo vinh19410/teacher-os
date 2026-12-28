@@ -27,6 +27,8 @@ const CLASS_TYPE_OPTIONS = CLASS_TYPES.map((value) => ({
 
 const SKILL_OPTIONS = IELTS_SKILLS.map((value) => ({ value, label: value }));
 
+const NAME_REQUIRED = "Vui lòng nhập tên syllabus.";
+
 export function AddSyllabusModal({
 	open,
 	onClose,
@@ -49,6 +51,9 @@ export function AddSyllabusModal({
 	const [parsing, setParsing] = useState(false);
 	const { saving, error, setError, notice, submitBlocked, run, reconcile } =
 		useKernelFormSubmit();
+	// Mỗi lỗi chỉ hiện một chỗ: thiếu tên ở ô tên, còn lại ở cuối biểu mẫu.
+	const nameError = error === NAME_REQUIRED ? error : undefined;
+	const formError = nameError ? undefined : error;
 
 	function resetForm() {
 		setName("");
@@ -80,7 +85,7 @@ export function AddSyllabusModal({
 		// tạo syllabus rỗng lúc đó là sai.
 		if (parsing || importBlocked) return;
 		if (!name.trim()) {
-			setError("Vui lòng nhập tên syllabus.");
+			setError(NAME_REQUIRED);
 			return;
 		}
 		if (classType === "ielts" && skills.length === 0) {
@@ -125,7 +130,7 @@ export function AddSyllabusModal({
 			title="Tạo syllabus mới"
 		>
 			<form noValidate onSubmit={submit}>
-				<Field label="Tên syllabus *" error={error}>
+				<Field label="Tên syllabus *" error={nameError}>
 					<Input
 						value={name}
 						onChange={(e) => setName(e.target.value)}
@@ -225,9 +230,9 @@ export function AddSyllabusModal({
 					/>
 				</Field>
 				<div className="flex flex-col gap-2 empty:hidden">
-					{error && (
+					{formError && (
 						<p role="alert" className="text-danger text-xs">
-							{error}
+							{formError}
 						</p>
 					)}
 					{notice && (

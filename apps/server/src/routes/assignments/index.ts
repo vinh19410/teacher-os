@@ -40,6 +40,7 @@ import type { z } from "zod";
 import type { Db, KernelCtx } from "../../app";
 import { newContentOwner } from "../../lib/access/content-ownership";
 import { failureBody } from "../../lib/access/private-prompts";
+import { locateAssignmentAudioKey } from "../../lib/assignments/assignment-audio-key";
 import {
 	createAssignmentPrompt,
 	deleteAssignmentPrompt,
@@ -451,7 +452,12 @@ export function assignmentRoutes(deps: {
 			);
 		}
 		return serveStudyPackAudio({
-			audioKey: buildAssignmentAudioKey(ctx.orgId, fileId),
+			audioKey: await locateAssignmentAudioKey(
+				deps.getDb(),
+				deps.getLibraryAudioStore?.(),
+				ctx.orgId,
+				fileId,
+			),
 			audioName: fileId,
 			rangeHeader: c.req.header("Range"),
 			ifNoneMatch: c.req.header("If-None-Match"),

@@ -2,9 +2,11 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	CLASS_SCOPE_FORBIDDEN_CODE,
 	PRIVATE_PROMPTS_CODE,
 	type StudyPackDetailView,
 	type StudyPackSummaryView,
+	WRITE_LOCKED_ERROR,
 } from "@teacher-os/api/contracts";
 import {
 	cleanup,
@@ -15,6 +17,8 @@ import {
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CONTENT_FORBIDDEN_MESSAGE } from "@/lib/content-ownership";
+import { WRITE_LOCKED_MESSAGE } from "@/lib/write-lock";
 import { StudyPackEditorModal } from "./study-pack-editor-modal";
 
 const mockUpdateStudyPack = vi.fn();
@@ -108,6 +112,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	vi.unstubAllGlobals();
 });
 
 describe("StudyPackEditorModal (#720)", () => {
@@ -269,5 +274,60 @@ describe("StudyPackEditorModal (#720)", () => {
 		).toBeTruthy();
 		expect(onClose).not.toHaveBeenCalled();
 		vi.unstubAllGlobals();
+	});
+
+	const refuseSave = async (status: number, body: object) => {
+		const { updateStudyPack } = await vi.importActual<
+			typeof import("@/lib/repos/study-pack")
+		>("@/lib/repos/study-pack");
+		mockUpdateStudyPack.mockImplementation(updateStudyPack);
+		vi.stubGlobal("fetch", async () => Response.json(body, { status }));
+		renderModal(
+			<StudyPackEditorModal
+				open={true}
+				onClose={vi.fn()}
+				editingPack={editingPack}
+				onSaved={vi.fn()}
+			/>,
+		);
+		const title = screen.getByLabelText<HTMLInputElement>(
+			/^Tiêu đề Self Study Plan/,
+		);
+		fireEvent.change(title, { target: { value: "Tên tôi vừa gõ" } });
+		fireEvent.submit(title.closest("form") as HTMLFormElement);
+		return title;
+	};
+	const forbidden = { error: "forbidden", code: CLASS_SCOPE_FORBIDDEN_CODE };
+
+	it("says that the plan was put into the common bank while it was being edited", async () => {
+		mockFetchStudyPackDetail.mockResolvedValue({
+			pack: {
+				...editingPack,
+				ownership: {
+					classId: null,
+					isMine: true,
+					ownerName: "Giáo viên A",
+					shared: true,
+					canEdit: false,
+				},
+			},
+		});
+		const title = await refuseSave(403, forbidden);
+		expect(
+			await screen.findByText(/vừa được đưa vào kho chung.*nhân bản/),
+		).toBeTruthy();
+		expect(title.value).toBe("Tên tôi vừa gõ");
+	});
+
+	it("says that the right to edit is gone when the plan is not in the common bank", async () => {
+		mockFetchStudyPackDetail.mockRejectedValue(new Error("offline"));
+		await refuseSave(403, forbidden);
+		expect(await screen.findByText(CONTENT_FORBIDDEN_MESSAGE)).toBeTruthy();
+	});
+
+	it("says that the account is locked instead of blaming the data", async () => {
+		await refuseSave(423, WRITE_LOCKED_ERROR);
+		expect(await screen.findByText(WRITE_LOCKED_MESSAGE)).toBeTruthy();
+		expect(mockFetchStudyPackDetail).not.toHaveBeenCalled();
 	});
 });

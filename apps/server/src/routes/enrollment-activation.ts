@@ -30,6 +30,7 @@ import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../app";
 import { isManualClass } from "../lib/class-mode";
+import { isHistoryStudent } from "../lib/students/listed-students";
 import { backfillStudyPackTargetsForStudent } from "../lib/study-pack-assign";
 import { findClassCurriculum } from "../lib/syllabus-curriculum";
 import { isRollbackableConstraintError } from "./holidays";
@@ -803,7 +804,7 @@ export async function backfillClassAssignmentTargetsForStudent(
 	studentId: string,
 	now: Date = new Date(),
 ): Promise<number> {
-	if (studentId.startsWith("demo-student:")) {
+	if (studentId.startsWith("demo-student:") || isHistoryStudent(studentId)) {
 		return 0;
 	}
 	const todayVN = vietnamTodayISO(now);

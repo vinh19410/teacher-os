@@ -9,7 +9,7 @@ import {
 	STUDY_PACK_LEVELS,
 	type StudyPackSummaryView,
 } from "@teacher-os/api/contracts";
-import { canManageContentBank } from "@teacher-os/auth/role";
+import { canManageContentBank, isClassScopedRole } from "@teacher-os/auth/role";
 import {
 	BackButtonIcon,
 	backButtonVariants,
@@ -17,7 +17,9 @@ import {
 import { Eye, Pencil, Plus, Trash2 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { ShareToBankButton } from "@/components/content/share-to-bank-button";
 import { BANK_SEARCH } from "@/components/homework-hub/homework-hub-search";
+import { CopyStudyPackButton } from "@/components/study-packs/copy-study-pack-button";
 import { StudyPackEditorModal } from "@/components/study-packs/study-pack-editor-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -25,6 +27,13 @@ import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
 import { Modal } from "@/components/ui/modal";
 import { PageHead } from "@/components/ui/page-head";
+import {
+	contentReadOnlyReason,
+	isLockedOwnContent,
+	isPrivateContent,
+	studyPackSourceLabel,
+	useCanEditContent,
+} from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import {
 	deleteStudyPack,
@@ -33,15 +42,21 @@ import {
 	studyPacksQueryKey,
 	studyPacksQueryOptions,
 } from "@/lib/repos/study-pack";
+import { isWriteLockedError, WRITE_LOCKED_MESSAGE } from "@/lib/write-lock";
+
+type PackScope = "all" | "mine" | "org" | "system";
+
+function isPackScope(value: unknown): value is PackScope {
+	return (
+		value === "all" || value === "mine" || value === "org" || value === "system"
+	);
+}
 
 export const Route = createFileRoute("/_auth/assignments/packs/")({
 	validateSearch: (
 		input: { scope?: string; level?: string } = {},
-	): { scope?: "all" | "org" | "system"; level?: string } => ({
-		scope:
-			input.scope === "all" || input.scope === "org" || input.scope === "system"
-				? input.scope
-				: undefined,
+	): { scope?: PackScope; level?: string } => ({
+		scope: isPackScope(input.scope) ? input.scope : undefined,
 		level:
 			typeof input.level === "string" && input.level.trim().length > 0
 				? input.level.trim()
@@ -51,7 +66,29 @@ export const Route = createFileRoute("/_auth/assignments/packs/")({
 });
 
 const ALL_FILTER_LABEL = "Tất cả";
-const SCOPE_OPTIONS = ["Tất cả", "Trung tâm", "Hệ thống"] as const;
+const SCOPE_LABELS: Record<PackScope, string> = {
+	all: "Tất cả",
+	mine: "Của tôi",
+	org: "Trung tâm",
+	system: "Hệ thống",
+};
+
+/** Bản riêng của người đang xem; bản đã vào kho chung thuộc về trung tâm. */
+function isOwnPack(pack: StudyPackSummaryView): boolean {
+	return Boolean(pack.ownership?.isMine) && isPrivateContent(pack);
+}
+
+function matchesScope(
+	pack: StudyPackSummaryView,
+	scope: PackScope,
+	isClassScoped: boolean,
+): boolean {
+	if (scope === "all") return true;
+	if (scope === "mine") return isOwnPack(pack);
+	if (scope === "system") return pack.scope === "system";
+	// Mục "Của tôi" có riêng thì "Trung tâm" không liệt kê lại các bản đó.
+	return pack.scope === "org" && !(isClassScoped && isOwnPack(pack));
+}
 
 function StudyPacksRoute() {
 	const navigate = useNavigate();
@@ -59,6 +96,10 @@ function StudyPacksRoute() {
 	const searchParams = useSearch({ from: "/_auth/assignments/packs/" });
 	const { data } = useData();
 	const canManagePacks = canManageContentBank(data.viewer?.role);
+	const isClassScoped = isClassScopedRole(data.viewer?.role);
+	const canEditContent = useCanEditContent();
+	const canEditPack = (pack: StudyPackSummaryView) =>
+		canManagePacks || (isClassScoped && canEditContent(pack));
 
 	const packsQuery = useQuery(studyPacksQueryOptions());
 	const packs = packsQuery.data?.packs ?? [];
@@ -66,11 +107,15 @@ function StudyPacksRoute() {
 	const error = packsQuery.isError
 		? "Không tải được danh sách Self Study Plan. Vui lòng thử lại."
 		: null;
-	const scope: "all" | "org" | "system" = searchParams.scope ?? "all";
+	// Chỉ giáo viên đứng lớp có bản của riêng mình; vai trò khác không có mục này.
+	const scope: PackScope =
+		searchParams.scope && (searchParams.scope !== "mine" || isClassScoped)
+			? searchParams.scope
+			: "all";
 	const levelFilter = searchParams.level ?? "all";
 
 	const setFilters = useCallback(
-		(nextScope: "all" | "org" | "system", nextLevel: string) => {
+		(nextScope: PackScope, nextLevel: string) => {
 			void navigate({
 				to: "/assignments/packs",
 				search: {
@@ -97,16 +142,23 @@ function StudyPacksRoute() {
 
 	const scopeFilteredPacks = useMemo(() => {
 		if (scope === "all") return packs;
-		return packs.filter((p) => p.scope === scope);
-	}, [packs, scope]);
+		return packs.filter((p) => matchesScope(p, scope, isClassScoped));
+	}, [packs, scope, isClassScoped]);
 
+	const scopeOptions: PackScope[] = isClassScoped
+		? ["all", "mine", "org", "system"]
+		: ["all", "org", "system"];
 	const scopeCounts = useMemo(
-		() => ({
-			"Tất cả": packs.length,
-			"Trung tâm": packs.filter((p) => p.scope === "org").length,
-			"Hệ thống": packs.filter((p) => p.scope === "system").length,
-		}),
-		[packs],
+		() =>
+			Object.fromEntries(
+				Object.entries(SCOPE_LABELS).map(([value, label]) => [
+					label,
+					packs.filter((p) =>
+						matchesScope(p, value as PackScope, isClassScoped),
+					).length,
+				]),
+			),
+		[packs, isClassScoped],
 	);
 
 	const { levelOptions, levelCounts } = useMemo(() => {
@@ -186,9 +238,12 @@ function StudyPacksRoute() {
 			const message =
 				status === 409
 					? "Không thể xoá Self Study Plan đã gán cho lớp học."
-					: "Không thể xoá Self Study Plan. Vui lòng thử lại.";
+					: isWriteLockedError(err)
+						? WRITE_LOCKED_MESSAGE
+						: "Không thể xoá Self Study Plan. Vui lòng thử lại.";
 			setDeleteError(message);
-			toast.error(message);
+			// Lúc bị khóa ghi thì lời báo chung đã hiện.
+			if (!isWriteLockedError(err)) toast.error(message);
 		} finally {
 			setDeleting(false);
 			setBusyId(null);
@@ -224,23 +279,16 @@ function StudyPacksRoute() {
 				<div className="flex flex-wrap items-center justify-between gap-3">
 					<ChipFilter
 						ariaLabel="Nguồn Self Study Plan"
-						options={[...SCOPE_OPTIONS]}
-						value={
-							scope === "org"
-								? "Trung tâm"
-								: scope === "system"
-									? "Hệ thống"
-									: "Tất cả"
+						options={scopeOptions.map((value) => SCOPE_LABELS[value])}
+						value={SCOPE_LABELS[scope]}
+						onChange={(selected) =>
+							setFilters(
+								scopeOptions.find(
+									(value) => SCOPE_LABELS[value] === selected,
+								) ?? "all",
+								levelFilter,
+							)
 						}
-						onChange={(selected) => {
-							const nextScope =
-								selected === "Trung tâm"
-									? "org"
-									: selected === "Hệ thống"
-										? "system"
-										: "all";
-							setFilters(nextScope, levelFilter);
-						}}
 						counts={scopeCounts}
 					/>
 
@@ -296,8 +344,12 @@ function StudyPacksRoute() {
 					</h2>
 					<p className="mx-auto mt-2 max-w-md text-muted-foreground text-sm">
 						{packs.length === 0
-							? "Tạo Self Study Plan mới từ ngân hàng đề tự chấm để gán cho các lớp học."
-							: "Thử chọn lại Tất cả để xem toàn bộ Self Study Plan."}
+							? canManagePacks
+								? "Tạo Self Study Plan mới từ ngân hàng đề tự chấm để gán cho các lớp học."
+								: "Self Study Plan trong kho chung của trung tâm sẽ hiện ở đây để bạn gán hoặc nhân bản."
+							: scope === "mine"
+								? "Mở một Self Study Plan có sẵn rồi bấm Nhân bản để có bản của riêng bạn."
+								: "Thử chọn lại Tất cả để xem toàn bộ Self Study Plan."}
 					</p>
 					{packs.length > 0 ? (
 						<div className="mt-5 flex justify-center">
@@ -345,7 +397,7 @@ function StudyPacksRoute() {
 												pack.scope === "system" ? "secondary" : "outline"
 											}
 										>
-											{pack.scope === "system" ? "Hệ thống" : "Trung tâm"}
+											{studyPackSourceLabel(pack)}
 										</Badge>
 										{pack.level && (
 											<Badge variant="secondary">{pack.level}</Badge>
@@ -368,6 +420,11 @@ function StudyPacksRoute() {
 								<p className="text-muted-foreground text-xs tabular-nums">
 									{pack.dayCount} ngày · {pack.itemCount} bài tập
 								</p>
+								{isLockedOwnContent(pack) && (
+									<p className="text-muted-foreground text-sm">
+										{contentReadOnlyReason(pack.ownership)}
+									</p>
+								)}
 							</div>
 
 							<div className="flex flex-wrap items-center gap-2 border-border border-t pt-3">
@@ -379,7 +436,18 @@ function StudyPacksRoute() {
 									<Eye className="size-3.5" />
 									Xem chi tiết
 								</Link>
-								{canManagePacks && (
+								<CopyStudyPackButton pack={pack} compact />
+								<ShareToBankButton
+									kind="study_pack"
+									item={pack}
+									compact
+									onShared={() =>
+										queryClient.invalidateQueries({
+											queryKey: studyPacksQueryKey,
+										})
+									}
+								/>
+								{canEditPack(pack) && (
 									<>
 										<Button
 											variant="outline"

@@ -4,6 +4,10 @@ import {
 	VOCAB_DECK_BULK_DELETE_MAX,
 	VOCAB_DECK_BULK_GROUP_MAX,
 } from "@teacher-os/api/contracts";
+import {
+	contentOwnershipLabel,
+	isPrivateContent,
+} from "@/lib/content-ownership";
 
 export function hasClassId(deck: Pick<KernelVocabDeckRow, "classId">): boolean {
 	return typeof deck.classId === "string" && deck.classId.trim().length > 0;
@@ -27,6 +31,30 @@ export interface TeacherVocabSourceScope {
  * và lọc tập bộ từ tương ứng, dùng chung giữa `VocabDeckList` và `VocabGroupDetail` để không lệch
  * khi tham số `?source=` stale hoặc lớp không còn bộ từ trong nhóm.
  */
+/** Nơi quản lý một bộ từ: lớp, kho của trung tâm, hay riêng của một giáo viên. */
+export function vocabDeckSourceLabel(
+	deck: Pick<KernelVocabDeckRow, "classId" | "ownership">,
+	classNameById: ReadonlyMap<string, string>,
+	bankLabel = "Riêng",
+): string {
+	if (deck.classId !== null) {
+		return `Lớp ${classNameById.get(deck.classId) ?? deck.classId}`;
+	}
+	return contentOwnershipLabel(deck.ownership) ?? bankLabel;
+}
+
+/**
+ * Tên gọi của nhóm bộ từ không gắn lớp ở trung tâm có nhiều giáo viên. Bình thường
+ * đó là kho chung; còn bộ từ riêng thì nhóm này không chỉ có kho chung nữa.
+ */
+export function centerIndependentLabel(
+	decks: ReadonlyArray<Pick<KernelVocabDeckRow, "classId" | "ownership">>,
+): string {
+	return decks.some((deck) => deck.classId === null && isPrivateContent(deck))
+		? "Kho chung và bộ riêng"
+		: "Kho chung";
+}
+
 export function resolveTeacherVocabSourceScope(opts: {
 	scopedDecks: ReadonlyArray<KernelVocabDeckRow>;
 	classes: ReadonlyArray<{ id: string; name: string }>;

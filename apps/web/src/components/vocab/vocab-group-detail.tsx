@@ -10,10 +10,12 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PageHead } from "@/components/ui/page-head";
 import { useData } from "@/lib/data-store";
+import { PORTAL } from "@/lib/portal";
 import { normalizeSafeVocabGroupId } from "@/lib/student-portal-url";
 import { useVocabCopyLink } from "./use-vocab-copy-link";
 import { VocabAssignGroupToClassModal } from "./vocab-assign-group-modal";
 import {
+	centerIndependentLabel,
 	hasClassId,
 	resolveTeacherVocabSourceScope,
 } from "./vocab-deck-folders";
@@ -72,6 +74,7 @@ export function VocabGroupDetail({
 }: VocabGroupDetailProps) {
 	const { data } = useData();
 	const isClassScoped = isClassScopedRole(data.viewer?.role);
+	const usesBankName = isClassScoped || PORTAL === "center";
 	const navigate = useNavigate();
 	const copyController = useVocabCopyLink();
 
@@ -132,13 +135,15 @@ export function VocabGroupDetail({
 				isHubMode: !scopedClass,
 				sourceFilter: activeSourceInput ?? "all",
 				defaultSourceFilter: "all",
-				independentLabel: isClassScoped ? "Kho chung" : undefined,
+				independentLabel: usesBankName
+					? centerIndependentLabel(groupScopedBaseDecks)
+					: undefined,
 			}),
 		[
 			activeSourceInput,
 			data.classes,
 			groupScopedBaseDecks,
-			isClassScoped,
+			usesBankName,
 			scopedClass,
 		],
 	);

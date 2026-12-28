@@ -39,6 +39,7 @@ import {
 	lessonEditSchema,
 	MAX_EMAIL_ATTEMPTS,
 	normalizeClassLevel,
+	ORG_MERGE_UNVERIFIED_ERROR,
 	occurrenceEditSchema,
 	placementCommentSuggestInputSchema,
 	RECORDING_ERROR_CODES,
@@ -103,6 +104,7 @@ import {
 	isNull,
 	lte,
 	ne,
+	not,
 	notInArray,
 	notLike,
 	or,
@@ -112,6 +114,8 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../app";
+import { classScopeOf } from "../lib/access/class-scope";
+import { findPromptReadRefusal } from "../lib/access/unreadable-test-parts";
 import type { AiGrader } from "../lib/ai-grading/grader";
 import {
 	createClassAssignment,
@@ -159,6 +163,7 @@ import {
 	scheduleChangedEvents,
 	tuitionReminderEvent,
 } from "../lib/notifications/templates";
+import { hasUnverifiedMerge } from "../lib/org-merge/unverified-merge";
 import {
 	buildEmailPaymentInfo,
 	ensurePaymentRefs,
@@ -182,6 +187,10 @@ import {
 	createSpeakingAnalysisRateLimiter,
 	type SpeakingAnalysisRateLimiter,
 } from "../lib/speaking-analysis/rate-limit";
+import {
+	isHistoryStudentSql,
+	isListedStudentSql,
+} from "../lib/students/listed-students";
 import {
 	buildImportBatch,
 	findClassCurriculum,
@@ -375,7 +384,7 @@ export function kernelRoutes(deps: {
 				and(
 					eq(student.id, studentId),
 					eq(student.orgId, orgId),
-					sql`${student.id} NOT LIKE 'demo-student:%'`,
+					isListedStudentSql(student.id),
 				),
 			)
 			.limit(1);
@@ -705,7 +714,7 @@ export function kernelRoutes(deps: {
 					and(
 						eq(student.orgId, ctx.orgId),
 						sql`lower(trim(${student.email})) = ${normalizedEmail}`,
-						sql`${student.id} NOT LIKE 'demo-student:%'`,
+						isListedStudentSql(student.id),
 					),
 				)
 				.limit(1);
@@ -996,7 +1005,7 @@ export function kernelRoutes(deps: {
 					and(
 						eq(student.orgId, ctx.orgId),
 						sql`lower(trim(${student.email})) = ${normalizedEmail}`,
-						sql`${student.id} NOT LIKE 'demo-student:%'`,
+						isListedStudentSql(student.id),
 					),
 				)
 				.limit(1);
@@ -1379,7 +1388,7 @@ export function kernelRoutes(deps: {
 				and(
 					eq(student.id, studentId),
 					eq(student.orgId, ctx.orgId),
-					sql`${student.id} NOT LIKE 'demo-student:%'`,
+					isListedStudentSql(student.id),
 				),
 			)
 			.limit(1);
@@ -1818,7 +1827,12 @@ export function kernelRoutes(deps: {
 			.select({ id: student.id })
 			.from(student)
 			.where(
-				and(eq(student.id, input.studentId), eq(student.orgId, ctx.orgId)),
+				and(
+					eq(student.id, input.studentId),
+					eq(student.orgId, ctx.orgId),
+					// Hồ sơ chỉ giữ lịch sử không quay lại học được.
+					sql`NOT ${isHistoryStudentSql(student.id)}`,
+				),
 			);
 		if (!existingStudent) {
 			return c.json({ error: "student not found" }, 404);
@@ -2327,6 +2341,18 @@ export function kernelRoutes(deps: {
 
 	// #208: giao một đề ngân hàng cho lớp — ủy quyền sang class-assignment-service
 	// (atomic db.batch, catch-up ngoài batch cho D1, thông báo sau commit).
+	/** Từ chối khi giáo viên đứng lớp giao đề mà họ không đọc được. */
+	async function refuseUnreadablePrompts(
+		c: Context<Env>,
+		ctx: KernelCtx,
+		promptIds: readonly string[],
+	): Promise<Response | null> {
+		const scope = classScopeOf(ctx);
+		if (!scope) return null;
+		const refusal = await findPromptReadRefusal(deps.getDb(), scope, promptIds);
+		return refusal && c.json(refusal, 403);
+	}
+
 	kernel.post("/classes/:id/assignments", async (c) => {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return unauthorized(c);
@@ -2336,6 +2362,8 @@ export function kernelRoutes(deps: {
 		const body = await readBody(c, classAssignmentCreateSchema);
 		if (!body.ok) return body.response;
 		const input = body.data;
+		const refused = await refuseUnreadablePrompts(c, ctx, [input.promptId]);
+		if (refused) return refused;
 		const classId = c.req.param("id");
 
 		const result = await createClassAssignment(
@@ -2381,6 +2409,8 @@ export function kernelRoutes(deps: {
 		const body = await readBody(c, classAssignmentBulkCreateSchema);
 		if (!body.ok) return body.response;
 		const input = body.data;
+		const refused = await refuseUnreadablePrompts(c, ctx, input.promptIds);
+		if (refused) return refused;
 		const classId = c.req.param("id");
 
 		const result = await createClassAssignmentsBulk(
@@ -5875,18 +5905,26 @@ export function kernelRoutes(deps: {
 
 		// Paid replay intentionally overwrites the method (compatibility lock).
 		// The tenant predicate makes unknown and foreign ids indistinguishable.
-		const [updatedInvoice] = await deps
-			.getDb()
+		const db = deps.getDb();
+		const ownInvoice = and(
+			eq(invoice.id, c.req.param("id")),
+			eq(invoice.orgId, ctx.orgId),
+		);
+		const [updatedInvoice] = await db
 			.update(invoice)
 			.set({ status: "paid", method: body.data.method })
-			.where(
-				and(eq(invoice.id, c.req.param("id")), eq(invoice.orgId, ctx.orgId)),
-			)
+			.where(and(ownInvoice, not(hasUnverifiedMerge(ctx.orgId))))
 			.returning({ id: invoice.id });
-		if (!updatedInvoice) {
-			return c.json({ error: "invoice not found" }, 404);
-		}
-		return c.json({ ok: true });
+		if (updatedInvoice) return c.json({ ok: true });
+
+		const [refused] = await db
+			.select({ id: invoice.id })
+			.from(invoice)
+			.where(ownInvoice)
+			.limit(1);
+		return refused
+			? c.json(ORG_MERGE_UNVERIFIED_ERROR, 409)
+			: c.json({ error: "invoice not found" }, 404);
 	});
 
 	// #450: manual tuition receipt (partial or full) recorded from the debts
