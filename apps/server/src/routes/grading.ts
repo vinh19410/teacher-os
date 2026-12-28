@@ -27,6 +27,7 @@ import {
 	type TeacherSubmissionPromptPart,
 	teacherAutoSubmissionSchema,
 } from "@teacher-os/api/contracts";
+import { hasClassifyQuestion } from "@teacher-os/api/lib/classify";
 import {
 	isValidAnnotationSpan,
 	overlapsAny,
@@ -140,7 +141,10 @@ import {
 	applyOptionBankSnapshot,
 	buildQuizReviewEvaluation,
 	createOptionBankResolver,
+	hasContiguousGroupCoverage,
+	type PracticePartSnapshotSource,
 	parseStudentQuizGroups,
+	resolvePracticeLiveGroups,
 } from "../lib/quiz-review";
 import type { SpeakingTranscriptAnalyzer } from "../lib/speaking-analysis/analyzer";
 import {
@@ -1618,6 +1622,8 @@ export function gradingRoutes(
 		let transcript = "";
 		let groups: ReturnType<typeof parseStudentQuizGroups> = [];
 		let partSources: ExplanationPartSource[] = [];
+		let practiceParts: PracticePartSnapshotSource[] = [];
+		let practiceTestId = "";
 
 		if (practice) {
 			const [testRow] = await db
@@ -1690,8 +1696,18 @@ export function gradingRoutes(
 			optionBank = header ? parseQuizOptionBank(header.optionBank) : [];
 			note = header?.note ?? "";
 			transcript = header?.transcript ?? "";
-			groups =
-				partRows.length === 1 ? parseStudentQuizGroups(header?.groups) : [];
+			practiceTestId = testRow.id;
+			practiceParts = partRows.map((row) => ({
+				part: row.part,
+				prompt: {
+					id: row.promptId,
+					type: row.type,
+					optionBank: row.optionBank,
+					groups: row.groups,
+					questions: row.questions,
+				},
+			}));
+			groups = [];
 			partSources = partRows.map((row) => ({
 				promptId: row.promptId,
 				libraryRef: row.libraryRef,
@@ -1828,9 +1844,27 @@ export function gradingRoutes(
 					triggerIfMissing: true,
 				},
 			);
+		const rawLiveGroups = practice
+			? resolvePracticeLiveGroups(
+					practiceParts,
+					parseQuizOptionBank,
+					parseQuizQuestions,
+					practiceTestId,
+					{
+						skill,
+						hasClassify: hasClassifyQuestion(snapshotQuestions),
+					},
+				)
+			: groups;
+		const alignedLiveGroups =
+			!base.optionBankSnapshot &&
+			rawLiveGroups.length > 0 &&
+			!hasContiguousGroupCoverage(rawLiveGroups, snapshotQuestions.length)
+				? []
+				: rawLiveGroups;
 		const resolvedBanks = applyOptionBankSnapshot(
 			optionBank,
-			groups,
+			alignedLiveGroups,
 			base.optionBankSnapshot,
 		);
 		optionBank = resolvedBanks.optionBank;

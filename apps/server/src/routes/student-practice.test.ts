@@ -1,7 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import {
+	quizAttemptDetailSchema,
 	startPracticeResponseSchema,
+	studentQuizDetailSchema,
 	type TeacherSubmission,
 } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
@@ -3090,5 +3092,644 @@ describe("student practice speaking wordBank & answer-key filter", () => {
 		const legacyBody = (await legacyRes.json()) as Record<string, unknown>;
 		expect("wordBank" in legacyBody).toBe(false);
 		expect(legacyBody.note).toBe("");
+	});
+});
+
+describe("student practice — multi-part option banks & legacy compatibility (#1350)", () => {
+	test("multi-part matching (part 1 empty, part 2 headings; dual banks; structured groups; legacy null/drifted/deleted; 1-part->2-part immutability)", async () => {
+		const client = createClient({ url: "file::memory:" });
+		const db = drizzle(client, { schema });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
+		const libsql = db as unknown as Db;
+
+		await libsql
+			.insert(schema.organization)
+			.values({ id: "org-mp", name: "Multi-Part Academy" });
+		await libsql.insert(schema.student).values({
+			id: "s-mp",
+			orgId: "org-mp",
+			name: "Minh",
+			email: "minh.mp@test.local",
+		});
+
+		await libsql.insert(schema.assignmentPrompt).values([
+			// Test A: Part 1 tfng (empty bank) + Part 2 headings (bank)
+			{
+				id: "mp-p1-tfng",
+				orgId: "org-mp",
+				task: "task1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "Passage 1 TFNG",
+				prompt: "",
+				passage: "<p>Passage 1</p>",
+				questions: JSON.stringify([
+					{ stem: "S1", opts: null, answer: "TRUE", alts: "", type: "tfng" },
+					{ stem: "S2", opts: null, answer: "FALSE", alts: "", type: "tfng" },
+				]),
+				optionBank: "[]",
+				groups: "[]",
+				status: "ready",
+			},
+			{
+				id: "mp-p2-headings",
+				orgId: "org-mp",
+				task: "task1",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Passage 2 Headings",
+				prompt: "",
+				passage: "<p>Passage 2</p>",
+				questions: JSON.stringify([
+					{
+						stem: "Para A",
+						opts: null,
+						answer: "i",
+						alts: "",
+						type: "headings",
+					},
+					{
+						stem: "Para B",
+						opts: null,
+						answer: "ii",
+						alts: "",
+						type: "headings",
+					},
+				]),
+				optionBank: JSON.stringify([
+					"History of bridges",
+					"Modern design",
+					"Future plans",
+				]),
+				groups: "[]",
+				status: "ready",
+			},
+			// Test B: Both Part 1 (headings) and Part 2 (features) have distinct banks
+			{
+				id: "mp-dual-p1",
+				orgId: "org-mp",
+				task: "task1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "headings",
+				title: "Dual P1 Headings",
+				prompt: "",
+				passage: "<p>Dual P1</p>",
+				questions: JSON.stringify([
+					{
+						stem: "Para A",
+						opts: null,
+						answer: "i",
+						alts: "",
+						type: "headings",
+					},
+				]),
+				optionBank: JSON.stringify(["Heading Alpha", "Heading Beta"]),
+				groups: "[]",
+				status: "ready",
+			},
+			{
+				id: "mp-dual-p2",
+				orgId: "org-mp",
+				task: "task1",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "features",
+				title: "Dual P2 Features",
+				prompt: "",
+				passage: "<p>Dual P2</p>",
+				questions: JSON.stringify([
+					{
+						stem: "Claim 1",
+						opts: null,
+						answer: "A",
+						alts: "",
+						type: "features",
+					},
+				]),
+				optionBank: JSON.stringify(["Dr. Smith", "Prof. Lee"]),
+				groups: "[]",
+				status: "ready",
+			},
+			// Test C: Structured groups where prompt.optionBank is "[]" and banks live in groups[]
+			{
+				id: "mp-struct-s1",
+				orgId: "org-mp",
+				task: "task1",
+				genre: "",
+				skill: "listening",
+				part: "s1",
+				type: "notes",
+				title: "Section 1 Notes",
+				prompt: "",
+				questions: JSON.stringify([
+					{
+						stem: "Note ____",
+						opts: null,
+						answer: "bus",
+						alts: "",
+						type: "notes",
+					},
+				]),
+				optionBank: "[]",
+				groups: JSON.stringify([
+					{
+						id: "g1",
+						type: "notes",
+						instruction: "<p>Complete the notes.</p>",
+						startIndex: 0,
+						count: 1,
+						optionBank: [],
+					},
+				]),
+				status: "ready",
+			},
+			{
+				id: "mp-struct-s2",
+				orgId: "org-mp",
+				task: "task1",
+				genre: "",
+				skill: "listening",
+				part: "s2",
+				type: "matching",
+				title: "Section 2 Matching",
+				prompt: "",
+				questions: JSON.stringify([
+					{
+						stem: "Room 1",
+						opts: null,
+						answer: "A",
+						alts: "",
+						type: "matching",
+					},
+					{
+						stem: "Room 2",
+						opts: null,
+						answer: "B",
+						alts: "",
+						type: "matching",
+					},
+				]),
+				optionBank: "[]",
+				groups: JSON.stringify([
+					{
+						id: "g1",
+						type: "matching",
+						instruction: "<p>Match each room.</p>",
+						startIndex: 0,
+						count: 2,
+						optionBank: ["Library", "Cafeteria", "Gym"],
+					},
+				]),
+				status: "ready",
+			},
+			// Test D: Single-part initially -> Part 2 added later
+			{
+				id: "mp-grow-p1",
+				orgId: "org-mp",
+				task: "task1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "headings",
+				title: "Grow P1",
+				prompt: "",
+				questions: JSON.stringify([
+					{
+						stem: "Para A",
+						opts: null,
+						answer: "i",
+						alts: "",
+						type: "headings",
+					},
+				]),
+				optionBank: JSON.stringify(["Old H1", "Old H2"]),
+				groups: "[]",
+				status: "ready",
+			},
+		]);
+
+		await libsql.insert(schema.assignmentTest).values([
+			{
+				id: "test-mp-a",
+				orgId: "org-mp",
+				title: "Reading Multi-Part A",
+				skill: "reading",
+				status: "ready",
+			},
+			{
+				id: "test-mp-dual",
+				orgId: "org-mp",
+				title: "Reading Multi-Part Dual",
+				skill: "reading",
+				status: "ready",
+			},
+			{
+				id: "test-mp-struct",
+				orgId: "org-mp",
+				title: "Listening Structured Multi-Part",
+				skill: "listening",
+				status: "ready",
+			},
+			{
+				id: "test-mp-grow",
+				orgId: "org-mp",
+				title: "Reading Grow",
+				skill: "reading",
+				status: "ready",
+			},
+		]);
+		await libsql.insert(schema.assignmentTestPart).values([
+			{
+				id: "atp-mp-a1",
+				testId: "test-mp-a",
+				promptId: "mp-p1-tfng",
+				part: "p1",
+				position: 0,
+			},
+			{
+				id: "atp-mp-a2",
+				testId: "test-mp-a",
+				promptId: "mp-p2-headings",
+				part: "p2",
+				position: 1,
+			},
+			{
+				id: "atp-mp-d1",
+				testId: "test-mp-dual",
+				promptId: "mp-dual-p1",
+				part: "p1",
+				position: 0,
+			},
+			{
+				id: "atp-mp-d2",
+				testId: "test-mp-dual",
+				promptId: "mp-dual-p2",
+				part: "p2",
+				position: 1,
+			},
+			{
+				id: "atp-mp-s1",
+				testId: "test-mp-struct",
+				promptId: "mp-struct-s1",
+				part: "s1",
+				position: 0,
+			},
+			{
+				id: "atp-mp-s2",
+				testId: "test-mp-struct",
+				promptId: "mp-struct-s2",
+				part: "s2",
+				position: 1,
+			},
+			{
+				id: "atp-mp-g1",
+				testId: "test-mp-grow",
+				promptId: "mp-grow-p1",
+				part: "p1",
+				position: 0,
+			},
+		]);
+
+		const app = buildApp({
+			getDb: () => libsql,
+			corsOrigin: CORS_ORIGINS,
+			getSessionUser: async (headers) =>
+				headers.get("x-test-user") === "minh"
+					? {
+							userId: "u-minh-mp",
+							userName: "Minh",
+							email: "minh.mp@test.local",
+							emailVerified: true,
+							role: "student",
+						}
+					: null,
+			authHandler: () => new Response("ok"),
+		});
+		const readHeaders = { "x-test-user": "minh", "x-student-org-id": "org-mp" };
+		const writeHeaders = {
+			...readHeaders,
+			Origin: STUDENT_ORIGIN,
+			"Content-Type": "application/json",
+		};
+
+		// 1. Test A: pre-start -> start -> in-progress -> submit -> review detail
+		const preA = studentQuizDetailSchema.parse(
+			await (
+				await app.request("/api/student/practice/test-mp-a/quiz", {
+					headers: readHeaders,
+				})
+			).json(),
+		);
+		expect(preA.optionBank).toEqual([]);
+		expect(preA.groups).toEqual([
+			{
+				id: "part-1",
+				type: "tfng",
+				instruction: "",
+				startIndex: 0,
+				count: 2,
+				optionBank: [],
+			},
+			{
+				id: "part-2",
+				type: "headings",
+				instruction: "",
+				startIndex: 2,
+				count: 2,
+				optionBank: ["History of bridges", "Modern design", "Future plans"],
+			},
+		]);
+
+		const startA = startPracticeResponseSchema.parse(
+			await (
+				await app.request("/api/student/practice/test-mp-a/attempts", {
+					method: "POST",
+					headers: writeHeaders,
+					body: "{}",
+				})
+			).json(),
+		);
+		const inProgA = studentQuizDetailSchema.parse(
+			await (
+				await app.request("/api/student/practice/test-mp-a/quiz", {
+					headers: readHeaders,
+				})
+			).json(),
+		);
+		expect(inProgA.groups?.[1]?.optionBank).toEqual([
+			"History of bridges",
+			"Modern design",
+			"Future plans",
+		]);
+		await app.request(`/api/student/attempts/${startA.attemptId}/submit`, {
+			method: "POST",
+			headers: writeHeaders,
+			body: "{}",
+		});
+		const detailA = quizAttemptDetailSchema.parse(
+			await (
+				await app.request(`/api/student/attempts/${startA.attemptId}/detail`, {
+					headers: readHeaders,
+				})
+			).json(),
+		);
+		expect(detailA.groups?.[0]?.optionBank).toEqual([]);
+		expect(detailA.groups?.[1]?.optionBank).toEqual([
+			"History of bridges",
+			"Modern design",
+			"Future plans",
+		]);
+
+		// 2. Test B: dual banks + snapshot immutability after live mutation
+		const startDual = startPracticeResponseSchema.parse(
+			await (
+				await app.request("/api/student/practice/test-mp-dual/attempts", {
+					method: "POST",
+					headers: writeHeaders,
+					body: "{}",
+				})
+			).json(),
+		);
+		await app.request(`/api/student/attempts/${startDual.attemptId}/submit`, {
+			method: "POST",
+			headers: writeHeaders,
+			body: "{}",
+		});
+		await libsql
+			.update(schema.assignmentPrompt)
+			.set({ optionBank: JSON.stringify(["Mutated H1", "Mutated H2"]) })
+			.where(eq(schema.assignmentPrompt.id, "mp-dual-p1"));
+		await libsql
+			.update(schema.assignmentPrompt)
+			.set({ optionBank: JSON.stringify(["Mutated F1", "Mutated F2"]) })
+			.where(eq(schema.assignmentPrompt.id, "mp-dual-p2"));
+
+		const detailDual = quizAttemptDetailSchema.parse(
+			await (
+				await app.request(
+					`/api/student/attempts/${startDual.attemptId}/detail`,
+					{
+						headers: readHeaders,
+					},
+				)
+			).json(),
+		);
+		expect(detailDual.groups?.map((g) => g.optionBank)).toEqual([
+			["Heading Alpha", "Heading Beta"],
+			["Dr. Smith", "Prof. Lee"],
+		]);
+
+		// 3. Test C: structured groups with empty prompt.optionBank preserve instructions & banks
+		const startStruct = startPracticeResponseSchema.parse(
+			await (
+				await app.request("/api/student/practice/test-mp-struct/attempts", {
+					method: "POST",
+					headers: writeHeaders,
+					body: "{}",
+				})
+			).json(),
+		);
+		await app.request(`/api/student/attempts/${startStruct.attemptId}/submit`, {
+			method: "POST",
+			headers: writeHeaders,
+			body: "{}",
+		});
+		const detailStruct = quizAttemptDetailSchema.parse(
+			await (
+				await app.request(
+					`/api/student/attempts/${startStruct.attemptId}/detail`,
+					{
+						headers: readHeaders,
+					},
+				)
+			).json(),
+		);
+		expect(detailStruct.groups).toEqual([
+			{
+				id: "p1-g1",
+				type: "notes",
+				instruction: "<p>Complete the notes.</p>",
+				startIndex: 0,
+				count: 1,
+				optionBank: [],
+			},
+			{
+				id: "p2-g1",
+				type: "matching",
+				instruction: "<p>Match each room.</p>",
+				startIndex: 1,
+				count: 2,
+				optionBank: ["Library", "Cafeteria", "Gym"],
+			},
+		]);
+
+		// 4. Legacy attempts (optionBankSnapshot: null): (a) unchanged live test, (b) drifted live test, (c) deleted test
+		const legacyQuestions = JSON.stringify([
+			{ stem: "S1", opts: null, answer: "TRUE", alts: "", type: "tfng" },
+			{ stem: "S2", opts: null, answer: "FALSE", alts: "", type: "tfng" },
+			{ stem: "Para A", opts: null, answer: "i", alts: "", type: "headings" },
+			{ stem: "Para B", opts: null, answer: "ii", alts: "", type: "headings" },
+		]);
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-legacy-inprog",
+				orgId: "org-mp",
+				assignmentId: null,
+				studentId: "s-mp",
+				testId: "test-mp-a",
+				mode: "practice",
+				status: "in_progress",
+				questionsSnapshot: legacyQuestions,
+				optionBankSnapshot: null,
+				answers: "{}",
+			},
+			{
+				id: "att-legacy-sub",
+				orgId: "org-mp",
+				assignmentId: null,
+				studentId: "s-mp",
+				testId: "test-mp-a",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: legacyQuestions,
+				optionBankSnapshot: null,
+				answers: JSON.stringify({ 0: "TRUE", 2: "i" }),
+				correctCount: 2,
+				submittedAt: new Date("2026-10-01T00:00:00Z"),
+			},
+			{
+				id: "att-legacy-drifted",
+				orgId: "org-mp",
+				assignmentId: null,
+				studentId: "s-mp",
+				testId: "test-mp-a",
+				mode: "practice",
+				status: "submitted",
+				// Different question count (2 vs live 4)
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Old Q1",
+						opts: null,
+						answer: "TRUE",
+						alts: "",
+						type: "tfng",
+					},
+					{
+						stem: "Old Q2",
+						opts: null,
+						answer: "i",
+						alts: "",
+						type: "headings",
+					},
+				]),
+				optionBankSnapshot: null,
+				answers: "{}",
+				correctCount: 0,
+				submittedAt: new Date("2026-10-01T01:00:00Z"),
+			},
+		]);
+
+		const legacyInProg = studentQuizDetailSchema.parse(
+			await (
+				await app.request("/api/student/practice/test-mp-a/quiz", {
+					headers: readHeaders,
+				})
+			).json(),
+		);
+		expect(legacyInProg.attempt?.id).toBe("att-legacy-inprog");
+		expect(legacyInProg.groups?.[1]?.optionBank).toEqual([
+			"History of bridges",
+			"Modern design",
+			"Future plans",
+		]);
+
+		const legacySubDetail = quizAttemptDetailSchema.parse(
+			await (
+				await app.request("/api/student/attempts/att-legacy-sub/detail", {
+					headers: readHeaders,
+				})
+			).json(),
+		);
+		expect(legacySubDetail.groups?.[1]?.optionBank).toEqual([
+			"History of bridges",
+			"Modern design",
+			"Future plans",
+		]);
+
+		const legacyDriftedDetail = quizAttemptDetailSchema.parse(
+			await (
+				await app.request("/api/student/attempts/att-legacy-drifted/detail", {
+					headers: readHeaders,
+				})
+			).json(),
+		);
+		expect(legacyDriftedDetail.groups).toBeUndefined();
+
+		// Delete test-mp-a -> test_id becomes NULL on attempts; both legacy and snapshot attempts still open
+		await libsql
+			.delete(schema.assignmentTest)
+			.where(eq(schema.assignmentTest.id, "test-mp-a"));
+		const deletedLegacyRes = await app.request(
+			"/api/student/attempts/att-legacy-sub/detail",
+			{ headers: readHeaders },
+		);
+		expect(deletedLegacyRes.status).toBe(200);
+		expect(
+			quizAttemptDetailSchema.safeParse(await deletedLegacyRes.json()).success,
+		).toBe(true);
+		const deletedSnapDetail = quizAttemptDetailSchema.parse(
+			await (
+				await app.request(`/api/student/attempts/${startA.attemptId}/detail`, {
+					headers: readHeaders,
+				})
+			).json(),
+		);
+		expect(deletedSnapDetail.groups?.[1]?.optionBank).toEqual([
+			"History of bridges",
+			"Modern design",
+			"Future plans",
+		]);
+
+		// 5. Test D: 1-part ungrouped frozen snapshot stays ungrouped even after Part 2 is added
+		const startGrow = startPracticeResponseSchema.parse(
+			await (
+				await app.request("/api/student/practice/test-mp-grow/attempts", {
+					method: "POST",
+					headers: writeHeaders,
+					body: "{}",
+				})
+			).json(),
+		);
+		await app.request(`/api/student/attempts/${startGrow.attemptId}/submit`, {
+			method: "POST",
+			headers: writeHeaders,
+			body: "{}",
+		});
+		await libsql.insert(schema.assignmentTestPart).values({
+			id: "atp-mp-g2",
+			testId: "test-mp-grow",
+			promptId: "mp-dual-p2",
+			part: "p2",
+			position: 1,
+		});
+		const detailGrow = quizAttemptDetailSchema.parse(
+			await (
+				await app.request(
+					`/api/student/attempts/${startGrow.attemptId}/detail`,
+					{
+						headers: readHeaders,
+					},
+				)
+			).json(),
+		);
+		expect(detailGrow.optionBank).toEqual(["Old H1", "Old H2"]);
+		expect(detailGrow.groups).toBeUndefined();
 	});
 });
