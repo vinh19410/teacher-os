@@ -70,9 +70,6 @@ function ShareButton({
 		[],
 	);
 	const share = useMutation({
-		// Mặc định thì yêu cầu chờ tới khi có mạng rồi tự gửi, trong khi việc này không rút
-		// lại được và người bấm có thể đã đổi ý.
-		networkMode: "always",
 		mutationFn: async () => {
 			await shareToContentBank({ kind, itemId: item.id });
 			landings.current = enclosing(button.current);

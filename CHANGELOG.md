@@ -14,6 +14,7 @@ Quy ước khi cập nhật:
 ## 2026-12-28
 
 ### Fixed
+- **Nút bấm lúc mất mạng (`apps/web`, `apps/admin`):** thao tác như xóa mẫu tin nhắn, gửi báo cáo tuần, mời học viên hay gửi điểm giờ báo lỗi ngay khi mất mạng. Khi có mạng lại, trình duyệt không tự gửi thao tác cũ; muốn làm tiếp thì bấm lại. Tạo link thu tiền mới, đánh dấu tất cả đã đọc và yêu cầu AI chấm lại giờ cũng báo khi máy chủ từ chối, trước đây không hiện gì. Tự lưu nháp khi chấm bài giữ nguyên. (#1380)
 - **Khôi phục mẫu tin nhắn mặc định (`apps/server`):** chọn chỉ thêm mẫu còn thiếu cho mọi nhóm không còn báo lỗi. Số mẫu vừa được thêm hiện đúng, mẫu đã sửa giữ nguyên. (#1377)
 - **Tìm kiếm bằng từ khóa dài (`apps/server`):** tìm khách tiềm năng, nhật ký thông báo, đề, bộ đề và bộ từ vựng không còn báo lỗi khi từ khóa dài hơn khoảng 20 đến 40 ký tự. Gửi lại hàng loạt thông báo theo từ khóa dài cũng chạy được. Kết quả với từ khóa ngắn giữ nguyên. (#1376)
 - **Phần tóm tắt che form khi soạn bộ đề (`apps/web`):** trên tablet và điện thoại, phần tóm tắt «Bộ đề» giờ cuộn theo trang nên không còn đè lên các ô nhập. Trên máy tính phần này vẫn được ghim như trước. (#1379)

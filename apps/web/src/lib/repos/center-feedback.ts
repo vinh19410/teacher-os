@@ -9,6 +9,7 @@ import { ADMIN_FEEDBACK_KEY } from "@teacher-os/ui/components/feedback/feedback-
 import type { FeedbackClient } from "@teacher-os/ui/components/feedback/feedback-client";
 import { centerAccessMessage } from "@/lib/center-access-message";
 import { HttpError } from "@/lib/kernel-load-state";
+import { NETWORK_ERROR_MESSAGE } from "@/lib/network-error";
 import { getAppQueryClient } from "@/lib/query-client";
 import { getApiBaseUrl } from "./api-base-url";
 import { parseErrorOptions } from "./kernel";
@@ -103,10 +104,7 @@ export const centerFeedbackClient: FeedbackClient = {
 					(error.status < 500 && error.status !== 408));
 			if (isWrite && !answered) throw lostWriteError(path, error);
 			if (refused) throw error;
-			throw new Error(
-				"Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.",
-				{ cause: error },
-			);
+			throw new Error(NETWORK_ERROR_MESSAGE, { cause: error });
 		}
 	},
 };

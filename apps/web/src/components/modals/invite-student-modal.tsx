@@ -8,7 +8,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
+import { isNetworkError, NETWORK_ERROR_MESSAGE } from "@/lib/network-error";
 import { useInviteStudent } from "@/lib/repos/invitations";
+
 export interface InviteStudentModalProps {
 	open: boolean;
 	onClose: () => void;
@@ -105,7 +107,11 @@ export function InviteStudentModal({ open, onClose }: InviteStudentModalProps) {
 					setError("Đã có lời mời đang chờ gửi tới email này.");
 				}
 			} else {
-				setError(message || "Không thể gửi lời mời. Vui lòng thử lại sau.");
+				setError(
+					isNetworkError(err)
+						? NETWORK_ERROR_MESSAGE
+						: message || "Không thể gửi lời mời. Vui lòng thử lại sau.",
+				);
 			}
 		}
 	};

@@ -49,6 +49,7 @@ import {
 	type ImageStatusFilter,
 	SelfStudyIllustrationsPanel,
 } from "@/components/library/self-study-illustrations-panel";
+import { isNetworkError, NETWORK_ERROR_MESSAGE } from "@/lib/network-error";
 import { isHttpError } from "@/lib/query-client";
 import {
 	ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
@@ -210,9 +211,11 @@ export function AdminLibraryPacksRoute() {
 				queryKey: ADMIN_LIBRARY_PACKS_QUERY_KEY,
 			});
 		},
-		onError: () => {
+		onError: (err) => {
 			toast.error(
-				"Không thể tạo Self Study Plan hệ thống. Kiểm tra lại dữ liệu.",
+				isNetworkError(err)
+					? NETWORK_ERROR_MESSAGE
+					: "Không thể tạo Self Study Plan hệ thống. Kiểm tra lại dữ liệu.",
 			);
 		},
 	});
@@ -239,7 +242,11 @@ export function AdminLibraryPacksRoute() {
 				toast.error("Không thể xoá bộ đề đang được gán cho lớp học.");
 				return;
 			}
-			toast.error("Không thể xoá Self Study Plan hệ thống.");
+			toast.error(
+				isNetworkError(err)
+					? NETWORK_ERROR_MESSAGE
+					: "Không thể xoá Self Study Plan hệ thống.",
+			);
 		},
 	});
 
@@ -251,8 +258,12 @@ export function AdminLibraryPacksRoute() {
 				queryKey: ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
 			});
 		},
-		onError: () => {
-			toast.error("Không thể tạo bài tập thư viện. Kiểm tra lại JSON.");
+		onError: (err) => {
+			toast.error(
+				isNetworkError(err)
+					? NETWORK_ERROR_MESSAGE
+					: "Không thể tạo bài tập thư viện. Kiểm tra lại JSON.",
+			);
 		},
 	});
 
@@ -282,7 +293,11 @@ export function AdminLibraryPacksRoute() {
 				toast.error("Không thể xoá bài tập đang nằm trong bộ đề.");
 				return;
 			}
-			toast.error("Không thể xoá bài tập thư viện.");
+			toast.error(
+				isNetworkError(err)
+					? NETWORK_ERROR_MESSAGE
+					: "Không thể xoá bài tập thư viện.",
+			);
 		},
 	});
 
