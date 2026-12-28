@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gradeQuiz } from "@teacher-os/api/lib/grade-quiz";
 import { afterEach, describe, expect, it } from "vitest";
 import { runValidateStudyPackContentCli } from "../../scripts/validate-study-pack-content";
 import {
@@ -398,4 +399,58 @@ describe("Content Quality Gate (CQG-01..05) — Golden Tests (LMS-FB-23, 25, 27)
 		expect(failStdout).toContain("[CQG-03]");
 		expect(failStdout).toContain("[CQG-04]");
 	});
+});
+
+describe("IELTS Bridge — answer keys and instructions students can actually satisfy", () => {
+	const exercises = loadRealIeltsBridgeBundle().exercises as unknown as Array<{
+		id: string;
+		questions: Array<{ stem: string; answer: string; alts: string }>;
+		groups: Array<{ instruction: string; startIndex: number; count: number }>;
+	}>;
+
+	it("has no invisible characters in stems or accepted answers", () => {
+		const invisible = /[\u00ad\u200b-\u200f\u2060\ufeff]/;
+		const offenders = exercises.flatMap((ex) =>
+			ex.questions.flatMap((q, i) =>
+				[q.stem, q.answer, q.alts].some((text) => invisible.test(text))
+					? [`${ex.id} #${i + 1}`]
+					: [],
+			),
+		);
+		expect(offenders).toEqual([]);
+	});
+
+	it("quotes the exercise's own question numbers in group instructions", () => {
+		const offenders = exercises.flatMap((ex) =>
+			ex.groups.flatMap((g) =>
+				[...g.instruction.matchAll(/Questions (\d+)\s*[-–]\s*(\d+)/g)]
+					.filter(
+						([, from, to]) =>
+							Number(from) !== g.startIndex + 1 ||
+							Number(to) !== g.startIndex + g.count,
+					)
+					.map(([quoted]) => `${ex.id}: ${quoted}`),
+			),
+		);
+		expect(offenders).toEqual([]);
+	});
+
+	it.each([
+		[11, ["interbreeding", "Inter-breeding", "crossbreeding"]],
+		[12, ["growth", "shape"]],
+		[13, ["little-finger bone", "little finger bone"]],
+	])(
+		"accepts every published answer for Neanderthals question %i",
+		(number, accepted) => {
+			const ex = loadRealIeltsBridgeBundle().exercises.find(
+				(e) => e.id === "sysex-ielts-bridge-b19",
+			);
+			if (!ex) throw new Error("missing b19");
+			const questions = ex.questions as Parameters<typeof gradeQuiz>[0];
+			for (const value of accepted) {
+				const { verdicts } = gradeQuiz(questions, { [number - 1]: value });
+				expect(verdicts[number - 1], value).toBe("correct");
+			}
+		},
+	);
 });
