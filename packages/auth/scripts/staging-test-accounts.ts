@@ -26,21 +26,13 @@ import {
 	resolveAuthD1Database,
 	scrubSecrets,
 } from "../src/provision-admin";
+import {
+	requireTestAccountPassword,
+	STAGING_TEST_ACCOUNTS,
+	testAccountEmail,
+} from "../src/staging-test-account-list";
 
-export const TEST_ACCOUNT_DOMAIN = "smoke.teacheros.internal";
-const MIN_PASSWORD_LENGTH = 24;
-
-/** Vai trò lúc tạo; tài khoản đã có thì giữ nguyên vai trò hiện tại. */
-export const STAGING_TEST_ACCOUNTS = [
-	{ slug: "rehearsal-admin", role: "admin" },
-	{ slug: "rehearsal-teacher-a", role: "teacher" },
-	{ slug: "rehearsal-teacher-b", role: "teacher" },
-	{ slug: "rehearsal-teacher-c", role: "teacher" },
-	{ slug: "rehearsal-owner-a", role: "student" },
-	{ slug: "rehearsal-owner-b", role: "student" },
-	{ slug: "rehearsal-student-a", role: "student" },
-	{ slug: "rehearsal-student-b", role: "student" },
-] as const;
+export { STAGING_TEST_ACCOUNTS };
 
 const MODES = ["apply", "disable", "invitation-links"] as const;
 export type StagingTestAccountsMode = (typeof MODES)[number];
@@ -54,15 +46,6 @@ export function parseMode(argv: readonly string[]): StagingTestAccountsMode {
 		);
 	}
 	return mode;
-}
-
-function requirePassword(password: string | undefined): string {
-	if (!password || password.trim().length < MIN_PASSWORD_LENGTH) {
-		throw new Error(
-			`STAGING_TEST_ACCOUNT_PASSWORD must be at least ${MIN_PASSWORD_LENGTH} characters.`,
-		);
-	}
-	return password;
 }
 
 /** Mã trong link mời của một tài khoản thử, cùng dạng với mã thật. */
@@ -80,12 +63,12 @@ export async function runTestInvitationLinks(
 	runner: AdminProvisionSqlRunner,
 	testPassword: string | undefined,
 ): Promise<{ relinked: number }> {
-	const password = requirePassword(testPassword);
+	const password = requireTestAccountPassword(testPassword);
 	let relinked = 0;
 	for (const { slug } of STAGING_TEST_ACCOUNTS) {
 		const pending = await runner.queryRows(
 			"SELECT id FROM staff_invitation WHERE email = ? AND status = 'pending'",
-			[`${slug}@${TEST_ACCOUNT_DOMAIN}`],
+			[testAccountEmail(slug)],
 		);
 		for (const row of pending) {
 			const id = String(row.id);
@@ -114,12 +97,13 @@ export async function runStagingTestAccounts(
 	} = {},
 ): Promise<{ created: number; updated: number; disabled: number }> {
 	const result = { created: 0, updated: 0, disabled: 0 };
-	const password = mode === "apply" ? requirePassword(options.password) : "";
+	const password =
+		mode === "apply" ? requireTestAccountPassword(options.password) : "";
 	const nowMs = options.nowMs ?? Date.now();
 	const hash = options.hash ?? hashPassword;
 
 	for (const account of STAGING_TEST_ACCOUNTS) {
-		const email = `${account.slug}@${TEST_ACCOUNT_DOMAIN}`;
+		const email = testAccountEmail(account.slug);
 		const [existing] = await runner.queryRows(
 			"SELECT id, role FROM user WHERE email = ?",
 			[email],
