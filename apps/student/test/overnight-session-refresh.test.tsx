@@ -154,10 +154,14 @@ describe("a page left open around midnight (VN)", () => {
 			reloadedKeys: () => invalidate.mock.calls.map(([f]) => f?.queryKey?.[1]),
 			clear: () => invalidate.mockClear(),
 			rerender: () => view.rerender(page()),
-			advanceMinutes: (minutes: number) =>
-				act(() => {
-					vi.advanceTimersByTime(minutes * 60_000);
-				}),
+			// Mỗi phút một `act` để mỗi nhịp đồng hồ là một lần render thật.
+			advanceMinutes: (minutes: number) => {
+				for (let i = 0; i < minutes; i += 1) {
+					act(() => {
+						vi.advanceTimersByTime(60_000);
+					});
+				}
+			},
 		};
 	}
 
