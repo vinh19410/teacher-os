@@ -1,7 +1,7 @@
 ---
 title: "Không tải Worker lên khi bước migration D1 lỗi"
 description: "Mọi Worker chờ bước migration D1 của cùng lần deploy; migration lỗi thì deploy đỏ và phiên bản Worker giữ nguyên."
-status: pending
+status: in-progress
 priority: P1
 effort: "4h"
 issue: 1366

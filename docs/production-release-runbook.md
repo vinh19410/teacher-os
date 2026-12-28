@@ -257,6 +257,16 @@ To preview a staging deploy without applying it, run `Deploy Staging` manually f
 smoke steps. Check that the plan does not replace or delete the D1 database, R2
 buckets or custom domains before deploying.
 
+To prove that a failed migration leaves the Workers alone, run `Deploy Staging`
+manually from `develop` with `rehearse_failed_migration` enabled, for example after
+upgrading Alchemy. The workflow removes the oldest migration file from its own
+checkout, so Alchemy stops with `RewrittenMigrationHistoryError` before it runs any
+migration SQL. The run always ends red; the rehearsal passed when the step
+`Verify failed-migration rehearsal` is green. Then run `Deploy Staging` once more
+without the option, which must be green. Start a rehearsal only when no staging
+deploy is queued, because a new run replaces the one that is waiting. Combined with
+`dry_run`, it only prints the plan. Production does not have this option.
+
 Similarly, to preview a production deploy without applying it, run `Deploy Production` (`deploy.yml`)
 manually via `workflow_dispatch` with `dry_run` enabled: it gates on uncached quality and reusable E2E, prints the
 Alchemy plan, and skips smoke checks.
@@ -308,7 +318,8 @@ printf "APP_DOMAIN (bare domain, not echoed): " && read -rs APP_DOMAIN && echo
 env "APP_DOMAIN=$APP_DOMAIN" pnpm alchemy deploy --stage prod
 ```
 
-Alchemy applies D1 migrations as part of the deploy. Migrations are
+Alchemy applies D1 migrations as part of the deploy, before it uploads any Worker
+(`migrationsApplied` in `packages/infra/alchemy.run.ts`). Migrations are
 **forward-only**: never edit, reorder, or delete an applied migration file;
 a bad migration is repaired by a new forward migration, rehearsed on staging
 first.
@@ -357,11 +368,21 @@ Alchemy compares the applied history with the local files and stops with
 `git revert` of a release that added a migration, or a checkout of the previous
 commit, therefore ends in a failed deploy.
 
-**A failed deploy is not a no-op.** Workers are uploaded in parallel with the
-database step: when the migration check fails, the Workers may already run the
-code of the failed commit, while readiness, auth and LMS smoke checks were
-skipped. Read the deploy log for `updated` lines, check `/readyz` by hand, and
-deploy a corrected commit right away.
+**What a failed deploy leaves behind** depends on the step that failed. Find the
+`fail` line in the deploy log:
+
+- `[database] fail`: no Worker changed. All four wait for the migrations, so they
+  still run the previous version. Migrations that were applied before the failing
+  one stay applied. Fix the migration and deploy again; that deploy uploads all
+  four Workers, even those whose code did not change.
+- Any other step: this deploy is **not** a no-op. The migrations are applied, and
+  because the Workers are uploaded in parallel with each other, some may run the
+  new code while others run the old one. Read the `updated` lines and deploy a
+  corrected commit right away.
+
+In both cases the workflow checks `/readyz` and stays red, and skips the auth and
+LMS smoke checks. A green `/readyz` only shows that the running API matches the
+database schema.
 
 ```bash
 newest=$(git rev-parse origin/main)       # the release being rolled back

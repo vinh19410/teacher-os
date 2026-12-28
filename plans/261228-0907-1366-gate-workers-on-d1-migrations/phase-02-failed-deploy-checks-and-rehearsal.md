@@ -34,9 +34,9 @@ Deploy lỗi luôn có kết quả `/readyz`; staging có cách lặp lại phé
 - Goal: chuẩn bị và tự kiểm bài diễn tập.
 - Target files: `packages/infra/scripts/rehearse-failed-migration.ts`.
 - Steps:
-  1. `prepare`: từ chối stage khác `staging`; ghi phiên bản đang chạy và phiên bản mới nhất của `server`, `lms`, `landing`, `profile` vào file; xoá file migration cũ nhất.
+  1. `prepare`: từ chối stage khác `staging`; ghi phiên bản đang phục vụ của `server`, `lms`, `landing`, `profile` vào file; xoá file migration cũ nhất.
   2. `verify`: log deploy phải có `[database] fail` với `RewrittenMigrationHistoryError` và `[<worker>] update` cho cả 4; phiên bản phải trùng file đã lưu.
-  3. Chỉ dùng GET tới `workers/scripts`, `.../deployments`, `.../versions`.
+  3. Chỉ dùng GET tới `workers/scripts` và `.../deployments`.
 - Verify: `pnpm --filter @teacher-os/infra exec vitest run scripts/rehearse-failed-migration.test.ts` thoát 0.
 
 ### Task 2.3 — Workflow

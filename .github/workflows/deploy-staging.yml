@@ -36,6 +36,10 @@ on:
         description: "Print the Alchemy plan only: apply nothing, skip seed and smoke"
         type: boolean
         default: false
+      rehearse_failed_migration:
+        description: "Make the D1 migration step fail on purpose and prove no Worker changed (the run ends red)"
+        type: boolean
+        default: false
 
 concurrency:
   group: deploy-staging
@@ -97,7 +101,19 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node packages/infra/scripts/detach-legacy-worker-domains.ts --stage staging
+      - name: Prepare failed-migration rehearsal
+        if: ${{ inputs.rehearse_failed_migration }}
+        timeout-minutes: 2
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node packages/infra/scripts/rehearse-failed-migration.ts prepare --stage staging --versions "$RUNNER_TEMP/worker-versions.json"
       - name: Deploy to Cloudflare (stage staging)
+        id: deploy
+        # Below the job limit: a job timeout would skip the readiness check.
+        timeout-minutes: 20
+        # Naming bash turns on pipefail, so tee cannot hide a failed deploy.
+        shell: bash
         working-directory: packages/infra
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -157,10 +173,39 @@ jobs:
           AUTH_ASSUME_EMAIL_VERIFIED: "true"
           # Staging bật lại menu Luyện tập & Lịch sử ở apps/student (#852 tắt mặc định trên PROD).
           STUDENT_PRACTICE_ENABLED: "true"
-        run: pnpm alchemy deploy --stage staging ${{ inputs.dry_run && '--dry-run' || '--yes' }}
+        run: pnpm alchemy deploy --stage staging ${{ inputs.dry_run && '--dry-run' || '--yes' }} 2>&1 | tee "$RUNNER_TEMP/deploy.log"
         # --yes auto-approves the plan: without it Alchemy exits code 0 in a
         # non-interactive terminal WITHOUT applying anything ("Non-interactive
         # terminal detected"), which made a no-op deploy look green.
+      - name: Reject a rehearsal that deployed
+        if: ${{ inputs.rehearse_failed_migration && !inputs.dry_run }}
+        run: |
+          echo "::error::The rehearsal expected the migration step to fail, but the deploy succeeded. Run Deploy Staging again without the rehearsal."
+          exit 1
+      - name: Verify failed-migration rehearsal
+        if: ${{ failure() && steps.deploy.outcome == 'failure' && inputs.rehearse_failed_migration && !inputs.dry_run }}
+        timeout-minutes: 2
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node packages/infra/scripts/rehearse-failed-migration.ts verify --stage staging --versions "$RUNNER_TEMP/worker-versions.json" --deploy-log "$RUNNER_TEMP/deploy.log"
+      - name: Check API readiness after a failed deploy (/readyz)
+        if: ${{ failure() && steps.deploy.outcome == 'failure' && !inputs.dry_run }}
+        timeout-minutes: 3
+        # The smoke checks below are skipped once the deploy fails, so this is the
+        # only signal on whether the API still serves. The run stays red either way.
+        run: |
+          for attempt in 1 2 3; do
+            status=$(curl -sS --max-time 30 -o /tmp/readyz.json -w '%{http_code}' "$API_READY_URL" || true)
+            if [ "$status" = "200" ] && grep -q '"ok":true' /tmp/readyz.json; then
+              echo "::notice::/readyz is OK after the failed deploy: the running API matches the database schema. It does not show which versions are live; read the deploy log for 'updated' lines."
+              exit 0
+            fi
+            echo "attempt $attempt: HTTP $status"
+            [ "$attempt" = "3" ] || sleep 10
+          done
+          echo "::error::/readyz fails after the failed deploy: the API is not serving. See 'Rollback code' in docs/production-release-runbook.md"
+          exit 1
       - name: Smoke check API readiness (/readyz)
         if: ${{ !inputs.dry_run }}
         # First deploy of a custom domain may wait on DNS/cert provisioning;
