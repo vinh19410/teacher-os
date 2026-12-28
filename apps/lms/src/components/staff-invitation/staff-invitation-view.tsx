@@ -5,7 +5,7 @@ import {
 } from "@teacher-os/api/center-contracts";
 import { resolvePostAuthRedirect } from "@teacher-os/auth/role";
 import { Button } from "@teacher-os/ui/components/web-kit/button";
-import { type ReactNode, useCallback, useEffect, useRef } from "react";
+import { type ReactNode, useCallback, useLayoutEffect, useRef } from "react";
 import { NoticeInfo, NoticeOk } from "@/components/auth/notices";
 import { SignOutButton } from "@/components/staff-invitation/sign-out-button";
 import {
@@ -224,8 +224,9 @@ export function StaffInvitationView() {
 	const pressedRef = useRef<HTMLButtonElement | null>(null);
 	const busy = checking || accepting;
 	// Nút vừa bấm bị khóa trong lúc chờ và biến mất khi đổi bước. Cả hai đều làm
-	// mất tiêu điểm, nên trả nó về nút đó hoặc đưa lên tiêu đề của bước mới.
-	useEffect(() => {
+	// mất tiêu điểm, nên trả nó về nút đó hoặc đưa lên tiêu đề của bước mới. Phải chạy
+	// ngay khi vẽ: effect thường chạy trễ, nút bấm vào đúng lúc đó sẽ bị quên mất.
+	useLayoutEffect(() => {
 		const pressed = pressedRef.current;
 		if (!pressed || (busy && pressed.isConnected)) return;
 		pressedRef.current = null;
