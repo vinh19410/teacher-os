@@ -11,6 +11,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-28
+
+### Fixed
+- **Tìm kiếm bằng từ khóa dài (`apps/server`):** tìm khách tiềm năng, nhật ký thông báo, đề, bộ đề và bộ từ vựng không còn báo lỗi khi từ khóa dài hơn khoảng 20 đến 40 ký tự. Gửi lại hàng loạt thông báo theo từ khóa dài cũng chạy được. Kết quả với từ khóa ngắn giữ nguyên. (#1376)
+
 ## 2026-12-27
 
 ### Added

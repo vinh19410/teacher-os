@@ -76,6 +76,7 @@ import {
 import type { BatchItem } from "drizzle-orm/batch";
 import { z } from "zod";
 import type { Db } from "../../app";
+import { containsText } from "../../lib/contains-text";
 import type { MediaStore } from "../../lib/media-store";
 import {
 	parseOptionBank,
@@ -1659,13 +1660,16 @@ export async function deleteAssignmentPrompt(
 	};
 }
 
-function buildLikePatterns(rawQuery: string | undefined): string[] {
+/**
+ * Các cách viết hoa của từ khóa. `lower()` của SQLite chỉ đổi chữ ASCII, nên chữ có
+ * dấu phải thử từng cách.
+ */
+function searchTermVariants(rawQuery: string | undefined): string[] {
 	const trimmed = rawQuery?.trim() ?? "";
 	if (!trimmed) return [];
-	const escapeLike = (value: string) => `%${value.replace(/[\\%_]/g, "\\$&")}%`;
 	const lower = trimmed.toLowerCase();
 	if (!/[^\x20-\x7e]/.test(trimmed)) {
-		return [escapeLike(lower)];
+		return [lower];
 	}
 	const variants = new Set<string>([
 		trimmed,
@@ -1677,7 +1681,7 @@ function buildLikePatterns(rawQuery: string | undefined): string[] {
 		),
 		`${lower.charAt(0).toUpperCase()}${lower.slice(1)}`,
 	]);
-	return Array.from(variants, escapeLike);
+	return Array.from(variants);
 }
 
 function clampPagination(opts: { limit: number; offset: number }) {
@@ -1716,20 +1720,14 @@ export async function listAssignmentPrompts(
 	if (opts.part) conditions.push(eq(assignmentPrompt.part, opts.part));
 	if (opts.status) conditions.push(eq(assignmentPrompt.status, opts.status));
 
-	const patterns = buildLikePatterns(opts.query);
-	if (patterns.length > 0) {
-		const patternFilter = or(
-			...patterns.map(
-				(pattern) =>
-					sql`(
-						lower(${assignmentPrompt.title}) LIKE ${pattern} ESCAPE '\\'
-						OR lower(${assignmentPrompt.source}) LIKE ${pattern} ESCAPE '\\'
-						OR lower(${assignmentPrompt.type}) LIKE ${pattern} ESCAPE '\\'
-					)`,
-			),
-		);
-		if (patternFilter) conditions.push(patternFilter);
-	}
+	const textFilter = or(
+		...searchTermVariants(opts.query).flatMap((term) => [
+			containsText(assignmentPrompt.title, term),
+			containsText(assignmentPrompt.source, term),
+			containsText(assignmentPrompt.type, term),
+		]),
+	);
+	if (textFilter) conditions.push(textFilter);
 
 	const whereClause = and(...conditions);
 	const { limit, offset } = clampPagination(opts);
@@ -2274,20 +2272,14 @@ export async function listAssignmentTests(
 	if (opts.skill) conditions.push(eq(assignmentTest.skill, opts.skill));
 	if (opts.status) conditions.push(eq(assignmentTest.status, opts.status));
 
-	const patterns = buildLikePatterns(opts.query);
-	if (patterns.length > 0) {
-		const patternFilter = or(
-			...patterns.map(
-				(pattern) =>
-					sql`(
-						lower(${assignmentTest.title}) LIKE ${pattern} ESCAPE '\\'
-						OR lower(coalesce(${assignmentTest.collection}, '')) LIKE ${pattern} ESCAPE '\\'
-						OR lower(coalesce(${assignmentTest.testGroup}, '')) LIKE ${pattern} ESCAPE '\\'
-					)`,
-			),
-		);
-		if (patternFilter) conditions.push(patternFilter);
-	}
+	const textFilter = or(
+		...searchTermVariants(opts.query).flatMap((term) => [
+			containsText(assignmentTest.title, term),
+			containsText(assignmentTest.collection, term),
+			containsText(assignmentTest.testGroup, term),
+		]),
+	);
+	if (textFilter) conditions.push(textFilter);
 
 	const whereClause = and(...conditions);
 	const { limit, offset } = clampPagination(opts);

@@ -5,11 +5,22 @@ import {
 	RESEND_BATCH_LIMIT,
 } from "@teacher-os/api/contracts";
 import { notificationRecord, student } from "@teacher-os/db/schema/index";
-import { and, count, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
+import {
+	and,
+	count,
+	desc,
+	eq,
+	inArray,
+	isNotNull,
+	or,
+	type SQL,
+	sql,
+} from "drizzle-orm";
 import type { Db } from "../../app";
+import { containsText } from "../contains-text";
 
 /**
- * Dựng điều kiện lọc `q` (escape `%`, `_`, `\`) cho màn [5] Nhật ký thông báo
+ * Dựng điều kiện lọc `q` cho màn [5] Nhật ký thông báo
  * và API Gửi lại (#454, #464).
  * - Đối với `student.email` hiện tại: chỉ đối chiếu khi bản ghi có kênh email
  *   hoặc đã có `recipient_email`, hoặc khi gọi từ luồng `requeueFailedNotifications`
@@ -20,23 +31,17 @@ export function buildNotificationQFilter(
 	q: string | undefined,
 	options?: { matchCurrentStudentEmail?: boolean },
 ): SQL | undefined {
-	const trimmedQ = q?.trim() ?? "";
-	if (!trimmedQ) return undefined;
-	const pattern = `%${trimmedQ.toLowerCase().replace(/[\\%_]/g, "\\$&")}%`;
-	if (options?.matchCurrentStudentEmail) {
-		return sql`(
-			lower(${student.name}) LIKE ${pattern} ESCAPE '\\'
-			OR lower(coalesce(${notificationRecord.recipientEmail}, '')) LIKE ${pattern} ESCAPE '\\'
-			OR lower(coalesce(${student.email}, '')) LIKE ${pattern} ESCAPE '\\'
-			OR lower(${notificationRecord.title}) LIKE ${pattern} ESCAPE '\\'
-		)`;
-	}
-	return sql`(
-		lower(${student.name}) LIKE ${pattern} ESCAPE '\\'
-		OR lower(coalesce(${notificationRecord.recipientEmail}, '')) LIKE ${pattern} ESCAPE '\\'
-		OR (${notificationRecord.recipientEmail} IS NOT NULL AND lower(coalesce(${student.email}, '')) LIKE ${pattern} ESCAPE '\\')
-		OR lower(${notificationRecord.title}) LIKE ${pattern} ESCAPE '\\'
-	)`;
+	const term = q?.trim().toLowerCase() ?? "";
+	if (!term) return undefined;
+	const matchesCurrentEmail = containsText(student.email, term);
+	return or(
+		containsText(student.name, term),
+		containsText(notificationRecord.recipientEmail, term),
+		options?.matchCurrentStudentEmail
+			? matchesCurrentEmail
+			: and(isNotNull(notificationRecord.recipientEmail), matchesCurrentEmail),
+		containsText(notificationRecord.title, term),
+	);
 }
 
 export function buildNotificationLogFilter(

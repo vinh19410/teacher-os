@@ -44,6 +44,7 @@ import {
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../../app";
 import { deletedContentOwnerCleanup } from "../access/content-ownership";
+import { containsText } from "../contains-text";
 import type { MediaStore } from "../media-store";
 import {
 	buildVocabWordUpdateAutoAudioTask,
@@ -223,10 +224,6 @@ export function chunkItems<T>(items: readonly T[], chunkSize: number): T[][] {
 		chunks.push(items.slice(i, i + chunkSize));
 	}
 	return chunks;
-}
-
-function escapeLike(value: string): string {
-	return value.replace(/[\\%_]/g, "\\$&");
 }
 
 function toIsoString(value: Date | number): string {
@@ -677,13 +674,12 @@ export async function listVocabDecks(
 		pageRows = filtered.slice(offset, offset + limit);
 	} else {
 		if (trimmedQuery.length > 0) {
-			const pattern = `%${escapeLike(trimmedQuery.toLowerCase())}%`;
-			conditions.push(
-				sql`(
-					lower(${vocabDeck.title}) LIKE ${pattern} ESCAPE '\\'
-					OR lower(coalesce(${vocabDeck.topic}, '')) LIKE ${pattern} ESCAPE '\\'
-				)`,
+			const term = trimmedQuery.toLowerCase();
+			const textFilter = or(
+				containsText(vocabDeck.title, term),
+				containsText(vocabDeck.topic, term),
 			);
+			if (textFilter) conditions.push(textFilter);
 		}
 		const whereClause = and(...conditions);
 		const [countRows, sliced] = await db.batch([

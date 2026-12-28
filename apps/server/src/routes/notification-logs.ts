@@ -37,7 +37,7 @@ const PAGE_SIZE = 20;
  * …)`) để thừa hưởng Origin guard + role gate teacher — không mount standalone.
  *
  * GET /api/notification-logs?q=&event=&status=&page=
- * - `q` tìm lower LIKE (escape % _ \\) trên tên học viên / recipient_email / title.
+ * - `q` tìm chuỗi con, không phân biệt hoa thường ASCII, trên tên học viên / recipient_email / title.
  * - `event` lọc event_group, `status` lọc status.
  * - `counts` (cho chip trạng thái) tính trên bộ lọc q + event — KHÔNG áp
  *   status — bằng 1 query GROUP BY status (tránh N+1) kèm tổng "all".
