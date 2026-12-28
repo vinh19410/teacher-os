@@ -21,8 +21,10 @@ function inferable(question: LibraryPartInput["questions"][number]): {
 	};
 }
 
-/** Cờ nhóm mà runtime take screen học viên CHƯA có hiệu ứng (D7) — preview
- * không giả lập, chỉ hiển thị ghi chú. */
+/** Cờ nhóm cần kiểm tra hỗ trợ trên runtime take screen học viên (D7):
+ * `"splitContent"` và `"dragDrop"` (ngoài `classify`) chưa có hiệu ứng;
+ * `"answersInline"` phụ thuộc kết quả nhận diện marker inline của `QuizPaper`
+ * và được lớp UI preview đối chiếu qua `resolveQuizPaperInline` trước khi hiển thị. */
 export type UnsupportedGroupFlag =
 	| "answersInline"
 	| "splitContent"
@@ -49,8 +51,10 @@ export interface LibraryQuizViewDetail {
 export interface LibraryQuizView {
 	detail: LibraryQuizViewDetail;
 	parts: QuizPart[];
-	/** Nhóm bật cờ mà runtime học viên chưa hỗ trợ — caller hiển thị ghi chú. */
+	/** Nhóm bật cờ cần đối chiếu hỗ trợ trên runtime học viên — caller hiển thị
+	 * ghi chú (`answersInline` được UI preview đối chiếu theo `partId` với `QuizPaper`). */
 	unsupportedGroupFlags: {
+		partId: string;
 		groupLabel: string;
 		flags: UnsupportedGroupFlag[];
 	}[];
@@ -120,8 +124,9 @@ export function libraryPartToQuizView(
 			group.count === 1
 				? `Questions ${qStart}`
 				: `Questions ${qStart}–${qStart + group.count - 1}`;
+		const partId = `part-${parts.length + 1}`;
 		parts.push({
-			id: `part-${parts.length + 1}`,
+			id: partId,
 			label,
 			qStart,
 			typeId: group.type,
@@ -147,7 +152,7 @@ export function libraryPartToQuizView(
 			flags.push("dragDrop");
 		}
 		if (flags.length > 0) {
-			unsupportedGroupFlags.push({ groupLabel: label, flags });
+			unsupportedGroupFlags.push({ partId, groupLabel: label, flags });
 		}
 	}
 	return { detail, parts, unsupportedGroupFlags };
