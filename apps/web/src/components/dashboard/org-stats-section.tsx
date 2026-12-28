@@ -2,20 +2,23 @@ import { fmtVND } from "@/lib/mock-data";
 
 /**
  * Khối tổng quan "Toàn trung tâm" (cột phải dưới):
- * - Thống nhất phạm vi toàn org cho cả 3 chỉ số.
+ * - Thống nhất phạm vi toàn org cho mọi chỉ số.
  * - Dòng "Còn phải thu" ẩn fail-closed khi `canAccessFinance !== true`.
+ * - Mỗi trang đầu chọn chỉ số của mình; chỉ số không truyền thì không hiện.
  * - Chỉ hiển thị ghi chú "trong đó N học viên đến hạn" khi cả `outstanding > 0`
  *   lẫn `dueStudentsCount > 0` để tránh mâu thuẫn phạm vi (0đ + N học viên).
  */
 export function OrgStatsSection({
+	activeClassCount,
 	studentCount,
 	ungradedCount,
 	canAccessFinance,
 	outstanding,
 	dueStudentsCount,
 }: {
+	activeClassCount?: number;
 	studentCount: number;
-	ungradedCount: number;
+	ungradedCount?: number;
 	canAccessFinance: boolean;
 	outstanding: number;
 	dueStudentsCount?: number;
@@ -34,26 +37,36 @@ export function OrgStatsSection({
 				</h2>
 			</div>
 			<dl className="divide-y divide-border rounded-xl border bg-card px-5 py-2 text-card-foreground shadow-sm">
+				{activeClassCount !== undefined && (
+					<div className="flex items-center justify-between gap-4 py-4">
+						<dt className="text-muted-foreground text-sm">Lớp đang học</dt>
+						<dd className="whitespace-nowrap font-mono font-semibold text-xl tabular-nums tracking-tight">
+							{activeClassCount}
+						</dd>
+					</div>
+				)}
 				<div className="flex items-center justify-between gap-4 py-4">
 					<dt className="text-muted-foreground text-sm">Tổng học viên</dt>
 					<dd className="whitespace-nowrap font-mono font-semibold text-xl tabular-nums tracking-tight">
 						{studentCount}
 					</dd>
 				</div>
-				<div className="flex items-center justify-between gap-4 py-4">
-					<dt className="text-muted-foreground text-sm">
-						<span className="block">Bài tập chưa có điểm</span>
-						<span className="mt-0.5 block text-muted-foreground text-xs">
-							Writing &amp; Speaking giao lớp chờ chấm
-						</span>
-					</dt>
-					<dd
-						data-testid="org-stats-ungraded-count"
-						className="whitespace-nowrap font-mono font-semibold text-xl tabular-nums tracking-tight"
-					>
-						{ungradedCount}
-					</dd>
-				</div>
+				{ungradedCount !== undefined && (
+					<div className="flex items-center justify-between gap-4 py-4">
+						<dt className="text-muted-foreground text-sm">
+							<span className="block">Bài tập chưa có điểm</span>
+							<span className="mt-0.5 block text-muted-foreground text-xs">
+								Writing &amp; Speaking giao lớp chờ chấm
+							</span>
+						</dt>
+						<dd
+							data-testid="org-stats-ungraded-count"
+							className="whitespace-nowrap font-mono font-semibold text-xl tabular-nums tracking-tight"
+						>
+							{ungradedCount}
+						</dd>
+					</div>
+				)}
 				{canAccessFinance && (
 					<div className="flex items-center justify-between gap-4 py-4">
 						<dt className="text-muted-foreground text-sm">

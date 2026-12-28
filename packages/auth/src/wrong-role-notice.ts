@@ -7,7 +7,12 @@ import type { AppRole } from "./role";
  */
 export const WRONG_ROLE_NOTICE_STORAGE_KEY = "teacher-os:wrong-role-notice";
 
-export function markWrongRoleNotice(deniedArea?: AppRole): void {
+/** Trang chỉ có ở khu chủ trung tâm, mở khi tài khoản không dùng khu đó. */
+export const CENTER_PAGE_NOTICE = "center-page";
+
+export function markWrongRoleNotice(
+	deniedArea?: AppRole | typeof CENTER_PAGE_NOTICE,
+): void {
 	try {
 		sessionStorage.setItem(WRONG_ROLE_NOTICE_STORAGE_KEY, deniedArea ?? "1");
 	} catch {

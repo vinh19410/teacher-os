@@ -203,7 +203,7 @@ jobs:
             return 0
           }
           check_shell_headers() {
-            local url="$1" verify_bundle="${2:-false}" forbidden_pattern="${3:-}" code asset_path asset_prefix lazy_ref found_api
+            local url="$1" verify_bundle="${2:-false}" forbidden_pattern="${3:-}" code asset_path asset_prefix lazy_ref found_api asset_refs mount
             code=$(curl -sS --connect-timeout 5 --max-time 30 \
               -D /tmp/lms-shell-headers.txt -o /tmp/lms-shell.html -w '%{http_code}' \
               -H "Accept: text/html" \
@@ -215,6 +215,16 @@ jobs:
               || { echo "GET $url missing Strict-Transport-Security header (runWorkerFirst regression?)"; return 1; }
             grep -qi "^content-security-policy:.*media-src[^;]*${API_BASE_URL}" /tmp/lms-shell-headers.txt \
               || { echo "GET $url missing CSP media-src for $API_BASE_URL"; return 1; }
+            # Every asset must live under the portal's own mount: a bundle built for
+            # another address boots a router that never matches its URL.
+            mount=$(printf '%s' "${url#"$LMS_ORIGIN"}" | cut -d/ -f2)
+            case "$mount" in teacher|admin|student|platform) mount="/$mount" ;; *) mount="" ;; esac
+            asset_refs=$( (grep -oE '(src|href)="/([^"]*/)?assets/[^"]+"' /tmp/lms-shell.html || true) | sed -E 's/^(src|href)="([^"]+)"$/\2/')
+            [ -n "$asset_refs" ] || { echo "GET $url references no build assets"; return 1; }
+            if printf '%s\n' "$asset_refs" | grep -v "^$mount/assets/" >/dev/null; then
+              echo "GET $url loads assets from outside $mount/assets/"
+              return 1
+            fi
             if [ "$verify_bundle" = "true" ]; then
               found_api=""
               : > /tmp/lms-lazy-assets.txt
@@ -265,6 +275,7 @@ jobs:
             check_shell_headers "$LMS_ORIGIN/" || return 1
             check_shell_headers "$LMS_ORIGIN/login" "true" || return 1
             check_shell_headers "$LMS_ORIGIN/teacher/" "true" || return 1
+            check_shell_headers "$LMS_ORIGIN/admin/" "true" || return 1
             check_shell_headers "$LMS_ORIGIN/student/" "true" "$forbidden_practice_regex" || return 1
             check_shell_headers "$LMS_ORIGIN/platform/" "true" || return 1
             check_redirect "$LEGACY_APP_ORIGIN/" "$LMS_ORIGIN/teacher" || return 1

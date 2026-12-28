@@ -661,6 +661,44 @@ describe("grading feedback audio endpoints & invariants", () => {
 		}
 	});
 
+	test("a center owner records, publishes and replays voice feedback", async () => {
+		const h = await setupHarness();
+		try {
+			await h.db
+				.update(schema.membership)
+				.set({ role: "owner" })
+				.where(eq(schema.membership.id, "m-t1"));
+			const bytes = makeValidWebmBytes();
+			const upload = await h.uploadAudio("att-writing", bytes, {
+				duration: "14",
+			});
+			expect(upload.status).toBe(200);
+			const { draft } = (await upload.json()) as { draft: { version: number } };
+			const published = await h.req("POST", "/api/grading/att-writing/grade", {
+				user: "teacher",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					scores: { task: 6.5, coherence: 6.5, lexical: 6, grammar: 6.5 },
+					feedback: "Tốt",
+					feedbackAudioAction: "commit_draft",
+					version: 1,
+					feedbackAudioVersion: draft.version,
+				}),
+			});
+			expect(published.status, await published.clone().text()).toBe(200);
+			for (const [user, path] of [
+				["teacher", "/api/grading/att-writing/feedback-audio"],
+				["student1", "/api/student/attempts/att-writing/feedback-audio"],
+			] as const) {
+				const audio = await h.req("GET", path, { user });
+				expect(audio.status, user).toBe(200);
+				expect(new Uint8Array(await audio.arrayBuffer())).toEqual(bytes);
+			}
+		} finally {
+			h.client.close();
+		}
+	});
+
 	test("enforces RBAC & IDOR matrix for teacher, ta, student, other org, unauthenticated, scheduled assignment, and legacy comm IELTS", async () => {
 		const h = await setupHarness();
 		try {

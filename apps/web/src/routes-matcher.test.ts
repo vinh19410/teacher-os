@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -54,9 +54,7 @@ describe("routes-matcher", () => {
 			});
 		}
 
-		// The drift guard below returns early when the gitignored
-		// routeTree.gen.ts is absent, so the password-reset routes (the mail
-		// link lands on /reset-password) are asserted directly here.
+		// The mail link lands on /reset-password with its token.
 		it("accepts the password-reset routes with and without trailing slash", () => {
 			for (const route of ["/forgot-password", "/reset-password"]) {
 				expect(isValidAppRoute(route)).toBe(true);
@@ -134,36 +132,30 @@ describe("routes-matcher", () => {
 			expect(isValidAppRoute("/payments")).toBe(false);
 		});
 
-		it("drift guard: every route declared in routeTree.gen.ts passes isValidAppRoute", () => {
-			const routeTreePath = join(here, "routeTree.gen.ts");
-			if (!existsSync(routeTreePath)) {
-				return;
+		// Worker trả shell kèm mã 404 cho đường dẫn không khai báo, nên trang thiếu
+		// ở đây vẫn "mở được" mà không ai thấy lỗi.
+		it("recognizes every page declared in src/routes", () => {
+			const root = join(here, "routes");
+			const declared = readdirSync(root, { recursive: true, encoding: "utf8" })
+				.filter((file) => file.endsWith(".tsx") && !file.includes(".test."))
+				.flatMap((file) => {
+					const source = readFileSync(join(root, file), "utf8");
+					const id = source.match(/createFileRoute\(\s*"([^"]+)"/)?.[1];
+					return id && id !== "/_auth" ? [id] : [];
+				});
+			for (const center of [
+				"/_auth/people/$teacherId",
+				"/_auth/feedback/$formId",
+				"/_auth/feedback/new",
+			]) {
+				expect(declared).toContain(center);
 			}
-			const routeTreeSrc = readFileSync(routeTreePath, "utf8");
-			// Match all route keys in FileRoutesByFullPath
-			const match = routeTreeSrc.match(
-				/export interface FileRoutesByFullPath \{([^}]+)\}/,
-			);
-			expect(match).toBeTruthy();
-			const block = match?.[1] ?? "";
-			const routeKeys = Array.from(block.matchAll(/'([^']+)'/g)).map(
-				(m) => m[1],
-			);
-
-			expect(routeKeys.length).toBeGreaterThan(0);
-			for (const path of routeKeys) {
-				const concretePath = path
-					.replace(/\$studentId/g, "sample-id")
-					.replace(/\$classId/g, "sample-id")
-					.replace(/\$syllabusId/g, "sample-id")
-					.replace(/\$assignmentId/g, "sample-id")
-					.replace(/\$packId/g, "sample-id")
-					.replace(/\$invoiceId/g, "sample-id")
-					.replace(/\$groupId/g, "sample-id");
-				expect(
-					isValidAppRoute(concretePath),
-					`Route "${path}" (resolved as "${concretePath}") should be recognized as valid`,
-				).toBe(true);
+			for (const id of declared) {
+				const path = id
+					.replace(/^\/_auth/, "")
+					.replace(/_(?=\/|$)/g, "")
+					.replace(/\$\w+/g, "sample-id");
+				expect(isValidAppRoute(path), `${id} as ${path}`).toBe(true);
 			}
 		});
 	});

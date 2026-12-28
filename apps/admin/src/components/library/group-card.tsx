@@ -22,9 +22,9 @@ import type { QuestionItem } from "@teacher-os/ui/components/assignments/editor/
 import { CardControls } from "@teacher-os/ui/components/assignments/editor/card-controls";
 import { QuestionKeyEditor } from "@teacher-os/ui/components/assignments/editor/question-key-editor";
 import { Button } from "@teacher-os/ui/components/web-kit/button";
+import { CardTabs } from "@teacher-os/ui/components/web-kit/card-tabs";
 import { Field, Select } from "@teacher-os/ui/components/web-kit/field";
 import { useEffect, useRef, useState } from "react";
-import { CardTabs } from "./card-tabs";
 
 /**
  * Thẻ MỘT nhóm câu (#424 Task 3.3 + #420 Task 4.5). Ba tab nhưng chỉ MỘT

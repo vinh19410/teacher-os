@@ -24,6 +24,9 @@ export const VALID_EXACT_ROUTES: Record<string, true> = {
 	"/grading": true,
 	"/classes": true,
 	"/students": true,
+	// Hai trang chỉ có nội dung ở khu chủ trung tâm.
+	"/people": true,
+	"/feedback": true,
 	// Nhật ký gửi thông báo (#454, TOS-21) — màn [5].
 	"/notifications": true,
 	// Đăng ký mới (#506) — lead từ form msmy.io.vn.
@@ -56,6 +59,9 @@ export const VALID_DYNAMIC_PREFIXES = [
 	// Trang chấm bài Writing/Speaking (#319) — /grading/$attemptId.
 	"/grading/",
 	"/students/",
+	"/people/",
+	"/feedback/",
+	"/feedback/platform-forms/",
 	"/syllabus/",
 	// Chi tiết hóa đơn (#345) — /tuition/$invoiceId dưới layout auth.
 	"/tuition/",

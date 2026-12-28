@@ -6,7 +6,7 @@ const ROUTES_DIR = path.resolve(import.meta.dirname);
 const ALLOWED_VALUE_EXPORTS = new Set([
 	"Route",
 	"formatResendToast",
-	"toTeacherReturnUrl",
+	"toPortalReturnUrl",
 ]);
 
 function isAllowedExportName(name: string): boolean {

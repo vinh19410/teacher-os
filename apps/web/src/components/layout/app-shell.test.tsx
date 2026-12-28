@@ -48,9 +48,21 @@ vi.mock("@/lib/auth-client", () => ({
 	getServerUrl: (base?: string) => base ?? "http://localhost:8000",
 }));
 
+const build = vi.hoisted(() => ({ portal: "teacher" as "teacher" | "center" }));
+vi.mock("@/lib/portal", async (original) => {
+	const actual = await original<typeof import("@/lib/portal")>();
+	return {
+		...actual,
+		get PORTAL() {
+			return build.portal;
+		},
+	};
+});
+
 import { AppShell } from "./app-shell";
 
 afterEach(() => {
+	build.portal = "teacher";
 	cleanup();
 	window.localStorage.clear();
 	vi.unstubAllGlobals();
@@ -794,5 +806,51 @@ describe("Web AppShell — giao diện gọn", () => {
 		expect(crumbText()).toBe("Cô Mỹ Dạy Tiếng AnhChấm bài");
 		expect(screen.getByRole("link", { name: "Hồ sơ cá nhân" })).toBeTruthy();
 		expect(screen.getByRole("button", { name: "Đăng xuất" })).toBeTruthy();
+	});
+});
+
+describe("Khung của khu chủ trung tâm", () => {
+	it("shows the center menu, crumbs and account menu whatever the account's teacher UI mode", async () => {
+		build.portal = "center";
+		renderWebShell("/_auth/debts/", "/debts", {
+			role: "owner",
+			canAccessFinance: true,
+			uiMode: "classic",
+			centerName: "Trung tâm Một",
+			portal: "center",
+		});
+		const nav = await screen.findByRole("navigation", {
+			name: "Điều hướng chính",
+		});
+		for (const group of ["Tuyển sinh", "Học phí", "Học liệu", "Tin nhắn"]) {
+			expect(within(nav).getByText(group)).toBeTruthy();
+		}
+		expect(within(nav).queryByRole("link", { name: "Hồ sơ" })).toBeNull();
+		expect(
+			within(nav)
+				.getByRole("link", { name: "Công nợ" })
+				.getAttribute("aria-current"),
+		).toBe("page");
+		expect(
+			screen.getByRole("navigation", { name: "Breadcrumb" }).textContent,
+		).toBe("Trung tâm MộtHọc phíCông nợ");
+		expect(document.title).toBe("Trung tâm Một · Khu chủ trung tâm");
+		fireEvent.click(screen.getByRole("button", { name: "Tài khoản" }));
+		expect(screen.getByRole("menuitem", { name: "Hồ sơ" })).toBeTruthy();
+
+		// jsdom không có ResizeObserver mà bảng ⌘K cần khi mở.
+		vi.stubGlobal(
+			"ResizeObserver",
+			class {
+				observe() {}
+				unobserve() {}
+				disconnect() {}
+			},
+		);
+		Element.prototype.scrollIntoView ??= () => {};
+		fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+		const palette = await screen.findByRole("dialog");
+		expect(within(palette).getByText("Nhật ký gửi tin")).toBeTruthy();
+		expect(within(palette).getByText("Lịch dạy")).toBeTruthy();
 	});
 });

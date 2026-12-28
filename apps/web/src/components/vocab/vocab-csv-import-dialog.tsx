@@ -13,7 +13,27 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { useData } from "@/lib/data-store";
+import { PORTAL } from "@/lib/portal";
 import { VocabGroupSelectField } from "./vocab-group-select-field";
+
+/** Khu chủ trung tâm không dùng từ tiếng Anh cho việc đưa từ vựng vào từ file. */
+const CSV_WORDS =
+	PORTAL === "center"
+		? {
+				button: "Nhập từ file CSV",
+				createTitle: "Nhập từ vựng từ file CSV",
+				failed: "Không nhập được file CSV",
+				done: "Đã nhập",
+				running: "Đang nhập…",
+			}
+		: {
+				button: "Import CSV",
+				createTitle: "Import từ vựng từ CSV",
+				failed: "Không thể import CSV",
+				done: "Đã import",
+				running: "Đang import...",
+			};
+export const IMPORT_CSV_LABEL = CSV_WORDS.button;
 
 const PREVIEW_ROW_LIMIT = 20;
 const MAX_CSV_FILE_BYTES = 2 * 1024 * 1024;
@@ -179,8 +199,8 @@ export function VocabCsvImportDialog(props: VocabCsvImportDialogProps) {
 					);
 					toast.success(
 						hasEnglishDeck
-							? `Đã import ${parseResult.decks.length} bộ từ (${parseResult.totalWords} từ/cụm). Audio giọng Michael đang tự sinh nền cho tối đa ${autoAudioLimit} từ tiếng Anh đầu tiên${remainingAutoAudioHint}.`
-							: `Đã import ${parseResult.decks.length} bộ từ (${parseResult.totalWords} từ/cụm).`,
+							? `${CSV_WORDS.done} ${parseResult.decks.length} bộ từ (${parseResult.totalWords} từ/cụm). Audio giọng Michael đang tự sinh nền cho tối đa ${autoAudioLimit} từ tiếng Anh đầu tiên${remainingAutoAudioHint}.`
+							: `${CSV_WORDS.done} ${parseResult.decks.length} bộ từ (${parseResult.totalWords} từ/cụm).`,
 					);
 				} else {
 					const targetDeck = data.vocabDecks.find((d) => d.id === props.deckId);
@@ -204,8 +224,8 @@ export function VocabCsvImportDialog(props: VocabCsvImportDialogProps) {
 
 			if (result.kind === "definite-failure") {
 				const msg = result.reason
-					? `Không thể import CSV (${result.reason}).`
-					: "Không thể import CSV.";
+					? `${CSV_WORDS.failed} (${result.reason}).`
+					: `${CSV_WORDS.failed}.`;
 				toast.error(msg);
 				setSubmitError(msg);
 				return;
@@ -235,8 +255,8 @@ export function VocabCsvImportDialog(props: VocabCsvImportDialogProps) {
 			scrollableBody
 			title={
 				props.mode === "create-decks"
-					? "Import từ vựng từ CSV"
-					: `Import CSV vào "${props.deckTitle}"`
+					? CSV_WORDS.createTitle
+					: `${IMPORT_CSV_LABEL} vào "${props.deckTitle}"`
 			}
 			description={
 				props.mode === "create-decks"
@@ -260,7 +280,7 @@ export function VocabCsvImportDialog(props: VocabCsvImportDialogProps) {
 						onClick={() => void handleSubmit()}
 					>
 						{submitting
-							? "Đang import..."
+							? CSV_WORDS.running
 							: props.mode === "create-decks"
 								? "Tạo bộ từ từ CSV"
 								: "Thêm vào bộ từ"}

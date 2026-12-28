@@ -114,6 +114,9 @@ export function CenterChips({ center }: { center: AdminCenterRow }) {
 			{center.isDefaultIntake && (
 				<StatusChip tone="warn">Nơi nhận mặc định</StatusChip>
 			)}
+			{center.portalEnabled && (
+				<StatusChip tone="muted">Chủ dùng /admin</StatusChip>
+			)}
 		</>
 	);
 }

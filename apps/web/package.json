@@ -5,6 +5,7 @@
 	"type": "module",
 	"scripts": {
 		"build": "vite build",
+		"build:center": "VITE_PORTAL=center vite build",
 		"serve": "vite preview",
 		"start": "vite",
 		"check-types": "tsc --noEmit",

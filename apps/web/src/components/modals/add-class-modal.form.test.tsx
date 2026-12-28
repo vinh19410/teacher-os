@@ -19,6 +19,7 @@ import {
 	renderWithKernel,
 	snapshotFixture,
 	startKernelServer,
+	storedClassRow,
 	syllabusRow,
 } from "@/test/kernel-harness";
 import { AddClassModal } from "./add-class-modal";
@@ -273,6 +274,62 @@ describe("AddClassModal", () => {
 		).toBe(formatViDateDisplay(getTomorrowDateInputValue()));
 		fireEvent.click(within(dialog).getByRole("button", { name: "Tạo lớp" }));
 		await waitFor(() => expect(server.writes).toHaveLength(1));
+	});
+
+	describe("when the answer to the write is lost", () => {
+		/** Gửi lớp, máy chủ để lại `classes` rồi rớt câu trả lời; bấm tải lại. */
+		async function reload(
+			classes: (
+				stored: ReturnType<typeof storedClassRow>,
+			) => ReturnType<typeof storedClassRow>[],
+		) {
+			startKernelServer(withTemplate(), (req, server) => {
+				if (req.path !== "/api/classes") return undefined;
+				server.snapshot = {
+					...server.snapshot,
+					classes: classes(storedClassRow("c-1", req.body)),
+				};
+				return { status: 502, body: {} };
+			});
+			renderWithKernel(<Reopenable />);
+			fireEvent.click(await screen.findByRole("button", { name: "open" }));
+			fillMinimum(screen.getByRole("dialog"));
+			fireEvent.change(screen.getByLabelText("Mẫu giáo trình"), {
+				target: { value: "sy-t" },
+			});
+			fireEvent.click(screen.getByRole("button", { name: "Tạo lớp" }));
+			fireEvent.click(await screen.findByRole("button", { name: /Tải lại/ }));
+		}
+		const closed = () =>
+			waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+		it("closes without a question when the class is there or nothing is", async () => {
+			await reload((stored) => [stored]);
+			await closed();
+			cleanup();
+			await reload(() => []);
+			await closed();
+			cleanup();
+			// Lớp trùng tên của tab khác không che mất lớp vừa tạo.
+			await reload((stored) => [
+				{ ...stored, id: "other", type: "communication" },
+				stored,
+			]);
+			await closed();
+		});
+
+		it.each([
+			["another type", { type: "communication" as const }],
+			["another schedule", { schedule: "T3 19:00" }],
+			["another start date", { startDate: "2020-01-01" }],
+			["another length", { sessionsTotal: 40 }],
+		])("shows a class with %s and waits for the answer", async (_why, diff) => {
+			await reload((stored) => [{ ...stored, ...diff }]);
+			fireEvent.click(
+				await screen.findByRole("button", { name: /Đúng là lớp này/ }),
+			);
+			await closed();
+		});
 	});
 
 	it("hides Trình độ for communication classes, preserves level across toggle back to IELTS, and submits empty level for communication", async () => {

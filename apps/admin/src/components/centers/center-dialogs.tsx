@@ -14,6 +14,7 @@ import {
 	STAFF_INVITATION_TTL_DAYS,
 	staffInvitationCreateSchema,
 } from "@teacher-os/api/center-contracts";
+import { ConfirmActionDialog } from "@teacher-os/ui/components/feedback/feedback-ui-utils";
 import {
 	Field,
 	Input,
@@ -29,7 +30,6 @@ import {
 	STAFF_ROLE_LABELS,
 	useCenterMutation,
 } from "@/components/centers/center-ui";
-import { ConfirmActionDialog } from "@/components/feedback/feedback-ui-utils";
 import { HttpError } from "@/lib/query-client";
 import {
 	centersQueryOptions,
@@ -317,6 +317,53 @@ export function RenameCenterDialog({
 	);
 }
 
+/**
+ * Bật hoặc tắt một tính chất của trung tâm. Ý định được chốt lúc mở hộp thoại,
+ * nên dữ liệu tải lại không đảo ngược thao tác đang làm. Câu trả lời có thể bị
+ * mất sau khi máy chủ đã ghi xong; khi đó dữ liệu tải lại cho biết việc đã xong.
+ */
+function useCenterSwitch({
+	center,
+	field,
+	successText,
+	onClose,
+}: DialogProps & {
+	center: AdminCenterRow;
+	field: "isDefaultIntake" | "portalEnabled";
+	successText: (enabled: boolean) => string;
+}) {
+	const [enable] = useState(!center[field]);
+	const mutation = useCenterMutation(() =>
+		updateCenter(center.orgId, { [field]: enable }),
+	);
+	const finished = useRef(false);
+	const sending = useRef(false);
+	const finish = () => {
+		if (finished.current) return;
+		finished.current = true;
+		toast.success(successText(enable));
+		onClose();
+	};
+	useEffect(() => {
+		if (center[field] === enable) finish();
+	});
+	return {
+		enable,
+		mutation,
+		confirm: () => {
+			// Bấm hai lần liền: nút chưa kịp khóa ở lượt thứ hai.
+			if (sending.current) return;
+			sending.current = true;
+			mutation.mutate(undefined, {
+				onSuccess: finish,
+				onSettled: () => {
+					sending.current = false;
+				},
+			});
+		},
+	};
+}
+
 export function DefaultIntakeDialog({
 	center,
 	currentIntake,
@@ -325,25 +372,14 @@ export function DefaultIntakeDialog({
 	center: AdminCenterRow;
 	currentIntake: AdminCenterRow | undefined;
 }) {
-	// Chốt ý định lúc mở: dữ liệu tải lại không được đảo ngược thao tác đang làm.
-	const [enable] = useState(!center.isDefaultIntake);
-	const mutation = useCenterMutation(() =>
-		updateCenter(center.orgId, { isDefaultIntake: enable }),
-	);
-	const finished = useRef(false);
-	const finish = () => {
-		if (finished.current) return;
-		finished.current = true;
-		toast.success(
-			enable
+	const { enable, mutation, confirm } = useCenterSwitch({
+		center,
+		field: "isDefaultIntake",
+		successText: (on) =>
+			on
 				? `${center.displayName} là nơi nhận mặc định.`
 				: `${center.displayName} không còn là nơi nhận mặc định.`,
-		);
-		onClose();
-	};
-	// Câu trả lời có thể bị mất sau khi máy chủ đã ghi xong.
-	useEffect(() => {
-		if (center.isDefaultIntake === enable) finish();
+		onClose,
 	});
 	return (
 		<ConfirmActionDialog
@@ -364,7 +400,39 @@ export function DefaultIntakeDialog({
 				centerErrorMessage(mutation.error, "Không đổi được nơi nhận mặc định.")
 			}
 			onCancel={onClose}
-			onConfirm={() => mutation.mutate(undefined, { onSuccess: finish })}
+			onConfirm={confirm}
+		/>
+	);
+}
+
+export function CenterPortalDialog({
+	center,
+	onClose,
+}: DialogProps & { center: AdminCenterRow }) {
+	const { enable, mutation, confirm } = useCenterSwitch({
+		center,
+		field: "portalEnabled",
+		successText: (on) =>
+			on ? "Đã bật khu chủ trung tâm." : "Đã tắt khu chủ trung tâm.",
+		onClose,
+	});
+	return (
+		<ConfirmActionDialog
+			open
+			title={enable ? "Bật khu chủ trung tâm?" : "Tắt khu chủ trung tâm?"}
+			description={
+				enable
+					? `Từ lần tải trang kế tiếp, các chủ của ${center.displayName} làm việc ở địa chỉ /admin thay cho /teacher. Link cũ tự chuyển sang đúng trang. Quyền và dữ liệu giữ nguyên. Giáo viên đứng lớp và học viên không thấy gì thay đổi.`
+					: `Từ lần tải trang kế tiếp, các chủ của ${center.displayName} quay lại làm việc ở địa chỉ /teacher. Quyền và dữ liệu giữ nguyên.`
+			}
+			confirmLabel={enable ? "Bật" : "Tắt"}
+			busy={mutation.isPending}
+			error={
+				mutation.error &&
+				centerErrorMessage(mutation.error, "Không đổi được khu chủ trung tâm.")
+			}
+			onCancel={onClose}
+			onConfirm={confirm}
 		/>
 	);
 }

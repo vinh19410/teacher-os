@@ -13,6 +13,7 @@ import { PageHead } from "@/components/ui/page-head";
 import { Tag } from "@/components/ui/tag";
 import { useData } from "@/lib/data-store";
 import { CLASS_TYPE_LABELS, type SyllabusTemplate } from "@/lib/mock-data";
+import { PORTAL } from "@/lib/portal";
 import { useTemplates } from "@/lib/repos/use-syllabus";
 
 export const Route = createFileRoute("/_auth/syllabus/")({
@@ -44,13 +45,17 @@ function SyllabusRoute() {
 					return s.skills.includes(wireSkill);
 				});
 
+	// Chủ trung tâm đọc tên gọi tiếng Việt; khu giáo viên giữ từ đang dùng.
+	const isCenter = PORTAL === "center";
+	const createLabel = isCenter ? "+ Tạo giáo trình" : "+ Tạo syllabus";
+
 	return (
 		<div>
 			<PageHead
-				kicker={`${templates.length} template · ${templates.reduce((sum, s) => sum + s.totalLessons, 0)} buổi tổng cộng`}
+				kicker={`${templates.length} ${isCenter ? "giáo trình" : "template"} · ${templates.reduce((sum, s) => sum + s.totalLessons, 0)} buổi tổng cộng`}
 				title="Giáo trình"
 				action={
-					<Button onClick={() => setModalOpen(true)}>+ Tạo syllabus</Button>
+					<Button onClick={() => setModalOpen(true)}>{createLabel}</Button>
 				}
 			/>
 			<div className="mb-4">
@@ -62,9 +67,11 @@ function SyllabusRoute() {
 					className="p-8 text-center"
 					data-testid="syllabus-empty-state"
 				>
-					<h2 className="font-semibold text-lg">Chưa có syllabus nào</h2>
+					<h2 className="font-semibold text-lg">
+						{isCenter ? "Chưa có giáo trình nào" : "Chưa có syllabus nào"}
+					</h2>
 					<p className="mx-auto mt-2 max-w-md text-muted-foreground text-sm">
-						Bấm "+ Tạo syllabus" ở góc trên để tạo giáo trình mẫu hoặc nhập từ
+						Bấm "{createLabel}" ở góc trên để tạo giáo trình mẫu hoặc nhập từ
 						file Excel (.xlsx).
 					</p>
 				</Card>

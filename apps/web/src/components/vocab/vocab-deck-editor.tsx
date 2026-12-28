@@ -23,7 +23,10 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { useData } from "@/lib/data-store";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
-import { VocabCsvImportDialog } from "./vocab-csv-import-dialog";
+import {
+	IMPORT_CSV_LABEL,
+	VocabCsvImportDialog,
+} from "./vocab-csv-import-dialog";
 import { VocabWordRow } from "./vocab-word-row";
 
 export const AUTO_AUDIO_POLL_DELAYS_MS = [2_500, 6_000, 12_000] as const;
@@ -1115,7 +1118,7 @@ export function VocabDeckEditorDialog({
 							disabled={anyBulkActive}
 							onClick={() => setCsvImportOpen(true)}
 						>
-							Import CSV
+							{IMPORT_CSV_LABEL}
 						</Button>
 					</div>
 				</div>

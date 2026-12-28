@@ -711,9 +711,6 @@ describe("Admin feedback API (/api/admin/feedback/*)", () => {
 	});
 
 	test("a shared form cannot be aimed at a center, by rule or by hand", async () => {
-		await db
-			.insert(schema.center)
-			.values({ orgId: "org-2", displayName: "English Hub" });
 		const createForm = async (orgId: string | null) => {
 			const res = await adminReq("/forms", {
 				method: "POST",
@@ -739,6 +736,9 @@ describe("Admin feedback API (/api/admin/feedback/*)", () => {
 		};
 		const shared = await createForm(null);
 		const own = await createForm("org-2");
+		await db
+			.insert(schema.center)
+			.values({ orgId: "org-2", displayName: "English Hub" });
 		const addRule = (formId: string, target: Record<string, unknown>) =>
 			adminReq(`/forms/${formId}/rules/batch`, {
 				method: "POST",
@@ -771,8 +771,9 @@ describe("Admin feedback API (/api/admin/feedback/*)", () => {
 		}
 		expect(await db.select().from(feedbackDispatch)).toEqual([]);
 
-		// Biểu mẫu của chính trung tâm và các org thường vẫn dùng được.
-		expect((await addRule(own, toCenterClass)).status).toBe(201);
+		// Biểu mẫu của chính trung tâm từ nay do chủ trung tâm quản lý; các org
+		// thường vẫn dùng được biểu mẫu chung.
+		expect((await addRule(own, toCenterClass)).status).toBe(404);
 		const legacy = await addRule(shared, {
 			scopeType: "all_classes",
 			orgId: "org-1",
@@ -782,7 +783,7 @@ describe("Admin feedback API (/api/admin/feedback/*)", () => {
 			(await send(shared, { targetType: "class", classIds: ["cls-1"] })).status,
 		).toBe(201);
 
-		// Không chuyển được một quy tắc đang có sang trung tâm; tắt thì luôn được.
+		// Không chuyển được một quy tắc đang có sang trung tâm, kể cả khi tắt nó.
 		const [rule] = (
 			(await legacy.json()) as AdminFeedbackRuleBatchCreateResponse
 		).rules;
@@ -792,6 +793,7 @@ describe("Admin feedback API (/api/admin/feedback/*)", () => {
 				body: JSON.stringify(body),
 			});
 		expect((await patch({ orgId: "org-2" })).status).toBe(400);
+		expect((await patch({ orgId: "org-2", enabled: false })).status).toBe(400);
 		expect((await patch({ enabled: false })).status).toBe(200);
 	});
 

@@ -220,6 +220,7 @@ test.describe("Unified LMS Domain E2E", () => {
 				name: "Học Viên Hợp Nhất",
 				email: studentEmail,
 				onboarded: true,
+				placementPromptDismissed: true,
 			});
 			await createAccountViaApi({
 				name: "Học Viên Hợp Nhất",
@@ -361,6 +362,7 @@ test.describe("Unified LMS Domain E2E", () => {
 				name: "Học Viên Cross Role",
 				email: studentEmail,
 				onboarded: true,
+				placementPromptDismissed: true,
 			});
 			await createAccountViaApi({
 				name: "Học Viên Cross Role",
@@ -472,6 +474,7 @@ test.describe("Unified LMS Domain E2E", () => {
 				name: "Học Viên Notice",
 				email: studentEmail,
 				onboarded: true,
+				placementPromptDismissed: true,
 			});
 			await createAccountViaApi({
 				name: "Học Viên Notice",
@@ -564,6 +567,7 @@ test.describe("Unified LMS Domain E2E", () => {
 				name: "Học Viên ReturnUrl",
 				email: studentEmail,
 				onboarded: true,
+				placementPromptDismissed: true,
 			});
 			await createAccountViaApi({
 				name: "Học Viên ReturnUrl",
@@ -673,6 +677,7 @@ test.describe("Unified LMS Domain E2E", () => {
 				name: "HV Signout",
 				email: studentEmail,
 				onboarded: true,
+				placementPromptDismissed: true,
 			});
 			await createAccountViaApi({
 				name: "HV Signout",
@@ -791,12 +796,11 @@ test.describe("Unified LMS Domain E2E", () => {
 		}
 	});
 
-	test("/admin chuyển tạm thời (302) sang /platform, giữ path và query, một chặng, không bắt nhầm tên khác", async ({
+	test("trang cũ của cổng quản trị dưới /admin chuyển tạm thời (302) sang /platform; phần còn lại là khu chủ trung tâm", async ({
 		request,
 	}) => {
 		for (const [from, to] of [
-			["/admin", "/platform"],
-			["/admin/", "/platform/"],
+			["/admin/zoom", "/platform/zoom"],
 			[
 				"/admin/library/tests?page=2&q=a%20b",
 				"/platform/library/tests?page=2&q=a%20b",
@@ -816,6 +820,17 @@ test.describe("Unified LMS Domain E2E", () => {
 			});
 			expect(landed.status(), to).toBe(200);
 			expect(await landed.text(), to).toContain("/platform/assets/");
+		}
+
+		for (const path of ["/admin", "/admin/", "/admin/tuition"]) {
+			const res = await request.get(`${LMS_ORIGIN}${path}`, {
+				headers: { Accept: "text/html" },
+				maxRedirects: 0,
+			});
+			expect(res.status(), path).toBe(200);
+			const html = await res.text();
+			expect(html, path).toContain('"/admin/assets/');
+			expect(html, path).not.toContain('"/teacher/assets/');
 		}
 
 		for (const path of ["/administrator", "/admin-tools"]) {

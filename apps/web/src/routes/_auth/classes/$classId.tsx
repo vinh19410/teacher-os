@@ -66,6 +66,7 @@ import { ViewSwitch } from "@/components/class-detail/view-switch";
 import { AssignClassPromptModal } from "@/components/classes/assign-class-prompt-modal";
 import { ClassAssignmentsTab } from "@/components/classes/class-assignments-tab";
 import { ClassStudyPackSection } from "@/components/classes/class-study-pack-section";
+import { ClassTeachersLine } from "@/components/classes/class-teachers-line";
 import { AddClassSessionModal } from "@/components/modals/add-class-session-modal";
 import { ClassStatusModal } from "@/components/modals/class-status-modal";
 import {
@@ -108,6 +109,7 @@ import { formatSchedule } from "@/lib/format-schedule";
 import { isHttpError } from "@/lib/kernel-load-state";
 import { occurrenceSummary } from "@/lib/kernel-outcome";
 import { CLASS_TYPE_LABELS } from "@/lib/mock-data";
+import { PORTAL } from "@/lib/portal";
 import { makeupDateForShift } from "@/lib/repos/holidays";
 import { useCanWriteClassMaterials } from "@/lib/repos/materials";
 import { notificationLogsAllQueryKey } from "@/lib/repos/notifications";
@@ -1102,6 +1104,8 @@ function ClassDetailRoute() {
 					)
 				}
 			/>
+
+			{PORTAL === "center" && <ClassTeachersLine classId={classId} />}
 
 			{!isSimple && (
 				<div className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">

@@ -300,6 +300,7 @@ describe("requireFinanceRole & snapshot viewer (TOS-17 #451)", () => {
 				role: blockedRole,
 				canAccessFinance: false,
 				uiMode: blockedRole === "class_teacher" ? "simple" : "classic",
+				portal: "teacher",
 			});
 
 			const remRes = await h.call("/api/dashboard/reminders", {
@@ -350,6 +351,7 @@ describe("requireFinanceRole & snapshot viewer (TOS-17 #451)", () => {
 				role: allowedRole,
 				canAccessFinance: true,
 				uiMode: "classic",
+				portal: "teacher",
 			});
 
 			const remRes = await h.call("/api/dashboard/reminders", {

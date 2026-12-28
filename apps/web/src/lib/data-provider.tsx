@@ -24,6 +24,7 @@ import type {
 	Student,
 	Syllabus,
 } from "./mock-data";
+import { PORTAL } from "./portal";
 import { reauth } from "./reauth";
 import { attendanceBaseQueryKey } from "./repos/daily-attendance";
 import { remindersBaseQueryKey } from "./repos/dashboard-reminders";
@@ -126,8 +127,12 @@ export function DataProvider({
 		[snapshot],
 	);
 
+	// Khu chủ trung tâm chỉ có một giao diện, dựng trên các màn của giao diện gọn;
+	// công tắc giao diện theo tài khoản chỉ dành cho khu giáo viên.
 	const latestUiMode: TeacherUiMode =
-		data.viewer?.uiMode === "simple" ? "simple" : "classic";
+		PORTAL === "center" || data.viewer?.uiMode === "simple"
+			? "simple"
+			: "classic";
 	const latchedUiModeRef = useRef<TeacherUiMode | null>(null);
 	if (snapshot && latchedUiModeRef.current === null) {
 		latchedUiModeRef.current = latestUiMode;

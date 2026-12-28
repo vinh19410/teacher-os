@@ -916,7 +916,11 @@ export async function loadSnapshot(
 			.from(teacherUiMode)
 			.where(eq(teacherUiMode.userId, viewer.userId)),
 		db
-			.select({ displayName: center.displayName })
+			.select({
+				displayName: center.displayName,
+				status: center.status,
+				portalEnabled: center.portalEnabled,
+			})
 			.from(center)
 			.where(eq(center.orgId, orgId)),
 		buildContentOwnersQuery(db, orgId, ["prompt", "test"], scope),
@@ -1454,6 +1458,12 @@ export async function loadSnapshot(
 			canAccessFinance: financeAllowed,
 			uiMode: resolveTeacherUiMode(viewerRole, uiModeRows[0]?.mode),
 			...(centerRows[0] ? { centerName: centerRows[0].displayName } : {}),
+			portal:
+				viewerRole === "owner" &&
+				centerRows[0]?.status === "active" &&
+				centerRows[0].portalEnabled
+					? "center"
+					: "teacher",
 		},
 		sessionMeetings: classSessionMeetingRows.map((row) => {
 			const isExpired =

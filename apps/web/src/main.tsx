@@ -6,6 +6,7 @@ import ReactDOM from "react-dom/client";
 
 import Loader from "./components/loader";
 import NotFoundPage from "./components/not-found";
+import { PORTAL_BASE_PATH } from "./lib/portal";
 import { getAppQueryClient } from "./lib/query-client";
 import { routeTree } from "./routeTree.gen";
 
@@ -13,7 +14,7 @@ installGlobalAudioExclusivity();
 
 const router = createRouter({
 	routeTree,
-	basepath: "/teacher",
+	basepath: PORTAL_BASE_PATH,
 	defaultPreload: "intent",
 	defaultPendingMs: 100,
 	defaultPendingMinMs: 0,

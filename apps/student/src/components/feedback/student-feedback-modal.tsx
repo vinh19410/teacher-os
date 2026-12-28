@@ -1068,6 +1068,9 @@ export function StudentFeedbackModal({
 								</div>
 							)}
 
+							<p className="text-muted-foreground text-xs">
+								Câu trả lời được gửi kèm tên của bạn.
+							</p>
 							<div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
 								<Button
 									type="button"
