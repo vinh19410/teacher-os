@@ -46,8 +46,13 @@ export interface MergeEnvironment extends ResolveLeadOrgDeps {
 export const MAX_TAKE_BACK_LOAD = 35_000;
 const CENTER_ROWS_PER_MOVED_ROW = 8;
 
-export const takeBackLoad = (movedRows: number, centerRows: number): number =>
-	movedRows + Math.ceil(centerRows / CENTER_ROWS_PER_MOVED_ROW);
+/**
+ * Một cách tính cho cả hai lần đo. Trước khi gộp, `handledRows` là mọi dòng sẽ được
+ * chuyển hoặc đi theo; lúc xem trước hoàn tác thì xem `takeBackLoadQueries`.
+ * `centerRows` là các dòng còn lại của trung tâm.
+ */
+export const takeBackLoad = (handledRows: number, centerRows: number): number =>
+	handledRows + Math.ceil(centerRows / CENTER_ROWS_PER_MOVED_ROW);
 
 const MINUTE_MS = 60_000;
 /** Lượt làm mở trong khoảng này được coi là đang có người làm. */
