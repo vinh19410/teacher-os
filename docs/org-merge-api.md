@@ -115,7 +115,9 @@ changes no data. It works in `to-verify` and `undo-to-verify`, so never before t
   which the teacher replaced a part. They stay private to the teacher, and the
   center gets a clean copy from the library. They are included in `privateTests`.
 - `report.cost.takeBackLoad` is the size of the take-back; `TOO_MANY_ROWS` says
-  that it would not fit into one batch.
+  that it would not fit into one batch. It is the number of rows that the batch
+  handles, each row once even when several of its cells change, plus one eighth of
+  the other rows of the center. Rows of a paired student count like all others.
 - `studentPairs` in the answer are profiles that look like the same person. A
   `required` pair must be approved. Send the approved pairs in a new dry-run.
 - `undo-check` with `report.state = "clean"` gives `check` (`checkId`,
@@ -129,10 +131,16 @@ changes no data. It works in `to-verify` and `undo-to-verify`, so never before t
   rows per list: students who study on both sides (with their classes), new
   students who will leave the center, and invoices that are not fully paid. Show
   them on the screen only. `report` has the counts and no names.
-- `report.takeBackLoad` of `undo-check` is the size of the take-back measured now;
-  the center and the teacher's own data grow after a merge. Above
-  `report.maxTakeBackLoad`, show `ORG_MERGE_LOAD_WARNING`. It is a warning only: a
-  batch that is too slow changes nothing.
+- `report.takeBackLoad` of `undo-check` is the size of the take-back measured now,
+  in the same unit; the center and the teacher's own data grow after a merge. Right
+  after a merge it is a little higher than in the preview, because the merge itself
+  adds rows, such as "read" marks of notifications. Later it also holds what the
+  preview cannot know: new rows that go home, rows of the center that point to
+  something that goes home, and the copies made for them. Rows of students who now
+  study only in the center count too: they stay, but the batch looks at each. New
+  vocabulary reviews of a paired student belong to the center's profile, stay there
+  and do not count. Above `report.maxTakeBackLoad`, show `ORG_MERGE_LOAD_WARNING`.
+  It is a warning only: a batch that is too slow changes nothing.
 - Both runs check again under the lock. `apply` compares the blockers, the
   approved pairs, the conditions about money and the row limit; new rows in a
   workspace that is in use do not stop it. `undo` also refuses with
