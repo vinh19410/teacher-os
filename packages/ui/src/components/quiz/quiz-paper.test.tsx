@@ -5060,4 +5060,87 @@ describe("QuizPaper — classify", () => {
 			}),
 		);
 	});
+
+	it("renders part 2 option bank on multi-part practice payload in both take and review modes without leaking to part 1 (#1350)", () => {
+		const questions = [
+			{ stem: "Statement 1", opts: null, pin: null, type: "tfng" },
+			{ stem: "Paragraph A", opts: null, pin: null, type: "headings" },
+			{ stem: "Paragraph B", opts: null, pin: null, type: "headings" },
+		];
+		const groups = [
+			{
+				id: "part-1",
+				type: "tfng",
+				instruction: "",
+				startIndex: 0,
+				count: 1,
+				optionBank: [],
+			},
+			{
+				id: "part-2",
+				type: "headings",
+				instruction: "",
+				startIndex: 1,
+				count: 2,
+				optionBank: ["History of bridges", "Modern design", "Future plans"],
+			},
+		];
+		const parts = buildQuizPartsFromGroups(questions, groups, "tfng", "");
+		const detail = baseDetail({
+			skill: "reading",
+			type: "tfng",
+			optionBank: [],
+			groups,
+		});
+
+		const takeHtml = renderToStaticMarkup(
+			<QuizPaper
+				detail={detail}
+				parts={parts}
+				answers={{ 1: "ii" }}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+				mode="take"
+			/>,
+		);
+		expect(takeHtml).toContain("Ngân hàng lựa chọn");
+		expect(takeHtml).toContain("History of bridges");
+		expect(takeHtml).toContain("Modern design");
+		expect(takeHtml).toContain("Future plans");
+		expect(takeHtml).toContain('value="iii"');
+		expect(takeHtml).not.toContain('value="iv"');
+		expect(takeHtml).not.toContain("Thiếu ngân hàng lựa chọn");
+
+		const reviewHtml = renderToStaticMarkup(
+			<QuizPaper
+				detail={detail}
+				parts={parts}
+				answers={{ 0: "TRUE", 1: "i", 2: "ii" }}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+				mode="review"
+				review={{
+					0: {
+						verdict: "correct",
+						key: "TRUE",
+						alts: "",
+						answer: "TRUE",
+						note: "",
+					},
+					1: { verdict: "correct", key: "i", alts: "", answer: "i", note: "" },
+					2: {
+						verdict: "correct",
+						key: "ii",
+						alts: "",
+						answer: "ii",
+						note: "",
+					},
+				}}
+			/>,
+		);
+		expect(reviewHtml).toContain("Ngân hàng lựa chọn");
+		expect(reviewHtml).toContain("History of bridges");
+		expect(reviewHtml).toContain("Future plans");
+		expect(reviewHtml).not.toContain("Thiếu ngân hàng lựa chọn");
+	});
 });

@@ -56,6 +56,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AttemptGradeCard } from "@/components/quiz/attempt-grade-card";
 import { AttemptReviewError } from "@/components/quiz/attempt-review-error";
 import { QuizRoutePending } from "@/components/quiz/quiz-route-pending";
+import { resolveAttemptDetailGroups } from "@/lib/attempt-detail-groups";
 import { cn } from "@/lib/cn";
 import { isHttpError, studentQueryClient } from "@/lib/query-client";
 import {
@@ -374,8 +375,12 @@ export function AttemptDetailScreen({
 	} = useQuizAudioStream(audioSource);
 
 	// Attempt detail đã mang type từng câu (server resolve fallback
-	// prompt.type); ưu tiên snapshot `attempt.groups` trước quiz chrome hiện tại.
-	const resolvedGroups = attempt.groups ?? quizQuery.data?.groups;
+	// prompt.type); ưu tiên snapshot `attempt.groups` trước quiz chrome hiện tại,
+	// và không fallback sang live `groups` khi server đã đóng băng `attempt.optionBank`.
+	const resolvedGroups = resolveAttemptDetailGroups(
+		attempt,
+		quizQuery.data?.groups,
+	);
 	const parts = useMemo(
 		() =>
 			buildQuizPartsFromGroups(
@@ -469,7 +474,7 @@ export function AttemptDetailScreen({
 		...quizQuery.data,
 		type: attempt.type ?? quizQuery.data.type,
 		optionBank: attempt.optionBank ?? quizQuery.data.optionBank ?? [],
-		groups: attempt.groups ?? quizQuery.data.groups,
+		groups: resolvedGroups,
 	};
 	const hasClassify = hasClassifyQuestion(attempt.questions, paperDetail.type);
 

@@ -54,9 +54,9 @@ import { syncLibraryTestsToOrg } from "../lib/library-test-sync";
 import { toQuizAttemptMedia } from "../lib/media-response";
 import {
 	applyOptionBankSnapshot,
-	buildFlattenedPracticeGroups,
 	buildPracticeOptionBankSnapshot,
-	parseStudentQuizGroups,
+	hasContiguousGroupCoverage,
+	resolvePracticeLiveGroups,
 } from "../lib/quiz-review";
 import { serveStudyPackAudio } from "../lib/study-pack-audio";
 import { parseWordBank } from "./snapshot";
@@ -405,26 +405,27 @@ function toPracticeQuizDetail(
 	};
 	const hasClassify = questions.some((q) => q.type === CLASSIFY_TYPE);
 	const liveOptionBank = parseQuizOptionBank(header?.optionBank ?? "[]");
-	const liveGroups =
-		loaded.parts.length === 1
-			? parseStudentQuizGroups(header?.groups)
-			: hasClassify
-				? buildFlattenedPracticeGroups(
-						loaded.parts,
-						parseQuizOptionBank,
-						parseQuizQuestions,
-						loaded.test.id,
-					)
-				: [];
+	const liveGroups = resolvePracticeLiveGroups(
+		loaded.parts,
+		parseQuizOptionBank,
+		parseQuizQuestions,
+		loaded.test.id,
+		{ skill: loaded.test.skill, hasClassify },
+	);
+	const alignedLiveGroups =
+		attempt &&
+		!attempt.optionBankSnapshot &&
+		!hasContiguousGroupCoverage(liveGroups, questions.length)
+			? []
+			: liveGroups;
 	const resolvedBanks = attempt
 		? applyOptionBankSnapshot(
 				liveOptionBank,
-				liveGroups,
+				alignedLiveGroups,
 				attempt.optionBankSnapshot,
 			)
 		: { optionBank: liveOptionBank, groups: liveGroups };
-	const groups =
-		loaded.parts.length === 1 || hasClassify ? resolvedBanks.groups : [];
+	const groups = resolvedBanks.groups;
 	const timeLimitSeconds = normalizeTimeLimitSeconds(
 		loaded.test.timeLimitSeconds,
 	);
@@ -947,6 +948,7 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 			parseQuizOptionBank,
 			parseQuizQuestions,
 			testId,
+			loaded.test.skill,
 		);
 		const mergedQuestions = buildMergedQuestions(loaded.parts, testId);
 		// Giáo viên có thể đổi part giữa lúc đọc và lúc ghi: chỉ tạo lượt làm khi

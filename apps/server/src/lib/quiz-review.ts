@@ -1,5 +1,6 @@
 import {
 	type AssignmentQuestion,
+	answerKindByType,
 	type QuizAttemptItem,
 	type QuizVerdict,
 	type StudentQuizGroup,
@@ -20,6 +21,7 @@ import {
 } from "@teacher-os/api/lib/grade-quiz";
 import { inferQuestionTypes } from "@teacher-os/api/lib/infer-question-types";
 import { quizStemText } from "@teacher-os/api/lib/quiz-stem";
+import { libraryOptionBankKindFor } from "@teacher-os/api/library-contracts";
 import { htmlToPlainText } from "@teacher-os/api/rich-text";
 import type { ResolvedExplanationQuestion } from "./quiz-explanation/service";
 
@@ -36,7 +38,7 @@ export function parseStudentQuizGroups(
 	}
 }
 
-function hasContiguousGroupCoverage(
+export function hasContiguousGroupCoverage(
 	groups: readonly StudentQuizGroup[],
 	questionCount: number,
 ): boolean {
@@ -89,6 +91,66 @@ export interface PracticePartSnapshotSource {
 	};
 }
 
+const STUDENT_GROUP_MAX_COUNT = 40;
+
+function pushChunkedSyntheticGroup(
+	out: StudentQuizGroup[],
+	baseId: string,
+	type: string,
+	startIndex: number,
+	count: number,
+	optionBank: readonly string[],
+): void {
+	if (count <= STUDENT_GROUP_MAX_COUNT) {
+		out.push({
+			id: baseId,
+			type,
+			instruction: "",
+			startIndex,
+			count,
+			optionBank: [...optionBank],
+		});
+		return;
+	}
+	let cursor = 0;
+	let chunkIdx = 0;
+	while (cursor < count) {
+		const size = Math.min(STUDENT_GROUP_MAX_COUNT, count - cursor);
+		chunkIdx += 1;
+		out.push({
+			id: `${baseId}-c${chunkIdx}`,
+			type,
+			instruction: "",
+			startIndex: startIndex + cursor,
+			count: size,
+			optionBank: [...optionBank],
+		});
+		cursor += size;
+	}
+}
+
+function isRequiredClusterBankType(type: string, skill?: string): boolean {
+	if (skill) {
+		return libraryOptionBankKindFor(skill, type, [], []) !== undefined;
+	}
+	return (
+		type !== "mcq_many" &&
+		(answerKindByType[type] === "letter" || answerKindByType[type] === "roman")
+	);
+}
+
+function isOptionalClusterBankType(
+	type: string,
+	partBank: readonly string[],
+	skill?: string,
+): boolean {
+	if (partBank.length === 0) return false;
+	if (skill) {
+		return libraryOptionBankKindFor(skill, type, [], partBank) !== undefined;
+	}
+	return type === "summary" || type === "flow";
+}
+
 /**
  * Flattens all parts of a multi-part practice test into contiguous
  * `StudentQuizGroup` entries with accurate global `startIndex` offsets.
@@ -98,6 +160,7 @@ export function buildFlattenedPracticeGroups(
 	parseOptionBankFn: (raw: string) => string[],
 	parseQuestionsFn: (raw: string, rowId: string) => AssignmentQuestion[],
 	testId: string,
+	skill?: string,
 ): StudentQuizGroup[] {
 	const flattened: StudentQuizGroup[] = [];
 	let offset = 0;
@@ -118,18 +181,123 @@ export function buildFlattenedPracticeGroups(
 				});
 			}
 		} else if (partQuestions.length > 0) {
-			flattened.push({
-				id: `part-${partIndex + 1}`,
-				type: row.prompt.type,
-				instruction: "",
-				startIndex: offset,
-				count: partQuestions.length,
-				optionBank: [...partBank],
-			});
+			const effectiveTypes = inferQuestionTypes(partQuestions, row.prompt.type);
+			const clusters: Array<{
+				type: string;
+				startIndex: number;
+				count: number;
+			}> = [];
+			for (let i = 0; i < partQuestions.length; i += 1) {
+				const type = effectiveTypes[i] ?? row.prompt.type;
+				const prev = clusters[clusters.length - 1];
+				if (prev && prev.type === type) {
+					prev.count += 1;
+				} else {
+					clusters.push({ type, startIndex: i, count: 1 });
+				}
+			}
+
+			if (clusters.length === 1 && clusters[0]) {
+				pushChunkedSyntheticGroup(
+					flattened,
+					`part-${partIndex + 1}`,
+					clusters[0].type,
+					offset,
+					partQuestions.length,
+					partBank,
+				);
+			} else if (partBank.length === 0) {
+				for (const [clusterIndex, cluster] of clusters.entries()) {
+					pushChunkedSyntheticGroup(
+						flattened,
+						`part-${partIndex + 1}-g${clusterIndex + 1}`,
+						cluster.type,
+						offset + cluster.startIndex,
+						cluster.count,
+						[],
+					);
+				}
+			} else {
+				const requiredSet = new Set<number>();
+				const optionalSet = new Set<number>();
+				for (const [clusterIndex, cluster] of clusters.entries()) {
+					if (isRequiredClusterBankType(cluster.type, skill)) {
+						requiredSet.add(clusterIndex);
+					} else if (isOptionalClusterBankType(cluster.type, partBank, skill)) {
+						optionalSet.add(clusterIndex);
+					}
+				}
+				const targetSet =
+					requiredSet.size > 0
+						? requiredSet
+						: optionalSet.size > 0
+							? optionalSet
+							: null;
+				if (targetSet === null) {
+					pushChunkedSyntheticGroup(
+						flattened,
+						`part-${partIndex + 1}`,
+						row.prompt.type,
+						offset,
+						partQuestions.length,
+						partBank,
+					);
+				} else {
+					for (const [clusterIndex, cluster] of clusters.entries()) {
+						pushChunkedSyntheticGroup(
+							flattened,
+							`part-${partIndex + 1}-g${clusterIndex + 1}`,
+							cluster.type,
+							offset + cluster.startIndex,
+							cluster.count,
+							targetSet.has(clusterIndex) ? partBank : [],
+						);
+					}
+				}
+			}
 		}
 		offset += partQuestions.length;
 	}
 	return flattened;
+}
+
+/**
+ * Resolves live `StudentQuizGroup[]` for a practice test (single-part or
+ * multi-part). Plain multi-part tests without valid structured groups, option
+ * banks, or classify return `[]` to preserve legacy grouping behavior.
+ */
+export function resolvePracticeLiveGroups(
+	parts: readonly PracticePartSnapshotSource[],
+	parseOptionBankFn: (raw: string) => string[],
+	parseQuestionsFn: (raw: string, rowId: string) => AssignmentQuestion[],
+	testId: string,
+	options?: { skill?: string; hasClassify?: boolean },
+): StudentQuizGroup[] {
+	if (parts.length === 0) return [];
+	if (parts.length === 1) {
+		return parseStudentQuizGroups(parts[0]?.prompt.groups);
+	}
+	const hasValidStructuredGroups = parts.some((row) => {
+		const qs = parseQuestionsFn(row.prompt.questions, `${testId}:${row.part}`);
+		const gs = parseStudentQuizGroups(row.prompt.groups);
+		return hasContiguousGroupCoverage(gs, qs.length);
+	});
+	const hasAnyOptionBank = parts.some(
+		(row) => parseOptionBankFn(row.prompt.optionBank).length > 0,
+	);
+	const hasClassify =
+		Boolean(options?.hasClassify) ||
+		parts.some((row) => row.prompt.type === CLASSIFY_TYPE);
+	if (!hasValidStructuredGroups && !hasAnyOptionBank && !hasClassify) {
+		return [];
+	}
+	return buildFlattenedPracticeGroups(
+		parts,
+		parseOptionBankFn,
+		parseQuestionsFn,
+		testId,
+		options?.skill,
+	);
 }
 
 /**
@@ -141,6 +309,7 @@ export function buildPracticeOptionBankSnapshot(
 	parseOptionBankFn: (raw: string) => string[],
 	parseQuestionsFn: (raw: string, rowId: string) => AssignmentQuestion[],
 	testId: string,
+	skill?: string,
 ): string | null {
 	if (parts.length === 0) return null;
 	if (parts.length === 1) {
@@ -159,6 +328,7 @@ export function buildPracticeOptionBankSnapshot(
 		parseOptionBankFn,
 		parseQuestionsFn,
 		testId,
+		skill,
 	);
 	return buildPromptOptionBankSnapshot(part0Bank, flattenedGroups);
 }
@@ -170,7 +340,7 @@ function mergeSnapshotGroup(
 ): StudentQuizGroup {
 	const live =
 		liveById.get(snapGroup.id) ?? liveByStartIndex.get(snapGroup.startIndex);
-	if (live) {
+	if (live && live.type === snapGroup.type && live.count === snapGroup.count) {
 		return {
 			...live,
 			id: snapGroup.id,
@@ -212,10 +382,7 @@ export function applyOptionBankSnapshot(
 	if (!snapshot.groups) {
 		return {
 			optionBank: [...snapshot.optionBank],
-			groups: liveGroups.map((group) => ({
-				...group,
-				optionBank: [...group.optionBank],
-			})),
+			groups: [],
 		};
 	}
 	const liveById = new Map(liveGroups.map((group) => [group.id, group]));
@@ -237,12 +404,20 @@ export function createOptionBankResolver(resolved: {
 		"startIndex" | "count" | "optionBank"
 	>[];
 }): (qIndex: number) => readonly string[] {
+	const isolateGroupBank =
+		resolved.groups.length > 1 ||
+		resolved.groups.some((g) => g.optionBank.length > 0);
 	return (qIndex: number) => {
 		const group = resolved.groups.find(
 			(g) => qIndex >= g.startIndex && qIndex < g.startIndex + g.count,
 		);
-		if (group && group.optionBank.length > 0) {
-			return group.optionBank;
+		if (group) {
+			if (group.optionBank.length > 0) {
+				return group.optionBank;
+			}
+			if (isolateGroupBank) {
+				return [];
+			}
 		}
 		return resolved.optionBank;
 	};
