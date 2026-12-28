@@ -31,6 +31,7 @@ import {
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { fmtDue, fmtWhen } from "@/components/assignments/assignment-status";
 import { StatusTag } from "@/components/assignments/status-tag";
 import { AiDraftPanel } from "@/components/grading/ai-draft-panel";
@@ -49,6 +50,7 @@ import { SectionLabel } from "@/components/ui/section-label";
 import { clearGradingBackup } from "@/hooks/use-grading-auto-save";
 import { AI_ENABLED } from "@/lib/features";
 import { isHttpError } from "@/lib/kernel-load-state";
+import { isNetworkError, NETWORK_ERROR_MESSAGE } from "@/lib/network-error";
 import { reauth } from "@/lib/reauth";
 import { remindersBaseQueryKey } from "@/lib/repos/dashboard-reminders";
 import {
@@ -69,6 +71,7 @@ import {
 	uploadGradingFeedbackAudio,
 } from "@/lib/repos/grading";
 import { kernelQueryKey } from "@/lib/repos/kernel";
+import { isWriteLockedError } from "@/lib/write-lock";
 
 export type GradingReturnSource =
 	| "grading"
@@ -644,7 +647,16 @@ function GradingRoute() {
 			on401Reauth(loadError);
 			if (isVersionConflict(loadError)) {
 				setConflictOpen(true);
+				return;
 			}
+			if (isHttpError(loadError) && loadError.status === 401) return;
+			// Lúc bị khóa ghi thì lời báo chung đã hiện và nói đúng lý do.
+			if (isWriteLockedError(loadError)) return;
+			toast.error(
+				isNetworkError(loadError)
+					? NETWORK_ERROR_MESSAGE
+					: "Chưa yêu cầu AI chấm lại được. Vui lòng thử lại.",
+			);
 		},
 	});
 
@@ -784,8 +796,11 @@ function GradingRoute() {
 		);
 	}
 
-	const saveError =
-		mutation.error instanceof Error ? mutation.error.message : null;
+	const saveError = isNetworkError(mutation.error)
+		? NETWORK_ERROR_MESSAGE
+		: mutation.error instanceof Error
+			? mutation.error.message
+			: null;
 	const saveErrorCode = isHttpError(mutation.error)
 		? (mutation.error.code ?? mutation.error.reason)
 		: undefined;
@@ -862,9 +877,11 @@ function GradingRoute() {
 				: effectiveDraftError.status === 403
 					? "Bạn không có quyền lưu bản nháp bài này."
 					: "Không lưu được bản nháp. Thử lại."
-			: effectiveDraftError instanceof Error
-				? effectiveDraftError.message
-				: "Không lưu được bản nháp. Thử lại."
+			: isNetworkError(effectiveDraftError)
+				? NETWORK_ERROR_MESSAGE
+				: effectiveDraftError instanceof Error
+					? effectiveDraftError.message
+					: "Không lưu được bản nháp. Thử lại."
 		: null;
 
 	/** Map lỗi annotation thành message thân thiện rồi ném lại — component

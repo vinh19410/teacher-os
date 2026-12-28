@@ -14,6 +14,7 @@ Quy ước khi cập nhật:
 ## 2026-12-28
 
 ### Fixed
+- **Nút bấm lúc mất mạng (`apps/web`, `apps/admin`):** thao tác như xóa mẫu tin nhắn, gửi báo cáo tuần, mời học viên hay gửi điểm giờ báo lỗi ngay khi mất mạng. Khi có mạng lại, trình duyệt không tự gửi thao tác cũ; muốn làm tiếp thì bấm lại. Tạo link thu tiền mới, đánh dấu tất cả đã đọc và yêu cầu AI chấm lại giờ cũng báo khi máy chủ từ chối, trước đây không hiện gì. Tự lưu nháp khi chấm bài giữ nguyên. (#1380)
 - **Bảng danh sách bộ đề thư viện (`apps/admin`):** bọc vùng cuộn ngang `TestTable` bằng `relative` để nhãn ẩn `Thao tác` (`sr-only`) không còn kéo tràn ngang toàn trang ở viewport ≤ 768px (`768×1024`, `375×812`, `320×568`). (#848)
 - **Điểm danh cả ca lớp đông (`apps/server`):** lưu điểm danh cả ca và hoàn tác trạng thái vắng dời buổi cho lớp từ ~75–150 học viên không còn báo lỗi 500 trên Cloudflare D1; vẫn giữ nguyên tính nguyên tử và bảo vệ ghi đồng thời. (#1127)
 - **Ca học khuya qua nửa đêm (`apps/server`, `apps/student`, `packages/api`):** buổi bắt đầu trước 00:00 mà chưa hết giờ vẫn là Buổi tới và vẫn có nút Vào lớp (Zoom) trên Trang chủ, thẻ lớp, trang lớp và Lịch học. Hết giờ thì Trang chủ và Lịch học đang mở tự chuyển sang buổi kế tiếp. (#841)

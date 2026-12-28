@@ -2,12 +2,14 @@ import { env } from "@teacher-os/env/web";
 // Cùng một cơ chế resolve server URL với auth-client (export từ đó để hai
 // module không drift).
 import { getServerUrl } from "@/lib/auth-client";
+import { NetworkError } from "@/lib/network-error";
 import { HttpError } from "@/lib/query-client";
 
 /**
  * Fetch JSON tới API server (cookie session, `credentials: include`).
  * Response không ok → ném `HttpError` với status và `code` trong body
  * (requireAdmin trả `{ error, code }` — dùng cho mapping guard admin).
+ * Không tới được máy chủ → ném `NetworkError`.
  */
 export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
 	const base = getServerUrl(env.VITE_SERVER_URL);
@@ -18,6 +20,8 @@ export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
 			accept: "application/json",
 			...(init?.headers ?? {}),
 		},
+	}).catch((error: unknown) => {
+		throw error instanceof TypeError ? new NetworkError(error) : error;
 	});
 	if (!res.ok) {
 		let code: string | undefined;

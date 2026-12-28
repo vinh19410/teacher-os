@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { onlineManager } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const signOutMock = vi.fn().mockResolvedValue({ data: null, error: null });
@@ -221,5 +222,29 @@ describe("admin reauth", () => {
 			"assign:/login?returnUrl=%2Fplatform%2Flibrary%2Fpacks",
 		]);
 		clearSpy.mockRestore();
+	});
+});
+
+describe("admin writes made offline", () => {
+	it("fail at once and are never sent on reconnect", async () => {
+		const { createAdminQueryClient } = await import("@/lib/query-client");
+		const client = createAdminQueryClient();
+		client.mount();
+		const send = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+		const mutation = client.getMutationCache().build(client, {
+			mutationFn: send,
+		});
+		try {
+			onlineManager.setOnline(false);
+			void mutation.execute(undefined).catch(() => undefined);
+			await vi.waitFor(() => expect(mutation.state.status).toBe("error"));
+			expect(send).toHaveBeenCalledTimes(1);
+			onlineManager.setOnline(true);
+			await new Promise((done) => setTimeout(done, 20));
+			expect(send).toHaveBeenCalledTimes(1);
+		} finally {
+			onlineManager.setOnline(true);
+			client.unmount();
+		}
 	});
 });

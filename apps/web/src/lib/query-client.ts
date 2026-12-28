@@ -61,6 +61,9 @@ export function createKernelQueryClient(): QueryClient {
 				// Offline attempts must RUN and fail like plain fetch did.
 				networkMode: "offlineFirst",
 			},
+			// Mất mạng thì lượt ghi lỗi ngay. Mặc định của thư viện là chờ có mạng rồi tự
+			// gửi, trong khi người bấm có thể đã bỏ ý định hoặc làm cách khác.
+			mutations: { networkMode: "always" },
 		},
 		queryCache: new QueryCache({
 			onError: handleQueryOrMutationError,

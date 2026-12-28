@@ -7,9 +7,12 @@ import {
 	teacherNotificationReadAllResponseSchema,
 	teacherNotificationReadResponseSchema,
 } from "@teacher-os/api/contracts";
+import { toast } from "sonner";
 import { HttpError, isHttpError } from "@/lib/kernel-load-state";
+import { isNetworkError, NETWORK_ERROR_MESSAGE } from "@/lib/network-error";
 import { splitPortalPath } from "@/lib/portal";
 import { reauth } from "@/lib/reauth";
+import { isWriteLockedError } from "@/lib/write-lock";
 import { getApiBaseUrl } from "./api-base-url";
 
 export const teacherNotificationsQueryKey = ["teacher-notifications"] as const;
@@ -189,7 +192,15 @@ export function useMarkAllTeacherNotificationsRead() {
 		onError: (error) => {
 			if (isHttpError(error) && error.status === 401) {
 				reauth();
+				return;
 			}
+			// Lúc bị khóa ghi thì lời báo chung đã hiện và nói đúng lý do.
+			if (isWriteLockedError(error)) return;
+			toast.error(
+				isNetworkError(error)
+					? NETWORK_ERROR_MESSAGE
+					: "Chưa đánh dấu đã đọc được. Vui lòng thử lại.",
+			);
 		},
 	});
 }

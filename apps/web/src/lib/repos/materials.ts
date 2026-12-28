@@ -36,6 +36,7 @@ import {
 } from "@teacher-os/auth/role";
 import { isPreviewableContentType } from "@teacher-os/ui/components/document-preview/inline-document-preview";
 import { HttpError } from "@/lib/kernel-load-state";
+import { NETWORK_ERROR_MESSAGE } from "@/lib/network-error";
 import { reauth } from "@/lib/reauth";
 import { useViewerRole } from "@/lib/viewer-role";
 import { getApiBaseUrl } from "./api-base-url";
@@ -155,7 +156,7 @@ export function formatBytes(bytes: number): string {
  */
 export function materialErrorMessage(error: unknown): string {
 	if (!(error instanceof HttpError)) {
-		return "Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.";
+		return NETWORK_ERROR_MESSAGE;
 	}
 	const code = isMaterialRequestError(error) ? error.materialCode : null;
 	switch (code) {

@@ -9,6 +9,7 @@ import {
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { isNetworkError, NETWORK_ERROR_MESSAGE } from "@/lib/network-error";
 import {
 	useResendInvitation,
 	useResendStudentInvite,
@@ -31,6 +32,7 @@ function extractErrorDetails(err: unknown): {
 	message: string;
 	retryAfterSeconds?: number;
 } {
+	if (isNetworkError(err)) return { message: NETWORK_ERROR_MESSAGE };
 	if (err && typeof err === "object") {
 		const isClassPaused =
 			"code" in err && err.code === CLASS_ERROR_CODES.CLASS_PAUSED;
