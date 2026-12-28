@@ -6,6 +6,7 @@ import type {
 } from "@teacher-os/api/contracts";
 import { ZOOM_JOIN_ERROR_CODES } from "@teacher-os/api/zoom-window";
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
@@ -242,6 +243,58 @@ describe("StudentScheduleView component", () => {
 		// Buổi quá khứ 01/11 và 02/11 KHÔNG xuất hiện ở tab Sắp tới
 		expect(screen.queryByTestId("session-row-les-past-1")).toBeNull();
 		expect(screen.queryByTestId("session-row-les-past-absent")).toBeNull();
+	});
+
+	it("giữ ca khuya từ hôm qua là buổi kế tiếp, rồi tự chuyển sang buổi sau khi hết giờ", () => {
+		vi.useFakeTimers();
+		try {
+			vi.setSystemTime(new Date("2026-11-04T00:10:00+07:00"));
+			const base = {
+				classId: "cls-1",
+				className: "IELTS 6.5A",
+				status: "upcoming" as const,
+				dur: 60,
+			};
+			render(
+				<StudentScheduleView
+					classes={MOCK_CLASSES}
+					lessons={[
+						{
+							...base,
+							id: "late",
+							date: "2026-11-03",
+							day: 2,
+							time: "23:30",
+							topic: "Ca khuya",
+						},
+						{
+							...base,
+							id: "tonight",
+							date: "2026-11-04",
+							day: 3,
+							time: "20:00",
+							topic: "Tối nay",
+						},
+					]}
+				/>,
+			);
+			expect(screen.getByTestId("session-row-late").textContent).toContain(
+				"Buổi kế tiếp",
+			);
+			expect(
+				screen.getByTestId("session-row-tonight").textContent,
+			).not.toContain("Buổi kế tiếp");
+
+			act(() => {
+				vi.advanceTimersByTime(21 * 60_000);
+			});
+			expect(screen.queryByTestId("session-row-late")).toBeNull();
+			expect(screen.getByTestId("session-row-tonight").textContent).toContain(
+				"Buổi kế tiếp",
+			);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("3. Chuyển sang tab 'Đã học' hiển thị các buổi trong quá khứ", () => {

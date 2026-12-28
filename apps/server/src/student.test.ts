@@ -2122,6 +2122,163 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 				topic: "Ranh giới",
 			});
 		});
+
+		describe("session running past midnight (VN)", () => {
+			const loadAt = (classId: string, iso: string) =>
+				loadNextSession(libsql, "org-1", classId, new Date(iso));
+
+			const RUNNING = {
+				date: "2099-03-10",
+				time: "23:30",
+				dur: 60,
+				topic: "Ca khuya",
+				hasZoom: true,
+			};
+			const TONIGHT = {
+				date: "2099-03-11",
+				time: "20:00",
+				dur: 60,
+				topic: "Tối hôm sau",
+			};
+
+			beforeAll(async () => {
+				for (const id of [
+					"overnight",
+					"overnight-legacy",
+					"overnight-off",
+					"overnight-attended",
+				]) {
+					await libsql.insert(schema.classTable).values({
+						id: `class-${id}`,
+						orgId: "org-1",
+						name: `IELTS ${id}`,
+						level: "IELTS 5.0–6.0",
+						mode: "Online",
+						schedule: "T3 23:30–00:30",
+						sessionsDone: 0,
+						sessionsTotal: 20,
+						status: "active",
+					});
+					await libsql.insert(schema.enrollment).values({
+						id: `enr-${id}`,
+						orgId: "org-1",
+						classId: `class-${id}`,
+						studentId: "student-1",
+						status: "active",
+					});
+				}
+				const base = { orgId: "org-1", status: "upcoming", dur: 60 };
+				await libsql.insert(schema.lesson).values([
+					{
+						...base,
+						id: "ls-overnight-running",
+						classId: "class-overnight",
+						enrollmentId: "enr-overnight",
+						day: 2,
+						date: "2099-03-10",
+						time: "23:30",
+						topic: "Ca khuya",
+						zoom: "https://zoom.us/j/841",
+					},
+					{
+						...base,
+						id: "ls-overnight-tonight",
+						classId: "class-overnight",
+						enrollmentId: "enr-overnight",
+						day: 3,
+						date: "2099-03-11",
+						time: "20:00",
+						topic: "Tối hôm sau",
+					},
+					{
+						...base,
+						id: "ls-overnight-legacy-yesterday",
+						classId: "class-overnight-legacy",
+						enrollmentId: "enr-overnight-legacy",
+						day: 2,
+						date: "2099-03-10",
+						time: "11pm",
+						topic: "Giờ lệch format hôm qua",
+					},
+					{
+						...base,
+						id: "ls-overnight-legacy-tonight",
+						classId: "class-overnight-legacy",
+						enrollmentId: "enr-overnight-legacy",
+						day: 3,
+						date: "2099-03-11",
+						time: "20:00",
+						topic: "Tối hôm sau",
+					},
+					...(["cancelled", "holiday"] as const).map((status) => ({
+						...base,
+						id: `ls-overnight-off-${status}`,
+						classId: "class-overnight-off",
+						enrollmentId: "enr-overnight-off",
+						day: 2,
+						date: "2099-03-10",
+						time: "23:30",
+						status,
+						topic: "Buổi không diễn ra",
+					})),
+					{
+						...base,
+						id: "ls-overnight-off-tonight",
+						classId: "class-overnight-off",
+						enrollmentId: "enr-overnight-off",
+						day: 3,
+						date: "2099-03-11",
+						time: "20:00",
+						topic: "Tối hôm sau",
+					},
+					{
+						...base,
+						id: "ls-overnight-attended",
+						classId: "class-overnight-attended",
+						enrollmentId: "enr-overnight-attended",
+						day: 2,
+						date: "2099-03-10",
+						time: "23:30",
+						status: "completed",
+						topic: "Đã điểm danh giữa buổi",
+					},
+				]);
+			});
+
+			test.each(["2099-03-11T00:00:00+07:00", "2099-03-11T00:29:59+07:00"])(
+				"keeps yesterday's session, with its Zoom flag, while it is running at %s",
+				async (now) => {
+					expect(await loadAt("class-overnight", now)).toEqual(RUNNING);
+				},
+			);
+
+			test("moves on to today's session at the exact end time", async () => {
+				expect(
+					await loadAt("class-overnight", "2099-03-11T00:30:00+07:00"),
+				).toEqual(TONIGHT);
+			});
+
+			test("yesterday's session with a malformed time does not hide today's", async () => {
+				expect(
+					await loadAt("class-overnight-legacy", "2099-03-11T00:10:00+07:00"),
+				).toEqual(TONIGHT);
+			});
+
+			test("yesterday's cancelled or holiday session does not hide today's", async () => {
+				expect(
+					await loadAt("class-overnight-off", "2099-03-11T00:10:00+07:00"),
+				).toEqual(TONIGHT);
+			});
+
+			test("a session marked completed before it ends stays until its end time", async () => {
+				expect(
+					await loadAt("class-overnight-attended", "2099-03-11T00:10:00+07:00"),
+				).toMatchObject({ date: "2099-03-10", time: "23:30" });
+				expect(
+					await loadAt("class-overnight-attended", "2099-03-11T00:30:00+07:00"),
+				).toBeNull();
+			});
+		});
 	});
 
 	describe("manual student creation & instant activation (#508)", () => {

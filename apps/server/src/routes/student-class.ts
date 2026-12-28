@@ -22,6 +22,8 @@ import { formatSchedule } from "@teacher-os/api/format-schedule";
 import { communicationOverallScore } from "@teacher-os/api/lib/ielts-band";
 import { isSafeMaterialUrl } from "@teacher-os/api/material-contracts";
 import {
+	addDaysISO,
+	isRunningPastMidnight,
 	vietnamSessionEndMs,
 	vietnamTodayISO,
 } from "@teacher-os/api/vietnam-date";
@@ -157,6 +159,9 @@ export { isValidZoomJoinUrl };
  * (#395, đồng bộ `isLessonEnded` client #393 — predicate thuần thời gian,
  * không lọc `status`). Lớp legacy (`date` null) không có Buổi tới.
  *
+ * Ca khuya bắt đầu hôm qua mà chưa hết giờ vẫn là Buổi tới. Riêng buổi hôm
+ * qua đã huỷ/nghỉ lễ thì bỏ qua, vì giữ lại chỉ che buổi của hôm nay.
+ *
  * Không bao giờ trả raw `joinUrl` — chỉ gắn `hasZoom: true` và `dur` để client
  * gọi endpoint `/zoom-join` kiểm tra khung giờ ở server.
  */
@@ -185,13 +190,21 @@ export async function loadNextSession(
 				eq(lesson.classId, classId),
 				...(enrollmentId ? [eq(lesson.enrollmentId, enrollmentId)] : []),
 				isNotNull(lesson.date),
-				gte(lesson.date, todayISO),
+				gte(lesson.date, addDaysISO(todayISO, -1)),
 			),
 		)
 		.orderBy(asc(lesson.date), asc(lesson.day), asc(lesson.time));
 	for (const row of rows) {
 		if (row.date == null) continue;
 		if (row.status === "absent" && row.attendance === "excused_shift") {
+			continue;
+		}
+		if (
+			row.date < todayISO &&
+			(row.status === "cancelled" ||
+				row.status === "holiday" ||
+				!isRunningPastMidnight({ ...row, date: row.date }, now))
+		) {
 			continue;
 		}
 		const end = vietnamSessionEndMs(row.date, row.time, row.dur);
