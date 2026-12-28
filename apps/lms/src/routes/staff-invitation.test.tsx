@@ -467,6 +467,32 @@ describe("/staff-invitation", () => {
 		);
 	});
 
+	it("moves focus to the heading when the button is pressed as soon as it appears", async () => {
+		signIn();
+		replies.lookup = [
+			found("email_unverified", CODES.EMAIL_UNVERIFIED),
+			found("ready"),
+		];
+		// Bấm ngay khi nút vừa được vẽ, trước khi React chạy các effect còn chờ.
+		const observer = new MutationObserver(() => {
+			const verified = screen.queryByRole("button", {
+				name: "Tôi đã xác minh",
+			});
+			if (!verified) return;
+			observer.disconnect();
+			verified.focus();
+			verified.click();
+		});
+		observer.observe(document.body, { childList: true, subtree: true });
+		openLink();
+		await screen.findByRole("button", { name: "Nhận lời mời" });
+		await waitFor(() =>
+			expect(document.activeElement).toBe(
+				screen.getByRole("heading", { level: 1 }),
+			),
+		);
+	});
+
 	it("announces an automatic recheck without moving focus, even after a press", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		signIn();
