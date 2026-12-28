@@ -81,6 +81,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node packages/infra/scripts/detach-legacy-worker-domains.ts --stage prod
       - name: Deploy to Cloudflare (stage prod)
+        id: deploy
+        # Below the job limit: a job timeout would skip the readiness check.
+        timeout-minutes: 15
         working-directory: packages/infra
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -139,6 +142,23 @@ jobs:
         # --yes auto-approves the plan: without it Alchemy exits code 0 in a
         # non-interactive terminal WITHOUT applying anything ("Non-interactive
         # terminal detected"), which made a no-op deploy look green.
+      - name: Check API readiness after a failed deploy (/readyz)
+        if: ${{ failure() && steps.deploy.outcome == 'failure' && !inputs.dry_run }}
+        timeout-minutes: 3
+        # The smoke checks below are skipped once the deploy fails, so this is the
+        # only signal on whether the API still serves. The run stays red either way.
+        run: |
+          for attempt in 1 2 3; do
+            status=$(curl -sS --max-time 30 -o /tmp/readyz.json -w '%{http_code}' "$API_READY_URL" || true)
+            if [ "$status" = "200" ] && grep -q '"ok":true' /tmp/readyz.json; then
+              echo "::notice::/readyz is OK after the failed deploy: the running API matches the database schema. It does not show which versions are live; read the deploy log for 'updated' lines."
+              exit 0
+            fi
+            echo "attempt $attempt: HTTP $status"
+            [ "$attempt" = "3" ] || sleep 10
+          done
+          echo "::error::/readyz fails after the failed deploy: the API is not serving. See 'Rollback code' in docs/production-release-runbook.md"
+          exit 1
       - name: Smoke check API readiness (/readyz)
         if: ${{ !inputs.dry_run }}
         # First deploy of a custom domain may wait on DNS/cert provisioning;

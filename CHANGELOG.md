@@ -16,6 +16,9 @@ Quy ước khi cập nhật:
 ### Fixed
 - **Phần tóm tắt che form khi soạn bộ đề (`apps/web`):** trên tablet và điện thoại, phần tóm tắt «Bộ đề» giờ cuộn theo trang nên không còn đè lên các ô nhập. Trên máy tính phần này vẫn được ghim như trước. (#1379)
 
+### CI/Infra
+- **Deploy (`packages/infra`, `deploy.yml`, `deploy-staging.yml`):** cập nhật cơ sở dữ liệu lỗi thì bản đang chạy được giữ nguyên, không còn cảnh mã mới chạy với cơ sở dữ liệu cũ. Deploy lỗi vẫn kiểm tra API còn phục vụ hay không, và staging có chế độ diễn tập tình huống này. (#1366)
+
 ## 2026-12-27
 
 ### Added
