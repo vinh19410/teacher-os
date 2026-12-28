@@ -11,6 +11,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-28
+
+### Fixed
+- **Phần tóm tắt che form khi soạn bộ đề (`apps/web`):** trên tablet và điện thoại, phần tóm tắt «Bộ đề» giờ cuộn theo trang nên không còn đè lên các ô nhập. Trên máy tính phần này vẫn được ghim như trước. (#1379)
+
 ## 2026-12-27
 
 ### Added
