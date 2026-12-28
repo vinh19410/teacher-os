@@ -7,12 +7,14 @@ import {
 	QuizReadingSplitLayout,
 } from "@teacher-os/ui/components/quiz/quiz-reading-layout";
 import { buttonVariants } from "@teacher-os/ui/components/web-kit/button";
+import { resolveQuizPaperInline } from "@teacher-os/ui/lib/quiz-paper-inline";
 import type { ReadingAnnotation } from "@teacher-os/ui/lib/reading-annotations";
 import { shouldShowReadingIllustration } from "@teacher-os/ui/lib/study-pack-images";
 import { X } from "lucide-react";
 import {
 	type KeyboardEvent as ReactKeyboardEvent,
 	useEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
@@ -93,8 +95,12 @@ export function TestPreviewOverlay({
 	}, [triggerRef]);
 
 	const tab = tabs.find((entry) => entry.part === currentPart) ?? tabs[0];
+	const view = tab?.view ?? null;
+	const inlineResult = useMemo(
+		() => (view ? resolveQuizPaperInline(view.detail, view.parts) : null),
+		[view],
+	);
 	if (!tab) return null;
-	const view = tab.view;
 	const answers = answersByTab[tab.part] ?? {};
 	const hasClassify =
 		view !== null &&
@@ -141,12 +147,40 @@ export function TestPreviewOverlay({
 			);
 		}
 	}
-	const flaggedGroups = (view?.unsupportedGroupFlags ?? []).map(
-		({ groupLabel, flags }) =>
-			`«${groupLabel}» học viên hiện chưa thấy hiệu ứng: ${flags
-				.map((flag) => FLAG_LABELS[flag] ?? flag)
-				.join(", ")}.`,
-	);
+	const partsById = new Map((view?.parts ?? []).map((part) => [part.id, part]));
+	const flaggedGroups: string[] = [];
+	for (const { partId, groupLabel, flags } of view?.unsupportedGroupFlags ??
+		[]) {
+		const remainingFlags: string[] = [];
+		for (const flag of flags) {
+			if (flag !== "answersInline") {
+				remainingFlags.push(flag);
+				continue;
+			}
+			const part = partsById.get(partId);
+			const total = part?.questions.length ?? 0;
+			const boundCount =
+				inlineResult?.parsedInlineByPartId.get(partId)?.boundQuestionQs.size ??
+				0;
+			if (total === 0 || boundCount === 0) {
+				remainingFlags.push(flag);
+				continue;
+			}
+			if (boundCount === total) {
+				continue;
+			}
+			flaggedGroups.push(
+				`«${groupLabel}» mới có ${boundCount}/${total} câu hiển thị đáp án trong dòng — các câu còn lại hiện ở danh sách bên dưới.`,
+			);
+		}
+		if (remainingFlags.length > 0) {
+			flaggedGroups.push(
+				`«${groupLabel}» học viên hiện chưa thấy hiệu ứng: ${remainingFlags
+					.map((flag) => FLAG_LABELS[flag] ?? flag)
+					.join(", ")}.`,
+			);
+		}
+	}
 
 	// Giữ Tab trong overlay (focus trap tối giản): Tab trên container luân
 	// chuyển giữa các phần tử focusable; ranh giới = container overlay.
