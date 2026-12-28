@@ -53,13 +53,7 @@ import {
 	rollbackSweepSteps,
 	sweepIsMine,
 } from "./rollback-statements";
-import {
-	FOLLOWING_TABLES,
-	followedParent,
-	MOVING_TABLES,
-	referenceProbes,
-	rowIdOf,
-} from "./row-selection";
+import { MOVING_TABLES, referenceProbes, rowIdOf } from "./row-selection";
 import { SPLIT_LINKS } from "./split-rules";
 import {
 	GOES_HOME,
@@ -75,6 +69,7 @@ import {
 } from "./split-sides";
 import { learnsAwayFromProfile } from "./split-students";
 import { literal } from "./sql-constant";
+import { takeBackLoadQueries } from "./take-back-load";
 import {
 	openInvoices,
 	readUndoDetails,
@@ -242,7 +237,7 @@ export async function previewRollback(
 			),
 			atCenter: count("mcp_token", "t", liveCenterTokens(ctx, sql.raw("t"))),
 		},
-		...loadQueries(ctx),
+		...takeBackLoadQueries(ctx),
 	});
 	const number = (value: unknown): number => Number(value ?? 0);
 	const found = checks.map((check, i) => ({
@@ -251,7 +246,9 @@ export async function previewRollback(
 	}));
 	const sum = (rows: Record<string, unknown>): number =>
 		Object.values(rows).reduce<number>((a, b) => a + number(b), 0);
-	const returning = sum(values.returning);
+	const copies = number(values.notes.copies);
+	const historyProfiles = number(values.notes.historyProfiles);
+	const moving = sum(values.moving);
 	const totalOf = (matches: (check: UndoCheck) => boolean): number =>
 		found.filter(matches).reduce((total, { rows }) => total + rows, 0);
 	const reasons = UNDO_CODES.map((code) => ({
@@ -272,13 +269,13 @@ export async function previewRollback(
 			rows: totalOf((check) => check.reference === reference),
 		})),
 		newRows: number(values.notes.newRows),
-		copies: number(values.notes.copies),
+		copies,
 		creditsNotReturned: number(values.money.creditsNotReturned),
 		oldAccountTransactions: number(values.money.transactions),
 		oldAccountAmount: number(values.money.amount),
 		tokensNotReturned:
 			number(values.tokens.revoked) + number(values.tokens.atCenter),
-		historyProfiles: number(values.notes.historyProfiles),
+		historyProfiles,
 		leavingStudents: number(values.notes.leavingStudents),
 		studentsStaying: number(values.notes.studentsStaying),
 		openInvoices: number(values.money.openInvoices),
@@ -287,36 +284,10 @@ export async function previewRollback(
 			rows: number(values.stays[table]),
 		})).filter(({ rows }) => rows > 0),
 		takeBackLoad: takeBackLoad(
-			returning + sum(values.following),
-			sum(values.center) - returning,
+			moving + sum(values.following) + copies + historyProfiles,
+			sum(values.center) - moving,
 		),
 		maxTakeBackLoad: MAX_TAKE_BACK_LOAD,
-	};
-}
-
-/**
- * Số dòng của lô hoàn tác ngay lúc này, tính như khi xem trước lần gộp. Trung tâm và
- * dữ liệu của giáo viên có thể đã lớn lên nhiều từ lúc đó.
- */
-function loadQueries({ batchId, scope }: SplitContext) {
-	const returning = (table: string, rowId: SQL): SQL =>
-		sql`${rowId} IN (SELECT e.row_id FROM org_merge_ledger e WHERE e.batch_id = ${batchId} AND e.table_name = ${literal(table)} AND e.field IN ('org_id', ${literal(GOES_HOME)}))`;
-	const each = (tables: readonly string[], where: (table: string) => SQL) =>
-		Object.fromEntries(
-			tables.map((table) => [table, count(table, "t", where(table))]),
-		);
-	const atCenter = sql`t.org_id = ${scope.targetOrgId}`;
-	return {
-		returning: each(
-			MOVING_TABLES,
-			(table) =>
-				sql`${atCenter} AND ${returning(table, rowIdOf(table, sql.raw("t")))}`,
-		),
-		following: each(FOLLOWING_TABLES, (table) => {
-			const { parent, column } = followedParent(table);
-			return returning(parent, sql`t.${sql.identifier(column)}`);
-		}),
-		center: each(MOVING_TABLES, () => atCenter),
 	};
 }
 
