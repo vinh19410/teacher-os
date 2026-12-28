@@ -19,6 +19,9 @@ Quy ước khi cập nhật:
 - **Phần tóm tắt che form khi soạn bộ đề (`apps/web`):** trên tablet và điện thoại, phần tóm tắt «Bộ đề» giờ cuộn theo trang nên không còn đè lên các ô nhập. Trên máy tính phần này vẫn được ghim như trước. (#1379)
 - **Minh họa ở màn đăng nhập (`packages/ui`):** chữ «7.5» trên tờ bài dùng đúng font chữ của hệ thống thay vì một giá trị font không hợp lệ. Hình hiển thị không đổi. (#771)
 
+### Changed
+- **Giới hạn kích thước body JSON trên API lead và chấm bài kiểm tra đầu vào (`apps/server`):** áp dụng kiểm tra dung lượng theo byte thực trên stream và định dạng `application/json` trước khi phân tích JSON, trả HTTP 413 sớm khi vượt ngưỡng cho phép. (#864)
+
 ### CI/Infra
 - **Deploy (`packages/infra`, `deploy.yml`, `deploy-staging.yml`):** cập nhật cơ sở dữ liệu lỗi thì bản đang chạy được giữ nguyên, không còn cảnh mã mới chạy với cơ sở dữ liệu cũ. Deploy lỗi vẫn kiểm tra API còn phục vụ hay không, và staging có chế độ diễn tập tình huống này. (#1366)
 

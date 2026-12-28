@@ -762,6 +762,154 @@ describe("leads placement-submission routes (#721)", () => {
 		);
 		expect(subRow?.speakingCriterionCommentsJson).toBeNull();
 	});
+
+	test("PATCH /placement-submission giới hạn body 512 KiB (200 đúng biên, 413 vượt biên kể cả chunked/spoof, 415 Content-Type, giữ thứ tự 401/403) (#864)", async () => {
+		const maxBytes = 512 * 1024;
+		const encoder = new TextEncoder();
+		const path = `/api/leads/${leadId}/placement-submission`;
+		const validObj = {
+			writingRubric: { task: 6, coherence: 6, lexical: 6, grammar: 6 },
+			writingScore: 6,
+			speakingRubric: {
+				fluency: 6,
+				lexical: 6,
+				grammar: 6,
+				pronunciation: 6,
+			},
+			speakingScore: 6,
+			courseId: "org-1:course:comm-level-1",
+			teacherFeedback: "Ổn.",
+		};
+		const baseJson = JSON.stringify(validObj);
+		const baseBytes = encoder.encode(baseJson).byteLength;
+		const exactPayload = `${baseJson.slice(0, -1)}${" ".repeat(maxBytes - baseBytes)}}`;
+		expect(encoder.encode(exactPayload).byteLength).toBe(maxBytes);
+		const overPayload = `${baseJson.slice(0, -1)}${" ".repeat(maxBytes - baseBytes + 1)}}`;
+		expect(encoder.encode(overPayload).byteLength).toBe(maxBytes + 1);
+		const overBytes = encoder.encode(overPayload);
+
+		const makeStream = () =>
+			new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(overBytes);
+					controller.close();
+				},
+			});
+
+		// 1. Thứ tự guard: 401 và 403 chạy trước khi đọc body quá cỡ
+		const unauthRes = await app.request(path, {
+			method: "PATCH",
+			headers: {
+				origin: CORS_ORIGIN,
+				"content-type": "application/json",
+				"content-length": String(overBytes.byteLength),
+			},
+			body: overPayload,
+		});
+		expect(unauthRes.status).toBe(401);
+
+		const taRes = await app.request(path, {
+			method: "PATCH",
+			headers: {
+				"x-test-user": "ta",
+				origin: CORS_ORIGIN,
+				"content-type": "application/json",
+				"content-length": String(overBytes.byteLength),
+			},
+			body: overPayload,
+		});
+		expect(taRes.status).toBe(403);
+		expect(((await taRes.json()) as { code?: string }).code).toBe(
+			"leads-forbidden",
+		);
+
+		// 2. Content-Type sai -> 415
+		const wrongCt = await app.request(path, {
+			method: "PATCH",
+			headers: {
+				"x-test-user": "t1",
+				origin: CORS_ORIGIN,
+				"content-type": "text/plain",
+			},
+			body: baseJson,
+		});
+		expect(wrongCt.status).toBe(415);
+
+		// 3. Quá 512 KiB (+1 byte): Content-Length, chunked stream không Content-Length, và spoof Content-Length: 10 -> đều 413
+		const overWithCl = await app.request(path, {
+			method: "PATCH",
+			headers: {
+				"x-test-user": "t1",
+				origin: CORS_ORIGIN,
+				"content-type": "application/json",
+				"content-length": String(overBytes.byteLength),
+			},
+			body: overPayload,
+		});
+		expect(overWithCl.status).toBe(413);
+		expect(await overWithCl.json()).toEqual({
+			error: "payload too large",
+			code: "PAYLOAD_TOO_LARGE",
+		});
+
+		const overChunked = await app.request(
+			new Request(`http://localhost${path}`, {
+				method: "PATCH",
+				headers: {
+					"x-test-user": "t1",
+					origin: CORS_ORIGIN,
+					"content-type": "application/json",
+				},
+				body: makeStream(),
+				duplex: "half",
+			} as RequestInit),
+		);
+		expect(overChunked.status).toBe(413);
+		expect(await overChunked.json()).toEqual({
+			error: "payload too large",
+			code: "PAYLOAD_TOO_LARGE",
+		});
+
+		const overSpoofCl = await app.request(
+			new Request(`http://localhost${path}`, {
+				method: "PATCH",
+				headers: {
+					"x-test-user": "t1",
+					origin: CORS_ORIGIN,
+					"content-type": "application/json",
+					"content-length": "10",
+				},
+				body: makeStream(),
+				duplex: "half",
+			} as RequestInit),
+		);
+		expect(overSpoofCl.status).toBe(413);
+		expect(await overSpoofCl.json()).toEqual({
+			error: "payload too large",
+			code: "PAYLOAD_TOO_LARGE",
+		});
+
+		// DB không bị sửa sau 3 lượt 413
+		const [subBefore] = await db
+			.select()
+			.from(schema.placementTestSubmission)
+			.where(eq(schema.placementTestSubmission.leadId, leadId));
+		expect(subBefore?.status).toBe("pending_grading");
+		expect(subBefore?.gradedAt).toBeNull();
+
+		// 4. Đúng biên 524.288 bytes -> 200
+		const exactRes = await app.request(path, {
+			method: "PATCH",
+			headers: {
+				"x-test-user": "t1",
+				origin: CORS_ORIGIN,
+				"content-type": "application/json",
+				"content-length": String(maxBytes),
+			},
+			body: exactPayload,
+		});
+		expect(exactRes.status).toBe(200);
+	});
 });
 
 describe("TEACHER_EMAILS org drift cho public placement & leads (#742)", () => {
