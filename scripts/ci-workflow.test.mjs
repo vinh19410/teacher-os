@@ -80,6 +80,96 @@ function splitJobSteps(jobBlock) {
 		.filter((s) => s.startsWith("      - "));
 }
 
+const READYZ_AFTER_FAILED_DEPLOY = {
+	name: "Check API readiness after a failed deploy (/readyz)",
+	condition:
+		"failure() && steps.deploy.outcome == 'failure' && !inputs.dry_run",
+};
+const REHEARSAL_STEPS = [
+	{
+		name: "Prepare failed-migration rehearsal",
+		condition: "inputs.rehearse_failed_migration",
+	},
+	{
+		name: "Verify failed-migration rehearsal",
+		condition:
+			"failure() && steps.deploy.outcome == 'failure' && inputs.rehearse_failed_migration && !inputs.dry_run",
+	},
+	{
+		name: "Reject a rehearsal that deployed",
+		condition: "inputs.rehearse_failed_migration && !inputs.dry_run",
+	},
+];
+
+/**
+ * Steps of a deploy job without the few that may run under another condition.
+ * Each of those must exist once with exactly the listed `if`, so nothing else
+ * can use `failure()` to get past a gate.
+ */
+function assertConditionalSteps(deployJob, allowed, workflowLabel) {
+	const steps = splitJobSteps(deployJob);
+	const exempt = allowed.map(({ name, condition }) => {
+		const matches = steps.filter((step) =>
+			step.startsWith(`      - name: ${name}\n`),
+		);
+		assert.equal(
+			matches.length,
+			1,
+			`${workflowLabel} must have exactly one "${name}" step`,
+		);
+		assert.deepEqual(
+			matches[0].match(/^ {8}if: .*$/gm),
+			[`        if: \${{ ${condition} }}`],
+			`${workflowLabel} "${name}" must run only under its exact condition`,
+		);
+		return matches[0];
+	});
+	return steps.filter((step) => !exempt.includes(step));
+}
+
+/** What a deploy step needs so that its failure is seen and then checked. */
+function assertFailedDeployIsChecked(deployJob, workflowLabel) {
+	const steps = splitJobSteps(deployJob);
+	const deployIndex = steps.findIndex((step) =>
+		step.startsWith("      - name: Deploy to Cloudflare "),
+	);
+	assert.match(steps[deployIndex], /^ {8}id: deploy$/m);
+	const command = steps[deployIndex].match(/^ {8}run: (.*)$/m)[1];
+	if (command.includes(" | ")) {
+		assert.match(
+			steps[deployIndex],
+			/^ {8}shell: bash$/m,
+			`${workflowLabel} pipes the deploy: only an explicit bash shell sets pipefail, without it a failed deploy turns green`,
+		);
+	}
+	assert.doesNotMatch(
+		command.replace(/\$\{\{.*?\}\}/g, ""),
+		/\|\||;/,
+		`${workflowLabel} deploy command must not swallow its exit code`,
+	);
+	const checkIndex = steps.findIndex((step) =>
+		step.includes(READYZ_AFTER_FAILED_DEPLOY.name),
+	);
+	const minutes = (block, indent) =>
+		Number(
+			block.match(
+				new RegExp(`^ {${indent}}timeout-minutes: (\\d+)$`, "m"),
+			)?.[1],
+		);
+	const setupMinutes = 3;
+	const spent = steps
+		.slice(0, checkIndex + 1)
+		.reduce((sum, step) => sum + (minutes(step, 8) || 0), setupMinutes);
+	assert.ok(
+		spent < minutes(deployJob, 4),
+		`${workflowLabel} steps up to the readiness check may take ${spent} minutes, over the job limit: a job timeout skips the check`,
+	);
+	assert.ok(checkIndex > deployIndex);
+	assert.match(steps[checkIndex], /curl [^\n]*--max-time \d+/);
+	assert.match(steps[checkIndex], /"\$API_READY_URL"/);
+	assert.match(steps[checkIndex], /^ {10}exit 1$/m);
+}
+
 function assertReadOnlyWorkflowPermissions(code, workflowLabel) {
 	assert.equal(
 		(code.match(/\bpermissions:/g) ?? []).length,
@@ -570,18 +660,6 @@ test("staging deploy workflow deploys only from develop and gates deploy on unca
 		/pnpm alchemy deploy --stage staging \$\{\{ inputs\.dry_run && '--dry-run' \|\| '--yes' \}\}/,
 		"a push has no dry_run input and must keep applying with --yes",
 	);
-	const postDeploySteps = code
-		.slice(code.indexOf("- name: Deploy to Cloudflare"))
-		.split(/^\s*- name: /m)
-		.slice(2);
-	assert.ok(postDeploySteps.length > 0, "expected steps after the deploy step");
-	for (const step of postDeploySteps) {
-		assert.match(
-			step,
-			/^.*\n\s*if: \$\{\{ !inputs\.dry_run \}\}/,
-			`step after deploy must skip on dry-run: ${step.split("\n")[0]}`,
-		);
-	}
 	assertReadOnlyWorkflowPermissions(code, "deploy-staging.yml");
 	assert.match(
 		code,
@@ -621,11 +699,31 @@ test("staging deploy workflow deploys only from develop and gates deploy on unca
 		["quality"],
 		"staging deploy must need exactly quality",
 	);
-	assert.doesNotMatch(
+	const gatedSteps = assertConditionalSteps(
 		deployJob,
+		[READYZ_AFTER_FAILED_DEPLOY, ...REHEARSAL_STEPS],
+		"deploy-staging.yml",
+	);
+	assert.doesNotMatch(
+		[deployJob.slice(0, deployJob.indexOf("    steps:")), ...gatedSteps].join(
+			"\n",
+		),
 		/continue-on-error|\b(always|failure)\s*\(|!\s*cancelled\s*\(/,
 		"staging deploy job must never bypass quality failure",
 	);
+	assert.doesNotMatch(deployJob, /continue-on-error/);
+	assertFailedDeployIsChecked(deployJob, "deploy-staging.yml");
+	const postDeploySteps = gatedSteps.slice(
+		gatedSteps.findIndex((step) => /name: Deploy to Cloudflare/.test(step)) + 1,
+	);
+	assert.ok(postDeploySteps.length > 0, "expected steps after the deploy step");
+	for (const step of postDeploySteps) {
+		assert.match(
+			step,
+			/^.*\n\s*if: \$\{\{ !inputs\.dry_run \}\}/,
+			`step after deploy must skip on dry-run in deploy-staging.yml: ${step.split("\n")[0]}`,
+		);
+	}
 	assert.match(
 		deployJob,
 		/uses:\s*\.\/\.github\/actions\/setup-workspace/,
@@ -753,6 +851,50 @@ test("staging deploy workflow deploys only from develop and gates deploy on unca
 		["DISCORD_WEBHOOK_URL"],
 		"staging Discord notify step must follow least-privilege and receive only DISCORD_WEBHOOK_URL",
 	);
+});
+
+test("only staging can rehearse a failed migration, and the rehearsal cannot turn a failed deploy green", () => {
+	const staging = stripComments(readFileSync(stagingPath, "utf8"));
+	assert.match(
+		staging,
+		/^ {6}rehearse_failed_migration:\n(?: {8}.*\n)*? {8}type: boolean\n {8}default: false$/m,
+	);
+	assert.doesNotMatch(
+		readFileSync(deployPath, "utf8"),
+		/rehears/i,
+		"deploy.yml must not offer the rehearsal on production",
+	);
+
+	const steps = splitJobSteps(extractJobBlock(staging, "deploy"));
+	const indexOf = (name) =>
+		steps.findIndex((step) => step.startsWith(`      - name: ${name}`));
+	const deployIndex = indexOf("Deploy to Cloudflare (stage staging)");
+	const [prepare, verify, reject] = REHEARSAL_STEPS.map(({ name }) =>
+		indexOf(name),
+	);
+	assert.equal(prepare, deployIndex - 1);
+	assert.ok(verify > deployIndex);
+	assert.equal(
+		reject,
+		deployIndex + 1,
+		"a rehearsal that deployed must stop before seeds, smoke checks and Discord",
+	);
+	assert.match(steps[reject], /^ {10}exit 1$/m);
+	assert.match(
+		steps[deployIndex],
+		/\| tee "\$RUNNER_TEMP\/deploy\.log"/,
+		"the rehearsal reads the deploy log",
+	);
+	for (const index of [prepare, verify]) {
+		assert.match(
+			steps[index],
+			/node packages\/infra\/scripts\/rehearse-failed-migration\.ts (prepare|verify) --stage staging /,
+		);
+		assert.deepEqual(
+			[...steps[index].matchAll(/^ {10}([A-Z0-9_]+):/gm)].map((m) => m[1]),
+			["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
+		);
+	}
 });
 
 test("reusable e2e workflow gates PRs to main and workflow_call with 6-shard fully-parallel Playwright without secrets", () => {
@@ -1103,11 +1245,31 @@ test("prod deploy is gated on uncached quality and the reusable e2e workflow", (
 		["quality", "e2e"],
 		"prod deploy must need exactly quality and e2e",
 	);
-	assert.doesNotMatch(
+	const gatedSteps = assertConditionalSteps(
 		deployJob,
+		[READYZ_AFTER_FAILED_DEPLOY],
+		"deploy.yml",
+	);
+	assert.doesNotMatch(
+		[deployJob.slice(0, deployJob.indexOf("    steps:")), ...gatedSteps].join(
+			"\n",
+		),
 		/continue-on-error|\b(always|failure)\s*\(|!\s*cancelled\s*\(/,
 		"prod deploy job must never bypass quality failure",
 	);
+	assert.doesNotMatch(deployJob, /continue-on-error/);
+	assertFailedDeployIsChecked(deployJob, "deploy.yml");
+	const postDeploySteps = gatedSteps.slice(
+		gatedSteps.findIndex((step) => /name: Deploy to Cloudflare/.test(step)) + 1,
+	);
+	assert.ok(postDeploySteps.length > 0, "expected steps after the deploy step");
+	for (const step of postDeploySteps) {
+		assert.match(
+			step,
+			/^.*\n\s*if: \$\{\{ !inputs\.dry_run \}\}/,
+			`step after deploy must skip on dry-run in deploy.yml: ${step.split("\n")[0]}`,
+		);
+	}
 	assert.match(
 		deployJob,
 		/uses:\s*\.\/\.github\/actions\/setup-workspace/,
@@ -1128,21 +1290,6 @@ test("prod deploy is gated on uncached quality and the reusable e2e workflow", (
 		/pnpm alchemy deploy --stage prod \$\{\{ inputs\.dry_run && '--dry-run' \|\| '--yes' \}\}/,
 		"a prod push has no dry_run input and must keep applying with --yes",
 	);
-	const postDeploySteps = code
-		.slice(code.indexOf("- name: Deploy to Cloudflare"))
-		.split(/^\s*- name: /m)
-		.slice(2);
-	assert.ok(
-		postDeploySteps.length > 0,
-		"expected steps after the deploy step in deploy.yml",
-	);
-	for (const step of postDeploySteps) {
-		assert.match(
-			step,
-			/^.*\n\s*if: \$\{\{ !inputs\.dry_run \}\}/,
-			`step after deploy must skip on dry-run in deploy.yml: ${step.split("\n")[0]}`,
-		);
-	}
 
 	const deploySteps = splitJobSteps(deployJob);
 	const profileIdx = deploySteps.findIndex((s) =>

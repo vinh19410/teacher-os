@@ -1,7 +1,7 @@
 ---
 phase: 1
 title: "Chèn mẫu thiếu theo lô"
-status: pending
+status: completed
 priority: P1
 effort: "1h"
 dependencies: []

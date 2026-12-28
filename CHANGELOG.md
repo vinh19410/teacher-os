@@ -15,6 +15,11 @@ Quy ước khi cập nhật:
 
 ### Fixed
 - **Khôi phục mẫu tin nhắn mặc định (`apps/server`):** chọn chỉ thêm mẫu còn thiếu cho mọi nhóm không còn báo lỗi. Số mẫu vừa được thêm hiện đúng, mẫu đã sửa giữ nguyên. (#1377)
+- **Tìm kiếm bằng từ khóa dài (`apps/server`):** tìm khách tiềm năng, nhật ký thông báo, đề, bộ đề và bộ từ vựng không còn báo lỗi khi từ khóa dài hơn khoảng 20 đến 40 ký tự. Gửi lại hàng loạt thông báo theo từ khóa dài cũng chạy được. Kết quả với từ khóa ngắn giữ nguyên. (#1376)
+- **Phần tóm tắt che form khi soạn bộ đề (`apps/web`):** trên tablet và điện thoại, phần tóm tắt «Bộ đề» giờ cuộn theo trang nên không còn đè lên các ô nhập. Trên máy tính phần này vẫn được ghim như trước. (#1379)
+
+### CI/Infra
+- **Deploy (`packages/infra`, `deploy.yml`, `deploy-staging.yml`):** cập nhật cơ sở dữ liệu lỗi thì bản đang chạy được giữ nguyên, không còn cảnh mã mới chạy với cơ sở dữ liệu cũ. Deploy lỗi vẫn kiểm tra API còn phục vụ hay không, và staging có chế độ diễn tập tình huống này. (#1366)
 
 ## 2026-12-27
 
