@@ -8,7 +8,10 @@ import {
 	type StudentClassSyllabusSummary,
 } from "@teacher-os/api/contracts";
 import { isSafeMaterialUrl } from "@teacher-os/api/material-contracts";
-import { vietnamSessionEndMs } from "@teacher-os/api/vietnam-date";
+import {
+	isRunningPastMidnight,
+	vietnamSessionEndMs,
+} from "@teacher-os/api/vietnam-date";
 import { buttonVariants } from "@teacher-os/ui/components/button";
 import {
 	formatRecordingExpiryVN,
@@ -152,7 +155,8 @@ export function isLessonEnded(lesson: StudentClassLesson, now: Date): boolean {
 }
 
 /** Buổi tới = buổi `upcoming` chưa kết thúc, có ngày đầu tiên từ hôm nay trở
- * đi. Lớp legacy (`date` null) không có ngày cụ thể nên không highlight;
+ * đi, hoặc ca khuya từ hôm qua còn đang diễn ra. Lớp legacy (`date` null)
+ * không có ngày cụ thể nên không highlight;
  * buổi hôm nay đã qua giờ kết thúc cũng bị bỏ qua (#393). */
 export function findNextLessonId(
 	lessons: StudentClassLesson[],
@@ -163,7 +167,7 @@ export function findNextLessonId(
 		(l) =>
 			l.status === "upcoming" &&
 			l.date != null &&
-			l.date >= todayISO &&
+			(l.date >= todayISO || isRunningPastMidnight(l, now)) &&
 			!isLessonEnded(l, now),
 	);
 	return next?.id ?? null;

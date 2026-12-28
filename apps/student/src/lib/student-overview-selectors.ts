@@ -13,6 +13,7 @@ import {
 import {
 	evaluateAssignmentDeadline,
 	formatVietnamTimeHHMM,
+	isRunningPastMidnight,
 	vietnamDateKeyOf,
 	vietnamDateTimeMs,
 	vietnamSessionEndMs,
@@ -449,12 +450,32 @@ function classifyTodaySession(input: {
 	};
 }
 
+/** Có lớp nào còn giữ Buổi tới của ngày trước dù buổi đó đã hết giờ. Màn đang
+ * mở dùng cờ này để tải lại, vì Buổi tới do server chọn lúc tải trang. */
+export function hasEndedOvernightSession(
+	classes: readonly StudentClass[],
+	nowMs: number,
+): boolean {
+	const now = new Date(nowMs);
+	const todayISO = vietnamTodayISO(now);
+	return classes.some(
+		({ nextSession }) =>
+			nextSession != null &&
+			nextSession.date < todayISO &&
+			!isRunningPastMidnight(
+				{ ...nextSession, dur: nextSession.dur ?? 0 },
+				now,
+			),
+	);
+}
+
 export function selectTodaySchedule(input: {
 	classes: readonly StudentClass[];
 	lessons: readonly StudentScheduleLesson[] | null;
 	nowMs: number;
 }): TodayScheduleData {
-	const todayISO = vietnamTodayISO(new Date(input.nowMs));
+	const now = new Date(input.nowMs);
+	const todayISO = vietnamTodayISO(now);
 
 	// Allowlist fail-closed: chỉ nhận lớp đang hoạt động và học viên đã kích hoạt.
 	const activeClassById = new Map<string, StudentClass>();
@@ -468,12 +489,19 @@ export function selectTodaySchedule(input: {
 		const todayLessons = input.lessons
 			.filter(
 				(lesson) =>
-					lesson.date === todayISO &&
+					(lesson.date === todayISO ||
+						(lesson.status === "upcoming" &&
+							isRunningPastMidnight(lesson, now))) &&
 					activeClassById.has(lesson.classId) &&
 					lesson.status !== "cancelled" &&
 					lesson.status !== "holiday",
 			)
-			.sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
+			.sort(
+				(a, b) =>
+					(a.date ?? "").localeCompare(b.date ?? "") ||
+					a.time.localeCompare(b.time) ||
+					a.id.localeCompare(b.id),
+			);
 
 		const todayItems = todayLessons.map((lesson) => {
 			const cls = activeClassById.get(lesson.classId);
@@ -552,7 +580,14 @@ export function selectTodaySchedule(input: {
 
 	for (const cls of activeClassById.values()) {
 		const next = cls.nextSession;
-		if (!next || !STRICT_ISO_DATE_RE.test(next.date) || next.date < todayISO) {
+		if (!next || !STRICT_ISO_DATE_RE.test(next.date)) {
+			continue;
+		}
+		const runningPastMidnight = isRunningPastMidnight(
+			{ ...next, dur: next.dur ?? 0 },
+			now,
+		);
+		if (next.date < todayISO && !runningPastMidnight) {
 			continue;
 		}
 		const validDur =
@@ -569,7 +604,7 @@ export function selectTodaySchedule(input: {
 		const subtitle = next.topic.trim() || cls.mode.trim() || "Buổi học";
 		const hasZoom = Boolean(next.hasZoom ?? next.joinUrl);
 
-		if (next.date === todayISO) {
+		if (next.date === todayISO || runningPastMidnight) {
 			todayItems.push(
 				classifyTodaySession({
 					id: `${cls.id}:${next.date}:${next.time}`,
@@ -600,7 +635,10 @@ export function selectTodaySchedule(input: {
 	}
 
 	todayItems.sort(
-		(a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id),
+		(a, b) =>
+			a.date.localeCompare(b.date) ||
+			a.time.localeCompare(b.time) ||
+			a.id.localeCompare(b.id),
 	);
 	const remainingCount = todayItems.filter(
 		(item) => item.state !== "ended",

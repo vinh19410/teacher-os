@@ -578,6 +578,78 @@ describe("selectTodaySchedule", () => {
 	});
 });
 
+describe("selectTodaySchedule with a session running past midnight", () => {
+	const late = makeLesson({
+		id: "l-late",
+		date: "2026-11-25",
+		time: "23:30",
+		dur: 60,
+	});
+	const tonight = makeLesson({
+		id: "l-tonight",
+		date: "2026-11-26",
+		time: "19:00",
+	});
+	const AT_0010 = Date.parse("2026-11-26T00:10:00+07:00");
+	const AT_0030 = Date.parse("2026-11-26T00:30:00+07:00");
+	const select = (lessons: StudentScheduleLesson[], nowMs: number) =>
+		selectTodaySchedule({ classes: [makeClass()], lessons, nowMs });
+
+	it("lists it as live, before today's sessions, until it ends", () => {
+		const during = select([tonight, late], AT_0010);
+		expect(during.todayItems.map((x) => [x.id, x.state])).toEqual([
+			["l-late", "live"],
+			["l-tonight", "later"],
+		]);
+		expect(during.todayItems[0]?.hasZoom).toBe(true);
+		expect(during.remainingCount).toBe(2);
+
+		const after = select([tonight, late], AT_0030);
+		expect(after.todayItems.map((x) => x.id)).toEqual(["l-tonight"]);
+	});
+
+	it("does not let an already completed one hide the upcoming list", () => {
+		const res = select(
+			[
+				{ ...late, status: "completed" },
+				makeLesson({ id: "l-next", date: "2026-11-27" }),
+			],
+			AT_0010,
+		);
+		expect(res.todayItems).toHaveLength(0);
+		expect(res.upcomingFallback.map((x) => x.id)).toEqual(["l-next"]);
+	});
+
+	it("keeps it when the schedule failed to load and only nextSession is known", () => {
+		const classes = [
+			makeClass({
+				nextSession: {
+					date: "2026-11-25",
+					time: "23:30",
+					dur: 60,
+					topic: "Ca khuya",
+					hasZoom: true,
+				},
+			}),
+		];
+		const during = selectTodaySchedule({
+			classes,
+			lessons: null,
+			nowMs: AT_0010,
+		});
+		expect(during.todayItems.map((x) => [x.date, x.state])).toEqual([
+			["2026-11-25", "live"],
+		]);
+		const after = selectTodaySchedule({
+			classes,
+			lessons: null,
+			nowMs: AT_0030,
+		});
+		expect(after.todayItems).toHaveLength(0);
+		expect(after.upcomingFallback).toHaveLength(0);
+	});
+});
+
 describe("parseIeltsBand & deriveStudentGoalSummary", () => {
 	it("parses valid IELTS formats and rejects TOEIC/CEFR/out-of-range strings", () => {
 		expect(parseIeltsBand("6.5")).toEqual({
