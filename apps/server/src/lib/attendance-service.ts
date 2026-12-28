@@ -24,17 +24,7 @@ import { classSession } from "@teacher-os/db/schema/class-session";
 import { classSessionMeeting } from "@teacher-os/db/schema/class-session-meeting";
 import { enrollment } from "@teacher-os/db/schema/enrollment";
 import { attendanceAbsenceShift, lesson } from "@teacher-os/db/schema/lesson";
-import {
-	and,
-	eq,
-	inArray,
-	isNull,
-	lte,
-	ne,
-	notInArray,
-	or,
-	sql,
-} from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../app";
 import {
@@ -47,7 +37,17 @@ import {
 } from "./zoom/session-zoom-service";
 
 const D1_IN_ARRAY_CHUNK = 50;
+/** Giữ mọi câu CAS guard `IN (...)` dưới trần 100 bind parameters của D1 (tối đa 13 + 40 = 53 binds). */
+const D1_GUARD_ID_CHUNK = 40;
 const MAX_COLLISION_RETRIES = 3;
+
+function chunkItems<T>(items: readonly T[], size: number): T[][] {
+	const chunks: T[][] = [];
+	for (let i = 0; i < items.length; i += size) {
+		chunks.push(items.slice(i, i + size));
+	}
+	return chunks;
+}
 
 export interface AttendanceTargetClass {
 	id: string;
@@ -369,7 +369,10 @@ export async function applyAttendanceChanges(input: {
 			}
 		}
 		const makeupById = await loadMakeupLessons(db, orgId, makeupIdsToCheck);
-		const deletingMakeupIds = [...makeupById.keys()];
+		const deletingMakeupIdSet = new Set(makeupById.keys());
+		const otherLessonOnDateCache = new Map<string, boolean>();
+		const classSessionOnDateCache = new Map<string, boolean>();
+		const reversedMakeupDates = new Set<string>();
 
 		// Tải metadata meeting của lớp để vừa kiểm tra R2 recording còn hạn
 		// khi hoàn tác buổi bù, vừa quyết định giá trị `zoom` cho buổi bù mới.
@@ -397,20 +400,39 @@ export async function applyAttendanceChanges(input: {
 		}
 
 		const targetLessonIds = entries.map((e) => e.lessonId);
-		const targetCountGuard = sql`(SELECT count(*) FROM ${lesson} INNER JOIN ${enrollment} ON ${lesson.enrollmentId} = ${enrollment.id} AND ${enrollment.classId} = ${lesson.classId} WHERE ${lesson.orgId} = ${orgId} AND ${lesson.classId} = ${cls.id} AND ${lesson.date} = ${dateISO} AND ${inArray(lesson.id, targetLessonIds)} AND ${lesson.status} != 'cancelled' AND ${lesson.status} != 'holiday' AND ${lesson.date} <= ${today} AND ${enrollment.orgId} = ${orgId} AND ${enrollment.status} = 'active') = ${targetLessonIds.length}`;
-		const classAndRosterCasGuard =
-			mode === "session"
-				? sql`status = 'active' AND (SELECT count(*) FROM ${lesson} INNER JOIN ${enrollment} ON ${lesson.enrollmentId} = ${enrollment.id} AND ${enrollment.classId} = ${lesson.classId} WHERE ${lesson.orgId} = ${orgId} AND ${lesson.classId} = ${cls.id} AND ${lesson.date} = ${dateISO} AND ${lesson.status} != 'cancelled' AND ${lesson.status} != 'holiday' AND ${enrollment.orgId} = ${orgId} AND ${enrollment.status} = 'active') = ${entries.length} AND ${targetCountGuard}`
-				: sql`status = 'active' AND ${targetCountGuard}`;
+		const buildTargetCountGuard = (lessonIds: string[]) =>
+			sql`(SELECT count(*) FROM ${lesson} INNER JOIN ${enrollment} ON ${lesson.enrollmentId} = ${enrollment.id} AND ${enrollment.classId} = ${lesson.classId} WHERE ${lesson.orgId} = ${orgId} AND ${lesson.classId} = ${cls.id} AND ${lesson.date} = ${dateISO} AND ${inArray(lesson.id, lessonIds)} AND ${lesson.status} != 'cancelled' AND ${lesson.status} != 'holiday' AND ${lesson.date} <= ${today} AND ${enrollment.orgId} = ${orgId} AND ${enrollment.status} = 'active') = ${lessonIds.length}`;
+		const targetIdChunks = chunkItems(targetLessonIds, D1_GUARD_ID_CHUNK);
+		const firstGuardParts = [sql`status = 'active'`];
+		if (mode === "session") {
+			firstGuardParts.push(
+				sql`(SELECT count(*) FROM ${lesson} INNER JOIN ${enrollment} ON ${lesson.enrollmentId} = ${enrollment.id} AND ${enrollment.classId} = ${lesson.classId} WHERE ${lesson.orgId} = ${orgId} AND ${lesson.classId} = ${cls.id} AND ${lesson.date} = ${dateISO} AND ${lesson.status} != 'cancelled' AND ${lesson.status} != 'holiday' AND ${enrollment.orgId} = ${orgId} AND ${enrollment.status} = 'active') = ${entries.length}`,
+			);
+		}
+		if (targetIdChunks[0]) {
+			firstGuardParts.push(buildTargetCountGuard(targetIdChunks[0]));
+		}
+		const firstClassAndRosterCasGuard = sql.join(firstGuardParts, sql` AND `);
 
 		const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
 			db
 				.update(classTable)
 				.set({
-					name: sql`CASE WHEN ${classAndRosterCasGuard} THEN ${classTable.name} ELSE NULL END`,
+					name: sql`CASE WHEN ${firstClassAndRosterCasGuard} THEN ${classTable.name} ELSE NULL END`,
 				})
 				.where(and(eq(classTable.id, cls.id), eq(classTable.orgId, orgId))),
 		];
+		for (const chunk of targetIdChunks.slice(1)) {
+			const chunkGuard = buildTargetCountGuard(chunk);
+			statements.push(
+				db
+					.update(classTable)
+					.set({
+						name: sql`CASE WHEN ${chunkGuard} THEN ${classTable.name} ELSE NULL END`,
+					})
+					.where(and(eq(classTable.id, cls.id), eq(classTable.orgId, orgId))),
+			);
+		}
 
 		const makeupDatesByLessonId: Record<string, string | null> = {};
 		const completedEnrollmentIds = new Set<string>();
@@ -621,35 +643,41 @@ export async function applyAttendanceChanges(input: {
 						};
 					}
 					const makeupDate = makeupRow.date ?? shift.makeupDate;
-					const excludeIds =
-						deletingMakeupIds.length > 0
-							? deletingMakeupIds
-							: [shift.makeupLessonId];
 					if (liveR2Dates.has(makeupDate)) {
-						const otherRowsOnDate = await db
-							.select({ id: lesson.id })
-							.from(lesson)
-							.where(
-								and(
-									eq(lesson.orgId, orgId),
-									eq(lesson.classId, cls.id),
-									eq(lesson.date, makeupDate),
-									notInArray(lesson.id, excludeIds),
-								),
-							)
-							.limit(1);
-						const csOnDate = await db
-							.select({ id: classSession.id })
-							.from(classSession)
-							.where(
-								and(
-									eq(classSession.orgId, orgId),
-									eq(classSession.classId, cls.id),
-									eq(classSession.date, makeupDate),
-								),
-							)
-							.limit(1);
-						if (otherRowsOnDate.length === 0 && csOnDate.length === 0) {
+						let hasOtherLesson = otherLessonOnDateCache.get(makeupDate);
+						if (hasOtherLesson === undefined) {
+							const rowsOnDate = await db
+								.select({ id: lesson.id })
+								.from(lesson)
+								.where(
+									and(
+										eq(lesson.orgId, orgId),
+										eq(lesson.classId, cls.id),
+										eq(lesson.date, makeupDate),
+									),
+								);
+							hasOtherLesson = rowsOnDate.some(
+								(r) => !deletingMakeupIdSet.has(r.id),
+							);
+							otherLessonOnDateCache.set(makeupDate, hasOtherLesson);
+						}
+						let hasClassSession = classSessionOnDateCache.get(makeupDate);
+						if (hasClassSession === undefined) {
+							const csOnDate = await db
+								.select({ id: classSession.id })
+								.from(classSession)
+								.where(
+									and(
+										eq(classSession.orgId, orgId),
+										eq(classSession.classId, cls.id),
+										eq(classSession.date, makeupDate),
+									),
+								)
+								.limit(1);
+							hasClassSession = csOnDate.length > 0;
+							classSessionOnDateCache.set(makeupDate, hasClassSession);
+						}
+						if (!hasOtherLesson && !hasClassSession) {
 							return {
 								ok: false,
 								status: 409,
@@ -663,11 +691,12 @@ export async function applyAttendanceChanges(input: {
 						}
 					}
 
-					const lastLessonR2LockSql = sql`(NOT EXISTS (SELECT 1 FROM ${lesson} lo WHERE lo.org_id = ${orgId} AND lo.class_id = ${cls.id} AND lo.date = ${makeupDate} AND ${sql.raw("lo.id")} NOT IN (${sql.join(
-						excludeIds.map((id) => sql`${id}`),
-						sql`, `,
-					)})) AND NOT EXISTS (SELECT 1 FROM ${classSession} cs WHERE cs.org_id = ${orgId} AND cs.class_id = ${cls.id} AND cs.date = ${makeupDate}) AND EXISTS (SELECT 1 FROM ${classSessionMeeting} WHERE ${classSessionMeeting.orgId} = ${orgId} AND ${classSessionMeeting.classId} = ${cls.id} AND ${classSessionMeeting.date} = ${makeupDate} AND ${liveR2RecordingSql(nowMs)}))`;
-					const reverseGuard = sql`CASE WHEN ${activeEnrollmentSql} AND ${lesson.attendance} = 'excused_shift' AND EXISTS (SELECT 1 FROM ${lesson} m WHERE m.id = ${shift.makeupLessonId} AND m.org_id = ${orgId} AND m.status = 'upcoming' AND m.attendance IS NULL AND (m.attendance_note IS NULL OR m.attendance_note = '')) AND NOT ${lastLessonR2LockSql} THEN ${targetStatus} ELSE NULL END`;
+					const makeupDateMatchSql =
+						makeupRow.date !== null
+							? sql` AND m.date = ${makeupRow.date}`
+							: sql` AND m.date IS NULL`;
+					const reverseGuard = sql`CASE WHEN ${activeEnrollmentSql} AND ${lesson.attendance} = 'excused_shift' AND EXISTS (SELECT 1 FROM ${lesson} m WHERE m.id = ${shift.makeupLessonId} AND m.org_id = ${orgId}${makeupDateMatchSql} AND m.status = 'upcoming' AND m.attendance IS NULL AND (m.attendance_note IS NULL OR m.attendance_note = '')) THEN ${targetStatus} ELSE NULL END`;
+					reversedMakeupDates.add(makeupDate);
 
 					statements.push(
 						db
@@ -775,6 +804,23 @@ export async function applyAttendanceChanges(input: {
 						),
 					),
 			);
+		}
+
+		if (reversedMakeupDates.size > 0) {
+			for (const dateChunk of chunkItems(
+				[...reversedMakeupDates],
+				D1_GUARD_ID_CHUNK,
+			)) {
+				const postDeleteR2Guard = sql`NOT EXISTS (SELECT 1 FROM ${classSessionMeeting} WHERE ${classSessionMeeting.orgId} = ${orgId} AND ${classSessionMeeting.classId} = ${cls.id} AND ${inArray(classSessionMeeting.date, dateChunk)} AND ${liveR2RecordingSql(nowMs)} AND NOT EXISTS (SELECT 1 FROM ${lesson} lo WHERE lo.org_id = ${classSessionMeeting.orgId} AND lo.class_id = ${classSessionMeeting.classId} AND lo.date = ${classSessionMeeting.date}) AND NOT EXISTS (SELECT 1 FROM ${classSession} cs WHERE cs.org_id = ${classSessionMeeting.orgId} AND cs.class_id = ${classSessionMeeting.classId} AND cs.date = ${classSessionMeeting.date}))`;
+				statements.push(
+					db
+						.update(classTable)
+						.set({
+							name: sql`CASE WHEN ${postDeleteR2Guard} THEN ${classTable.name} ELSE NULL END`,
+						})
+						.where(and(eq(classTable.id, cls.id), eq(classTable.orgId, orgId))),
+				);
+			}
 		}
 
 		try {
