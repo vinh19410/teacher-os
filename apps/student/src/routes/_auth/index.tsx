@@ -70,10 +70,12 @@ import {
 } from "@/lib/student-org-storage";
 import {
 	deriveStudentGoalSummary,
+	hasEndedOvernightSession,
 	selectNextTaskHero,
 	selectStudentTuitionSummary,
 	selectTodaySchedule,
 } from "@/lib/student-overview-selectors";
+import { useNowMs } from "@/lib/use-now-ms";
 
 export const Route = createFileRoute("/_auth/")({
 	component: StudentOverviewPage,
@@ -265,33 +267,22 @@ function StudentOverviewContent({
 
 	// Đồng hồ cục bộ cập nhật mỗi phút + khi tab quay lại foreground để mốc
 	// "Bây giờ HH:mm", cửa sổ Zoom và hạn nộp bài luôn khớp thời gian thực.
-	const [nowMs, setNowMs] = useState(() => Date.now());
+	const nowMs = useNowMs();
 	const todayISO = vietnamTodayISO(new Date(nowMs));
 	const prevTodayIsoRef = useRef(todayISO);
 
+	// Làm mới overview và lịch học khi bước sang ngày mới theo giờ Việt Nam, và
+	// khi ca khuya từ hôm qua vừa hết giờ (thẻ lớp chuyển sang buổi kế tiếp).
 	useEffect(() => {
-		const tick = () => setNowMs(Date.now());
-		const timerId = window.setInterval(tick, 60_000);
-		const handleVisibilityChange = () => {
-			if (!document.hidden) {
-				tick();
-			}
-		};
-		document.addEventListener("visibilitychange", handleVisibilityChange);
-		return () => {
-			window.clearInterval(timerId);
-			document.removeEventListener("visibilitychange", handleVisibilityChange);
-		};
-	}, []);
-
-	// Khi bước sang ngày mới theo giờ Việt Nam, làm mới overview và lịch học.
-	useEffect(() => {
-		if (prevTodayIsoRef.current !== todayISO) {
+		if (
+			prevTodayIsoRef.current !== todayISO ||
+			hasEndedOvernightSession(overview.classes, nowMs)
+		) {
 			prevTodayIsoRef.current = todayISO;
 			void queryClient.invalidateQueries({ queryKey: ["student", "overview"] });
 			void queryClient.invalidateQueries({ queryKey: ["student", "schedule"] });
 		}
-	}, [queryClient, todayISO]);
+	}, [queryClient, overview.classes, todayISO, nowMs]);
 
 	const vocabQuery = useVocabOverview();
 	const invoicesQuery = useStudentInvoices();

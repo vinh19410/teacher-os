@@ -75,6 +75,20 @@ export function vietnamSessionEndMs(
 	return Number.isNaN(end) ? null : end + durationMinutes * 60_000;
 }
 
+/** Buổi bắt đầu HÔM QUA (giờ VN) mà tới `now` vẫn chưa kết thúc, ví dụ ca
+ * 23:30–00:30 lúc 00:10. Các bộ lọc "từ hôm nay trở đi" dùng thêm điều kiện
+ * này để không bỏ sót buổi đang học khi qua nửa đêm. Giờ lệch format trả
+ * false: không biết giờ kết thúc thì buổi hôm qua coi như đã qua, nếu không
+ * nó sẽ che buổi của hôm nay. */
+export function isRunningPastMidnight(
+	session: { date: string | null; time: string; dur: number },
+	now: Date,
+): boolean {
+	if (session.date !== addDaysISO(vietnamTodayISO(now), -1)) return false;
+	const end = vietnamSessionEndMs(session.date, session.time, session.dur);
+	return end != null && end > now.getTime();
+}
+
 /**
  * Khoảng nửa mở `[startMs, endMs)` của tháng dương lịch chứa `now` theo múi
  * giờ Việt Nam (`Asia/Ho_Chi_Minh`, UTC+7). Dùng cho hạn mức tháng (ví dụ 30

@@ -30,10 +30,7 @@ import {
 	extractInlineWordBank,
 	parseSpeakingGuidance,
 } from "@teacher-os/api/lib/speaking-word-bank";
-import {
-	isLibraryImageBasedType,
-	libraryOptionBankKindFor,
-} from "@teacher-os/api/library-contracts";
+import { libraryOptionBankKindFor } from "@teacher-os/api/library-contracts";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { renderHighlightedQuestionText } from "@teacher-os/ui/components/assignments/cloze-stem";
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
@@ -78,10 +75,6 @@ import {
 	findEvidenceElements,
 } from "@teacher-os/ui/lib/evidence-highlights";
 import {
-	type ParsedInlineInstruction,
-	parseInlineInstruction,
-} from "@teacher-os/ui/lib/inline-instruction";
-import {
 	COMPLETION_TYPE_REGEX,
 	deduplicateGroupIntroPreamble,
 	isEffectivelyEmptyInstruction,
@@ -90,9 +83,11 @@ import {
 	scopeFlattenedOptionBank,
 } from "@teacher-os/ui/lib/quiz-instruction";
 import {
-	resolveAssignmentImageSrc,
-	shouldShowReadingIllustration,
-} from "@teacher-os/ui/lib/study-pack-images";
+	isClassifyQuizPart,
+	resolveInlineInstructionsForParts,
+	resolveQuizPaperPinOverlay,
+} from "@teacher-os/ui/lib/quiz-paper-inline";
+import { shouldShowReadingIllustration } from "@teacher-os/ui/lib/study-pack-images";
 import { cn } from "@teacher-os/ui/lib/utils";
 import {
 	type SyntheticEvent,
@@ -151,18 +146,6 @@ const SKILL_LABELS: Record<string, string> = {
 	grammar: "Grammar",
 	vocabulary: "Vocabulary",
 };
-
-/** Standalone choice question types whose stems carry their own prompts/options
- * and must never be collapsed into inline instruction slots. */
-const NON_INLINE_QUESTION_TYPES = new Set([
-	"mcq",
-	"mcq1",
-	"mcq3",
-	"mcq_many",
-	"tfng",
-	"ynng",
-	"classify",
-]);
 
 const REQUIRED_BANK_QUESTION_TYPES = new Set([
 	"headings",
@@ -862,13 +845,7 @@ export function QuizPaper({
 		detail.optionBank,
 	);
 	const isClassifyPart = (part: QuizPart): boolean =>
-		isClassifyType(part.typeId) ||
-		(part.questions.length > 0 &&
-			part.questions.every((question) =>
-				isClassifyType(
-					question.type ?? (part.source === "group" ? part.typeId : typeId),
-				),
-			));
+		isClassifyQuizPart(part, typeId);
 	const allPartsClassify =
 		parts.length > 0 && parts.every((part) => isClassifyPart(part));
 	const showDetailBank =
@@ -878,20 +855,15 @@ export function QuizPaper({
 		!isClassifyType(typeId) &&
 		!allPartsClassify &&
 		!isPositionalOnlyBank(detail.optionBank, bankKind);
-	const hasPins = questions.some((question) => question.pin != null);
-	// PinOverlay chỉ khả dụng khi ảnh đề hợp lệ — thiếu ảnh thì câu pin fallback
-	// về hàng cloze/choice thường để VẪN trả lời được (code-review F4).
-	// Part nhóm (#433, red-team RT5/C3): nhóm image-based hợp lệ ở vị trí bất
-	// kỳ → gate theo typeId của các part; caller cũ (take screen) giữ gate
-	// theo type đề — đề học viên có cluster ảnh nhưng type đề không ảnh vẫn
-	// như cũ (không đổi hành vi take screen).
-	const imageTypeMatch = hasGroupSource
-		? parts.some((part) => isLibraryImageBasedType(skill, part.typeId))
-		: isLibraryImageBasedType(skill, typeId);
-	const resolvedDiagramUrl = resolveAssignmentImageSrc(rawImageUrl);
-	const diagramImageUrl =
-		imageTypeMatch && resolvedDiagramUrl ? resolvedDiagramUrl : "";
-	const usePinOverlay = hasPins && diagramImageUrl !== "";
+	const { imageTypeMatch, diagramImageUrl, usePinOverlay } =
+		resolveQuizPaperPinOverlay({
+			skill,
+			typeId,
+			imageUrl: rawImageUrl,
+			parts,
+			questions,
+			hasGroupSource,
+		});
 	const readingIllustrationUrl =
 		!hidePassage &&
 		!imageTypeMatch &&
@@ -904,78 +876,27 @@ export function QuizPaper({
 		})
 			? rawImageUrl
 			: "";
-	const { parsedInlineByPartId, introConsumedByInline } = useMemo(() => {
-		const byPartId = new Map<string, ParsedInlineInstruction>();
-		let introConsumed = false;
-		if (!isAuto) {
-			return {
-				parsedInlineByPartId: byPartId,
-				introConsumedByInline: introConsumed,
-			};
-		}
-
-		const hasIntroCandidate =
-			parts.length === 1 && !isEmptyRichText(visibleIntroPreamble);
-
-		for (const part of parts) {
-			const hasOwnInstruction = !isEffectivelyEmptyInstruction(
-				part.instructionHtml,
-			);
-			const matchedInstruction = matchedInstructionsByPartId.get(part.id);
-			const hasMatchedInstruction =
-				!isEffectivelyEmptyInstruction(matchedInstruction);
-			const partWordBank = partWordBankByPartId.get(part.id);
-			let candidateHtml = "";
-			let usesIntro = false;
-			if (hasOwnInstruction) {
-				candidateHtml = partWordBank
-					? partWordBank.visibleText
-					: (part.instructionHtml ?? "");
-			} else if (hasMatchedInstruction) {
-				candidateHtml = partWordBank
-					? partWordBank.visibleText
-					: (matchedInstruction ?? "");
-			} else if (hasIntroCandidate) {
-				candidateHtml = visibleIntroPreamble;
-				usesIntro = true;
-			}
-			if (!candidateHtml) continue;
-
-			const eligibleQuestions = part.questions
-				.filter((question) => {
-					if (usePinOverlay && question.pin != null) return false;
-					const effectiveType =
-						question.type ?? (part.source === "group" ? part.typeId : typeId);
-					if (NON_INLINE_QUESTION_TYPES.has(effectiveType)) return false;
-					if (question.opts && question.opts.length > 0) return false;
-					return true;
-				})
-				.map((question) => ({ q: question.q, number: question.number }));
-
-			if (eligibleQuestions.length === 0) continue;
-
-			const parsed = parseInlineInstruction(candidateHtml, eligibleQuestions);
-			if (parsed) {
-				byPartId.set(part.id, parsed);
-				if (usesIntro) {
-					introConsumed = true;
-				}
-			}
-		}
-
-		return {
-			parsedInlineByPartId: byPartId,
-			introConsumedByInline: introConsumed,
-		};
-	}, [
-		isAuto,
-		parts,
-		visibleIntroPreamble,
-		matchedInstructionsByPartId,
-		partWordBankByPartId,
-		typeId,
-		usePinOverlay,
-	]);
+	const { parsedInlineByPartId, introConsumedByInline } = useMemo(
+		() =>
+			resolveInlineInstructionsForParts({
+				isAuto,
+				parts,
+				typeId,
+				visibleIntroPreamble,
+				matchedInstructionsByPartId,
+				partWordBankByPartId,
+				usePinOverlay,
+			}),
+		[
+			isAuto,
+			parts,
+			typeId,
+			visibleIntroPreamble,
+			matchedInstructionsByPartId,
+			partWordBankByPartId,
+			usePinOverlay,
+		],
+	);
 	const completionPartCount = parts.filter(
 		(part) => part.typeId in COMPLETION_TYPE_REGEX,
 	).length;

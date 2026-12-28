@@ -367,4 +367,60 @@ describe("PATCH /api/leads/:id (#506 phase 3)", () => {
 			expect(res.status, userHeader).toBe(200);
 		}
 	});
+
+	test("PATCH /api/leads/:id chặn body > 16 KiB (413) và sai Content-Type (415) mà không sửa DB (#864)", async () => {
+		const instance = app();
+		const overPayload = JSON.stringify({
+			status: "contacted",
+			teacherNote: "a".repeat(16 * 1024 + 100),
+		});
+		const overBytes = new TextEncoder().encode(overPayload);
+
+		const wrongCt = await instance.request("/api/leads/lead-1", {
+			method: "PATCH",
+			headers: {
+				"x-test-user": "teacher-1",
+				origin: CORS_ORIGIN,
+				"content-type": "text/plain",
+			},
+			body: JSON.stringify({ status: "contacted" }),
+		});
+		expect(wrongCt.status).toBe(415);
+
+		const overCl = await instance.request("/api/leads/lead-1", {
+			method: "PATCH",
+			headers: {
+				...TEACHER,
+				"content-length": String(overBytes.byteLength),
+			},
+			body: overPayload,
+		});
+		expect(overCl.status).toBe(413);
+		expect(await overCl.json()).toEqual({
+			error: "payload too large",
+			code: "PAYLOAD_TOO_LARGE",
+		});
+
+		const overStream = await instance.request(
+			new Request("http://localhost/api/leads/lead-1", {
+				method: "PATCH",
+				headers: TEACHER,
+				body: new ReadableStream<Uint8Array>({
+					start(controller) {
+						controller.enqueue(overBytes);
+						controller.close();
+					},
+				}),
+				duplex: "half",
+			} as RequestInit),
+		);
+		expect(overStream.status).toBe(413);
+
+		// DB giữ nguyên status "new"
+		const listRes = await instance.request("/api/leads", { headers: TEACHER });
+		const list = (await listRes.json()) as {
+			rows: Array<{ id: string; status: string }>;
+		};
+		expect(list.rows.find((r) => r.id === "lead-1")?.status).toBe("new");
+	});
 });
