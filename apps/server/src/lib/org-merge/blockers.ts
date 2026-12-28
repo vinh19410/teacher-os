@@ -41,7 +41,10 @@ export interface MergeEnvironment extends ResolveLeadOrgDeps {
  * một phần tám. Giới hạn này giữ trường hợp nặng nhất dưới 10 giây.
  *
  * Dòng sinh ra sau khi gộp không nằm trong con số này: có lần một lô đã được duyệt mất
- * 13,4 giây, nên lúc xem trước hoàn tác phải đo lại. Đây là số tạm, chờ đo trên D1 thật.
+ * 13,4 giây, nên lúc xem trước hoàn tác phải đo lại.
+ *
+ * Trên D1 thật (staging, 28/12/2026): 31.108 mất 2,8 giây và 7.251, dồn vào một học viên,
+ * mất 1,3 giây. Số cao nhất, 0,184 ms mỗi dòng, cho giới hạn này khoảng 6,4 giây.
  */
 export const MAX_TAKE_BACK_LOAD = 35_000;
 const CENTER_ROWS_PER_MOVED_ROW = 8;

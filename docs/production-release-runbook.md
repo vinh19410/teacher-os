@@ -473,9 +473,12 @@ teacher. It locks nobody and moves nothing.
    [blockers.ts](../apps/server/src/lib/org-merge/blockers.ts) from the times
    measured there. It limits the rows that move plus one eighth of the rows of the
    center, because taking back also looks through those; a merge whose take-back
-   would not fit is refused in the preview. **The value is not final until the two
-   measurements in step 8 of the rehearsal are done.** It is set for the slowest
-   case measured locally, 0.27 ms per row, so that a batch stays under 10 seconds.
+   would not fit is refused in the preview. The value was checked on staging on
+   28 December 2026: the slower of the two measurements in step 8 took 0.184 ms per
+   row, about 6.4 seconds at the limit
+   ([record](../plans/reports/261228-0630-merge-rehearsal.md)). The slowest case
+   measured locally, 0.27 ms per row, also stays under 10 seconds. Measure again
+   after a change to what moves.
 3. Take a D1 bookmark right before `apply`. Taking back uses the ledger; the
    bookmark is for the case where the ledger itself is not enough.
 4. Tell the teacher: they can read but not write from `apply` until `finish`, at
