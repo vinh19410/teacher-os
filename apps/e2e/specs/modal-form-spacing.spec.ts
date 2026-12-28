@@ -104,25 +104,18 @@ test("Modal 'Tạo syllabus mới' spacing và DOM measurements trên 3 viewport
 
 	// 2. Trigger error bằng cách bấm nút Tạo khi để trống tên
 	await dialog.getByRole("button", { name: "Tạo", exact: true }).click();
-	const alert = dialog.getByRole("alert").first();
+	const alert = dialog.getByRole("alert");
+	await expect(alert).toHaveCount(1);
 	await expect(alert).toBeVisible();
 
-	// 3. Khi có lỗi: Field error nằm trong Field (gap-2 = 8px dưới input, 16px đến field sau)
-	// Và wrapper lỗi submit (div.empty:hidden) hiện ra cách field trước 16px (gap-4)
+	// 3. Thiếu tên chỉ báo ở ô tên (gap-2 = 8px dưới input, 16px đến field sau);
+	// wrapper lỗi submit (div.empty:hidden) vẫn ẩn.
 	const errorMetrics = await dialog.evaluate((d) => {
 		const firstField = d.querySelector("form")?.firstElementChild;
 		const input = firstField?.querySelector("input");
 		const alertEl = firstField?.querySelector('[role="alert"]');
 		const nextField = firstField?.nextElementSibling;
 		const wrapper = d.querySelector("form div.empty\\:hidden");
-		const prevOfWrapper = wrapper?.previousElementSibling;
-
-		let wrapperGap = null;
-		if (wrapper && prevOfWrapper) {
-			const rPrev = prevOfWrapper.getBoundingClientRect();
-			const rWrap = wrapper.getBoundingClientRect();
-			wrapperGap = Math.round(rWrap.top - rPrev.bottom);
-		}
 
 		return {
 			inputToAlert:
@@ -139,7 +132,6 @@ test("Modal 'Tạo syllabus mới' spacing và DOM measurements trên 3 viewport
 								alertEl.getBoundingClientRect().bottom,
 						)
 					: null,
-			wrapperGap,
 			wrapperDisplay: wrapper ? window.getComputedStyle(wrapper).display : null,
 		};
 	});
@@ -148,13 +140,33 @@ test("Modal 'Tạo syllabus mới' spacing và DOM measurements trên 3 viewport
 	if (errorMetrics) {
 		expect(errorMetrics.inputToAlert).toBe(8);
 		expect(errorMetrics.alertToNextField).toBe(16);
-		expect(errorMetrics.wrapperDisplay).toBe("flex");
-		expect(errorMetrics.wrapperGap).toBe(16);
+		expect(errorMetrics.wrapperDisplay).toBe("none");
 	}
 
 	await dialog.screenshot({
 		path: path.join(REPORT_DIR, "add-syllabus-with-error.png"),
 	});
+
+	// 4. Lỗi không thuộc ô tên: wrapper hiện ra, cách field trước 16px (gap-4)
+	await dialog
+		.getByRole("textbox", { name: "Tên syllabus" })
+		.fill("IELTS Writing 7.0");
+	await dialog.getByRole("button", { name: "Tạo", exact: true }).click();
+	await expect(alert).toHaveCount(1);
+	await expect(alert).toHaveText("Chọn ít nhất một kỹ năng.");
+	const wrapperMetrics = await dialog.evaluate((d) => {
+		const wrapper = d.querySelector("form div.empty\\:hidden");
+		const prev = wrapper?.previousElementSibling;
+		if (!wrapper || !prev) return null;
+		return {
+			display: window.getComputedStyle(wrapper).display,
+			gap: Math.round(
+				wrapper.getBoundingClientRect().top -
+					prev.getBoundingClientRect().bottom,
+			),
+		};
+	});
+	expect(wrapperMetrics).toEqual({ display: "flex", gap: 16 });
 
 	// Keyboard: Escape đóng modal
 	await page.keyboard.press("Escape");

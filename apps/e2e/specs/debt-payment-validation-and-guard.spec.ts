@@ -266,13 +266,19 @@ test("AC-003 Scenario 2: thành viên role ta và class_teacher bị chặn 403 
 	expect(taSnapRes.status()).toBe(200);
 	const taSnap = (await taSnapRes.json()) as {
 		invoices: unknown[];
-		viewer?: { role: string; canAccessFinance: boolean; uiMode?: string };
+		viewer?: {
+			role: string;
+			canAccessFinance: boolean;
+			uiMode?: string;
+			portal?: string;
+		};
 	};
 	expect(taSnap.invoices).toEqual([]);
 	expect(taSnap.viewer).toEqual({
 		role: "ta",
 		canAccessFinance: false,
 		uiMode: "classic",
+		portal: "teacher",
 	});
 
 	// 2. Đăng nhập thành viên role "class_teacher" → mở /tuition → về /dashboard + thông báo, API trả 403.
