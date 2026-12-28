@@ -1,7 +1,7 @@
 import {
+	type LibraryQuizView,
 	type LibraryQuizViewDetail,
 	libraryPartToQuizView,
-	type UnsupportedGroupFlag,
 } from "@teacher-os/api/lib/library-quiz-preview";
 import type { QuizPart } from "@teacher-os/api/lib/quiz-parts";
 import type {
@@ -49,10 +49,7 @@ export interface PreviewTab {
 	view: {
 		detail: LibraryQuizViewDetail;
 		parts: QuizPart[];
-		unsupportedGroupFlags: {
-			groupLabel: string;
-			flags: UnsupportedGroupFlag[];
-		}[];
+		unsupportedGroupFlags: LibraryQuizView["unsupportedGroupFlags"];
 	} | null;
 }
 
