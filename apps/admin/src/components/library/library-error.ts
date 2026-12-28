@@ -3,6 +3,7 @@ import {
 	EXERCISE_IMAGE_ERROR_CODES,
 	EXERCISE_STATUS_ERROR_CODES,
 } from "@teacher-os/api/contracts";
+import { isNetworkError, NETWORK_ERROR_MESSAGE } from "@/lib/network-error";
 import { isHttpError } from "@/lib/query-client";
 
 /**
@@ -74,6 +75,7 @@ const IMAGE_GEN_DETAIL_CODES = new Set<string>([
 ]);
 
 export function libraryErrorMessage(error: unknown): string {
+	if (isNetworkError(error)) return NETWORK_ERROR_MESSAGE;
 	if (isHttpError(error)) {
 		if (error.code && Object.hasOwn(CODE_MESSAGES, error.code)) {
 			const base = CODE_MESSAGES[error.code] ?? fallbackByStatus(error.status);
@@ -96,7 +98,6 @@ export function libraryErrorMessage(error: unknown): string {
 }
 
 function fallbackByStatus(status: number): string {
-	if (status === 0) return "Lỗi mạng — kiểm tra kết nối rồi thử lại.";
 	if (status === 401) return "Phiên đăng nhập đã hết hạn.";
 	if (status === 403) return "Bạn không có quyền thực hiện thao tác này.";
 	if (status === 404) return "Không tìm thấy dữ liệu.";

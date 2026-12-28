@@ -2,10 +2,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PaymentTransactionItem } from "@teacher-os/api/contracts";
 import { PaymentQrPanel } from "@teacher-os/ui/components/payments/payment-qr-panel";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { SectionTitle } from "@/components/ui/section-label";
 import { isHttpError } from "@/lib/kernel-load-state";
+import { isNetworkError, NETWORK_ERROR_MESSAGE } from "@/lib/network-error";
 import { reauth } from "@/lib/reauth";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
 import { remindersBaseQueryKey } from "@/lib/repos/dashboard-reminders";
@@ -23,6 +25,7 @@ import {
 	unmatchedTransactionsQueryKey,
 	unmatchedTransactionsQueryOptions,
 } from "@/lib/repos/payments";
+import { isWriteLockedError } from "@/lib/write-lock";
 
 function useCopiedLabel() {
 	const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
@@ -154,6 +157,15 @@ export function InvoicePaymentActions({
 				queryKey: invoicePaymentQueryKey(invoiceId ?? ""),
 			});
 			setConfirmRotate(false);
+		},
+		onError: (error) => {
+			// Lúc bị khóa ghi thì lời báo chung đã hiện và nói đúng lý do.
+			if (isWriteLockedError(error)) return;
+			toast.error(
+				isNetworkError(error)
+					? NETWORK_ERROR_MESSAGE
+					: "Chưa tạo được link mới. Vui lòng thử lại.",
+			);
 		},
 	});
 

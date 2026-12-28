@@ -10,8 +10,12 @@ export const WRITE_LOCKED_MESSAGE =
 /** Một id chung để nhiều lần ghi hỏng liên tiếp chỉ hiện một thông báo. */
 export const WRITE_LOCKED_TOAST_ID = "write-locked";
 
+/** Một số nơi gọi chỉ giữ mã lỗi trong `message`, nên nhận cả dạng đó. */
 export function isWriteLockedError(error: unknown): boolean {
-	return isHttpError(error) && error.status === WRITE_LOCKED_STATUS;
+	return (
+		(isHttpError(error) && error.status === WRITE_LOCKED_STATUS) ||
+		(error instanceof Error && error.message === WRITE_LOCKED_CODE)
+	);
 }
 
 export function notifyWriteLocked(): void {

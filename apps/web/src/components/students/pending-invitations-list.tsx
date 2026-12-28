@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { ResendInviteButton } from "@/components/students/pending-invite-callout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { isNetworkError, NETWORK_ERROR_MESSAGE } from "@/lib/network-error";
 import {
 	useCancelInvitation,
 	usePendingInvitations,
@@ -43,7 +44,11 @@ export function PendingInvitationsList({
 			toast.success(`Đã thu hồi lời mời tới ${email}`);
 		} catch (err: unknown) {
 			const errorObj = err as { message?: string };
-			toast.error(errorObj.message || "Không thể thu hồi lời mời.");
+			toast.error(
+				isNetworkError(err)
+					? NETWORK_ERROR_MESSAGE
+					: errorObj.message || "Không thể thu hồi lời mời.",
+			);
 		}
 	};
 

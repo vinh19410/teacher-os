@@ -3,6 +3,7 @@
  * here — only the auth-client transport is mocked, so the single-flight
  * guard itself is the thing under test (F3).
  */
+import { onlineManager } from "@tanstack/react-query";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { HttpError } from "@/lib/kernel-load-state";
 
@@ -34,6 +35,27 @@ describe("createKernelQueryClient", () => {
 		expect(kernelQueryOptions("http://localhost:8000").staleTime).toBe(
 			Number.POSITIVE_INFINITY,
 		);
+	});
+
+	test("a write made offline fails at once and is never sent on reconnect", async () => {
+		const client = createKernelQueryClient();
+		client.mount();
+		const send = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+		const mutation = client.getMutationCache().build(client, {
+			mutationFn: send,
+		});
+		try {
+			onlineManager.setOnline(false);
+			void mutation.execute(undefined).catch(() => undefined);
+			await vi.waitFor(() => expect(mutation.state.status).toBe("error"));
+			expect(send).toHaveBeenCalledTimes(1);
+			onlineManager.setOnline(true);
+			await new Promise((done) => setTimeout(done, 20));
+			expect(send).toHaveBeenCalledTimes(1);
+		} finally {
+			onlineManager.setOnline(true);
+			client.unmount();
+		}
 	});
 
 	test("QueryCache.onError re-authenticates exactly once for concurrent 401 reads", async () => {
