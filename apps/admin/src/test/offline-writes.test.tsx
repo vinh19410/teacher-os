@@ -26,9 +26,9 @@ vi.mock("sonner", () => ({ toast }));
 import { apiJson } from "@/lib/api";
 import { NETWORK_ERROR_MESSAGE } from "@/lib/network-error";
 import { createAdminQueryClient } from "@/lib/query-client";
-import { AdminLibraryPacksRoute } from "./library/packs/index";
-import { AdminTeacherUiRoute } from "./teacher-ui";
-import { AdminZoomAccountsRoute } from "./zoom";
+import { AdminLibraryPacksRoute } from "@/routes/_auth/library/packs/index";
+import { AdminTeacherUiRoute } from "@/routes/_auth/teacher-ui";
+import { AdminZoomAccountsRoute } from "@/routes/_auth/zoom";
 
 const DAY = "2026-12-01T00:00:00.000Z";
 const READS: Array<[path: string, body: unknown]> = [
