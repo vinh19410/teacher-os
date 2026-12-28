@@ -14,6 +14,7 @@ Quy ước khi cập nhật:
 ## 2026-12-28
 
 ### Fixed
+- **Bảng danh sách bộ đề thư viện (`apps/admin`):** bọc vùng cuộn ngang `TestTable` bằng `relative` để nhãn ẩn `Thao tác` (`sr-only`) không còn kéo tràn ngang toàn trang ở viewport ≤ 768px (`768×1024`, `375×812`, `320×568`). (#848)
 - **Điểm danh cả ca lớp đông (`apps/server`):** lưu điểm danh cả ca và hoàn tác trạng thái vắng dời buổi cho lớp từ ~75–150 học viên không còn báo lỗi 500 trên Cloudflare D1; vẫn giữ nguyên tính nguyên tử và bảo vệ ghi đồng thời. (#1127)
 - **Ca học khuya qua nửa đêm (`apps/server`, `apps/student`, `packages/api`):** buổi bắt đầu trước 00:00 mà chưa hết giờ vẫn là Buổi tới và vẫn có nút Vào lớp (Zoom) trên Trang chủ, thẻ lớp, trang lớp và Lịch học. Hết giờ thì Trang chủ và Lịch học đang mở tự chuyển sang buổi kế tiếp. (#841)
 - **Khôi phục mẫu tin nhắn mặc định (`apps/server`):** chọn chỉ thêm mẫu còn thiếu cho mọi nhóm không còn báo lỗi. Số mẫu vừa được thêm hiện đúng, mẫu đã sửa giữ nguyên. (#1377)
