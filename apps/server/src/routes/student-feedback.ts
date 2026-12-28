@@ -29,12 +29,12 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppDeps } from "../app";
+import { toFeedbackQuestionView } from "../lib/feedback/management-views";
 import {
 	FEEDBACK_D1_IN_ARRAY_CHUNK,
 	reconcileStudentAutoFeedbackDispatches,
 	toEpochMs,
 } from "../lib/feedback/trigger-engine";
-import { toFeedbackQuestionView } from "./admin-feedback";
 import { createStudentGuard, type StudentEnv } from "./student";
 
 export type StudentFeedbackRouteDeps = Pick<

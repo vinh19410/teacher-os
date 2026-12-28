@@ -185,11 +185,40 @@ test("topology resolves unified lms domain, legacy aliases, and leaves landing u
 		"admin.msmy.io.vn",
 	]);
 	assert.equal(t.teacherUrl, "https://lms.msmy.io.vn/teacher");
+	assert.equal(t.centerUrl, "https://lms.msmy.io.vn/admin");
 	assert.equal(t.studentPortalUrl, "https://lms.msmy.io.vn/student");
 	assert.equal(t.adminUrl, "https://lms.msmy.io.vn/platform");
 	assert.equal(t.landingHost, undefined);
 	assert.deepEqual(t.landingAliases, []);
 	assert.deepEqual(t.appAliases, []);
+});
+
+test("both builds of apps/web go into the LMS build, each with its own output and cache key", () => {
+	const buildTask = (path, name = "build") =>
+		JSON.parse(read(path)).tasks[name];
+	const { env: sharedKeys } = buildTask("../turbo.json");
+	const teacher = buildTask("../apps/web/turbo.json");
+	const {
+		env: centerKeys,
+		inputs,
+		outputs,
+	} = buildTask("../apps/web/turbo.json", "build:center");
+	const { dependsOn } = buildTask("../apps/lms/turbo.json");
+	const { scripts } = JSON.parse(read("../apps/web/package.json"));
+
+	assert.ok(sharedKeys.includes("VITE_PORTAL"));
+	// Turbo hides variables that are not listed, so a missing one would build
+	// the center portal with other settings than the teacher app.
+	assert.deepEqual(
+		centerKeys.toSorted(),
+		sharedKeys.filter((key) => key.startsWith("VITE_")).toSorted(),
+	);
+	assert.deepEqual(inputs, teacher.inputs);
+	assert.deepEqual(outputs, ["dist-center/**"]);
+	assert.equal(scripts["build:center"], "VITE_PORTAL=center vite build");
+	for (const task of ["web#build", "web#build:center"]) {
+		assert.ok(dependsOn.includes(task), task);
+	}
 });
 
 test("workflow LANDING_ORIGIN matches the staging apex and is absent on prod", () => {
@@ -268,6 +297,11 @@ test("deploy workflows wire unified LMS origin, legacy 301 redirect smoke, and u
 		assert.match(lmsSmokeStep, /"\$LMS_ORIGIN\/"/);
 		assert.match(lmsSmokeStep, /"\$LMS_ORIGIN\/login" "true"/);
 		assert.match(lmsSmokeStep, /"\$LMS_ORIGIN\/teacher\/" "true"/);
+		assert.match(
+			lmsSmokeStep,
+			/check_shell_headers "\$LMS_ORIGIN\/admin\/" "true"/,
+			`${workflow} must check the center portal at /admin/`,
+		);
 		assert.match(lmsSmokeStep, /"\$LMS_ORIGIN\/student\/" "true"/);
 		assert.match(lmsSmokeStep, /"\$LMS_ORIGIN\/platform\/" "true"/);
 		assert.match(
@@ -278,7 +312,12 @@ test("deploy workflows wire unified LMS origin, legacy 301 redirect smoke, and u
 		assert.match(
 			lmsSmokeStep,
 			/check_redirect "\$LMS_ORIGIN\/admin\/library\/tests\?page=2" "\$LMS_ORIGIN\/platform\/library\/tests\?page=2" "302"/,
-			`${workflow} must check that /admin answers a temporary redirect to /platform`,
+			`${workflow} must check that an old console link under /admin answers a temporary redirect to /platform`,
+		);
+		assert.match(
+			lmsSmokeStep,
+			/grep -v "\^\$mount\/assets\/"/,
+			`${workflow} must check that each portal loads assets only from its own mount`,
 		);
 		assert.match(lmsSmokeStep, /JS bundle missing VITE_SERVER_URL/);
 		assert.match(lmsSmokeStep, /\/\(\[\^"\]\*\/\)\?assets\//);

@@ -3,7 +3,13 @@
 	"extends": ["//"],
 	"tasks": {
 		"build": {
-			"dependsOn": ["^build", "web#build", "student#build", "admin#build"],
+			"dependsOn": [
+				"^build",
+				"web#build",
+				"web#build:center",
+				"student#build",
+				"admin#build"
+			],
 			"outputs": ["dist/**", "src/routeTree.gen.ts"]
 		},
 		"check-types": {

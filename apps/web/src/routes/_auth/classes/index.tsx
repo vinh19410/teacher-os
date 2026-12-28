@@ -1,5 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { CenterClassSetup } from "@/components/center/center-class-setup";
+import { ClassTeachersSummary } from "@/components/classes/class-teachers-line";
 import { AddClassModal } from "@/components/modals/add-class-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,6 +14,7 @@ import { useClassScopeRedirect, useIsClassScoped } from "@/lib/class-scope";
 import { useData } from "@/lib/data-store";
 import { formatSchedule } from "@/lib/format-schedule";
 import { CLASS_TYPE_LABELS } from "@/lib/mock-data";
+import { PORTAL } from "@/lib/portal";
 import { splitSyllabi } from "@/lib/repos/syllabus";
 import { useClasses } from "@/lib/repos/use-classes";
 
@@ -60,6 +63,9 @@ const MODE_MAP: Record<string, string> = {
 };
 // Contract #170: list pages keep their localized Vietnamese labels.
 const SYLLABUS_LABEL = "Giáo trình";
+
+/** Chủ trung tâm tạo lớp kèm giáo viên và học viên; khu giáo viên giữ form cũ. */
+const CreateClass = PORTAL === "center" ? CenterClassSetup : AddClassModal;
 
 function ClassesRoute() {
 	const navigate = useNavigate();
@@ -158,6 +164,8 @@ function ClassesRoute() {
 					{list.map((c, i) => {
 						const sy = curriculumByClassId.get(c.id) ?? null;
 						const progress = classSessionProgress(c);
+						const waiting =
+							PORTAL === "center" ? (c.invitedStudentIds?.length ?? 0) : 0;
 						const pct =
 							c.sessionsTotal > 0
 								? (progress.elapsed / c.sessionsTotal) * 100
@@ -184,9 +192,11 @@ function ClassesRoute() {
 									{formatSchedule(c.schedule)}
 								</div>
 								<div className="text-muted-foreground text-xs">
-									{c.studentIds.length} học viên · {SYLLABUS_LABEL}:{" "}
-									{sy ? sy.name : "chưa gán"}
+									{c.studentIds.length} học viên
+									{waiting > 0 && ` (${waiting} chờ xác nhận)`} ·{" "}
+									{SYLLABUS_LABEL}: {sy ? sy.name : "chưa gán"}
 								</div>
+								{PORTAL === "center" && <ClassTeachersSummary classId={c.id} />}
 								{c.sessionsTotal > 0 && (
 									<div className="mt-5">
 										<Progress value={pct} />
@@ -211,7 +221,7 @@ function ClassesRoute() {
 				</div>
 			)}
 			{canCreateClass && (
-				<AddClassModal
+				<CreateClass
 					open={modalOpen || searchParams.action === "create"}
 					onClose={closeCreateModal}
 				/>

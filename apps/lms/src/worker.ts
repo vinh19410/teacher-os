@@ -1,15 +1,17 @@
 import { resolveLegacyHostRedirect } from "./legacy-redirect.ts";
 import {
+	CENTER_PREFIX,
 	isDotFilePath,
-	isFormerAdminAssetPath,
 	isHashedBuildAssetPath,
 	isPlatformPath,
 	isStaffInvitationPath,
 	isStaticAssetPath,
 	isValidLmsRootRoute,
 	isValidTeacherSubRoute,
-	resolveFormerAdminPath,
+	matchesSegmentPrefix,
+	resolveFormerConsolePath,
 	resolveStaticPublicHtmlPath,
+	TEACHER_PREFIX,
 } from "./routes-matcher.ts";
 import {
 	applySecurityHeaders,
@@ -30,7 +32,7 @@ export interface WorkerExecutionContext {
 	waitUntil(promise: Promise<unknown>): void;
 }
 
-type ShellPath = "/" | "/teacher/" | "/student/" | "/platform/";
+type ShellPath = "/" | "/teacher/" | "/admin/" | "/student/" | "/platform/";
 
 const NO_CACHE_VALUE = "no-cache, no-store, must-revalidate";
 const IMMUTABLE_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable";
@@ -177,16 +179,14 @@ export async function handleLmsRequest(
 		return plainTextNotFound(request, env, "no-store");
 	}
 
-	// 1b. Former console address: /admin and /admin/* -> /platform (302, no-store)
-	const formerAdminPath = resolveFormerAdminPath(pathname);
-	const isFormerAdminAsset = isFormerAdminAssetPath(pathname);
+	// 1b. Old console links under /admin -> /platform (302, no-store)
+	const formerConsolePath = resolveFormerConsolePath(pathname);
 	if (
-		formerAdminPath &&
-		!isFormerAdminAsset &&
+		formerConsolePath &&
 		(request.method === "GET" || request.method === "HEAD")
 	) {
 		const target = new URL(url.href);
-		target.pathname = formerAdminPath;
+		target.pathname = formerConsolePath;
 		return temporaryRedirect(target.toString());
 	}
 
@@ -293,17 +293,7 @@ export async function handleLmsRequest(
 			}
 		}
 
-		// Unchanged chunks keep their content hash across builds, so a console tab
-		// opened under /admin can still load them; the rest is a 404, on which the
-		// router reloads the page and lands on /platform.
-		const assetRequest =
-			formerAdminPath && isFormerAdminAsset
-				? new Request(
-						new URL(`${formerAdminPath}${url.search}`, url.origin),
-						request,
-					)
-				: request;
-		const res = await env.ASSETS.fetch(assetRequest);
+		const res = await env.ASSETS.fetch(request);
 		const headers = applySecurityHeaders(
 			request,
 			res.headers,
@@ -375,15 +365,20 @@ export async function handleLmsRequest(
 		"text/html",
 	);
 
-	// 4a. Teacher portal: /teacher or /teacher/*
-	if (pathname === "/teacher" || pathname.startsWith("/teacher/")) {
-		const subPath =
-			pathname === "/teacher" ? "/" : pathname.slice("/teacher".length) || "/";
-		if (isGetOrHead && isValidTeacherSubRoute(subPath)) {
-			return serveShell(request, env, "/teacher/", 200);
+	// 4a. The two builds of apps/web: teacher app and center owner's portal
+	for (const [prefix, shellPath] of [
+		[TEACHER_PREFIX, "/teacher/"],
+		[CENTER_PREFIX, "/admin/"],
+	] as const) {
+		if (!matchesSegmentPrefix(pathname, prefix)) continue;
+		if (
+			isGetOrHead &&
+			isValidTeacherSubRoute(pathname.slice(prefix.length) || "/")
+		) {
+			return serveShell(request, env, shellPath, 200);
 		}
 		if (isGetOrHead && acceptsHtml) {
-			return serveShell(request, env, "/teacher/", 404);
+			return serveShell(request, env, shellPath, 404);
 		}
 		return plainTextNotFound(request, env);
 	}

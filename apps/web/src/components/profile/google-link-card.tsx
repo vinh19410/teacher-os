@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SectionLabel } from "@/components/ui/section-label";
 import { authClient } from "@/lib/auth-client";
+import { PORTAL_BASE_PATH } from "@/lib/portal";
 import { useLinkedAccounts } from "@/lib/use-linked-accounts";
 
 function GoogleGlyph() {
@@ -25,8 +26,8 @@ export function GoogleLinkCard() {
 	async function connectGoogle() {
 		setIsRedirecting(true);
 		// Absolute URL is mandatory: the callback lands on the API origin, so a
-		// relative path would resolve to api.<domain>/teacher/profile (split-origin deploy).
-		const base = `${window.location.origin}/teacher/profile`;
+		// relative path would resolve to api.<domain>/profile (split-origin deploy).
+		const base = `${window.location.origin}${PORTAL_BASE_PATH}/profile`;
 		const { error: linkError } = await authClient.linkSocial({
 			provider: "google",
 			callbackURL: base,

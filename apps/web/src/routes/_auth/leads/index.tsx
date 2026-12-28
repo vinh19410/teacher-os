@@ -29,6 +29,7 @@ import { inputCls, Select } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { PageHead } from "@/components/ui/page-head";
 import { isHttpError } from "@/lib/kernel-load-state";
+import { PORTAL } from "@/lib/portal";
 import { getAppQueryClient } from "@/lib/query-client";
 import { reauth } from "@/lib/reauth";
 import { kernelQueryKey } from "@/lib/repos/kernel";
@@ -334,7 +335,11 @@ function LeadsRoute() {
 			<PageHead
 				kicker={`${total} đăng ký`}
 				title="Đăng ký mới"
-				lead="Đăng ký học từ form trên msmy.io.vn: gọi lại học viên qua Zalo, đổi trạng thái sau mỗi lần liên hệ."
+				lead={
+					PORTAL === "center"
+						? "Người đăng ký học gửi về trung tâm. Gọi lại qua Zalo rồi đổi trạng thái sau mỗi lần liên hệ."
+						: "Đăng ký học từ form trên msmy.io.vn: gọi lại học viên qua Zalo, đổi trạng thái sau mỗi lần liên hệ."
+				}
 			/>
 
 			{showGlobalEmptyState ? (
@@ -347,8 +352,9 @@ function LeadsRoute() {
 						Chưa có đăng ký nào
 					</h2>
 					<p className="mx-auto mt-2 max-w-md text-muted-foreground text-sm">
-						Khi học viên điền form đăng ký học trên msmy.io.vn, danh sách sẽ
-						xuất hiện tại đây để bạn liên hệ.
+						{PORTAL === "center"
+							? "Khi có người gửi đăng ký học về trung tâm, tên của họ hiện ở đây để bạn liên hệ."
+							: "Khi học viên điền form đăng ký học trên msmy.io.vn, danh sách sẽ xuất hiện tại đây để bạn liên hệ."}
 					</p>
 				</Card>
 			) : (

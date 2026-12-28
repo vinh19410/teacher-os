@@ -25,12 +25,16 @@ import { Modal } from "@/components/ui/modal";
 import { SectionLabel } from "@/components/ui/section-label";
 import { defaultAuthoringClassId } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
+import { PORTAL } from "@/lib/portal";
 import {
 	useVocabCopyLink,
 	type VocabCopyLinkController,
 } from "./use-vocab-copy-link";
 import { VocabAssignGroupToClassModal } from "./vocab-assign-group-modal";
-import { VocabCsvImportDialog } from "./vocab-csv-import-dialog";
+import {
+	IMPORT_CSV_LABEL,
+	VocabCsvImportDialog,
+} from "./vocab-csv-import-dialog";
 import { VocabDeckEditorDialog } from "./vocab-deck-editor";
 import {
 	areAllSelectedDecksInGroup,
@@ -1293,7 +1297,9 @@ export function VocabDeckList({
 	return (
 		<Card className="p-5">
 			<div className="flex flex-wrap items-center justify-between gap-3">
-				<SectionLabel>Từ vựng SRS</SectionLabel>
+				<SectionLabel>
+					{PORTAL === "center" ? "Bộ từ vựng" : "Từ vựng SRS"}
+				</SectionLabel>
 				<div className="flex flex-wrap items-center gap-2">
 					{showAuthoringClassSelect ? (
 						<Select
@@ -1333,7 +1339,7 @@ export function VocabDeckList({
 						disabled={!canCreate}
 						onClick={() => setCsvImportOpen(true)}
 					>
-						Import CSV
+						{IMPORT_CSV_LABEL}
 					</Button>
 					{!isLockedGroup ? (
 						<Button

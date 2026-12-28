@@ -10,9 +10,10 @@ import {
 } from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/web-kit/button";
 import { Card } from "@teacher-os/ui/components/web-kit/card";
-import { Inbox, MailPlus, Pencil } from "lucide-react";
+import { Inbox, LayoutDashboard, MailPlus, Pencil } from "lucide-react";
 import { useState } from "react";
 import {
+	CenterPortalDialog,
 	DefaultIntakeDialog,
 	InviteStaffDialog,
 	RenameCenterDialog,
@@ -77,9 +78,9 @@ function CenterDetail({
 	center: AdminCenterRow;
 	currentIntake: AdminCenterRow | undefined;
 }) {
-	const [dialog, setDialog] = useState<"rename" | "intake" | "invite" | null>(
-		null,
-	);
+	const [dialog, setDialog] = useState<
+		"rename" | "intake" | "portal" | "invite" | null
+	>(null);
 	const closeDialog = () => setDialog(null);
 	const members = useQuery(centerMembersQueryOptions(center.orgId));
 	const invitations = useQuery(centerInvitationsQueryOptions(center.orgId));
@@ -106,6 +107,14 @@ function CenterDetail({
 							{center.isDefaultIntake
 								? "Bỏ nơi nhận mặc định"
 								: "Đặt làm nơi nhận mặc định"}
+						</Button>
+					)}
+					{(center.portalEnabled || center.status === "active") && (
+						<Button variant="outline" onClick={() => setDialog("portal")}>
+							<LayoutDashboard aria-hidden="true" />
+							{center.portalEnabled
+								? "Tắt khu chủ trung tâm"
+								: "Bật khu chủ trung tâm"}
 						</Button>
 					)}
 				</div>
@@ -164,6 +173,9 @@ function CenterDetail({
 					currentIntake={currentIntake}
 					onClose={closeDialog}
 				/>
+			)}
+			{dialog === "portal" && (
+				<CenterPortalDialog center={center} onClose={closeDialog} />
 			)}
 			{dialog === "invite" && (
 				<InviteStaffDialog center={center} onClose={closeDialog} />

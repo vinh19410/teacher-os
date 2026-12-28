@@ -32,6 +32,7 @@ import { Modal } from "@/components/ui/modal";
 import { PageHead } from "@/components/ui/page-head";
 import { isHttpError } from "@/lib/kernel-load-state";
 import { formatDeliveryError } from "@/lib/notification-error";
+import { PORTAL } from "@/lib/portal";
 import { getAppQueryClient } from "@/lib/query-client";
 import { reauth } from "@/lib/reauth";
 import { kernelQueryKey } from "@/lib/repos/kernel";
@@ -382,7 +383,11 @@ function NotificationsRoute() {
 		<div className="min-w-0">
 			<PageHead
 				kicker={`${total} thông báo`}
-				title="Nhật ký gửi thông báo (Email & In-app)"
+				title={
+					PORTAL === "center"
+						? "Nhật ký gửi tin"
+						: "Nhật ký gửi thông báo (Email & In-app)"
+				}
 				lead="Lịch sử gửi thông báo cho học viên qua email và trong ứng dụng: trạng thái gửi, thời gian gửi và lỗi nếu có."
 				action={
 					failedCount > 0 ? (

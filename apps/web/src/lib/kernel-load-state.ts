@@ -9,6 +9,7 @@ import {
 	CLASS_SCOPE_FORBIDDEN_CODE,
 	type PrivatePromptsErrorResponse,
 } from "@teacher-os/api/contracts";
+import { PORTAL_BASE_PATH, splitPortalPath } from "./portal";
 
 /**
  * Transport failure with an HTTP status (`!res.ok` from the kernel API).
@@ -196,10 +197,7 @@ export function shouldSettle(attemptSeq: number, latestSeq: number): boolean {
 	return attemptSeq === latestSeq;
 }
 
-export const DEFAULT_RETURN_URL = "/teacher/dashboard";
-
-const TEACHER_BASE_PATH = "/teacher";
-const TEACHER_PREFIX_RE = /^\/teacher(?:\/|\?|#|$)/;
+export const DEFAULT_RETURN_URL = `${PORTAL_BASE_PATH}/dashboard`;
 
 /**
  * C0–C1 control characters and DEL. Checked as code units rather than a regex
@@ -217,26 +215,26 @@ function hasControlCharacter(value: string): boolean {
 }
 
 /**
- * Đảm bảo `returnUrl` gửi sang root `/login` mang prefix `/teacher` một lần
- * duy nhất (vd. `"/grading"` → `"/teacher/grading"`, `"/teacher/grading?a=1"`
- * → `"/teacher/grading?a=1"`, `"/"` → `"/teacher"`). Chặn open-redirect và ký
- * tự điều khiển về `"/teacher"`.
+ * Đảm bảo `returnUrl` gửi sang root `/login` mang base path của khu đang chạy
+ * một lần duy nhất. Với app giáo viên: `"/grading"` → `"/teacher/grading"`,
+ * `"/"` → `"/teacher"`; đường dẫn đã mang `/teacher` hoặc `/admin` giữ nguyên.
+ * Chặn open-redirect và ký tự điều khiển về base path.
  */
-export function toTeacherReturnUrl(href: string): string {
+export function toPortalReturnUrl(href: string): string {
 	const raw = href.trim();
 	if (!raw || raw === "/" || hasControlCharacter(raw)) {
-		return TEACHER_BASE_PATH;
+		return PORTAL_BASE_PATH;
 	}
 	if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) {
-		return TEACHER_BASE_PATH;
+		return PORTAL_BASE_PATH;
 	}
-	if (TEACHER_PREFIX_RE.test(raw)) {
+	if (splitPortalPath(raw.split(/[?#]/, 1)[0] ?? "")) {
 		return raw;
 	}
 	if (raw.startsWith("/?") || raw.startsWith("/#")) {
-		return `${TEACHER_BASE_PATH}${raw.slice(1)}`;
+		return `${PORTAL_BASE_PATH}${raw.slice(1)}`;
 	}
-	return `${TEACHER_BASE_PATH}${raw}`;
+	return `${PORTAL_BASE_PATH}${raw}`;
 }
 
 /**

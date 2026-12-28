@@ -36,6 +36,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	assertNonBlankPngFile,
+	buildCenterDashboardRegex,
 	buildChildEnv,
 	buildServeLmsBootArgs,
 	buildStudentLandingRegex,
@@ -560,7 +561,7 @@ async function main() {
 	const needApp = side === "app" || side === "both";
 	if (needApp) {
 		// #939: giữ chỗ API_PORT trong lúc build bundle để đóng cửa sổ TOCTOU;
-		// build tuần tự lms → web → student vào .state/lms-dist (không chạm
+		// build tuần tự lms → web (hai khu) → student vào .state/lms-dist (không chạm
 		// apps/<portal>/dist), sau đó mới probe LMS_PORT và boot api + lms sát nhau.
 		apiPortHold = await reserveFreePort();
 		API_PORT = apiPortHold.port;
@@ -577,6 +578,13 @@ async function main() {
 				name: "web-build",
 				pkg: "web",
 				outDir: path.join(LMS_DIST, "teacher"),
+				extraEnv: { VITE_PORTAL: "teacher" },
+			},
+			{
+				name: "web-center-build",
+				pkg: "web",
+				outDir: path.join(LMS_DIST, "admin"),
+				extraEnv: { VITE_PORTAL: "center" },
 			},
 			{
 				name: "student-build",
@@ -585,7 +593,7 @@ async function main() {
 			},
 		];
 		for (const spec of buildSpecs) {
-			console.log(`[harness] build ${spec.pkg} (VITE_SERVER_URL=${API})…`);
+			console.log(`[harness] ${spec.name} (VITE_SERVER_URL=${API})…`);
 			let built;
 			try {
 				built = await spawnAsync(
@@ -615,7 +623,7 @@ async function main() {
 			}
 			if (built.code !== 0) {
 				console.error(
-					`[harness] build ${spec.pkg} thất bại (code=${built.code} signal=${built.signal}):\n${redactLog(
+					`[harness] ${spec.name} thất bại (code=${built.code} signal=${built.signal}):\n${redactLog(
 						built.log,
 					)}`,
 				);
@@ -662,6 +670,12 @@ async function main() {
 		await waitUrl(`http://127.0.0.1:${LMS_PORT}/teacher/dashboard`, {
 			timeoutMs: 15_000,
 			name: "lms/teacher",
+			child: lmsChild,
+			headers: { Accept: "text/html" },
+		});
+		await waitUrl(`http://127.0.0.1:${LMS_PORT}/admin/dashboard`, {
+			timeoutMs: 15_000,
+			name: "lms/admin",
 			child: lmsChild,
 			headers: { Accept: "text/html" },
 		});
@@ -782,6 +796,14 @@ async function main() {
 			targetRegex: buildTeacherDashboardRegex(LMS),
 			outPath: teacherAuth,
 		});
+		const centerAuth = path.join(STATE, "center.json");
+		await captureAuthStorageState({
+			roleLabel: "center",
+			email: seed.ownerEmail,
+			password: seed.ownerPassword,
+			targetRegex: buildCenterDashboardRegex(LMS),
+			outPath: centerAuth,
+		});
 		const studentAuth = path.join(STATE, "student.json");
 		await captureAuthStorageState({
 			roleLabel: "student",
@@ -793,38 +815,28 @@ async function main() {
 
 		for (const [vpName, vp] of Object.entries(cfg.viewports)) {
 			for (const theme of cfg.themes) {
-				const tCtx = await browser.newContext({
-					viewport: { width: vp[0], height: vp[1] },
-					reducedMotion: "reduce",
-					serviceWorkers: "block",
-					storageState: teacherAuth,
-				});
-				await tCtx.addInitScript(
-					(t) => window.localStorage.setItem("theme", t),
-					theme,
-				);
-				const sCtx = await browser.newContext({
-					viewport: { width: vp[0], height: vp[1] },
-					reducedMotion: "reduce",
-					serviceWorkers: "block",
-					storageState: studentAuth,
-				});
-				await sCtx.addInitScript(
-					(t) => window.localStorage.setItem("theme", t),
-					theme,
-				);
-				const aCtx = await browser.newContext({
-					viewport: { width: vp[0], height: vp[1] },
-					reducedMotion: "reduce",
-					serviceWorkers: "block",
-				});
-				await aCtx.addInitScript(
-					(t) => window.localStorage.setItem("theme", t),
-					theme,
-				);
-				const tPage = await tCtx.newPage();
-				const sPage = await sCtx.newPage();
-				const aPage = await aCtx.newPage();
+				/** Một ngữ cảnh cho mỗi khu; `public` là khách chưa đăng nhập. */
+				const contexts = [];
+				const pages = {};
+				for (const [auth, storageState] of Object.entries({
+					public: undefined,
+					teacher: teacherAuth,
+					center: centerAuth,
+					student: studentAuth,
+				})) {
+					const ctx = await browser.newContext({
+						viewport: { width: vp[0], height: vp[1] },
+						reducedMotion: "reduce",
+						serviceWorkers: "block",
+						storageState,
+					});
+					await ctx.addInitScript(
+						(t) => window.localStorage.setItem("theme", t),
+						theme,
+					);
+					contexts.push(ctx);
+					pages[auth] = await ctx.newPage();
+				}
 
 				for (const sc of screens) {
 					const rawFile = path.join(
@@ -840,12 +852,7 @@ async function main() {
 					console.log(`[harness] app ${label} ${sc.id}/${vpName}-${theme}…`);
 					try {
 						const targetUrl = resolveAppScreenUrl(LMS, sc.auth, fill(sc.app));
-						const stepPage =
-							sc.auth === "student"
-								? sPage
-								: sc.auth === "teacher"
-									? tPage
-									: aPage;
+						const stepPage = pages[sc.auth ?? "public"];
 						await stepPage.goto(targetUrl, { waitUntil: "load" });
 						await waitForAppScreenReady(stepPage, {
 							auth: sc.auth,
@@ -877,12 +884,7 @@ async function main() {
 							`app ${sc.id}/${vpName}-${theme}: ${redactLog(String(err).split("\n")[0])}`,
 						);
 						try {
-							const dbg =
-								sc.auth === "student"
-									? sPage
-									: sc.auth === "teacher"
-										? tPage
-										: aPage;
+							const dbg = pages[sc.auth ?? "public"];
 							await mkdir(path.join(STATE, "debug"), { recursive: true });
 							await dbg.screenshot({
 								path: path.join(
@@ -906,9 +908,7 @@ async function main() {
 						}
 					}
 				}
-				await tCtx.close();
-				await sCtx.close();
-				await aCtx.close();
+				for (const ctx of contexts) await ctx.close();
 			}
 		}
 	}

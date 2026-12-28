@@ -454,17 +454,45 @@ describe("center detail", () => {
 		]);
 	});
 
+	const intakeRefused = "Không đổi được nơi nhận mặc định.";
+	const portalRefused = "Không đổi được khu chủ trung tâm.";
 	it.each([
-		["Đặt làm nơi nhận mặc định", "Đặt làm nơi nhận", false],
-		["Bỏ nơi nhận mặc định", "Bỏ vai trò", true],
+		{
+			open: "Đặt làm nơi nhận mặc định",
+			confirm: "Đặt làm nơi nhận",
+			before: { isDefaultIntake: false },
+			after: { isDefaultIntake: true },
+			refused: intakeRefused,
+		},
+		{
+			open: "Bỏ nơi nhận mặc định",
+			confirm: "Bỏ vai trò",
+			before: { isDefaultIntake: true },
+			after: { isDefaultIntake: false },
+			refused: intakeRefused,
+		},
+		{
+			open: "Bật khu chủ trung tâm",
+			confirm: "Bật",
+			before: { portalEnabled: false },
+			after: { portalEnabled: true },
+			refused: portalRefused,
+		},
+		{
+			open: "Tắt khu chủ trung tâm",
+			confirm: "Tắt",
+			before: { portalEnabled: true },
+			after: { portalEnabled: false },
+			refused: portalRefused,
+		},
 	])(
-		"sends «%s» again as it was when the answer is lost",
-		async (open, confirm, before) => {
-			centers = [centerRow({ isDefaultIntake: before })];
+		"sends «$open» again as it was when the answer is lost",
+		async ({ open, confirm, before, after, refused }) => {
+			centers = [centerRow(before)];
 			const stored = { status: 200, body: { center: centerRow() } };
 			writeReplies = [
 				lostAfter(() => {
-					centers = [centerRow({ isDefaultIntake: !before })];
+					centers = [centerRow(after)];
 					readsFail = true;
 				}),
 				() => {
@@ -476,34 +504,55 @@ describe("center detail", () => {
 			await click(open);
 			expect(dialog()?.textContent).not.toMatch(TECHNICAL_WORDS);
 			await click(confirm, dialog());
-			await vi.waitFor(() =>
-				expect(dialog()?.textContent).toContain(
-					"Không đổi được nơi nhận mặc định.",
-				),
-			);
+			await vi.waitFor(() => expect(dialog()?.textContent).toContain(refused));
 			await click(confirm, dialog());
 			await vi.waitFor(() => expect(dialog()).toBeNull());
-			expect(writes.map((w) => w.body)).toEqual([
-				{ isDefaultIntake: !before },
-				{ isDefaultIntake: !before },
-			]);
+			expect(writes.map((w) => w.body)).toEqual([after, after]);
 			expect(toast.success).toHaveBeenCalledTimes(1);
 		},
 	);
 
-	it("reports success once the reloaded data already holds the intended intake", async () => {
-		writeReplies = [
-			lostAfter(() => {
-				centers = [centerRow({ isDefaultIntake: true })];
-			}),
-		];
+	it.each([
+		{
+			open: "Đặt làm nơi nhận mặc định",
+			confirm: "Đặt làm nơi nhận",
+			after: { isDefaultIntake: true },
+			said: "Trung tâm Một là nơi nhận mặc định.",
+		},
+		{
+			open: "Bật khu chủ trung tâm",
+			confirm: "Bật",
+			after: { portalEnabled: true },
+			said: "Đã bật khu chủ trung tâm.",
+		},
+	])(
+		"reports «$open» as done once the reloaded data already holds it",
+		async ({ open, confirm, after, said }) => {
+			writeReplies = [
+				lostAfter(() => {
+					centers = [centerRow(after)];
+				}),
+			];
+			await openDetail();
+			await click(open);
+			await click(confirm, dialog());
+			await vi.waitFor(() => expect(dialog()).toBeNull());
+			expect(toast.success).toHaveBeenCalledExactlyOnceWith(said);
+			expect(writes).toHaveLength(1);
+		},
+	);
+
+	it("sends one request when a switch is confirmed twice in a row", async () => {
+		const stored = { status: 200, body: { center: centerRow() } };
+		writeReplies = [stored, stored];
 		await openDetail();
-		await click("Đặt làm nơi nhận mặc định");
-		await click("Đặt làm nơi nhận", dialog());
+		await click("Bật khu chủ trung tâm");
+		const confirm = button("Bật", dialog());
+		await act(async () => {
+			confirm.click();
+			confirm.click();
+		});
 		await vi.waitFor(() => expect(dialog()).toBeNull());
-		expect(toast.success).toHaveBeenCalledExactlyOnceWith(
-			"Trung tâm Một là nơi nhận mặc định.",
-		);
 		expect(writes).toHaveLength(1);
 	});
 
@@ -537,6 +586,55 @@ describe("center detail", () => {
 			);
 		}
 		expect(dialog()?.querySelector("textarea")?.value).toBe("Lý do đang gõ dở");
+	});
+
+	it("switches the owner's portal on and off after saying what changes", async () => {
+		writeReplies = [
+			{ status: 500, body: { error: "server text" } },
+			{ status: 200, body: { center: centerRow({ portalEnabled: true }) } },
+			{ status: 200, body: { center: centerRow() } },
+		];
+		await openDetail();
+		expect(container.textContent).not.toContain("Chủ dùng /admin");
+		await click("Bật khu chủ trung tâm");
+		expect(dialog()?.textContent).toContain("/admin thay cho /teacher");
+		expect(dialog()?.textContent).toContain(
+			"Giáo viên đứng lớp và học viên không thấy gì thay đổi",
+		);
+		await click("Bật", dialog());
+		await vi.waitFor(() =>
+			expect(dialog()?.textContent).toContain(
+				"Không đổi được khu chủ trung tâm.",
+			),
+		);
+
+		centers = [centerRow({ portalEnabled: true })];
+		await click("Bật", dialog());
+		await vi.waitFor(() => expect(dialog()).toBeNull());
+		await seen("Chủ dùng /admin");
+
+		centers = [centerRow()];
+		await click("Tắt khu chủ trung tâm");
+		expect(dialog()?.textContent).toContain(
+			"quay lại làm việc ở địa chỉ /teacher",
+		);
+		await click("Tắt", dialog());
+		await vi.waitFor(() => expect(dialog()).toBeNull());
+		expect(
+			writes.map(({ method, path, body }) => [method, path, body]),
+		).toEqual(
+			[true, true, false].map((portalEnabled) => [
+				"PATCH",
+				"/org-1",
+				{ portalEnabled },
+			]),
+		);
+	});
+
+	it("offers a paused center only to switch the portal off", async () => {
+		centers = [centerRow({ status: "inactive" })];
+		await openDetail();
+		expect(container.textContent).not.toContain("khu chủ trung tâm");
 	});
 
 	it("suspends the last owner only after a second confirmation", async () => {

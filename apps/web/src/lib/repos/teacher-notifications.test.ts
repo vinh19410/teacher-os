@@ -27,6 +27,9 @@ describe("parseTeacherNotificationTarget", () => {
 		expect(parseTeacherNotificationTarget("/teacher/grading/att-2")).toEqual({
 			to: "/grading/att-2",
 		});
+		expect(parseTeacherNotificationTarget("/admin/grading/att-2")).toEqual(
+			parseTeacherNotificationTarget("/teacher/grading/att-2"),
+		);
 		expect(parseTeacherNotificationTarget("/teacher")).toEqual({
 			to: "/",
 		});

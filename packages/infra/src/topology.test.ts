@@ -24,6 +24,7 @@ describe("resolveDomainTopology", () => {
 				"admin.teacher-os.edu.vn",
 			],
 			teacherUrl: "https://lms.teacher-os.edu.vn/teacher",
+			centerUrl: "https://lms.teacher-os.edu.vn/admin",
 			studentPortalUrl: "https://lms.teacher-os.edu.vn/student",
 			adminUrl: "https://lms.teacher-os.edu.vn/platform",
 			appHost: "app.teacher-os.edu.vn",
@@ -58,6 +59,7 @@ describe("resolveDomainTopology", () => {
 			"admin.msmy.io.vn",
 		]);
 		expect(topology.teacherUrl).toBe("https://lms.msmy.io.vn/teacher");
+		expect(topology.centerUrl).toBe("https://lms.msmy.io.vn/admin");
 		expect(topology.studentPortalUrl).toBe("https://lms.msmy.io.vn/student");
 		expect(topology.adminUrl).toBe("https://lms.msmy.io.vn/platform");
 		expect(topology.appOrigin).toBe("https://app.msmy.io.vn");

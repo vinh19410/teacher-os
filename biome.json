@@ -11,6 +11,7 @@
 			"**",
 			"!**/.next",
 			"!**/dist",
+			"!**/dist-center",
 			"!**/.turbo",
 			"!**/.nx",
 			"!**/dev-dist",

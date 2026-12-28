@@ -3,6 +3,8 @@ import {
 	adminCenterCreateSchema,
 	adminCenterUpdateSchema,
 	adminMemberSuspendSchema,
+	CENTER_ACCESS_ERROR_CODES,
+	CENTER_ACCESS_ERROR_MESSAGES,
 	CENTER_ERROR_CODES,
 	CENTER_ERROR_MESSAGES,
 	STAFF_INVITATION_ERROR_CODES,
@@ -97,10 +99,12 @@ describe("centers", () => {
 
 test("every error code has its own message", () => {
 	const messages = {
+		...CENTER_ACCESS_ERROR_MESSAGES,
 		...CENTER_ERROR_MESSAGES,
 		...STAFF_INVITATION_ERROR_MESSAGES,
 	};
 	const codes = [
+		...Object.values(CENTER_ACCESS_ERROR_CODES),
 		...Object.values(CENTER_ERROR_CODES),
 		...Object.values(STAFF_INVITATION_ERROR_CODES),
 	];

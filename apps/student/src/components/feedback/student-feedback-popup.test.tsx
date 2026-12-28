@@ -357,6 +357,9 @@ describe("StudentFeedbackPopupHost & StudentFeedbackModal", () => {
 		});
 
 		// Bấm Gửi khi thiếu câu bắt buộc -> báo lỗi inline tiếng Việt
+		expect(
+			screen.getByText("Câu trả lời được gửi kèm tên của bạn."),
+		).toBeTruthy();
 		fireEvent.click(screen.getByTestId("student-feedback-submit-btn"));
 		expect(
 			screen.getByTestId("student-feedback-validation-summary").textContent,

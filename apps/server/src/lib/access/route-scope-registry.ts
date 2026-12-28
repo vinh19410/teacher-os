@@ -382,6 +382,32 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteScopeRule>> = {
 	"DELETE /api/materials/:id": ownContent({ id: "material-edit" }),
 	"POST /api/content-bank/share": OWNER_ONLY,
 
+	// Phân công giáo viên và khảo sát học viên: chỉ chủ trung tâm
+	"GET /api/class-teachers": OWNER_ONLY,
+	"PATCH /api/classes/:id/teachers": OWNER_ONLY,
+	"GET /api/center-feedback/platform-forms": OWNER_ONLY,
+	"POST /api/center-feedback/platform-forms/:formId/copy": OWNER_ONLY,
+	"GET /api/center-feedback/forms": OWNER_ONLY,
+	"POST /api/center-feedback/forms": OWNER_ONLY,
+	"GET /api/center-feedback/forms/:formId": OWNER_ONLY,
+	"PUT /api/center-feedback/forms/:formId": OWNER_ONLY,
+	"DELETE /api/center-feedback/forms/:formId": OWNER_ONLY,
+	"POST /api/center-feedback/forms/:formId/duplicate": OWNER_ONLY,
+	"PATCH /api/center-feedback/forms/:formId/status": OWNER_ONLY,
+	"GET /api/center-feedback/forms/:formId/rules": OWNER_ONLY,
+	"POST /api/center-feedback/forms/:formId/rules": OWNER_ONLY,
+	"POST /api/center-feedback/forms/:formId/rules/batch": OWNER_ONLY,
+	"GET /api/center-feedback/forms/:formId/summary": OWNER_ONLY,
+	"GET /api/center-feedback/forms/:formId/responses": OWNER_ONLY,
+	"PATCH /api/center-feedback/rules/:ruleId": OWNER_ONLY,
+	"DELETE /api/center-feedback/rules/:ruleId": OWNER_ONLY,
+	"GET /api/center-feedback/targets/classes": OWNER_ONLY,
+	"GET /api/center-feedback/targets/students": OWNER_ONLY,
+	"POST /api/center-feedback/triggers/manual": OWNER_ONLY,
+	"GET /api/center-feedback/batches": OWNER_ONLY,
+	"POST /api/center-feedback/batches/:batchId/cancel": OWNER_ONLY,
+	"GET /api/center-feedback/dispatches": OWNER_ONLY,
+
 	// Từ vựng: chỉ sửa bộ từ gắn lớp được phân công
 	"POST /api/kernel/vocab/decks": ownContent(
 		{},
