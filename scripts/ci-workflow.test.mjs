@@ -2250,14 +2250,24 @@ test("staging-test-accounts.yml is manual, staging-only, and takes its password 
 	assertReadOnlyWorkflowPermissions(code, "staging-test-accounts.yml");
 	const triggers = code.match(/^on:\n((?: .*\n|\n)+)/m)?.[1] ?? "";
 	assert.deepEqual(triggers.match(/^ {2}\w+(?=:)/gm), ["  workflow_dispatch"]);
-	assert.deepEqual(triggers.match(/^ {6}\w+(?=:)/gm), ["      mode"]);
-	assert.match(
-		readFileSync(
-			join(repoRoot, "packages/auth/scripts/staging-test-accounts.ts"),
+	assert.deepEqual(triggers.match(/^ {6}\w+(?=:)/gm), [
+		"      mode",
+		"      merge_size",
+	]);
+	const scripts = [...code.matchAll(/exec tsx (\S+)/g)].map((m) => m[1]);
+	assert.deepEqual(scripts, [
+		"scripts/staging-test-accounts.ts",
+		"../../apps/server/scripts/merge-rehearsal.ts",
+	]);
+	for (const script of scripts) {
+		const source = readFileSync(
+			join(repoRoot, "packages/auth", script),
 			"utf8",
-		),
-		/resolveAuthD1Database\(\{\s*stage: "staging",/,
-	);
+		);
+		const stages = [...source.matchAll(/resolveAuthD1Database\(([^)]*)\)/g)];
+		assert.equal(stages.length, 1, script);
+		assert.match(stages[0][1], /^\{\s*stage: "staging",/, script);
+	}
 	assert.match(code, /^ {4}environment: staging$/m);
 	assert.match(code, /group: deploy-staging\n {2}cancel-in-progress: false/);
 	assert.doesNotMatch(
@@ -2273,4 +2283,40 @@ test("staging-test-accounts.yml is manual, staging-only, and takes its password 
 			"STAGING_TEST_ACCOUNT_PASSWORD",
 		],
 	);
+});
+
+test("staging-test-accounts.yml runs one script per mode and uploads only the hashed snapshot", () => {
+	const code = stripComments(
+		readFileSync(
+			join(repoRoot, ".github/workflows/staging-test-accounts.yml"),
+			"utf8",
+		),
+	);
+	const steps = code.split(/^ {6}- (?=name: |uses: )/m).slice(1);
+	const conditions = Object.fromEntries(
+		steps
+			.filter((step) => step.startsWith("name: "))
+			.map((step) => [
+				step.match(/^name: (.+)$/m)[1],
+				step.match(/^ {8}if: \$\{\{ (.+) \}\}$/m)?.[1],
+			]),
+	);
+	assert.deepEqual(conditions, {
+		"Provision or disable staging test accounts":
+			"!startsWith(inputs.mode, 'merge-')",
+		"Seed or snapshot the merge rehearsal data":
+			"startsWith(inputs.mode, 'merge-')",
+		"Upload the snapshot": "inputs.mode == 'merge-snapshot'",
+	});
+	assert.match(code, /default: disable\n/);
+	const [upload, ...others] = steps.filter((step) =>
+		step.includes("upload-artifact"),
+	);
+	assert.equal(others.length, 0);
+	assert.match(
+		upload,
+		/path: \$\{\{ runner\.temp \}\}\/merge-snapshot-\$\{\{ github\.run_id \}\}\.jsonl\n/,
+	);
+	assert.match(upload, /retention-days: 3\n/);
+	assert.match(upload, /if-no-files-found: error\n/);
 });
