@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import { config } from "dotenv";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -209,6 +210,20 @@ export const db = Cloudflare.D1.Database("database", {
 	),
 });
 
+/**
+ * Resolves to a constant, but only after this deploy's migrations succeeded.
+ * Every Worker takes it as an env binding, so a failed migration leaves all of
+ * them on the version they already run.
+ *
+ * Binding `db` alone does not make a Worker wait: its `databaseId` never
+ * changes, so Alchemy inlines it while planning and drops the dependency.
+ * `migrationsHashes` does change, which keeps the dependency until the
+ * migrations are applied.
+ */
+const migrationsApplied = Effect.map(db, (database) =>
+	Output.map(database.migrationsHashes, () => "applied"),
+);
+
 // Private bucket for student speaking submissions (audio/video). No public
 // domain and no forceDestroy: objects are student data, read and written only
 // by the server Worker through /api/student/attempts/:id/media.
@@ -268,6 +283,7 @@ export const server = Cloudflare.Worker("server", {
 	...(topology && { domain: topology.apiHost, workersDev: false }),
 	env: {
 		DB: db,
+		D1_MIGRATIONS: migrationsApplied,
 		MEDIA: media,
 		LIBRARY_AUDIO: libraryAudio,
 		MATERIALS: materials,
@@ -416,6 +432,7 @@ export default Alchemy.Stack(
 	},
 	Effect.gen(function* () {
 		const serverWorker = yield* server;
+		const migrated = yield* migrationsApplied;
 		const aiEnabled = yield* aiEnabledConfig;
 		// Track root CHANGELOG.md content changes in lmsWorker's Alchemy state/memo
 		// without hashing the whole repo root or injecting VITE_* client defines.
@@ -466,6 +483,7 @@ export default Alchemy.Stack(
 				VITE_AI_ENABLED: aiEnabled,
 				VITE_STUDENT_PRACTICE_ENABLED: studentPracticeEnabled,
 				CHANGELOG_SHA256: changelogSha256,
+				D1_MIGRATIONS: migrated,
 			},
 			dev: {
 				port: 8001,
@@ -478,6 +496,7 @@ export default Alchemy.Stack(
 			cwd: "../../apps/landing",
 			command: "pnpm build",
 			outdir: "dist",
+			env: { D1_MIGRATIONS: migrated },
 			assets: {
 				htmlHandling: "auto-trailing-slash",
 				notFoundHandling: "none",
@@ -543,6 +562,7 @@ export default Alchemy.Stack(
 			command: "pnpm build",
 			outdir: "dist",
 			env: {
+				D1_MIGRATIONS: migrated,
 				LEAD_API_URL: topology
 					? topology.apiOrigin
 					: serverWorker.url.as<string>(),
