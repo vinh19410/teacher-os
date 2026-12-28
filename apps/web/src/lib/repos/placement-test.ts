@@ -7,6 +7,7 @@ import type {
 	PlacementTeacherStateResponse,
 } from "@teacher-os/api/placement-test-contracts";
 import { HttpError } from "@/lib/kernel-load-state";
+import { notifyWriteLocked, WRITE_LOCKED_STATUS } from "@/lib/write-lock";
 import { getApiBaseUrl } from "./api-base-url";
 
 export class PlacementHttpError extends HttpError {
@@ -177,6 +178,7 @@ export function uploadAudio(opts: {
 				return;
 			}
 		}
+		if (xhr.status === WRITE_LOCKED_STATUS) notifyWriteLocked();
 		const code =
 			typeof parsed?.code === "string"
 				? parsed.code

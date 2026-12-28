@@ -1,6 +1,16 @@
 import { center } from "@teacher-os/db/schema/center";
-import { feedbackDispatch, feedbackForm } from "@teacher-os/db/schema/feedback";
+import {
+	feedbackDispatch,
+	feedbackForm,
+	feedbackManualBatch,
+	feedbackQuestion,
+	feedbackTriggerRule,
+} from "@teacher-os/db/schema/feedback";
 import { type SQL, type SQLWrapper, sql } from "drizzle-orm";
+import {
+	hasUnverifiedMerge,
+	isInUnverifiedMerge,
+} from "../org-merge/unverified-merge";
 
 /** Người đang quản lý khảo sát, ghi lại trên biểu mẫu, quy tắc và lượt gửi. */
 export interface FeedbackActor {
@@ -65,3 +75,37 @@ export function centerFeedbackScope(orgId: string): FeedbackScope {
 export function managedForm(scope: FeedbackScope, formId: string): SQL {
 	return sql`(${feedbackForm.id} = ${formId} AND ${scope.visible(feedbackForm.orgId)})`;
 }
+
+const isMergedForm = sql`(${hasUnverifiedMerge(feedbackForm.orgId)} OR ${isInUnverifiedMerge("feedback_form", feedbackForm.id)})`;
+const isMergedRule = sql`(${hasUnverifiedMerge(feedbackTriggerRule.orgId)} OR ${isInUnverifiedMerge("feedback_trigger_rule", feedbackTriggerRule.id)})`;
+
+/**
+ * Super admin sắp xóa dòng của một tổ chức đang chờ đối chiếu sau khi gộp hoặc hoàn
+ * tác. Ứng dụng không tạo lại được đúng dòng đó, nên sau khi xóa thì không ai đối chiếu
+ * xong được nữa. Chủ trung tâm không bị chặn: việc của họ trong lúc chờ xác nhận được.
+ * Dùng ngay trong câu lệnh ghi, để không có khoảng hở với lô đang chuyển dữ liệu.
+ */
+export function deletesMergedRows(
+	scope: FeedbackScope,
+	target: "form" | "rule",
+): SQL {
+	if (scope.orgId !== null) return sql`0`;
+	if (target === "rule") return isMergedRule;
+	// Xóa biểu mẫu là xóa cả quy tắc và đợt gửi của nó; biểu mẫu dùng chung có thể mang
+	// quy tắc của từng tổ chức.
+	return sql`(${isMergedForm}
+		OR EXISTS (SELECT 1 FROM ${feedbackTriggerRule} WHERE ${feedbackTriggerRule.formId} = ${feedbackForm.id} AND ${isMergedRule})
+		OR EXISTS (SELECT 1 FROM ${feedbackManualBatch} WHERE ${feedbackManualBatch.formId} = ${feedbackForm.id} AND ${hasUnverifiedMerge(feedbackManualBatch.orgId)}))`;
+}
+
+/** Như trên, khi lần sửa biểu mẫu bỏ bớt câu hỏi không có trong `keptIds`. */
+export const deletesMergedQuestions = (
+	scope: FeedbackScope,
+	keptIds: readonly string[],
+): SQL =>
+	scope.orgId !== null
+		? sql`0`
+		: sql`(${isMergedForm} AND EXISTS (
+			SELECT 1 FROM ${feedbackQuestion} WHERE ${feedbackQuestion.formId} = ${feedbackForm.id}
+				AND ${feedbackQuestion.id} NOT IN (SELECT value FROM json_each(${JSON.stringify(keptIds)}))
+		))`;

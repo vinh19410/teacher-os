@@ -20,6 +20,7 @@ import { Route as AuthTeacherUiRouteImport } from './routes/_auth/teacher-ui'
 import { Route as AuthZoomRouteImport } from './routes/_auth/zoom'
 import { Route as AuthCentersIndexRouteImport } from './routes/_auth/centers/index'
 import { Route as AuthCentersOrgIdRouteImport } from './routes/_auth/centers/$orgId'
+import { Route as AuthCentersMergeRouteImport } from './routes/_auth/centers/merge'
 import { Route as AuthFeedbackIndexRouteImport } from './routes/_auth/feedback/index'
 import { Route as AuthFeedbackFormIdRouteImport } from './routes/_auth/feedback/$formId'
 import { Route as AuthFeedbackNewRouteImport } from './routes/_auth/feedback/new'
@@ -83,6 +84,11 @@ const AuthCentersOrgIdRoute = AuthCentersOrgIdRouteImport.update({
   path: '/centers/$orgId',
   getParentRoute: () => AuthRouteRoute,
 } as any)
+const AuthCentersMergeRoute = AuthCentersMergeRouteImport.update({
+  id: '/centers/merge',
+  path: '/centers/merge',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
 const AuthFeedbackIndexRoute = AuthFeedbackIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -134,6 +140,7 @@ export interface FileRoutesByFullPath {
   '/teacher-ui': typeof AuthTeacherUiRoute
   '/zoom': typeof AuthZoomRoute
   '/centers/$orgId': typeof AuthCentersOrgIdRoute
+  '/centers/merge': typeof AuthCentersMergeRoute
   '/feedback/$formId': typeof AuthFeedbackFormIdRoute
   '/feedback/new': typeof AuthFeedbackNewRoute
   '/centers/': typeof AuthCentersIndexRoute
@@ -153,6 +160,7 @@ export interface FileRoutesByTo {
   '/zoom': typeof AuthZoomRoute
   '/': typeof AuthIndexRoute
   '/centers/$orgId': typeof AuthCentersOrgIdRoute
+  '/centers/merge': typeof AuthCentersMergeRoute
   '/feedback/$formId': typeof AuthFeedbackFormIdRoute
   '/feedback/new': typeof AuthFeedbackNewRoute
   '/centers': typeof AuthCentersIndexRoute
@@ -175,6 +183,7 @@ export interface FileRoutesById {
   '/_auth/zoom': typeof AuthZoomRoute
   '/_auth/': typeof AuthIndexRoute
   '/_auth/centers/$orgId': typeof AuthCentersOrgIdRoute
+  '/_auth/centers/merge': typeof AuthCentersMergeRoute
   '/_auth/feedback/$formId': typeof AuthFeedbackFormIdRoute
   '/_auth/feedback/new': typeof AuthFeedbackNewRoute
   '/_auth/centers/': typeof AuthCentersIndexRoute
@@ -197,6 +206,7 @@ export interface FileRouteTypes {
     | '/teacher-ui'
     | '/zoom'
     | '/centers/$orgId'
+    | '/centers/merge'
     | '/feedback/$formId'
     | '/feedback/new'
     | '/centers/'
@@ -216,6 +226,7 @@ export interface FileRouteTypes {
     | '/zoom'
     | '/'
     | '/centers/$orgId'
+    | '/centers/merge'
     | '/feedback/$formId'
     | '/feedback/new'
     | '/centers'
@@ -237,6 +248,7 @@ export interface FileRouteTypes {
     | '/_auth/zoom'
     | '/_auth/'
     | '/_auth/centers/$orgId'
+    | '/_auth/centers/merge'
     | '/_auth/feedback/$formId'
     | '/_auth/feedback/new'
     | '/_auth/centers/'
@@ -335,6 +347,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthCentersOrgIdRouteImport
       parentRoute: typeof AuthRouteRoute
     }
+    '/_auth/centers/merge': {
+      id: '/_auth/centers/merge'
+      path: '/centers/merge'
+      fullPath: '/centers/merge'
+      preLoaderRoute: typeof AuthCentersMergeRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
     '/_auth/feedback/': {
       id: '/_auth/feedback/'
       path: '/'
@@ -415,6 +434,7 @@ interface AuthRouteRouteChildren {
   AuthZoomRoute: typeof AuthZoomRoute
   AuthIndexRoute: typeof AuthIndexRoute
   AuthCentersOrgIdRoute: typeof AuthCentersOrgIdRoute
+  AuthCentersMergeRoute: typeof AuthCentersMergeRoute
   AuthCentersIndexRoute: typeof AuthCentersIndexRoute
   AuthLibraryPacksPackIdRoute: typeof AuthLibraryPacksPackIdRoute
   AuthLibraryTestsTestIdRoute: typeof AuthLibraryTestsTestIdRoute
@@ -429,6 +449,7 @@ const AuthRouteRouteChildren: AuthRouteRouteChildren = {
   AuthZoomRoute: AuthZoomRoute,
   AuthIndexRoute: AuthIndexRoute,
   AuthCentersOrgIdRoute: AuthCentersOrgIdRoute,
+  AuthCentersMergeRoute: AuthCentersMergeRoute,
   AuthCentersIndexRoute: AuthCentersIndexRoute,
   AuthLibraryPacksPackIdRoute: AuthLibraryPacksPackIdRoute,
   AuthLibraryTestsTestIdRoute: AuthLibraryTestsTestIdRoute,

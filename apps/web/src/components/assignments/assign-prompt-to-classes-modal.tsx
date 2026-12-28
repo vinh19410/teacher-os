@@ -28,6 +28,7 @@ import type {
 	ClassAssignment,
 	ClassGroup,
 } from "@/lib/mock-data";
+import { kernelFailureMessage } from "@/lib/use-kernel-form-submit";
 import { fmtDayMonth, fmtDueDisplay } from "./assignment-status";
 
 const MAX_STUDENTS_PER_ASSIGN = 100;
@@ -400,8 +401,10 @@ export function AssignPromptToClassesModal({
 						classId: cls.id,
 						className: cls.name,
 						message:
-							res.reason ||
-							"Không giao được — dữ liệu chưa được ghi lên máy chủ.",
+							res.status === 403
+								? kernelFailureMessage(res.error)
+								: res.reason ||
+									"Không giao được — dữ liệu chưa được ghi lên máy chủ.",
 					});
 				} else {
 					failures.push({

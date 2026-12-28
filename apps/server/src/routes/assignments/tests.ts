@@ -1,4 +1,7 @@
-import type { CreatedResponse } from "@teacher-os/api/contracts";
+import type {
+	AssignmentTestPartsSavedResponse,
+	CreatedResponse,
+} from "@teacher-os/api/contracts";
 import {
 	assignmentTestCreateSchema,
 	assignmentTestPartsSetSchema,
@@ -12,6 +15,7 @@ import { and, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../../app";
+import { classScopeOf } from "../../lib/access/class-scope";
 import {
 	deletedContentOwnerCleanup,
 	newContentOwner,
@@ -79,7 +83,7 @@ export function testsRoutes(deps: { getDb(): Db }) {
 		if (!result.ok) {
 			return c.json({ error: result.error }, result.status);
 		}
-		return c.json<CreatedResponse>(result.data, 201);
+		return c.json<CreatedResponse>({ id: result.data.id }, 201);
 	});
 
 	// Meta/status update. `skill` không đổi được: parts đang gắn theo preset
@@ -154,11 +158,12 @@ export function testsRoutes(deps: { getDb(): Db }) {
 			ctx.orgId,
 			testId,
 			body.data,
+			classScopeOf(ctx),
 		);
 		if (!result.ok) {
 			return c.json(failureBody(result), result.status);
 		}
-		return c.json(result.data satisfies CreatedResponse);
+		return c.json(result.data satisfies AssignmentTestPartsSavedResponse);
 	});
 
 	return routes;

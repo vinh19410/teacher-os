@@ -31,6 +31,7 @@ export * from "./notif";
 export * from "./notification-record";
 export * from "./org-bank-link";
 export * from "./org-event";
+export * from "./org-merge";
 export * from "./organization";
 export * from "./organization-holiday";
 export * from "./payment-transaction";

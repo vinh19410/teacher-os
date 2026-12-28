@@ -35,8 +35,16 @@ export function AddLessonModal({
 	);
 	const [kind, setKind] = useState<SyllabusLessonKind>("lesson");
 	const [status, setStatus] = useState<SyllabusLessonStatus>("upcoming");
-	const { saving, error, setError, notice, submitBlocked, run, reconcile } =
-		useKernelFormSubmit();
+	const {
+		saving,
+		error,
+		refused,
+		setError,
+		notice,
+		submitBlocked,
+		run,
+		reconcile,
+	} = useKernelFormSubmit();
 
 	function resetForm() {
 		setTitle("");
@@ -94,7 +102,7 @@ export function AddLessonModal({
 			title="Thêm buổi học"
 		>
 			<form noValidate onSubmit={submit}>
-				<Field label="Tên buổi học *" error={error}>
+				<Field label="Tên buổi học *" error={refused ? undefined : error}>
 					<Input
 						value={title}
 						onChange={(e) => setTitle(e.target.value)}
@@ -163,7 +171,7 @@ export function AddLessonModal({
 					</Field>
 				)}
 				<div className="flex flex-col gap-2 empty:hidden">
-					{error && (
+					{refused && (
 						<p role="alert" className="text-danger text-xs">
 							{error}
 						</p>

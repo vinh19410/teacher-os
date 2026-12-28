@@ -50,7 +50,7 @@ export interface AnswersPanelSlot {
 	type?: string;
 	optionBank?: string[];
 	questions: AssignmentQuestion[];
-	/** Đề của kho chung mà người đang xem không được sửa. */
+	/** Đề mà người đang xem không sửa được, hoặc chưa sửa được. */
 	readOnly?: boolean;
 }
 
@@ -277,7 +277,7 @@ export function AnswersCheckingPanel({
 
 					{lockedLabels.length > 0 && (
 						<p className="text-muted-foreground text-xs">
-							{`Chỉ đối chiếu, không ghi đáp án vào đề của kho chung: ${lockedLabels.join(", ")}.`}
+							{`Chỉ đối chiếu, không ghi đáp án vào đề của kho chung hoặc đề riêng của người khác: ${lockedLabels.join(", ")}.`}
 						</p>
 					)}
 					{changes.length > 0 ? (

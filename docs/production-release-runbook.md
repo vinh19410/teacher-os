@@ -424,9 +424,349 @@ and pending invitations stay revoked. The older build also ignores the default
 intake center and routes website leads by `TEACHER_EMAILS` again, so keep that
 variable unchanged.
 
+**Teachers merged into a center.** Builds released before the merge tool cannot
+take a merge back and ignore the write lock. Take back every merge with the
+current release first ("Merging a teacher into a center" below).
+`deploy.yml` and `deploy-staging.yml` run
+[check-open-org-merges.mjs](../scripts/check-open-org-merges.mjs) and refuse such a build while a merge or a lock is open. The check lives in the
+commit being deployed, so keep it when going back:
+
+```bash
+git checkout "$newest" -- .github/workflows/deploy.yml scripts/check-open-org-merges.mjs
+```
+
+Do this before the `git commit` above. If the older tree needs its own version of
+`deploy.yml`, keep that one and add only the check step. A `workflow_dispatch`
+run on an old commit uses the old workflow **without** the check: look at the
+merge list yourself first. A merge or take-back that was released without its
+check also counts as open.
+
+The check only sees a deploy that runs this version of the workflows. It does not
+see a run of an older workflow file, a rollback or an upload in the Cloudflare
+dashboard, or `wrangler deploy` and `wrangler rollback` from a machine. For each
+of those, open the merge list first and go on only when no merge is in the center
+and nobody is locked.
+
 If a migration must be undone, that is a **restore**, not a rollback: stop,
 rehearse the restore path on staging first (Phase 2 drill), and only the
 restore authority below may execute it against production.
+
+## Merging a teacher into a center
+
+A super admin works on the screen `/platform/centers/merge`: preview, merge, wait,
+check, and the same to take back. It shows only the steps that work now. If the
+screen fails, call the routes of [org-merge-api.md](org-merge-api.md) from the
+browser console of `/platform` with the `call` helper below; both use the same
+state, so either can continue what the other started. IDs go in the body only; do
+not copy answers that contain names, emails or IDs into an issue or a log.
+
+**A preview can write.** `dry-run` first releases AI jobs of the teacher that died
+halfway. When nothing blocks the merge, it also creates the credit wallet, the
+course catalog and the default message templates of the center if they are
+missing, saves the batch, and cancels an earlier unused batch of the same
+teacher. It locks nobody and moves nothing.
+
+### Before the first merge in production
+
+1. Rehearse on staging (next section) with the release that will be used.
+2. Set `MAX_TAKE_BACK_LOAD` in
+   [blockers.ts](../apps/server/src/lib/org-merge/blockers.ts) from the times
+   measured there. It limits the rows that move plus one eighth of the rows of the
+   center, because taking back also looks through those; a merge whose take-back
+   would not fit is refused in the preview. **The value is not final until the two
+   measurements in step 8 of the rehearsal are done.** It is set for the slowest
+   case measured locally, 0.27 ms per row, so that a batch stays under 10 seconds.
+3. Take a D1 bookmark right before `apply`. Taking back uses the ledger; the
+   bookmark is for the case where the ledger itself is not enough.
+4. Tell the teacher: they can read but not write from `apply` until `finish`, at
+   least 330 seconds. Students are not affected. A merge refuses to start while a
+   student has an open attempt or has just submitted one.
+5. The teacher's MCP tokens are revoked for good. Taking the merge back does not
+   return them; the teacher creates new ones.
+6. Tell the center what changes until `finish`. "Đã nhận" on an invoice is refused
+   for the whole center, with a message that points to the button "Thu" on the
+   page "Công nợ". That one keeps working, also for cash: it records a payment and
+   does not stop `finish`. "Thu học phí" only shows the QR code. The teacher's
+   classes must not be given to somebody else; the app does not prevent it, and it
+   stops `finish`.
+7. Choose the hour. Scheduled jobs do not read the write lock. Avoid 05:50 to
+   06:20 Vietnam time, when the daily homework reminder runs, and Saturday, when
+   the weekly reports go out. The jobs that run every ten minutes are short, and
+   `finish` collects the rows they write late.
+
+### Rehearsal on staging
+
+Use test accounts only, never a copy of production data. Do the steps on the
+screen; the browser's network panel shows how long each request took. The helper
+is for step 1, which has no button, and for the fallback:
+
+```js
+const call = async (step, body) => {
+	const started = performance.now();
+	const res = await fetch(`https://api.<staging-domain>/api/admin/org-merge${step}`, {
+		method: body ? "POST" : "GET",
+		credentials: "include",
+		headers: body ? { "Content-Type": "application/json" } : {},
+		body: body && JSON.stringify(body),
+	});
+	return { ms: Math.round(performance.now() - started), status: res.status, ...(await res.json()) };
+};
+```
+
+1. **Atomicity.** `await call("/batch-atomicity-probe", {})` must answer
+   `atomic: true`. Anything else: stop, the tool must not be used.
+2. **Data.** Prepare a teacher with about as many students, classes, submissions
+   and files as the real one. Export the staging database and keep the file
+   outside the repository.
+3. **Merge.** `/dry-run`, then `/apply`. Write down `ms` and the row counts of the
+   report. In the locked time check that the teacher gets "locked" when saving and
+   that a student can still submit. Call `/finish` after `continueAt`.
+4. **Continued use.** Sign in as the teacher, the center owner and a student.
+   Teach for a while: attendance, a new assignment on an old and on a new
+   exercise, a submission, a recording, a new student in an old class. Check that
+   the teacher sees only their own classes and that their own exercises, study
+   packs, syllabus templates and word sets are not in the common bank.
+5. **Take back.** `/undo-check`, `/undo`, wait, `/finish`. Write down `ms`.
+6. **Compare. Never skip this step:** `finish` does not look at the content of
+   rows ("What `finish` checks" in [org-merge-api.md](org-merge-api.md)). Export
+   again. Every row of the first export must be there with the
+   same values, apart from what was changed on purpose in step 4 and the tables
+   `org_merge_batch`, `org_merge_ledger`, `user_write_lock` and the session
+   tables. Open an old file, recording and submission as the teacher and as a
+   student.
+7. **Interruption.** Repeat `/apply`, close the tab before the answer, open the
+   list from another browser and finish from there.
+8. **The two slow cases.** With test data, write down `ms` and
+   `report.takeBackLoad` of `/undo` for:
+   - one student with very many rows in one table, for example several thousand
+     vocabulary reviews, merged as a pair with a profile of the center;
+   - a late take-back: the teacher and the center work on for a while and add many
+     rows, so that `takeBackLoad` is clearly higher than in the preview of the
+     merge.
+
+   Divide `ms` by `takeBackLoad`. The limit is right when the higher of the two
+   results times `MAX_TAKE_BACK_LOAD` stays under 10,000 ms.
+
+`/apply` and `/undo` each change everything in one D1 batch, which D1 stops after
+30 seconds. If either takes more than 10 seconds on staging, lower
+`MAX_TAKE_BACK_LOAD` before production. The `/finish` after taking back works in
+several short batches; if one is stopped, call `/finish` again.
+
+### When a run stops halfway
+
+The state is in the database, so any super admin can continue from any browser.
+Nothing continues by itself: **until somebody does, the teacher stays locked.**
+`GET /api/admin/org-merge` lists the locked batch first, with `teacherLocked` and
+the `actions` that work now. No other merge can start in the meantime.
+
+| `phase` | What happened | How the lock is released |
+| --- | --- | --- |
+| `interrupted` | the merge is running, or died before changing data | wait one minute and reload; then `cancel`, or `apply` again |
+| `settling`, `to-verify` | data moved, not checked yet | `finish` after `continueAt`, or take back |
+| `undo-interrupted` | taking back is running, or died before changing data | wait one minute and reload; then `cancel` (the merge stays), or `undo-check` and `undo` |
+| `undo-settling`, `undo-to-verify` | data returned, not checked yet | `finish` after `continueAt` |
+
+`cancel` works only while no data has changed, so it needs no verification. The
+normal way out is `finish`, which passes the check; `release` below is the last
+resort. If `finish` answers `VERIFICATION_FAILED`, its
+`differences` name the check, the table and the number of rows. Find and correct
+those rows, or after a merge take it back, and call `finish` again. A difference
+marked `acceptable` may be the work of the center itself, for example an owner who
+deleted an assignment during the wait: ask them, then accept it. Invoices, payments,
+credits and the price of a session package are never acceptable.
+`packages:changed` is a session package with another number of sessions; the app
+changes that number itself when lessons are added or removed. A package that is gone
+while its enrollment is still there is damage. A package without an enrollment is
+only counted: its price and number of sessions are not compared.
+`packages:price` is a package with another price. The app writes the price only when
+it creates the package, so somebody changed it in D1, or it is damage. The price from
+the move is in `org_merge_ledger`: the second number in `old_value` of the row with
+the `row_id` of the enrollment and the field `check:merge:students:active`, or
+`check:split:students:active` after a take-back. Find out why it differs, set the
+price back, and call `finish` again.
+`people:classesWithoutTeacher` after a merge, and `CLASS_HAS_OTHER_TEACHER` when
+taking back, mean that a class was given to another teacher: assign it to the
+merged teacher again, and before taking back remove the other one.
+`LATE_ROWS_REFUSED` means that rows written just after the move cannot follow it.
+`lateRows` names the table, the count and up to ten IDs. Most collisions are
+resolved without help, so look at those rows, remove the link or the duplicate
+through the app, and call `finish` again. Never delete
+the row in `user_write_lock` or change `org_merge_batch` by hand: the teacher
+could then write into half-moved data, and later steps would trust a check that
+never passed.
+
+Until `finish` has passed, do not run the tools in `packages/db` that delete rows
+(syncing class sessions, rebuilding a syllabus, orphaned materials, duplicate
+vocabulary groups) on either organization. The app itself refuses a super admin who
+deletes a survey, a rule or a question there.
+
+### Releasing the teacher without the check
+
+Use `release` when `finish` or `undo` keeps failing and the teacher has to work:
+the same request ends in `OUTCOME_UNKNOWN` again and again, or a difference cannot
+be repaired today. It works from `continueAt` on, in any state in which the data
+has moved, and it reads no data to unlock, so its cost does not grow with the
+data.
+
+It does not repair anything. The batch stays open as `released` or
+`undo-released`:
+
+1. Give a reason, without names. Read `state.release`: the last failed step, its
+   code, what the last check refused, and the rows left per table. "Not measured"
+   and "not known" are not zero.
+2. Tell the teacher that they can work, and that a few entries from the minutes
+   around the move may be missing until the check is done. "Đã nhận" on an invoice
+   stays refused, for them and for the center, until `finish` has passed. The
+   button "Thu" on the page "Công nợ" works.
+3. **Scheduled jobs do not read the lock.** Up to the release, `finish` would have
+   collected the rows they wrote late; a released batch keeps them in the old
+   organization until somebody finishes it. No job adds rows for an organization it
+   read more than 330 seconds before: the weekly reports and the recovery of stuck
+   notifications start nothing new after 25 seconds, and both reminder jobs write
+   all their records before they send the first mail. The recording job, at most a few
+   minutes, only updates rows by their ID. So nothing new goes to the old
+   organization after the release.
+4. Find the cause, then `resume`. It locks the teacher again, so agree on the hour.
+   After 330 seconds call `finish`. After a merge, taking back also works then.
+   What the teacher deleted or changed in between shows up as `acceptable`: ask
+   them, then accept it.
+5. A difference that `finish` refused before the release is not the teacher's work,
+   and releasing does not make it acceptable. Such a batch is closed as if it had
+   never been released: repair those rows, from the bookmark or an export if
+   needed, and call `finish` again. Release the teacher again if the repair takes
+   longer. After a merge, taking back is the other way out. The entry shows how many
+   rows were missing before the release (`refusedBefore`); once those are back, what
+   the teacher deleted since can be accepted. If the teacher has deleted the parent
+   of a lost row in the meantime, put the parent back too, call `finish`, and let the
+   teacher delete it again. When more than 5,000 row IDs were affected, only the
+   count is compared: repair such a loss before you release the teacher.
+   **Repair a loss in a table that follows its parent row before you release, too.**
+   Those tables have no `org_id` column of their own, and the check only wants at
+   least as many rows as before. Once the teacher adds a row there, for example a
+   word to a deck, the lost one is no longer reported and `finish` can pass without
+   it. They are `rows:assignment_test_part`, `rows:feedback_question`,
+   `rows:organization_holiday_class`, `rows:study_pack_item`,
+   `rows:teacher_notification_read`, `rows:vocab_card`, `rows:vocab_review_log` and
+   `rows:vocab_word`; in `org-merge/rules.ts` their action is `follow`. If you had to
+   release first, write down the lost rows and put them back even when `finish` no
+   longer names them.
+6. **`notRestored:<table>.<column>` after a take-back** means that a setting has the
+   value again that the merge had given it. If the teacher set it that way while
+   released, for example the weekly report switched off, the check cannot tell it
+   from a value that never came back. Let the teacher switch it back on, call
+   `finish`, and switch it off again. A survey rule needs no detour: when the
+   take-back had switched it on, it is listed as `surveys:enabled-rules` and can be
+   accepted. If a super admin switched a rule off, archived a form, or gave either to
+   another organization while the teacher was locked, change it back, call `finish`,
+   then change it again.
+7. **`bank:sourceLink`** can be accepted only when the teacher removed or replaced
+   the account in the app, which keeps the old number in the list of former
+   accounts, or only changed the virtual account. Otherwise the link was never given
+   back. Release the teacher and let them link the account from before the merge, not
+   another one; a new account comes after that. The app cannot restore the list of
+   former accounts: if `org_bank_link.past_bank_account_xids` of the teacher's
+   organization is still `[]`, set it to the `old_value` of that field in
+   `org_merge_ledger`. Then `resume` and `finish`.
+   One narrow case looks like the teacher's work and is not: when the linked account
+   was already in the list of former accounts before the merge, a link that came back
+   incomplete can be accepted too. Look at the fields named in the entry and ask the
+   teacher before accepting it.
+8. **The details of the release cannot be read.** The list shows a released merge
+   without a reason, or `release_json` has no `stage`. The check then treats
+   everything as damage, and takes the teacher's own changes for older ones. After
+   `resume` and the wait, call `release` again **before** `finish`, then `resume`,
+   wait, `finish`.
+
+Until then no other merge can start for this teacher or this center, and a build
+without the merge tool cannot be deployed.
+
+### An invoice was marked as paid during the wait
+
+The app refuses "Đã nhận" (`409 ORG_MERGE_UNVERIFIED`) in both organizations from
+the move until `finish` has passed, also while the merge is released. Used before
+the move, it is recorded as the state from before and does not matter. So this
+section is for an invoice that got into this state another way: through a server
+build without the refusal, or a change in D1 by hand.
+
+`finish` answers `money:paid-without-payment`. It cannot be accepted: the mark
+has no time and no name, so the check cannot tell it from damage. The app has no
+way to set the status back. What works:
+
+1. **The money came through the bank.** The invoice still has an open amount, so
+   it is in the list of invoices at "Giao dịch chưa khớp" on the tuition page.
+   The center matches the payment to it there. When the payments cover the
+   amount, call `finish` again.
+2. **There is no such payment** (cash, or marked by mistake). After a merge, take
+   the merge back. The invoice returns to the teacher's own workspace still marked
+   as paid; the later merge treats that as the state from before and does not
+   stop. In a take-back that is not checked yet, only the first way works.
+
+Do not change the invoice in D1 by hand.
+
+### Taking back stops with a list
+
+`undo-check` answers `manual` with reasons and changes nothing.
+`report.takeBackLoad` above `report.maxTakeBackLoad` is not a reason to stop: the
+center has grown, and the batch may run into the limit of D1. It then changes
+nothing. Choose a quiet hour.
+`CLASS_HAS_OTHER_TEACHER`: remove the other teachers from the teacher's classes,
+then run it again. `STUDENT_IN_BOTH_PLACES`: `details.studentsInBothPlaces` names
+the students and their classes; remove each from the classes on one side. A
+removed enrollment does not count. The other reasons are explained in Vietnamese
+in `ORG_MERGE_UNDO_MESSAGES`.
+
+### A request that was refused halfway
+
+A slow request that ends after the data has moved answers 423, but what it saved
+before the move stays. A student can exist although "add student" answered 423,
+and a second try then says that the e-mail is in use. Reload the page and look
+for the entry before trying again.
+
+### Library tests with the teacher's own exercises
+
+The preview counts them (`libraryTestsWithOwnPrompts`). To list them before a
+merge, read-only:
+
+```sql
+SELECT t.id, count(*) AS own_parts
+FROM assignment_test t
+JOIN assignment_test_part part ON part.test_id = t.id
+JOIN assignment_prompt p ON p.id = part.prompt_id
+WHERE t.org_id = '<source-org-id>' AND t.library_ref IS NOT NULL
+  AND p.library_ref IS NULL
+GROUP BY t.id;
+```
+
+An exercise from the library that the teacher edited in place is still a library
+exercise and becomes common.
+
+### A suspended teacher
+
+Suspending a teacher works at any time, also while they are locked, and `finish`
+still ends. A merge of a suspended teacher can only be taken back after restoring
+them: `undo-check` answers `TEACHER_NOT_IN_CENTER`. Restore the member in
+`/platform/centers`, start taking back at once, and tell the teacher to sign in
+again afterwards.
+
+### What taking back leaves behind
+
+- **Payments.** A QR code sent by the center still points to the center's account.
+  A parent who uses it pays the center, where the payment stays unmatched. Send
+  new codes for every invoice in `details.openInvoices`, and look at the center's
+  unmatched payments for some weeks.
+- **Students who moved on.** A student who now studies only at the center stays
+  there. The class that returns keeps its history under a copy of the profile
+  without contact data; the copy is not a student in any list or count.
+- **New students.** A student added at the center leaves with the class only if
+  they study in no other class and owe or paid the center nothing outside that
+  class. Read `details.leavingStudents` before going on.
+- **Copies in the teacher's library.** Shared content of the center that the
+  teacher's classes used, for example an exercise or a word set, comes along as a
+  private copy. Merging and taking back again adds one more copy each time. The
+  teacher can delete copies that no class uses.
+- **Common content.** Comments, folders, courses, message templates, events, leads
+  and forms created since the merge stay in the center; `report.staysInCenter`
+  counts them.
 
 ## D1 ledger, migration 0006, and recovery drill
 
@@ -1027,6 +1367,14 @@ ngoài kernel tree.
 2. Chạy `gh workflow run staging-test-accounts.yml --ref develop -f mode=apply`. File phải có trên `main` thì GitHub mới cho chạy; Environment `staging` chỉ nhận ref `develop` và `staging`.
 3. Diễn tập lời mời nhân sự: email thử không nhận được thư, nên sau khi mời hoặc gửi lại, chạy `-f mode=invitation-links`. Mã trong link của lời mời đang chờ được thay bằng `HMAC-SHA256(mật khẩu thử, "staff-invitation:<id lời mời>")` dạng base64url. Mã không xuất hiện trong log.
 4. Khi xong: chạy `-f mode=disable`, xóa secret, gỡ email thử khỏi hai biến rồi deploy lại staging.
+
+**Thử tính nguyên tử của `db.batch` trên D1 staging (bắt buộc trước khi gộp giáo viên nào vào trung tâm):** đăng nhập `/platform` của staging bằng tài khoản super admin, mở Console của trình duyệt và chạy:
+
+```js
+await (await fetch("https://api.<staging-domain>/api/admin/org-merge/batch-atomicity-probe", { method: "POST", credentials: "include" })).json()
+```
+
+Kết quả phải là `{ batchRejected: true, rowsLeft: 0, atomic: true }`. Khác đi thì dừng: không được dùng công cụ gộp. Route chỉ tạo dòng `organization` do nó tự đặt tên và tự dọn; nó trả `404` ở production và local vì chỉ mở khi `BETTER_AUTH_COOKIE_PREFIX` khác rỗng.
 
 ### Single-org allowlist giáo viên (`TEACHER_EMAILS`, #513)
 

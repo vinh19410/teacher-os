@@ -67,6 +67,9 @@ export const assignmentPrompt = sqliteTable(
 	},
 	(table) => [
 		index("assignment_prompt_org_idx").on(table.orgId),
+		index("assignment_prompt_audio_key_idx")
+			.on(table.audioKey)
+			.where(sql`${table.audioKey} IS NOT NULL`),
 		uniqueIndex("assignment_prompt_org_library_ref_uq").on(
 			table.orgId,
 			table.libraryRef,

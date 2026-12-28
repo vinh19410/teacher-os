@@ -142,7 +142,6 @@ export async function recordManualPayment(
 			.returning({ id: paymentTransaction.id }),
 		recomputeInvoiceStatement(
 			db,
-			input.orgId,
 			input.invoiceId,
 			INVOICE_PAYMENT_METHOD_LABEL[input.method],
 		),

@@ -560,6 +560,41 @@ describe("TemplatesWorkspace (/templates)", () => {
 		});
 	});
 
+	it("does not offer a student who moved elsewhere, nor their invoices", async () => {
+		const templates = seedTemplates();
+		const tuition = templates.find((t) => t.category === "tuition");
+		startKernelServer(
+			{
+				...snapshotFixture({
+					students: [studentRow({ id: "st-1", name: "Học viên Một" })],
+					invoices: [
+						invoiceRow({ id: "inv-moved", studentId: "moved" }),
+						invoiceRow({ id: "inv-one", studentId: "st-1" }),
+					],
+				}),
+				historyStudents: [{ id: "moved", name: "Học viên Cũ" }],
+			},
+			(req) =>
+				req.method === "GET" && req.path === "/api/message-templates"
+					? { status: 200, body: listPayload(templates) }
+					: undefined,
+		);
+		renderWithKernel(<TemplatesWorkspace />);
+		await screen.findByText(tuition?.title ?? "");
+		fireEvent.click(screen.getByTestId(`template-use-btn-${tuition?.id}`));
+		const dialog = await screen.findByRole("dialog", {
+			name: "Soạn tin từ mẫu",
+		});
+		const invoices = within(dialog).getByTestId(
+			"composer-invoice-select",
+		) as HTMLSelectElement;
+		expect([...invoices.options].map(({ value }) => value)).toEqual([
+			"",
+			"inv-one",
+		]);
+		expect(within(dialog).queryByText(/Học viên Cũ/)).toBeNull();
+	});
+
 	it("autofills weekly template opened from /templates after picking a class and supports manual edit reset", async () => {
 		vi.useFakeTimers({ toFake: ["Date"] });
 		vi.setSystemTime(new Date("2026-12-20T03:00:00Z"));

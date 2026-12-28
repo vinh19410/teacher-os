@@ -175,6 +175,14 @@ async function resolveOrgIdByAccount(
 	return undefined;
 }
 
+async function isLinked(db: Db, orgId: string): Promise<boolean> {
+	const rows = await runRows<{ org_id: string }>(
+		db,
+		sql`SELECT org_id FROM org_bank_link WHERE org_id = ${orgId} AND status = 'linked'`,
+	);
+	return rows.length > 0;
+}
+
 /**
  * Single write path for every inbound transaction (SePay Webhook and API v2
  * reconciliation). One D1 batch: the ledger insert decides match status with
@@ -204,14 +212,14 @@ export async function ingestTransaction(
 	);
 	if (!scannedCode && !opts.saveNoCode) return "skipped";
 
-	const orgId =
-		input.orgId ??
-		(await resolveOrgIdByAccount(db, {
+	const findReceivingOrg = () =>
+		resolveOrgIdByAccount(db, {
 			accountNumber: normalizedAcc,
 			subAccount: normalizedSub,
 			content: input.content,
 			paymentCode: scannedCode,
-		}));
+		});
+	let orgId = input.orgId ?? (await findReceivingOrg());
 	if (!orgId) return "skipped";
 
 	// Tầng 1: idempotency theo (provider, provider_txn_id)
@@ -235,13 +243,28 @@ export async function ingestTransaction(
 
 	// Match the code within that org only — a valid code of ANOTHER org never
 	// touches its invoice; the foreign_code classification happens in SQL.
-	let invoiceId: string | null = null;
-	if (scannedCode) {
+	const findInvoice = async (inOrgId: string): Promise<string | null> => {
+		if (!scannedCode) return null;
 		const own = await runRows<{ id: string }>(
 			db,
-			sql`SELECT id FROM invoice WHERE payment_code = ${scannedCode} AND org_id = ${orgId} LIMIT 1`,
+			sql`SELECT id FROM invoice WHERE payment_code = ${scannedCode} AND org_id = ${inOrgId} LIMIT 1`,
 		);
-		invoiceId = own[0]?.id ?? null;
+		return own[0]?.id ?? null;
+	};
+	let invoiceId = await findInvoice(orgId);
+	if (
+		scannedCode &&
+		!invoiceId &&
+		!(input.orgId && (await isLinked(db, input.orgId)))
+	) {
+		// Hóa đơn và số tài khoản có thể vừa cùng chuyển trung tâm, ngay giữa hai lần
+		// đọc ở trên. Đối soát đã nêu trung tâm thì chỉ hỏi lại khi nơi đó không còn
+		// giữ tài khoản nào: tài khoản dùng chung vẫn thuộc nơi đang đối soát.
+		const orgIdNow = await findReceivingOrg();
+		if (orgIdNow && orgIdNow !== orgId) {
+			orgId = orgIdNow;
+			invoiceId = await findInvoice(orgId);
+		}
 	}
 
 	// Single atomic batch: insert (idempotent on provider+txn id), drop it again
@@ -303,7 +326,7 @@ export async function ingestTransaction(
 		);
 	}
 	if (invoiceId) {
-		statements.push(recomputeInvoiceStatement(db, orgId, invoiceId));
+		statements.push(recomputeInvoiceStatement(db, invoiceId));
 	}
 	const results = (await db.batch(statements)) as unknown[][];
 

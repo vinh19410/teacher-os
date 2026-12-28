@@ -10,6 +10,7 @@ import { user as authUser, session } from "@teacher-os/db/schema/auth";
 import { center } from "@teacher-os/db/schema/center";
 import { mcpToken } from "@teacher-os/db/schema/mcp-token";
 import { membership } from "@teacher-os/db/schema/membership";
+import { userWriteLock } from "@teacher-os/db/schema/org-merge";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "../../app";
 import {
@@ -243,9 +244,11 @@ export async function verifyMcpBearerToken(
 			userRole: authUser.role,
 			userEmail: authUser.email,
 			emailVerified: authUser.emailVerified,
+			lockedAt: userWriteLock.lockedAt,
 		})
 		.from(mcpToken)
 		.innerJoin(authUser, eq(authUser.id, mcpToken.userId))
+		.leftJoin(userWriteLock, eq(userWriteLock.userId, mcpToken.userId))
 		.where(eq(mcpToken.tokenHash, tokenHash))
 		.limit(1);
 
@@ -258,6 +261,9 @@ export async function verifyMcpBearerToken(
 
 	if (resolveUserRole(row.userRole) !== "teacher") {
 		return { ok: false, status: 403, error: "forbidden_role" };
+	}
+	if (row.lockedAt !== null) {
+		return { ok: false, status: 403, error: "write_locked" };
 	}
 
 	const [member] = await db

@@ -1,8 +1,10 @@
 import type { AssignmentPromptCreate } from "@teacher-os/api/contracts";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+import { HttpError } from "../kernel-load-state";
 import {
 	createKernelCommandBus,
+	type KernelWriteEnvelope,
 	kernelCommand,
 	postKernelCommand,
 } from "./kernel";
@@ -363,6 +365,87 @@ describe("kernelCommand assign-class-prompt & add-class-assignment-targets", () 
 			changed: true,
 			notifiedStudentCount: 3,
 		});
+	});
+});
+
+describe("knowing that the cached snapshot is out of date", () => {
+	const action = {
+		type: "update-class-notes",
+		classId: "cl-1",
+		notes: "",
+	} as const;
+	const setup = () => {
+		const seen: boolean[] = [];
+		const deps = {
+			postCommand: vi.fn(async () => ({ id: "cl-1" }) as KernelWriteEnvelope),
+			refetch: vi.fn(async () => {}),
+			applyPatch: vi.fn(() => true),
+			onAuthLost: () => {},
+			onSnapshotOutdated: (outdated: boolean) => seen.push(outdated),
+		};
+		return { bus: createKernelCommandBus(deps), deps, seen };
+	};
+
+	test("a write without a reload marks it, only a full reload clears it", async () => {
+		const { bus, deps, seen } = setup();
+		deps.refetch.mockRejectedValue(new Error("offline"));
+		expect((await bus.run(action)).kind).toBe("committed");
+		expect(seen).toEqual([true]);
+		expect(await bus.refresh()).toBe(false);
+		deps.postCommand.mockResolvedValueOnce({
+			patch: {},
+		} as KernelWriteEnvelope);
+		expect((await bus.run(action)).kind).toBe("refreshed");
+		expect(deps.applyPatch).toHaveBeenCalled();
+		expect(seen).toEqual([true]);
+		deps.refetch.mockResolvedValue(undefined);
+		expect(await bus.refresh()).toBe(true);
+		expect(seen).toEqual([true, false]);
+	});
+
+	test("a lost answer marks it, a refusal does not", async () => {
+		const { bus, deps, seen } = setup();
+		deps.postCommand.mockRejectedValueOnce(new TypeError("lost"));
+		expect((await bus.run(action)).kind).toBe("outcome-unknown");
+		expect(seen).toEqual([true]);
+		deps.postCommand.mockRejectedValueOnce(new HttpError(409, "refused"));
+		expect((await bus.run(action)).kind).toBe("definite-failure");
+		expect(seen).toEqual([true]);
+	});
+});
+
+describe("ids of the prompts attached to a test", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	test.each([
+		[{ id: "at-1", promptIds: ["copy", "own"] }, ["copy", "own"]],
+		[{ id: "at-1" }, undefined],
+		[{ id: "at-1", promptIds: ["copy", 1] }, undefined],
+	])("reads %j", async (body, promptIds) => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue(new Response(JSON.stringify(body))),
+		);
+		const bus = createKernelCommandBus({
+			postCommand: (action) =>
+				postKernelCommand("http://localhost:8000", action),
+			refetch: async () => {},
+			onAuthLost: () => {},
+		});
+		const result = await bus.run({
+			type: "set-assignment-test-parts",
+			testId: "at-1",
+			parts: [
+				{ part: "p1", promptId: "colleague" },
+				{ part: "p2", promptId: "own" },
+			],
+		});
+		expect(result.kind).toBe("refreshed");
+		expect("promptIds" in result ? result.promptIds : undefined).toEqual(
+			promptIds,
+		);
 	});
 });
 

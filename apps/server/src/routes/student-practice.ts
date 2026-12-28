@@ -260,23 +260,28 @@ async function loadPracticeTestWithParts(
 	return { test, parts: partRows };
 }
 
-/** Tải đề cho các route đọc (`/quiz`, `/audio`): ưu tiên đề đang mở tự luyện.
- * Đề đã bị hạ `draft` (vd khử trùng đề thư viện) hoặc là nội dung riêng chỉ đọc
- * được khi học viên hiện tại đã từng nộp lượt tự luyện cho đúng đề đó, để màn xem
- * chi tiết bài làm và phát audio lịch sử không bị 404. Khi đó `openForPractice`
- * là false và không trả lượt đang làm. Học viên chưa từng nộp bài và
- * `POST /attempts` vẫn nhận 404. */
-async function loadPracticeTestForRead(
+/** Tải đề cho học viên: ưu tiên đề đang mở tự luyện.
+ *
+ * Đề không còn mở vẫn đọc được khi học viên đã từng nộp lượt tự luyện cho đúng đề
+ * đó, để màn xem chi tiết bài làm và phát audio lịch sử không bị 404.
+ *
+ * Bộ đề vừa thành nội dung riêng, ví dụ khi giáo viên vào trung tâm, thì học viên
+ * đang làm dở được làm tiếp (`canResume`) cho tới khi nộp. Bộ đề bị hạ `draft` thì
+ * không: giáo viên đã rút nó. Lượt mới chỉ mở khi `openForPractice`. */
+async function loadPracticeTestForStudent(
 	db: Db,
 	orgId: string,
 	studentId: string,
 	testId: string,
-): Promise<(PracticeTestWithParts & { openForPractice: boolean }) | null> {
+): Promise<
+	| (PracticeTestWithParts & { openForPractice: boolean; canResume: boolean })
+	| null
+> {
 	const open = await loadPracticeTestWithParts(db, orgId, testId);
-	if (open) return { ...open, openForPractice: true };
+	if (open) return { ...open, openForPractice: true, canResume: true };
 
-	const [submitted] = await db
-		.select({ id: quizAttempt.id })
+	const own = await db
+		.selectDistinct({ status: quizAttempt.status })
 		.from(quizAttempt)
 		.where(
 			and(
@@ -284,16 +289,18 @@ async function loadPracticeTestForRead(
 				eq(quizAttempt.studentId, studentId),
 				eq(quizAttempt.testId, testId),
 				eq(quizAttempt.mode, "practice"),
-				eq(quizAttempt.status, "submitted"),
 			),
-		)
-		.limit(1);
-	if (!submitted) return null;
+		);
+	if (own.length === 0) return null;
 
-	const reviewed = await loadPracticeTestWithParts(db, orgId, testId, {
+	const closed = await loadPracticeTestWithParts(db, orgId, testId, {
 		forReview: true,
 	});
-	return reviewed && { ...reviewed, openForPractice: false };
+	if (!closed) return null;
+	const has = (status: string) => own.some((row) => row.status === status);
+	const canResume = closed.test.status === "ready" && has("in_progress");
+	if (!canResume && !has("submitted")) return null;
+	return { ...closed, openForPractice: false, canResume };
 }
 
 /** Gộp questions của mọi part thành MỘT snapshot theo thứ tự position —
@@ -808,12 +815,12 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 		const db: Db = deps.getDb();
 		const testId = c.req.param("testId");
 
-		const loaded = await loadPracticeTestForRead(db, orgId, s.id, testId);
+		const loaded = await loadPracticeTestForStudent(db, orgId, s.id, testId);
 		if (!loaded || loaded.parts.length === 0) {
 			return c.json({ error: "test not found" }, 404);
 		}
 
-		const [attempt] = loaded.openForPractice
+		const [attempt] = loaded.canResume
 			? await db
 					.select()
 					.from(quizAttempt)
@@ -868,7 +875,7 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 		const db: Db = deps.getDb();
 		const testId = c.req.param("testId");
 
-		const loaded = await loadPracticeTestForRead(db, orgId, s.id, testId);
+		const loaded = await loadPracticeTestForStudent(db, orgId, s.id, testId);
 		const header = loaded?.parts[0]?.prompt;
 		if (!header || (!header.audioUrl && !header.audioKey)) {
 			return c.json({ error: "audio not found" }, 404);
@@ -908,8 +915,8 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 			return c.json({ error: "invalid body" }, 400);
 		}
 
-		const loaded = await loadPracticeTestWithParts(db, orgId, testId);
-		if (!loaded || loaded.parts.length === 0) {
+		const loaded = await loadPracticeTestForStudent(db, orgId, s.id, testId);
+		if (!loaded?.canResume || loaded.parts.length === 0) {
 			return c.json({ error: "test not found" }, 404);
 		}
 
@@ -929,6 +936,9 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 		if (existing) {
 			const resume: StartPracticeResponse = { attemptId: existing.id };
 			return c.json(resume, 200);
+		}
+		if (!loaded.openForPractice) {
+			return c.json({ error: "test not found" }, 404);
 		}
 
 		const attemptId = crypto.randomUUID();

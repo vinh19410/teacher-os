@@ -8,6 +8,8 @@ export class HttpError extends Error {
 	readonly serverMessage?: string;
 	/** Số giây cần chờ, đọc từ header `Retry-After`. */
 	readonly retryAfterSeconds?: number;
+	/** Toàn bộ câu trả lời lỗi, cho lỗi có dữ liệu kèm theo. */
+	readonly body?: unknown;
 
 	constructor(
 		status: number,
@@ -16,6 +18,7 @@ export class HttpError extends Error {
 			code?: string;
 			serverMessage?: string;
 			retryAfterSeconds?: number;
+			body?: unknown;
 		},
 	) {
 		super(message);
@@ -24,6 +27,7 @@ export class HttpError extends Error {
 		this.code = options?.code;
 		this.serverMessage = options?.serverMessage;
 		this.retryAfterSeconds = options?.retryAfterSeconds;
+		this.body = options?.body;
 	}
 }
 

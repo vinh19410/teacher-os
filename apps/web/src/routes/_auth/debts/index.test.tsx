@@ -55,7 +55,7 @@ const Debts = DebtsRoute;
 
 const TODAY_DATE = new Date("2026-10-26T03:00:00.000Z"); // 2026-10-26 10:00 VN
 
-function startDebtsServer() {
+function startDebtsServer(handler?: Parameters<typeof startKernelServer>[1]) {
 	return startKernelServer(
 		snapshotFixture({
 			classes: [
@@ -153,6 +153,7 @@ function startDebtsServer() {
 				}),
 			],
 		}),
+		handler,
 	);
 }
 
@@ -506,5 +507,76 @@ describe("DebtsRoute (/debts — TOS-15 #449)", () => {
 				}),
 			);
 		});
+	});
+
+	it("người đã sang nơi khác còn nợ: có dòng để mở hóa đơn và thu tiền, thu đủ thì mất dòng", async () => {
+		const movedInvoice = invoiceRow({
+			id: "inv-moved",
+			studentId: "moved",
+			enrollmentId: "",
+			amount: 900_000,
+			paidAmount: 0,
+			status: "pending",
+			due: "2026-10-20",
+		});
+		const server = startDebtsServer((req, srv) => {
+			if (req.path !== "/api/invoices/inv-moved/payments") return undefined;
+			srv.snapshot = {
+				...srv.snapshot,
+				invoices: srv.snapshot.invoices.map((row) =>
+					row.id === "inv-moved"
+						? { ...row, paidAmount: 900_000, status: "paid" }
+						: row,
+				),
+			};
+			return { status: 200, body: {} };
+		});
+		server.snapshot = {
+			...server.snapshot,
+			invoices: [...server.snapshot.invoices, movedInvoice],
+			historyStudents: [{ id: "moved", name: "Học viên Cũ" }],
+		};
+		renderWithKernel(<Debts />);
+		const name = await screen.findByText("Học viên Cũ");
+		const row = name.closest("tr") as HTMLElement;
+		expect(row.textContent).toContain("Không còn học ở đây");
+		expect(row.textContent).toContain("900.000đ");
+		expect(kpi("Tổng phải thu kỳ này").textContent).toContain(
+			"4 học viên và 1 người không còn học ở đây",
+		);
+
+		// Không nhắc nợ được, kể cả khi chọn tất cả.
+		expect(within(row).queryByRole("checkbox")).toBeNull();
+		fireEvent.click(
+			screen.getByRole("checkbox", { name: /Chọn tất cả học viên đang nợ/ }),
+		);
+		expect(screen.getByTestId("send-debt-reminders").textContent).toContain(
+			"(3)",
+		);
+
+		expect(
+			within(row)
+				.getByRole("link", { name: "Mở hóa đơn của Học viên Cũ" })
+				.getAttribute("href"),
+		).toBe("/tuition/inv-moved");
+		fireEvent.click(row);
+		expect(routerState.navigate).toHaveBeenCalledTimes(1);
+		expect(routerState.navigate).toHaveBeenCalledWith({
+			to: "/tuition/$invoiceId",
+			params: { invoiceId: "inv-moved" },
+		});
+
+		fireEvent.click(within(row).getByRole("button", { name: /Thu tiền cho/ }));
+		const dialog = await screen.findByRole("dialog");
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: /Thu toàn bộ/ }),
+		);
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "Lưu phiếu thu học phí" }),
+		);
+		await vi.waitFor(() =>
+			expect(screen.queryByText("Học viên Cũ")).toBeNull(),
+		);
+		expect(kpi("Tổng phải thu kỳ này").textContent).toMatch(/4 học viên$/);
 	});
 });

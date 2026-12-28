@@ -47,12 +47,16 @@ export function centerErrorMessage(error: unknown, fallback: string): string {
 /**
  * Lượt ghi của khu Trung tâm. Luôn đọc lại dữ liệu, kể cả khi bị từ chối: 404
  * hay 409 thường có nghĩa là màn hình đang hiện trạng thái cũ.
+ *
+ * Mất mạng thì báo lỗi ngay. Mặc định của thư viện là chờ có mạng rồi tự gửi, trong khi
+ * người bấm có thể đã đổi ý về việc mời, ngưng hay khôi phục một người.
  */
 export function useCenterMutation<TInput, TResult>(
 	mutationFn: (input: TInput) => Promise<TResult>,
 ) {
 	const queryClient = useQueryClient();
 	return useMutation({
+		networkMode: "always",
 		mutationFn,
 		onSettled: () =>
 			queryClient.invalidateQueries({ queryKey: CENTERS_QUERY_KEY }),

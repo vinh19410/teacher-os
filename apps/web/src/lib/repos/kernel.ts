@@ -20,7 +20,10 @@ import {
 	MalformedSnapshotError,
 } from "@/lib/kernel-load-state";
 import type { KernelHydratedData } from "@/lib/mock-data";
-import { parsePrivatePromptsError } from "@/lib/private-prompts-error";
+import {
+	parsePrivateMaterialsError,
+	parsePrivatePromptsError,
+} from "@/lib/private-parts-error";
 import { mapAssignmentPrompts } from "./assignment-prompts";
 import { mapAssignmentTests } from "./assignment-tests";
 import { mapAssignments } from "./assignments";
@@ -540,6 +543,17 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 export function mapKernelSnapshot(snapshot: KernelSnapshot): KernelSlice {
 	return {
 		students: mapStudents(snapshot),
+		historyStudents: mapStudents({
+			...snapshot,
+			students: (snapshot.historyStudents ?? []).map((row) => ({
+				...row,
+				phone: "",
+				email: "",
+				zalo: "",
+				parentName: "",
+				parentPhone: "",
+			})),
+		}),
 		classes: mapClasses(snapshot),
 		syllabi: mapSyllabi(snapshot),
 		lessons: mapLessons(snapshot),
@@ -583,6 +597,8 @@ export function mapKernelSnapshot(snapshot: KernelSnapshot): KernelSlice {
  */
 export interface KernelCommandPayload {
 	ids?: string[];
+	/** Đề thật sự được gắn vào bộ đề, đúng thứ tự đã gửi; có thể là bản sao. */
+	promptIds?: string[];
 	count?: number;
 	updated?: number;
 	skipped?: number;
@@ -635,6 +651,8 @@ export function classifyWriteFailure(
 export interface KernelWriteEnvelope {
 	id?: string;
 	ids?: string[];
+	/** Đề thật sự được gắn vào bộ đề, đúng thứ tự đã gửi; có thể là bản sao. */
+	promptIds?: string[];
 	count?: number;
 	updated?: number;
 	skipped?: number;
@@ -875,6 +893,12 @@ function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
 	) {
 		envelope.ids = record.ids;
 	}
+	if (
+		Array.isArray(record.promptIds) &&
+		record.promptIds.every((item): item is string => isNonEmptyString(item))
+	) {
+		envelope.promptIds = record.promptIds;
+	}
 	if (typeof record.count === "number") envelope.count = record.count;
 	if (typeof record.updated === "number") envelope.updated = record.updated;
 	if (typeof record.skipped === "number") envelope.skipped = record.skipped;
@@ -926,6 +950,8 @@ export async function parseErrorOptions(
 			if (typeof record.code === "string") options.code = record.code;
 			const privatePrompts = parsePrivatePromptsError(record);
 			if (privatePrompts) options.privatePrompts = privatePrompts;
+			const privateMaterials = parsePrivateMaterialsError(record);
+			if (privateMaterials) options.privateMaterials = privateMaterials;
 			if (typeof record.existingStudentId === "string") {
 				options.existingStudentId = record.existingStudentId;
 			}
@@ -1082,6 +1108,7 @@ const OPTIONAL_SNAPSHOT_COLLECTION_KEYS = [
 	"events",
 	"classSessions",
 	"sessionMeetings",
+	"historyStudents",
 ] as const satisfies ReadonlyArray<keyof KernelSnapshot>;
 
 // Compile-time completeness: every KernelSnapshot collection must appear in
@@ -1437,6 +1464,11 @@ export interface KernelCommandBusDeps {
 		patch: KernelWritePatch,
 	): boolean | Promise<boolean>;
 	/**
+	 * `true` once a write may have landed that the cached snapshot does not show,
+	 * `false` again when a full reload succeeded. A patch is no full reload.
+	 */
+	onSnapshotOutdated?(outdated: boolean): void;
+	/**
 	 * A typed `401` reached the bus — the session died mid-flight. Retrying
 	 * cannot help; the host must re-authenticate (sign out + login redirect).
 	 */
@@ -1514,7 +1546,23 @@ export function createKernelCommandBus(
 		return result;
 	}
 
+	async function reload(action?: KernelAction): Promise<void> {
+		await deps.refetch(action);
+		deps.onSnapshotOutdated?.(false);
+	}
+
 	async function runOne(
+		action: KernelAction,
+		options?: KernelCommandRunOptions,
+	): Promise<KernelCommandResult> {
+		const result = await writeAndReload(action, options);
+		if (result.kind === "committed" || result.kind === "outcome-unknown") {
+			deps.onSnapshotOutdated?.(true);
+		}
+		return result;
+	}
+
+	async function writeAndReload(
 		action: KernelAction,
 		options?: KernelCommandRunOptions,
 	): Promise<KernelCommandResult> {
@@ -1545,6 +1593,7 @@ export function createKernelCommandBus(
 		const {
 			id,
 			ids,
+			promptIds,
 			count,
 			updated,
 			skipped,
@@ -1562,6 +1611,7 @@ export function createKernelCommandBus(
 		const payload: { id?: string } & KernelCommandPayload = {
 			id,
 			...(ids !== undefined ? { ids } : {}),
+			...(promptIds !== undefined ? { promptIds } : {}),
 			...(count !== undefined ? { count } : {}),
 			updated,
 			skipped,
@@ -1591,7 +1641,7 @@ export function createKernelCommandBus(
 		}
 		for (let attempt = 1; attempt <= REFRESH_ATTEMPTS; attempt++) {
 			try {
-				await deps.refetch(action);
+				await reload(action);
 				return { kind: "refreshed", ...payload };
 			} catch (error) {
 				if (isHttpError(error) && error.status === 401) {
@@ -1622,7 +1672,7 @@ export function createKernelCommandBus(
 		refresh() {
 			return enqueue(async () => {
 				try {
-					await deps.refetch();
+					await reload();
 					return true;
 				} catch (error) {
 					// A dead session cannot reconcile either — route it to

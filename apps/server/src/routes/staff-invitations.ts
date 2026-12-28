@@ -7,6 +7,7 @@ import {
 	type StaffInvitationState,
 	staffInvitationTokenSchema,
 } from "@teacher-os/api/center-contracts";
+import { WRITE_LOCKED_ERROR } from "@teacher-os/api/contracts";
 import { ROLE_HOME_PATH } from "@teacher-os/auth/role";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -17,6 +18,7 @@ import {
 	reviewStaffInvitation,
 } from "../lib/access/staff-invitation-acceptance";
 import { isStaffInvitationToken } from "../lib/access/staff-invitation-token";
+import { isWriteLocked } from "../lib/access/write-lock";
 import { createDictionaryRateLimiter } from "../lib/dictionary/rate-limit";
 import type { SessionUser } from "../session";
 
@@ -183,9 +185,13 @@ export function staffInvitationRoutes(deps: StaffInvitationRouteDeps) {
 	router.post("/accept", async (c) => {
 		const token = await readToken(c);
 		if (!token) return fail(c, CODES.INVALID);
+		const viewer = await readViewer(c);
+		if (viewer && (await isWriteLocked(deps.getDb(), viewer.userId))) {
+			return c.json(WRITE_LOCKED_ERROR, 423);
+		}
 		const result = await acceptStaffInvitation(deps.getDb(), {
 			token,
-			viewer: await readViewer(c),
+			viewer,
 			adminEmails: deps.adminEmails,
 			teacherEmails: deps.teacherEmails,
 			now: getNow(),

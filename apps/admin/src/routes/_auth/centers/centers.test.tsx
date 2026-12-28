@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	onlineManager,
+	QueryClient,
+	QueryClientProvider,
+} from "@tanstack/react-query";
 import {
 	type AdminCenterMember,
 	type AdminCenterRow,
@@ -35,6 +39,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
+import { createAdminQueryClient } from "@/lib/query-client";
 import { AdminCentersRoute } from ".";
 import { AdminCenterDetailRoute } from "./$orgId";
 
@@ -413,8 +418,8 @@ describe("center list", () => {
 });
 
 describe("center detail", () => {
-	async function openDetail() {
-		renderPage(<AdminCenterDetailRoute />);
+	async function openDetail(client?: QueryClient) {
+		renderPage(<AdminCenterDetailRoute />, client);
 		await seen("Trung tâm Một");
 		await vi.waitFor(() =>
 			expect(container.textContent).not.toContain("Đang tải"),
@@ -772,6 +777,75 @@ describe("center detail", () => {
 			["/org-1/invitations/i-1/resend", {}],
 			["/org-1/invitations/i-1/revoke", {}],
 		]);
+	});
+
+	describe("without a network", () => {
+		const offline = (): Reply => {
+			throw new TypeError("offline");
+		};
+		const suspended = memberRow({
+			suspension: { id: "s-1", reason: "Nghỉ việc", suspendedAt: DAY },
+		});
+		afterEach(() => onlineManager.setOnline(true));
+
+		it.each<
+			[
+				path: string,
+				said: string,
+				press: () => Promise<void>,
+				who?: AdminCenterMember,
+			]
+		>([
+			[
+				"/org-1/invitations",
+				"Không gửi được lời mời.",
+				async () => {
+					await click("Mời nhân sự");
+					await type("input", "guest@test.local");
+					await click("Gửi lời mời", dialog());
+				},
+			],
+			[
+				"/org-1/members/m-1/suspend",
+				"Không ngưng được thành viên.",
+				async () => {
+					await click("Ngưng Người Một");
+					await type("textarea", "Nghỉ việc");
+					await click("Ngưng", dialog());
+				},
+			],
+			[
+				"/org-1/suspensions/s-1/restore",
+				"Không khôi phục được thành viên.",
+				() => click("Khôi phục Người Một"),
+				suspended,
+			],
+		])(
+			"fails %s at once and never sends it later",
+			async (path, said, press, who) => {
+				if (who) members = [who];
+				writeReplies = [offline];
+				await openDetail(createAdminQueryClient());
+				onlineManager.setOnline(false);
+				readsFail = true;
+				await press();
+				await vi.waitFor(() =>
+					expect(
+						`${dialog()?.textContent} ${vi.mocked(toast.error).mock.calls}`,
+					).toContain(said),
+				);
+				if (dialog()) {
+					await click("Hủy", dialog());
+					expect(dialog()).toBeNull();
+				}
+				readsFail = false;
+				await act(async () => {
+					onlineManager.setOnline(true);
+					await new Promise((done) => setTimeout(done, 20));
+				});
+				expect(writes.map((w) => w.path)).toEqual([path]);
+			},
+		);
 	});
 
 	it("says so when the center does not exist", async () => {

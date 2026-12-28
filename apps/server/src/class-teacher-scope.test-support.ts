@@ -3,7 +3,9 @@ import { createClient } from "@libsql/client";
 import { buildAssignmentAudioKey } from "@teacher-os/api/contracts";
 import type { MailInput } from "@teacher-os/auth/mail/mailer";
 import * as schema from "@teacher-os/db/schema/index";
+import type { PromptOwnerKind } from "@teacher-os/db/schema/prompt-owner";
 import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { type AppDeps, buildApp, type Db } from "./app";
 import type { SessionUser } from "./session";
@@ -33,6 +35,16 @@ const SIDES: readonly { side: Side; orgId: string }[] = [
 	{ side: "b", orgId: "org-1" },
 	{ side: "x", orgId: "org-2" },
 ];
+
+/** Tiền tố ID mẫu của mỗi loại nội dung có thể là của riêng một giáo viên. */
+const OWNED_PREFIX: Record<PromptOwnerKind, string> = {
+	prompt: "prm",
+	test: "tst",
+	material: "mat",
+	study_pack: "pack",
+	syllabus: "tpl",
+	vocab_deck: "deck",
+};
 
 export type Role = "teacher" | "owner" | "admin" | "class_teacher" | "ta";
 
@@ -233,10 +245,37 @@ export async function setupScopeHarness(overrides: Partial<AppDeps> = {}) {
 				createdBy: ownerOf[side],
 			})),
 		);
+		// Bộ đề tự học và giáo trình mẫu cũng có hai bản: `pack-*`, `tpl-*` của kho
+		// chung và `pack-own-*`, `tpl-own-*` của giáo viên.
+		for (const suffix of [side, `own-${side}`]) {
+			await db.insert(schema.studyPack).values({
+				id: `pack-${suffix}`,
+				orgId,
+				title: `Gói ${suffix}`,
+				status: "ready",
+			});
+			await db
+				.insert(schema.syllabus)
+				.values({ id: `tpl-${suffix}`, orgId, name: `Mẫu ${suffix}` });
+			await db.insert(schema.syllabusModule).values({
+				id: `tpm-${suffix}`,
+				orgId,
+				syllabusId: `tpl-${suffix}`,
+				title: "Học phần mẫu",
+				position: 0,
+			});
+			await db.insert(schema.syllabusLesson).values({
+				id: `tpb-${suffix}`,
+				orgId,
+				moduleId: `tpm-${suffix}`,
+				title: "Bài mẫu",
+				position: 0,
+			});
+		}
 		await db.insert(schema.promptOwner).values(
-			(["prompt", "test", "material"] as const).map((kind) => ({
-				kind,
-				itemId: `${{ prompt: "prm", test: "tst", material: "mat" }[kind]}-own-${side}`,
+			Object.entries(OWNED_PREFIX).map(([kind, prefix]) => ({
+				kind: kind as PromptOwnerKind,
+				itemId: `${prefix}-own-${side}`,
 				orgId,
 				ownerUserId: ownerOf[side],
 				classId: null,
@@ -294,10 +333,11 @@ export async function setupScopeHarness(overrides: Partial<AppDeps> = {}) {
 			period: "Tuần 1",
 		});
 
-		// `deck-*` gắn lớp, `deck-org-*` thuộc kho chung.
+		// `deck-*` gắn lớp, `deck-org-*` thuộc kho chung, `deck-own-*` là bộ riêng.
 		for (const [id, classId] of [
 			[`deck-${side}`, `cls-${side}`],
 			[`deck-org-${side}`, null],
+			[`deck-own-${side}`, null],
 		] as const) {
 			await db
 				.insert(schema.vocabDeck)
@@ -346,6 +386,12 @@ export async function setupScopeHarness(overrides: Partial<AppDeps> = {}) {
 		}
 	}
 
+	await db.insert(schema.studyPack).values({
+		id: "pack-platform",
+		orgId: null,
+		title: "Gói nền tảng",
+		status: "ready",
+	});
 	await db.insert(schema.orgEvent).values({
 		id: "evt-1",
 		orgId: "org-1",
@@ -553,7 +599,30 @@ export async function seedLeftClassContent({ db }: Pick<ScopeHarness, "db">) {
 		syllabusLessonId: "sll-b",
 		materialId: "mat-left-in-syllabus",
 	});
+	await db.insert(schema.studyPack).values({
+		id: "pack-left-used",
+		orgId,
+		title: "pack-left-used",
+		status: "ready",
+	});
+	await db.insert(schema.classStudyPack).values({
+		id: "csp-left-b",
+		orgId,
+		classId: "cls-b",
+		packId: "pack-left-used",
+		title: "pack-left-used",
+		startDate: "2026-12-01",
+	});
+	await db
+		.insert(schema.syllabus)
+		.values({ id: "tpl-left-used", orgId, name: "tpl-left-used" });
+	await db
+		.update(schema.classTable)
+		.set({ syllabusId: "tpl-left-used" })
+		.where(eq(schema.classTable.id, "cls-b"));
 	const owned = [
+		["study_pack", "pack-left-used", null],
+		["syllabus", "tpl-left-used", null],
 		["prompt", "prm-left-class", "cls-b"],
 		["prompt", "prm-left-used", null],
 		["prompt", "prm-left-in-test", null],

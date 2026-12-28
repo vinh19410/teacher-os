@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Eye } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -8,7 +8,7 @@ import { AddInvoiceModal } from "@/components/modals/add-invoice-modal";
 import { RecordPaymentModal } from "@/components/modals/record-payment-modal";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, StatCard } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
 import { DataTable } from "@/components/ui/data-table";
@@ -88,6 +88,13 @@ function DebtStatusBadge({ status }: { status: DebtStatus }) {
 	);
 }
 
+/** Người đã sang nơi khác được nói riêng, vì họ không còn là học viên ở đây. */
+function headcount(students: number, movedAway: number): string {
+	return movedAway > 0
+		? `${students} học viên và ${movedAway} người không còn học ở đây`
+		: `${students} học viên`;
+}
+
 function DebtsRoute() {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
@@ -146,6 +153,7 @@ function DebtsRoute() {
 			debtLedger({
 				invoices: data.invoices,
 				students: data.students,
+				historyStudents: data.historyStudents,
 				enrollments: data.enrollments ?? [],
 				classes: data.classes,
 				todayISO: today,
@@ -156,6 +164,7 @@ function DebtsRoute() {
 		[
 			data.invoices,
 			data.students,
+			data.historyStudents,
 			data.enrollments,
 			data.classes,
 			today,
@@ -221,7 +230,11 @@ function DebtsRoute() {
 				: null,
 		[rows, timelineStudentId],
 	);
-	const debtorRows = useMemo(() => rows.filter((r) => r.remaining > 0), [rows]);
+	// Người đã sang nơi khác không nhận nhắc học phí nên không chọn được.
+	const debtorRows = useMemo(
+		() => rows.filter((r) => r.remaining > 0 && !r.movedAway),
+		[rows],
+	);
 	const effectiveSelectedRows = useMemo(
 		() => debtorRows.filter((r) => selectedIds.includes(r.studentId)),
 		[debtorRows, selectedIds],
@@ -301,7 +314,10 @@ function DebtsRoute() {
 	return (
 		<div>
 			<div role="status" aria-live="polite" className="sr-only">
-				{`Đang hiển thị ${rows.length} học viên`}
+				{`Đang hiển thị ${headcount(
+					rows.filter((r) => !r.movedAway).length,
+					rows.filter((r) => r.movedAway).length,
+				)}`}
 			</div>
 
 			<PageHead
@@ -336,7 +352,7 @@ function DebtsRoute() {
 				<StatCard
 					num={fmtVND(kpis.receivable.amount)}
 					label="Tổng phải thu kỳ này"
-					sub={`${kpis.receivable.students} học viên`}
+					sub={headcount(kpis.receivable.students, ledger.movedAway.all)}
 				/>
 				<StatCard
 					num={fmtVND(kpis.collected.amount)}
@@ -346,7 +362,7 @@ function DebtsRoute() {
 				<StatCard
 					num={fmtVND(kpis.overdue.amount)}
 					label="Tổng còn nợ quá hạn"
-					sub={`${kpis.overdue.students} học viên`}
+					sub={headcount(kpis.overdue.students, ledger.movedAway.overdue)}
 					hot={kpis.overdue.amount > 0}
 				/>
 			</div>
@@ -466,38 +482,54 @@ function DebtsRoute() {
 						emptyMessage="Không có học viên khớp bộ lọc."
 						rows={rows.map((row) => ({
 							onClick: () =>
-								void navigate({
-									to: "/students/$studentId",
-									params: { studentId: row.studentId },
-								}),
+								void navigate(
+									row.movedAway
+										? {
+												to: "/tuition/$invoiceId",
+												params: { invoiceId: row.openInvoiceIds[0] ?? "" },
+											}
+										: {
+												to: "/students/$studentId",
+												params: { studentId: row.studentId },
+											},
+								),
 							cells: [
-								// biome-ignore lint/a11y/noStaticElementInteractions: wrapper chặn click + Enter/Space từ ô checkbox nổi bọt lên <tr>
-								<div
-									key="sel"
-									className="flex items-center"
-									onClick={(e) => e.stopPropagation()}
-									onKeyDown={(e) => {
-										if (e.key === " " || e.key === "Enter") {
-											e.stopPropagation();
-										}
-									}}
-								>
-									<input
-										type="checkbox"
-										aria-label={`Chọn học viên ${row.name}`}
-										data-testid={`select-debtor-${row.studentId}`}
-										disabled={row.remaining <= 0}
-										checked={
-											row.remaining > 0 &&
-											effectiveSelectedIds.includes(row.studentId)
-										}
-										onChange={() => toggleSelectRow(row.studentId)}
-										className="size-4 cursor-pointer rounded border-input accent-primary disabled:cursor-not-allowed disabled:opacity-40"
-									/>
-								</div>,
+								row.movedAway ? null : (
+									// biome-ignore lint/a11y/noStaticElementInteractions: wrapper chặn click + Enter/Space từ ô checkbox nổi bọt lên <tr>
+									<div
+										key="sel"
+										className="flex items-center"
+										onClick={(e) => e.stopPropagation()}
+										onKeyDown={(e) => {
+											if (e.key === " " || e.key === "Enter") {
+												e.stopPropagation();
+											}
+										}}
+									>
+										<input
+											type="checkbox"
+											aria-label={`Chọn học viên ${row.name}`}
+											data-testid={`select-debtor-${row.studentId}`}
+											disabled={row.remaining <= 0}
+											checked={
+												row.remaining > 0 &&
+												effectiveSelectedIds.includes(row.studentId)
+											}
+											onChange={() => toggleSelectRow(row.studentId)}
+											className="size-4 cursor-pointer rounded border-input accent-primary disabled:cursor-not-allowed disabled:opacity-40"
+										/>
+									</div>
+								),
 								<div key="stu" className="flex items-center gap-2 font-medium">
 									<Avatar text={initialsFromName(row.name)} size="sm" />
-									<span>{row.name}</span>
+									<span className={cn(row.movedAway && "whitespace-nowrap")}>
+										{row.name}
+										{row.movedAway && (
+											<span className="block font-normal text-muted-foreground text-xs">
+												Không còn học ở đây
+											</span>
+										)}
+									</span>
 								</div>,
 								<span key="cls" className="text-muted-foreground text-sm">
 									{row.classNames.length > 0 ? row.classNames.join(", ") : "—"}
@@ -537,6 +569,19 @@ function DebtsRoute() {
 										}
 									}}
 								>
+									{row.movedAway && (
+										<Link
+											to="/tuition/$invoiceId"
+											params={{ invoiceId: row.openInvoiceIds[0] ?? "" }}
+											aria-label={`Mở hóa đơn của ${row.name}`}
+											className={buttonVariants({
+												size: "sm",
+												variant: "ghost",
+											})}
+										>
+											Mở hóa đơn
+										</Link>
+									)}
 									{row.remaining > 0 && (
 										<Button
 											size="sm"

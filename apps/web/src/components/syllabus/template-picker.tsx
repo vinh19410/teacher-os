@@ -1,6 +1,7 @@
 import { LessonKindBadge } from "@/components/syllabus/lesson-kind";
 import { Field, Select } from "@/components/ui/field";
 import { Tag } from "@/components/ui/tag";
+import { contentOwnershipLabel } from "@/lib/content-ownership";
 import type { SyllabusTemplate } from "@/lib/mock-data";
 
 /**
@@ -60,6 +61,9 @@ export function TemplatePicker({
 								? " (Template gốc)"
 								: ""}{" "}
 							· {item.totalLessons} buổi
+							{item.ownership
+								? ` · ${contentOwnershipLabel(item.ownership)}`
+								: ""}
 						</option>
 					))}
 				</Select>

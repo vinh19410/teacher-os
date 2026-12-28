@@ -364,6 +364,12 @@ const testPartInputSchema = z
 	})
 	.strict();
 
+const attachedPromptIdsSchema = z
+	.array(z.string())
+	.describe(
+		"IDs of the prompts actually attached, in the order sent. An ID differs from the one sent when a private prompt was copied for this test; use the returned IDs in later calls.",
+	);
+
 function missingMediaForReady(
 	input: {
 		skill: string;
@@ -991,6 +997,7 @@ export function buildTeacherMcpServer(
 				skill: z.string(),
 				status: z.literal("draft"),
 				partCount: z.number().int(),
+				promptIds: attachedPromptIdsSchema,
 				testUrl: z.string(),
 			}),
 			annotations: {
@@ -1032,6 +1039,7 @@ export function buildTeacherMcpServer(
 				skill: parsedTest.data.skill,
 				status: "draft" as const,
 				partCount: parsedParts?.length ?? 0,
+				promptIds: created.data.promptIds,
 				testUrl: urls.testBuilder(created.data.id),
 			});
 		},
@@ -1109,6 +1117,7 @@ export function buildTeacherMcpServer(
 			outputSchema: z.object({
 				id: z.string(),
 				partCount: z.number().int(),
+				promptIds: attachedPromptIdsSchema,
 				testUrl: z.string(),
 			}),
 			annotations: {
@@ -1137,6 +1146,7 @@ export function buildTeacherMcpServer(
 			return jsonToolResult({
 				id: result.data.id,
 				partCount: parsed.data.length,
+				promptIds: result.data.promptIds,
 				testUrl: urls.testBuilder(result.data.id),
 			});
 		},

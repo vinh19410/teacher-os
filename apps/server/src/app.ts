@@ -2,6 +2,7 @@ import {
 	ACCOUNT_ERROR_CODES,
 	type AccountErrorCode,
 	STUDENT_ERROR_CODES,
+	WRITE_LOCKED_ERROR,
 } from "@teacher-os/api/contracts";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import { crossSubDomainCookieDomain } from "@teacher-os/auth/topology";
@@ -19,6 +20,12 @@ import {
 	selfProvisionBlocker,
 	teacherGateError,
 } from "./lib/access/teacher-gate";
+import {
+	admitRequests,
+	admitStaff,
+	admitUploads,
+} from "./lib/access/write-admission";
+import { isReadMethod, isWriteLocked } from "./lib/access/write-lock";
 import type { AiGrader } from "./lib/ai-grading/grader";
 import {
 	type ApiCtxCookieConfig,
@@ -60,6 +67,7 @@ import { githubWebhookRoutes } from "./routes/github-webhooks";
 import { kernelRoutes } from "./routes/kernel";
 import { mcpRoutes } from "./routes/mcp";
 import { platformCenterRoutes } from "./routes/platform-centers";
+import { platformOrgMergeRoutes } from "./routes/platform-org-merge";
 import { publicLeadRoutes } from "./routes/public-leads";
 import { publicLibraryImagesRoutes } from "./routes/public-library-images";
 import { publicPayRoutes } from "./routes/public-pay";
@@ -174,6 +182,8 @@ export interface AppDeps {
 	 * write /api/admin bị 403 (fail-closed).
 	 */
 	adminOrigins?: string | string[];
+	/** Route thử tính nguyên tử của lô trên D1 thật; chỉ bật ở staging. */
+	batchProbeEnabled?: boolean;
 	/**
 	 * SePay cá nhân thường (#320) — vắng mặt (thiếu SEPAY_WEBHOOK_SECRET) thì
 	 * các route ngân hàng trả 503 SEPAY_DISABLED, y hệt hợp đồng của `getMediaStore`.
@@ -563,8 +573,13 @@ function bootstrapMiddleware(
 		const teacherEmails = deps.teacherEmails ?? [];
 		const roleError = accountRoleError(session);
 		if (roleError) return deny(roleError);
+		const writes = !isReadMethod(c.req.method);
 
 		if (hitPayload?.oid && hitPayload?.mr) {
+			// Bản lưu tạm có thể nhớ nơi vừa rời đi, nên khóa ghi luôn được đọc lại.
+			if (writes && (await isWriteLocked(deps.getDb(), session.userId))) {
+				return c.json(WRITE_LOCKED_ERROR, 423);
+			}
 			// Bản lưu tạm chỉ được ký sau khi đã qua cổng, nên không cần đọc lại
 			// tư cách thành viên; danh sách email vẫn được xét ở mỗi request.
 			const gateError = teacherGateError(session, teacherEmails, {
@@ -598,6 +613,9 @@ function bootstrapMiddleware(
 				);
 			}
 			return c.json({ error: "unauthorized" }, 401);
+		}
+		if (writes && rows[0]?.writeLocked) {
+			return c.json(WRITE_LOCKED_ERROR, 423);
 		}
 		const gateError = teacherGateError(session, teacherEmails, rows[0]);
 		if (gateError) return deny(gateError);
@@ -654,7 +672,34 @@ function bootstrapMiddleware(
 	};
 }
 
-export function buildApp(deps: AppDeps) {
+/** Các kho file mà request ghi vào; mỗi lượt tải lên được xét lại khi ghi xong. */
+const UPLOAD_STORES = [
+	"getMediaStore",
+	"getLibraryAudioStore",
+	"getMaterialsStore",
+	"getExamImportStore",
+] as const;
+
+function withAdmittedUploads(deps: AppDeps): AppDeps {
+	const wrapped = new WeakMap<MediaStore, MediaStore>();
+	const admit = (store: MediaStore | undefined): MediaStore | undefined => {
+		if (!store) return undefined;
+		const known = wrapped.get(store);
+		if (known) return known;
+		const admitted = admitUploads(store, deps.getDb);
+		wrapped.set(store, admitted);
+		return admitted;
+	};
+	// Giữ các getter lười trên `deps` thay vì sao chép.
+	const result: AppDeps = Object.create(deps);
+	for (const name of UPLOAD_STORES) {
+		if (deps[name]) result[name] = () => admit(deps[name]?.());
+	}
+	return result;
+}
+
+export function buildApp(input: AppDeps) {
+	const deps = withAdmittedUploads(input);
 	const app = new Hono<{ Variables: { kernelCtx: KernelCtx } }>();
 	const requestStateByHeaders = new WeakMap<Headers, ApiRequestState>();
 	// Middleware giới hạn dung lượng body thay `c.req.raw` bằng một request mới,
@@ -764,6 +809,7 @@ export function buildApp(deps: AppDeps) {
 	app.use(
 		logger((line, ...rest) => console.log(redactResetToken(line), ...rest)),
 	);
+	app.use(admitRequests(getNowMs));
 	// Các route stream file/media xác thực bằng cookie `SameSite=None` (#305,
 	// #515, #647, #675): đặt `Cross-Origin-Resource-Policy: same-site` để app
 	// cùng site (web/student/admin) đọc/nhúng được nhưng chặn trang ngoài nhúng
@@ -977,6 +1023,11 @@ export function buildApp(deps: AppDeps) {
 			apiCtxRuntime.config,
 		);
 	};
+	app.use("/api/*", async (c, next) => {
+		const ctx: KernelCtx | undefined = c.get("kernelCtx");
+		if (ctx && !isReadMethod(c.req.method)) admitStaff(ctx);
+		return next();
+	});
 	// Chạy sau bootstrap để biết vai trò, trước mọi router để không route nào lọt.
 	app.use(
 		"/api/*",
@@ -1158,6 +1209,19 @@ export function buildApp(deps: AppDeps) {
 			appOrigin: deps.appOrigin,
 			inviteResendCooldownMs: deps.inviteResendCooldownMs,
 			now: deps.now,
+		}),
+	);
+	app.route(
+		"/api/admin/org-merge",
+		platformOrgMergeRoutes({
+			getDb: deps.getDb,
+			getSessionUser: wrappedGetSessionUser,
+			adminEmails: deps.adminEmails ?? [],
+			adminOrigins: deps.adminOrigins ?? [],
+			leadOrgId: deps.leadOrgId,
+			teacherEmails: deps.teacherEmails,
+			now: deps.now,
+			batchProbeEnabled: deps.batchProbeEnabled,
 		}),
 	);
 	app.route(

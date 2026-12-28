@@ -48,6 +48,7 @@ import {
 	runPlacementAiGrading,
 	schedulePlacementAiTask,
 } from "../lib/placement-ai/run-placement-grading";
+import { findPlacementAudio } from "../lib/placement-audio-lookup";
 import { validatePlacementSpeakingModeForSnapshot } from "../lib/placement-submission-service";
 import {
 	loadPublishedPlacementSnapshot,
@@ -336,15 +337,7 @@ export function publicPlacementTestRoutes(deps: PublicPlacementTestRouteDeps) {
 		const targetOrgId =
 			(await resolveLeadTargetOrg(db, deps)) ?? configuredLeadOrgId;
 
-		let [row] = await db
-			.select()
-			.from(placementTestAudio)
-			.where(
-				and(
-					eq(placementTestAudio.id, audioId),
-					eq(placementTestAudio.orgId, targetOrgId),
-				),
-			);
+		let row = await findPlacementAudio(db, targetOrgId, audioId, "public");
 
 		if (!row && configuredLeadOrgId !== targetOrgId) {
 			const activeTest = await loadPublishedPlacementSnapshot(

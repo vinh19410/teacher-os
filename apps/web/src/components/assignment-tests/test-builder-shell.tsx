@@ -8,7 +8,7 @@ import {
 	type KernelAssignmentTestRow,
 } from "@teacher-os/api/contracts";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AnswersCheckingPanel } from "@/components/assignment-tests/answers-checking-panel";
 import { PromptPickerDialog } from "@/components/assignment-tests/prompt-picker-dialog";
@@ -62,7 +62,11 @@ import {
 } from "@/lib/assignment-test-draft-store";
 import { saveTestPreviewDraft } from "@/lib/assignment-test-preview-draft";
 import { canonicalJson } from "@/lib/canonical-json";
-import { isPrivateContent, useCanEditContent } from "@/lib/content-ownership";
+import {
+	isPrivateContent,
+	isSomeoneElsesPrivate,
+	useCanEditContent,
+} from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import type { AssignmentPrompt } from "@/lib/mock-data";
 import {
@@ -71,6 +75,8 @@ import {
 	composerFromPrompt,
 	groupOptions,
 	partsSetPayload,
+	type SavedTestParts,
+	savedTestParts,
 } from "@/lib/repos/assignment-tests";
 import {
 	normalizeDraftItems,
@@ -100,6 +106,19 @@ interface OpenComposer {
 	status: "draft" | "ready";
 }
 
+const promptIdsOf = (test: KernelAssignmentTestRow): Record<string, string> =>
+	Object.fromEntries(test.parts.map((part) => [part.part, part.promptId]));
+
+const overridesOf = (test: KernelAssignmentTestRow): Record<string, number> =>
+	Object.fromEntries(
+		test.parts.flatMap(({ part, qStartOverride }) =>
+			qStartOverride == null ? [] : [[part, qStartOverride]],
+		),
+	);
+
+const COPIED_ON_CREATE =
+	"Đề riêng của giáo viên khác. Tạo bộ đề xong, bạn có bản sao của mình và sửa được trên bản đó.";
+
 export function TestBuilderShell({
 	mode,
 	test,
@@ -109,8 +128,17 @@ export function TestBuilderShell({
 }) {
 	const navigate = useNavigate();
 	const submit = useKernelFormSubmit();
-	const { data } = useData();
+	const { data, dataOutdated } = useData();
 	const canEditContent = useCanEditContent();
+	// Mỗi lần lưu thay cả bộ part: chưa có dữ liệu mới nhất mà lưu thì mất part.
+	const needsReload = mode === "edit" && dataOutdated;
+	const blocked = submit.submitBlocked || needsReload;
+	/** Bộ đề chưa có thì chưa có bản sao: sửa lúc này là sửa đề của người khác. */
+	const isCopiedOnCreate = useCallback(
+		(prompt: AssignmentPrompt) =>
+			mode === "create" && isSomeoneElsesPrivate(prompt),
+		[mode],
+	);
 	// Part soạn mới trong bộ đề dùng cùng lớp với bộ đề, để ai thấy bộ đề cũng
 	// thấy đủ part.
 	const authoringClass = useAuthoringClass(test?.ownership?.classId);
@@ -152,22 +180,11 @@ export function TestBuilderShell({
 			};
 		return emptyTestHeader();
 	});
-	const [assigned, setAssigned] = useState<Record<string, string | null>>(
-		() => {
-			if (mode !== "edit" || !test) return {};
-			const map: Record<string, string | null> = {};
-			for (const part of test.parts) map[part.part] = part.promptId;
-			return map;
-		},
+	const [assigned, setAssigned] = useState<Record<string, string | null>>(() =>
+		mode === "edit" && test ? promptIdsOf(test) : {},
 	);
 	const [overrides, setOverrides] = useState<Record<string, number | null>>(
-		() => {
-			if (mode !== "edit" || !test) return {};
-			const map: Record<string, number | null> = {};
-			for (const part of test.parts)
-				if (part.qStartOverride != null) map[part.part] = part.qStartOverride;
-			return map;
-		},
+		() => (mode === "edit" && test ? overridesOf(test) : {}),
 	);
 	const [slotDrafts, setSlotDrafts] = useState<
 		Record<string, ComposerValue | null>
@@ -262,9 +279,11 @@ export function TestBuilderShell({
 					type: slot.prompt?.type ?? slot.prompt?.genre ?? "",
 					optionBank: slot.prompt?.optionBank ?? [],
 					questions: slot.prompt?.questions ?? [],
-					readOnly: slot.prompt ? !canEditContent(slot.prompt) : false,
+					readOnly: slot.prompt
+						? !canEditContent(slot.prompt) || isCopiedOnCreate(slot.prompt)
+						: false,
 				})),
-		[slotViews, assigned, canEditContent],
+		[slotViews, assigned, canEditContent, isCopiedOnCreate],
 	);
 
 	const collections = useMemo(
@@ -336,6 +355,41 @@ export function TestBuilderShell({
 		applySkillChange(skill);
 	}
 
+	/** Lần lưu part gần nhất mà máy chủ đã trả mã đề thật sự được gắn. */
+	const lastSaved = useRef<SavedTestParts | null>(null);
+	const lastSent = useRef<Record<string, string>>({});
+	const pendingSaves = useRef(0);
+	/** Vừa tải lại sau một lần lưu không rõ kết quả: chỉ dữ liệu máy chủ là đúng. */
+	const [followServer, setFollowServer] = useState(false);
+	const [wasOutdated, setWasOutdated] = useState(needsReload);
+	if (wasOutdated !== needsReload) {
+		setWasOutdated(needsReload);
+		// Kể cả khi nơi khác tải lại: part trên màn hình vẫn là của dữ liệu cũ.
+		if (!needsReload) setFollowServer(true);
+	}
+
+	/**
+	 * Đổi sang đúng mã đang nằm trong bộ đề, kể cả ở đề đang mở để sửa: giữ mã cũ
+	 * thì lần sửa sau ghi vào đề gốc của đồng nghiệp.
+	 */
+	const showSavedParts = useCallback(({ sent, attached }: SavedTestParts) => {
+		setAssigned(attached);
+		setComposer((current) => {
+			const promptId = current ? attached[current.part] : undefined;
+			return current?.promptId &&
+				promptId &&
+				sent[current.part] === current.promptId
+				? { ...current, promptId }
+				: current;
+		});
+	}, []);
+
+	useEffect(() => {
+		if (!followServer || !test) return;
+		showSavedParts({ sent: lastSent.current, attached: promptIdsOf(test) });
+		setOverrides(overridesOf(test));
+	}, [followServer, test, showSavedParts]);
+
 	async function persistParts(
 		nextAssigned: Record<string, string | null>,
 		rollback: {
@@ -345,16 +399,36 @@ export function TestBuilderShell({
 		},
 	) {
 		if (mode !== "edit" || !test) return;
+		const parts = partsSetPayload(header.skill, nextAssigned, overrides);
+		setFollowServer(false);
+		pendingSaves.current += 1;
 		const result = await submit.run({
 			type: "set-assignment-test-parts",
 			testId: test.id,
-			parts: partsSetPayload(header.skill, nextAssigned, overrides),
+			parts,
 		});
-		if (result === null || result.kind === "definite-failure") {
+		pendingSaves.current -= 1;
+		const failed = result === null || result.kind === "definite-failure";
+		if (!failed) {
+			lastSent.current = Object.fromEntries(
+				parts.map((item) => [item.part, item.promptId]),
+			);
+			lastSaved.current =
+				result.kind === "outcome-unknown"
+					? null
+					: savedTestParts(parts, result.promptIds);
+		}
+		// Mỗi lần lưu thay cả bộ part, và các lần lưu chạy lần lượt: chỉ dùng câu trả
+		// lời cuối, không ghép mã của hai lần.
+		if (lastSaved.current && pendingSaves.current === 0) {
+			showSavedParts(lastSaved.current);
+		} else if (failed) {
 			setAssigned((current) => ({
 				...current,
 				[rollback.part]: rollback.promptId,
 			}));
+		}
+		if (failed) {
 			if (rollback.override !== undefined) {
 				setOverrides((current) => ({
 					...current,
@@ -600,6 +674,7 @@ export function TestBuilderShell({
 				return;
 			}
 		}
+		if (mode === "edit") setFollowServer(true);
 		setSavedNotice("Đã tải lại dữ liệu mới nhất từ máy chủ.");
 	}
 
@@ -774,13 +849,19 @@ export function TestBuilderShell({
 							prompt={slot.prompt}
 							qStart={slot.qStart}
 							count={slot.count}
-							busy={submit.saving}
+							// Chưa rõ lần lưu trước ra sao thì chưa biết đang sửa đề nào.
+							busy={submit.saving || blocked}
 							onPick={() => setPickerPart(slot.part)}
 							onCompose={() => openComposeNew(slot.part)}
 							onEdit={
 								slot.prompt && !canEditContent(slot.prompt)
 									? undefined
 									: () => openEditAssigned(slot.part)
+							}
+							editLockedReason={
+								slot.prompt && isCopiedOnCreate(slot.prompt)
+									? COPIED_ON_CREATE
+									: undefined
 							}
 							onRemove={() => handleRemoveSlot(slot.part)}
 						/>
@@ -793,7 +874,7 @@ export function TestBuilderShell({
 							slots={answerSlots}
 							keyText={answersKeyText}
 							onKeyTextChange={setAnswersKeyText}
-							busy={submit.saving}
+							busy={submit.saving || needsReload}
 							onPatchPart={patchAnswerKeyPart}
 						/>
 					</Card>
@@ -841,7 +922,10 @@ export function TestBuilderShell({
 								<Button
 									type="button"
 									disabled={
-										!composerCanSave || submit.saving || composerAudioUploading
+										!composerCanSave ||
+										submit.saving ||
+										needsReload ||
+										composerAudioUploading
 									}
 									onClick={() => void handleComposerSave()}
 								>
@@ -865,6 +949,23 @@ export function TestBuilderShell({
 							disabled={submit.saving}
 							className="mb-3"
 						/>
+					)}
+					{needsReload && !submit.notice && (
+						<div role="alert" className="mb-3 flex items-center gap-3">
+							<p className="flex-1 text-danger text-xs">
+								Chưa tải được dữ liệu mới nhất nên bộ đề có thể đang hiện thiếu
+								part. Hãy tải lại rồi mới sửa tiếp.
+							</p>
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								disabled={submit.saving}
+								onClick={() => void handleReconcile()}
+							>
+								Tải lại
+							</Button>
+						</div>
 					)}
 					{submit.error && (
 						<p role="alert" className="mb-2 text-destructive text-xs">
@@ -895,7 +996,7 @@ export function TestBuilderShell({
 							</Button>
 							<Button
 								type="submit"
-								disabled={!built.ok || submit.saving || submit.submitBlocked}
+								disabled={!built.ok || submit.saving || blocked}
 							>
 								{submit.saving
 									? "Đang lưu…"
