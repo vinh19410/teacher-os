@@ -1091,3 +1091,13 @@ export const libraryTestListPageResponseSchema = z
 export type LibraryTestListPageResponse = z.infer<
 	typeof libraryTestListPageResponseSchema
 >;
+
+export const libraryTestFacetsResponseSchema = z
+	.object({
+		collections: z.array(z.string()),
+		groups: z.array(z.string()),
+	})
+	.strict();
+export type LibraryTestFacetsResponse = z.infer<
+	typeof libraryTestFacetsResponseSchema
+>;

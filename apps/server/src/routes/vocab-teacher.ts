@@ -2964,6 +2964,8 @@ export function vocabTeacherRoutes(deps: {
 			);
 		}
 
+		const versionParam = c.req.query("v");
+
 		if (row.imageKey !== null && row.imageKey.trim().length > 0) {
 			const store = deps.getMediaStore?.();
 			if (!store) {
@@ -2982,17 +2984,32 @@ export function vocabTeacherRoutes(deps: {
 					: object.contentType === "image/webp"
 						? "webp"
 						: "png";
-			return mediaObjectResponse(object, {
-				mediaType: object.contentType,
-				mediaName: `${row.word}.${ext}`,
-			});
+			const trimmedKey = row.imageKey.trim();
+			const cacheControl =
+				versionParam === trimmedKey
+					? "private, max-age=86400, immutable"
+					: "private, no-store";
+			return mediaObjectResponse(
+				object,
+				{
+					mediaType: object.contentType,
+					mediaName: `${row.word}.${ext}`,
+				},
+				{ cacheControl },
+			);
 		}
 
 		if (row.imageUrl !== null && row.imageUrl.trim().length > 0) {
+			const trimmedUrl = row.imageUrl.trim();
+			const cacheControl =
+				versionParam === trimmedUrl
+					? "private, max-age=86400"
+					: "private, no-store";
 			return proxyAllowedLibraryMedia({
 				url: row.imageUrl,
 				kind: "image",
 				notFoundCode: VOCAB_ERROR_CODES.IMAGE_NOT_FOUND,
+				cacheControl,
 			});
 		}
 

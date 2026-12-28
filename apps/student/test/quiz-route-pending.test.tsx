@@ -50,6 +50,9 @@ vi.mock("@/lib/query-client", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@/lib/query-client")>();
 	actual.studentQueryClient.fetchQuery = mockFetchQuery;
 	actual.studentQueryClient.ensureQueryData = mockEnsureQueryData;
+	actual.studentQueryClient.prefetchQuery = vi
+		.fn()
+		.mockResolvedValue(undefined);
 	return {
 		...actual,
 		clearStudentQueryCacheIfUserChanged: vi.fn(),
@@ -87,6 +90,9 @@ async function loadModulesWithPracticeFlag(
 		mockFetchQuery as typeof studentQueryClient.fetchQuery;
 	studentQueryClient.ensureQueryData =
 		mockEnsureQueryData as typeof studentQueryClient.ensureQueryData;
+	studentQueryClient.prefetchQuery = vi
+		.fn()
+		.mockResolvedValue(undefined) as typeof studentQueryClient.prefetchQuery;
 
 	const [
 		{ routeTree },

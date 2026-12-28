@@ -17,12 +17,23 @@ import {
 import { StudentShell } from "@/components/layout/student-shell";
 import Loader from "@/components/loader";
 import { StudentErrorView } from "@/components/overview/student-error-view";
-import { isHttpError } from "@/lib/query-client";
-import { useStudentClassDetail, useStudentMe } from "@/lib/repos/student";
+import { isHttpError, studentQueryClient } from "@/lib/query-client";
+import {
+	studentClassDetailQueryOptions,
+	studentMeQueryOptions,
+	useStudentClassDetail,
+	useStudentMe,
+} from "@/lib/repos/student";
 
 export const Route = createFileRoute("/_auth/classes/$classId")({
 	validateSearch: (search: Record<string, unknown>): ClassDetailSearchState =>
 		parseClassDetailSearch(search),
+	loader: ({ params: { classId } }) => {
+		void studentQueryClient.prefetchQuery(studentMeQueryOptions());
+		void studentQueryClient.prefetchQuery(
+			studentClassDetailQueryOptions(classId),
+		);
+	},
 	component: StudentClassDetailPage,
 });
 

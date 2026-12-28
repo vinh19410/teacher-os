@@ -23,6 +23,7 @@ Quy ước khi cập nhật:
 - **Minh họa ở màn đăng nhập (`packages/ui`):** chữ «7.5» trên tờ bài dùng đúng font chữ của hệ thống thay vì một giá trị font không hợp lệ. Hình hiển thị không đổi. (#771)
 
 ### Changed
+- **Tối ưu API caching P2 (`apps/web`, `apps/student`, `apps/admin`, `apps/server`, `packages/api`):** chuẩn hoá `staleTime: 60_000` toàn cục ở cổng giáo viên kèm đồng bộ invalidate và `HttpError`/`reauth()`, tái dùng cache từ vựng trong `VocabDeckEditorDialog`, bật HTTP cache có phiên bản (`?v=`) cho ảnh từ vựng, chuyển `ExamImportScreen` sang React Query + memoize PDF/đề gốc, tối ưu cache lịch sử & prefetch không chặn ở cổng học viên, và thêm endpoint `/api/admin/library/tests/facets` kèm guard `401` cho quản trị. (#1235)
 - **Giới hạn kích thước body JSON trên API lead và chấm bài kiểm tra đầu vào (`apps/server`):** áp dụng kiểm tra dung lượng theo byte thực trên stream và định dạng `application/json` trước khi phân tích JSON, trả HTTP 413 sớm khi vượt ngưỡng cho phép. (#864)
 
 ### CI/Infra

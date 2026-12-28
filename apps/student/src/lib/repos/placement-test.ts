@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+	queryOptions,
+	useMutation,
+	useQuery,
+	useQueryClient,
+} from "@tanstack/react-query";
 import {
 	type StudentPlacementSpeakingTokenResponse,
 	type StudentPlacementStatusResponse,
@@ -106,12 +111,18 @@ export async function fetchStudentPlacementStatus(): Promise<StudentPlacementSta
 	return studentPlacementStatusSchema.parse(data);
 }
 
-export function useStudentPlacementStatus(enabled = true) {
-	return useQuery({
+export function studentPlacementStatusQueryOptions() {
+	return queryOptions({
 		queryKey: studentPlacementStatusQueryKey,
 		queryFn: fetchStudentPlacementStatus,
-		enabled,
 		staleTime: 30_000,
+	});
+}
+
+export function useStudentPlacementStatus(enabled = true) {
+	return useQuery({
+		...studentPlacementStatusQueryOptions(),
+		enabled,
 	});
 }
 

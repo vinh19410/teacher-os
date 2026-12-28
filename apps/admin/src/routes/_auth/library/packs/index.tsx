@@ -210,7 +210,8 @@ export function AdminLibraryPacksRoute() {
 				queryKey: ADMIN_LIBRARY_PACKS_QUERY_KEY,
 			});
 		},
-		onError: () => {
+		onError: (err) => {
+			if (isHttpError(err) && err.status === 401) return;
 			toast.error(
 				"Không thể tạo Self Study Plan hệ thống. Kiểm tra lại dữ liệu.",
 			);
@@ -235,6 +236,7 @@ export function AdminLibraryPacksRoute() {
 			});
 		},
 		onError: (err) => {
+			if (isHttpError(err) && err.status === 401) return;
 			if (isHttpError(err) && err.status === 409 && !err.code) {
 				toast.error("Không thể xoá bộ đề đang được gán cho lớp học.");
 				return;
@@ -251,7 +253,8 @@ export function AdminLibraryPacksRoute() {
 				queryKey: ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
 			});
 		},
-		onError: () => {
+		onError: (err) => {
+			if (isHttpError(err) && err.status === 401) return;
 			toast.error("Không thể tạo bài tập thư viện. Kiểm tra lại JSON.");
 		},
 	});
@@ -278,6 +281,7 @@ export function AdminLibraryPacksRoute() {
 			});
 		},
 		onError: (err) => {
+			if (isHttpError(err) && err.status === 401) return;
 			if (isHttpError(err) && err.status === 409 && !err.code) {
 				toast.error("Không thể xoá bài tập đang nằm trong bộ đề.");
 				return;

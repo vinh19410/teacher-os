@@ -7,7 +7,7 @@ import {
 } from "@teacher-os/ui/components/back-button";
 import { buttonVariants } from "@teacher-os/ui/components/web-kit/button";
 import { Card } from "@teacher-os/ui/components/web-kit/card";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { libraryErrorMessage } from "@/components/library/library-error";
 import {
@@ -18,7 +18,7 @@ import {
 } from "@/components/library/test-header-form";
 import {
 	createLibraryTest,
-	libraryTestsQueryOptions,
+	libraryTestFacetsQueryOptions,
 } from "@/lib/repos/library";
 
 /**
@@ -36,21 +36,10 @@ function NewTestRoute() {
 	const [value, setValue] = useState<TestHeaderFormValue>(emptyTestHeader);
 	const [showErrors, setShowErrors] = useState(false);
 
-	// Gợi ý collection/group từ các đề đã có (distinct) — không tạo query
-	// mới: tái dùng cache list của trang danh sách.
-	const listQuery = useQuery(libraryTestsQueryOptions());
-	const { collections, groups } = useMemo(() => {
-		const collectionSet = new Set<string>();
-		const groupSet = new Set<string>();
-		for (const item of listQuery.data ?? []) {
-			if (item.collection) collectionSet.add(item.collection);
-			if (item.testGroup) groupSet.add(item.testGroup);
-		}
-		return {
-			collections: [...collectionSet].sort(),
-			groups: [...groupSet].sort(),
-		};
-	}, [listQuery.data]);
+	// Gợi ý collection/group distinct qua endpoint facets gọn (#1235).
+	const facetsQuery = useQuery(libraryTestFacetsQueryOptions());
+	const collections = facetsQuery.data?.collections ?? [];
+	const groups = facetsQuery.data?.groups ?? [];
 
 	const createMutation = useMutation({
 		mutationFn: (payload: LibraryTestCreate) => createLibraryTest(payload),

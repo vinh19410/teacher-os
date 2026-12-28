@@ -368,7 +368,7 @@ export function VocabWordRow({
 				? "Tạo lại phát âm giọng Michael (thay thế audio hiện tại)"
 				: "Tạo phát âm giọng Michael (VieNeu Cloud TTS)";
 
-	// Tải thumbnail xem trước ảnh khi row có imageKey hoặc imageUrl (cache: "no-store" để thấy ngay ảnh vừa tạo lại).
+	// Tải thumbnail xem trước ảnh khi row có imageKey hoặc imageUrl (gắn ?v= để tận dụng HTTP cache có phiên bản).
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reload preview image when server imageKey/imageUrl changes
 	useEffect(() => {
 		if (isDraft || !hasImage) {
@@ -377,15 +377,16 @@ export function VocabWordRow({
 		}
 		const controller = new AbortController();
 		let createdUrl: string | null = null;
-		fetch(
-			`${getApiBaseUrl()}/api/kernel/vocab/words/${encodeURIComponent(row.id)}/image`,
-			{
-				credentials: "include",
-				cache: "no-store",
-				headers: { Accept: "image/*" },
-				signal: controller.signal,
-			},
-		)
+		const imageVersion = row.imageKey?.trim() || row.imageUrl?.trim() || "";
+		const imageEndpoint = imageVersion
+			? `${getApiBaseUrl()}/api/kernel/vocab/words/${encodeURIComponent(row.id)}/image?v=${encodeURIComponent(imageVersion)}`
+			: `${getApiBaseUrl()}/api/kernel/vocab/words/${encodeURIComponent(row.id)}/image`;
+		fetch(imageEndpoint, {
+			credentials: "include",
+			...(imageVersion ? {} : { cache: "no-store" as const }),
+			headers: { Accept: "image/*" },
+			signal: controller.signal,
+		})
 			.then(async (res) => {
 				if (!res.ok) throw new Error(`HTTP ${res.status}`);
 				const blob = await res.blob();

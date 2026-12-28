@@ -251,6 +251,7 @@ export async function proxyAllowedLibraryMedia(opts: {
 	maxBytes?: number;
 	fetchImpl?: typeof fetch;
 	rangeHeader?: string | null;
+	cacheControl?: string;
 }): Promise<Response> {
 	const notFound = () =>
 		Response.json(
@@ -375,7 +376,7 @@ export async function proxyAllowedLibraryMedia(opts: {
 
 		const baseHeaders: Record<string, string> = {
 			"Content-Type": resolvedContentType,
-			"Cache-Control": "private, max-age=86400",
+			"Cache-Control": opts.cacheControl ?? "private, max-age=86400",
 			"X-Content-Type-Options": "nosniff",
 			"Content-Security-Policy": "sandbox",
 		};

@@ -380,7 +380,6 @@ export function PlacementSubmissionPanel(props: PlacementSubmissionPanelProps) {
 			resolvedSubject.kind === "student"
 				? fetchStudentPlacementSubmission(resolvedSubject.id, undefined, signal)
 				: fetchLeadPlacementSubmission(resolvedSubject.id, undefined, signal),
-		staleTime: resolvedSubject.kind === "student" ? 0 : undefined,
 		refetchInterval: (q) =>
 			q.state.data?.aiStatus === "processing" ? PLACEMENT_AI_POLL_MS : false,
 	});

@@ -35,6 +35,7 @@ vi.mock("@/lib/use-finance-route-guard", () => ({
 	useFinanceRouteGuard: () => true,
 }));
 
+import { resetPlacementSeedCacheForTest } from "@/lib/placement-seed";
 import { Route as PlacementTestRouteDef } from "./index";
 
 const PlacementTestRoute =
@@ -183,6 +184,7 @@ function makeStateResponse(
 
 describe("PlacementTestRoute (/placement-test)", () => {
 	beforeEach(() => {
+		resetPlacementSeedCacheForTest();
 		toastMock.success.mockReset();
 		toastMock.error.mockReset();
 		reauthMock.mockReset();
@@ -190,6 +192,7 @@ describe("PlacementTestRoute (/placement-test)", () => {
 	});
 
 	afterEach(() => {
+		resetPlacementSeedCacheForTest();
 		cleanup();
 		vi.unstubAllGlobals();
 	});

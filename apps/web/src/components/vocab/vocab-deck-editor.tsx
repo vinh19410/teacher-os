@@ -1,3 +1,4 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	QUIZ_MEDIA_MAX_BYTES,
 	VOCAB_ERROR_CODES,
@@ -17,12 +18,17 @@ import {
 } from "@teacher-os/api/lib/vocab-media";
 import { stopAllAppAudio } from "@teacher-os/ui/lib/audio-playback-coordinator";
 import { SparklesIcon, Volume2Icon } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { useData } from "@/lib/data-store";
+import { reauth } from "@/lib/reauth";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
+import {
+	vocabDeckWordsQueryKey,
+	vocabDeckWordsQueryOptions,
+} from "@/lib/repos/vocab-deck-words";
 import {
 	IMPORT_CSV_LABEL,
 	VocabCsvImportDialog,
@@ -183,13 +189,20 @@ export function VocabDeckEditorDialog({
 	onClose: () => void;
 }) {
 	const { data, dispatch } = useData();
+	const queryClient = useQueryClient();
 	const currentDeck = data.vocabDecks.find((deck) => deck.id === deckId);
 	const resolvedDeckTitle = deckTitle ?? currentDeck?.title ?? "Bộ từ vựng";
 	const isEnglishDeck = isEnglishDeckLang(deckLang ?? currentDeck?.lang);
 
-	const [words, setWords] = useState<VocabTeacherWord[]>([]);
-	const [loading, setLoading] = useState(true);
-	const [loadError, setLoadError] = useState(false);
+	const wordsQuery = useQuery(vocabDeckWordsQueryOptions(deckId));
+	const serverWords = wordsQuery.data ?? [];
+	const [draftRows, setDraftRows] = useState<VocabTeacherWord[]>([]);
+	const words = useMemo(
+		() => [...serverWords, ...draftRows],
+		[serverWords, draftRows],
+	);
+	const loading = wordsQuery.isPending;
+	const loadError = wordsQuery.isError && !wordsQuery.data;
 	const [savingId, setSavingId] = useState<string | null>(null);
 	const [uploadingWordId, setUploadingWordId] = useState<string | null>(null);
 	const [generatingWordId, setGeneratingWordId] = useState<string | null>(null);
@@ -232,33 +245,17 @@ export function VocabDeckEditorDialog({
 		};
 	}, [cancelAudioBackgroundPoll]);
 
-	const loadWords = useCallback(async (): Promise<
+	useEffect(() => {
+		setDraftRows([]);
+		cancelAudioBackgroundPoll();
+	}, [deckId, cancelAudioBackgroundPoll]);
+
+	const refreshServerWords = useCallback(async (): Promise<
 		VocabTeacherWord[] | null
 	> => {
-		setLoading(true);
-		setLoadError(false);
-		try {
-			const res = await fetch(
-				`${getApiBaseUrl()}/api/kernel/vocab/decks/${deckId}/words`,
-				{
-					credentials: "include",
-				},
-			);
-			if (!res.ok) throw new Error(`Failed: ${res.status}`);
-			const body = (await res.json()) as { words: VocabTeacherWord[] };
-			setWords(body.words);
-			return body.words;
-		} catch {
-			setLoadError(true);
-			return null;
-		} finally {
-			setLoading(false);
-		}
-	}, [deckId]);
-
-	useEffect(() => {
-		void loadWords();
-	}, [loadWords]);
+		const res = await wordsQuery.refetch();
+		return res.isError ? null : (res.data ?? null);
+	}, [wordsQuery]);
 
 	const scheduleAudioBackgroundPoll = useCallback(
 		(opts?: { watchChangedKeys?: ReadonlyMap<string, string> }) => {
@@ -267,6 +264,7 @@ export function VocabDeckEditorDialog({
 			const controller = new AbortController();
 			audioPollAbortRef.current = controller;
 			const watchChangedKeys = opts?.watchChangedKeys;
+			const capturedDeckId = deckId;
 
 			for (const delayMs of autoAudioPollDelaysMs) {
 				const timer = setTimeout(() => {
@@ -280,7 +278,7 @@ export function VocabDeckEditorDialog({
 					void (async () => {
 						try {
 							const res = await fetch(
-								`${getApiBaseUrl()}/api/kernel/vocab/decks/${deckId}/words`,
+								`${getApiBaseUrl()}/api/kernel/vocab/decks/${encodeURIComponent(capturedDeckId)}/words`,
 								{
 									credentials: "include",
 									cache: "no-store",
@@ -325,31 +323,34 @@ export function VocabDeckEditorDialog({
 									}
 								}
 							}
-							// Chỉ merge audioKey/audioUrl; bảo toàn tuyệt đối draft-* và input đang gõ dở.
-							setWords((prev) => {
-								let changed = false;
-								const next = prev.map((w) => {
-									if (w.id.startsWith("draft-")) return w;
-									const serverAudio = serverAudioById.get(w.id);
-									if (!serverAudio) return w;
-									if (!serverAudio.audioKey && !serverAudio.audioUrl) {
-										return w;
-									}
-									if (
-										(w.audioKey ?? null) === serverAudio.audioKey &&
-										(w.audioUrl ?? null) === serverAudio.audioUrl
-									) {
-										return w;
-									}
-									changed = true;
-									return {
-										...w,
-										audioKey: serverAudio.audioKey,
-										audioUrl: serverAudio.audioUrl,
-									};
-								});
-								return changed ? next : prev;
-							});
+							// Chỉ merge audioKey/audioUrl vào cache serverWords; bảo toàn tuyệt đối draftRows và input đang gõ dở.
+							queryClient.setQueryData<VocabTeacherWord[]>(
+								vocabDeckWordsQueryKey(capturedDeckId),
+								(prev) => {
+									if (!prev) return prev;
+									let changed = false;
+									const next = prev.map((w) => {
+										const serverAudio = serverAudioById.get(w.id);
+										if (!serverAudio) return w;
+										if (!serverAudio.audioKey && !serverAudio.audioUrl) {
+											return w;
+										}
+										if (
+											(w.audioKey ?? null) === serverAudio.audioKey &&
+											(w.audioUrl ?? null) === serverAudio.audioUrl
+										) {
+											return w;
+										}
+										changed = true;
+										return {
+											...w,
+											audioKey: serverAudio.audioKey,
+											audioUrl: serverAudio.audioUrl,
+										};
+									});
+									return changed ? next : prev;
+								},
+							);
 							if (allHaveAudio && allWatchedUpdated) {
 								cancelAudioBackgroundPoll();
 							}
@@ -361,7 +362,13 @@ export function VocabDeckEditorDialog({
 				audioPollTimersRef.current.push(timer);
 			}
 		},
-		[autoAudioPollDelaysMs, cancelAudioBackgroundPoll, deckId, isEnglishDeck],
+		[
+			autoAudioPollDelaysMs,
+			cancelAudioBackgroundPoll,
+			deckId,
+			isEnglishDeck,
+			queryClient,
+		],
 	);
 
 	const anyBulkActive = Boolean(
@@ -378,7 +385,7 @@ export function VocabDeckEditorDialog({
 	const handleAddRow = () => {
 		draftCounterRef.current += 1;
 		const draftId = `draft-${draftCounterRef.current}`;
-		setWords((prev) => [
+		setDraftRows((prev) => [
 			...prev,
 			{
 				id: draftId,
@@ -395,7 +402,7 @@ export function VocabDeckEditorDialog({
 				imageUrl: null,
 				synonyms: [],
 				paraphrasePairs: [],
-				sortOrder: prev.length,
+				sortOrder: serverWords.length + prev.length,
 			},
 		]);
 	};
@@ -407,8 +414,10 @@ export function VocabDeckEditorDialog({
 			toast.error("Từ vựng không được để trống.");
 			return;
 		}
-		const previousWord = words.find((w) => w.id === row.id);
+		cancelAudioBackgroundPoll();
+		const previousWord = serverWords.find((w) => w.id === row.id);
 		const isDraft = row.id.startsWith("draft-");
+		const capturedDeckId = deckId;
 		setSavingId(row.id);
 		try {
 			const cleanIpa = row.ipa?.trim() ?? "";
@@ -417,7 +426,7 @@ export function VocabDeckEditorDialog({
 			const action = {
 				type: "upsert-vocab-word" as const,
 				payload: {
-					deckId,
+					deckId: capturedDeckId,
 					...(isDraft ? {} : { id: row.id }),
 					word,
 					entryType: row.entryType ?? "word",
@@ -432,7 +441,40 @@ export function VocabDeckEditorDialog({
 			};
 			const result = await dispatch(action);
 			if (result.kind !== "refreshed") return; // lỗi đã báo bởi command bus
-			await loadWords();
+			const refreshed = await refreshServerWords();
+			if (isDraft) {
+				setDraftRows((prev) => prev.filter((d) => d.id !== row.id));
+				if (refreshed === null) {
+					if (result.id) {
+						const savedId = result.id;
+						queryClient.setQueryData<VocabTeacherWord[]>(
+							vocabDeckWordsQueryKey(capturedDeckId),
+							(prev) => {
+								const list = prev ?? [];
+								if (list.some((w) => w.id === savedId)) return list;
+								return [
+									...list,
+									{
+										...row,
+										id: savedId,
+										word,
+										ipa: cleanIpa.length > 0 ? cleanIpa : null,
+										pos: cleanPos.length > 0 ? cleanPos : null,
+										example: cleanExample.length > 0 ? cleanExample : null,
+									},
+								];
+							},
+						);
+					}
+					void queryClient.invalidateQueries({
+						queryKey: vocabDeckWordsQueryKey(capturedDeckId),
+						refetchType: "none",
+					});
+					toast.warning(
+						"Đã lưu từ vựng nhưng chưa tải lại được danh sách mới nhất.",
+					);
+				}
+			}
 			if (isEnglishDeck) {
 				if (isDraft) {
 					scheduleAudioBackgroundPoll();
@@ -461,14 +503,15 @@ export function VocabDeckEditorDialog({
 	const handleRemoveRow = async (wordId: string) => {
 		if (anyBusy) return;
 		if (wordId.startsWith("draft-")) {
-			setWords((prev) => prev.filter((w) => w.id !== wordId));
+			setDraftRows((prev) => prev.filter((w) => w.id !== wordId));
 			return;
 		}
+		cancelAudioBackgroundPoll();
 		setSavingId(wordId);
 		try {
 			const result = await dispatch({ type: "remove-vocab-word", wordId });
 			if (result.kind !== "refreshed") return; // lỗi đã báo bởi command bus
-			await loadWords();
+			await refreshServerWords();
 		} finally {
 			setSavingId(null);
 		}
@@ -500,6 +543,10 @@ export function VocabDeckEditorDialog({
 				},
 			);
 			if (!res.ok) {
+				if (res.status === 401) {
+					reauth();
+					return "error";
+				}
 				if (res.status === 415) {
 					toast.error(
 						"Định dạng âm thanh không hợp lệ hoặc nội dung file không khớp đuôi file.",
@@ -511,7 +558,7 @@ export function VocabDeckEditorDialog({
 				}
 				return "error";
 			}
-			await loadWords();
+			await refreshServerWords();
 			return "ok";
 		} catch {
 			toast.error("Không upload được file âm thanh phát âm.");
@@ -534,10 +581,14 @@ export function VocabDeckEditorDialog({
 				},
 			);
 			if (!res.ok) {
+				if (res.status === 401) {
+					reauth();
+					return "error";
+				}
 				toast.error("Không xoá được file âm thanh.");
 				return "error";
 			}
-			await loadWords();
+			await refreshServerWords();
 			toast.success("Đã xoá âm thanh.");
 			return "ok";
 		} catch {
@@ -573,6 +624,10 @@ export function VocabDeckEditorDialog({
 				},
 			);
 			if (!res.ok) {
+				if (res.status === 401) {
+					reauth();
+					return "error";
+				}
 				if (res.status === 415) {
 					toast.error(
 						"Định dạng ảnh không hợp lệ hoặc nội dung file không khớp đuôi file.",
@@ -584,7 +639,7 @@ export function VocabDeckEditorDialog({
 				}
 				return "error";
 			}
-			await loadWords();
+			await refreshServerWords();
 			toast.success("Đã lưu ảnh minh họa.");
 			return "ok";
 		} catch {
@@ -607,10 +662,14 @@ export function VocabDeckEditorDialog({
 				},
 			);
 			if (!res.ok) {
+				if (res.status === 401) {
+					reauth();
+					return "error";
+				}
 				toast.error("Không xoá được ảnh minh họa.");
 				return "error";
 			}
-			await loadWords();
+			await refreshServerWords();
 			toast.success("Đã xoá ảnh minh họa.");
 			return "ok";
 		} catch {
@@ -629,6 +688,7 @@ export function VocabDeckEditorDialog({
 		| { ok: false; status: number; code?: string; aborted?: boolean }
 	> => {
 		try {
+			const capturedDeckId = deckId;
 			const res = await fetch(
 				`${getApiBaseUrl()}/api/kernel/vocab/words/${encodeURIComponent(wordId)}/image/generate`,
 				{
@@ -639,6 +699,10 @@ export function VocabDeckEditorDialog({
 					signal: opts.signal,
 				},
 			);
+			if (res.status === 401) {
+				reauth();
+				return { ok: false, status: 401 };
+			}
 			const payload = (await res.json().catch(() => ({}))) as {
 				imageKey?: string;
 				code?: string;
@@ -648,13 +712,17 @@ export function VocabDeckEditorDialog({
 			}
 			const nextImageKey = payload.imageKey;
 			if (mountedRef.current) {
-				// Cập nhật tại chỗ để bảo toàn các dòng draft-* hoặc chỉnh sửa chưa lưu.
-				setWords((prev) =>
-					prev.map((w) =>
-						w.id === wordId
-							? { ...w, imageKey: nextImageKey, imageUrl: null }
-							: w,
-					),
+				// Cập nhật tại chỗ vào cache serverWords để bảo toàn các dòng draftRows hoặc chỉnh sửa chưa lưu.
+				queryClient.setQueryData<VocabTeacherWord[]>(
+					vocabDeckWordsQueryKey(capturedDeckId),
+					(prev) =>
+						prev
+							? prev.map((w) =>
+									w.id === wordId
+										? { ...w, imageKey: nextImageKey, imageUrl: null }
+										: w,
+								)
+							: prev,
 				);
 			}
 			return { ok: true, imageKey: nextImageKey };
@@ -707,6 +775,7 @@ export function VocabDeckEditorDialog({
 		  }
 	> => {
 		try {
+			const capturedDeckId = deckId;
 			const res = await fetch(
 				`${getApiBaseUrl()}/api/kernel/vocab/words/${encodeURIComponent(wordId)}/audio/generate`,
 				{
@@ -717,6 +786,10 @@ export function VocabDeckEditorDialog({
 					signal: opts.signal,
 				},
 			);
+			if (res.status === 401) {
+				reauth();
+				return { ok: false, status: 401 };
+			}
 			const payload = (await res.json().catch(() => ({}))) as {
 				audioKey?: string | null;
 				audioUrl?: string | null;
@@ -742,17 +815,21 @@ export function VocabDeckEditorDialog({
 					(existingAudioKey || existingAudioUrl) &&
 					mountedRef.current
 				) {
-					// R1: vá state tại chỗ để giảm đúng bộ đếm N từ thiếu, giữ nguyên draft-*.
-					setWords((prev) =>
-						prev.map((w) =>
-							w.id === wordId
-								? {
-										...w,
-										audioKey: existingAudioKey,
-										audioUrl: existingAudioUrl,
-									}
-								: w,
-						),
+					// R1: vá cache serverWords tại chỗ để giảm đúng bộ đếm N từ thiếu, giữ nguyên draftRows.
+					queryClient.setQueryData<VocabTeacherWord[]>(
+						vocabDeckWordsQueryKey(capturedDeckId),
+						(prev) =>
+							prev
+								? prev.map((w) =>
+										w.id === wordId
+											? {
+													...w,
+													audioKey: existingAudioKey,
+													audioUrl: existingAudioUrl,
+												}
+											: w,
+									)
+								: prev,
 					);
 				}
 				return {
@@ -765,12 +842,16 @@ export function VocabDeckEditorDialog({
 			}
 			const nextAudioKey = payload.audioKey;
 			if (mountedRef.current) {
-				setWords((prev) =>
-					prev.map((w) =>
-						w.id === wordId
-							? { ...w, audioKey: nextAudioKey, audioUrl: null }
-							: w,
-					),
+				queryClient.setQueryData<VocabTeacherWord[]>(
+					vocabDeckWordsQueryKey(capturedDeckId),
+					(prev) =>
+						prev
+							? prev.map((w) =>
+									w.id === wordId
+										? { ...w, audioKey: nextAudioKey, audioUrl: null }
+										: w,
+								)
+							: prev,
 				);
 			}
 			return { ok: true, audioKey: nextAudioKey };
@@ -822,11 +903,11 @@ export function VocabDeckEditorDialog({
 		}
 	};
 
-	const savedWordsMissingImage = words.filter(
-		(w) => !w.id.startsWith("draft-") && !w.imageKey && !w.imageUrl,
+	const savedWordsMissingImage = serverWords.filter(
+		(w) => !w.imageKey && !w.imageUrl,
 	);
-	const savedWordsMissingAudio = words.filter(
-		(w) => !w.id.startsWith("draft-") && !w.audioKey && !w.audioUrl,
+	const savedWordsMissingAudio = serverWords.filter(
+		(w) => !w.audioKey && !w.audioUrl,
 	);
 
 	const handleStopBulkGenerate = () => {
@@ -1227,7 +1308,7 @@ export function VocabDeckEditorDialog({
 						<Button
 							size="sm"
 							variant="secondary"
-							onClick={() => void loadWords()}
+							onClick={() => void refreshServerWords()}
 						>
 							Thử lại
 						</Button>
@@ -1276,7 +1357,7 @@ export function VocabDeckEditorDialog({
 				deckId={deckId}
 				deckTitle={resolvedDeckTitle}
 				onImported={async () => {
-					const loaded = await loadWords();
+					const loaded = await refreshServerWords();
 					if (
 						isEnglishDeck &&
 						loaded?.some((w) => !w.audioKey && !w.audioUrl)

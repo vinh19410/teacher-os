@@ -56,6 +56,7 @@ import {
 	type LibraryQuestionGroup,
 	type LibrarySkill,
 	type LibraryTestDetail,
+	type LibraryTestFacetsResponse,
 	type LibraryTestListCounts,
 	type LibraryTestListItem,
 	type LibraryTestListPageResponse,
@@ -88,6 +89,7 @@ import {
 	desc,
 	eq,
 	inArray,
+	isNotNull,
 	isNull,
 	or,
 	type SQL,
@@ -1078,6 +1080,45 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 				createdBy: session.userId,
 			});
 		return c.json({ id } satisfies CreatedResponse, 201);
+	});
+
+	// ---- GET /tests/facets — danh sách collection/group distinct cho gợi ý tạo đề ----
+	router.get("/tests/facets", async (c) => {
+		const [collectionRows, groupRows] = await withDb().batch([
+			withDb()
+				.selectDistinct({ value: libraryTest.collection })
+				.from(libraryTest)
+				.where(
+					and(
+						isNotNull(libraryTest.collection),
+						sql`trim(${libraryTest.collection}) != ''`,
+					),
+				),
+			withDb()
+				.selectDistinct({ value: libraryTest.testGroup })
+				.from(libraryTest)
+				.where(
+					and(
+						isNotNull(libraryTest.testGroup),
+						sql`trim(${libraryTest.testGroup}) != ''`,
+					),
+				),
+		]);
+		const normalizeDistinct = (
+			rows: ReadonlyArray<{ value: string | null }>,
+		): string[] => {
+			const set = new Set<string>();
+			for (const row of rows) {
+				const trimmed = row.value?.trim();
+				if (trimmed) set.add(trimmed);
+			}
+			return [...set].sort();
+		};
+		c.header("Cache-Control", "no-store");
+		return c.json({
+			collections: normalizeDistinct(collectionRows),
+			groups: normalizeDistinct(groupRows),
+		} satisfies LibraryTestFacetsResponse);
 	});
 
 	// ---- GET /tests/:id — header + parts DTO (không lộ audioKey) ----

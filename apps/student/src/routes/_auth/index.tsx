@@ -49,21 +49,31 @@ import {
 	setFeedbackPlacementBlocking,
 } from "@/lib/feedback-modal-gate";
 import { useOnboardingChecklist } from "@/lib/onboarding-checklist-store";
-import { isHttpError } from "@/lib/query-client";
+import { isHttpError, studentQueryClient } from "@/lib/query-client";
 import {
+	studentPlacementStatusQueryOptions,
 	useDismissPlacementPrompt,
 	useStudentPlacementStatus,
 } from "@/lib/repos/placement-test";
 import {
 	countActiveEnrolledClasses,
 	resolveAcceptEnrollmentErrorMessage,
+	studentInvoicesQueryOptions,
+	studentMeQueryOptions,
+	studentOverviewQueryOptions,
+	studentScheduleQueryOptions,
 	useAcceptClassEnrollment,
 	useStudentInvoices,
 	useStudentMe,
 	useStudentOverview,
 	useStudentSchedule,
 } from "@/lib/repos/student";
-import { useVocabLibraryCourses, useVocabOverview } from "@/lib/repos/vocab";
+import {
+	useVocabLibraryCourses,
+	useVocabOverview,
+	vocabLibraryCoursesQueryOptions,
+	vocabOverviewQueryOptions,
+} from "@/lib/repos/vocab";
 import {
 	getActiveStudentOrgId,
 	subscribeActiveStudentOrg,
@@ -78,6 +88,29 @@ import {
 import { useNowMs } from "@/lib/use-now-ms";
 
 export const Route = createFileRoute("/_auth/")({
+	loader: () => {
+		void studentQueryClient.prefetchQuery(studentOverviewQueryOptions());
+		void studentQueryClient.prefetchQuery(studentMeQueryOptions());
+		const me = studentQueryClient.getQueryData(
+			studentMeQueryOptions().queryKey,
+		);
+		if (me?.student?.onboardingCompletedAt != null) {
+			const activeOrgId = getActiveStudentOrgId();
+			const isOrgAligned = !activeOrgId || me.student.orgId === activeOrgId;
+			if (isOrgAligned) {
+				const resolvedOrgId = activeOrgId ?? me.student.orgId;
+				void studentQueryClient.prefetchQuery(
+					studentScheduleQueryOptions(resolvedOrgId),
+				);
+			}
+			void studentQueryClient.prefetchQuery(
+				studentPlacementStatusQueryOptions(),
+			);
+			void studentQueryClient.prefetchQuery(studentInvoicesQueryOptions());
+			void studentQueryClient.prefetchQuery(vocabOverviewQueryOptions());
+			void studentQueryClient.prefetchQuery(vocabLibraryCoursesQueryOptions());
+		}
+	},
 	component: StudentOverviewPage,
 });
 

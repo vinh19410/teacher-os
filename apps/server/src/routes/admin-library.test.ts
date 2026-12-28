@@ -6322,4 +6322,85 @@ describe("PATCH /api/admin/library/exercises/:id/status", () => {
 			code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_AUDIO_REQUIRED,
 		});
 	});
+
+	test("GET /api/admin/library/tests/facets returns distinct sorted collections & groups with no-store and enforces admin guard (#1235)", async () => {
+		// Seed tests with duplicate/whitespace/null collection & testGroup values
+		const r1 = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/tests",
+		)({
+			user: "admin",
+			body: {
+				title: "Facet Test B",
+				skill: "reading",
+				timeLimitSeconds: 3600,
+				collection: "  Cam 19  ",
+				testGroup: "Test 2",
+			},
+		});
+		expect(r1.status).toBe(201);
+
+		const r2 = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/tests",
+		)({
+			user: "admin",
+			body: {
+				title: "Facet Test A",
+				skill: "listening",
+				timeLimitSeconds: 1800,
+				collection: "Cam 18",
+				testGroup: "  Test 1  ",
+			},
+		});
+		expect(r2.status).toBe(201);
+
+		const r3 = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/tests",
+		)({
+			user: "admin",
+			body: {
+				title: "Facet Test Dup & Empty",
+				skill: "reading",
+				timeLimitSeconds: 3600,
+				collection: "Cam 19",
+				testGroup: "   ",
+			},
+		});
+		expect(r3.status).toBe(201);
+
+		// Route must be registered before /tests/:id (returns 200, not 404 TEST_NOT_FOUND)
+		const facetsRes = await makeRequest(
+			app,
+			"GET",
+			"/api/admin/library/tests/facets",
+		)({ user: "admin" });
+		expect(facetsRes.status).toBe(200);
+		expect(facetsRes.headers.get("cache-control")).toBe("no-store");
+		const facets = (await facetsRes.json()) as {
+			collections: string[];
+			groups: string[];
+		};
+		expect(facets.collections).toEqual(["Cam 18", "Cam 19"]);
+		expect(facets.groups).toEqual(["Test 1", "Test 2"]);
+
+		// Non-admin receives 403 and unauthenticated receives 401
+		const nonAdminRes = await makeRequest(
+			app,
+			"GET",
+			"/api/admin/library/tests/facets",
+		)({ user: "teacher" });
+		expect(nonAdminRes.status).toBe(403);
+
+		const unauthRes = await makeRequest(
+			app,
+			"GET",
+			"/api/admin/library/tests/facets",
+		)({});
+		expect(unauthRes.status).toBe(401);
+	});
 });

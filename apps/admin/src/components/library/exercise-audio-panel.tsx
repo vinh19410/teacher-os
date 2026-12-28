@@ -16,7 +16,7 @@ import { Field, Input } from "@teacher-os/ui/components/web-kit/field";
 import { Upload, X } from "lucide-react";
 import { type ChangeEvent, useId, useRef, useState } from "react";
 import { toast } from "sonner";
-import { isHttpError } from "@/lib/query-client";
+import { isHttpError, reauth } from "@/lib/query-client";
 import {
 	adminLibraryExerciseAudioUrl,
 	deleteAdminLibraryExerciseAudio,
@@ -164,6 +164,10 @@ export function ExerciseAudioPanel({
 					: "";
 			toast.success(`Đã tải file audio lên R2${suffix}.`);
 		} catch (error) {
+			if (isHttpError(error) && error.status === 401) {
+				reauth();
+				return;
+			}
 			if (error instanceof DOMException && error.name === "AbortError") {
 				setInlineError("Đã hủy tải audio lên.");
 			} else {
@@ -191,6 +195,10 @@ export function ExerciseAudioPanel({
 			onExerciseAudioUpdated?.(res);
 			toast.success("Đã xoá file audio khỏi bài tập.");
 		} catch (error) {
+			if (isHttpError(error) && error.status === 401) {
+				reauth();
+				return;
+			}
 			const msg =
 				isHttpError(error) && !error.code && error.serverMessage
 					? error.serverMessage

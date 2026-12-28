@@ -26,6 +26,7 @@ import {
 	libraryQuestionGroupSchema,
 	librarySkillTypes,
 	libraryTestCreateSchema,
+	libraryTestFacetsResponseSchema,
 	libraryTestListCountsSchema,
 	libraryTestListPageResponseSchema,
 	libraryTestUpdateSchema,
@@ -1737,5 +1738,32 @@ describe("Library classify validation — pure part & mixed groups", () => {
 		const issues = validatePartForReady("reading", dupAndBadAlt);
 		expect(issues.some((i) => i.path === "optionBank.1")).toBe(true);
 		expect(issues.some((i) => i.path === "questions.0.alts")).toBe(true);
+	});
+});
+
+describe("libraryTestFacetsResponseSchema (#1235)", () => {
+	test("parses valid collections and groups arrays and rejects malformed payloads", () => {
+		expect(
+			libraryTestFacetsResponseSchema.parse({
+				collections: ["Cam 18", "Cam 19"],
+				groups: ["Test 1", "Test 2"],
+			}),
+		).toEqual({
+			collections: ["Cam 18", "Cam 19"],
+			groups: ["Test 1", "Test 2"],
+		});
+
+		expect(
+			libraryTestFacetsResponseSchema.safeParse({
+				collections: ["Cam 18"],
+			}).success,
+		).toBe(false);
+
+		expect(
+			libraryTestFacetsResponseSchema.safeParse({
+				collections: [123],
+				groups: [],
+			}).success,
+		).toBe(false);
 	});
 });

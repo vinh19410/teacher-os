@@ -6,11 +6,10 @@ import { markRoleBlockedFromRead } from "@/lib/role-block";
 
 /**
  * Factory for the app's QueryClient — created once at module scope in
- * main.tsx so the cache survives re-renders. Defaults mirror the kernel's
- * fail-safe contract: no auto-retry (a failed load shows the blocking error
- * screen immediately; the bus manages its own 2-attempt refresh), and no
- * background refetching — the `['kernel']` entry is refreshed only through
- * the command bus or an explicit retry.
+ * main.tsx so the cache survives re-renders. Defaults use `staleTime: 60_000`
+ * with no auto-retry and no background focus/reconnect refetch; the `['kernel']`
+ * snapshot pins `staleTime: Number.POSITIVE_INFINITY` explicitly in
+ * `kernelQueryOptions` so it refreshes only through the command bus or retry.
  */
 let appQueryClient: QueryClient | null = null;
 const clientUnsubscribes = new WeakMap<QueryClient, () => void>();
@@ -50,7 +49,7 @@ export function createKernelQueryClient(): QueryClient {
 	const client = new QueryClient({
 		defaultOptions: {
 			queries: {
-				staleTime: Number.POSITIVE_INFINITY,
+				staleTime: 60_000,
 				gcTime: 5 * 60_000,
 				refetchOnWindowFocus: false,
 				refetchOnReconnect: false,

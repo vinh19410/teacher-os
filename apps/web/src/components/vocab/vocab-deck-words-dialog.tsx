@@ -1,23 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import type { VocabTeacherWord } from "@teacher-os/api/contracts";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
-import { HttpError } from "@/lib/kernel-load-state";
-import { getApiBaseUrl } from "@/lib/repos/api-base-url";
-
-async function fetchDeckWords(
-	deckId: string,
-	signal: AbortSignal,
-): Promise<VocabTeacherWord[]> {
-	const res = await fetch(
-		`${getApiBaseUrl()}/api/kernel/vocab/decks/${encodeURIComponent(deckId)}/words`,
-		{ credentials: "include", signal },
-	);
-	if (!res.ok) {
-		throw new HttpError(res.status, `Failed to load words: ${res.status}`);
-	}
-	return ((await res.json()) as { words: VocabTeacherWord[] }).words;
-}
+import { vocabDeckWordsQueryOptions } from "@/lib/repos/vocab-deck-words";
 
 /** Xem từ của một bộ, dành cho người không được sửa bộ đó. */
 export function VocabDeckWordsDialog({
@@ -32,11 +16,7 @@ export function VocabDeckWordsDialog({
 	description: string;
 	onClose: () => void;
 }) {
-	const wordsQuery = useQuery({
-		queryKey: ["vocab-deck-words", deckId],
-		queryFn: ({ signal }) => fetchDeckWords(deckId, signal),
-		staleTime: 0,
-	});
+	const wordsQuery = useQuery(vocabDeckWordsQueryOptions(deckId));
 	return (
 		<Modal
 			open

@@ -8,18 +8,17 @@ import {
 	mcpTokenListResponseSchema,
 	mcpTokenRevokeResponseSchema,
 } from "@teacher-os/api/mcp-token-contracts";
+import { HttpError } from "@/lib/kernel-load-state";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
 
 export const mcpTokensQueryKey = ["mcp-tokens"] as const;
 
-export class McpTokenRequestError extends Error {
-	readonly code: string;
-	readonly status: number;
+export class McpTokenRequestError extends HttpError {
+	override readonly code: string;
 	constructor(code: string, status: number) {
-		super(code);
+		super(status, code, { code, reason: code });
 		this.name = "McpTokenRequestError";
 		this.code = code;
-		this.status = status;
 	}
 }
 

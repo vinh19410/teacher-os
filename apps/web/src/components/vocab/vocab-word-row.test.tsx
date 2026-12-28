@@ -572,4 +572,52 @@ describe("VocabWordRow (#1149 synonyms, audio preview/delete, image preview/uplo
 		}
 		expect(addBtn.disabled).toBe(true);
 	});
+
+	it("fetches preview image with versioned ?v= query without cache: no-store and updates URL when imageKey changes (#1235)", async () => {
+		const fetchMock = vi.mocked(globalThis.fetch);
+		fetchMock.mockClear();
+
+		const { rerender } = render(
+			<VocabWordRow
+				row={makeWord({ imageKey: "vocab-img/org/w-1/v1.png" })}
+				saving={false}
+				onSave={async () => undefined}
+				onRemove={async () => undefined}
+				onUploadAudio={async () => "ok"}
+			/>,
+		);
+
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-image-preview-w-1")).toBeTruthy();
+		});
+
+		const firstCall = fetchMock.mock.calls.find(([u]) =>
+			String(u).includes("/image"),
+		);
+		expect(String(firstCall?.[0])).toContain(
+			"/api/kernel/vocab/words/w-1/image?v=vocab-img%2Forg%2Fw-1%2Fv1.png",
+		);
+		expect(firstCall?.[1]?.cache).toBeUndefined();
+
+		rerender(
+			<VocabWordRow
+				row={makeWord({ imageKey: "vocab-img/org/w-1/v2.png" })}
+				saving={false}
+				onSave={async () => undefined}
+				onRemove={async () => undefined}
+				onUploadAudio={async () => "ok"}
+			/>,
+		);
+
+		await waitFor(() => {
+			const urls = fetchMock.mock.calls.map(([u]) => String(u));
+			expect(
+				urls.some((u) =>
+					u.includes(
+						"/api/kernel/vocab/words/w-1/image?v=vocab-img%2Forg%2Fw-1%2Fv2.png",
+					),
+				),
+			).toBe(true);
+		});
+	});
 });

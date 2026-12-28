@@ -33,6 +33,7 @@ import {
 import { type ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { libraryErrorMessage } from "@/components/library/library-error";
+import { isHttpError, reauth } from "@/lib/query-client";
 import {
 	ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
 	type AdminLibraryExerciseImageResult,
@@ -357,6 +358,10 @@ export function SelfStudyIllustrationsPanel({
 				true,
 			);
 		} catch (error) {
+			if (isHttpError(error) && error.status === 401) {
+				reauth();
+				return;
+			}
 			const msg = libraryErrorMessage(error);
 			if (selectedExerciseIdRef.current === targetId) {
 				setOpError(msg);
@@ -378,6 +383,10 @@ export function SelfStudyIllustrationsPanel({
 			const res = await uploadAdminLibraryExerciseImage(targetId, file);
 			applyImageMutationSuccess(res, "Đã tải ảnh minh hoạ lên", false);
 		} catch (error) {
+			if (isHttpError(error) && error.status === 401) {
+				reauth();
+				return;
+			}
 			const msg = libraryErrorMessage(error);
 			if (selectedExerciseIdRef.current === targetId) {
 				setOpError(msg);
@@ -399,6 +408,10 @@ export function SelfStudyIllustrationsPanel({
 			const res = await patchAdminLibraryExerciseImage(targetId, trimmed);
 			applyImageMutationSuccess(res, "Đã cập nhật ảnh minh hoạ", false);
 		} catch (error) {
+			if (isHttpError(error) && error.status === 401) {
+				reauth();
+				return;
+			}
 			const msg = libraryErrorMessage(error);
 			if (selectedExerciseIdRef.current === targetId) {
 				setOpError(msg);
@@ -418,6 +431,10 @@ export function SelfStudyIllustrationsPanel({
 			const res = await patchAdminLibraryExerciseImage(targetId, "");
 			applyImageMutationSuccess(res, "Đã xoá ảnh minh hoạ", false);
 		} catch (error) {
+			if (isHttpError(error) && error.status === 401) {
+				reauth();
+				return;
+			}
 			const msg = libraryErrorMessage(error);
 			if (selectedExerciseIdRef.current === targetId) {
 				setOpError(msg);

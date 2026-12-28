@@ -114,6 +114,14 @@ interface PdfMakeRuntime {
 }
 
 let cachedDefaultFontVfsPromise: Promise<Record<string, string>> | null = null;
+let cachedPdfMakePromise: Promise<PdfMakeRuntime> | null = null;
+let defaultFontsRegistered = false;
+
+export function resetPlacementPdfRuntimeCacheForTest(): void {
+	cachedDefaultFontVfsPromise = null;
+	cachedPdfMakePromise = null;
+	defaultFontsRegistered = false;
+}
 
 /** Chuyển `Uint8Array` sang base64 theo từng chunk để tránh tràn call stack với file font lớn. */
 function uint8ArrayToBase64(bytes: Uint8Array): string {
@@ -181,19 +189,27 @@ function getFontVfs(
 	return cachedDefaultFontVfsPromise;
 }
 
-async function loadPdfMake(): Promise<PdfMakeRuntime> {
-	const mod = (await import("pdfmake/build/pdfmake")) as unknown as {
-		default?: PdfMakeRuntime;
-	} & Partial<PdfMakeRuntime>;
-	const runtime = mod.default ?? mod;
-	if (
-		typeof runtime.createPdf !== "function" ||
-		typeof runtime.addVirtualFileSystem !== "function" ||
-		typeof runtime.addFonts !== "function"
-	) {
-		throw new Error("Không thể khởi tạo trình tạo PDF.");
+function loadPdfMake(): Promise<PdfMakeRuntime> {
+	if (!cachedPdfMakePromise) {
+		cachedPdfMakePromise = (async () => {
+			const mod = (await import("pdfmake/build/pdfmake")) as unknown as {
+				default?: PdfMakeRuntime;
+			} & Partial<PdfMakeRuntime>;
+			const runtime = mod.default ?? mod;
+			if (
+				typeof runtime.createPdf !== "function" ||
+				typeof runtime.addVirtualFileSystem !== "function" ||
+				typeof runtime.addFonts !== "function"
+			) {
+				throw new Error("Không thể khởi tạo trình tạo PDF.");
+			}
+			return runtime as PdfMakeRuntime;
+		})().catch((error) => {
+			cachedPdfMakePromise = null;
+			throw error;
+		});
 	}
-	return runtime as PdfMakeRuntime;
+	return cachedPdfMakePromise;
 }
 
 const BORDERED_TABLE_LAYOUT: TableLayout = {
@@ -988,15 +1004,18 @@ export async function generatePlacementResultPdfBytes(
 		getFontVfs(options?.loadFont),
 	]);
 
-	pdfMake.addVirtualFileSystem(fontVfs);
-	pdfMake.addFonts({
-		[FONT_FAMILY]: {
-			normal: FONT_FILES.normal,
-			bold: FONT_FILES.bold,
-			italics: FONT_FILES.italics,
-			bolditalics: FONT_FILES.bolditalics,
-		},
-	});
+	if (options?.loadFont || !defaultFontsRegistered) {
+		pdfMake.addVirtualFileSystem(fontVfs);
+		pdfMake.addFonts({
+			[FONT_FAMILY]: {
+				normal: FONT_FILES.normal,
+				bold: FONT_FILES.bold,
+				italics: FONT_FILES.italics,
+				bolditalics: FONT_FILES.bolditalics,
+			},
+		});
+		defaultFontsRegistered = !options?.loadFont;
+	}
 
 	const docDefinition = buildPlacementResultDocDefinition(model);
 	const rawBytes = await pdfMake.createPdf(docDefinition).getBuffer();

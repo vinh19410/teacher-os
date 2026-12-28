@@ -8,6 +8,7 @@ import type {
 	PaymentTransactionItem,
 	ReconcileResult,
 } from "@teacher-os/api/contracts";
+import { HttpError } from "@/lib/kernel-load-state";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
 
 export const POLL_INTERVAL_MS = 5000;
@@ -42,7 +43,9 @@ export async function fetchInvoicePayment(
 		credentials: "include",
 		signal,
 	});
-	if (!res.ok) throw new Error(`Failed to fetch payment: ${res.status}`);
+	if (!res.ok) {
+		throw new HttpError(res.status, `Failed to fetch payment: ${res.status}`);
+	}
 	return (await res.json()) as PaymentInstructions & { payToken: string };
 }
 
@@ -53,6 +56,7 @@ export function invoicePaymentQueryOptions(
 	return queryOptions({
 		queryKey: invoicePaymentQueryKey(invoiceId),
 		queryFn: ({ signal }) => fetchInvoicePayment(invoiceId, baseUrl, signal),
+		staleTime: 0,
 	});
 }
 
@@ -69,7 +73,12 @@ export async function fetchInvoiceTransactions(
 		credentials: "include",
 		signal,
 	});
-	if (!res.ok) throw new Error(`Failed to fetch transactions: ${res.status}`);
+	if (!res.ok) {
+		throw new HttpError(
+			res.status,
+			`Failed to fetch transactions: ${res.status}`,
+		);
+	}
 	return (await res.json()) as InvoiceTransactionItem[];
 }
 
@@ -91,14 +100,21 @@ export const unmatchedTransactionsQueryKey = [
 
 export async function fetchUnmatchedTransactions(
 	baseUrl: string = getApiBaseUrl(),
+	signal?: AbortSignal,
 ): Promise<PaymentTransactionItem[]> {
 	const res = await fetch(
 		`${baseUrl}/api/payment-transactions?status=unmatched`,
 		{
 			credentials: "include",
+			signal,
 		},
 	);
-	if (!res.ok) throw new Error(`Failed to fetch transactions: ${res.status}`);
+	if (!res.ok) {
+		throw new HttpError(
+			res.status,
+			`Failed to fetch transactions: ${res.status}`,
+		);
+	}
 	return (await res.json()) as PaymentTransactionItem[];
 }
 
@@ -107,7 +123,7 @@ export function unmatchedTransactionsQueryOptions(
 ) {
 	return queryOptions({
 		queryKey: unmatchedTransactionsQueryKey,
-		queryFn: () => fetchUnmatchedTransactions(baseUrl),
+		queryFn: ({ signal }) => fetchUnmatchedTransactions(baseUrl, signal),
 	});
 }
 
@@ -126,7 +142,7 @@ async function postJson<T>(url: string, body?: unknown): Promise<T> {
 		} catch {
 			// keep status code
 		}
-		throw new Error(code);
+		throw new HttpError(res.status, code, { code, reason: code });
 	}
 	return (await res.json()) as T;
 }
@@ -165,8 +181,10 @@ export function rotatePayToken(
 }
 
 /** TOS-18 (#452) — dòng thời gian hóa đơn & giao dịch theo học viên trên /debts. */
+export const billingTimelineAllQueryKey = ["billing-timeline"] as const;
+
 export const billingTimelineQueryKey = (studentId: string) =>
-	["billing-timeline", studentId] as const;
+	[...billingTimelineAllQueryKey, studentId] as const;
 
 export async function fetchBillingTimeline(
 	studentId: string,
@@ -181,7 +199,10 @@ export async function fetchBillingTimeline(
 		},
 	);
 	if (!res.ok) {
-		throw new Error(`Failed to fetch billing timeline: ${res.status}`);
+		throw new HttpError(
+			res.status,
+			`Failed to fetch billing timeline: ${res.status}`,
+		);
 	}
 	return (await res.json()) as BillingTimelineResponse;
 }
@@ -193,7 +214,6 @@ export function billingTimelineQueryOptions(
 	return queryOptions({
 		queryKey: billingTimelineQueryKey(studentId),
 		queryFn: ({ signal }) => fetchBillingTimeline(studentId, baseUrl, signal),
-		staleTime: 0,
 	});
 }
 

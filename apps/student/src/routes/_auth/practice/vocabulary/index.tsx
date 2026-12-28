@@ -43,7 +43,8 @@ import {
 import { VocabSuggestionList } from "@/components/vocab/vocab-suggestion-list";
 import { VocabTodayHero } from "@/components/vocab/vocab-today-hero";
 import { cn } from "@/lib/cn";
-import { useStudentMe } from "@/lib/repos/student";
+import { studentQueryClient } from "@/lib/query-client";
+import { studentMeQueryOptions, useStudentMe } from "@/lib/repos/student";
 
 export const FOLDER_OVERVIEW_PREVIEW_LIMIT = 8;
 
@@ -52,11 +53,18 @@ import {
 	dismissVocabSuggestion,
 	useVocabLibraryCourses,
 	useVocabOverview,
+	vocabLibraryCoursesQueryOptions,
+	vocabOverviewQueryOptions,
 } from "@/lib/repos/vocab";
 
 export const Route = createFileRoute("/_auth/practice/vocabulary/")({
 	validateSearch: (search: Record<string, unknown>): VocabOverviewSearchState =>
 		parseVocabOverviewSearch(search),
+	loader: () => {
+		void studentQueryClient.prefetchQuery(studentMeQueryOptions());
+		void studentQueryClient.prefetchQuery(vocabOverviewQueryOptions());
+		void studentQueryClient.prefetchQuery(vocabLibraryCoursesQueryOptions());
+	},
 	component: VocabOverviewPage,
 });
 

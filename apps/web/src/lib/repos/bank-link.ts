@@ -4,6 +4,7 @@ import type {
 	BankLinkUpsertInput,
 } from "@teacher-os/api/contracts";
 import { bankLinkStatusSchema } from "@teacher-os/api/contracts";
+import { HttpError } from "@/lib/kernel-load-state";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
 
 export const bankLinkQueryKey = ["bank-link"] as const;
@@ -34,7 +35,7 @@ export async function fetchBankLink(
 	// Unconfigured SePay is a normal state ("Chưa bật"), not an error.
 	if (res.status === 503) return BANK_LINK_DISABLED;
 	if (!res.ok) {
-		throw new Error(`Failed to fetch bank link: ${res.status}`);
+		throw new HttpError(res.status, `Failed to fetch bank link: ${res.status}`);
 	}
 	return bankLinkStatusSchema.parse(await res.json());
 }
@@ -46,10 +47,10 @@ export function bankLinkQueryOptions(baseUrl: string = getApiBaseUrl()) {
 	});
 }
 
-export class BankLinkRequestError extends Error {
-	readonly code: string;
-	constructor(code: string) {
-		super(code);
+export class BankLinkRequestError extends HttpError {
+	override readonly code: string;
+	constructor(code: string, status = 500) {
+		super(status, code, { code, reason: code });
 		this.name = "BankLinkRequestError";
 		this.code = code;
 	}
@@ -63,7 +64,7 @@ async function parseError(res: Response): Promise<never> {
 	} catch {
 		// keep the status-based code
 	}
-	throw new BankLinkRequestError(code);
+	throw new BankLinkRequestError(code, res.status);
 }
 
 export async function saveBankLink(
