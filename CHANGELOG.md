@@ -14,6 +14,7 @@ Quy ước khi cập nhật:
 ## 2026-12-28
 
 ### Fixed
+- **Điểm danh cả ca lớp đông (`apps/server`):** lưu điểm danh cả ca và hoàn tác trạng thái vắng dời buổi cho lớp từ ~75–150 học viên không còn báo lỗi 500 trên Cloudflare D1; vẫn giữ nguyên tính nguyên tử và bảo vệ ghi đồng thời. (#1127)
 - **Khôi phục mẫu tin nhắn mặc định (`apps/server`):** chọn chỉ thêm mẫu còn thiếu cho mọi nhóm không còn báo lỗi. Số mẫu vừa được thêm hiện đúng, mẫu đã sửa giữ nguyên. (#1377)
 - **Tìm kiếm bằng từ khóa dài (`apps/server`):** tìm khách tiềm năng, nhật ký thông báo, đề, bộ đề và bộ từ vựng không còn báo lỗi khi từ khóa dài hơn khoảng 20 đến 40 ký tự. Gửi lại hàng loạt thông báo theo từ khóa dài cũng chạy được. Kết quả với từ khóa ngắn giữ nguyên. (#1376)
 - **Phần tóm tắt che form khi soạn bộ đề (`apps/web`):** trên tablet và điện thoại, phần tóm tắt «Bộ đề» giờ cuộn theo trang nên không còn đè lên các ô nhập. Trên máy tính phần này vẫn được ghim như trước. (#1379)
