@@ -156,7 +156,10 @@ import {
 	buildPromptOptionBankSnapshot,
 	buildQuizReviewItems,
 	createOptionBankResolver,
+	hasContiguousGroupCoverage,
+	type PracticePartSnapshotSource,
 	parseStudentQuizGroups,
+	resolvePracticeLiveGroups,
 } from "../lib/quiz-review";
 import type { RecordingStore } from "../lib/recording-store";
 import { recordingVideoResponse } from "../lib/recording-video-response";
@@ -4282,6 +4285,9 @@ export function studentRoutes(deps: StudentRouteDeps) {
 						type: assignmentPrompt.type,
 						skill: assignmentTest.skill,
 						part: assignmentPrompt.part,
+						testPart: assignmentTestPart.part,
+						promptId: assignmentPrompt.id,
+						questions: assignmentPrompt.questions,
 						audioUrl: assignmentPrompt.audioUrl,
 						audioKey: assignmentPrompt.audioKey,
 						transcript: assignmentPrompt.transcript,
@@ -4309,7 +4315,6 @@ export function studentRoutes(deps: StudentRouteDeps) {
 						),
 					)
 					.orderBy(asc(assignmentTestPart.position))
-					.limit(1)
 			: deps
 					.getDb()
 					.select({
@@ -4365,9 +4370,46 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		const grade = gradeQuiz(questions, answers, {
 			promptType: gradingPromptType,
 		});
+		const rawLiveGroups = (() => {
+			if (attempt.mode === "practice") {
+				const practiceParts: PracticePartSnapshotSource[] = [];
+				for (const row of header) {
+					if ("promptId" in row && row.promptId !== null) {
+						practiceParts.push({
+							part: row.testPart ?? row.part ?? "",
+							prompt: {
+								id: row.promptId,
+								type: row.type ?? "",
+								optionBank: row.optionBank ?? "[]",
+								groups: row.groups ?? "[]",
+								questions: row.questions ?? "[]",
+							},
+						});
+					}
+				}
+				if (practiceParts.length !== header.length) return [];
+				return resolvePracticeLiveGroups(
+					practiceParts,
+					parseQuizOptionBank,
+					parseQuizQuestions,
+					attempt.testId ?? attempt.id,
+					{
+						skill: header[0]?.skill ?? "",
+						hasClassify: hasClassifyQuestion(questions),
+					},
+				);
+			}
+			return parseStudentQuizGroups(header[0]?.groups);
+		})();
+		const alignedLiveGroups =
+			!attempt.optionBankSnapshot &&
+			rawLiveGroups.length > 0 &&
+			!hasContiguousGroupCoverage(rawLiveGroups, questions.length)
+				? []
+				: rawLiveGroups;
 		const resolvedBanks = applyOptionBankSnapshot(
 			parseQuizOptionBank(header[0]?.optionBank ?? "[]"),
-			parseStudentQuizGroups(header[0]?.groups),
+			alignedLiveGroups,
 			attempt.optionBankSnapshot,
 		);
 		return {
@@ -4751,7 +4793,9 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			...(hasAudio ? { hasAudio: true } : {}),
 			...(transcript ? { transcript } : {}),
 			...(writing ? { writing } : {}),
-			...(containsClassify
+			...(containsClassify ||
+			loaded.resolvedBanks.optionBank.length > 0 ||
+			loaded.resolvedBanks.groups.length > 0
 				? {
 						optionBank: loaded.resolvedBanks.optionBank,
 						...(loaded.resolvedBanks.groups.length > 0

@@ -7,6 +7,7 @@ import {
 } from "@teacher-os/api/contracts";
 import { formatSchedule } from "@teacher-os/api/format-schedule";
 import {
+	isRunningPastMidnight,
 	vietnamSessionEndMs,
 	vietnamTodayISO,
 } from "@teacher-os/api/vietnam-date";
@@ -37,6 +38,7 @@ import {
 	studentSessionRecordingVideoUrl,
 } from "@/lib/repos/student";
 import { subscribeActiveStudentOrg } from "@/lib/student-org-storage";
+import { useNowMs } from "@/lib/use-now-ms";
 import {
 	formatShortDayMonth,
 	formatVietnamDateFromISO,
@@ -129,7 +131,8 @@ export function StudentScheduleView({
 	selectedClassId: controlledClassId,
 	onClassChange,
 }: StudentScheduleViewProps) {
-	const [currentNow] = useState(() => now ?? new Date());
+	const nowMs = useNowMs();
+	const currentNow = useMemo(() => now ?? new Date(nowMs), [now, nowMs]);
 	const todayISO = vietnamTodayISO(currentNow);
 	useSyncExternalStore(
 		subscribeActiveStudentOrg,
@@ -186,7 +189,7 @@ export function StudentScheduleView({
 			(l) =>
 				!pausedClassIds.has(l.classId) &&
 				l.date != null &&
-				l.date >= todayISO &&
+				(l.date >= todayISO || isRunningPastMidnight(l, currentNow)) &&
 				l.status === "upcoming" &&
 				!isSessionEnded(l, currentNow),
 		);
@@ -223,7 +226,9 @@ export function StudentScheduleView({
 			if (l.date != null) {
 				// Buổi có ngày
 				if (
-					(l.status === "upcoming" && !ended && l.date >= todayISO) ||
+					(l.status === "upcoming" &&
+						!ended &&
+						(l.date >= todayISO || isRunningPastMidnight(l, currentNow))) ||
 					((l.status === "cancelled" || l.status === "holiday") &&
 						l.date >= todayISO)
 				) {

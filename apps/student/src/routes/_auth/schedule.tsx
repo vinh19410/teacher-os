@@ -1,6 +1,7 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ACCOUNT_ERROR_CODES } from "@teacher-os/api/contracts";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { StudentPageGate } from "@/components/layout/student-page-gate";
 import Loader from "@/components/loader";
 import { StudentErrorView } from "@/components/overview/student-error-view";
@@ -14,6 +15,8 @@ import {
 	getActiveStudentOrgId,
 	subscribeActiveStudentOrg,
 } from "@/lib/student-org-storage";
+import { hasEndedOvernightSession } from "@/lib/student-overview-selectors";
+import { useNowMs } from "@/lib/use-now-ms";
 
 export interface ScheduleSearch {
 	tab?: ScheduleTab;
@@ -61,6 +64,17 @@ export function StudentSchedulePage() {
 		refetchOnMount: true,
 		refetchOnWindowFocus: true,
 	});
+
+	// Thẻ lớp hiện Buổi tới do server chọn: ca khuya từ hôm qua hết giờ thì tải
+	// lại để thẻ chuyển sang buổi kế tiếp cùng lúc với danh sách bên dưới.
+	const queryClient = useQueryClient();
+	const nowMs = useNowMs();
+	const classes = scheduleQuery.data?.classes;
+	useEffect(() => {
+		if (classes && hasEndedOvernightSession(classes, nowMs)) {
+			void queryClient.invalidateQueries({ queryKey: ["student", "schedule"] });
+		}
+	}, [queryClient, classes, nowMs]);
 
 	const handleTabChange = (newTab: ScheduleTab) => {
 		void navigate({

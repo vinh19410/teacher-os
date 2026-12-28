@@ -5,6 +5,7 @@ import {
 	formatViDateDisplay,
 	formatVietnamTimeHHMM,
 	formatViWeekdayDate,
+	isRunningPastMidnight,
 	parseTimeHHMM,
 	parseViDateInput,
 	vietnamSessionEndMs,
@@ -36,6 +37,40 @@ describe("vietnamSessionEndMs", () => {
 	test("returns null for malformed dates", () => {
 		expect(vietnamSessionEndMs("10/03/2099", "08:00", 60)).toBeNull();
 		expect(vietnamSessionEndMs("2099-03-10", "", 60)).toBeNull();
+	});
+});
+
+describe("isRunningPastMidnight", () => {
+	const lateSession = { date: "2099-03-10", time: "23:30", dur: 60 };
+	const at = (iso: string) => new Date(`${iso}+07:00`);
+
+	test.each([
+		["2099-03-10T23:59:59", false], // vẫn là hôm nay, không phải hôm qua
+		["2099-03-11T00:00:00", true],
+		["2099-03-11T00:29:59", true],
+		["2099-03-11T00:30:00", false], // đúng giờ kết thúc là đã xong
+	])("23:30 + 60 minutes at %s is %s", (now, expected) => {
+		expect(isRunningPastMidnight(lateSession, at(now))).toBe(expected);
+	});
+
+	test("handles the year boundary", () => {
+		expect(
+			isRunningPastMidnight(
+				{ ...lateSession, date: "2098-12-31" },
+				at("2099-01-01T00:10:00"),
+			),
+		).toBe(true);
+	});
+
+	test.each([
+		["no date", { ...lateSession, date: null }],
+		["malformed time", { ...lateSession, time: "11pm" }],
+		["zero duration", { ...lateSession, dur: 0 }],
+		["two days ago", { ...lateSession, date: "2099-03-09", dur: 1440 }],
+	])("is false for %s", (_label, session) => {
+		expect(isRunningPastMidnight(session, at("2099-03-11T00:10:00"))).toBe(
+			false,
+		);
 	});
 });
 

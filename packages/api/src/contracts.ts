@@ -5596,7 +5596,7 @@ export const quizAttemptDetailSchema = quizAttemptSummarySchema
 		transcript: z.string().optional(),
 		hasAudio: z.boolean().optional(),
 		writing: studentWritingSectionSchema.optional(),
-		/** Đóng băng cột phân loại (`classify`) — CHỈ phát khi attempt có câu `classify` để bảo toàn `.strict()`. */
+		/** Ngân hàng lựa chọn & nhóm câu đã đóng băng (hoặc suy ra cho lượt làm cũ) — phát khi attempt có `classify` hoặc có bank/groups để bảo toàn `.strict()`. */
 		optionBank: z.array(z.string()).optional(),
 		groups: z.array(studentQuizGroupSchema).optional(),
 		explanationStatus: z.enum(QUIZ_EXPLANATION_STATUSES).optional(),
