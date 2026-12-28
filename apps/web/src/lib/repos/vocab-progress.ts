@@ -51,7 +51,5 @@ export function vocabProgressOverviewQueryOptions(
 		queryFn: ({ signal }) =>
 			fetchVocabProgressOverview(scopeId, baseUrl, signal),
 		enabled: scopeId.length > 0,
-		// Đảm bảo dữ liệu luôn tươi khi chuyển tab sau khi thu hồi gợi ý hoặc cập nhật bộ từ.
-		staleTime: 0,
 	});
 }

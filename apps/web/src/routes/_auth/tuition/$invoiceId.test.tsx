@@ -333,13 +333,14 @@ describe("usePaidAmountWatch (#345)", () => {
 
 		// Money moved — shared caches (transactions, exact kernel, reminders) pulled forward.
 		rerender({ paid: 200000 });
-		await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(3));
+		await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(4));
 		const keys = invalidate.mock.calls.map(
 			(call) => (call[0] as { queryKey: unknown[] }).queryKey,
 		);
 		expect(keys).toContainEqual(["invoice-transactions", "inv-abcdef12"]);
 		expect(keys).toContainEqual(["kernel"]);
 		expect(keys).toContainEqual(["kernel", "dashboard", "reminders"]);
+		expect(keys).toContainEqual(["billing-timeline"]);
 		expect(invalidate).toHaveBeenCalledWith({
 			queryKey: ["kernel"],
 			exact: true,
@@ -364,13 +365,14 @@ describe("usePaidAmountWatch (#345)", () => {
 				),
 			},
 		);
-		await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(3));
+		await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(4));
 		const keys = invalidate.mock.calls.map(
 			(call) => (call[0] as { queryKey: unknown[] }).queryKey,
 		);
 		expect(keys).toContainEqual(["invoice-transactions", "inv-abcdef12"]);
 		expect(keys).toContainEqual(["kernel"]);
 		expect(keys).toContainEqual(["kernel", "dashboard", "reminders"]);
+		expect(keys).toContainEqual(["billing-timeline"]);
 		expect(invalidate).toHaveBeenCalledWith({
 			queryKey: ["kernel"],
 			exact: true,

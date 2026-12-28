@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	EXAM_IMPORT_ERROR_CODES,
 	EXAM_IMPORT_ERROR_MESSAGES,
 	type ExamImportJob,
 } from "@teacher-os/api/contracts";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
+import {
+	cleanup,
+	fireEvent,
+	render as rtlRender,
+	screen,
+	waitFor,
+} from "@testing-library/react";
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CreditCostBadge } from "@/components/exam-import/credit-cost-badge";
 import { ExamImportScreen } from "@/components/exam-import/exam-import-screen";
@@ -34,6 +41,13 @@ vi.mock("@/lib/repos/exam-imports", () => ({
 	})),
 	fetchExamImportFileUrl: vi.fn(async () => "blob:mock-file"),
 	fetchExamImportJob: vi.fn(),
+	examImportJobQueryKey: (jobId: string) => ["exam-import-job", jobId] as const,
+	examImportJobQueryOptions: (jobId: string) => ({
+		queryKey: ["exam-import-job", jobId] as const,
+		queryFn: () => fetchExamImportJob(jobId),
+		staleTime: 60_000,
+		enabled: jobId.length > 0,
+	}),
 	createExamImport: vi.fn(),
 	retryExamImport: vi.fn(),
 	// TOS-25: mặc định không trùng — các test banner tự override.
@@ -72,13 +86,36 @@ import {
 	saveExamImportDraft,
 } from "@/lib/repos/exam-imports";
 
+let testQueryClient: QueryClient;
+
+function render(ui: ReactElement) {
+	const result = rtlRender(
+		<QueryClientProvider client={testQueryClient}>{ui}</QueryClientProvider>,
+	);
+	return {
+		...result,
+		rerender: (nextUi: ReactElement) =>
+			result.rerender(
+				<QueryClientProvider client={testQueryClient}>
+					{nextUi}
+				</QueryClientProvider>,
+			),
+	};
+}
+
 beforeEach(() => {
+	testQueryClient = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
 	vi.clearAllMocks();
 	vi.mocked(sha256Hex).mockResolvedValue("a".repeat(64));
 	vi.mocked(lookupExamImportByFingerprint).mockResolvedValue(null);
 });
 
-afterEach(() => {
+afterEach(async () => {
+	cleanup();
+	await testQueryClient.cancelQueries();
+	testQueryClient.clear();
 	// Mỗi test tự setup matchMedia theo viewport mong muốn; dọn sạch sau test.
 	Reflect.deleteProperty(window, "matchMedia");
 	document.body.replaceChildren();

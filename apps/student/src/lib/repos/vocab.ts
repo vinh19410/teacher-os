@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	STUDENT_ERROR_CODES,
 	type VocabAnswerInput,
@@ -394,11 +394,15 @@ export async function fetchVocabLibraryCourseDecks(
 	return vocabStudentLibraryDecksResponseSchema.parse(data);
 }
 
-export function useVocabOverview() {
-	return useQuery({
-		queryKey: ["student", "vocab-overview"],
+export function vocabOverviewQueryOptions() {
+	return queryOptions({
+		queryKey: ["student", "vocab-overview"] as const,
 		queryFn: fetchVocabOverview,
 	});
+}
+
+export function useVocabOverview() {
+	return useQuery(vocabOverviewQueryOptions());
 }
 
 export function useVocabSessionData(deckId: string) {
@@ -420,11 +424,15 @@ export function useVocabSessionData(deckId: string) {
 	});
 }
 
-export function useVocabLibraryCourses() {
-	return useQuery({
-		queryKey: ["student", "vocab-library", "courses"],
+export function vocabLibraryCoursesQueryOptions() {
+	return queryOptions({
+		queryKey: ["student", "vocab-library", "courses"] as const,
 		queryFn: fetchVocabLibraryCourses,
 	});
+}
+
+export function useVocabLibraryCourses() {
+	return useQuery(vocabLibraryCoursesQueryOptions());
 }
 
 export function useVocabLibraryCourseDecks(courseId: string | null) {

@@ -1271,6 +1271,7 @@ export function kernelQueryOptions(baseUrl: string) {
 		queryFn: ({ signal }) =>
 			consumeSpeculativeKernelFetch(baseUrl, signal) ??
 			fetchKernelSnapshot(baseUrl, signal),
+		staleTime: Number.POSITIVE_INFINITY,
 		// Người vừa đổi khỏi vai trò giáo viên đứng lớp bị từ chối đúng một lần vì
 		// cookie ngữ cảnh cũ; máy chủ xóa cookie ngay trong lần từ chối đó.
 		retry: (failureCount, error) =>
@@ -1439,6 +1440,31 @@ export const SIDE_QUERY_EXEMPT_ACTION_TYPES = new Set<KernelAction["type"]>([
 	// Comment bank
 	"add-comment-bank",
 ]);
+
+export const VOCAB_PROGRESS_AFFECTING_ACTION_TYPES = new Set<
+	KernelAction["type"]
+>([
+	"create-vocab-deck",
+	"rename-vocab-deck",
+	"move-vocab-decks-group",
+	"delete-vocab-deck",
+	"delete-vocab-decks-bulk",
+	"upsert-vocab-word",
+	"import-vocab-csv-decks",
+	"import-vocab-deck-words",
+	"remove-vocab-word",
+	"clone-vocab-library-decks",
+	"clone-vocab-teacher-decks",
+	"suggest-vocab-deck",
+	"revoke-vocab-suggestion",
+]);
+
+export function isVocabProgressAffectingAction(action?: KernelAction): boolean {
+	return (
+		action !== undefined &&
+		VOCAB_PROGRESS_AFFECTING_ACTION_TYPES.has(action.type)
+	);
+}
 
 export function isSideQueryExemptAction(action?: KernelAction): boolean {
 	return (

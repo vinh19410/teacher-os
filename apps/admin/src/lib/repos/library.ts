@@ -19,6 +19,7 @@ import {
 	type LibrarySkill,
 	type LibraryTestCreate,
 	type LibraryTestDetail,
+	type LibraryTestFacetsResponse,
 	type LibraryTestListItem,
 	type LibraryTestListPageResponse,
 	type LibraryTestPageSize,
@@ -27,6 +28,7 @@ import {
 	libraryPartUpsertSchema,
 	libraryTestCreateSchema,
 	libraryTestDetailSchema,
+	libraryTestFacetsResponseSchema,
 	libraryTestListItemSchema,
 	libraryTestListPageResponseSchema,
 	libraryTestUpdateSchema,
@@ -344,11 +346,35 @@ export async function deleteLibraryAudio(
 	);
 }
 
-/** Query list toàn bộ đề (dùng cho gợi ý bộ sưu tập / nhóm khi tạo đề mới). */
+/** Query list toàn bộ đề (giữ tương thích ngược cho caller cũ). */
 export const libraryTestsQueryOptions = () =>
 	queryOptions({
 		queryKey: ["admin", "library", "tests"],
 		queryFn: listLibraryTests,
+	});
+
+export const ADMIN_LIBRARY_TEST_FACETS_QUERY_KEY = [
+	"admin",
+	"library",
+	"tests",
+	"facets",
+] as const;
+
+export async function fetchLibraryTestFacets(
+	signal?: AbortSignal,
+): Promise<LibraryTestFacetsResponse> {
+	const data = await libraryRequest<unknown>(
+		`${TESTS_PATH}/facets`,
+		signal ? { signal } : {},
+	);
+	return libraryTestFacetsResponseSchema.parse(data);
+}
+
+/** Query gợi ý collection/group distinct cho trang tạo bộ đề mới (#1235). */
+export const libraryTestFacetsQueryOptions = () =>
+	queryOptions({
+		queryKey: ADMIN_LIBRARY_TEST_FACETS_QUERY_KEY,
+		queryFn: ({ signal }) => fetchLibraryTestFacets(signal),
 	});
 
 /** Query list phân trang phía server — giữ dữ liệu trang trước khi chuyển trang. */

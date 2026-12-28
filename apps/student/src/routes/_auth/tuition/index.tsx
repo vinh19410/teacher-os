@@ -5,10 +5,18 @@ import Loader from "@/components/loader";
 import { OverviewEmptyState } from "@/components/overview/empty-state";
 import { StudentErrorView } from "@/components/overview/student-error-view";
 import { TuitionList } from "@/components/overview/tuition-list";
-import { isHttpError } from "@/lib/query-client";
-import { useStudentInvoices } from "@/lib/repos/student";
+import { isHttpError, studentQueryClient } from "@/lib/query-client";
+import {
+	studentInvoicesQueryOptions,
+	studentMeQueryOptions,
+	useStudentInvoices,
+} from "@/lib/repos/student";
 
 export const Route = createFileRoute("/_auth/tuition/")({
+	loader: () => {
+		void studentQueryClient.prefetchQuery(studentMeQueryOptions());
+		void studentQueryClient.prefetchQuery(studentInvoicesQueryOptions());
+	},
 	component: StudentTuitionPage,
 });
 

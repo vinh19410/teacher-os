@@ -39,7 +39,7 @@ import {
 	useState,
 } from "react";
 import { toast } from "sonner";
-import { isHttpError } from "@/lib/query-client";
+import { isHttpError, reauth } from "@/lib/query-client";
 import {
 	ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
 	adminLibraryExerciseDetailQueryKey,
@@ -634,6 +634,10 @@ export function LibraryExerciseEditor({
 					patchDraft({ audioUrl: "" });
 					syncCaches(latestExercise);
 				} catch (audioErr) {
+					if (isHttpError(audioErr) && audioErr.status === 401) {
+						reauth();
+						return;
+					}
 					setPendingAudioFile(null);
 					const msg = extractSaveErrorMessage(audioErr);
 					setSubmitError(
@@ -662,6 +666,10 @@ export function LibraryExerciseEditor({
 						onSaved?.(step3);
 						return;
 					} catch (readyErr) {
+						if (isHttpError(readyErr) && readyErr.status === 401) {
+							reauth();
+							return;
+						}
 						// Chuyển thẳng sang baseline của bản nháp đã có audio R2 để không re-upload khi bấm Lưu lại.
 						const draftWithR2 = draftFromExercise({
 							...latestExercise,
@@ -729,6 +737,10 @@ export function LibraryExerciseEditor({
 			toast.success(`Đã lưu bài tập${syncSuffix}.`);
 			onSaved?.(updated);
 		} catch (error) {
+			if (isHttpError(error) && error.status === 401) {
+				reauth();
+				return;
+			}
 			const msg = extractSaveErrorMessage(error);
 			setSubmitError(msg);
 			toast.error(msg);

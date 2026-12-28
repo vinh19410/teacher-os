@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { cn } from "@/lib/cn";
 import { useMarkInboxRead, useStudentInbox } from "@/lib/repos/student";
 
+const BELL_REFETCH_MIN_AGE_MS = 5_000;
+
 /** Thời gian tương đối ngắn gọn kiểu "5 phút trước" (vi). */
 function formatRelativeTime(iso: string): string {
 	const diffMs = Date.now() - new Date(iso).getTime();
@@ -27,9 +29,22 @@ function formatRelativeTime(iso: string): string {
 export function NotificationBell() {
 	const [isOpen, setIsOpen] = useState(false);
 
-	const { data: inbox, isLoading: isInboxLoading } = useStudentInbox();
+	const inboxQuery = useStudentInbox();
+	const { data: inbox, isLoading: isInboxLoading } = inboxQuery;
 	const markReadMutation = useMarkInboxRead();
 	const navigate = useNavigate();
+
+	const handleToggleOpen = () => {
+		const nextOpen = !isOpen;
+		setIsOpen(nextOpen);
+		if (
+			nextOpen &&
+			!inboxQuery.isFetching &&
+			Date.now() - (inboxQuery.dataUpdatedAt ?? 0) > BELL_REFETCH_MIN_AGE_MS
+		) {
+			void inboxQuery.refetch?.();
+		}
+	};
 
 	const inboxItems = inbox?.items ?? [];
 	const count = inbox?.unread ?? 0;
@@ -68,7 +83,7 @@ export function NotificationBell() {
 		<div className="relative">
 			<button
 				type="button"
-				onClick={() => setIsOpen((prev) => !prev)}
+				onClick={handleToggleOpen}
 				aria-expanded={isOpen}
 				aria-label={
 					count > 0 ? `Thông báo (${count} mục chưa xử lý)` : "Thông báo"

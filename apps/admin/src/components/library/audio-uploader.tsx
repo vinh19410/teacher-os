@@ -16,6 +16,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { isHttpError, reauth } from "@/lib/query-client";
 import {
 	deleteLibraryAudio,
 	libraryAudioUrl,
@@ -114,6 +115,10 @@ export function AudioUploader({
 				onChanged();
 			})
 			.catch((error: unknown) => {
+				if (isHttpError(error) && error.status === 401) {
+					reauth();
+					return;
+				}
 				if (error instanceof DOMException && error.name === "AbortError") {
 					setState({ kind: "idle" });
 					return;
@@ -133,6 +138,10 @@ export function AudioUploader({
 		deleteLibraryAudio(testId, slot)
 			.then(() => onChanged())
 			.catch((error: unknown) => {
+				if (isHttpError(error) && error.status === 401) {
+					reauth();
+					return;
+				}
 				setState({
 					kind: "error",
 					message: libraryErrorMessage(error),

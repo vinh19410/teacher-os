@@ -9,8 +9,13 @@ import {
 	type ScheduleTab,
 	StudentScheduleView,
 } from "@/components/schedule/student-schedule-view";
-import { isHttpError } from "@/lib/query-client";
-import { useStudentMe, useStudentSchedule } from "@/lib/repos/student";
+import { isHttpError, studentQueryClient } from "@/lib/query-client";
+import {
+	studentMeQueryOptions,
+	studentScheduleQueryOptions,
+	useStudentMe,
+	useStudentSchedule,
+} from "@/lib/repos/student";
 import {
 	getActiveStudentOrgId,
 	subscribeActiveStudentOrg,
@@ -36,6 +41,22 @@ export const Route = createFileRoute("/_auth/schedule")({
 				? search.classId
 				: undefined;
 		return { tab, classId };
+	},
+	loader: () => {
+		void Promise.resolve(
+			studentQueryClient.ensureQueryData(studentMeQueryOptions()),
+		)
+			.then((me) => {
+				if (me?.student?.onboardingCompletedAt == null) return;
+				const activeOrgId = getActiveStudentOrgId();
+				const isOrgAligned = !activeOrgId || me.student.orgId === activeOrgId;
+				if (!isOrgAligned) return;
+				const resolvedOrgId = activeOrgId ?? me.student.orgId;
+				void studentQueryClient.prefetchQuery(
+					studentScheduleQueryOptions(resolvedOrgId, { staleTime: 30_000 }),
+				);
+			})
+			.catch(() => undefined);
 	},
 	component: StudentSchedulePage,
 });

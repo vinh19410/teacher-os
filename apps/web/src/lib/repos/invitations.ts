@@ -9,18 +9,36 @@ import {
 	type StudentInvitationItem,
 	type StudentInviteResendResponse,
 } from "@teacher-os/api/contracts";
+import { HttpError } from "@/lib/kernel-load-state";
 import { getApiBaseUrl } from "./api-base-url";
 
 export const pendingInvitationsQueryKey = ["students", "invitations"] as const;
 
-export interface InviteApiError extends Error {
-	code?: string;
-	status: number;
-	invitationId?: string;
-	existingStudentId?: string;
-	existingStudentName?: string;
-	portalLinked?: boolean;
-	retryAfterSeconds?: number;
+export class InviteApiError extends HttpError {
+	readonly invitationId?: string;
+
+	constructor(
+		status: number,
+		message: string,
+		options?: {
+			code?: string;
+			invitationId?: string;
+			existingStudentId?: string;
+			existingStudentName?: string;
+			portalLinked?: boolean;
+			retryAfterSeconds?: number;
+		},
+	) {
+		super(status, message, {
+			code: options?.code,
+			existingStudentId: options?.existingStudentId,
+			existingStudentName: options?.existingStudentName,
+			portalLinked: options?.portalLinked,
+			retryAfterSeconds: options?.retryAfterSeconds,
+		});
+		this.name = "InviteApiError";
+		this.invitationId = options?.invitationId;
+	}
 }
 
 async function buildInviteApiError(
@@ -36,25 +54,25 @@ async function buildInviteApiError(
 		typeof data.error === "string" && data.error.trim().length > 0
 			? data.error
 			: fallbackMessage;
-	const error = new Error(message) as InviteApiError;
-	error.status = res.status;
-	if (typeof data.code === "string") error.code = data.code;
-	if (typeof data.invitationId === "string") {
-		error.invitationId = data.invitationId;
-	}
-	if (typeof data.existingStudentId === "string") {
-		error.existingStudentId = data.existingStudentId;
-	}
-	if (typeof data.existingStudentName === "string") {
-		error.existingStudentName = data.existingStudentName;
-	}
-	if (typeof data.portalLinked === "boolean") {
-		error.portalLinked = data.portalLinked;
-	}
-	if (typeof data.retryAfterSeconds === "number") {
-		error.retryAfterSeconds = data.retryAfterSeconds;
-	}
-	return error;
+	return new InviteApiError(res.status, message, {
+		code: typeof data.code === "string" ? data.code : undefined,
+		invitationId:
+			typeof data.invitationId === "string" ? data.invitationId : undefined,
+		existingStudentId:
+			typeof data.existingStudentId === "string"
+				? data.existingStudentId
+				: undefined,
+		existingStudentName:
+			typeof data.existingStudentName === "string"
+				? data.existingStudentName
+				: undefined,
+		portalLinked:
+			typeof data.portalLinked === "boolean" ? data.portalLinked : undefined,
+		retryAfterSeconds:
+			typeof data.retryAfterSeconds === "number"
+				? data.retryAfterSeconds
+				: undefined,
+	});
 }
 
 export async function fetchPendingInvitations(
@@ -67,7 +85,10 @@ export async function fetchPendingInvitations(
 		signal,
 	});
 	if (!res.ok) {
-		throw new Error(`Failed to fetch invitations: ${res.status}`);
+		throw new HttpError(
+			res.status,
+			`Failed to fetch invitations: ${res.status}`,
+		);
 	}
 	return (await res.json()) as StudentInvitationItem[];
 }

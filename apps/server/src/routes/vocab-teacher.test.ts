@@ -5867,4 +5867,120 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 			backgroundTasks = [];
 		}
 	});
+
+	test("GET /api/kernel/vocab/words/:wordId/image sets versioned Cache-Control for R2 imageKey and library imageUrl (#1235)", async () => {
+		const deckRes = await app.request("/api/kernel/vocab/decks", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({ title: "Image Cache Deck", lang: "en" }),
+		});
+		expect(deckRes.status).toBe(201);
+		const deckId = ((await deckRes.json()) as { id: string }).id;
+
+		const createRes = await app.request("/api/kernel/vocab/words/upsert", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				deckId,
+				word: "cacheable",
+				entryType: "word",
+				translation: "có thể lưu đệm",
+				sortOrder: 0,
+			}),
+		});
+		expect(createRes.status).toBe(201);
+		const wordId = ((await createRes.json()) as { id: string }).id;
+
+		// 1) R2 imageKey: matching ?v= -> immutable 24h; missing/mismatched ?v= -> no-store
+		const pngHeader = new Uint8Array([
+			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+			0x49, 0x48, 0x44, 0x52,
+		]);
+		const r2Key = `vocab-img/org-1/${wordId}/test-v1.png`;
+		mediaStore.objects.set(r2Key, {
+			bytes: pngHeader,
+			contentType: "image/png",
+		});
+		await libsql
+			.update(schema.vocabWord)
+			.set({ imageKey: r2Key, imageUrl: null })
+			.where(eq(schema.vocabWord.id, wordId));
+
+		const r2Versioned = await app.request(
+			`/api/kernel/vocab/words/${wordId}/image?v=${encodeURIComponent(r2Key)}`,
+			{ headers: { "x-test-user": "teacher" } },
+		);
+		expect(r2Versioned.status).toBe(200);
+		expect(r2Versioned.headers.get("cache-control")).toBe(
+			"private, max-age=86400, immutable",
+		);
+
+		const r2NoVersion = await app.request(
+			`/api/kernel/vocab/words/${wordId}/image`,
+			{ headers: { "x-test-user": "teacher" } },
+		);
+		expect(r2NoVersion.status).toBe(200);
+		expect(r2NoVersion.headers.get("cache-control")).toBe("private, no-store");
+
+		const r2WrongVersion = await app.request(
+			`/api/kernel/vocab/words/${wordId}/image?v=stale-key`,
+			{ headers: { "x-test-user": "teacher" } },
+		);
+		expect(r2WrongVersion.status).toBe(200);
+		expect(r2WrongVersion.headers.get("cache-control")).toBe(
+			"private, no-store",
+		);
+
+		// 2) Library imageUrl: matching ?v= -> private 24h; missing/mismatched ?v= -> no-store
+		const libImageUrl =
+			"https://mochien3.1-api.mochidemy.com/public/images/question/cache-v1.png";
+		await libsql
+			.update(schema.vocabWord)
+			.set({ imageKey: null, imageUrl: libImageUrl })
+			.where(eq(schema.vocabWord.id, wordId));
+
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+			async () =>
+				new Response(pngHeader, {
+					status: 200,
+					headers: { "content-type": "image/png" },
+				}),
+		);
+		try {
+			const urlVersioned = await app.request(
+				`/api/kernel/vocab/words/${wordId}/image?v=${encodeURIComponent(libImageUrl)}`,
+				{ headers: { "x-test-user": "teacher" } },
+			);
+			expect(urlVersioned.status).toBe(200);
+			expect(urlVersioned.headers.get("cache-control")).toBe(
+				"private, max-age=86400",
+			);
+
+			const urlNoVersion = await app.request(
+				`/api/kernel/vocab/words/${wordId}/image`,
+				{ headers: { "x-test-user": "teacher" } },
+			);
+			expect(urlNoVersion.status).toBe(200);
+			expect(urlNoVersion.headers.get("cache-control")).toBe(
+				"private, no-store",
+			);
+
+			const urlWrongVersion = await app.request(
+				`/api/kernel/vocab/words/${wordId}/image?v=stale-url`,
+				{ headers: { "x-test-user": "teacher" } },
+			);
+			expect(urlWrongVersion.status).toBe(200);
+			expect(urlWrongVersion.headers.get("cache-control")).toBe(
+				"private, no-store",
+			);
+		} finally {
+			fetchSpy.mockRestore();
+			mediaStore.objects.delete(r2Key);
+			await app.request("/api/kernel/vocab/decks/delete", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({ deckId }),
+			});
+		}
+	});
 });

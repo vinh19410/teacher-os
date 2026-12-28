@@ -72,6 +72,7 @@ import { Modal } from "@/components/ui/modal";
 import { PageHead } from "@/components/ui/page-head";
 import { Tabs } from "@/components/ui/tabs";
 import { isHttpError } from "@/lib/kernel-load-state";
+import { loadPlacementSeedQuestions } from "@/lib/placement-seed";
 import { PORTAL } from "@/lib/portal";
 import { reauth } from "@/lib/reauth";
 import {
@@ -499,16 +500,9 @@ function PlacementTestRoute() {
 		setSeedProgress("Đang tải đề gốc 5 kỹ năng...");
 		try {
 			const assetBase = (import.meta.env.BASE_URL || "/").replace(/\/?$/, "/");
-			const seedRes = await fetch(`${assetBase}placement-seed/questions.json`, {
-				cache: "no-cache",
-			});
-			if (!seedRes.ok) {
-				throw new Error(
-					`Không tải được đề gốc (HTTP ${seedRes.status}). Vui lòng thử lại.`,
-				);
-			}
-			const rawSeed = await seedRes.json();
-			const content = placementContentSchema.parse(rawSeed);
+			const content = await loadPlacementSeedQuestions(
+				`${assetBase}placement-seed/questions.json`,
+			);
 			const nextAudioMap: Record<string, PlacementAudioMeta> = { ...audioMap };
 
 			const clips = content.parts[0].clips;
@@ -779,7 +773,7 @@ function PlacementTestRoute() {
 				</Card>
 			)}
 
-			{query.isLoading && (
+			{(query.isLoading || (!hydratedFromServer && query.isFetching)) && (
 				<Card>
 					<p className="text-muted-foreground text-sm">
 						Đang tải bộ đề kiểm tra đầu vào...

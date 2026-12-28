@@ -16,7 +16,12 @@ import { WeekTable } from "@/components/history/week-table";
 import { PRACTICE_ROUTES_LIVE } from "@/components/layout/student-nav";
 import { StudentPageGate } from "@/components/layout/student-page-gate";
 import Loader from "@/components/loader";
+import { studentQueryClient } from "@/lib/query-client";
 import {
+	historyListQueryOptions,
+	historyMonthQueryOptions,
+	historyWeekQueryOptions,
+	studentMeQueryOptions,
 	useHistoryList,
 	useHistoryMonth,
 	useHistoryWeek,
@@ -45,6 +50,29 @@ export const Route = createFileRoute("/_auth/history")({
 		const pageRaw = Number.parseInt(String(search.page ?? "1"), 10);
 		const page = Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : undefined;
 		return { week, skill, page };
+	},
+	loaderDeps: ({ search }) => ({
+		week: search.week,
+		skill: search.skill,
+		page: search.page,
+	}),
+	loader: ({ deps }) => {
+		const todayKey = vietnamTodayISO();
+		const thisYm = todayKey.slice(0, 7);
+		const prevYm = addMonthsISO(thisYm, -1);
+		const selectedWeek = deps.week ?? mondayOfISO(todayKey);
+		void studentQueryClient.prefetchQuery(studentMeQueryOptions());
+		void studentQueryClient.prefetchQuery(historyMonthQueryOptions(thisYm));
+		void studentQueryClient.prefetchQuery(historyMonthQueryOptions(prevYm));
+		void studentQueryClient.prefetchQuery(
+			historyWeekQueryOptions(selectedWeek),
+		);
+		void studentQueryClient.prefetchQuery(
+			historyListQueryOptions({
+				skill: deps.skill as HistorySkill | undefined,
+				page: deps.page ?? 1,
+			}),
+		);
 	},
 	component: HistoryPage,
 });

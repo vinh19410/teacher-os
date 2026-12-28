@@ -71,7 +71,6 @@ export function studentPlacementSubmissionQueryOptions(studentId: string) {
 		queryKey: studentPlacementSubmissionQueryKey(studentId),
 		queryFn: ({ signal }) =>
 			fetchStudentPlacementSubmission(studentId, undefined, signal),
-		staleTime: 0,
 	});
 }
 

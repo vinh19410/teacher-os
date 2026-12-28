@@ -6,14 +6,20 @@ import Loader from "@/components/loader";
 import { ClassCard } from "@/components/overview/class-card";
 import { OverviewEmptyState } from "@/components/overview/empty-state";
 import { StudentErrorView } from "@/components/overview/student-error-view";
-import { isHttpError } from "@/lib/query-client";
+import { isHttpError, studentQueryClient } from "@/lib/query-client";
 import {
 	resolveAcceptEnrollmentErrorMessage,
+	studentMeQueryOptions,
+	studentOverviewQueryOptions,
 	useAcceptClassEnrollment,
 	useStudentOverview,
 } from "@/lib/repos/student";
 
 export const Route = createFileRoute("/_auth/classes/")({
+	loader: () => {
+		void studentQueryClient.prefetchQuery(studentMeQueryOptions());
+		void studentQueryClient.prefetchQuery(studentOverviewQueryOptions());
+	},
 	component: StudentClassesPage,
 });
 

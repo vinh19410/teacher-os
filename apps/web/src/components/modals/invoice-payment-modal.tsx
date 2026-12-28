@@ -6,11 +6,14 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { SectionTitle } from "@/components/ui/section-label";
+import { isHttpError } from "@/lib/kernel-load-state";
 import { isNetworkError, NETWORK_ERROR_MESSAGE } from "@/lib/network-error";
+import { reauth } from "@/lib/reauth";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
 import { remindersBaseQueryKey } from "@/lib/repos/dashboard-reminders";
 import {
-	fetchUnmatchedTransactions,
+	assignTransaction,
+	billingTimelineAllQueryKey,
 	ignoreTransaction,
 	invoicePaymentQueryKey,
 	invoicePaymentQueryOptions,
@@ -20,6 +23,7 @@ import {
 	rotatePayToken,
 	shouldPollPayment,
 	unmatchedTransactionsQueryKey,
+	unmatchedTransactionsQueryOptions,
 } from "@/lib/repos/payments";
 import { isWriteLockedError } from "@/lib/write-lock";
 
@@ -95,6 +99,9 @@ export function usePaidAmountWatch(
 		if (invoiceId === null) return;
 		void queryClient.invalidateQueries({
 			queryKey: invoiceTransactionsQueryKey(invoiceId),
+		});
+		void queryClient.invalidateQueries({
+			queryKey: billingTimelineAllQueryKey,
 		});
 		void queryClient.invalidateQueries({ queryKey: ["kernel"], exact: true });
 		void queryClient.invalidateQueries({ queryKey: remindersBaseQueryKey });
@@ -285,10 +292,7 @@ export function UnmatchedTransactions({
 }) {
 	const baseUrl = getApiBaseUrl();
 	const queryClient = useQueryClient();
-	const unmatched = useQuery({
-		queryKey: unmatchedTransactionsQueryKey,
-		queryFn: () => fetchUnmatchedTransactions(baseUrl),
-	});
+	const unmatched = useQuery(unmatchedTransactionsQueryOptions(baseUrl));
 	const [targets, setTargets] = useState<Record<string, string>>({});
 	const [busyId, setBusyId] = useState<string | null>(null);
 	const [reconcile, setReconcile] = useState<
@@ -302,6 +306,9 @@ export function UnmatchedTransactions({
 	const invalidate = () => {
 		void queryClient.invalidateQueries({
 			queryKey: unmatchedTransactionsQueryKey,
+		});
+		void queryClient.invalidateQueries({
+			queryKey: billingTimelineAllQueryKey,
 		});
 		void queryClient.invalidateQueries({ queryKey: ["kernel"], exact: true });
 		void queryClient.invalidateQueries({ queryKey: remindersBaseQueryKey });
@@ -317,6 +324,10 @@ export function UnmatchedTransactions({
 				unmatched: result.unmatched,
 			});
 		} catch (err) {
+			if (isHttpError(err) && err.status === 401) {
+				reauth();
+				return;
+			}
 			const code = err instanceof Error ? err.message : "";
 			if (code === "RECONCILE_COOLDOWN") {
 				setReconcile({ kind: "cooldown" });
@@ -436,18 +447,13 @@ export function UnmatchedTransactions({
 													const invoiceId = targets[tx.id];
 													if (!invoiceId) return;
 													setBusyId(tx.id);
-													void fetch(
-														`${baseUrl}/api/payment-transactions/${tx.id}/assign`,
-														{
-															method: "POST",
-															headers: {
-																"Content-Type": "application/json",
-															},
-															credentials: "include",
-															body: JSON.stringify({ invoiceId }),
-														},
-													)
+													void assignTransaction(tx.id, invoiceId, baseUrl)
 														.then(() => invalidate())
+														.catch((err) => {
+															if (isHttpError(err) && err.status === 401) {
+																reauth();
+															}
+														})
 														.finally(() => setBusyId(null));
 												}}
 											>
@@ -464,7 +470,12 @@ export function UnmatchedTransactions({
 															setBusyId(null);
 															invalidate();
 														},
-														() => setBusyId(null),
+														(err) => {
+															setBusyId(null);
+															if (isHttpError(err) && err.status === 401) {
+																reauth();
+															}
+														},
 													);
 												}}
 											>

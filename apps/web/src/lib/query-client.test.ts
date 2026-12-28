@@ -14,6 +14,7 @@ vi.mock("@/lib/auth-client", () => ({
 
 import { createKernelQueryClient } from "@/lib/query-client";
 import { resetReauthForTests } from "@/lib/reauth";
+import { kernelQueryOptions } from "@/lib/repos/kernel";
 
 afterEach(() => {
 	resetReauthForTests();
@@ -22,15 +23,18 @@ afterEach(() => {
 });
 
 describe("createKernelQueryClient", () => {
-	test("defaults pin the fail-safe policy: no retry, no background refetch, never paused", () => {
+	test("defaults pin 60s staleTime, no retry, no background refetch, never paused, while kernelQueryOptions pins Infinity", () => {
 		const defaults = createKernelQueryClient().getDefaultOptions().queries;
 		expect(defaults?.retry).toBe(false);
-		expect(defaults?.staleTime).toBe(Number.POSITIVE_INFINITY);
+		expect(defaults?.staleTime).toBe(60_000);
 		expect(defaults?.refetchOnWindowFocus).toBe(false);
 		expect(defaults?.refetchOnReconnect).toBe(false);
 		// A paused query would make refetchQueries resolve without fetching —
 		// the bus would report a fake "refreshed" while offline.
 		expect(defaults?.networkMode).toBe("offlineFirst");
+		expect(kernelQueryOptions("http://localhost:8000").staleTime).toBe(
+			Number.POSITIVE_INFINITY,
+		);
 	});
 
 	test("a write made offline fails at once and is never sent on reconnect", async () => {

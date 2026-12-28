@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { type ChangeEvent, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
+import { isHttpError, reauth } from "@/lib/query-client";
 import {
 	ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
 	type AdminLibraryExerciseImageResult,
@@ -155,6 +156,10 @@ export function ExerciseReadingImagePanel({
 				true,
 			);
 		} catch (error) {
+			if (isHttpError(error) && error.status === 401) {
+				reauth();
+				return;
+			}
 			const msg = libraryErrorMessage(error);
 			setOpError(msg);
 			toast.error(msg);
@@ -173,6 +178,10 @@ export function ExerciseReadingImagePanel({
 			const res = await uploadAdminLibraryExerciseImage(exercise.id, file);
 			applySuccess(res, "Đã tải ảnh minh hoạ lên", false);
 		} catch (error) {
+			if (isHttpError(error) && error.status === 401) {
+				reauth();
+				return;
+			}
 			const msg = libraryErrorMessage(error);
 			setOpError(msg);
 			toast.error(msg);
@@ -192,6 +201,10 @@ export function ExerciseReadingImagePanel({
 			);
 			applySuccess(res, "Đã cập nhật ảnh minh hoạ", false);
 		} catch (error) {
+			if (isHttpError(error) && error.status === 401) {
+				reauth();
+				return;
+			}
 			const msg = libraryErrorMessage(error);
 			setOpError(msg);
 			toast.error(msg);
@@ -208,6 +221,10 @@ export function ExerciseReadingImagePanel({
 			const res = await patchAdminLibraryExerciseImage(exercise.id, "");
 			applySuccess(res, "Đã xoá ảnh minh hoạ", false);
 		} catch (error) {
+			if (isHttpError(error) && error.status === 401) {
+				reauth();
+				return;
+			}
 			const msg = libraryErrorMessage(error);
 			setOpError(msg);
 			toast.error(msg);

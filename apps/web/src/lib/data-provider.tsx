@@ -35,6 +35,7 @@ import {
 	createKernelCommandBus,
 	isSideQueryExemptAction,
 	isSnapshotShape,
+	isVocabProgressAffectingAction,
 	type KernelCommandBus,
 	type KernelCommandResult,
 	type KernelCommandRunOptions,
@@ -45,8 +46,15 @@ import {
 	postKernelCommand,
 } from "./repos/kernel";
 import { sessionMaterialsAllQueryKey } from "./repos/materials";
+import { billingTimelineAllQueryKey } from "./repos/payments";
+import { studentPlacementAllQueryKey } from "./repos/student-placement";
 import { classStudyPacksAllQueryKey } from "./repos/study-pack";
 import { splitSyllabi } from "./repos/syllabus";
+import {
+	vocabDeckWordsAllQueryKey,
+	vocabDeckWordsQueryKey,
+} from "./repos/vocab-deck-words";
+import { vocabProgressBaseQueryKey } from "./repos/vocab-progress";
 import {
 	isRoleBlocked,
 	markRoleBlocked,
@@ -167,7 +175,46 @@ export function DataProvider({
 				queryClient.invalidateQueries({
 					queryKey: gradingQueueQueryKey,
 				}),
+				queryClient.invalidateQueries({
+					queryKey: vocabProgressBaseQueryKey,
+				}),
+				queryClient.invalidateQueries({
+					queryKey: billingTimelineAllQueryKey,
+				}),
+				queryClient.invalidateQueries({
+					queryKey: studentPlacementAllQueryKey,
+				}),
 			]);
+
+		const invalidateAfterKernelWrite = async (action?: KernelAction) => {
+			if (!isSideQueryExemptAction(action)) {
+				await invalidateSideQueries();
+				return;
+			}
+			const tasks: Promise<unknown>[] = [];
+			if (isVocabProgressAffectingAction(action)) {
+				tasks.push(
+					queryClient.invalidateQueries({
+						queryKey: vocabProgressBaseQueryKey,
+					}),
+				);
+			}
+			if (action?.type === "delete-vocab-deck") {
+				queryClient.removeQueries({
+					queryKey: vocabDeckWordsQueryKey(action.deckId),
+				});
+			} else if (action?.type === "delete-vocab-decks-bulk") {
+				tasks.push(
+					queryClient.invalidateQueries({
+						queryKey: vocabDeckWordsAllQueryKey,
+						refetchType: "none",
+					}),
+				);
+			}
+			if (tasks.length > 0) {
+				await Promise.all(tasks);
+			}
+		};
 
 		busRef.current ??= createKernelCommandBus({
 			postCommand: (kernelAction) => postKernelCommand(baseUrl, kernelAction),
@@ -178,9 +225,7 @@ export function DataProvider({
 				const next = applyKernelWritePatch(current, patch);
 				if (!next) return false;
 				queryClient.setQueryData<KernelSnapshot>(kernelQueryKey, next);
-				if (!isSideQueryExemptAction(action)) {
-					await invalidateSideQueries();
-				}
+				await invalidateAfterKernelWrite(action);
 				return true;
 			},
 			// Post-write refresh runs through the shared ['kernel'] query:
@@ -193,10 +238,8 @@ export function DataProvider({
 					{ throwOnError: true },
 				);
 				// Invalidate cached daily & overdue attendance, reminders, materials,
-				// study packs, and the grading queue when the write can affect class/lesson/student state (#960).
-				if (!isSideQueryExemptAction(action)) {
-					await invalidateSideQueries();
-				}
+				// study packs, grading queue, vocab progress, billing timeline & placement (#960, #1235).
+				await invalidateAfterKernelWrite(action);
 			},
 			onSnapshotOutdated: setDataOutdated,
 			// A dead session mid-write/mid-refresh bounces to login (phase-4);

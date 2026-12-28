@@ -1,3 +1,4 @@
+import { queryOptions } from "@tanstack/react-query";
 import {
 	type CreditWallet,
 	creditWalletSchema,
@@ -15,7 +16,29 @@ import {
 	examImportLookupResponseSchema,
 	examImportPublishResponseSchema,
 } from "@teacher-os/api/contracts";
+import { HttpError } from "@/lib/kernel-load-state";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
+
+export const EXAM_IMPORT_JOB_STALE_TIME_MS = 60_000;
+
+export const examImportJobQueryKey = (jobId: string) =>
+	["exam-import-job", jobId] as const;
+
+export class ExamImportJobNotFoundError extends HttpError {
+	readonly kind = "job_not_found" as const;
+	constructor() {
+		super(404, "Exam import job not found", { code: "JOB_NOT_FOUND" });
+		this.name = "ExamImportJobNotFoundError";
+	}
+}
+
+export class ExamImportUnexpectedError extends HttpError {
+	readonly kind = "unexpected" as const;
+	constructor(status: number, message?: string) {
+		super(status, message ?? `Exam import request failed: ${status}`);
+		this.name = "ExamImportUnexpectedError";
+	}
+}
 
 /**
  * Repos của luồng Nhập đề bằng AI (TOS-24, phase-03): POST raw-body file,
@@ -142,7 +165,7 @@ async function toCreateError(res: Response): Promise<ExamImportCreateError> {
 		// trung thực (kongming plan-gate #473).
 		return { kind: "hard_failed", jobId: data?.jobId ?? null };
 	}
-	return { kind: "unexpected", status: res.status };
+	return new ExamImportUnexpectedError(res.status);
 }
 
 /** TOS-25: `GET /api/exam-imports/lookup?fingerprint=` — `duplicate | null`.
@@ -157,7 +180,12 @@ export async function lookupExamImportByFingerprint(
 		`${baseUrl}/api/exam-imports/lookup?fingerprint=${encodeURIComponent(fingerprint)}`,
 		{ credentials: "include", signal },
 	);
-	if (!res.ok) throw new Error(`Failed to lookup exam import: ${res.status}`);
+	if (!res.ok) {
+		throw new HttpError(
+			res.status,
+			`Failed to lookup exam import: ${res.status}`,
+		);
+	}
 	return examImportLookupResponseSchema.parse(await res.json()).duplicate;
 }
 
@@ -172,11 +200,27 @@ export async function fetchExamImportJob(
 		signal,
 	});
 	if (res.status === 404) {
-		throw { kind: "job_not_found" } satisfies ExamImportCreateError;
+		throw new ExamImportJobNotFoundError();
 	}
-	if (!res.ok)
-		throw new Error(`Failed to fetch exam import job: ${res.status}`);
+	if (!res.ok) {
+		throw new HttpError(
+			res.status,
+			`Failed to fetch exam import job: ${res.status}`,
+		);
+	}
 	return examImportJobSchema.parse(await res.json());
+}
+
+export function examImportJobQueryOptions(
+	jobId: string,
+	baseUrl: string = getApiBaseUrl(),
+) {
+	return queryOptions({
+		queryKey: examImportJobQueryKey(jobId),
+		queryFn: ({ signal }) => fetchExamImportJob(jobId, baseUrl, signal),
+		staleTime: EXAM_IMPORT_JOB_STALE_TIME_MS,
+		enabled: jobId.length > 0,
+	});
 }
 
 /**
@@ -192,8 +236,12 @@ export async function fetchExamImportFileUrl(
 		credentials: "include",
 		signal,
 	});
-	if (!res.ok)
-		throw new Error(`Failed to fetch exam import file: ${res.status}`);
+	if (!res.ok) {
+		throw new HttpError(
+			res.status,
+			`Failed to fetch exam import file: ${res.status}`,
+		);
+	}
 	const blob = await res.blob();
 	return URL.createObjectURL(blob);
 }
@@ -227,7 +275,12 @@ export async function fetchCreditWallet(
 		credentials: "include",
 		signal,
 	});
-	if (!res.ok) throw new Error(`Failed to fetch credit wallet: ${res.status}`);
+	if (!res.ok) {
+		throw new HttpError(
+			res.status,
+			`Failed to fetch credit wallet: ${res.status}`,
+		);
+	}
 	return creditWalletSchema.parse(await res.json());
 }
 
@@ -274,7 +327,10 @@ export async function saveExamImportDraft(input: {
 		signal: input.signal,
 	});
 	if (res.ok) return examImportJobSchema.parse(await res.json());
-	throw new Error(`Failed to save exam import draft: ${res.status}`);
+	throw new HttpError(
+		res.status,
+		`Failed to save exam import draft: ${res.status}`,
+	);
 }
 
 /**
@@ -343,5 +399,5 @@ async function toPublishError(res: Response): Promise<ExamImportPublishError> {
 					: undefined,
 		};
 	}
-	return { kind: "unexpected", status: res.status };
+	return new ExamImportUnexpectedError(res.status);
 }

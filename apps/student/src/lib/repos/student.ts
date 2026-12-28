@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+	keepPreviousData,
+	queryOptions,
+	useMutation,
+	useQuery,
+	useQueryClient,
+} from "@tanstack/react-query";
 import {
 	ACCOUNT_ERROR_CODES,
 	CLASS_ERROR_CODES,
@@ -45,6 +51,7 @@ import type {
 	StudentLessonMaterialListResponse,
 	StudentLessonMaterialView,
 } from "@teacher-os/api/material-contracts";
+import { mondayOfISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { env } from "@teacher-os/env/web";
 import { isPreviewableContentType } from "@teacher-os/ui/components/document-preview/inline-document-preview";
 import { useSyncExternalStore } from "react";
@@ -425,12 +432,22 @@ export async function fetchStudentOrgs(): Promise<StudentOrgItem[]> {
 	return (await res.json()) as StudentOrgItem[];
 }
 
-export function useStudentMe() {
-	return useQuery({
-		queryKey: ["student", "me"],
+export const STUDENT_HISTORY_CURRENT_STALE_MS = 30_000;
+export const STUDENT_HISTORY_PAST_STALE_MS = 10 * 60_000;
+export const STUDENT_INBOX_STALE_MS = 30_000;
+export const STUDENT_INBOX_POLL_MS = 60_000;
+export const STUDENT_BELL_REFETCH_MIN_AGE_MS = 5_000;
+
+export function studentMeQueryOptions() {
+	return queryOptions({
+		queryKey: ["student", "me"] as const,
 		queryFn: fetchStudentMe,
 		staleTime: 60_000,
 	});
+}
+
+export function useStudentMe() {
+	return useQuery(studentMeQueryOptions());
 }
 
 export interface UseStudentOverviewOptions {
@@ -439,13 +456,19 @@ export interface UseStudentOverviewOptions {
 	staleTime?: number;
 }
 
-export function useStudentOverview(options?: UseStudentOverviewOptions) {
-	return useQuery({
-		queryKey: ["student", "overview"],
+export function studentOverviewQueryOptions(
+	options?: UseStudentOverviewOptions,
+) {
+	return queryOptions({
+		queryKey: ["student", "overview"] as const,
 		queryFn: fetchStudentOverview,
 		staleTime: 60_000,
 		...options,
 	});
+}
+
+export function useStudentOverview(options?: UseStudentOverviewOptions) {
+	return useQuery(studentOverviewQueryOptions(options));
 }
 
 export interface UseStudentScheduleOptions {
@@ -456,28 +479,41 @@ export interface UseStudentScheduleOptions {
 	orgIdOverride?: string | null;
 }
 
+export function studentScheduleQueryOptions(
+	scopedOrgId: string | null,
+	options?: Omit<UseStudentScheduleOptions, "orgIdOverride">,
+) {
+	return queryOptions({
+		queryKey: ["student", "schedule", scopedOrgId] as const,
+		queryFn: () => fetchStudentSchedule(scopedOrgId),
+		staleTime: 60_000,
+		...options,
+	});
+}
+
 export function useStudentSchedule(options?: UseStudentScheduleOptions) {
 	const activeOrgId = useSyncExternalStore(
 		subscribeActiveStudentOrg,
 		getActiveStudentOrgId,
 		getActiveStudentOrgId,
 	);
-	const { orgIdOverride, ...queryOptions } = options ?? {};
+	const { orgIdOverride, ...restOptions } = options ?? {};
 	const scopedOrgId = orgIdOverride !== undefined ? orgIdOverride : activeOrgId;
-	return useQuery({
-		queryKey: ["student", "schedule", scopedOrgId],
-		queryFn: () => fetchStudentSchedule(scopedOrgId),
+	return useQuery(studentScheduleQueryOptions(scopedOrgId, restOptions));
+}
+
+export function studentClassDetailQueryOptions(classId: string) {
+	return queryOptions({
+		queryKey: ["student", "class", classId] as const,
+		queryFn: () => fetchStudentClassDetail(classId),
 		staleTime: 60_000,
-		...queryOptions,
 	});
 }
 
 export function useStudentClassDetail(classId: string, enabled = true) {
 	return useQuery({
-		queryKey: ["student", "class", classId],
-		queryFn: () => fetchStudentClassDetail(classId),
+		...studentClassDetailQueryOptions(classId),
 		enabled,
-		staleTime: 60_000,
 	});
 }
 
@@ -853,12 +889,20 @@ export async function fetchHistoryMonth(
 	);
 }
 
-export function useHistoryMonth(ym: string) {
-	return useQuery({
+export function historyMonthQueryOptions(ym: string) {
+	const currentYm = vietnamTodayISO().slice(0, 7);
+	return queryOptions({
 		queryKey: ["student", "history", "month", ym] as const,
 		queryFn: () => fetchHistoryMonth(ym),
-		staleTime: 30_000,
+		staleTime:
+			ym < currentYm
+				? STUDENT_HISTORY_PAST_STALE_MS
+				: STUDENT_HISTORY_CURRENT_STALE_MS,
 	});
+}
+
+export function useHistoryMonth(ym: string) {
+	return useQuery(historyMonthQueryOptions(ym));
 }
 
 /** GET /api/student/history/week?monday= — bảng tuần theo kỹ năng. */
@@ -871,12 +915,21 @@ export async function fetchHistoryWeek(
 	);
 }
 
-export function useHistoryWeek(monday: string) {
-	return useQuery({
+export function historyWeekQueryOptions(monday: string) {
+	const currentMonday = mondayOfISO(vietnamTodayISO());
+	const isPastWeek = mondayOfISO(monday) < currentMonday;
+	return queryOptions({
 		queryKey: ["student", "history", "week", monday] as const,
 		queryFn: () => fetchHistoryWeek(monday),
-		staleTime: 30_000,
+		staleTime: isPastWeek
+			? STUDENT_HISTORY_PAST_STALE_MS
+			: STUDENT_HISTORY_CURRENT_STALE_MS,
+		placeholderData: keepPreviousData,
 	});
+}
+
+export function useHistoryWeek(monday: string) {
+	return useQuery(historyWeekQueryOptions(monday));
 }
 
 /** GET /api/student/history?skill=&page= — danh sách chi tiết phân trang.
@@ -896,11 +949,11 @@ export async function fetchHistoryList(filters: {
 	);
 }
 
-export function useHistoryList(
-	filters: { skill?: HistorySkill; page?: number },
-	enabled = true,
-) {
-	return useQuery({
+export function historyListQueryOptions(filters: {
+	skill?: HistorySkill;
+	page?: number;
+}) {
+	return queryOptions({
 		queryKey: [
 			"student",
 			"history",
@@ -909,8 +962,18 @@ export function useHistoryList(
 			filters.page ?? 1,
 		] as const,
 		queryFn: () => fetchHistoryList(filters),
+		staleTime: STUDENT_HISTORY_CURRENT_STALE_MS,
+		placeholderData: keepPreviousData,
+	});
+}
+
+export function useHistoryList(
+	filters: { skill?: HistorySkill; page?: number },
+	enabled = true,
+) {
+	return useQuery({
+		...historyListQueryOptions(filters),
 		enabled,
-		staleTime: 30_000,
 	});
 }
 
@@ -918,8 +981,9 @@ export function useStudentNotifications() {
 	return useQuery({
 		queryKey: ["student", "notifications"],
 		queryFn: fetchStudentNotifications,
-		staleTime: 10_000,
-		refetchInterval: 15_000,
+		staleTime: STUDENT_INBOX_STALE_MS,
+		refetchInterval: STUDENT_INBOX_POLL_MS,
+		refetchIntervalInBackground: false,
 	});
 }
 
@@ -952,8 +1016,9 @@ export function useStudentInbox() {
 	return useQuery({
 		queryKey: ["student", "inbox"],
 		queryFn: fetchStudentInbox,
-		staleTime: 10_000,
-		refetchInterval: 15_000,
+		staleTime: STUDENT_INBOX_STALE_MS,
+		refetchInterval: STUDENT_INBOX_POLL_MS,
+		refetchIntervalInBackground: false,
 	});
 }
 
@@ -1105,12 +1170,16 @@ export async function fetchStudentInvoices(): Promise<StudentInvoiceItem[]> {
 	return (await res.json()) as StudentInvoiceItem[];
 }
 
-export function useStudentInvoices() {
-	return useQuery({
-		queryKey: ["student", "invoices"],
+export function studentInvoicesQueryOptions() {
+	return queryOptions({
+		queryKey: ["student", "invoices"] as const,
 		queryFn: fetchStudentInvoices,
 		staleTime: 30_000,
 	});
+}
+
+export function useStudentInvoices() {
+	return useQuery(studentInvoicesQueryOptions());
 }
 
 export async function fetchStudentInvoicePayment(

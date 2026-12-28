@@ -1,3 +1,4 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
 	type CreditWallet,
@@ -25,12 +26,15 @@ import { PageHead } from "@/components/ui/page-head";
 import { Progress } from "@/components/ui/progress";
 import { Tabs } from "@/components/ui/tabs";
 import { sha256Hex } from "@/lib/file-fingerprint";
+import { isHttpError } from "@/lib/kernel-load-state";
+import { reauth } from "@/lib/reauth";
 import {
 	createExamImport,
 	type ExamImportCreateError,
 	type ExamImportPublishError,
+	examImportJobQueryKey,
+	examImportJobQueryOptions,
 	fetchCreditWallet,
-	fetchExamImportJob,
 	lookupExamImportByFingerprint,
 	publishExamImport,
 	retryExamImport,
@@ -76,7 +80,9 @@ export function ExamImportScreen({
 	onRefreshKernel?: () => Promise<boolean>;
 }) {
 	const navigate = useNavigate();
+	const queryClient = useQueryClient();
 	const [state, setState] = useState<ScreenState>({ phase: "idle" });
+	const jobQuery = useQuery(examImportJobQueryOptions(jobId ?? ""));
 	const [wallet, setWallet] = useState<CreditWallet | null>(null);
 	// TOS-25: bản ghi trùng đang hiển thị banner (từ lookup hoặc nhánh POST).
 	const [duplicate, setDuplicate] = useState<ExamImportDuplicate | null>(null);
@@ -103,11 +109,9 @@ export function ExamImportScreen({
 		refreshWallet();
 	}, [refreshWallet]);
 
-	// Mở lại job từ URL: load job + đẩy máy trạng thái sang done; quay về
-	// URL không có `?job=` (Back/SPA nav) thì reset về idle để hiện dropzone.
+	// Đổi ?job= hoặc unmount → huỷ luồng hash/lookup/upload đang bay và reset state cục bộ.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset transient upload/edit state whenever URL jobId changes
 	useEffect(() => {
-		// Đổi ?job= hoặc unmount → huỷ luồng hash/lookup/upload đang bay để
-		// không ghi đè state sau khi điều hướng.
 		abortRef.current?.abort();
 		abortRef.current = null;
 		setChecking(false);
@@ -116,20 +120,8 @@ export function ExamImportScreen({
 		setPublishError(null);
 		setSavingDraft(false);
 		setPublishing(false);
-		if (!jobId) {
-			setState({ phase: "idle" });
-			return;
-		}
-		let cancelled = false;
-		fetchExamImportJob(jobId)
-			.then((jobDto) => {
-				if (!cancelled) setState({ phase: "done", job: jobDto });
-			})
-			.catch(() => {
-				if (!cancelled) setState({ phase: "idle" });
-			});
+		setState({ phase: "idle" });
 		return () => {
-			cancelled = true;
 			abortRef.current?.abort();
 		};
 	}, [jobId]);
@@ -152,6 +144,10 @@ export function ExamImportScreen({
 					setDuplicate(result.duplicate);
 					return;
 				}
+				queryClient.setQueryData(
+					examImportJobQueryKey(result.job.id),
+					result.job,
+				);
 				setState({ phase: "done", job: result.job });
 				// Job xong → server đã hoàn/giữ credit; refresh badge số dư.
 				refreshWallet();
@@ -163,6 +159,10 @@ export function ExamImportScreen({
 				});
 			} catch (err) {
 				if (signal.aborted) return;
+				if (isHttpError(err) && err.status === 401) {
+					reauth();
+					return;
+				}
 				setState({
 					phase: "error",
 					error:
@@ -174,13 +174,14 @@ export function ExamImportScreen({
 				refreshWallet();
 			}
 		},
-		[navigate, refreshWallet],
+		[navigate, queryClient, refreshWallet],
 	);
 	const handleRetry = useCallback(
 		async (targetJobId: string) => {
 			setRetrying(true);
 			try {
 				const created = await retryExamImport(targetJobId);
+				queryClient.setQueryData(examImportJobQueryKey(created.id), created);
 				setState({ phase: "done", job: created });
 				refreshWallet();
 				void navigate({
@@ -189,6 +190,10 @@ export function ExamImportScreen({
 					replace: true,
 				});
 			} catch (err) {
+				if (isHttpError(err) && err.status === 401) {
+					reauth();
+					return;
+				}
 				setState({
 					phase: "error",
 					error:
@@ -201,7 +206,7 @@ export function ExamImportScreen({
 				setRetrying(false);
 			}
 		},
-		[navigate, refreshWallet],
+		[navigate, queryClient, refreshWallet],
 	);
 
 	// TOS-25 (plan D1): dedupe client là best-effort **fail-open** — hash lỗi
@@ -237,8 +242,12 @@ export function ExamImportScreen({
 					setDuplicate(hit);
 					return;
 				}
-			} catch {
+			} catch (err) {
 				if (signal.aborted) return;
+				if (isHttpError(err) && err.status === 401) {
+					reauth();
+					return;
+				}
 				// Lookup là tối ưu UX — lỗi bỏ qua, vẫn upload bình thường.
 			} finally {
 				if (!signal.aborted) setChecking(false);
@@ -248,7 +257,14 @@ export function ExamImportScreen({
 		[submitUpload],
 	);
 
-	const job = state.phase === "done" ? state.job : null;
+	const job =
+		state.phase === "uploading" || state.phase === "error"
+			? null
+			: state.phase === "done"
+				? state.job
+				: jobId
+					? (jobQuery.data ?? null)
+					: null;
 	const failedView: {
 		jobId: string | null;
 		reason: ExamImportFailReason | null;
@@ -275,15 +291,20 @@ export function ExamImportScreen({
 			setPublishError(null);
 			try {
 				const updated = await saveExamImportDraft({ jobId: job.id, draft });
+				queryClient.setQueryData(examImportJobQueryKey(updated.id), updated);
 				setState({ phase: "done", job: updated });
 				setStatusMessage("Đã lưu bản nháp (0 Credit).");
-			} catch {
+			} catch (err) {
+				if (isHttpError(err) && err.status === 401) {
+					reauth();
+					return;
+				}
 				setPublishError("Không thể lưu bản nháp. Vui lòng thử lại.");
 			} finally {
 				setSavingDraft(false);
 			}
 		},
-		[job],
+		[job, queryClient],
 	);
 
 	const handlePublish = useCallback(
@@ -312,6 +333,10 @@ export function ExamImportScreen({
 					params: { id: result.testId },
 				});
 			} catch (err) {
+				if (isHttpError(err) && err.status === 401) {
+					reauth();
+					return;
+				}
 				const kind =
 					typeof err === "object" && err !== null && "kind" in err
 						? (err as ExamImportPublishError).kind
@@ -397,13 +422,7 @@ export function ExamImportScreen({
 						// trước lỗi mạng tạm thời rồi người dùng thả lại đúng tệp
 						// đó), useEffect([jobId]) không chạy lại — chủ động nạp lại.
 						if (jobId === targetJobId) {
-							fetchExamImportJob(targetJobId)
-								.then((jobDto) => {
-									setState({ phase: "done", job: jobDto });
-								})
-								.catch(() => {
-									setState({ phase: "idle" });
-								});
+							void jobQuery.refetch();
 						}
 					}}
 				/>
