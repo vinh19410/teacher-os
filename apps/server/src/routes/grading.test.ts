@@ -12,6 +12,7 @@ import {
 	gradingQueueV2ResponseSchema,
 	studentOverviewSchema,
 	TRIAL_CREDITS,
+	teacherAutoSubmissionSchema,
 } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
 import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
@@ -5562,5 +5563,219 @@ describe("loadGradingQueue on drizzle-orm/d1 batch adapter", () => {
 		expect(commV2Res.status).toBe(200);
 		const commV2 = (await commV2Res.json()) as Record<string, unknown>;
 		expect(commV2.classType).toBe("communication");
+	});
+});
+
+describe("Teacher auto-submission review v2 — multi-part practice option banks (#1350)", () => {
+	test("returns per-part groups for frozen snapshot and legacy null snapshot, and omits drifted live groups", async () => {
+		const client = createClient({ url: "file::memory:" });
+		const db = drizzle(client, { schema });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
+		const libsql = db as unknown as Db;
+
+		await libsql
+			.insert(schema.organization)
+			.values({ id: "org-gmp", name: "Grading MP" });
+		await libsql.insert(schema.user).values({
+			id: "t-gmp",
+			name: "Cô Lan",
+			email: "lan.gmp@test.local",
+			role: "teacher",
+		});
+		await libsql.insert(schema.membership).values({
+			id: "mem-gmp",
+			orgId: "org-gmp",
+			userId: "t-gmp",
+			role: "teacher",
+		});
+		await libsql.insert(schema.student).values({
+			id: "s-gmp",
+			orgId: "org-gmp",
+			name: "Hoa",
+			email: "hoa.gmp@test.local",
+		});
+		await libsql.insert(schema.assignmentPrompt).values([
+			{
+				id: "gmp-p1",
+				orgId: "org-gmp",
+				task: "task1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "P1",
+				prompt: "",
+				questions: JSON.stringify([
+					{ stem: "S1", opts: null, answer: "TRUE", alts: "", type: "tfng" },
+				]),
+				optionBank: "[]",
+				groups: "[]",
+				status: "ready",
+			},
+			{
+				id: "gmp-p2",
+				orgId: "org-gmp",
+				task: "task1",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "P2",
+				prompt: "",
+				questions: JSON.stringify([
+					{
+						stem: "Para A",
+						opts: null,
+						answer: "i",
+						alts: "",
+						type: "headings",
+					},
+				]),
+				optionBank: JSON.stringify(["Heading One", "Heading Two"]),
+				groups: "[]",
+				status: "ready",
+			},
+		]);
+		await libsql.insert(schema.assignmentTest).values({
+			id: "t-gmp",
+			orgId: "org-gmp",
+			title: "Multi-Part Reading",
+			skill: "reading",
+			status: "ready",
+		});
+		await libsql.insert(schema.assignmentTestPart).values([
+			{
+				id: "atp-gmp-1",
+				testId: "t-gmp",
+				promptId: "gmp-p1",
+				part: "p1",
+				position: 0,
+			},
+			{
+				id: "atp-gmp-2",
+				testId: "t-gmp",
+				promptId: "gmp-p2",
+				part: "p2",
+				position: 1,
+			},
+		]);
+
+		const qs = JSON.stringify([
+			{ stem: "S1", opts: null, answer: "TRUE", alts: "", type: "tfng" },
+			{ stem: "Para A", opts: null, answer: "i", alts: "", type: "headings" },
+		]);
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-gmp-snap",
+				orgId: "org-gmp",
+				assignmentId: null,
+				studentId: "s-gmp",
+				testId: "t-gmp",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: qs,
+				optionBankSnapshot: JSON.stringify({
+					optionBank: [],
+					groups: [
+						{
+							id: "part-1",
+							type: "tfng",
+							startIndex: 0,
+							count: 1,
+							optionBank: [],
+						},
+						{
+							id: "part-2",
+							type: "headings",
+							startIndex: 1,
+							count: 1,
+							optionBank: ["Frozen Heading 1", "Frozen Heading 2"],
+						},
+					],
+				}),
+				answers: JSON.stringify({ 0: "TRUE", 1: "i" }),
+				correctCount: 2,
+				submittedAt: new Date("2026-11-01T00:00:00Z"),
+			},
+			{
+				id: "att-gmp-legacy",
+				orgId: "org-gmp",
+				assignmentId: null,
+				studentId: "s-gmp",
+				testId: "t-gmp",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: qs,
+				optionBankSnapshot: null,
+				answers: JSON.stringify({ 0: "TRUE", 1: "i" }),
+				correctCount: 2,
+				submittedAt: new Date("2026-11-01T01:00:00Z"),
+			},
+			{
+				id: "att-gmp-drifted",
+				orgId: "org-gmp",
+				assignmentId: null,
+				studentId: "s-gmp",
+				testId: "t-gmp",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Only Q1",
+						opts: null,
+						answer: "TRUE",
+						alts: "",
+						type: "tfng",
+					},
+				]),
+				optionBankSnapshot: null,
+				answers: JSON.stringify({ 0: "TRUE" }),
+				correctCount: 1,
+				submittedAt: new Date("2026-11-01T02:00:00Z"),
+			},
+		]);
+
+		const testApp = buildApp({
+			getDb: () => libsql,
+			corsOrigin: CORS_ORIGINS,
+			getSessionUser: async (headers) =>
+				headers.get("x-test-user") === "t-gmp"
+					? { userId: "t-gmp", userName: "Cô Lan", role: "teacher" }
+					: null,
+			authHandler: () => new Response("auth OK"),
+		});
+		const headers = { "x-test-user": "t-gmp" };
+
+		const snapRes = await testApp.request("/api/grading/att-gmp-snap?v=2", {
+			headers,
+		});
+		expect(snapRes.status).toBe(200);
+		const snapBody = teacherAutoSubmissionSchema.parse(await snapRes.json());
+		expect(snapBody.groups?.[1]?.optionBank).toEqual([
+			"Frozen Heading 1",
+			"Frozen Heading 2",
+		]);
+
+		const legacyRes = await testApp.request("/api/grading/att-gmp-legacy?v=2", {
+			headers,
+		});
+		expect(legacyRes.status).toBe(200);
+		const legacyBody = teacherAutoSubmissionSchema.parse(
+			await legacyRes.json(),
+		);
+		expect(legacyBody.groups?.[1]?.optionBank).toEqual([
+			"Heading One",
+			"Heading Two",
+		]);
+
+		const driftedRes = await testApp.request(
+			"/api/grading/att-gmp-drifted?v=2",
+			{ headers },
+		);
+		expect(driftedRes.status).toBe(200);
+		const driftedBody = teacherAutoSubmissionSchema.parse(
+			await driftedRes.json(),
+		);
+		expect(driftedBody.groups).toBeUndefined();
 	});
 });
