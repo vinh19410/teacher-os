@@ -7,6 +7,7 @@ import {
 	type ExamImportJob,
 } from "@teacher-os/api/contracts";
 import {
+	cleanup,
 	fireEvent,
 	render as rtlRender,
 	screen,
@@ -111,7 +112,9 @@ beforeEach(() => {
 	vi.mocked(lookupExamImportByFingerprint).mockResolvedValue(null);
 });
 
-afterEach(() => {
+afterEach(async () => {
+	cleanup();
+	await testQueryClient.cancelQueries();
 	testQueryClient.clear();
 	// Mỗi test tự setup matchMedia theo viewport mong muốn; dọn sạch sau test.
 	Reflect.deleteProperty(window, "matchMedia");
