@@ -15,7 +15,7 @@ import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import { canAccessFinance, canPublishGrade } from "@teacher-os/auth/role";
 import { lead } from "@teacher-os/db/schema/lead";
 import { placementTestSubmission } from "@teacher-os/db/schema/placement-test";
-import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, or } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { Db, KernelCtx } from "../app";
 import {
@@ -24,6 +24,7 @@ import {
 } from "../lib/comment-suggestion/rate-limit";
 import { suggestPlacementCommentResponse } from "../lib/comment-suggestion/service";
 import type { CommentSuggester } from "../lib/comment-suggestion/suggester";
+import { containsText } from "../lib/contains-text";
 import type { MediaStore } from "../lib/media-store";
 import type { PlacementAiGrader } from "../lib/placement-ai/grader";
 import {
@@ -148,14 +149,10 @@ export function leadRoutes(
 		const db = deps.getDb();
 		const orgWhere = eq(lead.orgId, ctx.orgId);
 
-		const trimmedQ = q?.trim() ?? "";
-		const pattern = `%${trimmedQ.toLowerCase().replace(/[\\%_]/g, "\\$&")}%`;
+		const term = q?.trim().toLowerCase() ?? "";
 		const qWhere =
-			trimmedQ.length > 0
-				? sql`(
-					lower(${lead.name}) LIKE ${pattern} ESCAPE '\\'
-					OR ${lead.phone} LIKE ${pattern} ESCAPE '\\'
-				)`
+			term.length > 0
+				? or(containsText(lead.name, term), containsText(lead.phone, term))
 				: undefined;
 
 		const countWhere = and(orgWhere, qWhere);

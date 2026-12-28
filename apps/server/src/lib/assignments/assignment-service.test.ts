@@ -214,7 +214,7 @@ describe("assignment-service SQLite listing & pagination", () => {
 		});
 	});
 
-	test("listAssignmentPrompts filters via SQL LIKE across title/source/type, escapes wildcards, handles Vietnamese case variants, and paginates accurately", async () => {
+	test("listAssignmentPrompts filters across title/source/type, reads wildcards literally, handles Vietnamese case variants, and paginates accurately", async () => {
 		const byTitle = await listAssignmentPrompts(db, "org-1", {
 			query: "cambridge",
 			limit: 20,
@@ -326,7 +326,7 @@ describe("assignment-service SQLite listing & pagination", () => {
 		expect(clampedNeg.items).toHaveLength(1);
 	});
 
-	test("listAssignmentTests filters via SQL LIKE across title/collection/testGroup (incl. NULL), handles wildcards & Vietnamese case, and paginates", async () => {
+	test("listAssignmentTests filters across title/collection/testGroup (incl. NULL), handles wildcards & Vietnamese case, and paginates", async () => {
 		const byCollection = await listAssignmentTests(db, "org-1", {
 			query: "trainer",
 			limit: 20,
