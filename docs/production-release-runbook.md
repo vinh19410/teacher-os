@@ -1361,12 +1361,29 @@ ngoài kernel tree.
 3. Chạy workflow thủ công **Provision Admin Account** (`.github/workflows/provision-admin.yml`) theo thứ tự `audit` → `dry-run` → `apply` (với production bắt buộc `confirm_prod=prod`; bước `apply` băm scrypt bằng `better-auth/crypto`, gắn `role='admin'`, `email_verified=1`, thu hồi toàn bộ phiên cũ và verify lại bản ghi).
 4. Xóa ngay secret tạm thời (`gh secret delete ADMIN_BOOTSTRAP_PASSWORD --env <staging|production>`) và kiểm tra đăng nhập bằng Email/Mật khẩu tại `https://lms.<domain>/login`.
 
-**Tài khoản thử nhiều vai trò (chỉ staging):** workflow `.github/workflows/staging-test-accounts.yml` tạo hoặc khóa danh sách email cố định trong `packages/auth/scripts/staging-test-accounts.ts`.
+**Tài khoản thử nhiều vai trò (chỉ staging):** workflow `.github/workflows/staging-test-accounts.yml` tạo hoặc khóa danh sách email cố định trong `packages/auth/src/staging-test-account-list.ts`.
 
 1. Thêm email quản trị và giáo viên thử vào cuối `ADMIN_EMAILS` / `TEACHER_EMAILS` của Environment `staging`, đặt secret `STAGING_TEST_ACCOUNT_PASSWORD` (ít nhất 24 ký tự ngẫu nhiên), rồi deploy lại staging để Worker nhận danh sách mới.
 2. Chạy `gh workflow run staging-test-accounts.yml --ref develop -f mode=apply`. File phải có trên `main` thì GitHub mới cho chạy; Environment `staging` chỉ nhận ref `develop` và `staging`.
 3. Diễn tập lời mời nhân sự: email thử không nhận được thư, nên sau khi mời hoặc gửi lại, chạy `-f mode=invitation-links`. Mã trong link của lời mời đang chờ được thay bằng `HMAC-SHA256(mật khẩu thử, "staff-invitation:<id lời mời>")` dạng base64url. Mã không xuất hiện trong log.
 4. Khi xong: chạy `-f mode=disable`, xóa secret, gỡ email thử khỏi hai biến rồi deploy lại staging.
+
+**Diễn tập gộp giáo viên vào trung tâm (chỉ staging):** cùng workflow, thêm ba chế độ `merge-*`. Trước đó mọi tài khoản thử phải đăng nhập được, ba giáo viên thử đã vào `/` một lần để có không gian riêng, và `rehearsal-owner-a` đang là chủ của đúng một trung tâm đang mở. Script kiểm lại chủ sở hữu trong cơ sở dữ liệu và dừng trước câu ghi đầu tiên nếu có ai khác ở đó.
+
+1. `-f mode=merge-seed -f merge_size=all`: điền trung tâm và không gian của giáo viên. `real` là `rehearsal-teacher-a`, `large` là `rehearsal-teacher-b`, `one-student` là `rehearsal-teacher-c`. Chạy lại chỉ thêm dòng còn thiếu; giáo viên đã gộp thì bị từ chối. Log có số dòng, khối lượng hoàn tác và các điểm chặn, trừ các điểm chặn phụ thuộc cấu hình nhận đăng ký (xem ở `/platform`).
+2. `-f mode=merge-snapshot`: tạo artifact `merge-snapshot-<run id>` (giữ 3 ngày) chỉ gồm mã dòng của nơi thử, mã băm từng ô và số đếm. Đừng dùng ứng dụng trong lúc chụp, và đừng đổi `STAGING_TEST_ACCOUNT_PASSWORD` giữa hai lần chụp.
+3. `-f mode=merge-seed-late -f merge_size=real`: sau khi gộp và mở khóa, thêm việc của những ngày sau đó để hoàn tác nặng hơn lúc gộp.
+4. So hai bản chụp ở máy cá nhân, không cần quyền Cloudflare:
+
+   ```bash
+   gh run download <run id> --dir <thư mục ngoài repo>
+   pnpm --filter @teacher-os/auth exec tsx ../../apps/server/scripts/merge-rehearsal-compare.ts <trước.jsonl> <sau.jsonl> \
+     --ignore '*#rehearsal-late-' --ignore 'vocab_deck+' --ignore 'vocab_word+'
+   ```
+
+   Dùng đường dẫn tuyệt đối. Bỏ các `--ignore` nếu không chạy bước 3: hai dòng sau bỏ qua bản sao bộ từ mà lần hoàn tác tạo cho học viên về cùng giáo viên. Còn dòng `UNEXPLAINED` thì lệnh lỗi. Dòng `Changed outside the test organizations` nghĩa là dữ liệu của nơi khác đã đổi; staging đang có người dùng thì tìm hiểu trước khi bỏ qua bằng `--ignore '<bảng>@others'`.
+
+Dữ liệu mẫu không có file thật trên R2: tài liệu, bản ghi âm bài nói và file đề nhập đều trỏ tới chỗ trống. Muốn thử file thật thì tải lên qua ứng dụng.
 
 **Thử tính nguyên tử của `db.batch` trên D1 staging (bắt buộc trước khi gộp giáo viên nào vào trung tâm):** đăng nhập `/platform` của staging bằng tài khoản super admin, mở Console của trình duyệt và chạy:
 
