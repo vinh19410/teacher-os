@@ -83,7 +83,7 @@ jobs:
       - name: Deploy to Cloudflare (stage prod)
         id: deploy
         # Below the job limit: a job timeout would skip the readiness check.
-        timeout-minutes: 20
+        timeout-minutes: 15
         working-directory: packages/infra
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

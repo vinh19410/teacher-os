@@ -33,6 +33,7 @@ const cloud = vi.hoisted(() => ({
 	state: {},
 	databaseStables: [] as readonly string[],
 	finished: [] as string[],
+	uploaded: [] as string[],
 }));
 
 // A developer's .env must not change which stack is evaluated.
@@ -105,11 +106,14 @@ vi.mock("@alchemy.run/cloudflare", async (importActual) => {
 				Provider.succeed(
 					actual.Worker as never,
 					redeployedWhenCodeChanges(
-						(id) => ({
-							workerId: id,
-							workerName: id,
-							url: `https://${id}.example`,
-						}),
+						(id) => {
+							cloud.uploaded.push(id);
+							return {
+								workerId: id,
+								workerName: id,
+								url: `https://${id}.example`,
+							};
+						},
 						["workerId", "workerName"],
 					) as never,
 				),
@@ -129,6 +133,7 @@ let stack: unknown;
 /** Plans and applies the real stack with Alchemy's own engine. */
 async function deploy() {
 	cloud.finished = [];
+	cloud.uploaded = [];
 	const program = (
 		stack as Effect.Effect<{ services: never }, unknown, unknown>
 	).pipe(
@@ -148,7 +153,7 @@ async function deploy() {
 	return {
 		succeeded: Exit.isSuccess(exit),
 		error: Exit.isFailure(exit) ? String(exit.cause) : "",
-		workers: cloud.finished.filter((id) => WORKERS.includes(id)).sort(),
+		workers: cloud.uploaded.toSorted(),
 		finished: cloud.finished,
 	};
 }

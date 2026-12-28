@@ -156,10 +156,13 @@ function assertFailedDeployIsChecked(deployJob, workflowLabel) {
 				new RegExp(`^ {${indent}}timeout-minutes: (\\d+)$`, "m"),
 			)?.[1],
 		);
+	const setupMinutes = 3;
+	const spent = steps
+		.slice(0, checkIndex + 1)
+		.reduce((sum, step) => sum + (minutes(step, 8) || 0), setupMinutes);
 	assert.ok(
-		minutes(steps[deployIndex], 8) + minutes(steps[checkIndex], 8) <
-			minutes(deployJob, 4),
-		`${workflowLabel} deploy step and readiness check must fit in the job limit: a job timeout skips the check`,
+		spent < minutes(deployJob, 4),
+		`${workflowLabel} steps up to the readiness check may take ${spent} minutes, over the job limit: a job timeout skips the check`,
 	);
 	assert.ok(checkIndex > deployIndex);
 	assert.match(steps[checkIndex], /curl [^\n]*--max-time \d+/);

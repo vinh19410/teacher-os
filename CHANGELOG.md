@@ -11,6 +11,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-28
+
+### CI/Infra
+- **Deploy (`packages/infra`, `deploy.yml`, `deploy-staging.yml`):** cập nhật cơ sở dữ liệu lỗi thì bản đang chạy được giữ nguyên, không còn cảnh mã mới chạy với cơ sở dữ liệu cũ. Deploy lỗi vẫn kiểm tra API còn phục vụ hay không, và staging có chế độ diễn tập tình huống này. (#1366)
+
 ## 2026-12-27
 
 ### Added

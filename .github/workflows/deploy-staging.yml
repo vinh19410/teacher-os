@@ -111,7 +111,7 @@ jobs:
       - name: Deploy to Cloudflare (stage staging)
         id: deploy
         # Below the job limit: a job timeout would skip the readiness check.
-        timeout-minutes: 20
+        timeout-minutes: 15
         # Naming bash turns on pipefail, so tee cannot hide a failed deploy.
         shell: bash
         working-directory: packages/infra

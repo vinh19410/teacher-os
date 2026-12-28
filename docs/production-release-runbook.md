@@ -379,7 +379,9 @@ Search the deploy log for `[database] fail`:
 - Not found, or the deploy step timed out: this deploy is **not** a no-op. The
   migrations may be applied, and because the Workers are uploaded in parallel with
   each other, some may run the new code while others run the old one. Read the
-  `updated` lines and deploy a corrected commit right away.
+  `updated` lines and deploy a corrected commit right away. If a Worker fails with an
+  error about `D1_MIGRATIONS`, revert the commit that added `migrationsApplied`, keep
+  the newest migrations folder, and deploy again.
 
 In both cases the workflow checks `/readyz` and stays red, and skips the auth and
 LMS smoke checks. A green `/readyz` only shows that the running API matches the

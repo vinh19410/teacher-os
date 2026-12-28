@@ -46,9 +46,9 @@ Nguồn: `Plan.ts`, `Apply.ts`, `WorkerAsyncBindings.ts`, `D1/Database.ts` của
 
 ## Success Criteria
 
-- [ ] AC1: test offline chạy `alchemy.run.ts` thật: `database` lỗi ⇒ không Worker nào `reconcile`; test này đỏ trên mã cũ.
-- [ ] AC2: `database` thành công ⇒ mọi Worker `reconcile` sau `database`; không có migration mới và mã không đổi ⇒ cổng không tự gây deploy (`server`, `lms` là `noop`; `landing`, `profile` vẫn build lại trên runner mới như hiện nay).
-- [ ] AC3: deploy lỗi ⇒ `/readyz` vẫn được kiểm ở cả `deploy.yml` và `deploy-staging.yml`, run vẫn đỏ.
+- [x] AC1: test offline chạy `alchemy.run.ts` thật: `database` lỗi ⇒ không Worker nào `reconcile`; test này đỏ trên mã cũ.
+- [x] AC2: `database` thành công ⇒ mọi Worker `reconcile` sau `database`; không có migration mới và mã không đổi ⇒ cổng không tự gây deploy (`server`, `lms` là `noop`; `landing`, `profile` vẫn build lại trên runner mới như hiện nay).
+- [x] AC3: deploy lỗi ⇒ `/readyz` vẫn được kiểm ở cả `deploy.yml` và `deploy-staging.yml`, run vẫn đỏ.
 - [ ] AC4: trên staging, diễn tập migration lỗi làm deploy đỏ, log cho thấy đúng lỗi của `database` và 4 Worker đang chờ `update`, phiên bản Worker trước và sau bằng nhau, lần deploy thường ngay sau đó xanh.
 
 ## Ngoài phạm vi
