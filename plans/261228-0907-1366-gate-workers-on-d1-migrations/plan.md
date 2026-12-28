@@ -1,7 +1,7 @@
 ---
 title: "Không tải Worker lên khi bước migration D1 lỗi"
 description: "Mọi Worker chờ bước migration D1 của cùng lần deploy; migration lỗi thì deploy đỏ và phiên bản Worker giữ nguyên."
-status: in-progress
+status: completed
 priority: P1
 effort: "4h"
 issue: 1366
@@ -41,15 +41,15 @@ Nguồn: `Plan.ts`, `Apply.ts`, `WorkerAsyncBindings.ts`, `D1/Database.ts` của
 
 | # | Phase | Status |
 |---|-------|--------|
-| 1 | [Worker chờ migration](./phase-01-gate-workers-on-migrations.md) | Pending |
-| 2 | [Kiểm tra sau deploy lỗi, diễn tập và runbook](./phase-02-failed-deploy-checks-and-rehearsal.md) | Pending |
+| 1 | [Worker chờ migration](./phase-01-gate-workers-on-migrations.md) | Done |
+| 2 | [Kiểm tra sau deploy lỗi, diễn tập và runbook](./phase-02-failed-deploy-checks-and-rehearsal.md) | Done |
 
 ## Success Criteria
 
 - [x] AC1: test offline chạy `alchemy.run.ts` thật: `database` lỗi ⇒ không Worker nào `reconcile`; test này đỏ trên mã cũ.
 - [x] AC2: `database` thành công ⇒ mọi Worker `reconcile` sau `database`; không có migration mới và mã không đổi ⇒ cổng không tự gây deploy (`server`, `lms` là `noop`; `landing`, `profile` vẫn build lại trên runner mới như hiện nay).
 - [x] AC3: deploy lỗi ⇒ `/readyz` vẫn được kiểm ở cả `deploy.yml` và `deploy-staging.yml`, run vẫn đỏ.
-- [ ] AC4: trên staging, diễn tập migration lỗi làm deploy đỏ, log cho thấy đúng lỗi của `database` và 4 Worker đang chờ `update`, phiên bản Worker trước và sau bằng nhau, lần deploy thường ngay sau đó xanh.
+- [x] AC4: trên staging, diễn tập migration lỗi làm deploy đỏ, log cho thấy đúng lỗi của `database` và 4 Worker đang chờ `update`, phiên bản Worker trước và sau bằng nhau, lần deploy thường ngay sau đó xanh.
 
 ## Ngoài phạm vi
 
