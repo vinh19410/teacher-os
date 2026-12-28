@@ -751,7 +751,7 @@ export function TestBuilderShell({
 			{/* Cột trái — outline theo mẫu Selfomy ("3 groups, 13 questions"). */}
 			<Card
 				variant="white"
-				className="sticky top-6 flex h-fit flex-col gap-3 py-4"
+				className="flex h-fit flex-col gap-3 py-4 app:sticky app:top-6"
 			>
 				<SectionLabel>Bộ đề</SectionLabel>
 				<strong className="text-sm">
