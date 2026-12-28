@@ -368,17 +368,18 @@ Alchemy compares the applied history with the local files and stops with
 `git revert` of a release that added a migration, or a checkout of the previous
 commit, therefore ends in a failed deploy.
 
-**What a failed deploy leaves behind** depends on the step that failed. Find the
-`fail` line in the deploy log:
+**What a failed deploy leaves behind** depends on whether the migrations failed.
+Search the deploy log for `[database] fail`:
 
-- `[database] fail`: no Worker changed. All four wait for the migrations, so they
-  still run the previous version. Migrations that were applied before the failing
-  one stay applied. Fix the migration and deploy again; that deploy uploads all
-  four Workers, even those whose code did not change.
-- Any other step: this deploy is **not** a no-op. The migrations are applied, and
-  because the Workers are uploaded in parallel with each other, some may run the
-  new code while others run the old one. Read the `updated` lines and deploy a
-  corrected commit right away.
+- Found: no Worker changed. All four wait for the migrations, so they still run the
+  previous version. The Workers and builds that were waiting also print `fail` with
+  the same error; those lines add nothing. Migrations that were applied before the
+  failing one stay applied. Fix the migration and deploy again; that deploy uploads
+  all four Workers, even those whose code did not change.
+- Not found, or the deploy step timed out: this deploy is **not** a no-op. The
+  migrations may be applied, and because the Workers are uploaded in parallel with
+  each other, some may run the new code while others run the old one. Read the
+  `updated` lines and deploy a corrected commit right away.
 
 In both cases the workflow checks `/readyz` and stays red, and skips the auth and
 LMS smoke checks. A green `/readyz` only shows that the running API matches the

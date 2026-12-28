@@ -134,13 +134,32 @@ function assertFailedDeployIsChecked(deployJob, workflowLabel) {
 		step.startsWith("      - name: Deploy to Cloudflare "),
 	);
 	assert.match(steps[deployIndex], /^ {8}id: deploy$/m);
-	assert.match(
-		steps[deployIndex],
-		/^ {8}timeout-minutes: \d+$/m,
-		`${workflowLabel} deploy step must time out by itself: a job timeout cancels the job and skips the readiness check`,
+	const command = steps[deployIndex].match(/^ {8}run: (.*)$/m)[1];
+	if (command.includes(" | ")) {
+		assert.match(
+			steps[deployIndex],
+			/^ {8}shell: bash$/m,
+			`${workflowLabel} pipes the deploy: only an explicit bash shell sets pipefail, without it a failed deploy turns green`,
+		);
+	}
+	assert.doesNotMatch(
+		command.replace(/\$\{\{.*?\}\}/g, ""),
+		/\|\||;/,
+		`${workflowLabel} deploy command must not swallow its exit code`,
 	);
 	const checkIndex = steps.findIndex((step) =>
 		step.includes(READYZ_AFTER_FAILED_DEPLOY.name),
+	);
+	const minutes = (block, indent) =>
+		Number(
+			block.match(
+				new RegExp(`^ {${indent}}timeout-minutes: (\\d+)$`, "m"),
+			)?.[1],
+		);
+	assert.ok(
+		minutes(steps[deployIndex], 8) + minutes(steps[checkIndex], 8) <
+			minutes(deployJob, 4),
+		`${workflowLabel} deploy step and readiness check must fit in the job limit: a job timeout skips the check`,
 	);
 	assert.ok(checkIndex > deployIndex);
 	assert.match(steps[checkIndex], /curl [^\n]*--max-time \d+/);
@@ -862,11 +881,6 @@ test("only staging can rehearse a failed migration, and the rehearsal cannot tur
 		steps[deployIndex],
 		/\| tee "\$RUNNER_TEMP\/deploy\.log"/,
 		"the rehearsal reads the deploy log",
-	);
-	assert.match(
-		steps[deployIndex],
-		/^ {8}shell: bash$/m,
-		"only an explicit bash shell sets pipefail; without it tee hides a failed deploy",
 	);
 	for (const index of [prepare, verify]) {
 		assert.match(
