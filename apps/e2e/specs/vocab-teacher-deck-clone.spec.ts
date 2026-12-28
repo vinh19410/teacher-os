@@ -2,7 +2,11 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { type Client, createClient } from "@libsql/client";
 import { expect, test } from "@playwright/test";
-import { signUpViaApi, verifyStudentEmailFromMailLog } from "./helpers";
+import {
+	dismissPlacementPromptWhenBlocking,
+	signUpViaApi,
+	verifyStudentEmailFromMailLog,
+} from "./helpers";
 import { LMS_ORIGIN, TEACHER_BASE_URL } from "./origins";
 
 const PASSWORD = "password-8chars";
@@ -22,6 +26,10 @@ function openDb(): Client {
 
 test.describe
 	.serial("teacher-created vocab deck picker & clone flow", () => {
+		test.beforeEach(async ({ page }) => {
+			await dismissPlacementPromptWhenBlocking(page);
+		});
+
 		let orgId = "";
 		let classAlphaId = "";
 		let classBetaId = "";
