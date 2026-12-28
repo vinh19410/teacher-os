@@ -871,6 +871,37 @@ describe("AI overall comment suggestion routes (#1180)", () => {
 		expect(limitedBody.code).toBe(COMMENT_SUGGESTION_ERROR_CODES.RATE_LIMITED);
 	});
 
+	test("POST /api/leads/:id/placement-submission/suggest-comment rejects body > 64 KiB with 413 without calling suggester or consuming rate limit (#864)", async () => {
+		const overPayload = JSON.stringify({
+			existingFeedback: "a".repeat(64 * 1024 + 100),
+		});
+		const overRes = await app.request(
+			"/api/leads/lead-1/placement-submission/suggest-comment",
+			{
+				method: "POST",
+				headers: {
+					origin: CORS_ORIGIN,
+					"content-type": "application/json",
+				},
+				body: overPayload,
+			},
+		);
+		expect(overRes.status).toBe(413);
+		expect(await overRes.json()).toEqual({
+			error: "payload too large",
+			code: "PAYLOAD_TOO_LARGE",
+		});
+
+		// Full 10-request/min quota remains intact after 413
+		for (let i = 0; i < 10; i += 1) {
+			const okRes = await postJson(
+				"/api/leads/lead-1/placement-submission/suggest-comment",
+				{},
+			);
+			expect(okRes.status, `call ${i + 1}`).toBe(200);
+		}
+	});
+
 	test("handles disabled (503), timeout (504), upstream failure (502), invalid body (400), and unsubmitted (409)", async () => {
 		// Unauthenticated -> 401
 		currentUser = null;

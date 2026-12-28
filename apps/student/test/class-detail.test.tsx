@@ -88,6 +88,16 @@ describe("ClassLessonList", () => {
 		expect(findNextLessonId([todayLessons[0]], TODAY, NOW)).toBeNull();
 	});
 
+	it("keeps yesterday's late lesson as the next lesson until it ends", () => {
+		const overnight = [
+			lesson({ id: "late", date: "2099-03-09", time: "23:30", dur: 60 }),
+			lesson({ id: "tonight", date: "2099-03-10" }),
+		];
+		const at = (time: string) => new Date(`2099-03-10T${time}+07:00`);
+		expect(findNextLessonId(overnight, TODAY, at("00:29:59"))).toBe("late");
+		expect(findNextLessonId(overnight, TODAY, at("00:30:00"))).toBe("tonight");
+	});
+
 	it("does not highlight a next lesson for legacy classes without dates", () => {
 		const legacy = [lesson({ id: "a", day: 1 }), lesson({ id: "b", day: 4 })];
 		expect(findNextLessonId(legacy, TODAY, NOW)).toBeNull();

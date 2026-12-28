@@ -17,6 +17,7 @@ import { lead } from "@teacher-os/db/schema/lead";
 import { placementTestSubmission } from "@teacher-os/db/schema/placement-test";
 import { and, count, desc, eq, inArray, or } from "drizzle-orm";
 import { type Context, Hono } from "hono";
+import type { z } from "zod";
 import type { Db, KernelCtx } from "../app";
 import {
 	type CommentSuggestionRateLimiter,
@@ -35,9 +36,25 @@ import {
 	retryPlacementSubmissionAiResponse,
 	savePlacementSubmissionDraftResponse,
 } from "../lib/placement-submission-service";
+import { readJsonBody } from "../lib/read-json-body";
+
+export const LEAD_PATCH_BODY_MAX_BYTES = 16 * 1024;
+export const LEAD_COMMENT_SUGGEST_BODY_MAX_BYTES = 64 * 1024;
+export const LEAD_PLACEMENT_GRADE_BODY_MAX_BYTES = 512 * 1024;
 
 type Env = { Variables: { kernelCtx: KernelCtx } };
 type LeadContext = Context<Env>;
+
+function readLeadBody<S extends z.ZodType>(
+	c: LeadContext,
+	schema: S,
+	maxBytes: number,
+) {
+	return readJsonBody(c, schema, {
+		maxBytes,
+		invalidJsonError: "invalid body",
+	});
+}
 
 export interface LeadRouteDeps {
 	getDb(): Db;
@@ -240,14 +257,12 @@ export function leadRoutes(
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return c.json({ error: "unauthorized" }, 401);
 
-		let rawBody: unknown;
-		try {
-			rawBody = await c.req.raw.json();
-		} catch {
-			return c.json({ error: "invalid body" }, 400);
-		}
-		const parsedBody = leadPatchSchema.safeParse(rawBody);
-		if (!parsedBody.success) return c.json({ error: "invalid body" }, 400);
+		const body = await readLeadBody(
+			c,
+			leadPatchSchema,
+			LEAD_PATCH_BODY_MAX_BYTES,
+		);
+		if (!body.ok) return body.response;
 
 		const db = deps.getDb();
 		const leadId = c.req.param("id") ?? "";
@@ -260,12 +275,12 @@ export function leadRoutes(
 			return c.json({ error: "LEAD_NOT_FOUND", code: "LEAD_NOT_FOUND" }, 404);
 		}
 
-		const statusChanged = parsedBody.data.status !== existing.status;
+		const statusChanged = body.data.status !== existing.status;
 		const [updated] = await db
 			.update(lead)
 			.set({
-				status: parsedBody.data.status,
-				teacherNote: parsedBody.data.teacherNote ?? existing.teacherNote,
+				status: body.data.status,
+				teacherNote: body.data.teacherNote ?? existing.teacherNote,
 				statusChangedAt: statusChanged ? new Date() : existing.statusChangedAt,
 				updatedAt: new Date(),
 			})
@@ -361,16 +376,12 @@ export function leadRoutes(
 				);
 			}
 
-			let rawBody: unknown;
-			try {
-				rawBody = await c.req.raw.json();
-			} catch {
-				return c.json({ error: "invalid body" }, 400);
-			}
-			const parsedBody = placementCommentSuggestInputSchema.safeParse(rawBody);
-			if (!parsedBody.success) {
-				return c.json({ error: "invalid body" }, 400);
-			}
+			const body = await readLeadBody(
+				c,
+				placementCommentSuggestInputSchema,
+				LEAD_COMMENT_SUGGEST_BODY_MAX_BYTES,
+			);
+			if (!body.ok) return body.response;
 
 			const loaded = await loadOwnedLeadAndLatestSubmission(
 				deps.getDb(),
@@ -399,7 +410,7 @@ export function leadRoutes(
 				{
 					userId: ctx.userId,
 					sub: loaded.sub,
-					input: parsedBody.data,
+					input: body.data,
 				},
 			);
 		},
@@ -429,16 +440,12 @@ export function leadRoutes(
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return c.json({ error: "unauthorized" }, 401);
 
-		let rawBody: unknown;
-		try {
-			rawBody = await c.req.raw.json();
-		} catch {
-			return c.json({ error: "invalid body" }, 400);
-		}
-		const parsedBody = placementSubmissionDraftPatchSchema.safeParse(rawBody);
-		if (!parsedBody.success) {
-			return c.json({ error: "invalid body" }, 400);
-		}
+		const body = await readLeadBody(
+			c,
+			placementSubmissionDraftPatchSchema,
+			LEAD_PLACEMENT_GRADE_BODY_MAX_BYTES,
+		);
+		if (!body.ok) return body.response;
 
 		const db = deps.getDb();
 		const leadId = c.req.param("id") ?? "";
@@ -465,7 +472,7 @@ export function leadRoutes(
 			deps,
 			ctx,
 			loaded.sub,
-			parsedBody.data,
+			body.data,
 		);
 	});
 
@@ -473,16 +480,12 @@ export function leadRoutes(
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return c.json({ error: "unauthorized" }, 401);
 
-		let rawBody: unknown;
-		try {
-			rawBody = await c.req.raw.json();
-		} catch {
-			return c.json({ error: "invalid body" }, 400);
-		}
-		const parsedBody = placementTeacherGradeSchema.safeParse(rawBody);
-		if (!parsedBody.success) {
-			return c.json({ error: "invalid body" }, 400);
-		}
+		const body = await readLeadBody(
+			c,
+			placementTeacherGradeSchema,
+			LEAD_PLACEMENT_GRADE_BODY_MAX_BYTES,
+		);
+		if (!body.ok) return body.response;
 
 		const db = deps.getDb();
 		const leadId = c.req.param("id") ?? "";
@@ -510,7 +513,7 @@ export function leadRoutes(
 			ctx,
 			{ kind: "lead", row: loaded.leadRow },
 			loaded.sub,
-			parsedBody.data,
+			body.data,
 		);
 	});
 

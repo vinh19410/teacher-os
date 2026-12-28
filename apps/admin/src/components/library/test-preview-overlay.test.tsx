@@ -737,4 +737,301 @@ describe("TestPreviewOverlay (#433)", () => {
 			await rendered.unmount();
 		}
 	});
+
+	describe("answersInline banner sync with QuizPaper inline rendering (#902)", () => {
+		const buildNoteTab = ({
+			instruction,
+			intro = "",
+			qOffset = 0,
+			count = 2,
+			groupOverrides = {},
+			partOverrides = {},
+		}: {
+			instruction: string;
+			intro?: string;
+			qOffset?: number;
+			count?: number;
+			groupOverrides?: Partial<{
+				type: string;
+				answersInline: boolean;
+				splitContent: boolean;
+				dragDrop: boolean;
+			}>;
+			partOverrides?: Partial<{
+				type: string;
+				imageUrl: string;
+				questions: Array<{
+					stem: string;
+					opts: null;
+					answer: string;
+					alts: string;
+					type: string | null;
+					pin: { x: number; y: number } | null;
+				}>;
+			}>;
+		}): PreviewTab => {
+			const groupType = groupOverrides.type ?? "note";
+			const questions =
+				partOverrides.questions ??
+				Array.from({ length: count }, (_, idx) => ({
+					stem: `Sentence ${idx + 1} ____ here.`,
+					opts: null,
+					answer: `ans-${idx + 1}`,
+					alts: "",
+					type: groupType,
+					pin: null,
+				}));
+			const view = libraryPartToQuizView(
+				{
+					part: qOffset > 0 ? "p2" : "p1",
+					type: partOverrides.type ?? groupType,
+					title: "Inline Sync Preview",
+					band: "6.5",
+					source: "",
+					intro,
+					passage: "",
+					transcript: "",
+					imageUrl: partOverrides.imageUrl ?? "",
+					optionBank: [],
+					note: "",
+					audioName: "",
+					questions,
+					groups: [
+						{
+							id: "g1",
+							type: groupType,
+							instruction,
+							startIndex: 0,
+							count: questions.length,
+							optionBank: [],
+							answersInline: groupOverrides.answersInline ?? true,
+							splitContent: groupOverrides.splitContent ?? false,
+							dragDrop: groupOverrides.dragDrop ?? false,
+						},
+					],
+				},
+				{ skill: "reading", qOffset },
+			);
+			return {
+				part: qOffset > 0 ? "p2" : "p1",
+				label: qOffset > 0 ? "Passage 2" : "Passage 1",
+				state: "ok",
+				qStart: qOffset + 1,
+				questionCount: questions.length,
+				savedFallback: false,
+				corrupt: false,
+				view: {
+					detail: view.detail,
+					parts: view.parts,
+					unsupportedGroupFlags: view.unsupportedGroupFlags,
+				},
+			};
+		};
+
+		it("1. ẩn cảnh báo đáp án trong dòng khi nhóm bind đủ marker <strong>(N)</strong> và [N]", async () => {
+			const strongTab = buildNoteTab({
+				instruction:
+					"<p>First <strong>(1)</strong> and second <strong>(2)</strong>.</p>",
+			});
+			const renderedStrong = await setup([strongTab], "p1");
+			try {
+				expect(renderedStrong.container.textContent).not.toContain(
+					"đáp án trong dòng",
+				);
+				expect(
+					renderedStrong.container.querySelectorAll(
+						'[data-testid="quiz-inline-slot"]',
+					),
+				).toHaveLength(2);
+			} finally {
+				await renderedStrong.unmount();
+			}
+
+			const bracketTab = buildNoteTab({
+				instruction: "First [1] and second [2].",
+			});
+			const renderedBracket = await setup([bracketTab], "p1");
+			try {
+				expect(renderedBracket.container.textContent).not.toContain(
+					"đáp án trong dòng",
+				);
+				expect(
+					renderedBracket.container.querySelectorAll(
+						'[data-testid="quiz-inline-slot"]',
+					),
+				).toHaveLength(2);
+			} finally {
+				await renderedBracket.unmount();
+			}
+		});
+
+		it("2. nhóm bật đồng thời answersInline + dragDrop với đủ marker chỉ hiện cảnh báo kéo thả", async () => {
+			const mixedTab = buildNoteTab({
+				instruction:
+					"<p>First <strong>(1)</strong> and second <strong>(2)</strong>.</p>",
+				groupOverrides: { answersInline: true, dragDrop: true },
+			});
+			const rendered = await setup([mixedTab], "p1");
+			try {
+				expect(rendered.container.textContent).toContain(
+					"«Questions 1–2» học viên hiện chưa thấy hiệu ứng: kéo thả.",
+				);
+				expect(rendered.container.textContent).not.toContain(
+					"đáp án trong dòng",
+				);
+			} finally {
+				await rendered.unmount();
+			}
+		});
+
+		it("3. nhóm answersInline nhưng thiếu marker (0 câu bind, chỉ có ____ trong stem) vẫn giữ cảnh báo đáp án trong dòng", async () => {
+			const noMarkerTab = buildNoteTab({
+				instruction: "<p>Complete the notes below.</p>",
+			});
+			const rendered = await setup([noMarkerTab], "p1");
+			try {
+				expect(rendered.container.textContent).toContain(
+					"«Questions 1–2» học viên hiện chưa thấy hiệu ứng: đáp án trong dòng.",
+				);
+				expect(
+					rendered.container.querySelectorAll(
+						'[data-testid="quiz-inline-slot"]',
+					),
+				).toHaveLength(0);
+			} finally {
+				await rendered.unmount();
+			}
+		});
+
+		it("4. nhóm partial binding (2/3 câu có marker) hiện thông báo riêng 2/3 và giữ nguyên cờ khác như splitContent", async () => {
+			const partialTab = buildNoteTab({
+				count: 3,
+				instruction:
+					"<p>First <strong>(1)</strong> and second <strong>(2)</strong>.</p>",
+				groupOverrides: { answersInline: true, splitContent: true },
+			});
+			const rendered = await setup([partialTab], "p1");
+			try {
+				expect(rendered.container.textContent).toContain(
+					"«Questions 1–3» mới có 2/3 câu hiển thị đáp án trong dòng — các câu còn lại hiện ở danh sách bên dưới.",
+				);
+				expect(rendered.container.textContent).toContain(
+					"«Questions 1–3» học viên hiện chưa thấy hiệu ứng: tách nội dung theo nhóm.",
+				);
+				expect(rendered.container.textContent).not.toContain(
+					"chưa thấy hiệu ứng: đáp án trong dòng",
+				);
+				expect(
+					rendered.container.querySelectorAll(
+						'[data-testid="quiz-inline-slot"]',
+					),
+				).toHaveLength(2);
+			} finally {
+				await rendered.unmount();
+			}
+		});
+
+		it("5. nhóm instruction rỗng nhưng detail.intro có đủ marker (single group) ẩn cảnh báo khớp DOM", async () => {
+			const introFallbackTab = buildNoteTab({
+				instruction: "<p><br></p>",
+				intro: "<p>Intro <strong>(1)</strong> and <strong>(2)</strong>.</p>",
+			});
+			const rendered = await setup([introFallbackTab], "p1");
+			try {
+				expect(rendered.container.textContent).not.toContain(
+					"đáp án trong dòng",
+				);
+				expect(
+					rendered.container.querySelectorAll(
+						'[data-testid="quiz-inline-slot"]',
+					),
+				).toHaveLength(2);
+			} finally {
+				await rendered.unmount();
+			}
+		});
+
+		it("6. nhóm diagram có pin + imageUrl hợp lệ (usePinOverlay = true) giữ cảnh báo đáp án trong dòng dù instruction có marker", async () => {
+			const diagramTab = buildNoteTab({
+				instruction:
+					"<p>Label <strong>(1)</strong> and <strong>(2)</strong>.</p>",
+				groupOverrides: { type: "diagram", answersInline: true },
+				partOverrides: {
+					type: "diagram",
+					imageUrl: "https://cdn.example.com/diagram.png",
+					questions: [
+						{
+							stem: "Pin 1 ____",
+							opts: null,
+							answer: "a",
+							alts: "",
+							type: "diagram",
+							pin: { x: 10, y: 20 },
+						},
+						{
+							stem: "Pin 2 ____",
+							opts: null,
+							answer: "b",
+							alts: "",
+							type: "diagram",
+							pin: { x: 30, y: 40 },
+						},
+					],
+				},
+			});
+			const rendered = await setup([diagramTab], "p1");
+			try {
+				expect(rendered.container.textContent).toContain(
+					"«Questions 1–2» học viên hiện chưa thấy hiệu ứng: đáp án trong dòng.",
+				);
+				expect(
+					rendered.container.querySelectorAll(
+						'[data-testid="quiz-inline-slot"]',
+					),
+				).toHaveLength(0);
+			} finally {
+				await rendered.unmount();
+			}
+		});
+
+		it("7. multi-part qOffset > 0 (Passage 2): marker khớp số toàn đề (3)-(4) ẩn cảnh báo; marker lệch (1)-(2) giữ cảnh báo", async () => {
+			const matchedOffsetTab = buildNoteTab({
+				qOffset: 2,
+				instruction:
+					"<p>Item <strong>(3)</strong> and <strong>(4)</strong>.</p>",
+			});
+			const renderedMatched = await setup([matchedOffsetTab], "p2");
+			try {
+				expect(renderedMatched.container.textContent).not.toContain(
+					"đáp án trong dòng",
+				);
+				expect(
+					renderedMatched.container.querySelectorAll(
+						'[data-testid="quiz-inline-slot"]',
+					),
+				).toHaveLength(2);
+			} finally {
+				await renderedMatched.unmount();
+			}
+
+			const mismatchedOffsetTab = buildNoteTab({
+				qOffset: 2,
+				instruction:
+					"<p>Item <strong>(1)</strong> and <strong>(2)</strong>.</p>",
+			});
+			const renderedMismatched = await setup([mismatchedOffsetTab], "p2");
+			try {
+				expect(renderedMismatched.container.textContent).toContain(
+					"«Questions 3–4» học viên hiện chưa thấy hiệu ứng: đáp án trong dòng.",
+				);
+				expect(
+					renderedMismatched.container.querySelectorAll(
+						'[data-testid="quiz-inline-slot"]',
+					),
+				).toHaveLength(0);
+			} finally {
+				await renderedMismatched.unmount();
+			}
+		});
+	});
 });

@@ -229,8 +229,66 @@ describe("libraryPartToQuizView — part có nhóm (groups)", () => {
 			qOffset: 0,
 		});
 		expect(view.unsupportedGroupFlags).toEqual([
-			{ groupLabel: "Questions 3–4", flags: ["answersInline", "dragDrop"] },
+			{
+				partId: "part-2",
+				groupLabel: "Questions 3–4",
+				flags: ["answersInline", "dragDrop"],
+			},
 		]);
+		expect(view.unsupportedGroupFlags[0]?.partId).toBe(view.parts[1]?.id);
+	});
+
+	it("unsupportedGroupFlags gắn đúng partId khớp view.parts[i].id khi nhiều nhóm cùng bật cờ", () => {
+		const multiFlagged = partInput({
+			type: "note",
+			questions: [
+				question("q1", { type: "note" }),
+				question("q2", { type: "note" }),
+			],
+			groups: [
+				{
+					id: "g1",
+					type: "note",
+					instruction: "<p>Group 1</p>",
+					startIndex: 0,
+					count: 1,
+					optionBank: [],
+					answersInline: true,
+					splitContent: true,
+					dragDrop: false,
+				},
+				{
+					id: "g2",
+					type: "note",
+					instruction: "<p>Group 2</p>",
+					startIndex: 1,
+					count: 1,
+					optionBank: [],
+					answersInline: true,
+					splitContent: false,
+					dragDrop: true,
+				},
+			],
+		});
+		const view = libraryPartToQuizView(multiFlagged, {
+			skill: "reading",
+			qOffset: 0,
+		});
+		expect(view.unsupportedGroupFlags).toEqual([
+			{
+				partId: "part-1",
+				groupLabel: "Questions 1",
+				flags: ["answersInline", "splitContent"],
+			},
+			{
+				partId: "part-2",
+				groupLabel: "Questions 2",
+				flags: ["answersInline", "dragDrop"],
+			},
+		]);
+		expect(view.unsupportedGroupFlags.map((item) => item.partId)).toEqual(
+			view.parts.map((part) => part.id),
+		);
 	});
 
 	it("intro passthrough nguyên vẹn (QuizPaper quyết cắt — mapping không cắt)", () => {

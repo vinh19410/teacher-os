@@ -737,4 +737,66 @@ describe("placement submission draft auto-save API (#1181)", () => {
 		);
 		expect(badBand.status).toBe(400);
 	});
+
+	test("PATCH /api/leads/:id/placement-submission/draft chặn body > 512 KiB (413) và sai Content-Type (415) mà không sửa DB (#864)", async () => {
+		const path = `/api/leads/${leadId}/placement-submission/draft`;
+		const overPayload = JSON.stringify({
+			expectedDraftVersion: 0,
+			draft: { teacherFeedback: "x".repeat(512 * 1024 + 100) },
+		});
+		const overBytes = new TextEncoder().encode(overPayload);
+
+		const wrongCt = await app.request(path, {
+			method: "PATCH",
+			headers: {
+				"x-test-user": "t1",
+				origin: CORS_ORIGIN,
+				"content-type": "text/plain",
+			},
+			body: JSON.stringify({ expectedDraftVersion: 0, draft: {} }),
+		});
+		expect(wrongCt.status).toBe(415);
+
+		const overCl = await app.request(path, {
+			method: "PATCH",
+			headers: {
+				"x-test-user": "t1",
+				origin: CORS_ORIGIN,
+				"content-type": "application/json",
+				"content-length": String(overBytes.byteLength),
+			},
+			body: overPayload,
+		});
+		expect(overCl.status).toBe(413);
+		expect(await overCl.json()).toEqual({
+			error: "payload too large",
+			code: "PAYLOAD_TOO_LARGE",
+		});
+
+		const overStream = await app.request(
+			new Request(`http://localhost${path}`, {
+				method: "PATCH",
+				headers: {
+					"x-test-user": "t1",
+					origin: CORS_ORIGIN,
+					"content-type": "application/json",
+				},
+				body: new ReadableStream<Uint8Array>({
+					start(controller) {
+						controller.enqueue(overBytes);
+						controller.close();
+					},
+				}),
+				duplex: "half",
+			} as RequestInit),
+		);
+		expect(overStream.status).toBe(413);
+
+		const [sub] = await db
+			.select()
+			.from(schema.placementTestSubmission)
+			.where(eq(schema.placementTestSubmission.id, leadSubmissionId));
+		expect(sub?.draftVersion).toBe(0);
+		expect(sub?.draftJson).toBeNull();
+	});
 });
