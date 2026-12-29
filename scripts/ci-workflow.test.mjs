@@ -2371,8 +2371,18 @@ test("repair-missing-option-banks.yml is manual, defaults to a read-only audit, 
 	);
 	assert.match(
 		code,
-		/if \[ "\$CONFIRM_PROD" != "prod" \]; then[\s\S]*?exit 1[\s\S]*?--allow-prod --confirm-prod "\$CONFIRM_PROD"/,
-		`${name} must stop unconfirmed prod writes before passing --allow-prod`,
+		/if \[ "\$STAGE" = "prod" \] && \{ \[ "\$RUN_MODE" = "apply" \] \|\| \[ "\$RUN_MODE" = "rollback" \] \|\| \[ "\$RUN_MODE" = "sync-library-apply" \]; \}; then\s*if \[ "\$CONFIRM_PROD" != "prod" \]; then[\s\S]*?exit 1[\s\S]*?--allow-prod --confirm-prod "\$CONFIRM_PROD"/,
+		`${name} must stop unconfirmed prod writes for apply, rollback, and sync-library-apply before passing --allow-prod`,
+	);
+	assert.match(
+		code,
+		/SYNC_LIBRARY_REFS:\s*\$\{\{\s*inputs\.sync_refs\s*\}\}/,
+		`${name} must pass sync_refs through SYNC_LIBRARY_REFS env`,
+	);
+	assert.doesNotMatch(
+		code,
+		/sync-library-rollback|--backup-file/,
+		`${name} must not expose local backup rollback flags in public CI`,
 	);
 	assert.doesNotMatch(
 		code.slice(code.indexOf("run: |")),

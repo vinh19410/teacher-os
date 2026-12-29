@@ -23,6 +23,7 @@ Không còn đề dạng matching nào trên production hiện "Thiếu ngân h�
 - Luồng import đề vẫn sinh đề thiếu bank: `apps/server/src/lib/exam-import/publish-to-bank.ts:435` luôn ghi `[]`, đăng `ready`, và chọn `headings` cho Passage 2 khi không khớp dạng nào (`:285`).
 - `apps/server/src/lib/assignments/assignment-service.ts:999` trả 409 `PROMPT_CONTENT_LOCKED` cho mọi thay đổi `optionBank` khi đã có `quiz_attempt`, nên giáo viên không tự sửa được.
 - 1.092 đề/nhóm câu trong seed của repo không thiếu bank; lỗi chỉ nằm ở dữ liệu D1.
+- (Cập nhật 28/12, audit production `52314921786`) Sau khi PR #1353/#1354 lên prod, 4 nguồn `study_pack_exercise` (`b05`, `b13`, `b23`, `b31`) và 2 bản sao chưa có lượt làm (`b23`, `b31`) đã sạch. Tuy nhiên 2 bản sao đã có `quiz_attempt` (`3688ea3291518c61` = `Buổi 5`, `da45c0f7a704189d` = `Buổi 13`) bị bỏ qua bởi cả `migrate-ielts-bridge.ts:576,748` lẫn `admin-library.ts:2314` (`promptAttemptGuardSql`), còn công cụ `missing-option-banks.ts` từ chối mọi `library_ref IS NOT NULL`.
 
 ## Phases
 | # | Phase | Trạng thái |
@@ -30,14 +31,17 @@ Không còn đề dạng matching nào trên production hiện "Thiếu ngân h�
 | 1 | [Mở khoá bổ sung bank trống](phase-01-unlock-bank-repair.md) | Completed |
 | 2 | [Công cụ audit và nạp bank](phase-02-audit-and-backfill-tool.md) | Completed |
 | 3 | [Phát hành và sửa dữ liệu](phase-03-rollout-and-data-repair.md) | Pending |
+| 4 | [Chẩn đoán và đồng bộ an toàn bản sao thư viện](phase-04-sync-library-clones.md) | Completed |
 
 ## Acceptance Criteria
 - [x] AC1: PATCH chỉ thêm bank hợp lệ vào đề đang có bank rỗng trả 200 dù đã có lượt làm; lượt làm bài được giao thấy bank mới sau khi tải lại trang; câu hỏi, đáp án và điểm không đổi.
 - [x] AC2: Sửa bank đã có nội dung, bank không phủ hết đáp án, hoặc đổi kèm trường nội dung khác trên đề đã có lượt làm vẫn bị từ chối.
 - [x] AC3: Audit read-only liệt kê mọi đề thiếu bank trong `assignment_prompt`, `study_pack_exercise`, `library_test_part`, không in đáp án, bài đọc hay org id; tiêu đề chỉ in khi được yêu cầu.
 - [x] AC4: Apply chỉ ghi bank vào đề đang rỗng, có chế độ rollback theo cùng JSON, chạy lại không đổi gì thêm; prod bắt buộc xác nhận.
-- [ ] AC5: Audit production sau khi nạp báo 0 đề do giáo viên tạo đang được giao mà thiếu bank; đề có nguồn thư viện được xử lý ở nguồn.
+- [ ] AC5: Audit production sau khi nạp báo 0 đề do giáo viên tạo đang được giao mà thiếu bank; đề có nguồn thư viện được xử lý ở nguồn / đồng bộ an toàn.
 - [x] AC6: Import đề không còn đăng `ready` một phần thi matching thiếu bank, và không gán `headings` cho phần không nhận diện được dạng.
+- [x] AC7: Audit chẩn đoán `source_state`, `syncable`, `sync_blocker` cho mọi clone `library_clone`/`superseded`, tách riêng bộ đếm đề org và đề thư viện đang giao, không lộ nội dung nhạy cảm ra log public.
+- [x] AC8: Mode `sync-library-dry-run` / `sync-library-apply` đồng bộ CAS đơn nguyên một `library_clone`/`superseded` từ `study_pack_exercise` sạch khi tương thích với cả `assignment_prompt.questions` lẫn mọi `quiz_attempt.questions_snapshot` (bảo toàn `image_url` tuỳ biến, không ghi `quiz_attempt`, idempotent, prod bắt buộc xác nhận `prod`, CI rollback qua D1 Time Travel, local CLI hỗ trợ `--backup-file` + `sync-library-rollback`).
 
 ## Quyết định của người dùng
 - Heading lấy từ danh sách gốc người dùng gửi; không tự soạn heading thay thế.
