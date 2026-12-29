@@ -4,6 +4,7 @@ import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
 import {
 	BookOpenText,
+	Construction,
 	Images,
 	LayoutPanelLeft,
 	LogOut,
@@ -40,6 +41,11 @@ const NAV_ITEMS = [
 		to: "/teacher-ui",
 		label: "Giao diện giáo viên",
 		icon: LayoutPanelLeft,
+	},
+	{
+		to: "/maintenance",
+		label: "Bảo trì",
+		icon: Construction,
 	},
 ] as const;
 

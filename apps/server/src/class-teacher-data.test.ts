@@ -932,13 +932,15 @@ describe("nội dung riêng và kho chung", () => {
 			classId: "cls-a",
 			materialId: "mat-own-a",
 		});
+		const now = Date.now();
+		vi.spyOn(Date, "now").mockReturnValue(now);
 		const select = vi.spyOn(h.db, "select");
 		const list = await h.getJson<{ items: MaterialView[] }>(
 			"teacher",
 			"/api/materials",
 		);
-		// Một lượt đọc tư cách thành viên, một lượt đọc tài liệu.
-		expect(select).toHaveBeenCalledTimes(2);
+		// Tư cách thành viên, tài liệu và trạng thái bảo trì; lượt sau đã nhớ trạng thái.
+		expect(select).toHaveBeenCalledTimes(3);
 		select.mockClear();
 		const detail = await h.getJson<{ material: MaterialView }>(
 			"teacher",
@@ -1051,11 +1053,11 @@ describe("nội dung riêng và kho chung", () => {
 			const batch = vi.spyOn(h.db, "batch");
 			const select = vi.spyOn(h.db, "select");
 			const remove = vi.spyOn(h.db, "delete");
-			// Số lượt đọc là của tư cách thành viên và các bước kiểm có sẵn.
+			// Số lượt đọc là của trạng thái bảo trì, tư cách thành viên và các bước kiểm có sẵn.
 			for (const [path, selects] of [
-				["/api/assignments/prompts/prm-left-class", 1],
-				["/api/assignments/tests/tst-left-class", 2],
-				["/api/materials/mat-left-class", 5],
+				["/api/assignments/prompts/prm-left-class", 2],
+				["/api/assignments/tests/tst-left-class", 3],
+				["/api/materials/mat-left-class", 6],
 			] as const) {
 				batch.mockClear();
 				select.mockClear();

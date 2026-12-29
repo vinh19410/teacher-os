@@ -7,6 +7,7 @@ import {
 	LIBRARY_AUDIO_MAX_BYTES,
 	LIBRARY_AUDIO_MIME,
 } from "@teacher-os/api/library-contracts";
+import { maintenanceWatch } from "@teacher-os/ui/lib/maintenance-watch";
 import { getApiBaseUrl } from "./api-base-url";
 
 export interface UploadedAssignmentAudio {
@@ -135,6 +136,8 @@ export function uploadAssignmentAudio(
 				return;
 			}
 		}
+		// `maintenanceWatch` chỉ nghe `fetch`, nên phải tự hỏi khi tải lên bị từ chối.
+		if (xhr.status === 503) void maintenanceWatch.check();
 		reject(new Error(mapUploadErrorMessage(xhr.status)));
 	};
 

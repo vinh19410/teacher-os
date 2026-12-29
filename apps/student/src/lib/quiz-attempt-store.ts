@@ -1,4 +1,5 @@
 import { QUIZ_ANSWER_VALUE_MAX } from "@teacher-os/api/contracts";
+import { maintenanceWatch } from "@teacher-os/ui/lib/maintenance-watch";
 import {
 	useCallback,
 	useEffect,
@@ -90,6 +91,8 @@ interface QuizAttemptStoreOptions {
 	/** #574: ghi đè key localStorage khi chạy song song store thứ hai (essay). */
 	mirrorKey?: string;
 	debounceMs?: number;
+	/** Đang bảo trì: giữ câu trả lời lại, không gửi lặp. Nơi gọi tự `flush` khi hết. */
+	isPaused?: () => boolean;
 	storage?: MirrorStorage;
 	now?: () => number;
 }
@@ -148,6 +151,7 @@ export function createQuizAttemptStore(
 		onAttemptMissing,
 		valueMax = QUIZ_ANSWER_VALUE_MAX,
 		debounceMs = QUIZ_AUTOSAVE_DEBOUNCE_MS,
+		isPaused = () => false,
 		storage = defaultStorage(),
 		now = Date.now,
 	} = options;
@@ -507,6 +511,7 @@ export function createQuizAttemptStore(
 		cancelTimer();
 		timer = setTimeout(() => {
 			timer = null;
+			if (isPaused()) return;
 			flush({ keepalive: false });
 		}, debounceMs);
 	};
@@ -777,9 +782,14 @@ export function useQuizAttemptStore(
 					: current.onAttemptMissing)?.(),
 			valueMax: current.valueMax,
 			mirrorKey: current.mirrorKey,
+			isPaused: maintenanceWatch.isActive,
 		});
 		setStore(created);
+		const stopWatching = maintenanceWatch.subscribe(() => {
+			if (!maintenanceWatch.isActive()) created.flush();
+		});
 		return () => {
+			stopWatching();
 			created.dispose();
 			setStore(null);
 		};

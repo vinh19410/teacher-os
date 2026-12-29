@@ -495,6 +495,28 @@ describe("PlacementSubmissionPanel — phân tích lỗi AI & chấm IELTS (#730
 		expect(gets).toBe(2);
 	});
 
+	it("giữ form đang chấm khi một lượt poll bị từ chối", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		let gets = 0;
+		stubFetch((url, method) => {
+			if (!isGet(url, method)) return undefined;
+			gets++;
+			return gets === 1
+				? makeSub({ aiStatus: "processing" })
+				: new Response("{}", { status: 503 });
+		});
+		renderPanel();
+		await screen.findByTestId("placement-ai-status");
+		setBandInput("writing-task-input", "6");
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(PLACEMENT_AI_POLL_MS + 50);
+		});
+		await waitFor(() => expect(gets).toBeGreaterThan(1));
+		expect(
+			(screen.getByTestId("writing-task-input") as HTMLInputElement).value,
+		).toBe("6.0");
+	});
+
 	it("failed → thông báo theo mã lỗi + nút 'Phân tích lại bằng AI' gọi POST ai-retry", async () => {
 		let server = makeSub({
 			aiStatus: "failed",
@@ -546,6 +568,27 @@ describe("PlacementSubmissionPanel — phân tích lỗi AI & chấm IELTS (#730
 				.disabled,
 		).toBe(true);
 		expect(screen.getByTestId("save-placement-grade-hint")).toBeTruthy();
+	});
+
+	it("bảo trì thì không báo nhầm là AI chưa được bật", async () => {
+		stubFetch((url, method) => {
+			if (isGet(url, method)) {
+				return makeSub({ speakingStatus: "pending_upload" });
+			}
+			return url.endsWith("/ai-retry")
+				? Response.json(
+						{ error: "Hệ thống đang bảo trì.", code: "MAINTENANCE" },
+						{ status: 503 },
+					)
+				: undefined;
+		});
+		renderPanel();
+		await screen.findByTestId("placement-ai-status");
+		fireEvent.click(screen.getByTestId("placement-ai-retry-btn"));
+		await waitFor(() => expect(toastMock.error).toHaveBeenCalled());
+		expect(String(toastMock.error.mock.calls[0]?.[0])).not.toContain(
+			"chưa được bật",
+		);
 	});
 
 	it("aiStatus none + có bài viết (upload bỏ ngang) → nút 'Phân tích lỗi bằng AI'; server 503 → toast chưa bật", async () => {

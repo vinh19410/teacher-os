@@ -442,7 +442,31 @@ apply, not as “staging already rebuilt.”
 
 **Quiesce (approved maintenance procedure):** do not POST to the staging
 Worker, do not `alchemy deploy`, optionally disable/unbind the staging
-Worker. Confirm `COUNT(*)` stable twice. There is no in-app maintenance flag.
+Worker. Confirm `COUNT(*)` stable twice. The in-app maintenance switch
+(`/admin/maintenance`) does not replace this step: it leaves some writers
+running, and a restore can switch it off. See "In-app maintenance page" below.
+
+**In-app maintenance page (`/admin/maintenance`, migration `0146`).** Turning it
+on shows the notice to teachers and students at once, and the API
+answers `503 MAINTENANCE` on `/api/*` and `/mcp`. The from/to hours are only shown
+to users; nothing opens or closes at those times.
+
+- Wait a few minutes before touching data. Requests accepted before the switch,
+  and their background work, still finish (an AI exam import can take 2 minutes).
+- Still open and still writing: `/api/auth/*` (sign-up, email verification and a
+  first Google sign-in create student records), `/api/admin/*`, cron jobs, SePay
+  and GitHub webhooks, `/public/*` (lead form, placement test, pay page).
+- The switch is a row in D1. Restoring D1 to a point before it was turned on turns
+  it off again, and so does running a build older than this feature. Take the
+  bookmark after turning it on, or turn it on again right after the restore.
+- The clock of a timed quiz counts from its start time, so it keeps running. Nothing
+  is submitted automatically when it reaches zero.
+- If the console cannot be reached, turn it off with
+  `UPDATE maintenance_setting SET enabled = 0 WHERE id = 'global';`. No deploy is
+  needed; it takes effect within 5 seconds.
+- `0146` reached production before `0144` and `0145`. Migrations are matched by file
+  name, so those two still run with their own release. Every later release must keep
+  the `0146` file unchanged, or the deploy stops.
 
 **Restore (Time Travel, in-place, no clone):**
 

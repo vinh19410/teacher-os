@@ -21,6 +21,7 @@ export * from "./invoice";
 export * from "./lead";
 export * from "./lesson";
 export * from "./library-test";
+export * from "./maintenance-setting";
 export * from "./material";
 export * from "./mcp-token";
 export * from "./membership";

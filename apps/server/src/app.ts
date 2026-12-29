@@ -2,6 +2,7 @@ import {
 	ACCOUNT_ERROR_CODES,
 	STUDENT_ERROR_CODES,
 } from "@teacher-os/api/contracts";
+import { MAINTENANCE_STATUS_PATH } from "@teacher-os/api/maintenance-contracts";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import { crossSubDomainCookieDomain } from "@teacher-os/auth/topology";
 import { membership } from "@teacher-os/db/schema/membership";
@@ -29,6 +30,11 @@ import type { CommentSuggester } from "./lib/comment-suggestion/suggester";
 import type { DictionaryRateLimiter } from "./lib/dictionary/rate-limit";
 import type { DictionaryUpstreamClient } from "./lib/dictionary/upstream";
 import type { ExamExtractor } from "./lib/exam-import/extractor";
+import {
+	createMaintenanceReader,
+	isOpenDuringMaintenance,
+	maintenanceResponse,
+} from "./lib/maintenance";
 import type { MediaStore } from "./lib/media-store";
 import type { PlacementAiGrader } from "./lib/placement-ai/grader";
 import type { QuizExplanationGenerator } from "./lib/quiz-explanation/generator";
@@ -47,6 +53,7 @@ import type { ZoomClient, ZoomConfig } from "./lib/zoom/zoom-client";
 import { redactResetToken } from "./log-redaction";
 import { adminFeedbackRoutes } from "./routes/admin-feedback";
 import { adminLibraryRoutes } from "./routes/admin-library";
+import { adminMaintenanceRoutes } from "./routes/admin-maintenance";
 import { adminTeacherUiRoutes } from "./routes/admin-teacher-ui";
 import { adminZoomRoutes } from "./routes/admin-zoom";
 import { creditRoutes } from "./routes/credits";
@@ -318,6 +325,7 @@ interface ApiRequestState {
 	timing: {
 		authMs?: number;
 		membershipMs?: number;
+		maintenanceMs?: number;
 	};
 	cachedSession?: { resolved: true; user: SessionUser | null };
 	pendingApiCtxSetCookie?: string;
@@ -459,6 +467,10 @@ function checkTeacherBootstrapAccess(
 		}
 	}
 	return null;
+}
+
+function matchesApiPath(pathname: string): boolean {
+	return pathname === "/api" || pathname.startsWith("/api/");
 }
 
 /** Better-Auth handles its own session bootstrapping under /api/auth. */
@@ -660,6 +672,7 @@ export function buildApp(deps: AppDeps) {
 	const app = new Hono<{ Variables: { kernelCtx: KernelCtx } }>();
 	const requestStateByHeaders = new WeakMap<Headers, ApiRequestState>();
 	const getNowMs = () => (deps.now ? deps.now().getTime() : Date.now());
+	const maintenance = createMaintenanceReader(deps.getDb, getNowMs);
 	const apiCtxRuntime: ApiCtxRuntime | undefined =
 		deps.apiCtxCookie && deps.apiCtxCookie.secret.trim().length > 0
 			? {
@@ -955,6 +968,11 @@ export function buildApp(deps: AppDeps) {
 				`membership;dur=${formatTimingMs(state.timing.membershipMs)}`,
 			);
 		}
+		if (state.timing.maintenanceMs !== undefined) {
+			timingParts.push(
+				`maintenance;dur=${formatTimingMs(state.timing.maintenanceMs)}`,
+			);
+		}
 		timingParts.push(
 			`total;dur=${formatTimingMs(performance.now() - totalStart)}`,
 		);
@@ -962,6 +980,26 @@ export function buildApp(deps: AppDeps) {
 		mutateResponseHeaders(c, (headers) => {
 			headers.set("Server-Timing", timingHeader);
 		});
+	});
+	// Chặn khi đang bảo trì: sau CORS để trình duyệt đọc được lý do, trước mọi việc
+	// đọc phiên hay tạo dữ liệu. Đường dẫn luôn mở được xét trước khi đọc cấu hình,
+	// nên đăng nhập và nút tắt không phụ thuộc lần đọc đó.
+	app.use("/*", async (c, next) => {
+		const isMcp = isMcpEndpointPath(c.req.path);
+		const gated =
+			isMcp ||
+			(matchesApiPath(c.req.path) && !isOpenDuringMaintenance(c.req.path));
+		if (!gated || c.req.method === "OPTIONS") return next();
+		const startedAt = performance.now();
+		const fresh = isMcp || !(c.req.method === "GET" || c.req.method === "HEAD");
+		let status = await maintenance.read({ fresh });
+		// Vừa tắt xong thì bản nhớ tạm còn nói đang bật; đọc lại trước khi từ chối.
+		if (status.enabled && !fresh) {
+			status = await maintenance.read({ fresh: true });
+		}
+		const state = requestStateByHeaders.get(c.req.raw.headers);
+		if (state) state.timing.maintenanceMs = performance.now() - startedAt;
+		return status.enabled ? maintenanceResponse(c, status) : next();
 	});
 	app.use(
 		"/api/*",
@@ -1059,6 +1097,9 @@ export function buildApp(deps: AppDeps) {
 	app.route("/public/placement-test", publicPlacementTestRoutes(deps));
 	// Ảnh bản đồ/biểu đồ thư viện đề re-host trên R2 (read-only, immutable).
 	app.route("/public/library-images", publicLibraryImagesRoutes(deps));
+	app.get(MAINTENANCE_STATUS_PATH, async (c) =>
+		c.json(await maintenance.read(), 200, { "Cache-Control": "no-store" }),
+	);
 	// Readiness probe: mounted outside /api/* so the bootstrap middleware and
 	// Better Auth never run — it answers purely from the D1 schema catalog.
 	app.get("/readyz", readinessRoute(deps));
@@ -1128,6 +1169,17 @@ export function buildApp(deps: AppDeps) {
 			getSessionUser: wrappedGetSessionUser,
 			adminEmails: deps.adminEmails ?? [],
 			adminOrigins: deps.adminOrigins ?? [],
+			now: deps.now,
+		}),
+	);
+	app.route(
+		"/api/admin/maintenance",
+		adminMaintenanceRoutes({
+			getDb: deps.getDb,
+			getSessionUser: wrappedGetSessionUser,
+			adminEmails: deps.adminEmails ?? [],
+			adminOrigins: deps.adminOrigins ?? [],
+			reader: maintenance,
 			now: deps.now,
 		}),
 	);
