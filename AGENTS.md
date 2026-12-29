@@ -29,6 +29,8 @@
 
 - **Trung tâm và lời mời nhân sự:** super admin tạo trung tâm, mời `owner`/`class_teacher`, ngưng và khôi phục thành viên qua `/api/admin/centers`; người nhận mở link trong email và nhận qua `/api/staff-invitations/*`. Nhận lời mời là nơi duy nhất nâng quyền tài khoản, và gỡ mọi cách đăng nhập cũ của tài khoản đó. Org không có dòng trong bảng `center` giữ nguyên hành vi trước đây. Trước khi lùi code về bản chưa biết trung tâm, làm theo mục "Centers and invited staff" trong `docs/production-release-runbook.md`.
 
+- **Trang bảo trì toàn LMS (#1407):** super admin bật/tắt tại `/platform/maintenance` (`/api/admin/maintenance`, bảng một dòng `maintenance_setting`). Bật là chặn ngay và chỉ mở lại khi tắt; giờ từ/đến chỉ để hiển thị. Cổng chặn trong `apps/server/src/app.ts` trả `503` với `code: "MAINTENANCE"` cho mọi `/api/*` và `/mcp`, trừ `/api/auth` và `/api/admin`; route mới dưới `/api` tự động bị chặn. Client nhận biết qua `packages/ui/src/lib/maintenance-watch.ts`; code nào coi 503 là "tính năng chưa bật" phải xét mã này trước. Không viết spec E2E bật bảo trì thật: các spec chạy song song dùng chung một server nên sẽ hỏng cùng lúc. Việc vẫn ghi khi bảo trì và cách tắt khẩn cấp: xem "In-app maintenance page" trong `docs/production-release-runbook.md`.
+
 ## Quy ước UI
 
 - Đọc `DESIGN.md` trước khi sửa/thêm UI: token màu/type/motion lấy từ

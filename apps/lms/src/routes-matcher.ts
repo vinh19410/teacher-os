@@ -107,6 +107,7 @@ export const FORMER_CONSOLE_ROUTE_OWNERS: Readonly<
 	register: "platform",
 	centers: "platform",
 	library: "platform",
+	maintenance: "platform",
 	"teacher-ui": "platform",
 	zoom: "platform",
 };

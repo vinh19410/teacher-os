@@ -15,6 +15,8 @@ import {
 	examImportLookupResponseSchema,
 	examImportPublishResponseSchema,
 } from "@teacher-os/api/contracts";
+import { MAINTENANCE_CODE } from "@teacher-os/api/maintenance-contracts";
+import { HttpError } from "@/lib/kernel-load-state";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
 
 /**
@@ -120,7 +122,16 @@ async function toCreateError(res: Response): Promise<ExamImportCreateError> {
 					: null,
 		};
 	}
-	if (res.status === 503) return { kind: "disabled" };
+	if (res.status === 503) {
+		const underMaintenance =
+			body !== null &&
+			typeof body === "object" &&
+			"code" in body &&
+			body.code === MAINTENANCE_CODE;
+		return underMaintenance
+			? new ExamImportUnexpectedError(res.status)
+			: { kind: "disabled" };
+	}
 	if (res.status === 410) return { kind: "file_missing" };
 	if (res.status === 409) return { kind: "not_retryable" };
 	if (res.status === 502) {

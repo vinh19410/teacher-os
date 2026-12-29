@@ -7,6 +7,7 @@ import {
 	staffInvitationAcceptResponseSchema,
 	staffInvitationLookupResponseSchema,
 } from "@teacher-os/api/center-contracts";
+import { MAINTENANCE_CODE } from "@teacher-os/api/maintenance-contracts";
 import { env } from "@teacher-os/env/web";
 import type { z } from "zod";
 import { getServerUrl } from "@/lib/auth-client";
@@ -18,6 +19,9 @@ const UNREACHABLE_MESSAGE =
 const WRITE_LOCKED_STATUS = 423;
 const WRITE_LOCKED_MESSAGE =
 	"Tài khoản của bạn đang được chuyển nên tạm thời chưa nhận được lời mời. Vui lòng thử lại sau ít phút.";
+
+const MAINTENANCE_MESSAGE =
+	"Hệ thống đang bảo trì nên tạm thời chưa nhận được lời mời. Vui lòng thử lại sau.";
 
 /** Quá thời gian này coi như mất mạng, để nút đang khóa được mở lại. */
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -39,6 +43,16 @@ export class StaffInvitationRequestError extends Error {
 		this.code = code;
 		this.retryAfterSeconds = retryAfterSeconds;
 	}
+}
+
+function fallbackMessageOf(status: number, body: unknown): string {
+	if (status === WRITE_LOCKED_STATUS) return WRITE_LOCKED_MESSAGE;
+	return body &&
+		typeof body === "object" &&
+		"code" in body &&
+		body.code === MAINTENANCE_CODE
+		? MAINTENANCE_MESSAGE
+		: UNREACHABLE_MESSAGE;
 }
 
 function errorCodeOf(body: unknown): StaffInvitationErrorCode | null {
@@ -81,9 +95,7 @@ async function post<T>(
 		throw new StaffInvitationRequestError(
 			errorCodeOf(body),
 			seconds > 0 ? seconds : null,
-			response.status === WRITE_LOCKED_STATUS
-				? WRITE_LOCKED_MESSAGE
-				: UNREACHABLE_MESSAGE,
+			fallbackMessageOf(response.status, body),
 		);
 	}
 	const parsed = schema.safeParse(body);

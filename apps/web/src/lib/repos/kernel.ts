@@ -12,6 +12,7 @@ import {
 	type KernelSnapshot,
 	type KernelWritePatch,
 } from "@teacher-os/api/contracts";
+import { MAINTENANCE_CODE } from "@teacher-os/api/maintenance-contracts";
 import type { CurriculumTarget, KernelAction } from "@/lib/data-actions";
 import {
 	HttpError,
@@ -629,12 +630,16 @@ export type KernelCommandResult =
  * Only a 4xx response proves the server did NOT commit the write. A 5xx from
  * an edge/proxy can arrive after the origin already committed, and 408/429
  * responses sit in the same ambiguity — all classify as outcome-unknown, as do
- * fetch rejections and timeouts (native errors).
+ * fetch rejections and timeouts (native errors). The maintenance 503 is the one
+ * exception: the API answers it before any handler runs, so nothing was written.
  */
 export function classifyWriteFailure(
 	error: unknown,
 ): { kind: "definite-failure"; status: number } | { kind: "outcome-unknown" } {
 	if (isHttpError(error)) {
+		if (error.code === MAINTENANCE_CODE) {
+			return { kind: "definite-failure", status: error.status };
+		}
 		if (error.status === 408 || error.status === 429 || error.status >= 500) {
 			return { kind: "outcome-unknown" };
 		}

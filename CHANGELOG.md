@@ -11,6 +11,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-29
+
+### Added
+- **Trang thông báo bảo trì (`apps/admin`, `apps/web`, `apps/student`, `apps/lms`, `apps/server`):** super admin bật bảo trì tại `/platform/maintenance` và nhập giờ bắt đầu, giờ dự kiến xong. Giáo viên, chủ trung tâm và học viên thấy trang bảo trì với đúng giờ đó, kể cả khi đang mở sẵn trang, và hệ thống không nhận thay đổi cho tới khi tắt. Trang tự mở lại khi xong, nội dung đang nhập dở vẫn còn. Trang đăng nhập có báo trước. (#1407)
+
 ## 2026-12-27
 
 ### Added

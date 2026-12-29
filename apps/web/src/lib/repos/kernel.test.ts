@@ -972,6 +972,14 @@ describe("classifyWriteFailure", () => {
 		}
 	});
 
+	test("the maintenance 503 is a definite failure — the API refused before writing", () => {
+		expect(
+			classifyWriteFailure(
+				new HttpError(503, "POST /api/x failed: ", { code: "MAINTENANCE" }),
+			),
+		).toEqual({ kind: "definite-failure", status: 503 });
+	});
+
 	test("non-HTTP errors (fetch rejection, AbortSignal timeout) are outcome-unknown", () => {
 		expect(classifyWriteFailure(new Error("offline"))).toEqual({
 			kind: "outcome-unknown",

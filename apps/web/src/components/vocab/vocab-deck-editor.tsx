@@ -15,6 +15,7 @@ import {
 	resolveVocabImageMimeType,
 	VOCAB_IMAGE_MAX_BYTES,
 } from "@teacher-os/api/lib/vocab-media";
+import { MAINTENANCE_CODE } from "@teacher-os/api/maintenance-contracts";
 import { stopAllAppAudio } from "@teacher-os/ui/lib/audio-playback-coordinator";
 import { SparklesIcon, Volume2Icon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -101,7 +102,10 @@ export function prepareVocabImageUpload(
 }
 
 function generateImageErrorMessage(status: number, code?: string): string {
-	if (code === VOCAB_ERROR_CODES.IMAGE_GEN_DISABLED || status === 503) {
+	if (
+		code === VOCAB_ERROR_CODES.IMAGE_GEN_DISABLED ||
+		(status === 503 && code !== MAINTENANCE_CODE)
+	) {
 		return "Tính năng tạo ảnh AI chưa được cấu hình trên máy chủ.";
 	}
 	if (code === VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED || status === 429) {
@@ -120,7 +124,10 @@ export function generateAudioErrorMessage(
 	status: number,
 	code?: string,
 ): string {
-	if (code === VOCAB_ERROR_CODES.AUDIO_GEN_DISABLED || status === 503) {
+	if (
+		code === VOCAB_ERROR_CODES.AUDIO_GEN_DISABLED ||
+		(status === 503 && code !== MAINTENANCE_CODE)
+	) {
 		return "Tính năng tạo audio AI chưa được cấu hình trên máy chủ.";
 	}
 	if (code === VOCAB_ERROR_CODES.AUDIO_GEN_QUOTA_EXCEEDED) {

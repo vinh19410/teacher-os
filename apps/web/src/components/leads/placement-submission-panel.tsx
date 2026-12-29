@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatCourseDisplayName } from "@teacher-os/api/course-contracts";
 import { formatBand, ieltsOverallBand } from "@teacher-os/api/lib/ielts-band";
+import { MAINTENANCE_CODE } from "@teacher-os/api/maintenance-contracts";
 import {
 	buildPlacementZaloText,
 	computePlacementFinal,
@@ -418,14 +419,17 @@ export function PlacementSubmissionPanel(props: PlacementSubmissionPanelProps) {
 		if (isHttpError(query.error) && query.error.status === 404) {
 			return props.emptyFallback ?? null;
 		}
-		return (
-			<div
-				role="alert"
-				className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-destructive text-xs"
-			>
-				Không tải được chi tiết bài làm Entry Test.
-			</div>
-		);
+		// Lượt hỏi lại định kỳ bị lỗi thì giữ form, để không mất phần đang chấm.
+		if (!query.data) {
+			return (
+				<div
+					role="alert"
+					className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-destructive text-xs"
+				>
+					Không tải được chi tiết bài làm Entry Test.
+				</div>
+			);
+		}
 	}
 
 	return (
@@ -1089,7 +1093,11 @@ function PlacementSubmissionBody({
 				reauth();
 				return;
 			}
-			if (isHttpError(err) && err.status === 503) {
+			if (
+				isHttpError(err) &&
+				err.status === 503 &&
+				err.code !== MAINTENANCE_CODE
+			) {
 				toast.error("Phân tích lỗi AI chưa được bật — vui lòng chấm tay.");
 				return;
 			}

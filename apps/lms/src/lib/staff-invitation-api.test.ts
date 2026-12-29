@@ -45,3 +45,16 @@ it("says the account is being moved when the server refuses the write", async ()
 		message: expect.stringContaining("đang được chuyển"),
 	});
 });
+
+it("says the system is under maintenance when the API refuses for that reason", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () =>
+			Response.json({ code: "MAINTENANCE", error: "x" }, { status: 503 }),
+		),
+	);
+	await expect(acceptStaffInvitation("token")).rejects.toMatchObject({
+		code: null,
+		message: expect.stringContaining("đang bảo trì"),
+	});
+});

@@ -4,6 +4,8 @@ import type {
 	BankLinkUpsertInput,
 } from "@teacher-os/api/contracts";
 import { bankLinkStatusSchema } from "@teacher-os/api/contracts";
+import { MAINTENANCE_CODE } from "@teacher-os/api/maintenance-contracts";
+import { HttpError } from "@/lib/kernel-load-state";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
 
 export const bankLinkQueryKey = ["bank-link"] as const;
@@ -32,7 +34,21 @@ export async function fetchBankLink(
 		signal,
 	});
 	// Unconfigured SePay is a normal state ("Chưa bật"), not an error.
-	if (res.status === 503) return BANK_LINK_DISABLED;
+	// Maintenance also answers 503, and must not be remembered as "Chưa bật".
+	if (res.status === 503) {
+		const body: unknown = await res.json().catch(() => null);
+		if (
+			body &&
+			typeof body === "object" &&
+			"code" in body &&
+			body.code === MAINTENANCE_CODE
+		) {
+			throw new HttpError(503, "LMS is under maintenance", {
+				code: MAINTENANCE_CODE,
+			});
+		}
+		return BANK_LINK_DISABLED;
+	}
 	if (!res.ok) {
 		throw new Error(`Failed to fetch bank link: ${res.status}`);
 	}
