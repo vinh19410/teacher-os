@@ -42,6 +42,7 @@ export const FORMER_CONSOLE_SEGMENTS: readonly string[] = [
 	"centers",
 	"feedback",
 	"library",
+	"maintenance",
 	"teacher-ui",
 	"zoom",
 ];

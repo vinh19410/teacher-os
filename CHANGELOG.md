@@ -13,6 +13,9 @@ Quy ước khi cập nhật:
 
 ## 2026-12-29
 
+### Added
+- **Trang thông báo bảo trì (`apps/admin`, `apps/web`, `apps/student`, `apps/lms`, `apps/server`):** super admin bật bảo trì tại `/platform/maintenance` và nhập giờ bắt đầu, giờ dự kiến xong. Giáo viên, chủ trung tâm và học viên thấy trang bảo trì với đúng giờ đó, kể cả khi đang mở sẵn trang, và hệ thống không nhận thay đổi cho tới khi tắt. Trang tự mở lại khi xong, nội dung đang nhập dở vẫn còn. Trang đăng nhập có báo trước. (#1407)
+
 ### Fixed
 - **Sắp xếp bộ từ vựng theo lớp và thứ tự buổi ở trang của giáo viên (`apps/web`):** `/vocab`, tab Từ vựng trong trang lớp, `/vocab/groups/$groupId`, từng thư mục (kể cả «Chưa phân nhóm»), danh sách nguồn khi gán nhóm vào lớp và tab «Bộ từ đã tạo» giờ xếp bộ độc lập trước, rồi theo tên lớp tự nhiên (kèm tie-break theo `classId`), sau đó theo thứ tự buổi dùng chung `compareVocabDecksByLesson` (Buổi 2 đứng trước Buổi 10; bộ đã gắn `lessonNumber` tường minh đứng trước bộ chỉ ghi số buổi trong tiêu đề; bộ không có buổi xếp cuối). Sửa `lessonNumber` tự đổi vị trí ngay trên danh sách mà không cần tải lại trang. Tab «Tiến độ» giữ nguyên ưu tiên từ đến hạn. (#1178)
 - **Ổn định thao tác và kiểm thử phụ thuộc thời điểm (`apps/web`, `apps/e2e`):** hủy hẹn giờ nút «Đã sao chép Zalo» khi đóng panel chấm bài đầu vào (chống lỗi sau unmount), đặt lại con trỏ đồng bộ khi chèn biến nhanh trong trình soạn mẫu tin nhắn và tránh hộp thoại cướp tiêu điểm khi đã chọn ô nhập, đồng thời giữ nguyên nội dung chưa lưu, tiêu điểm và trạng thái hộp kiểm khi đổi kích thước màn hình lúc nhập đề AI. (#1364)

@@ -26,6 +26,7 @@ import {
 	resolveAttemptMediaItems,
 } from "@teacher-os/api/lib/quiz-media";
 import { LIBRARY_AUDIO_MIME } from "@teacher-os/api/library-contracts";
+import { maintenanceWatch } from "@teacher-os/ui/lib/maintenance-watch";
 import {
 	useCallback,
 	useEffect,
@@ -464,6 +465,8 @@ function xhrUploadQuizMedia<T>(
 			if (xhr.status === 403 && code === STUDENT_ERROR_CODES.ORG_MISMATCH) {
 				healStudentOrgMismatch();
 			}
+			// `maintenanceWatch` chỉ nghe `fetch`, nên phải tự hỏi khi tải lên bị từ chối.
+			if (xhr.status === 503) void maintenanceWatch.check();
 			reject(
 				createQuizHttpError(
 					xhr.status,
