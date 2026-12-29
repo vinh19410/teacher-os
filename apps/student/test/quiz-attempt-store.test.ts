@@ -41,6 +41,7 @@ function makeStore(
 		onAlreadySubmitted: () => void;
 		onAttemptMissing: () => void;
 		valueMax: number;
+		isPaused: () => boolean;
 	}> = {},
 ) {
 	const attemptId = overrides.attemptId ?? `attempt-${crypto.randomUUID()}`;
@@ -57,6 +58,7 @@ function makeStore(
 		onAlreadySubmitted: overrides.onAlreadySubmitted,
 		onAttemptMissing: overrides.onAttemptMissing,
 		valueMax: overrides.valueMax,
+		isPaused: overrides.isPaused,
 	});
 	return { store, attemptId, storage, send };
 }
@@ -74,6 +76,30 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.useRealTimers();
+});
+
+describe("QuizAttemptStore — bảo trì", () => {
+	it("không gửi lặp khi đang bảo trì, rồi gửi đủ một lần khi mở lại", async () => {
+		let paused = false;
+		const { store, send, attemptId, storage } = makeStore({
+			isPaused: () => paused,
+			send: () =>
+				paused ? Promise.reject(statusError(503)) : Promise.resolve(),
+		});
+		store.setAnswer(0, "a");
+		paused = true;
+		store.flush();
+		await vi.advanceTimersByTimeAsync(QUIZ_AUTOSAVE_DEBOUNCE_MS * 50);
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(mirrorOf({ attemptId, storage })).toContain('"a"');
+
+		paused = false;
+		store.flush();
+		await vi.advanceTimersByTimeAsync(QUIZ_AUTOSAVE_DEBOUNCE_MS * 5);
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(send).toHaveBeenLastCalledWith(0, "a", undefined);
+		expect(store.isDirty()).toBe(false);
+	});
 });
 
 describe("QuizAttemptStore — debounce autosave", () => {

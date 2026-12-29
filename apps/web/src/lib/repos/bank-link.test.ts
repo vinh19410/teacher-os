@@ -52,6 +52,14 @@ describe("fetchBankLink", () => {
 		expect(status).toEqual(BANK_LINK_DISABLED);
 	});
 
+	test("a maintenance 503 throws, so it is not remembered as disabled", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => jsonRes({ code: "MAINTENANCE" }, 503)),
+		);
+		await expect(fetchBankLink("http://api.test")).rejects.toThrow();
+	});
+
 	test("other failures throw", async () => {
 		vi.stubGlobal(
 			"fetch",
