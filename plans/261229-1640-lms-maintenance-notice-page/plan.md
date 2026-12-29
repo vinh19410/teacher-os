@@ -57,6 +57,7 @@ Biến thể kế tiếp có thể có (chọn từng cổng) chỉ thêm cột 
 - Request ghi đã vào trước lúc bật và việc chạy nền của nó vẫn chạy nốt, có thể vài phút (nhập đề AI tối đa 2 phút).
 - `/api/auth/*` vẫn ghi: đăng ký, xác minh email, đăng nhập Google lần đầu tạo hồ sơ học viên.
 - Cron, webhook SePay/GitHub, form trang profile vẫn ghi.
+- Đồng hồ bài có giới hạn thời gian tính theo giờ bắt đầu nên vẫn chạy khi bảo trì; hết giờ chỉ hiện thông báo, không tự nộp bài.
 - Cờ nằm trong D1: khôi phục D1 về mốc trước lúc bật sẽ tự tắt bảo trì.
 
 ## Phases
