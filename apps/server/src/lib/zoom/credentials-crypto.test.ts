@@ -30,9 +30,15 @@ describe("Zoom credentials AES-256-GCM encryption", () => {
 		).rejects.toBeInstanceOf(ZoomIntegrationError);
 
 		const parts = encrypted.split(":");
-		const tamperedCt = `${parts[2]?.slice(0, -2) ?? ""}AA`;
+		expect(parts).toHaveLength(3);
+		const [version, iv, ct] = parts;
+		if (!version || !iv || !ct) {
+			throw new Error("Invalid encrypted secret format");
+		}
+		const tamperedCt = `${ct[0] === "A" ? "B" : "A"}${ct.slice(1)}`;
+		expect(tamperedCt).not.toBe(ct);
 		await expect(
-			decryptZoomSecret(`${parts[0]}:${parts[1]}:${tamperedCt}`, MASTER_KEY),
+			decryptZoomSecret(`${version}:${iv}:${tamperedCt}`, MASTER_KEY),
 		).rejects.toBeInstanceOf(ZoomIntegrationError);
 
 		await expect(
