@@ -4,10 +4,64 @@ import {
 	VOCAB_DECK_BULK_DELETE_MAX,
 	VOCAB_DECK_BULK_GROUP_MAX,
 } from "@teacher-os/api/contracts";
+import { compareVocabDecksByLesson } from "@teacher-os/api/lib/vocab-sort";
 import {
 	contentOwnershipLabel,
 	isPrivateContent,
 } from "@/lib/content-ownership";
+
+export const VI_NUMERIC_COLLATOR = new Intl.Collator("vi", {
+	numeric: true,
+	sensitivity: "base",
+});
+
+function normalizeClassId(classId: string | null | undefined): string | null {
+	return typeof classId === "string" && classId.trim().length > 0
+		? classId
+		: null;
+}
+
+/**
+ * Sắp xếp bộ từ phía giáo viên (#1178):
+ * 1. Bộ độc lập (`classId` null/rỗng — Ngân hàng riêng / Kho chung) đứng trước.
+ * 2. Các lớp theo tên tiếng Việt tự nhiên (`VI_NUMERIC_COLLATOR`), tie-break theo `classId`
+ *    để hai lớp trùng tên (hoặc khác hoa/thường) không bị trộn xen kẽ buổi học.
+ * 3. Trong cùng lớp: `compareVocabDecksByLesson` (`lessonNumber ASC NULLS LAST`, rồi số buổi
+ *    trích từ tiêu đề, rồi tiêu đề tự nhiên, tie-break `deckId: deck.id`).
+ */
+export function compareTeacherVocabDecks(
+	a: Pick<KernelVocabDeckRow, "id" | "classId" | "title" | "lessonNumber">,
+	b: Pick<KernelVocabDeckRow, "id" | "classId" | "title" | "lessonNumber">,
+	classNameById?: ReadonlyMap<string, string>,
+): number {
+	const aClassId = normalizeClassId(a.classId);
+	const bClassId = normalizeClassId(b.classId);
+	if (aClassId !== bClassId) {
+		if (aClassId === null) return -1;
+		if (bClassId === null) return 1;
+		const aClassName = classNameById?.get(aClassId)?.trim() || aClassId;
+		const bClassName = classNameById?.get(bClassId)?.trim() || bClassId;
+		const classCmp = VI_NUMERIC_COLLATOR.compare(aClassName, bClassName);
+		if (classCmp !== 0) return classCmp;
+		return aClassId < bClassId ? -1 : 1;
+	}
+	return compareVocabDecksByLesson(
+		{ deckId: a.id, title: a.title, lessonNumber: a.lessonNumber },
+		{ deckId: b.id, title: b.title, lessonNumber: b.lessonNumber },
+	);
+}
+
+/** Trả về bản sao mảng bộ từ đã sắp xếp theo `compareTeacherVocabDecks` (không mutate input). */
+export function sortTeacherVocabDecks<
+	T extends Pick<
+		KernelVocabDeckRow,
+		"id" | "classId" | "title" | "lessonNumber"
+	>,
+>(decks: ReadonlyArray<T>, classNameById?: ReadonlyMap<string, string>): T[] {
+	return [...decks].sort((a, b) =>
+		compareTeacherVocabDecks(a, b, classNameById),
+	);
+}
 
 export function hasClassId(deck: Pick<KernelVocabDeckRow, "classId">): boolean {
 	return typeof deck.classId === "string" && deck.classId.trim().length > 0;
@@ -73,19 +127,19 @@ export function resolveTeacherVocabSourceScope(opts: {
 		independentLabel = "Ngân hàng riêng",
 	} = opts;
 
+	const classNameById = new Map<string, string>();
+	for (const cls of classes) {
+		classNameById.set(cls.id, cls.name);
+	}
+
 	if (!isHubMode) {
 		return {
 			independentCount: 0,
 			classDeckCount: scopedDecks.length,
 			sourceOptions: [],
 			effectiveSourceFilter: "all",
-			decks: [...scopedDecks],
+			decks: sortTeacherVocabDecks(scopedDecks, classNameById),
 		};
-	}
-
-	const classNameById = new Map<string, string>();
-	for (const cls of classes) {
-		classNameById.set(cls.id, cls.name);
 	}
 
 	let independent = 0;
@@ -106,7 +160,11 @@ export function resolveTeacherVocabSourceScope(opts: {
 			name: classNameById.get(id) ?? id,
 			count,
 		}))
-		.sort((a, b) => a.name.localeCompare(b.name, "vi"));
+		.sort(
+			(a, b) =>
+				VI_NUMERIC_COLLATOR.compare(a.name, b.name) ||
+				(a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+		);
 
 	const sourceOptions: TeacherVocabSourceOption[] = [];
 	if (defaultSourceFilter === "all") {
@@ -180,7 +238,7 @@ export function resolveTeacherVocabSourceScope(opts: {
 		classDeckCount: inClasses,
 		sourceOptions,
 		effectiveSourceFilter,
-		decks,
+		decks: sortTeacherVocabDecks(decks, classNameById),
 	};
 }
 
@@ -195,12 +253,14 @@ export interface TeacherVocabFolderSection {
 
 /**
  * Gom danh sách bộ từ (đã lọc) thành các khối thư mục theo thứ tự tên nhóm tiếng Việt;
- * bỏ qua nhóm không có bộ từ nào trong tập đang hiển thị, và đưa các bộ từ chưa phân
- * nhóm (hoặc có `groupId` không còn tồn tại) vào khối `"Chưa phân nhóm"` ở cuối.
+ * sắp xếp bộ từ bên trong từng thư mục (kể cả `"Chưa phân nhóm"`) theo lớp rồi thứ tự buổi
+ * (`compareTeacherVocabDecks`). Bỏ qua nhóm không có bộ từ nào trong tập đang hiển thị, và
+ * đưa các bộ từ chưa phân nhóm (hoặc có `groupId` không còn tồn tại) vào khối `"Chưa phân nhóm"` ở cuối.
  */
 export function groupTeacherVocabDecks(
 	decks: ReadonlyArray<KernelVocabDeckRow>,
 	groups: ReadonlyArray<KernelVocabGroupRow>,
+	classNameById?: ReadonlyMap<string, string>,
 ): TeacherVocabFolderSection[] {
 	if (decks.length === 0) return [];
 
@@ -225,24 +285,35 @@ export function groupTeacherVocabDecks(
 	for (const group of sortedGroups) {
 		const groupDecks = decksByGroupId.get(group.id);
 		if (!groupDecks || groupDecks.length === 0) continue;
-		const totalWords = groupDecks.reduce((sum, d) => sum + d.wordCount, 0);
+		const sortedGroupDecks = sortTeacherVocabDecks(groupDecks, classNameById);
+		const totalWords = sortedGroupDecks.reduce(
+			(sum, d) => sum + d.wordCount,
+			0,
+		);
 		sections.push({
 			key: group.id,
 			groupId: group.id,
 			name: group.name,
-			decks: groupDecks,
+			decks: sortedGroupDecks,
 			totalWords,
 			isUngrouped: false,
 		});
 	}
 
 	if (ungroupedDecks.length > 0) {
-		const totalWords = ungroupedDecks.reduce((sum, d) => sum + d.wordCount, 0);
+		const sortedUngroupedDecks = sortTeacherVocabDecks(
+			ungroupedDecks,
+			classNameById,
+		);
+		const totalWords = sortedUngroupedDecks.reduce(
+			(sum, d) => sum + d.wordCount,
+			0,
+		);
 		sections.push({
 			key: "ungrouped",
 			groupId: null,
 			name: "Chưa phân nhóm",
-			decks: ungroupedDecks,
+			decks: sortedUngroupedDecks,
 			totalWords,
 			isUngrouped: true,
 		});
@@ -467,12 +538,12 @@ export function resolveGroupSourceBuckets(
 			key: `class:${classId}`,
 			sourceClassId: classId,
 			label: className ? `Lớp ${className}` : "Lớp học",
-			decks,
+			decks: sortTeacherVocabDecks(decks),
 		});
 	}
 	classBuckets.sort(
 		(a, b) =>
-			a.label.localeCompare(b.label, "vi") ||
+			VI_NUMERIC_COLLATOR.compare(a.label, b.label) ||
 			(a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
 	);
 
@@ -482,7 +553,7 @@ export function resolveGroupSourceBuckets(
 			key: "independent",
 			sourceClassId: null,
 			label: "Ngân hàng riêng",
-			decks: independentDecks,
+			decks: sortTeacherVocabDecks(independentDecks),
 		});
 	}
 	result.push(...classBuckets);

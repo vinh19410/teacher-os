@@ -536,4 +536,137 @@ describe("VocabGroupDetail (/vocab/groups/$groupId)", () => {
 			view.container.querySelectorAll('[aria-live="polite"]'),
 		).toHaveLength(1);
 	});
+
+	it("orders flat locked-group rows by class name then lesson order in both hub and class-scoped (!isHubMode) views (#1178)", async () => {
+		const rowIdsIn = (container: Element) =>
+			Array.from(container.querySelectorAll('[data-testid^="vocab-deck-row-"]'))
+				.map((el) => el.getAttribute("data-testid") ?? "")
+				.map((id) => id.replace("vocab-deck-row-", ""));
+
+		startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({ id: "cl-a", name: "IELTS 10" }),
+					classRow({ id: "cl-z", name: "IELTS 2" }),
+				],
+				vocabGroups: [
+					{
+						id: "grp-1",
+						name: "Core Vocab",
+						createdAt: "2026-12-01T00:00:00.000Z",
+						updatedAt: "2026-12-01T00:00:00.000Z",
+					},
+				],
+				vocabDecks: [
+					{
+						id: "c10-10",
+						classId: "cl-a",
+						groupId: "grp-1",
+						title: "Buổi 10",
+						lessonNumber: 10,
+						lang: "en",
+						wordCount: 5,
+						createdAt: "2026-12-01T00:00:00.000Z",
+						sourceLibraryDeckId: null,
+					},
+					{
+						id: "c10-none",
+						classId: "cl-a",
+						groupId: "grp-1",
+						title: "Review",
+						lessonNumber: null,
+						lang: "en",
+						wordCount: 5,
+						createdAt: "2026-12-01T01:00:00.000Z",
+						sourceLibraryDeckId: null,
+					},
+					{
+						id: "c10-2",
+						classId: "cl-a",
+						groupId: "grp-1",
+						title: "Buổi 2",
+						lessonNumber: 2,
+						lang: "en",
+						wordCount: 5,
+						createdAt: "2026-12-01T02:00:00.000Z",
+						sourceLibraryDeckId: null,
+					},
+					{
+						id: "c2-10",
+						classId: "cl-z",
+						groupId: "grp-1",
+						title: "Buổi 10",
+						lessonNumber: null,
+						lang: "en",
+						wordCount: 5,
+						createdAt: "2026-12-01T03:00:00.000Z",
+						sourceLibraryDeckId: null,
+					},
+					{
+						id: "c2-2",
+						classId: "cl-z",
+						groupId: "grp-1",
+						title: "Buổi 2",
+						lessonNumber: null,
+						lang: "en",
+						wordCount: 5,
+						createdAt: "2026-12-01T04:00:00.000Z",
+						sourceLibraryDeckId: null,
+					},
+					{
+						id: "ind-10",
+						classId: null,
+						groupId: "grp-1",
+						title: "Buổi 10",
+						lessonNumber: 10,
+						lang: "en",
+						wordCount: 5,
+						createdAt: "2026-12-01T05:00:00.000Z",
+						sourceLibraryDeckId: null,
+					},
+					{
+						id: "ind-2",
+						classId: null,
+						groupId: "grp-1",
+						title: "Buổi 2",
+						lessonNumber: 2,
+						lang: "en",
+						wordCount: 5,
+						createdAt: "2026-12-01T06:00:00.000Z",
+						sourceLibraryDeckId: null,
+					},
+				],
+			}),
+		);
+
+		// 1) Hub mode (default "all")
+		const hubView = renderWithKernel(
+			<VocabGroupDetailHarness groupId="grp-1" />,
+		);
+		await screen.findByTestId("vocab-deck-row-ind-2");
+		expect(rowIdsIn(hubView.container)).toEqual([
+			"ind-2",
+			"ind-10",
+			"c2-2",
+			"c2-10",
+			"c10-2",
+			"c10-10",
+			"c10-none",
+		]);
+		hubView.unmount();
+
+		// 2) Class-scoped mode (?classId=cl-a) — exercises !isHubMode early return
+		const classView = renderWithKernel(
+			<VocabGroupDetailHarness
+				groupId="grp-1"
+				initialSearch={{ classId: "cl-a" }}
+			/>,
+		);
+		await screen.findByTestId("vocab-deck-row-c10-2");
+		expect(rowIdsIn(classView.container)).toEqual([
+			"c10-2",
+			"c10-10",
+			"c10-none",
+		]);
+	});
 });

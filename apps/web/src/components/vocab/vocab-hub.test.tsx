@@ -3475,4 +3475,233 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 			"Giọng đọc Michael hiện chỉ hỗ trợ bộ từ tiếng Anh",
 		);
 	});
+
+	it("orders /vocab and class vocab tab rows by class name then lesson order inside folders and ungrouped, and reorders immediately on lessonNumber edit (#1178)", async () => {
+		const rowIdsIn = (container: Element) =>
+			Array.from(container.querySelectorAll('[data-testid^="vocab-deck-row-"]'))
+				.map((el) => el.getAttribute("data-testid") ?? "")
+				.map((id) => id.replace("vocab-deck-row-", ""));
+
+		const initialSnapshot = snapshotFixture({
+			classes: [
+				classRow({ id: "cl-a", name: "IELTS 10" }),
+				classRow({ id: "cl-z", name: "IELTS 2" }),
+			],
+			vocabGroups: [
+				{
+					id: "grp-1",
+					name: "Core Vocab",
+					createdAt: "2026-10-01T00:00:00.000Z",
+					updatedAt: "2026-10-01T00:00:00.000Z",
+				},
+			],
+			vocabDecks: [
+				// Named folder decks created in reverse order across reversed class IDs
+				{
+					id: "g-c10-10",
+					classId: "cl-a",
+					groupId: "grp-1",
+					title: "Buổi 10",
+					lessonNumber: 10,
+					lang: "en",
+					wordCount: 5,
+					createdAt: "2026-10-01T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "g-c10-none",
+					classId: "cl-a",
+					groupId: "grp-1",
+					title: "Tổng hợp",
+					lessonNumber: null,
+					lang: "en",
+					wordCount: 5,
+					createdAt: "2026-10-01T01:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "g-c10-2",
+					classId: "cl-a",
+					groupId: "grp-1",
+					title: "Buổi 2",
+					lessonNumber: 2,
+					lang: "en",
+					wordCount: 5,
+					createdAt: "2026-10-01T02:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "g-c2-10",
+					classId: "cl-z",
+					groupId: "grp-1",
+					title: "Buổi 10",
+					lessonNumber: null,
+					lang: "en",
+					wordCount: 5,
+					createdAt: "2026-10-01T03:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "g-c2-2",
+					classId: "cl-z",
+					groupId: "grp-1",
+					title: "Buổi 2",
+					lessonNumber: null,
+					lang: "en",
+					wordCount: 5,
+					createdAt: "2026-10-01T04:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "g-ind-10",
+					classId: null,
+					groupId: "grp-1",
+					title: "Buổi 10",
+					lessonNumber: 10,
+					lang: "en",
+					wordCount: 5,
+					createdAt: "2026-10-01T05:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "g-ind-2",
+					classId: null,
+					groupId: "grp-1",
+					title: "Buổi 2",
+					lessonNumber: 2,
+					lang: "en",
+					wordCount: 5,
+					createdAt: "2026-10-01T06:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				// Ungrouped decks created in reverse order
+				{
+					id: "u-c10-10",
+					classId: "cl-a",
+					groupId: null,
+					title: "Buổi 10",
+					lessonNumber: 10,
+					lang: "en",
+					wordCount: 5,
+					createdAt: "2026-10-01T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "u-c10-2",
+					classId: "cl-a",
+					groupId: null,
+					title: "Buổi 2",
+					lessonNumber: 2,
+					lang: "en",
+					wordCount: 5,
+					createdAt: "2026-10-01T01:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "u-ind-none",
+					classId: null,
+					groupId: null,
+					title: "Misc",
+					lessonNumber: null,
+					lang: "en",
+					wordCount: 5,
+					createdAt: "2026-10-01T02:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "u-c2-2",
+					classId: "cl-z",
+					groupId: null,
+					title: "Buổi 2",
+					lessonNumber: 2,
+					lang: "en",
+					wordCount: 5,
+					createdAt: "2026-10-01T03:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+			],
+		});
+
+		startKernelServer(initialSnapshot, (req, srv) => {
+			if (
+				req.method === "POST" &&
+				req.path === "/api/kernel/vocab/decks/rename"
+			) {
+				const body = req.body as {
+					deckId: string;
+					title: string;
+					lessonNumber?: number | null;
+					topic?: string | null;
+				};
+				const target = srv.snapshot.vocabDecks.find(
+					(d) => d.id === body.deckId,
+				);
+				if (!target) return { status: 404, body: { error: "not found" } };
+				target.title = body.title;
+				target.lessonNumber = body.lessonNumber ?? null;
+				target.topic = body.topic ?? null;
+				return { status: 200, body: { id: target.id } };
+			}
+			return undefined;
+		});
+
+		// 1) Hub mode (/vocab) with source filter = "all"
+		const hubView = renderWithKernel(<VocabDeckList classId={null} />);
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-deck-source-filter")).toBeDefined();
+		});
+		fireEvent.change(screen.getByTestId("vocab-deck-source-filter"), {
+			target: { value: "all" },
+		});
+
+		const hubNamedFolder = await screen.findByTestId(
+			"vocab-folder-section-grp-1",
+		);
+		const hubUngrouped = await screen.findByTestId(
+			"vocab-folder-section-ungrouped",
+		);
+		expect(rowIdsIn(hubNamedFolder)).toEqual([
+			"g-ind-2",
+			"g-ind-10",
+			"g-c2-2",
+			"g-c2-10",
+			"g-c10-2",
+			"g-c10-10",
+			"g-c10-none",
+		]);
+		expect(rowIdsIn(hubUngrouped)).toEqual([
+			"u-ind-none",
+			"u-c2-2",
+			"u-c10-2",
+			"u-c10-10",
+		]);
+		hubView.unmount();
+
+		// 2) Class vocab tab (cl-a = IELTS 10) + live reorder when editing lessonNumber
+		renderWithKernel(<VocabDeckList classId="cl-a" />);
+		const classNamedFolder = await screen.findByTestId(
+			"vocab-folder-section-grp-1",
+		);
+		const classUngrouped = await screen.findByTestId(
+			"vocab-folder-section-ungrouped",
+		);
+		expect(rowIdsIn(classNamedFolder)).toEqual([
+			"g-c10-2",
+			"g-c10-10",
+			"g-c10-none",
+		]);
+		expect(rowIdsIn(classUngrouped)).toEqual(["u-c10-2", "u-c10-10"]);
+
+		fireEvent.click(screen.getByTestId("vocab-rename-deck-g-c10-10"));
+		fireEvent.change(screen.getByLabelText("Số buổi học"), {
+			target: { value: "1" },
+		});
+		fireEvent.click(screen.getByTestId("vocab-rename-deck-submit"));
+
+		await waitFor(() => {
+			expect(
+				rowIdsIn(screen.getByTestId("vocab-folder-section-grp-1")),
+			).toEqual(["g-c10-10", "g-c10-2", "g-c10-none"]);
+		});
+	});
 });
