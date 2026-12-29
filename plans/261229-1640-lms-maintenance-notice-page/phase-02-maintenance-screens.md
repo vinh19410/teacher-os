@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: "Maintenance screens"
-status: pending
+status: completed
 priority: P1
 effort: "4h"
 dependencies: [1]

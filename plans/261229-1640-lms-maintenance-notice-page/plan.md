@@ -1,7 +1,7 @@
 ---
 title: "Trang thông báo bảo trì toàn LMS, bật/tắt từ khu quản trị"
 description: "Super admin bật bảo trì tại /platform/maintenance với giờ từ/đến; giáo viên, chủ trung tâm và học viên thấy trang bảo trì ngay, API trả 503."
-status: pending
+status: completed
 priority: P1
 effort: "1d"
 issue: 1407
@@ -64,18 +64,18 @@ Biến thể kế tiếp có thể có (chọn từng cổng) chỉ thêm cột 
 
 | # | Phase | Status |
 |---|-------|--------|
-| 1 | [Phase 1: Maintenance API](./phase-01-maintenance-api.md) | Pending |
-| 2 | [Phase 2: Maintenance screens](./phase-02-maintenance-screens.md) | Pending |
+| 1 | [Phase 1: Maintenance API](./phase-01-maintenance-api.md) | Completed |
+| 2 | [Phase 2: Maintenance screens](./phase-02-maintenance-screens.md) | Completed |
 
 ## Success Criteria
 
-- [ ] AC1: super admin bật với từ/đến hợp lệ; thiếu giờ hoặc đến ≤ từ thì bị từ chối 400; tài khoản khác nhận 401/403.
-- [ ] AC2: khi bật, API giáo viên, học viên, lời mời nhân sự và MCP trả 503 `MAINTENANCE`; đăng nhập, `/api/admin/*`, webhook, `/public/*` không bị chặn.
-- [ ] AC3: `/teacher`, `/admin`, `/student` hiện trang bảo trì với đúng giờ Việt Nam, kể cả tab đang mở và khi có hộp thoại đang mở.
-- [ ] AC4: tắt thì trang bảo trì biến mất, nội dung đang nhập trong tab cũ còn nguyên.
-- [ ] AC5: `/login` báo đang bảo trì kèm giờ và vẫn đăng nhập được; super admin vào `/platform` bình thường.
-- [ ] AC7: form giáo viên bị 503 lúc bật gửi lại được sau khi mở; tab làm bài không gửi lặp khi đang phủ; tab chuyển trang lúc bảo trì tự hồi phục.
-- [ ] AC6: đọc cấu hình lỗi không làm sập LMS.
+- [x] AC1: super admin bật với từ/đến hợp lệ; thiếu giờ hoặc đến ≤ từ thì bị từ chối 400; tài khoản khác nhận 401/403.
+- [x] AC2: khi bật, API giáo viên, học viên, lời mời nhân sự và MCP trả 503 `MAINTENANCE`; đăng nhập, `/api/admin/*`, webhook, `/public/*` không bị chặn.
+- [x] AC3: `/teacher`, `/admin`, `/student` hiện trang bảo trì với đúng giờ Việt Nam, kể cả tab đang mở và khi có hộp thoại đang mở.
+- [x] AC4: tắt thì trang bảo trì biến mất, nội dung đang nhập trong tab cũ còn nguyên.
+- [x] AC5: `/login` báo đang bảo trì kèm giờ và vẫn đăng nhập được; super admin vào `/platform` bình thường.
+- [x] AC7: form giáo viên bị 503 lúc bật gửi lại được sau khi mở; tab làm bài không gửi lặp khi đang phủ; tab chuyển trang lúc bảo trì tự hồi phục.
+- [x] AC6: đọc cấu hình lỗi không làm sập LMS.
 
 ## Rollback
 
@@ -108,3 +108,11 @@ Phiên 1 (2026-12-29): 3 câu hỏi về phạm vi, thời điểm và mức ch�
 Các đường dẫn và ký hiệu trong plan đã đối chiếu với code; Failed: 0. Đã rà lại toàn plan, không còn mâu thuẫn giữa `plan.md` và hai phase.
 
 <!-- slug: lms-maintenance-notice-page -->
+
+## Kết quả (2026-12-29)
+
+- Rà soát code: 0 Critical, 3 Important, 7 Minor. Đã sửa hết phần code; khoảng trống test còn lại là
+  `recoverAfterMaintenance` và thông báo ở `/login`, mới chỉ được kiểm tra trên trình duyệt thật.
+- Lệch so với plan: cổng chặn đọc lại trạng thái trước khi từ chối request đọc, để vừa tắt là vào được ngay.
+- Trình duyệt thật (Chromium, đủ API và LMS ở máy): 21/21 kiểm tra đạt.
+- AC2 với webhook và AC6 chỉ được chứng minh bằng test tự động.
