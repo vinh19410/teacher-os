@@ -2,6 +2,8 @@ import {
 	type AssignmentQuestion,
 	studentQuizGroupSchema,
 } from "@teacher-os/api/contracts";
+import { gradeQuiz } from "@teacher-os/api/lib/grade-quiz";
+import { buildQuizPartsFromGroups } from "@teacher-os/api/lib/quiz-parts";
 import { describe, expect, test } from "vitest";
 import {
 	applyOptionBankSnapshot,
@@ -507,5 +509,143 @@ describe("quiz-review — multi-part practice option banks & snapshot immutabili
 			{ id: "part-1-g2", type: "summary", bank: [] },
 			{ id: "part-2", type: "tfng", bank: [] },
 		]);
+	});
+});
+
+describe("quiz-review — library clone sync snapshot compatibility (#1348 Phase 4)", () => {
+	const paragraphBank = [
+		"Paragraph A",
+		"Paragraph B",
+		"Paragraph C",
+		"Paragraph D",
+		"Paragraph E",
+		"Paragraph F",
+		"Paragraph G",
+	];
+	const orgBank = [
+		"Exploration Architecture",
+		"DESERTEC",
+		"ABB Power Technologies",
+		"Aerospace Centre",
+		"Abengoa",
+		"The European Parliament",
+		"e-Parliament",
+	];
+	const b05LiveGroups = [
+		{
+			id: "g1",
+			type: "info",
+			instruction: "Which paragraph contains...",
+			startIndex: 0,
+			count: 4,
+			optionBank: paragraphBank,
+		},
+		{
+			id: "g2",
+			type: "ynng",
+			instruction: "YES / NO / NOT GIVEN",
+			startIndex: 4,
+			count: 4,
+			optionBank: [],
+		},
+		{
+			id: "g3",
+			type: "note",
+			instruction: "Complete the summary",
+			startIndex: 8,
+			count: 5,
+			optionBank: [],
+		},
+	];
+	const b13LiveGroups = [
+		{
+			id: "g1",
+			type: "info",
+			instruction: "Which paragraph...",
+			startIndex: 0,
+			count: 5,
+			optionBank: paragraphBank,
+		},
+		{
+			id: "g2",
+			type: "features",
+			instruction: "Match each statement with the correct organisation, A-G.",
+			startIndex: 5,
+			count: 4,
+			optionBank: orgBank,
+		},
+		{
+			id: "g3",
+			type: "note",
+			instruction: "Complete the summary",
+			startIndex: 9,
+			count: 4,
+			optionBank: [],
+		},
+	];
+	const b13SnapshotQuestions: AssignmentQuestion[] = [
+		...["E", "B", "G", "A", "E"].map((answer, i) =>
+			q(`Info ${i + 1}`, answer, i === 0 ? "info" : "features"),
+		),
+		...["F", "G", "E", "A"].map((answer, i) =>
+			q(`Org ${i + 6}`, answer, "shortans"),
+		),
+		...["mirrors", "steam", "depressions", "irrigation"].map((answer, i) =>
+			q(`Note ${i + 10}`, answer, "note"),
+		),
+	];
+
+	test("optionBankSnapshot === null merges all 3 synced liveGroups and preserves gradeQuiz results", () => {
+		const b05Resolved = applyOptionBankSnapshot([], b05LiveGroups, null);
+		expect(b05Resolved.groups.map((g) => g.id)).toEqual(["g1", "g2", "g3"]);
+		expect(b05Resolved.groups[0]?.optionBank).toEqual(paragraphBank);
+
+		const b13Resolved = applyOptionBankSnapshot([], b13LiveGroups, null);
+		expect(b13Resolved.groups[1]?.optionBank).toEqual(orgBank);
+		const resolver = createOptionBankResolver(b13Resolved);
+		expect(resolver(5)).toEqual(orgBank);
+		expect(resolver(8)).toEqual(orgBank);
+		expect(resolver(9)).toEqual([]);
+
+		const b13SourceQuestions: AssignmentQuestion[] = [
+			...["E", "B", "G", "A", "E"].map((answer, i) =>
+				q(`Info ${i + 1}`, answer, "info"),
+			),
+			...["F", "G", "E", "A"].map((answer, i) =>
+				q(`Org ${i + 6}`, answer, "features"),
+			),
+			...["mirrors", "steam", "depressions", "irrigation"].map((answer, i) =>
+				q(`Note ${i + 10}`, answer, "note"),
+			),
+		];
+		const parts = buildQuizPartsFromGroups(
+			b13SnapshotQuestions.map(({ answer: _a, alts: _al, type, ...rest }) => ({
+				...rest,
+				...(type ? { type } : {}),
+			})),
+			b13Resolved.groups,
+			"info",
+		);
+		expect(parts).toHaveLength(3);
+		expect(parts.map((p) => p.source)).toEqual(["group", "group", "group"]);
+
+		const answers = { 0: "E", 5: "F", 6: "g", 9: "mirrors" };
+		const snapshotGrade = gradeQuiz(b13SnapshotQuestions, answers, {
+			promptType: "info",
+		});
+		const sourceGrade = gradeQuiz(b13SourceQuestions, answers, {
+			promptType: "info",
+		});
+		expect(snapshotGrade).toEqual(sourceGrade);
+		expect(snapshotGrade.correctCount).toBe(4);
+	});
+
+	test("non-null ungrouped optionBankSnapshot stays frozen with groups: [] (does not merge liveGroups)", () => {
+		const frozenRaw = JSON.stringify({ optionBank: paragraphBank });
+		const resolved = applyOptionBankSnapshot([], b05LiveGroups, frozenRaw);
+		expect(resolved).toEqual({
+			optionBank: paragraphBank,
+			groups: [],
+		});
 	});
 });

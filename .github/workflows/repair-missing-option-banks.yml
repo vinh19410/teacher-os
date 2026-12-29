@@ -1,12 +1,16 @@
 # Quét và bổ sung ngân hàng lựa chọn (`option_bank`) bị thiếu ở các đề dạng
-# matching trên Cloudflare D1 staging hoặc production.
+# matching trên Cloudflare D1 staging hoặc production, và đồng bộ an toàn bản
+# sao thư viện (`library_exercise:*`, kể cả `@superseded:*`) từ nguồn sạch.
 #
 # Ràng buộc an toàn (test gate: scripts/ci-workflow.test.mjs):
 # - Chỉ chạy bằng manual workflow_dispatch; mặc định `audit` (read-only).
-# - Ghi lên prod (apply/rollback) bắt buộc gõ đúng "prod" vào confirm_prod.
+# - Ghi lên prod (apply/rollback/sync-library-apply) bắt buộc gõ đúng "prod"
+#   vào confirm_prod.
 # - Serialize với deploy qua cùng concurrency group; không upload artifact.
 # - Repo PUBLIC: log và input ai cũng xem được. Tiêu đề đề bài chỉ in khi bật
 #   show_titles; tiêu đề và danh sách trong banks_json luôn hiện trong log.
+#   Không đưa sync-library-rollback / --backup-file lên workflow public; hoàn
+#   tác trên prod dùng Cloudflare D1 Time Travel.
 name: Repair Missing Option Banks
 
 on:
@@ -21,13 +25,15 @@ on:
         default: staging
         required: true
       mode:
-        description: "audit (chỉ đọc), dry-run (xem trước), apply (ghi) hoặc rollback (hoàn tác)"
+        description: "audit (chỉ đọc), dry-run/apply/rollback (đề giáo viên), sync-library-dry-run/sync-library-apply (bản sao thư viện)"
         type: choice
         options:
           - audit
           - dry-run
           - apply
           - rollback
+          - sync-library-dry-run
+          - sync-library-apply
         default: audit
         required: true
       show_titles:
@@ -40,8 +46,13 @@ on:
         type: string
         required: false
         default: ""
+      sync_refs:
+        description: "Danh sách ref hex 16 ký tự cách nhau bằng dấu phẩy cho sync-library-dry-run/sync-library-apply"
+        type: string
+        required: false
+        default: ""
       confirm_prod:
-        description: "Gõ đúng chữ 'prod' khi apply/rollback trên prod"
+        description: "Gõ đúng chữ 'prod' khi apply/rollback/sync-library-apply trên prod"
         type: string
         required: false
         default: ""
@@ -70,6 +81,7 @@ jobs:
           RUN_MODE: ${{ inputs.mode }}
           SHOW_TITLES: ${{ inputs.show_titles }}
           OPTION_BANKS_JSON: ${{ inputs.banks_json }}
+          SYNC_LIBRARY_REFS: ${{ inputs.sync_refs }}
           CONFIRM_PROD: ${{ inputs.confirm_prod }}
         run: |
           set -euo pipefail
@@ -77,7 +89,7 @@ jobs:
           if [ "$SHOW_TITLES" = "true" ]; then
             args+=(--show-titles)
           fi
-          if [ "$STAGE" = "prod" ] && { [ "$RUN_MODE" = "apply" ] || [ "$RUN_MODE" = "rollback" ]; }; then
+          if [ "$STAGE" = "prod" ] && { [ "$RUN_MODE" = "apply" ] || [ "$RUN_MODE" = "rollback" ] || [ "$RUN_MODE" = "sync-library-apply" ]; }; then
             if [ "$CONFIRM_PROD" != "prod" ]; then
               echo "::error::Ghi lên prod bắt buộc gõ đúng chữ 'prod' trong confirm_prod."
               exit 1
