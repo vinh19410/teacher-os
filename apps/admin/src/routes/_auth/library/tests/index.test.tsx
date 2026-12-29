@@ -146,7 +146,7 @@ describe("LibraryTestsRoute (phân trang phía server)", () => {
 		mountRoute();
 		await waitUntil(() => {
 			expect(container.querySelector('[role="status"]')?.textContent).toBe(
-				"Tìm thấy 25 bộ đề.",
+				"Tìm thấy 25 bộ đề (18 đã xuất bản · 7 nháp).",
 			);
 		});
 
@@ -557,6 +557,351 @@ describe("LibraryTestsRoute (phân trang phía server)", () => {
 			expect(alertEl?.textContent).toContain("Thiếu đáp án cho câu hỏi.");
 			const editLink = alertEl?.querySelector("a");
 			expect(editLink?.textContent).toBe("Mở trang sửa");
+		});
+	});
+
+	it("hiển thị giải thích nguồn dữ liệu giữa thư viện hệ thống và mục Luyện tập học viên", async () => {
+		const payload: LibraryTestListPageResponse = {
+			tests: [makeTestItem("t1", "Reading Test 1")],
+			total: 351,
+			page: 1,
+			pageSize: 20,
+			totalPages: 18,
+			counts: {
+				skill: { reading: 350, listening: 1 },
+				status: { draft: 2, ready: 349 },
+			},
+		};
+		fetchMock.mockResolvedValue(jsonResponse(200, payload));
+
+		mountRoute();
+		await waitUntil(() => {
+			expect(container.querySelector('[role="status"]')?.textContent).toBe(
+				"Tìm thấy 351 bộ đề (349 đã xuất bản · 2 nháp).",
+			);
+		});
+
+		const text = container.textContent ?? "";
+		expect(text).toContain("bộ đếm gồm cả bản nháp");
+		expect(text).toContain("Luyện tập của học viên");
+		expect(text).toContain("đề đã xuất bản đã đồng bộ về trung tâm");
+		expect(text).toContain("đề chia sẻ trung tâm tự soạn");
+		expect(text).not.toContain("library_test");
+		expect(text).not.toContain("assignment_test");
+	});
+
+	it("ẩn breakdown trong ngoặc khi đang lọc status hoặc khi ready + draft khác total", async () => {
+		currentSearch = { status: "ready" };
+		const readyPayload: LibraryTestListPageResponse = {
+			tests: [makeTestItem("t1", "Reading Ready 1")],
+			total: 18,
+			page: 1,
+			pageSize: 20,
+			totalPages: 1,
+			counts: {
+				skill: { reading: 12, listening: 6 },
+				status: { draft: 0, ready: 18 },
+			},
+		};
+		fetchMock.mockResolvedValue(jsonResponse(200, readyPayload));
+
+		mountRoute();
+		await waitUntil(() => {
+			expect(container.querySelector('[role="status"]')?.textContent).toBe(
+				"Tìm thấy 18 bộ đề.",
+			);
+		});
+
+		act(() => {
+			root.unmount();
+		});
+		queryClient.clear();
+		root = createRoot(container);
+		currentSearch = { status: "draft" };
+		fetchMock.mockResolvedValue(
+			jsonResponse(200, {
+				...readyPayload,
+				total: 7,
+			} satisfies LibraryTestListPageResponse),
+		);
+		mountRoute();
+		await waitUntil(() => {
+			expect(container.querySelector('[role="status"]')?.textContent).toBe(
+				"Tìm thấy 7 bộ đề.",
+			);
+		});
+
+		act(() => {
+			root.unmount();
+		});
+		queryClient.clear();
+		root = createRoot(container);
+		currentSearch = {};
+		fetchMock.mockResolvedValue(
+			jsonResponse(200, {
+				tests: [makeTestItem("t1", "Reading 1")],
+				total: 125,
+				page: 1,
+				pageSize: 20,
+				totalPages: 7,
+				counts: {
+					skill: { reading: 117, listening: 7 },
+					status: { draft: 14, ready: 110 },
+				},
+			} satisfies LibraryTestListPageResponse),
+		);
+		mountRoute();
+		await waitUntil(() => {
+			expect(container.querySelector('[role="status"]')?.textContent).toBe(
+				"Tìm thấy 125 bộ đề.",
+			);
+		});
+	});
+
+	it("nút Làm mới giữ focus qua aria-disabled, chặn double-click, invalidate toàn bộ prefix cache và cập nhật bộ đếm mới", async () => {
+		const initialPayload: LibraryTestListPageResponse = {
+			tests: [makeTestItem("t1", "Reading Test 1")],
+			total: 351,
+			page: 1,
+			pageSize: 20,
+			totalPages: 18,
+			counts: {
+				skill: { reading: 350, listening: 1 },
+				status: { draft: 2, ready: 349 },
+			},
+		};
+		const refreshedPayload: LibraryTestListPageResponse = {
+			tests: [makeTestItem("t1", "Reading Test 1")],
+			total: 849,
+			page: 1,
+			pageSize: 20,
+			totalPages: 43,
+			counts: {
+				skill: { reading: 350, listening: 499 },
+				status: { draft: 3, ready: 846 },
+			},
+		};
+
+		let callCount = 0;
+		let resolveRefresh: ((value: Response) => void) | undefined;
+		fetchMock.mockImplementation(() => {
+			callCount += 1;
+			if (callCount === 1) {
+				return Promise.resolve(jsonResponse(200, initialPayload));
+			}
+			return new Promise<Response>((resolve) => {
+				resolveRefresh = resolve;
+			});
+		});
+
+		const siblingKey = [
+			"admin",
+			"library",
+			"tests",
+			"page",
+			{ skill: "listening", page: 1, pageSize: 20 },
+		] as const;
+		queryClient.setQueryData(siblingKey, initialPayload);
+
+		mountRoute();
+		await waitUntil(() => {
+			expect(container.querySelector('[role="status"]')?.textContent).toBe(
+				"Tìm thấy 351 bộ đề (349 đã xuất bản · 2 nháp).",
+			);
+		});
+
+		const refreshBtn = Array.from(container.querySelectorAll("button")).find(
+			(btn) => btn.textContent?.trim() === "Làm mới",
+		);
+		expect(refreshBtn).toBeDefined();
+		refreshBtn?.focus();
+		expect(document.activeElement).toBe(refreshBtn);
+
+		act(() => {
+			refreshBtn?.click();
+		});
+
+		await waitUntil(() => {
+			expect(refreshBtn?.getAttribute("aria-disabled")).toBe("true");
+			expect(refreshBtn?.hasAttribute("disabled")).toBe(false);
+			expect(
+				refreshBtn
+					?.querySelector("svg")
+					?.classList.contains("motion-safe:animate-spin"),
+			).toBe(true);
+			expect(document.activeElement).toBe(refreshBtn);
+			expect(queryClient.getQueryState(siblingKey)?.isInvalidated).toBe(true);
+			expect(container.querySelector('[role="status"]')?.textContent).toBe(
+				"Tìm thấy 351 bộ đề (349 đã xuất bản · 2 nháp). Đang cập nhật…",
+			);
+		});
+
+		// Double-click khi đang tải lại phải bị bỏ qua.
+		act(() => {
+			refreshBtn?.click();
+		});
+		expect(callCount).toBe(2);
+
+		act(() => {
+			resolveRefresh?.(jsonResponse(200, refreshedPayload));
+		});
+
+		await waitUntil(() => {
+			expect(refreshBtn?.getAttribute("aria-disabled")).toBeNull();
+			expect(
+				refreshBtn
+					?.querySelector("svg")
+					?.classList.contains("motion-safe:animate-spin"),
+			).toBe(false);
+			expect(container.querySelector('[role="status"]')?.textContent).toBe(
+				"Tìm thấy 849 bộ đề (846 đã xuất bản · 3 nháp).",
+			);
+			const skillGroup = container.querySelector(
+				'[aria-label="Lọc theo kỹ năng"]',
+			);
+			expect(skillGroup?.textContent).toContain("Listening499");
+		});
+	});
+
+	it("khi request đầu lỗi và bấm Làm mới, vùng status thông báo Đang tải danh sách bộ đề…", async () => {
+		let callCount = 0;
+		let resolveRetry: ((value: Response) => void) | undefined;
+		fetchMock.mockImplementation(() => {
+			callCount += 1;
+			if (callCount === 1) {
+				return Promise.resolve(jsonResponse(500, { error: "boom" }));
+			}
+			return new Promise<Response>((resolve) => {
+				resolveRetry = resolve;
+			});
+		});
+
+		mountRoute();
+		await waitUntil(() => {
+			expect(container.textContent).toContain(
+				"Không tải được danh sách bộ đề. Vui lòng thử lại.",
+			);
+		});
+
+		const refreshBtn = Array.from(container.querySelectorAll("button")).find(
+			(btn) => btn.textContent?.trim() === "Làm mới",
+		);
+		expect(refreshBtn).toBeDefined();
+
+		act(() => {
+			refreshBtn?.click();
+		});
+
+		await waitUntil(() => {
+			expect(container.querySelector('[role="status"]')?.textContent).toBe(
+				"Đang tải danh sách bộ đề…",
+			);
+		});
+
+		act(() => {
+			resolveRetry?.(
+				jsonResponse(200, {
+					tests: [makeTestItem("t1", "Recovered Test")],
+					total: 1,
+					page: 1,
+					pageSize: 20,
+					totalPages: 1,
+					counts: {
+						skill: { reading: 1, listening: 0 },
+						status: { draft: 0, ready: 1 },
+					},
+				} satisfies LibraryTestListPageResponse),
+			);
+		});
+
+		await waitUntil(() => {
+			expect(container.querySelector('[role="status"]')?.textContent).toBe(
+				"Tìm thấy 1 bộ đề (1 đã xuất bản · 0 nháp).",
+			);
+		});
+	});
+
+	it("khi refetch lỗi sau khi đã có dữ liệu và bấm Làm mới, vùng status thông báo Đang tải lại danh sách bộ đề…", async () => {
+		const initialPayload: LibraryTestListPageResponse = {
+			tests: [makeTestItem("t1", "Initial Test")],
+			total: 2,
+			page: 1,
+			pageSize: 20,
+			totalPages: 1,
+			counts: {
+				skill: { reading: 1, listening: 1 },
+				status: { draft: 1, ready: 1 },
+			},
+		};
+		let callCount = 0;
+		let resolveRetry: ((value: Response) => void) | undefined;
+		fetchMock.mockImplementation(() => {
+			callCount += 1;
+			if (callCount === 1) {
+				return Promise.resolve(jsonResponse(200, initialPayload));
+			}
+			if (callCount === 2) {
+				return Promise.resolve(jsonResponse(500, { error: "boom" }));
+			}
+			return new Promise<Response>((resolve) => {
+				resolveRetry = resolve;
+			});
+		});
+
+		mountRoute();
+		await waitUntil(() => {
+			expect(container.querySelector('[role="status"]')?.textContent).toBe(
+				"Tìm thấy 2 bộ đề (1 đã xuất bản · 1 nháp).",
+			);
+		});
+
+		const refreshBtn = Array.from(container.querySelectorAll("button")).find(
+			(btn) => btn.textContent?.trim() === "Làm mới",
+		);
+		expect(refreshBtn).toBeDefined();
+
+		act(() => {
+			refreshBtn?.click();
+		});
+		await waitUntil(() => {
+			expect(container.textContent).toContain(
+				"Không tải được danh sách bộ đề. Vui lòng thử lại.",
+			);
+		});
+
+		act(() => {
+			refreshBtn?.click();
+		});
+		await waitUntil(() => {
+			expect(refreshBtn?.getAttribute("aria-disabled")).toBe("true");
+			expect(container.querySelector('[role="status"]')?.textContent).toBe(
+				"Đang tải lại danh sách bộ đề…",
+			);
+		});
+
+		act(() => {
+			resolveRetry?.(
+				jsonResponse(200, {
+					tests: [makeTestItem("t1", "Recovered After Refetch Error")],
+					total: 1,
+					page: 1,
+					pageSize: 20,
+					totalPages: 1,
+					counts: {
+						skill: { reading: 1, listening: 0 },
+						status: { draft: 0, ready: 1 },
+					},
+				} satisfies LibraryTestListPageResponse),
+			);
+		});
+
+		await waitUntil(() => {
+			expect(container.querySelector('[role="status"]')?.textContent).toBe(
+				"Tìm thấy 1 bộ đề (1 đã xuất bản · 0 nháp).",
+			);
+			expect(container.textContent).not.toContain(
+				"Không tải được danh sách bộ đề. Vui lòng thử lại.",
+			);
 		});
 	});
 });

@@ -4,6 +4,7 @@ import { studentQuizDetailSchema } from "@teacher-os/api/contracts";
 import { buildQuizPartsFromGroups } from "@teacher-os/api/lib/quiz-parts";
 import {
 	libraryPartUpsertSchema,
+	libraryTestListPageResponseSchema,
 	validateTestReady,
 } from "@teacher-os/api/library-contracts";
 import * as schema from "@teacher-os/db/schema/index";
@@ -79,17 +80,31 @@ describe("IELTS Listening library dataset validation & full import end-to-end", 
 		app = buildApp({
 			getDb: () => db,
 			corsOrigin: ["http://localhost:8003"],
+			adminEmails: ["admin@test.local"],
+			adminOrigins: ["http://localhost:8004"],
 			getLibraryAudioStore: () => store,
-			getSessionUser: async (headers: Headers): Promise<SessionUser | null> =>
-				headers.get("x-test-user") === "minh"
-					? {
-							userId: "u-minh",
-							userName: "Minh",
-							email: "minh@test.local",
-							emailVerified: true,
-							role: "student",
-						}
-					: null,
+			getSessionUser: async (headers: Headers): Promise<SessionUser | null> => {
+				const testUser = headers.get("x-test-user");
+				if (testUser === "minh") {
+					return {
+						userId: "u-minh",
+						userName: "Minh",
+						email: "minh@test.local",
+						emailVerified: true,
+						role: "student",
+					};
+				}
+				if (testUser === "admin") {
+					return {
+						userId: "u-admin",
+						userName: "Admin",
+						email: "admin@test.local",
+						emailVerified: true,
+						role: "admin",
+					};
+				}
+				return null;
+			},
 			authHandler: () => new Response("ok"),
 		});
 	});
@@ -281,6 +296,147 @@ describe("IELTS Listening library dataset validation & full import end-to-end", 
 					sourceItem.media.imageContentType,
 				);
 			}
+		}
+	}, 30_000);
+
+	test("admin library counts match imported listening tests and diverge cleanly from org-authored shared tests", async () => {
+		const runner = createLibsqlRunner(client);
+		await upsertListeningLibraryToDb(runner, dataset.items);
+
+		const adminHeaders = { "x-test-user": "admin" };
+		const studentHeaders = {
+			"x-test-user": "minh",
+			"x-student-org-id": "org-1",
+		};
+
+		const adminAllRes = await app.request(
+			"/api/admin/library/tests?page=1&pageSize=20",
+			{ headers: adminHeaders },
+		);
+		expect(adminAllRes.status).toBe(200);
+		expect(adminAllRes.headers.get("cache-control")).toBe("no-store");
+		const adminAll = libraryTestListPageResponseSchema.parse(
+			await adminAllRes.json(),
+		);
+		expect(adminAll.total).toBe(498);
+		expect(adminAll.counts).toEqual({
+			skill: { reading: 0, listening: 498 },
+			status: { draft: 1, ready: 497 },
+		});
+
+		const [adminReadyRes, adminDraftRes, adminUnpaginatedRes, studentRes] =
+			await Promise.all([
+				app.request(
+					"/api/admin/library/tests?page=1&pageSize=20&status=ready",
+					{ headers: adminHeaders },
+				),
+				app.request(
+					"/api/admin/library/tests?page=1&pageSize=20&status=draft",
+					{ headers: adminHeaders },
+				),
+				app.request("/api/admin/library/tests", { headers: adminHeaders }),
+				app.request("/api/student/practice?skill=listening&page=1", {
+					headers: studentHeaders,
+				}),
+			]);
+
+		expect(adminReadyRes.status).toBe(200);
+		const adminReady = libraryTestListPageResponseSchema.parse(
+			await adminReadyRes.json(),
+		);
+		expect(adminReady.total).toBe(497);
+		expect(adminReady.counts.skill.listening).toBe(497);
+
+		expect(adminDraftRes.status).toBe(200);
+		const adminDraft = libraryTestListPageResponseSchema.parse(
+			await adminDraftRes.json(),
+		);
+		expect(adminDraft.total).toBe(1);
+		expect(adminDraft.counts.skill.listening).toBe(1);
+
+		expect(adminUnpaginatedRes.status).toBe(200);
+		expect(adminUnpaginatedRes.headers.get("cache-control")).toBe("no-store");
+		const adminUnpaginated = (await adminUnpaginatedRes.json()) as {
+			tests: unknown[];
+		};
+		expect(adminUnpaginated.tests).toHaveLength(498);
+
+		expect(studentRes.status).toBe(200);
+		const studentCatalog = (await studentRes.json()) as { total: number };
+		expect(studentCatalog.total).toBe(497);
+		expect(adminReady.counts.skill.listening).toBe(studentCatalog.total);
+
+		try {
+			await db.insert(schema.assignmentPrompt).values({
+				id: "org-shared-listen-prompt",
+				orgId: "org-1",
+				skill: "listening",
+				part: "s1",
+				type: "form",
+				task: "",
+				genre: "",
+				title: "Org Listening Prompt",
+				prompt: "Listen and answer",
+				questions: JSON.stringify([
+					{ stem: "Q1", answer: "test", alts: "", opts: null, pin: null },
+				]),
+			});
+			await db.insert(schema.assignmentTest).values({
+				id: "org-shared-listen-test",
+				orgId: "org-1",
+				title: "Org Shared Listening",
+				skill: "listening",
+				status: "ready",
+				libraryRef: null,
+			});
+			await db.insert(schema.assignmentTestPart).values({
+				id: "org-shared-listen-part",
+				testId: "org-shared-listen-test",
+				promptId: "org-shared-listen-prompt",
+				part: "s1",
+				position: 0,
+			});
+
+			const [studentAfterRes, adminReadyAfterRes, adminAllAfterRes] =
+				await Promise.all([
+					app.request("/api/student/practice?skill=listening&page=1", {
+						headers: studentHeaders,
+					}),
+					app.request(
+						"/api/admin/library/tests?page=1&pageSize=20&status=ready",
+						{ headers: adminHeaders },
+					),
+					app.request("/api/admin/library/tests?page=1&pageSize=20", {
+						headers: adminHeaders,
+					}),
+				]);
+
+			expect(studentAfterRes.status).toBe(200);
+			const studentAfter = (await studentAfterRes.json()) as { total: number };
+			expect(studentAfter.total).toBe(498);
+
+			expect(adminReadyAfterRes.status).toBe(200);
+			const adminReadyAfter = libraryTestListPageResponseSchema.parse(
+				await adminReadyAfterRes.json(),
+			);
+			expect(adminReadyAfter.total).toBe(497);
+			expect(adminReadyAfter.counts.skill.listening).toBe(497);
+
+			expect(adminAllAfterRes.status).toBe(200);
+			const adminAllAfter = libraryTestListPageResponseSchema.parse(
+				await adminAllAfterRes.json(),
+			);
+			expect(adminAllAfter.total).toBe(498);
+		} finally {
+			await db
+				.delete(schema.assignmentTestPart)
+				.where(eq(schema.assignmentTestPart.id, "org-shared-listen-part"));
+			await db
+				.delete(schema.assignmentTest)
+				.where(eq(schema.assignmentTest.id, "org-shared-listen-test"));
+			await db
+				.delete(schema.assignmentPrompt)
+				.where(eq(schema.assignmentPrompt.id, "org-shared-listen-prompt"));
 		}
 	}, 30_000);
 });

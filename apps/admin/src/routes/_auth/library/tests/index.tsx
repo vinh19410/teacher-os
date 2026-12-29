@@ -11,10 +11,13 @@ import type {
 	LibraryTestListItem,
 	LibraryTestPageSize,
 } from "@teacher-os/api/library-contracts";
-import { buttonVariants } from "@teacher-os/ui/components/web-kit/button";
+import {
+	Button,
+	buttonVariants,
+} from "@teacher-os/ui/components/web-kit/button";
 import { ChipFilter } from "@teacher-os/ui/components/web-kit/chip-filter";
 import { Input } from "@teacher-os/ui/components/web-kit/field";
-import { Plus } from "lucide-react";
+import { Plus, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { DeleteTestDialog } from "@/components/library/delete-test-dialog";
@@ -72,7 +75,17 @@ export function LibraryTestsRoute() {
 	const tests = query.data?.tests ?? [];
 	const total = query.data?.total ?? 0;
 	const totalPages = query.data?.totalPages ?? 1;
+	const counts = query.data?.counts;
 	const isUpdating = query.isFetching && query.isPlaceholderData;
+	const isRefreshing = query.isFetching && !query.isPending;
+	const statusBreakdown =
+		!query.isPlaceholderData &&
+		filters.status === "all" &&
+		total > 0 &&
+		counts !== undefined &&
+		counts.status.ready + counts.status.draft === total
+			? ` (${counts.status.ready} đã xuất bản · ${counts.status.draft} nháp)`
+			: "";
 	const isClamping =
 		!query.isPlaceholderData &&
 		query.data !== undefined &&
@@ -217,13 +230,37 @@ export function LibraryTestsRoute() {
 			className="mx-auto flex w-full max-w-7xl flex-col gap-5 p-6"
 		>
 			<div className="flex flex-wrap items-center justify-between gap-3">
-				<div>
+				<div className="min-w-0 max-w-2xl">
 					<h1 className="font-semibold text-xl">Thư viện đề</h1>
 					<p className="text-muted-foreground text-sm">
-						Quản lý đề Reading / Listening dùng chung cho hệ thống.
+						Quản lý đề Reading / Listening của thư viện hệ thống (bộ đếm gồm cả
+						bản nháp; mục Luyện tập của học viên chỉ hiển thị đề đã xuất bản đã
+						đồng bộ về trung tâm, cộng thêm đề chia sẻ trung tâm tự soạn).
 					</p>
 				</div>
 				<div className="flex flex-wrap items-center gap-2">
+					<Button
+						type="button"
+						variant="outline"
+						aria-disabled={query.isFetching || undefined}
+						className={
+							query.isFetching
+								? "cursor-not-allowed opacity-50 hover:bg-background hover:text-foreground dark:hover:bg-input/30"
+								: undefined
+						}
+						onClick={() => {
+							if (query.isFetching) return;
+							void queryClient.invalidateQueries({
+								queryKey: ["admin", "library", "tests"],
+							});
+						}}
+					>
+						<RefreshCw
+							aria-hidden="true"
+							className={isRefreshing ? "motion-safe:animate-spin" : undefined}
+						/>
+						Làm mới
+					</Button>
 					<Link
 						to="/library/packs"
 						className={buttonVariants({ variant: "outline" })}
@@ -291,8 +328,10 @@ export function LibraryTestsRoute() {
 				{query.isPending
 					? "Đang tải danh sách bộ đề…"
 					: query.isError
-						? ""
-						: `Tìm thấy ${total} bộ đề.${isUpdating ? " Đang cập nhật…" : ""}`}
+						? isRefreshing
+							? "Đang tải lại danh sách bộ đề…"
+							: ""
+						: `Tìm thấy ${total} bộ đề${statusBreakdown}.${isRefreshing ? " Đang cập nhật…" : ""}`}
 			</p>
 
 			{query.isPending && (
