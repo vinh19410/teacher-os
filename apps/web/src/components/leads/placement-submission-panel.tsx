@@ -652,9 +652,22 @@ function PlacementSubmissionBody({
 	const [mediaError, setMediaError] = useState<string | null>(null);
 	const [mediaRetryTick, setMediaRetryTick] = useState(0);
 	const [copiedZalo, setCopiedZalo] = useState(false);
+	const copyZaloTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const mountedRef = useRef(true);
 	const [writingPromptOpen, setWritingPromptOpen] = useState(true);
 	const [exportingPdf, setExportingPdf] = useState(false);
 	const exportingPdfRef = useRef(false);
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			if (copyZaloTimerRef.current !== null) {
+				clearTimeout(copyZaloTimerRef.current);
+				copyZaloTimerRef.current = null;
+			}
+		};
+	}, []);
 
 	// Khởi tạo lại form khi đổi bài, khi vừa chốt, hoặc khi kết quả AI mới về.
 	// Kết quả AI mới về lúc form đang sửa → KHÔNG ghi đè, chỉ mời áp dụng lỗi.
@@ -1126,10 +1139,19 @@ function PlacementSubmissionBody({
 	const handleCopyZalo = async () => {
 		try {
 			await navigator.clipboard.writeText(zaloTextToCopy);
+			if (!mountedRef.current) return;
 			setCopiedZalo(true);
 			toast.success("Đã sao chép kết quả gửi Zalo.");
-			setTimeout(() => setCopiedZalo(false), 2000);
+			if (copyZaloTimerRef.current !== null) {
+				clearTimeout(copyZaloTimerRef.current);
+			}
+			copyZaloTimerRef.current = setTimeout(() => {
+				copyZaloTimerRef.current = null;
+				if (!mountedRef.current) return;
+				setCopiedZalo(false);
+			}, 2000);
 		} catch {
+			if (!mountedRef.current) return;
 			toast.error("Trình duyệt không cho phép sao chép tự động.");
 		}
 	};

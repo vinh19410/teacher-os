@@ -7,6 +7,7 @@ import {
 	type ExamImportJob,
 } from "@teacher-os/api/contracts";
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render as rtlRender,
@@ -122,13 +123,47 @@ afterEach(async () => {
 });
 
 /** Giả lập matchMedia cho breakpoint lg — điều khiển nhánh 2 cột/Tabs. */
-function mockMatchMedia(matches: boolean): void {
+function mockMatchMedia(initialMatches: boolean): {
+	setMatches: (next: boolean) => void;
+} {
+	let current = initialMatches;
+	const listeners = new Set<(event: MediaQueryListEvent) => void>();
 	window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-		matches: matches && query.includes("1024"),
+		get matches() {
+			return current && query.includes("1024");
+		},
 		media: query,
-		addEventListener: vi.fn(),
-		removeEventListener: vi.fn(),
+		addEventListener: (
+			type: string,
+			listener: EventListenerOrEventListenerObject,
+		) => {
+			if (type !== "change") return;
+			if (typeof listener === "function") {
+				listeners.add(listener as (event: MediaQueryListEvent) => void);
+			}
+		},
+		removeEventListener: (
+			type: string,
+			listener: EventListenerOrEventListenerObject,
+		) => {
+			if (type !== "change") return;
+			if (typeof listener === "function") {
+				listeners.delete(listener as (event: MediaQueryListEvent) => void);
+			}
+		},
 	}));
+	return {
+		setMatches(next: boolean) {
+			current = next;
+			const event = {
+				matches: next,
+				media: "(min-width: 1024px)",
+			} as MediaQueryListEvent;
+			for (const listener of listeners) {
+				listener(event);
+			}
+		},
+	};
 }
 
 const jobFixture = (overrides: Partial<ExamImportJob> = {}): ExamImportJob => ({
@@ -222,6 +257,46 @@ describe("ExamImportScreen — layout theo viewport", () => {
 		// Đổi tab → panel câu hỏi xuất hiện.
 		fireEvent.click(tabs[1]);
 		expect(screen.getByTestId("extracted-exam-panel")).toBeTruthy();
+	});
+
+	it("chuyển từ viewport hẹp sang ≥ lg giữ nguyên DOM node, focus, checkbox đã tích và bản sửa chưa lưu (#1364)", async () => {
+		const media = mockMatchMedia(false);
+		vi.mocked(fetchExamImportJob).mockResolvedValue(jobFixture());
+		render(<ExamImportScreen jobId="job-1" />);
+		await screen.findByTestId("exam-import-workspace");
+
+		fireEvent.click(screen.getByRole("tab", { name: "Câu hỏi bóc tách" }));
+		await screen.findByTestId("extracted-exam-panel");
+
+		fireEvent.change(screen.getByTestId("question-answer-1"), {
+			target: { value: "Đáp án chưa lưu" },
+		});
+
+		const checkboxBefore = screen.getByTestId(
+			"review-confirmation-checkbox",
+		) as HTMLInputElement;
+		checkboxBefore.focus();
+		fireEvent.click(checkboxBefore);
+		expect(document.activeElement).toBe(checkboxBefore);
+		expect(checkboxBefore.checked).toBe(true);
+
+		act(() => {
+			media.setMatches(true);
+		});
+
+		expect(screen.queryByRole("tab")).toBeNull();
+		expect(screen.getByTestId("source-document-viewer")).toBeTruthy();
+		expect(screen.getByTestId("review-confirmation-checkbox")).toBe(
+			checkboxBefore,
+		);
+		expect(document.activeElement).toBe(checkboxBefore);
+		expect(checkboxBefore.checked).toBe(true);
+		expect(
+			(screen.getByTestId("question-answer-1") as HTMLInputElement).value,
+		).toBe("Đáp án chưa lưu");
+		expect(
+			(screen.getByTestId("publish-exam-button") as HTMLButtonElement).disabled,
+		).toBe(false);
 	});
 });
 

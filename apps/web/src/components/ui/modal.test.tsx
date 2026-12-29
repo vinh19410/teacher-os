@@ -410,4 +410,32 @@ describe("Modal", () => {
 		expect(queuedFrames.size).toBe(0);
 		expect(document.activeElement).toBe(outsideBtn);
 	});
+
+	it("không cướp focus về nút đóng khi rAF chạy sau lúc người dùng đã focus vào bên trong modal", () => {
+		let nextFrameId = 0;
+		const queuedFrames = new Map<number, FrameRequestCallback>();
+		vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
+			nextFrameId += 1;
+			queuedFrames.set(nextFrameId, cb);
+			return nextFrameId;
+		});
+		vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation((id) => {
+			queuedFrames.delete(id);
+		});
+
+		render(
+			<Modal open onClose={() => {}} title="Modal focus guard">
+				<input aria-label="Ô nhập bên trong" />
+			</Modal>,
+		);
+
+		const input = screen.getByLabelText("Ô nhập bên trong");
+		input.focus();
+		expect(document.activeElement).toBe(input);
+
+		for (const cb of queuedFrames.values()) {
+			cb(0);
+		}
+		expect(document.activeElement).toBe(input);
+	});
 });

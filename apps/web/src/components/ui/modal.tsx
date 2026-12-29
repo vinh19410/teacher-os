@@ -103,9 +103,15 @@ export function Modal({
 			trapFocus(e);
 		};
 		document.addEventListener("keydown", onKey);
-		// Move focus into the modal
+		// Move focus into the modal unless something inside already took focus
 		const rafId = requestAnimationFrame(() => {
-			const first = modalRef.current?.querySelector<HTMLElement>(FOCUSABLE);
+			if (
+				!modalRef.current ||
+				modalRef.current.contains(document.activeElement)
+			) {
+				return;
+			}
+			const first = modalRef.current.querySelector<HTMLElement>(FOCUSABLE);
 			first?.focus();
 		});
 		return () => {

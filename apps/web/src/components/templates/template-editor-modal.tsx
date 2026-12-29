@@ -13,10 +13,20 @@ import {
 	WEEKLY_TEMPLATE_VARIABLE_KEYS,
 } from "@teacher-os/api/message-template-contracts";
 import { Sparkles } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type FormEvent,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
+
+const useIsomorphicLayoutEffect =
+	typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface TemplateEditorModalProps {
 	open: boolean;
@@ -63,12 +73,19 @@ export function TemplateEditorModal({
 	const [body, setBody] = useState("");
 	const [localError, setLocalError] = useState<string | null>(null);
 	const bodyRef = useRef<HTMLTextAreaElement>(null);
+	const pendingCaretRef = useRef<number | null>(null);
 	const wasOpenRef = useRef(false);
 
 	useEffect(() => {
-		const justOpened = open && !wasOpenRef.current;
-		wasOpenRef.current = open;
+		if (!open) {
+			wasOpenRef.current = false;
+			pendingCaretRef.current = null;
+			return;
+		}
+		const justOpened = !wasOpenRef.current;
+		wasOpenRef.current = true;
 		if (!justOpened) return;
+		pendingCaretRef.current = null;
 		if (mode === "edit" && initialTemplate) {
 			setCategory(
 				availableCategories.includes(initialTemplate.category)
@@ -118,6 +135,17 @@ export function TemplateEditorModal({
 		if (!pending) onClose();
 	};
 
+	useIsomorphicLayoutEffect(() => {
+		void body;
+		const caret = pendingCaretRef.current;
+		if (caret === null) return;
+		pendingCaretRef.current = null;
+		const input = bodyRef.current;
+		if (!input) return;
+		input.focus();
+		input.setSelectionRange(caret, caret);
+	}, [body]);
+
 	const insertTokenAtCursor = (token: string) => {
 		const el = bodyRef.current;
 		if (!el) {
@@ -131,16 +159,17 @@ export function TemplateEditorModal({
 			setLocalError(`Nội dung mẫu tối đa ${MESSAGE_TEMPLATE_BODY_MAX} ký tự.`);
 			return;
 		}
-		setBody(next);
+		const caret = start + token.length;
 		if (localError) setLocalError(null);
 		if (serverError) onClearServerError?.();
-		requestAnimationFrame(() => {
-			const input = bodyRef.current;
-			if (!input) return;
-			const caret = start + token.length;
-			input.focus();
-			input.setSelectionRange(caret, caret);
-		});
+		if (next === body) {
+			pendingCaretRef.current = null;
+			el.focus();
+			el.setSelectionRange(caret, caret);
+			return;
+		}
+		pendingCaretRef.current = caret;
+		setBody(next);
 	};
 
 	const handleSubmit = (e: FormEvent<HTMLFormElement>) => {

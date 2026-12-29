@@ -63,8 +63,14 @@ function useIsWide(): boolean {
 			window.matchMedia(LG_MEDIA_QUERY).matches,
 	);
 	useEffect(() => {
-		if (typeof window.matchMedia !== "function") return;
+		if (
+			typeof window === "undefined" ||
+			typeof window.matchMedia !== "function"
+		) {
+			return;
+		}
 		const mq = window.matchMedia(LG_MEDIA_QUERY);
+		setIsWide(mq.matches);
 		const onChange = (e: MediaQueryListEvent) => setIsWide(e.matches);
 		mq.addEventListener("change", onChange);
 		return () => mq.removeEventListener("change", onChange);
@@ -454,10 +460,13 @@ export function ExamImportScreen({
 
 			{job?.draft && (
 				<div data-testid="exam-import-workspace" className="mt-6">
-					{isWide ? (
-						// ≥ lg: đối chiếu 2 cột — tài liệu gốc bên trái, câu hỏi bên phải.
-						<div className="grid grid-cols-2 items-start gap-6">
-							<SourceColumn job={job} />
+					<div
+						className={
+							isWide ? "grid grid-cols-2 items-start gap-6" : undefined
+						}
+					>
+						{(isWide || activeTab === "document") && <SourceColumn job={job} />}
+						{(isWide || activeTab === "questions") && (
 							<ExtractedExamPanel
 								draft={job.draft}
 								savingDraft={savingDraft}
@@ -467,35 +476,20 @@ export function ExamImportScreen({
 								onSaveDraft={handleSaveDraft}
 								onPublish={handlePublish}
 							/>
+						)}
+					</div>
+					{!isWide && (
+						<div className="sticky bottom-0 -mx-4 border-border border-t bg-background px-4 pt-2 pb-3">
+							<Tabs
+								tabs={[
+									{ id: "document", label: "Tài liệu gốc" },
+									{ id: "questions", label: "Câu hỏi bóc tách" },
+								]}
+								active={activeTab}
+								onChange={setActiveTab}
+								className="mb-0"
+							/>
 						</div>
-					) : (
-						// < lg: Tabs + tab list sticky đáy màn để đổi bảng dễ.
-						<>
-							{activeTab === "document" ? (
-								<SourceColumn job={job} />
-							) : (
-								<ExtractedExamPanel
-									draft={job.draft}
-									savingDraft={savingDraft}
-									publishing={publishing}
-									statusMessage={statusMessage}
-									errorMessage={publishError}
-									onSaveDraft={handleSaveDraft}
-									onPublish={handlePublish}
-								/>
-							)}
-							<div className="sticky bottom-0 -mx-4 border-border border-t bg-background px-4 pt-2 pb-3">
-								<Tabs
-									tabs={[
-										{ id: "document", label: "Tài liệu gốc" },
-										{ id: "questions", label: "Câu hỏi bóc tách" },
-									]}
-									active={activeTab}
-									onChange={setActiveTab}
-									className="mb-0"
-								/>
-							</div>
-						</>
 					)}
 				</div>
 			)}

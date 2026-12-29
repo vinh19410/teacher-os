@@ -1,5 +1,8 @@
+import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { signUpViaApi } from "./helpers";
+
+const CAPTURE_POT_DIR = process.env.CAPTURE_POT_DIR?.trim() ?? "";
 
 /**
  * AC-003 nhập đề bằng AI (TOS-26 #472):
@@ -15,7 +18,7 @@ import { signUpViaApi } from "./helpers";
  */
 test("AC-003: chỉnh sửa tay 0 Credit, khóa xuất bản tới khi xác nhận câu Cần rà soát lại", async ({
 	page,
-}) => {
+}, testInfo) => {
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await signUpViaApi(page);
 
@@ -68,27 +71,34 @@ test("AC-003: chỉnh sửa tay 0 Credit, khóa xuất bản tới khi xác nh�
 	);
 	await expect(page.getByTestId("publish-exam-button")).toBeDisabled();
 
+	const screenshotPath = (filename: string) =>
+		CAPTURE_POT_DIR
+			? resolve(CAPTURE_POT_DIR, filename)
+			: testInfo.outputPath(filename);
+
 	// Chụp screenshot 3 viewport (1440×900, 768×1024, 375×812) theo quy ước UI.
 	await page.screenshot({
-		path: "../../plans/reports/tos-26-ac-003-desktop-1440x900.png",
+		path: screenshotPath("tos-26-ac-003-desktop-1440x900.png"),
 		fullPage: true,
 	});
 	await page.setViewportSize({ width: 768, height: 1024 });
 	await page.getByRole("tab", { name: "Câu hỏi bóc tách" }).click();
 	await expect(page.getByTestId("extracted-exam-panel")).toBeVisible();
 	await page.screenshot({
-		path: "../../plans/reports/tos-26-ac-003-tablet-768x1024.png",
+		path: screenshotPath("tos-26-ac-003-tablet-768x1024.png"),
 		fullPage: true,
 	});
 	await page.setViewportSize({ width: 375, height: 812 });
 	await expect(page.getByTestId("extracted-exam-panel")).toBeVisible();
 	await page.screenshot({
-		path: "../../plans/reports/tos-26-ac-003-mobile-375x812.png",
+		path: screenshotPath("tos-26-ac-003-mobile-375x812.png"),
 		fullPage: true,
 	});
 
-	// Quay lại desktop 1440×900, focus bàn phím và tích xác nhận bằng phím Space.
+	// Quay lại desktop 1440×900, chờ bố cục 2 cột ổn định rồi focus bàn phím và tích xác nhận bằng phím Space.
 	await page.setViewportSize({ width: 1440, height: 900 });
+	await expect(page.getByRole("tab")).toHaveCount(0);
+	await expect(page.getByTestId("source-document-viewer")).toBeVisible();
 	const checkbox = page.getByTestId("review-confirmation-checkbox");
 	await checkbox.focus();
 	await expect(checkbox).toBeFocused();
