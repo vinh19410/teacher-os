@@ -25,6 +25,7 @@ import {
 } from "@teacher-os/api/lib/ielts-band";
 import { resolveAttemptMediaItems } from "@teacher-os/api/lib/quiz-media";
 import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
+import { MAINTENANCE_CODE } from "@teacher-os/api/maintenance-contracts";
 import { canPublishGrade, canReviewGrade } from "@teacher-os/auth/role";
 import {
 	BackButtonIcon,
@@ -297,7 +298,7 @@ function speakingErrorMessage(err: unknown): string {
 			: "Bạn thao tác quá nhanh. Vui lòng thử lại sau ít giây.";
 	}
 	if (
-		err.status === 503 ||
+		(err.status === 503 && err.code !== MAINTENANCE_CODE) ||
 		err.code === SPEAKING_ANALYSIS_ERROR_CODES.DISABLED
 	) {
 		return "Tính năng transcript AI chưa được cấu hình.";

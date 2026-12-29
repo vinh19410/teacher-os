@@ -1039,9 +1039,12 @@ export function buildApp(input: AppDeps) {
 			(matchesApiPath(c.req.path) && !isOpenDuringMaintenance(c.req.path));
 		if (!gated || c.req.method === "OPTIONS") return next();
 		const startedAt = performance.now();
-		const status = await maintenance.read({
-			fresh: isMcp || !isReadMethod(c.req.method),
-		});
+		const fresh = isMcp || !isReadMethod(c.req.method);
+		let status = await maintenance.read({ fresh });
+		// Vừa tắt xong thì bản nhớ tạm còn nói đang bật; đọc lại trước khi từ chối.
+		if (status.enabled && !fresh) {
+			status = await maintenance.read({ fresh: true });
+		}
 		const state = requestStateByContext.get(c);
 		if (state) state.timing.maintenanceMs = performance.now() - startedAt;
 		return status.enabled ? maintenanceResponse(c, status) : next();

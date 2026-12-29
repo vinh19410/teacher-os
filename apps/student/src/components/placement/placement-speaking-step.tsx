@@ -700,9 +700,19 @@ export function PlacementSpeakingStep({
 		}
 	}, [startPhaseCountdown, startTaskRecorder, tasks, teardownPromptPlayback]);
 
+	const interruptedTaskRef = useRef<{
+		taskIndex: number;
+		retriesUsed: number;
+	} | null>(null);
+
 	const beginTaskReading = useCallback(
 		(taskIndex: number) => {
 			clearPhaseTimer();
+			// Tới lượt câu mới đúng lúc đang bảo trì: chờ mở lại rồi mới đọc đề.
+			if (maintenanceWatch.isActive()) {
+				interruptedTaskRef.current = { taskIndex, retriesUsed: 0 };
+				return;
+			}
 			const nextState = startSpeakingTaskReading(
 				sessionRef.current,
 				taskIndex,
@@ -720,10 +730,6 @@ export function PlacementSpeakingStep({
 
 	// Trang bảo trì che mất đề, nhưng đồng hồ và micro vẫn chạy. Dừng câu đang làm,
 	// bỏ đoạn đang thu, rồi đọc lại đề khi mở lại mà không trừ lượt làm lại.
-	const interruptedTaskRef = useRef<{
-		taskIndex: number;
-		retriesUsed: number;
-	} | null>(null);
 	useEffect(() => {
 		return maintenanceWatch.subscribe(() => {
 			const current = sessionRef.current;

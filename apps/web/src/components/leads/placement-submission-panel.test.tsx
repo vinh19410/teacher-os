@@ -500,6 +500,28 @@ describe("PlacementSubmissionPanel — phân tích lỗi AI & chấm IELTS (#730
 		expect(gets).toBe(2);
 	});
 
+	it("giữ form đang chấm khi một lượt poll bị từ chối", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		let gets = 0;
+		stubFetch((url, method) => {
+			if (!isGet(url, method)) return undefined;
+			gets++;
+			return gets === 1
+				? makeSub({ aiStatus: "processing" })
+				: new Response("{}", { status: 503 });
+		});
+		renderPanel();
+		await screen.findByTestId("placement-ai-status");
+		setBandInput("writing-task-input", "6");
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(PLACEMENT_AI_POLL_MS + 50);
+		});
+		await waitFor(() => expect(gets).toBeGreaterThan(1));
+		expect(
+			(screen.getByTestId("writing-task-input") as HTMLInputElement).value,
+		).toBe("6.0");
+	});
+
 	it("failed → thông báo theo mã lỗi + nút 'Phân tích lại bằng AI' gọi POST ai-retry", async () => {
 		let server = makeSub({
 			aiStatus: "failed",

@@ -18,6 +18,13 @@ import {
 } from "react";
 
 const CLOCK_TICK_MS = 15_000;
+const BLOCKED_EVENTS = [
+	"keydown",
+	"pointerdown",
+	"mousedown",
+	"touchstart",
+	"focusin",
+] as const;
 
 /**
  * Phủ trang bảo trì lên cả app. App bên dưới không bị gỡ, nên nội dung đang nhập
@@ -86,21 +93,28 @@ function MaintenanceCover({
 			if (typeof dialog.showModal === "function") dialog.showModal();
 			else dialog.setAttribute("open", "");
 		};
-		// Escape và phím tắt không được chạm tới hộp thoại hay trang bên dưới: ở đó
-		// Escape có thể đóng form và làm mất nội dung đang nhập.
-		const onKeyDown = (event: KeyboardEvent) => {
+		// Phím và cú chạm trên trang này không được tới app bên dưới: ở đó Escape hay
+		// "bấm ra ngoài" sẽ đóng form và làm mất nội dung đang nhập. `click` vẫn đi
+		// tiếp để nút trên trang này hoạt động.
+		const keepFromApp = (event: Event) => {
 			event.stopImmediatePropagation();
-			if (event.key === "Escape") event.preventDefault();
+			if (event instanceof KeyboardEvent && event.key === "Escape") {
+				event.preventDefault();
+			}
 		};
+		for (const type of BLOCKED_EVENTS) {
+			window.addEventListener(type, keepFromApp, true);
+		}
 		show();
 		// Chạy sau khi mọi nơi nghe `watch` đã xử lý, nên phần thi nói đã tự dừng đúng cách.
 		stopAllAppAudio();
 		// Trình duyệt vẫn có thể tự đóng, ví dụ bằng nút quay lại trên Android.
 		dialog.addEventListener("close", show);
-		window.addEventListener("keydown", onKeyDown, true);
 		return () => {
 			dialog.removeEventListener("close", show);
-			window.removeEventListener("keydown", onKeyDown, true);
+			for (const type of BLOCKED_EVENTS) {
+				window.removeEventListener(type, keepFromApp, true);
+			}
 			// Đóng trước khi gỡ để trình duyệt trả con trỏ về ô đang nhập.
 			if (typeof dialog.close === "function") dialog.close();
 		};

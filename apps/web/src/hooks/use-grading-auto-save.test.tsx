@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+
 import { AI_GRADING_CONFLICT_CODE } from "@teacher-os/api/contracts";
 import { PLACEMENT_DRAFT_CONFLICT_CODE } from "@teacher-os/api/placement-test-contracts";
+import { setMaintenanceForTest } from "@teacher-os/ui/lib/testing/set-maintenance";
 import {
 	act,
 	cleanup,
@@ -297,6 +299,40 @@ describe("useGradingAutoSave (#1181)", () => {
 		expect(saveDraft).toHaveBeenLastCalledWith(draft, 0);
 		expect(result.current.status).toBe("saved");
 		expect(readGradingBackup<SampleDraft>(storageKey)).toBeNull();
+	});
+
+	it("saves the pending draft once maintenance ends, long after the retries ran out", async () => {
+		vi.useFakeTimers();
+		await setMaintenanceForTest(true);
+		let closed = true;
+		const saveDraft = vi.fn(
+			async (_data: SampleDraft, version: number): Promise<SaveDraftResult> => {
+				if (closed) throw new HttpError(503, "maintenance");
+				return { version: version + 1 };
+			},
+		);
+		const { result } = renderHook(() =>
+			useGradingAutoSave<SampleDraft>({
+				storageKey: "attempt:maintenance-1",
+				enabled: true,
+				serverVersion: 0,
+				saveDraft,
+			}),
+		);
+		const draft = { score: 7, note: "Viết tốt" };
+		act(() => result.current.scheduleSave(draft));
+		await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+		const refused = saveDraft.mock.calls.length;
+		expect(result.current.status).toBe("error");
+
+		closed = false;
+		await act(async () => {
+			await setMaintenanceForTest(false);
+			await vi.advanceTimersByTimeAsync(0);
+		});
+		expect(saveDraft).toHaveBeenCalledTimes(refused + 1);
+		expect(saveDraft).toHaveBeenLastCalledWith(draft, 0);
+		expect(result.current.status).toBe("saved");
 	});
 
 	it("surfaces newer localStorage backup (TTL 7d) without silently overwriting, prunes expired entries, and supports restore/dismiss", () => {

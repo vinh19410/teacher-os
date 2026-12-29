@@ -159,13 +159,21 @@ describe("MaintenanceGate", () => {
 		expect(page()?.textContent).toContain("kéo dài hơn dự kiến");
 	});
 
-	it("keeps Escape from reaching the dialogs underneath", async () => {
+	it("keeps Escape and presses from reaching the forms underneath", async () => {
 		const underneath = vi.fn();
-		document.addEventListener("keydown", underneath, true);
+		document.addEventListener("keydown", underneath);
+		document.addEventListener("pointerdown", underneath);
 		server.status = ON;
 		await open();
 		fireEvent.keyDown(document.body, { key: "Escape" });
+		fireEvent.pointerDown(screen.getByRole("button", { name: "Kiểm tra lại" }));
 		expect(underneath).not.toHaveBeenCalled();
-		document.removeEventListener("keydown", underneath, true);
+
+		server.status = OFF;
+		await flush(MAINTENANCE_POLL_ACTIVE_MS);
+		fireEvent.pointerDown(document.body);
+		expect(underneath).toHaveBeenCalledTimes(1);
+		document.removeEventListener("keydown", underneath);
+		document.removeEventListener("pointerdown", underneath);
 	});
 });

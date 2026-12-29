@@ -241,6 +241,11 @@ describe("LMS maintenance", () => {
 		expect(
 			(await call("teacher", "/api/classes", "POST", {}, other)).status,
 		).toBe(503);
+		// Bản nhớ tạm còn nói đang bật, nhưng tắt xong là vào được ngay.
+		expect((await kernel()).status).toBe(503);
+		await turnOff();
+		expect((await kernel()).status).toBe(200);
+		await turnOn();
 
 		const third = appOn(() => db);
 		await turnOff();

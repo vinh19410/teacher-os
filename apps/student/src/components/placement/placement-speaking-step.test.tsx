@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { stopAllAppAudio } from "@teacher-os/ui/lib/audio-playback-coordinator";
-import { maintenanceWatch } from "@teacher-os/ui/lib/maintenance-watch";
+import { setMaintenanceForTest } from "@teacher-os/ui/lib/testing/set-maintenance";
 import {
 	act,
 	cleanup,
@@ -108,29 +108,26 @@ describe("PlacementSpeakingStep prompt playback", () => {
 		act(() => stopAllAppAudio());
 		expect(screen.getByTestId("speaking-prep-stage")).toBeTruthy();
 		vi.useFakeTimers();
-		const realFetch = globalThis.fetch;
-		let enabled = true;
-		globalThis.fetch = vi.fn(
-			async () =>
-				new Response(JSON.stringify({ enabled, startsAt: null, endsAt: null })),
-		);
-		const stop = maintenanceWatch.start("http://api.test");
 		try {
-			await act(() => vi.advanceTimersByTimeAsync(0));
-			expect(maintenanceWatch.isActive()).toBe(true);
+			await act(() => setMaintenanceForTest(true));
 			// Quá 15 giây chuẩn bị mà vẫn chưa tự sang phần ghi âm.
 			await act(() => vi.advanceTimersByTimeAsync(20_000));
 			expect(speak).toHaveBeenCalledTimes(1);
 
-			enabled = false;
-			await act(() => maintenanceWatch.check());
+			await act(() => setMaintenanceForTest(false));
 			expect(speak).toHaveBeenCalledTimes(2);
 			expect(screen.queryByTestId("speaking-prep-stage")).toBeNull();
 		} finally {
-			stop();
-			globalThis.fetch = realFetch;
 			vi.useRealTimers();
 		}
+	});
+
+	it("không bắt đầu ngầm khi vừa cấp micro xong thì đang bảo trì", async () => {
+		await setMaintenanceForTest(true);
+		await startSpeaking();
+		expect(speak).not.toHaveBeenCalled();
+		await act(() => setMaintenanceForTest(false));
+		expect(speak).toHaveBeenCalledTimes(1);
 	});
 
 	it("chỉ đọc dự phòng một lần khi audio đề lỗi qua cả onerror lẫn play()", async () => {

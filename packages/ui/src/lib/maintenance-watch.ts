@@ -72,10 +72,13 @@ export function createMaintenanceWatch(): MaintenanceWatch {
 	async function check(): Promise<void> {
 		if (!statusUrl) return;
 		const refusalsBefore = refusals;
+		// `AbortSignal.timeout` không có trên iOS 15; thiếu nó thì trang không bao giờ mở lại.
+		const abort = new AbortController();
+		const abortTimer = setTimeout(() => abort.abort(), CHECK_TIMEOUT_MS);
 		try {
 			const response = await fetch(statusUrl, {
 				cache: "no-store",
-				signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+				signal: abort.signal,
 			});
 			if (!response.ok) return;
 			const status = maintenanceStatusSchema.parse(await response.json());
@@ -83,6 +86,7 @@ export function createMaintenanceWatch(): MaintenanceWatch {
 		} catch {
 			// Mất mạng hoặc máy chủ đang khởi động lại: lần hỏi sau sẽ rõ.
 		} finally {
+			clearTimeout(abortTimer);
 			// Kể cả khi hỏi lỗi: từ đây người dùng có thể đã nhập dở, không được tải lại.
 			checkedOnce = true;
 			plan();

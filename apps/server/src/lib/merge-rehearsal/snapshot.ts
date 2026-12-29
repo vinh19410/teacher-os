@@ -49,6 +49,7 @@ const SHARED_TABLES: ReadonlySet<string> = new Set([
 	"dictionary_vi_entry",
 	"library_test",
 	"library_test_part",
+	"maintenance_setting",
 	"quiz_explanation_cache",
 	"study_pack_exercise",
 	"verification",

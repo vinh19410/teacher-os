@@ -1,4 +1,7 @@
+// @vitest-environment jsdom
 import { QUIZ_ANSWER_VALUE_MAX } from "@teacher-os/api/contracts";
+import { setMaintenanceForTest } from "@teacher-os/ui/lib/testing/set-maintenance";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	createQuizAttemptStore,
@@ -7,6 +10,7 @@ import {
 	type QuizAnswerSender,
 	quizAttemptEssayMirrorKey,
 	quizAttemptMirrorKey,
+	useQuizAttemptStore,
 } from "@/lib/quiz-attempt-store";
 
 function memoryStorage(initial: Record<string, string> = {}) {
@@ -99,6 +103,35 @@ describe("QuizAttemptStore — bảo trì", () => {
 		expect(send).toHaveBeenCalledTimes(2);
 		expect(send).toHaveBeenLastCalledWith(0, "a", undefined);
 		expect(store.isDirty()).toBe(false);
+	});
+});
+
+describe("useQuizAttemptStore — bảo trì", () => {
+	it("tự gửi câu trả lời còn giữ khi hệ thống mở lại", async () => {
+		let closed = true;
+		const send = vi.fn(async () => {
+			if (closed) throw statusError(503);
+		});
+		await setMaintenanceForTest(true);
+		const { result } = renderHook(() =>
+			useQuizAttemptStore({
+				attemptId: "attempt-maintenance",
+				serverAnswers: {},
+				send,
+			}),
+		);
+		act(() => result.current?.setAnswer(0, "a"));
+		await act(() => vi.advanceTimersByTimeAsync(60_000));
+		expect(send).not.toHaveBeenCalled();
+
+		closed = false;
+		await act(async () => {
+			await setMaintenanceForTest(false);
+			await vi.advanceTimersByTimeAsync(0);
+		});
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(result.current?.isDirty()).toBe(false);
+		cleanup();
 	});
 });
 
