@@ -11,6 +11,8 @@ import {
 	buildTargetVocabDeckProvenance,
 	groupTeacherVocabDecks,
 	isVocabDeckAlreadyInTarget,
+	sortTeacherVocabDecks,
+	VI_NUMERIC_COLLATOR,
 	vocabDeckSourceLabel,
 } from "./vocab-deck-folders";
 
@@ -189,7 +191,11 @@ export function VocabTeacherDecksTab({
 		}
 		const sortedClasses = [...distinctClasses.entries()]
 			.map(([id, name]) => ({ id, name }))
-			.sort((a, b) => a.name.localeCompare(b.name, "vi"));
+			.sort(
+				(a, b) =>
+					VI_NUMERIC_COLLATOR.compare(a.name, b.name) ||
+					(a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+			);
 
 		const options: Array<{ value: string; label: string }> = [
 			{ value: "all", label: "Tất cả nguồn" },
@@ -251,7 +257,7 @@ export function VocabTeacherDecksTab({
 
 	const filteredDecks = useMemo(() => {
 		const q = debouncedQuery.trim().toLowerCase();
-		return candidateDecks.filter((deck) => {
+		const matched = candidateDecks.filter((deck) => {
 			if (effectiveSourceFilter === "independent") {
 				if (deck.classId !== null) return false;
 			} else if (effectiveSourceFilter.startsWith("class:")) {
@@ -280,6 +286,7 @@ export function VocabTeacherDecksTab({
 				(resolvedGroupName?.toLowerCase().includes(q) ?? false)
 			);
 		});
+		return sortTeacherVocabDecks(matched, classNameById);
 	}, [
 		candidateDecks,
 		classNameById,
@@ -300,8 +307,8 @@ export function VocabTeacherDecksTab({
 	);
 
 	const folderSections = useMemo(
-		() => groupTeacherVocabDecks(filteredDecks, vocabGroups),
-		[filteredDecks, vocabGroups],
+		() => groupTeacherVocabDecks(filteredDecks, vocabGroups, classNameById),
+		[filteredDecks, vocabGroups, classNameById],
 	);
 	const hasNamedGroups = folderSections.some(
 		(section) => section.groupId !== null,

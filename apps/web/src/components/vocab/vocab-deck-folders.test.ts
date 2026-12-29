@@ -8,6 +8,7 @@ import {
 	buildTargetVocabDeckProvenance,
 	chunkBulkDeleteDeckIds,
 	chunkBulkMoveDeckIds,
+	compareTeacherVocabDecks,
 	groupTeacherVocabDecks,
 	hasClassId,
 	isVocabDeckAlreadyInTarget,
@@ -15,6 +16,7 @@ import {
 	resolveGroupSourceBuckets,
 	resolveTeacherVocabSourceScope,
 	resolveVocabBulkDeleteContext,
+	sortTeacherVocabDecks,
 } from "./vocab-deck-folders";
 
 function makeDeck(
@@ -85,7 +87,8 @@ describe("vocab-deck-folders helpers", () => {
 			totalWords: 12,
 			isUngrouped: true,
 		});
-		expect(sections[2]?.decks.map((d) => d.id)).toEqual(["d-un", "d-orphan"]);
+		// "Deck d-orphan" sorts before "Deck d-un" alphabetically when neither has a lesson (#1178)
+		expect(sections[2]?.decks.map((d) => d.id)).toEqual(["d-orphan", "d-un"]);
 	});
 
 	it("returns empty array when decks list is empty even if groups exist", () => {
@@ -439,5 +442,298 @@ describe("vocab-deck-folders helpers", () => {
 			deckCount: 2,
 			totalWords: 15,
 		});
+	});
+
+	it("sorts teacher vocab decks by source/class naturally (independent first, classId tie-break) then lesson order without mutating input (#1178)", () => {
+		const classNameById = new Map([
+			["cl-z", "IELTS 2"],
+			["cl-a", "IELTS 10"],
+			["cl-dup-2", "ielts 6.5"],
+			["cl-dup-1", "IELTS 6.5"],
+		]);
+		const decks = [
+			makeDeck({
+				id: "c10-none",
+				classId: "cl-a",
+				title: "Từ vựng tổng hợp",
+				lessonNumber: null,
+				createdAt: "2026-12-01T00:00:00.000Z",
+			}),
+			makeDeck({
+				id: "c10-l10",
+				classId: "cl-a",
+				title: "Buổi 10 - Travel",
+				lessonNumber: 10,
+				createdAt: "2026-12-01T01:00:00.000Z",
+			}),
+			makeDeck({
+				id: "c10-l2",
+				classId: "cl-a",
+				title: "Buổi 2 - Family",
+				lessonNumber: 2,
+				createdAt: "2026-12-01T09:00:00.000Z",
+			}),
+			makeDeck({
+				id: "c2-t10",
+				classId: "cl-z",
+				title: "Buổi 10 - Work",
+				lessonNumber: null,
+				createdAt: "2026-12-01T00:00:00.000Z",
+			}),
+			makeDeck({
+				id: "c2-t2",
+				classId: "cl-z",
+				title: "Buổi 2 - Home",
+				lessonNumber: null,
+				createdAt: "2026-12-01T09:00:00.000Z",
+			}),
+			makeDeck({
+				id: "c2-none",
+				classId: "cl-z",
+				title: "General Words",
+				lessonNumber: null,
+				createdAt: "2026-12-01T00:00:00.000Z",
+			}),
+			makeDeck({
+				id: "dup2-l1",
+				classId: "cl-dup-2",
+				title: "Buổi 1",
+				lessonNumber: 1,
+			}),
+			makeDeck({
+				id: "dup1-l2",
+				classId: "cl-dup-1",
+				title: "Buổi 2",
+				lessonNumber: 2,
+			}),
+			makeDeck({
+				id: "ind-tie-b",
+				classId: null,
+				title: "Buổi 3 - Same",
+				lessonNumber: 3,
+			}),
+			makeDeck({
+				id: "ind-tie-a",
+				classId: "   ",
+				title: "Buổi 3 - Same",
+				lessonNumber: 3,
+			}),
+			makeDeck({
+				id: "ind-mixed-title",
+				classId: null,
+				title: "Buổi 2 - Title Only",
+				lessonNumber: null,
+			}),
+			makeDeck({
+				id: "ind-mixed-explicit",
+				classId: null,
+				title: "Topic Z",
+				lessonNumber: 10,
+			}),
+			makeDeck({
+				id: "ind-none",
+				classId: null,
+				title: "Academic Collocations",
+				lessonNumber: null,
+			}),
+		];
+
+		const originalIds = decks.map((d) => d.id);
+		const sorted = sortTeacherVocabDecks(decks, classNameById);
+		expect(decks.map((d) => d.id)).toEqual(originalIds);
+
+		// Independent (null + whitespace defensive) first:
+		// explicit lessonNumber (3, 10) -> title-only lesson (2) -> no lesson ("Academic Collocations")
+		// Tie-break on same lessonNumber + title uses deck.id (deckId: d.id mapping)
+		// Then natural Vietnamese class names: IELTS 2 (cl-z) -> IELTS 6.5 (cl-dup-1, no interleave with cl-dup-2) -> ielts 6.5 (cl-dup-2) -> IELTS 10 (cl-a)
+		expect(sorted.map((d) => d.id)).toEqual([
+			"ind-tie-a",
+			"ind-tie-b",
+			"ind-mixed-explicit",
+			"ind-mixed-title",
+			"ind-none",
+			"c2-t2",
+			"c2-t10",
+			"c2-none",
+			"dup1-l2",
+			"dup2-l1",
+			"c10-l2",
+			"c10-l10",
+			"c10-none",
+		]);
+
+		// Strict weak ordering self-check and missing classNameById fallback to raw classId
+		const same = makeDeck({ id: "x", classId: "cl-z", title: "Buổi 1" });
+		expect(compareTeacherVocabDecks(same, same, classNameById)).toBe(0);
+		expect(
+			compareTeacherVocabDecks(
+				makeDeck({ id: "d1", classId: "cl-a", title: "Buổi 1" }),
+				makeDeck({ id: "d2", classId: "cl-z", title: "Buổi 1" }),
+			),
+		).toBeLessThan(0);
+	});
+
+	it("sorts decks inside named folders and 'Chưa phân nhóm', across both hub and !isHubMode source scopes, and inside source buckets (#1178)", () => {
+		const classes = [
+			{ id: "cl-a", name: "IELTS 10" },
+			{ id: "cl-z", name: "IELTS 2" },
+		];
+		const classNameById = new Map(classes.map((c) => [c.id, c.name]));
+		const classesById = new Map(classes.map((c) => [c.id, c]));
+		const groups = [makeGroup({ id: "grp-1", name: "Core Vocab" })];
+		const decks = [
+			makeDeck({
+				id: "g-c10-10",
+				classId: "cl-a",
+				groupId: "grp-1",
+				title: "Buổi 10",
+				lessonNumber: 10,
+			}),
+			makeDeck({
+				id: "g-c10-none",
+				classId: "cl-a",
+				groupId: "grp-1",
+				title: "Bonus",
+				lessonNumber: null,
+			}),
+			makeDeck({
+				id: "g-c2-10",
+				classId: "cl-z",
+				groupId: "grp-1",
+				title: "Buổi 10",
+				lessonNumber: 10,
+			}),
+			makeDeck({
+				id: "g-c2-2",
+				classId: "cl-z",
+				groupId: "grp-1",
+				title: "Buổi 2",
+				lessonNumber: 2,
+			}),
+			makeDeck({
+				id: "g-ind-10",
+				classId: null,
+				groupId: "grp-1",
+				title: "Buổi 10",
+				lessonNumber: 10,
+			}),
+			makeDeck({
+				id: "g-ind-2",
+				classId: null,
+				groupId: "grp-1",
+				title: "Buổi 2",
+				lessonNumber: 2,
+			}),
+			makeDeck({
+				id: "u-c10-10",
+				classId: "cl-a",
+				groupId: null,
+				title: "Buổi 10",
+				lessonNumber: null,
+			}),
+			makeDeck({
+				id: "u-c10-2",
+				classId: "cl-a",
+				groupId: null,
+				title: "Buổi 2",
+				lessonNumber: null,
+			}),
+			makeDeck({
+				id: "u-none",
+				classId: "cl-z",
+				groupId: null,
+				title: "Misc",
+				lessonNumber: null,
+			}),
+		];
+
+		// 1. groupTeacherVocabDecks with classNameById sorts both named folder & ungrouped
+		const sections = groupTeacherVocabDecks(decks, groups, classNameById);
+		expect(sections[0]?.decks.map((d) => d.id)).toEqual([
+			"g-ind-2",
+			"g-ind-10",
+			"g-c2-2",
+			"g-c2-10",
+			"g-c10-10",
+			"g-c10-none",
+		]);
+		expect(sections[1]?.decks.map((d) => d.id)).toEqual([
+			"u-none",
+			"u-c10-2",
+			"u-c10-10",
+		]);
+
+		// 2. resolveTeacherVocabSourceScope in hub mode ("all") sorts decks and natural-sorts sourceOptions
+		const hubScope = resolveTeacherVocabSourceScope({
+			scopedDecks: decks.filter((d) => d.groupId === "grp-1"),
+			classes,
+			isHubMode: true,
+			sourceFilter: "all",
+			defaultSourceFilter: "all",
+		});
+		expect(hubScope.sourceOptions.map((o) => o.value)).toEqual([
+			"all",
+			"independent",
+			"all-classes",
+			"class:cl-z",
+			"class:cl-a",
+		]);
+		expect(hubScope.decks.map((d) => d.id)).toEqual([
+			"g-ind-2",
+			"g-ind-10",
+			"g-c2-2",
+			"g-c2-10",
+			"g-c10-10",
+			"g-c10-none",
+		]);
+
+		// 3. resolveTeacherVocabSourceScope in !isHubMode branch also sorts decks by lesson
+		const classScope = resolveTeacherVocabSourceScope({
+			scopedDecks: [
+				makeDeck({
+					id: "cls-10",
+					classId: "cl-z",
+					title: "Buổi 10",
+					lessonNumber: 10,
+				}),
+				makeDeck({
+					id: "cls-none",
+					classId: "cl-z",
+					title: "Review",
+					lessonNumber: null,
+				}),
+				makeDeck({
+					id: "cls-2",
+					classId: "cl-z",
+					title: "Buổi 2",
+					lessonNumber: 2,
+				}),
+			],
+			classes,
+			isHubMode: false,
+			defaultSourceFilter: "all",
+		});
+		expect(classScope.decks.map((d) => d.id)).toEqual([
+			"cls-2",
+			"cls-10",
+			"cls-none",
+		]);
+
+		// 4. resolveGroupSourceBuckets sorts decks inside every bucket and natural-sorts class buckets
+		const buckets = resolveGroupSourceBuckets(
+			decks.filter((d) => d.groupId === "grp-1"),
+			classesById,
+		);
+		expect(buckets.map((b) => b.key)).toEqual([
+			"independent",
+			"class:cl-z",
+			"class:cl-a",
+		]);
+		expect(buckets[0]?.decks.map((d) => d.id)).toEqual(["g-ind-2", "g-ind-10"]);
+		expect(buckets[1]?.decks.map((d) => d.id)).toEqual(["g-c2-2", "g-c2-10"]);
+		expect(buckets[2]?.decks.map((d) => d.id)).toEqual([
+			"g-c10-10",
+			"g-c10-none",
+		]);
 	});
 });

@@ -2160,4 +2160,197 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 		expect(coursesCalls).toBe(1);
 		expect(decksCalls).toBe(1);
 	});
+
+	it("orders 'Bộ từ đã tạo' tab by class name then lesson order in both flat and grouped views (#1178)", async () => {
+		const teacherRowIdsIn = (container: Element) =>
+			Array.from(
+				container.querySelectorAll('[data-testid^="vocab-teacher-deck-"]'),
+			)
+				.map((el) => el.getAttribute("data-testid") ?? "")
+				.filter(
+					(id) =>
+						id !== "vocab-teacher-decks-tab" &&
+						id !== "vocab-teacher-deck-search" &&
+						!id.startsWith("vocab-teacher-deck-checkbox-"),
+				)
+				.map((id) => id.replace("vocab-teacher-deck-", ""));
+
+		const baseClasses = [
+			classRow({ id: "cl-target", name: "Target Class" }),
+			classRow({ id: "cl-a", name: "IELTS 10" }),
+			classRow({ id: "cl-z", name: "IELTS 2" }),
+		];
+		const sharedDecks = [
+			{
+				id: "c10-10",
+				classId: "cl-a",
+				groupId: "grp-1",
+				title: "Buổi 10",
+				lessonNumber: 10,
+				lang: "en",
+				wordCount: 5,
+				createdAt: "2026-10-01T00:00:00.000Z",
+				sourceLibraryDeckId: null,
+			},
+			{
+				id: "c10-none",
+				classId: "cl-a",
+				groupId: "grp-1",
+				title: "Misc",
+				lessonNumber: null,
+				lang: "en",
+				wordCount: 5,
+				createdAt: "2026-10-01T01:00:00.000Z",
+				sourceLibraryDeckId: null,
+			},
+			{
+				id: "c10-2",
+				classId: "cl-a",
+				groupId: "grp-1",
+				title: "Buổi 2",
+				lessonNumber: 2,
+				lang: "en",
+				wordCount: 5,
+				createdAt: "2026-10-01T02:00:00.000Z",
+				sourceLibraryDeckId: null,
+			},
+			{
+				id: "c2-10",
+				classId: "cl-z",
+				groupId: "grp-1",
+				title: "Buổi 10",
+				lessonNumber: null,
+				lang: "en",
+				wordCount: 5,
+				createdAt: "2026-10-01T03:00:00.000Z",
+				sourceLibraryDeckId: null,
+			},
+			{
+				id: "c2-2",
+				classId: "cl-z",
+				groupId: "grp-1",
+				title: "Buổi 2",
+				lessonNumber: null,
+				lang: "en",
+				wordCount: 5,
+				createdAt: "2026-10-01T04:00:00.000Z",
+				sourceLibraryDeckId: null,
+			},
+			{
+				id: "ind-10",
+				classId: null,
+				groupId: "grp-1",
+				title: "Buổi 10",
+				lessonNumber: 10,
+				lang: "en",
+				wordCount: 5,
+				createdAt: "2026-10-01T05:00:00.000Z",
+				sourceLibraryDeckId: null,
+			},
+			{
+				id: "ind-2",
+				classId: null,
+				groupId: "grp-1",
+				title: "Buổi 2",
+				lessonNumber: 2,
+				lang: "en",
+				wordCount: 5,
+				createdAt: "2026-10-01T06:00:00.000Z",
+				sourceLibraryDeckId: null,
+			},
+		];
+
+		// 1) Grouped view (named group)
+		startKernelServer(
+			snapshotFixture({
+				classes: baseClasses,
+				vocabGroups: [
+					{
+						id: "grp-1",
+						name: "Core Vocab",
+						createdAt: "2026-10-01T00:00:00.000Z",
+						updatedAt: "2026-10-01T00:00:00.000Z",
+					},
+				],
+				vocabDecks: sharedDecks,
+			}),
+			(req) => {
+				if (
+					req.method === "GET" &&
+					req.path === "/api/kernel/vocab-library/courses"
+				) {
+					return { status: 200, body: { courses: [] } };
+				}
+				return undefined;
+			},
+		);
+		const groupedView = renderWithKernel(<VocabDeckList classId="cl-target" />);
+		await waitFor(() =>
+			expect(screen.getByTestId("vocab-add-from-library")).toBeTruthy(),
+		);
+		fireEvent.click(screen.getByTestId("vocab-add-from-library"));
+		fireEvent.click(screen.getByRole("tab", { name: "Bộ từ đã tạo" }));
+		fireEvent.change(screen.getByTestId("vocab-teacher-source-filter"), {
+			target: { value: "all" },
+		});
+		const sourceSelect = screen.getByTestId(
+			"vocab-teacher-source-filter",
+		) as HTMLSelectElement;
+		expect(Array.from(sourceSelect.options).map((o) => o.text)).toEqual([
+			"Tất cả nguồn",
+			"Ngân hàng riêng",
+			"Lớp IELTS 2",
+			"Lớp IELTS 10",
+		]);
+		expect(
+			teacherRowIdsIn(screen.getByTestId("vocab-teacher-decks-tab")),
+		).toEqual([
+			"ind-2",
+			"ind-10",
+			"c2-2",
+			"c2-10",
+			"c10-2",
+			"c10-10",
+			"c10-none",
+		]);
+		groupedView.unmount();
+
+		// 2) Flat view (!hasNamedGroups)
+		startKernelServer(
+			snapshotFixture({
+				classes: baseClasses,
+				vocabGroups: [],
+				vocabDecks: sharedDecks.map((d) => ({ ...d, groupId: null })),
+			}),
+			(req) => {
+				if (
+					req.method === "GET" &&
+					req.path === "/api/kernel/vocab-library/courses"
+				) {
+					return { status: 200, body: { courses: [] } };
+				}
+				return undefined;
+			},
+		);
+		renderWithKernel(<VocabDeckList classId="cl-target" />);
+		await waitFor(() =>
+			expect(screen.getByTestId("vocab-add-from-library")).toBeTruthy(),
+		);
+		fireEvent.click(screen.getByTestId("vocab-add-from-library"));
+		fireEvent.click(screen.getByRole("tab", { name: "Bộ từ đã tạo" }));
+		fireEvent.change(screen.getByTestId("vocab-teacher-source-filter"), {
+			target: { value: "all" },
+		});
+		expect(
+			teacherRowIdsIn(screen.getByTestId("vocab-teacher-decks-tab")),
+		).toEqual([
+			"ind-2",
+			"ind-10",
+			"c2-2",
+			"c2-10",
+			"c10-2",
+			"c10-10",
+			"c10-none",
+		]);
+	});
 });

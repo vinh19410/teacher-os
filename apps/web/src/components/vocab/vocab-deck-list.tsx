@@ -755,8 +755,8 @@ export function VocabDeckList({
 			: "";
 
 	const folderSections = useMemo(
-		() => groupTeacherVocabDecks(filteredDecks, sortedGroups),
-		[filteredDecks, sortedGroups],
+		() => groupTeacherVocabDecks(filteredDecks, sortedGroups, classNameById),
+		[filteredDecks, sortedGroups, classNameById],
 	);
 
 	// Reset folder collapse, selection & bulk/dialog states when switching hub/class/group scope.
