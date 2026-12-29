@@ -54,12 +54,17 @@ beforeAll(() => {
 afterEach(() => {
 	cleanup();
 	localStorage.clear();
+	vi.restoreAllMocks();
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
+	Object.defineProperty(navigator, "clipboard", {
+		configurable: true,
+		value: { writeText: clipboardWriteMock },
+	});
 	toastMock.success.mockReset();
 	toastMock.error.mockReset();
 	exportPdfMock.mockReset();
-	clipboardWriteMock.mockClear();
+	clipboardWriteMock.mockReset().mockResolvedValue(undefined);
 });
 
 const WRITING = "Hello Sarah, I goes to school yesterday.";
@@ -2730,5 +2735,125 @@ describe("PlacementSubmissionPanel — AI Comment Suggester (#1180)", () => {
 		);
 		await screen.findByTestId("placement-submission-panel");
 		expect(screen.queryByTestId("ai-comment-suggest-btn")).toBeNull();
+	});
+});
+
+describe("PlacementSubmissionPanel — Zalo copy timer cleanup (#1364)", () => {
+	it("cancels the pending 2000ms copiedZalo timer on unmount", async () => {
+		stubFetch((url, method) => (isGet(url, method) ? makeSub() : undefined));
+		const client = new QueryClient({
+			defaultOptions: {
+				queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			},
+		});
+		const { unmount } = render(
+			<QueryClientProvider client={client}>
+				<PlacementSubmissionPanel leadId="lead-1" />
+			</QueryClientProvider>,
+		);
+		await screen.findByTestId("placement-submission-panel");
+
+		vi.useFakeTimers();
+		const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+		const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
+
+		fireEvent.click(screen.getByTestId("copy-zalo-result-btn"));
+		await act(async () => {
+			await Promise.resolve();
+		});
+		expect(screen.getByTestId("copy-zalo-result-btn").textContent).toContain(
+			"Đã sao chép Zalo",
+		);
+
+		const copyCallIndex = setTimeoutSpy.mock.calls.findIndex(
+			(args) => args[1] === 2000,
+		);
+		expect(copyCallIndex).toBeGreaterThanOrEqual(0);
+		const copyTimerId = setTimeoutSpy.mock.results[copyCallIndex]?.value;
+
+		unmount();
+		expect(clearTimeoutSpy).toHaveBeenCalledWith(copyTimerId);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("does not schedule a timer or emit a toast when unmounted while clipboard resolve is pending", async () => {
+		const resolveCase = Promise.withResolvers<void>();
+		clipboardWriteMock.mockReturnValueOnce(resolveCase.promise);
+		stubFetch((url, method) => (isGet(url, method) ? makeSub() : undefined));
+		const { unmount } = renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+
+		vi.useFakeTimers();
+		const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+
+		fireEvent.click(screen.getByTestId("copy-zalo-result-btn"));
+		unmount();
+		await act(async () => {
+			resolveCase.resolve();
+			await Promise.resolve();
+		});
+		expect(
+			setTimeoutSpy.mock.calls.filter((args) => args[1] === 2000),
+		).toHaveLength(0);
+		expect(toastMock.success).not.toHaveBeenCalled();
+		expect(toastMock.error).not.toHaveBeenCalled();
+	});
+
+	it("does not schedule a timer or emit a toast when unmounted while clipboard reject is pending", async () => {
+		const rejectCase = Promise.withResolvers<void>();
+		clipboardWriteMock.mockReturnValueOnce(rejectCase.promise);
+		stubFetch((url, method) => (isGet(url, method) ? makeSub() : undefined));
+		const { unmount } = renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+
+		vi.useFakeTimers();
+		const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+
+		fireEvent.click(screen.getByTestId("copy-zalo-result-btn"));
+		unmount();
+		await act(async () => {
+			rejectCase.reject(new Error("denied"));
+			await Promise.resolve();
+		});
+		expect(
+			setTimeoutSpy.mock.calls.filter((args) => args[1] === 2000),
+		).toHaveLength(0);
+		expect(toastMock.success).not.toHaveBeenCalled();
+		expect(toastMock.error).not.toHaveBeenCalled();
+	});
+
+	it("resets the 2000ms countdown when copy is clicked a second time", async () => {
+		stubFetch((url, method) => (isGet(url, method) ? makeSub() : undefined));
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+
+		vi.useFakeTimers();
+		const btn = screen.getByTestId("copy-zalo-result-btn");
+
+		fireEvent.click(btn);
+		await act(async () => {
+			await Promise.resolve();
+		});
+		expect(btn.textContent).toContain("Đã sao chép Zalo");
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1500);
+		});
+		expect(btn.textContent).toContain("Đã sao chép Zalo");
+
+		fireEvent.click(btn);
+		await act(async () => {
+			await Promise.resolve();
+		});
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1000);
+		});
+		// 2500ms after the 1st click, only 1000ms after the 2nd click -> still copied.
+		expect(btn.textContent).toContain("Đã sao chép Zalo");
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1000);
+		});
+		expect(btn.textContent).toContain("Sao chép tin nhắn Zalo");
 	});
 });

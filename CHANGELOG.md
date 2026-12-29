@@ -11,6 +11,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-29
+
+### Fixed
+- **Ổn định thao tác và kiểm thử phụ thuộc thời điểm (`apps/web`, `apps/e2e`):** hủy hẹn giờ nút «Đã sao chép Zalo» khi đóng panel chấm bài đầu vào (chống lỗi sau unmount), đặt lại con trỏ đồng bộ khi chèn biến nhanh trong trình soạn mẫu tin nhắn và tránh hộp thoại cướp tiêu điểm khi đã chọn ô nhập, đồng thời giữ nguyên nội dung chưa lưu, tiêu điểm và trạng thái hộp kiểm khi đổi kích thước màn hình lúc nhập đề AI. (#1364)
+
 ## 2026-12-28
 
 ### Fixed

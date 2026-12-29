@@ -125,14 +125,38 @@ async function insertWeeklyVarsInEditor(page: Page): Promise<void> {
 		"week_vocabulary",
 		"week_range",
 	] as const;
+	let expected = "";
 	for (let i = 0; i < keys.length; i++) {
 		const key = keys[i];
+		expected += `{{${key}}}`;
 		await page.getByTestId(`template-var-chip-${key}`).click();
-		await expect(bodyField).toHaveValue(new RegExp(`\\{\\{${key}\\}\\}`));
+		await expect(bodyField).toHaveValue(expected);
+		await expect
+			.poll(() =>
+				bodyField.evaluate((el) => {
+					const textarea = el as HTMLTextAreaElement;
+					return {
+						start: textarea.selectionStart,
+						end: textarea.selectionEnd,
+						len: textarea.value.length,
+					};
+				}),
+			)
+			.toEqual({
+				start: expected.length,
+				end: expected.length,
+				len: expected.length,
+			});
+		await expect(bodyField).toBeFocused();
 		if (i < keys.length - 1) {
 			await bodyField.press("Enter");
+			expected += "\n";
+			await expect(bodyField).toHaveValue(expected);
 		}
 	}
+	await expect(bodyField).toHaveValue(
+		"{{week_schedule}}\n{{week_lessons}}\n{{week_vocabulary}}\n{{week_range}}",
+	);
 }
 
 async function capturePot(page: Page, filename: string): Promise<void> {
@@ -262,6 +286,7 @@ test.describe("message template bank & contextual composers", () => {
 				.fill("Mẫu tạo mới trong E2E");
 			await page.getByTestId("template-var-chip-student_name").click();
 			const bodyField = page.getByTestId("template-editor-body");
+			await expect(bodyField).toHaveValue("{{student_name}}");
 			await bodyField.fill(
 				`${await bodyField.inputValue()} vui lòng đóng {{remaining_amount}}.`,
 			);

@@ -125,6 +125,7 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 	vi.useRealTimers();
 });
 
@@ -778,5 +779,114 @@ describe("TemplatesWorkspace (/templates)", () => {
 		expect(
 			within(editor).getByTestId("template-editor-sample-preview").textContent,
 		).toContain("19:00–20:30 (T2+T4)");
+	});
+
+	it("places focus and caret synchronously on commit without waiting for requestAnimationFrame and keeps consecutive weekly tokens unnested (#1364)", async () => {
+		vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+		const templates = seedTemplates();
+		startKernelServer(snapshotFixture(), (req) => {
+			if (req.method === "GET" && req.path === "/api/message-templates") {
+				return { status: 200, body: listPayload(templates) };
+			}
+			return undefined;
+		});
+
+		renderWithKernel(<TemplatesWorkspace />);
+		await screen.findByText("Gửi lịch học & bài giảng cả tuần");
+
+		fireEvent.click(screen.getByTestId("templates-create-btn"));
+		const editor = await screen.findByRole("dialog", {
+			name: "Tạo mẫu tin nhắn",
+		});
+		fireEvent.change(within(editor).getByTestId("template-editor-category"), {
+			target: { value: "daily_lesson" },
+		});
+
+		const textarea = within(editor).getByTestId(
+			"template-editor-body",
+		) as HTMLTextAreaElement;
+		const keys = [
+			"week_schedule",
+			"week_lessons",
+			"week_vocabulary",
+			"week_range",
+		] as const;
+		let expected = "";
+		for (let i = 0; i < keys.length; i++) {
+			const key = keys[i];
+			const token = `{{${key}}}`;
+			fireEvent.click(within(editor).getByTestId(`template-var-chip-${key}`));
+			expected += token;
+			expect(textarea.value).toBe(expected);
+			expect(document.activeElement).toBe(textarea);
+			expect(textarea.selectionStart).toBe(expected.length);
+			expect(textarea.selectionEnd).toBe(expected.length);
+			if (i < keys.length - 1) {
+				const pos = textarea.selectionStart;
+				const next = `${textarea.value.slice(0, pos)}\n${textarea.value.slice(textarea.selectionEnd)}`;
+				fireEvent.change(textarea, { target: { value: next } });
+				textarea.setSelectionRange(pos + 1, pos + 1);
+				expected += "\n";
+			}
+		}
+
+		expect(textarea.value).toBe(
+			"{{week_schedule}}\n{{week_lessons}}\n{{week_vocabulary}}\n{{week_range}}",
+		);
+	});
+
+	it("moves caret directly when replacing an identical selected token without leaking pendingCaretRef (#1364)", async () => {
+		vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+		const templates = seedTemplates();
+		startKernelServer(snapshotFixture(), (req) => {
+			if (req.method === "GET" && req.path === "/api/message-templates") {
+				return { status: 200, body: listPayload(templates) };
+			}
+			return undefined;
+		});
+
+		renderWithKernel(<TemplatesWorkspace />);
+		await screen.findByText("Gửi lịch học & bài giảng cả tuần");
+
+		fireEvent.click(screen.getByTestId("templates-create-btn"));
+		const editor = await screen.findByRole("dialog", {
+			name: "Tạo mẫu tin nhắn",
+		});
+		fireEvent.change(within(editor).getByTestId("template-editor-category"), {
+			target: { value: "daily_lesson" },
+		});
+
+		const textarea = within(editor).getByTestId(
+			"template-editor-body",
+		) as HTMLTextAreaElement;
+		const token = "{{week_schedule}}";
+		fireEvent.click(
+			within(editor).getByTestId("template-var-chip-week_schedule"),
+		);
+		expect(textarea.value).toBe(token);
+
+		// Select the entire identical token and click the same chip -> next === body
+		textarea.setSelectionRange(0, token.length);
+		fireEvent.click(
+			within(editor).getByTestId("template-var-chip-week_schedule"),
+		);
+		expect(textarea.value).toBe(token);
+		expect(document.activeElement).toBe(textarea);
+		expect(textarea.selectionStart).toBe(token.length);
+		expect(textarea.selectionEnd).toBe(token.length);
+
+		// Subsequent normal edit must not trigger a leaked pendingCaretRef override
+		const setSelectionRangeSpy = vi.spyOn(
+			HTMLTextAreaElement.prototype,
+			"setSelectionRange",
+		);
+		const nextText = `X${token}`;
+		fireEvent.change(textarea, {
+			target: { value: nextText, selectionStart: 1, selectionEnd: 1 },
+		});
+		expect(textarea.value).toBe(nextText);
+		expect(setSelectionRangeSpy).not.toHaveBeenCalled();
+		expect(textarea.selectionStart).toBe(1);
+		expect(textarea.selectionEnd).toBe(1);
 	});
 });
