@@ -990,6 +990,7 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 					.innerJoin(libraryTest, eq(libraryTestPart.testId, libraryTest.id))
 					.where(rowWhere),
 			]);
+			c.header("Cache-Control", "no-store");
 			return c.json({ tests: mapLibraryTestListItems(rows, partRows) });
 		}
 

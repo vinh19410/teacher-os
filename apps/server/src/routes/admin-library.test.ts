@@ -311,6 +311,7 @@ describe("admin library CRUD (/api/admin/library)", () => {
 		const get = makeRequest(app, "GET", "/api/admin/library/tests");
 		const res = await get({ user: "admin" });
 		expect(res.status).toBe(200);
+		expect(res.headers.get("cache-control")).toBe("no-store");
 		const payload = (await res.json()) as {
 			tests: Array<{
 				id: string;
@@ -342,6 +343,7 @@ describe("admin library CRUD (/api/admin/library)", () => {
 			{ headers: authHeaders("admin") },
 		);
 		expect(filtered.status).toBe(200);
+		expect(filtered.headers.get("cache-control")).toBe("no-store");
 		const filteredPayload = (await filtered.json()) as {
 			tests: Array<{ id: string }>;
 		};
@@ -3532,6 +3534,7 @@ describe("GET /api/admin/library/tests server-side pagination", () => {
 		]);
 		const p1 = libraryTestListPageResponseSchema.parse(await p1Res.json());
 		const p2 = libraryTestListPageResponseSchema.parse(await p2Res.json());
+		expect(unpaginatedRes.headers.get("cache-control")).toBe("no-store");
 		const unpaginated = (await unpaginatedRes.json()) as {
 			tests: Array<{ id: string }>;
 		};
