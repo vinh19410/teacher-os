@@ -10,6 +10,7 @@ import {
 	maintenanceWatch,
 } from "@teacher-os/ui/lib/maintenance-watch";
 import {
+	type RefObject,
 	useEffect,
 	useLayoutEffect,
 	useRef,
@@ -47,6 +48,29 @@ export function MaintenanceGate({
 		watch.getSnapshot,
 	);
 	const coveredRef = useRef<{ sinceStart: boolean } | null>(null);
+	const blockingRef = useRef(false);
+
+	// Phím và cú chạm trên trang bảo trì không được tới app bên dưới: ở đó Escape hay
+	// "bấm ra ngoài" sẽ đóng form và làm mất nội dung đang nhập. `click` vẫn đi tiếp để
+	// nút trên trang bảo trì hoạt động. Đăng ký ngay từ đầu, vì form mở sau cũng có thể
+	// nghe phím trên `window` và nơi đăng ký trước được gọi trước.
+	useLayoutEffect(() => {
+		const keepFromApp = (event: Event) => {
+			if (!blockingRef.current) return;
+			event.stopImmediatePropagation();
+			if (event instanceof KeyboardEvent && event.key === "Escape") {
+				event.preventDefault();
+			}
+		};
+		for (const type of BLOCKED_EVENTS) {
+			window.addEventListener(type, keepFromApp, true);
+		}
+		return () => {
+			for (const type of BLOCKED_EVENTS) {
+				window.removeEventListener(type, keepFromApp, true);
+			}
+		};
+	}, []);
 
 	useEffect(() => {
 		if (enabled) {
@@ -67,6 +91,7 @@ export function MaintenanceGate({
 			endsAt={endsAt}
 			hasWorkBelow={!sinceStart}
 			onCheck={watch.check}
+			blockingRef={blockingRef}
 		/>
 	);
 }
@@ -76,9 +101,11 @@ function MaintenanceCover({
 	endsAt,
 	hasWorkBelow,
 	onCheck,
+	blockingRef,
 }: Pick<MaintenanceStatus, "startsAt" | "endsAt"> & {
 	hasWorkBelow: boolean;
 	onCheck: () => Promise<void>;
+	blockingRef: RefObject<boolean>;
 }) {
 	const dialogRef = useRef<HTMLDialogElement>(null);
 	const [now, setNow] = useState(() => Date.now());
@@ -93,18 +120,7 @@ function MaintenanceCover({
 			if (typeof dialog.showModal === "function") dialog.showModal();
 			else dialog.setAttribute("open", "");
 		};
-		// Phím và cú chạm trên trang này không được tới app bên dưới: ở đó Escape hay
-		// "bấm ra ngoài" sẽ đóng form và làm mất nội dung đang nhập. `click` vẫn đi
-		// tiếp để nút trên trang này hoạt động.
-		const keepFromApp = (event: Event) => {
-			event.stopImmediatePropagation();
-			if (event instanceof KeyboardEvent && event.key === "Escape") {
-				event.preventDefault();
-			}
-		};
-		for (const type of BLOCKED_EVENTS) {
-			window.addEventListener(type, keepFromApp, true);
-		}
+		blockingRef.current = true;
 		show();
 		// Chạy sau khi mọi nơi nghe `watch` đã xử lý, nên phần thi nói đã tự dừng đúng cách.
 		stopAllAppAudio();
@@ -112,13 +128,11 @@ function MaintenanceCover({
 		dialog.addEventListener("close", show);
 		return () => {
 			dialog.removeEventListener("close", show);
-			for (const type of BLOCKED_EVENTS) {
-				window.removeEventListener(type, keepFromApp, true);
-			}
+			blockingRef.current = false;
 			// Đóng trước khi gỡ để trình duyệt trả con trỏ về ô đang nhập.
 			if (typeof dialog.close === "function") dialog.close();
 		};
-	}, []);
+	}, [blockingRef]);
 
 	useEffect(() => {
 		const timer = setInterval(() => setNow(Date.now()), CLOCK_TICK_MS);

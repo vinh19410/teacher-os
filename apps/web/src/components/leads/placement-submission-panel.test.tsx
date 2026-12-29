@@ -575,6 +575,27 @@ describe("PlacementSubmissionPanel — phân tích lỗi AI & chấm IELTS (#730
 		expect(screen.getByTestId("save-placement-grade-hint")).toBeTruthy();
 	});
 
+	it("bảo trì thì không báo nhầm là AI chưa được bật", async () => {
+		stubFetch((url, method) => {
+			if (isGet(url, method)) {
+				return makeSub({ speakingStatus: "pending_upload" });
+			}
+			return url.endsWith("/ai-retry")
+				? Response.json(
+						{ error: "Hệ thống đang bảo trì.", code: "MAINTENANCE" },
+						{ status: 503 },
+					)
+				: undefined;
+		});
+		renderPanel();
+		await screen.findByTestId("placement-ai-status");
+		fireEvent.click(screen.getByTestId("placement-ai-retry-btn"));
+		await waitFor(() => expect(toastMock.error).toHaveBeenCalled());
+		expect(String(toastMock.error.mock.calls[0]?.[0])).not.toContain(
+			"chưa được bật",
+		);
+	});
+
 	it("aiStatus none + có bài viết (upload bỏ ngang) → nút 'Phân tích lỗi bằng AI'; server 503 → toast chưa bật", async () => {
 		const calls = stubFetch((url, method) => {
 			if (isGet(url, method)) {

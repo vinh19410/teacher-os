@@ -199,8 +199,15 @@ export function PlacementSpeakingStep({
 		[],
 	);
 
+	/** Câu bị bảo trì cắt ngang, sẽ đọc lại đề khi mở lại. */
+	const interruptedTaskRef = useRef<{
+		taskIndex: number;
+		retriesUsed: number;
+	} | null>(null);
+
 	const abortWithError = useCallback(
 		(message: string) => {
+			interruptedTaskRef.current = null;
 			sessionTokenRef.current += 1;
 			isTransitioningRef.current = false;
 			isFinalizingRef.current = false;
@@ -699,11 +706,6 @@ export function PlacementSpeakingStep({
 			startPhaseCountdown(nextState);
 		}
 	}, [startPhaseCountdown, startTaskRecorder, tasks, teardownPromptPlayback]);
-
-	const interruptedTaskRef = useRef<{
-		taskIndex: number;
-		retriesUsed: number;
-	} | null>(null);
 
 	const beginTaskReading = useCallback(
 		(taskIndex: number) => {

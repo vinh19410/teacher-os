@@ -130,8 +130,8 @@ export async function retryStudentPlacementAi(
 		body: "{}",
 	});
 	if (!res.ok) {
-		throw new HttpError(
-			res.status,
+		throw await toApiHttpError(
+			res,
 			`Failed to retry student placement AI grading: ${res.status}`,
 		);
 	}

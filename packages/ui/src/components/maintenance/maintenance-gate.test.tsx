@@ -160,11 +160,14 @@ describe("MaintenanceGate", () => {
 	});
 
 	it("keeps Escape and presses from reaching the forms underneath", async () => {
+		await open();
 		const underneath = vi.fn();
-		document.addEventListener("keydown", underneath);
+		// Như một ghi chú mở ra trước lúc bảo trì, nghe phím ngay trên `window`.
+		window.addEventListener("keydown", underneath, true);
 		document.addEventListener("pointerdown", underneath);
 		server.status = ON;
-		await open();
+		await flush(MAINTENANCE_POLL_OPEN_MS);
+		expect(page()).not.toBeNull();
 		fireEvent.keyDown(document.body, { key: "Escape" });
 		fireEvent.pointerDown(screen.getByRole("button", { name: "Kiểm tra lại" }));
 		expect(underneath).not.toHaveBeenCalled();
@@ -173,7 +176,7 @@ describe("MaintenanceGate", () => {
 		await flush(MAINTENANCE_POLL_ACTIVE_MS);
 		fireEvent.pointerDown(document.body);
 		expect(underneath).toHaveBeenCalledTimes(1);
-		document.removeEventListener("keydown", underneath);
+		window.removeEventListener("keydown", underneath, true);
 		document.removeEventListener("pointerdown", underneath);
 	});
 });
