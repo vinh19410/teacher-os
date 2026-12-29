@@ -416,6 +416,7 @@ export const TABLE_RULES: Readonly<Record<string, TableRule>> = {
 	},
 	library_test: { pk: ID, action: OUTSIDE },
 	library_test_part: { pk: ID, action: OUTSIDE },
+	maintenance_setting: { pk: ID, action: OUTSIDE },
 	material: {
 		pk: ID,
 		action: MOVE,
