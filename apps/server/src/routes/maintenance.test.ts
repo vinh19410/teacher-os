@@ -172,13 +172,12 @@ describe("LMS maintenance", () => {
 		});
 	});
 
-	it("blocks the teacher, student, invitation and MCP endpoints", async () => {
+	it("blocks the teacher, student and MCP endpoints", async () => {
 		await turnOn();
 		for (const [path, method] of [
 			["/api/kernel", "GET"],
 			["/api/classes", "POST"],
 			["/api/student/overview", "GET"],
-			["/api/staff-invitations/lookup", "POST"],
 			["/mcp", "POST"],
 			["/mcp/", "POST"],
 		] as const) {

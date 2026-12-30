@@ -50,7 +50,7 @@ const NAV_ITEMS = [
 ] as const;
 
 /** Shell admin (DESIGN.md: token packages/ui globals.css, Be Vietnam Pro, light):
- * sidebar gồm "Thư viện đề", "Self Study Plan", "Tài khoản Zoom", "Khảo sát học viên" và "Giao diện giáo viên",
+ * sidebar gồm "Thư viện đề", "Self Study Plan", "Tài khoản Zoom", "Khảo sát học viên", "Giao diện giáo viên" và "Bảo trì",
  * header tên admin + ThemeToggle + nút đăng xuất. */
 export function AdminShell() {
 	const { admin } = useRouteContext({ from: "/_auth" });
