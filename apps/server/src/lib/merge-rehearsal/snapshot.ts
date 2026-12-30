@@ -8,12 +8,16 @@ import { inventoryOf, SCHEMA_INVENTORY } from "../org-merge/inventory";
 import { FOLLOWING_TABLES, followedParent } from "../org-merge/row-selection";
 import { TABLE_RULES } from "../org-merge/rules";
 import type { D1Connection, SqlRow, SqlValue } from "./d1-connection";
+import type { ReadOnlyConnection } from "./read-only-connection";
 import {
 	CELL_LENGTH,
 	type Snapshot,
 	type SnapshotTable,
 } from "./snapshot-format";
 import { readTestOrganizations } from "./test-organizations";
+
+/** Chụp chỉ cần đọc, nên không nhận gì ngoài hàm đọc. */
+type D1Reader = Pick<D1Connection, "query">;
 
 interface Scope {
 	orgIds: ReadonlySet<string>;
@@ -59,6 +63,12 @@ const SHARED_TABLES: ReadonlySet<string> = new Set([
 	"zoom_account",
 ]);
 
+/** Bảng dùng chung nhưng nhỏ: khi chụp cả cơ sở dữ liệu thì so được từng ô. */
+const SMALL_SHARED_TABLES: ReadonlySet<string> = new Set([
+	"maintenance_setting",
+	"zoom_account",
+]);
+
 /** Bảng của SQLite, của D1 và của công cụ migration. */
 const isEngineTable = (name: string): boolean =>
 	/^(sqlite_|_cf_|d1_migrations|__drizzle_migrations)/.test(name);
@@ -68,8 +78,10 @@ const HIDDEN_IDS: ReadonlySet<string> = new Set(["account", "session"]);
 const PLAIN_ID = /^[\w:.|-]{1,300}$/;
 
 const FIRST_PAGE = 50;
-const LARGEST_PAGE = 2_000;
+const LARGEST_PAGE = 5_000;
 const PAGE_BYTES = 1_500_000;
+/** Hạn mức REST dùng chung với hệ thống đang chạy, nên chỉ đọc vài bảng một lúc. */
+const TABLES_AT_ONCE = 4;
 
 const quoted = (name: string) => `"${name}"`;
 
@@ -96,7 +108,7 @@ function readingOrder(): string[] {
  * Danh sách bảng của cơ sở dữ liệu phải khớp với danh sách mà việc gộp biết. Một bảng
  * lạ có thể chứa đúng phần dữ liệu bị mất, nên không được bỏ qua trong im lặng.
  */
-async function assertKnownTables(connection: D1Connection): Promise<void> {
+async function assertKnownTables(connection: D1Reader): Promise<void> {
 	const { rows } = await connection.query(
 		"SELECT name FROM sqlite_master WHERE type = 'table'",
 	);
@@ -124,7 +136,7 @@ async function assertKnownTables(connection: D1Connection): Promise<void> {
 
 /** Đọc hết một bảng theo khóa chính; trang to nhỏ tùy dòng nặng hay nhẹ. */
 async function* readTable(
-	connection: D1Connection,
+	connection: D1Reader,
 	table: string,
 ): AsyncGenerator<readonly SqlRow[]> {
 	const key = inventoryOf(table).primaryKey;
@@ -151,8 +163,10 @@ async function* readTable(
  * Khóa băm tính chậm có chủ ý: ai cũng tải được file chụp, và nhiều ô có giá trị dễ
  * đoán, nên việc dò mật khẩu từ chúng phải tốn kém.
  */
-function hasher(password: string) {
-	const key = scryptSync(password, "merge-rehearsal-snapshot", 32);
+const passwordKey = (password: string): Buffer =>
+	scryptSync(password, "merge-rehearsal-snapshot", 32);
+
+function hasher(key: Buffer) {
 	const digest = (...parts: readonly unknown[]): string =>
 		createHmac("sha256", key).update(JSON.stringify(parts)).digest("base64url");
 	return {
@@ -163,16 +177,20 @@ function hasher(password: string) {
 	};
 }
 
+const rowIdOf = (table: string, row: SqlRow): string =>
+	inventoryOf(table)
+		.primaryKey.map((column) => String(row[column]))
+		.join("|");
+
+/** `isCompared` chọn dòng được chụp từng ô; dòng còn lại chỉ góp vào mã băm chung. */
 async function snapshotTable(
-	connection: D1Connection,
+	connection: D1Reader,
 	table: string,
-	scope: Scope,
+	isCompared: (row: SqlRow) => boolean,
 	hash: ReturnType<typeof hasher>,
 ): Promise<SnapshotTable> {
-	const { primaryKey } = inventoryOf(table);
 	let columns = [...inventoryOf(table).columns].sort();
 	const rows = new Map<string, string>();
-	const own = new Set<string>();
 	const others = hash.stream(table);
 	let otherRows = 0;
 	let isFirst = true;
@@ -180,13 +198,12 @@ async function snapshotTable(
 		if (isFirst && page[0]) columns = Object.keys(page[0]).sort();
 		isFirst = false;
 		for (const row of page) {
-			const id = primaryKey.map((column) => String(row[column])).join("|");
-			if (!isOwnRow(table, row, scope)) {
+			if (!isCompared(row)) {
 				otherRows += 1;
 				others.update(JSON.stringify(columns.map((column) => row[column])));
 				continue;
 			}
-			own.add(id);
+			const id = rowIdOf(table, row);
 			const isPlain = !HIDDEN_IDS.has(table) && PLAIN_ID.test(id);
 			rows.set(
 				isPlain ? id : `~${hash.digest("id", table, id).slice(0, 22)}`,
@@ -196,7 +213,6 @@ async function snapshotTable(
 			);
 		}
 	}
-	scope.own.set(table, own);
 	return {
 		name: table,
 		columns,
@@ -205,12 +221,14 @@ async function snapshotTable(
 	};
 }
 
-/** Chụp cả cơ sở dữ liệu; chỉ đọc. */
+/** Chụp mọi bảng, so được từng ô của các nơi thử; chỉ đọc. */
 export async function takeSnapshot(
-	connection: D1Connection,
+	connection: D1Reader,
 	options: { password: string | undefined; now: Date },
 ): Promise<Snapshot> {
-	const hash = hasher(requireTestAccountPassword(options.password));
+	const hash = hasher(
+		passwordKey(requireTestAccountPassword(options.password)),
+	);
 	await assertKnownTables(connection);
 	const { center, teachers } = await readTestOrganizations(connection);
 	const orgIds = [center, ...Object.values(teachers)].map((org) => org.orgId);
@@ -229,12 +247,65 @@ export async function takeSnapshot(
 	};
 	const tables = new Map<string, SnapshotTable>();
 	for (const table of readingOrder()) {
-		tables.set(table, await snapshotTable(connection, table, scope, hash));
+		const own = new Set<string>();
+		const isOwn = (row: SqlRow): boolean => {
+			if (!isOwnRow(table, row, scope)) return false;
+			own.add(rowIdOf(table, row));
+			return true;
+		};
+		tables.set(table, await snapshotTable(connection, table, isOwn, hash));
+		scope.own.set(table, own);
 	}
 	return {
 		takenAt: options.now.toISOString(),
 		keyCheck: hash.digest("key"),
 		scopeCheck: hash.digest("scope", orgIds, [...scope.userIds].sort()),
 		tables,
+	};
+}
+
+/**
+ * Chụp mọi dòng của mọi trung tâm, so được từng ô. Riêng các bảng lớn dùng chung cho
+ * cả hệ thống chỉ có số dòng và một mã băm. Không dòng nào phải hỏi dòng cha, nên các
+ * bảng được đọc song song. Kết quả có mã dòng thật: phải mã hóa trước khi ghi ra file.
+ */
+export async function takeWholeSnapshot(
+	connection: ReadOnlyConnection,
+	options: { hashKey: Buffer; databaseId: string; now: Date },
+): Promise<Snapshot> {
+	const hash = hasher(options.hashKey);
+	await assertKnownTables(connection);
+	const isDigestOnly = (table: string) =>
+		SHARED_TABLES.has(table) && !SMALL_SHARED_TABLES.has(table);
+	const names = Object.keys(TABLE_RULES);
+	// Bảng dùng chung nặng nhất, nên bắt đầu trước để không kéo dài phần cuối.
+	const waiting = [
+		...names.filter(isDigestOnly),
+		...names.filter((name) => !isDigestOnly(name)),
+	];
+	const read = new Map<string, SnapshotTable>();
+	let hasFailed = false;
+	const readRest = async (): Promise<void> => {
+		while (!hasFailed) {
+			const table = waiting.shift();
+			if (table === undefined) return;
+			const isCompared = !isDigestOnly(table);
+			try {
+				read.set(
+					table,
+					await snapshotTable(connection, table, () => isCompared, hash),
+				);
+			} catch (error) {
+				hasFailed = true;
+				throw error;
+			}
+		}
+	};
+	await Promise.all(Array.from({ length: TABLES_AT_ONCE }, readRest));
+	return {
+		takenAt: options.now.toISOString(),
+		keyCheck: hash.digest("key"),
+		scopeCheck: hash.digest("scope", "whole", options.databaseId),
+		tables: new Map([...read].sort(([a], [b]) => (a < b ? -1 : 1))),
 	};
 }

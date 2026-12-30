@@ -74,7 +74,9 @@ function assertComparable(before: Snapshot, after: Snapshot): void {
 		throw new Error("The snapshots were taken with different passwords.");
 	}
 	if (before.scopeCheck !== after.scopeCheck) {
-		throw new Error("The snapshots cover different test organizations.");
+		throw new Error(
+			"The snapshots cover different test organizations or databases.",
+		);
 	}
 	const shape = (snapshot: Snapshot) =>
 		[...snapshot.tables.values()]
@@ -129,9 +131,10 @@ export function compareSnapshots(
 	before: Snapshot,
 	after: Snapshot,
 	ignore: readonly string[] = [],
+	expected: readonly string[] = EXPECTED,
 ): SnapshotDiff {
 	assertComparable(before, after);
-	const expectedRules = EXPECTED.map(parseIgnore);
+	const expectedRules = expected.map(parseIgnore);
 	const ignoreRules = ignore.map(parseIgnore);
 	const result: SnapshotDiff = { expected: [], ignored: [], unexplained: [] };
 	for (const difference of differencesOf(before, after)) {
@@ -144,20 +147,27 @@ export function compareSnapshots(
 	return result;
 }
 
-const HEADINGS = {
+export const HEADINGS = {
 	missing: "Missing rows",
 	new: "New rows",
 	changed: "Changed columns",
 	others: "Changed outside the test organizations",
 } as const;
+const KINDS = ["missing", "new", "changed", "others"] as const;
 
-/** Số lượng theo từng bảng và cột, kèm vài mã dòng đầu. */
-export function describeDifferences(
+export interface DifferencePlace {
+	kind: Difference["kind"];
+	/** `bảng`, hoặc `bảng.cột` khi một ô đã đổi. */
+	place: string;
+	/** Mã dòng, hoặc số dòng trước và sau của phần chỉ có mã băm chung. */
+	details: string[];
+}
+
+/** Gom khác biệt theo loại, rồi theo bảng hoặc cột. */
+export function groupDifferences(
 	differences: readonly Difference[],
-	shownIds: number,
-): string[] {
-	const lines: string[] = [];
-	for (const kind of ["missing", "new", "changed", "others"] as const) {
+): DifferencePlace[] {
+	return KINDS.flatMap((kind) => {
 		const places = new Map<string, string[]>();
 		for (const difference of differences) {
 			if (difference.kind !== kind) continue;
@@ -165,22 +175,34 @@ export function describeDifferences(
 				difference.kind === "changed"
 					? `${difference.table}.${difference.column}`
 					: difference.table;
-			const ids = places.get(place) ?? [];
-			ids.push(
+			const details = places.get(place) ?? [];
+			details.push(
 				difference.kind === "others"
 					? `${difference.before} rows before, ${difference.after} after`
 					: difference.id,
 			);
-			places.set(place, ids);
+			places.set(place, details);
 		}
-		if (places.size === 0) continue;
-		lines.push(`  ${HEADINGS[kind]}:`);
-		for (const [place, ids] of [...places].sort()) {
-			const more = ids.length > shownIds ? ", ..." : "";
-			lines.push(
-				`    ${place}: ${ids.length} (${ids.slice(0, shownIds).join(", ")}${more})`,
-			);
-		}
-	}
-	return lines;
+		return [...places]
+			.sort()
+			.map(([place, details]) => ({ kind, place, details }));
+	});
+}
+
+/** Số lượng theo từng bảng và cột, kèm vài mã dòng đầu. */
+export function describeDifferences(
+	differences: readonly Difference[],
+	shownIds: number,
+	headings: Readonly<Record<Difference["kind"], string>> = HEADINGS,
+): string[] {
+	const places = groupDifferences(differences);
+	return KINDS.flatMap((kind) => {
+		const lines = places
+			.filter((found) => found.kind === kind)
+			.map(({ place, details }) => {
+				const more = details.length > shownIds ? ", ..." : "";
+				return `    ${place}: ${details.length} (${details.slice(0, shownIds).join(", ")}${more})`;
+			});
+		return lines.length > 0 ? [`  ${headings[kind]}:`, ...lines] : [];
+	});
 }

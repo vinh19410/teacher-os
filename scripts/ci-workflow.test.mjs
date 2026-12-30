@@ -183,6 +183,95 @@ function assertReadOnlyWorkflowPermissions(code, workflowLabel) {
 	);
 }
 
+/** Đọc artifact của lượt chạy khác cần `actions: read`; ngoài ra không có quyền nào. */
+function assertArtifactReaderPermissions(code, workflowLabel) {
+	assert.equal(
+		(code.match(/\bpermissions:/g) ?? []).length,
+		1,
+		`${workflowLabel} must declare permissions exactly once at top-level (no job-level escalation)`,
+	);
+	assert.match(
+		code,
+		/^permissions:[ \t]*\n {2}contents:[ \t]*read[ \t]*\n {2}actions:[ \t]*read[ \t]*\n(?![ \t])/m,
+		`${workflowLabel} must grant only contents: read and actions: read`,
+	);
+}
+
+/** Giá trị người dùng nhập chỉ được tới shell qua biến môi trường. */
+function assertNoExpressionInShell(code, workflowLabel) {
+	const commands = [
+		...code.matchAll(/^( *)run: *(.*(?:\n(?:\1 +.*|[ \t]*(?=\n)))*)/gm),
+	].map((m) => m[2]);
+	assert.ok(commands.length > 0, `${workflowLabel} has no run step`);
+	for (const command of commands) {
+		assert.ok(
+			!command.includes("${{"),
+			`${workflowLabel} must not put an expression into a shell command: ${command}`,
+		);
+	}
+}
+
+const TRIAL_SCRIPT = "../../apps/server/scripts/merge-trial-snapshot.ts";
+
+/** Hai workflow chụp cùng một cách, chỉ khác môi trường và tên chế độ. */
+function assertTrialSteps(code, { stage, prefix, label }) {
+	const steps = code.split(/^ {6}- (?=name: |uses: )/m).slice(1);
+	const named = (name) => {
+		const found = steps.filter((step) => step.startsWith(`name: ${name}\n`));
+		assert.equal(found.length, 1, name);
+		return found[0];
+	};
+	const secretsOf = (step) =>
+		[...step.matchAll(/secrets\.(\w+)/g)].map((m) => m[1]).sort();
+	const conditionOf = (step) => step.match(/^ {8}if: \$\{\{ (.+) \}\}$/m)?.[1];
+	const trialSteps = steps.filter((step) => step.includes(TRIAL_SCRIPT));
+	assert.equal(trialSteps.length, 2);
+	for (const step of trialSteps) {
+		assert.deepEqual(step.match(/--stage[= ]\S+/g), [`--stage ${stage}`]);
+	}
+
+	const [take, compare] = trialSteps;
+	assert.equal(conditionOf(take), `inputs.mode == '${prefix}snapshot'`);
+	assert.match(take, /--mode snapshot /);
+	assert.deepEqual(secretsOf(take), [
+		"BETTER_AUTH_SECRET",
+		"CLOUDFLARE_ACCOUNT_ID",
+		"CLOUDFLARE_API_TOKEN",
+	]);
+	assert.equal(conditionOf(compare), `inputs.mode == '${prefix}compare'`);
+	assert.match(compare, /--mode compare /);
+	assert.deepEqual(secretsOf(compare), ["BETTER_AUTH_SECRET"]);
+	assert.doesNotMatch(code, /--mode[= ]reveal/);
+
+	const download = named("Download the snapshots");
+	assert.deepEqual(secretsOf(download), []);
+	assert.match(
+		download,
+		new RegExp(`run: bash scripts/download-merge-trial\\.sh ${stage} `),
+	);
+
+	const snapshot = named("Upload the encrypted snapshot");
+	const report = named("Upload the encrypted report");
+	assert.ok(
+		snapshot.includes(
+			`path: \${{ runner.temp }}/merge-trial/\${{ inputs.${label} }}.sealed\n`,
+		),
+	);
+	assert.ok(
+		snapshot.includes(
+			`name: merge-trial-${stage}-\${{ inputs.${label} }}-\${{ github.run_id }}\n`,
+		),
+	);
+	assert.match(snapshot, /if-no-files-found: error\n/);
+	assert.match(
+		report,
+		/path: \$\{\{ runner\.temp \}\}\/merge-trial\/report\.sealed\n/,
+	);
+	for (const step of [snapshot, report]) {
+		assert.match(step, /retention-days: 7\n/);
+	}
+}
+
 test("workflow YAML helpers preserve quoted # tokens and slice trailing top-level blocks", () => {
 	const stripped = stripComments(
 		`  - run: echo "step #1" && echo ${"$"}{{ secrets.LEAK }} # trailing comment`,
@@ -2404,19 +2493,28 @@ test("staging-test-accounts.yml is manual, staging-only, and takes its password 
 			"utf8",
 		),
 	);
-	assertReadOnlyWorkflowPermissions(code, "staging-test-accounts.yml");
+	assertArtifactReaderPermissions(code, "staging-test-accounts.yml");
+	assertNoExpressionInShell(code, "staging-test-accounts.yml");
 	const triggers = code.match(/^on:\n((?: .*\n|\n)+)/m)?.[1] ?? "";
 	assert.deepEqual(triggers.match(/^ {2}\w+(?=:)/gm), ["  workflow_dispatch"]);
 	assert.deepEqual(triggers.match(/^ {6}\w+(?=:)/gm), [
 		"      mode",
 		"      merge_size",
+		"      trial_label",
+		"      before_run",
+		"      merged_run",
+		"      undone_run",
+		"      ignore",
 	]);
 	const scripts = [...code.matchAll(/exec tsx (\S+)/g)].map((m) => m[1]);
 	assert.deepEqual(scripts, [
 		"scripts/staging-test-accounts.ts",
 		"../../apps/server/scripts/merge-rehearsal.ts",
+		TRIAL_SCRIPT,
+		TRIAL_SCRIPT,
 	]);
-	for (const script of scripts) {
+	// Script chụp toàn bộ nhận môi trường qua tham số, xem `assertTrialSteps`.
+	for (const script of scripts.slice(0, 2)) {
 		const source = readFileSync(
 			join(repoRoot, "packages/auth", script),
 			"utf8",
@@ -2435,14 +2533,20 @@ test("staging-test-accounts.yml is manual, staging-only, and takes its password 
 	assert.deepEqual(
 		[...new Set([...code.matchAll(/secrets\.(\w+)/g)].map((m) => m[1]))].sort(),
 		[
+			"BETTER_AUTH_SECRET",
 			"CLOUDFLARE_ACCOUNT_ID",
 			"CLOUDFLARE_API_TOKEN",
 			"STAGING_TEST_ACCOUNT_PASSWORD",
 		],
 	);
+	assertTrialSteps(code, {
+		stage: "staging",
+		prefix: "trial-",
+		label: "trial_label",
+	});
 });
 
-test("staging-test-accounts.yml runs one script per mode and uploads only the hashed snapshot", () => {
+test("staging-test-accounts.yml runs one script per mode and uploads only hashed or encrypted snapshots", () => {
 	const code = stripComments(
 		readFileSync(
 			join(repoRoot, ".github/workflows/staging-test-accounts.yml"),
@@ -2460,20 +2564,71 @@ test("staging-test-accounts.yml runs one script per mode and uploads only the ha
 	);
 	assert.deepEqual(conditions, {
 		"Provision or disable staging test accounts":
-			"!startsWith(inputs.mode, 'merge-')",
+			"!startsWith(inputs.mode, 'merge-') && !startsWith(inputs.mode, 'trial-')",
 		"Seed or snapshot the merge rehearsal data":
 			"startsWith(inputs.mode, 'merge-')",
 		"Upload the snapshot": "inputs.mode == 'merge-snapshot'",
+		"Take the whole snapshot": "inputs.mode == 'trial-snapshot'",
+		"Upload the encrypted snapshot": "inputs.mode == 'trial-snapshot'",
+		"Download the snapshots": "inputs.mode == 'trial-compare'",
+		"Compare the snapshots": "inputs.mode == 'trial-compare'",
+		"Upload the encrypted report":
+			"!cancelled() && (steps.compare.outcome == 'success' || steps.compare.outcome == 'failure')",
 	});
 	assert.match(code, /default: disable\n/);
 	const [upload, ...others] = steps.filter((step) =>
 		step.includes("upload-artifact"),
 	);
-	assert.equal(others.length, 0);
+	assert.equal(others.length, 2);
 	assert.match(
 		upload,
 		/path: \$\{\{ runner\.temp \}\}\/merge-snapshot-\$\{\{ github\.run_id \}\}\.jsonl\n/,
 	);
 	assert.match(upload, /retention-days: 3\n/);
 	assert.match(upload, /if-no-files-found: error\n/);
+});
+
+test("merge-trial-snapshot-prod.yml only reads production, encrypts what it uploads, and holds back deploys", () => {
+	const name = "merge-trial-snapshot-prod.yml";
+	const code = stripComments(
+		readFileSync(join(repoRoot, ".github/workflows", name), "utf8"),
+	);
+	assertArtifactReaderPermissions(code, name);
+	assertNoExpressionInShell(code, name);
+	const triggers = code.match(/^on:\n((?: .*\n|\n)+)/m)?.[1] ?? "";
+	assert.deepEqual(triggers.match(/^ {2}\w+(?=:)/gm), ["  workflow_dispatch"]);
+	assert.deepEqual(triggers.match(/^ {6}\w+(?=:)/gm), [
+		"      mode",
+		"      label",
+		"      before_run",
+		"      merged_run",
+		"      undone_run",
+		"      ignore",
+	]);
+	assert.match(code, /^ {4}environment: production$/m);
+	assert.match(code, /^ {4}timeout-minutes: 15$/m);
+	assert.match(
+		code,
+		/^concurrency:\n {2}group: \$\{\{ inputs\.mode == 'snapshot' && 'deploy-production' \|\| 'merge-trial-compare-production' \}\}\n {2}cancel-in-progress: false$/m,
+		`${name} must take snapshots in the deploy concurrency group`,
+	);
+	assert.deepEqual(
+		[...code.matchAll(/exec tsx (\S+)/g)].map((m) => m[1]),
+		[TRIAL_SCRIPT, TRIAL_SCRIPT],
+	);
+	assert.equal((code.match(/upload-artifact@/g) ?? []).length, 2);
+	assertTrialSteps(code, { stage: "prod", prefix: "", label: "label" });
+});
+
+test("the merge trial script can only reach the database through a read-only connection", () => {
+	const source = readFileSync(
+		join(repoRoot, "packages/auth", TRIAL_SCRIPT),
+		"utf8",
+	);
+	assert.equal((source.match(/createRestConnection\(/g) ?? []).length, 1);
+	assert.match(
+		source,
+		/const connection = createRestConnection\([\s\S]*?\n\t{4}\}\);\n\t{4}return \{\n\t{5}databaseId: id,\n\t{5}connection: new ReadOnlyConnection\(connection\),\n/,
+	);
+	assert.doesNotMatch(source, /queryAll|drizzleOver/);
 });
