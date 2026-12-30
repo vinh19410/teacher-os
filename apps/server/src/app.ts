@@ -4,7 +4,11 @@ import {
 	STUDENT_ERROR_CODES,
 	WRITE_LOCKED_ERROR,
 } from "@teacher-os/api/contracts";
-import { MAINTENANCE_STATUS_PATH } from "@teacher-os/api/maintenance-contracts";
+import {
+	MAINTENANCE_OFF,
+	MAINTENANCE_STATUS_PATH,
+	type PublicMaintenanceStatus,
+} from "@teacher-os/api/maintenance-contracts";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import { crossSubDomainCookieDomain } from "@teacher-os/auth/topology";
 import { membership } from "@teacher-os/db/schema/membership";
@@ -44,6 +48,7 @@ import type { DictionaryUpstreamClient } from "./lib/dictionary/upstream";
 import type { ExamExtractor } from "./lib/exam-import/extractor";
 import {
 	createMaintenanceReader,
+	createMaintenanceTesterCheck,
 	isOpenDuringMaintenance,
 	maintenanceResponse,
 } from "./lib/maintenance";
@@ -172,6 +177,11 @@ export interface AppDeps {
 	 * khớp lowercase trong requireAdmin). Rỗng = không ai là admin.
 	 */
 	adminEmails?: string[];
+	/**
+	 * Email được vào xem khi LMS đang bảo trì (binding MAINTENANCE_TESTER_EMAILS
+	 * đã parse; so khớp lowercase). Rỗng/vắng ⇒ bảo trì chặn tất cả.
+	 */
+	maintenanceTesterEmails?: string[];
 	/**
 	 * Allowlist email giáo viên (binding TEACHER_EMAILS). Rỗng = không giới hạn.
 	 */
@@ -810,6 +820,11 @@ export function buildApp(input: AppDeps) {
 		return user;
 	};
 
+	const isMaintenanceTester = createMaintenanceTesterCheck(
+		deps.maintenanceTesterEmails ?? [],
+		wrappedGetSessionUser,
+	);
+
 	// Preserve lazy getters on `deps` (e.g. `get mailer()` in index.ts) instead of spreading.
 	const cachedSessionDeps: AppDeps = Object.create(deps, {
 		getSessionUser: {
@@ -1030,8 +1045,9 @@ export function buildApp(input: AppDeps) {
 		});
 	});
 	// Chặn khi đang bảo trì: sau CORS để trình duyệt đọc được lý do, trước mọi việc
-	// đọc phiên hay tạo dữ liệu. Đường dẫn luôn mở được xét trước khi đọc cấu hình,
-	// nên đăng nhập và nút tắt không phụ thuộc lần đọc đó.
+	// tạo dữ liệu. Đường dẫn luôn mở được xét trước khi đọc cấu hình, nên đăng nhập và
+	// nút tắt không phụ thuộc lần đọc đó. Phiên chỉ được đọc khi đang bật, để cho tài
+	// khoản thử vào xem; MCP không dùng cookie nên luôn bị chặn.
 	app.use("/*", async (c, next) => {
 		const isMcp = isMcpEndpointPath(c.req.path);
 		const gated =
@@ -1047,7 +1063,10 @@ export function buildApp(input: AppDeps) {
 		}
 		const state = requestStateByContext.get(c);
 		if (state) state.timing.maintenanceMs = performance.now() - startedAt;
-		return status.enabled ? maintenanceResponse(c, status) : next();
+		if (!status.enabled) return next();
+		const isTester = !isMcp && (await isMaintenanceTester(c.req.raw.headers));
+		if (isTester && isReadMethod(c.req.method)) return next();
+		return maintenanceResponse(c, status, { readOnly: isTester });
 	});
 	app.use(
 		"/api/*",
@@ -1151,9 +1170,14 @@ export function buildApp(input: AppDeps) {
 	app.route("/public/placement-test", publicPlacementTestRoutes(deps));
 	// Ảnh bản đồ/biểu đồ thư viện đề re-host trên R2 (read-only, immutable).
 	app.route("/public/library-images", publicLibraryImagesRoutes(deps));
-	app.get(MAINTENANCE_STATUS_PATH, async (c) =>
-		c.json(await maintenance.read(), 200, { "Cache-Control": "no-store" }),
-	);
+	app.get(MAINTENANCE_STATUS_PATH, async (c) => {
+		const status = await maintenance.read();
+		const body: PublicMaintenanceStatus =
+			status.enabled && (await isMaintenanceTester(c.req.raw.headers))
+				? { ...MAINTENANCE_OFF, readOnly: true }
+				: status;
+		return c.json(body, 200, { "Cache-Control": "no-store" });
+	});
 	// Readiness probe: mounted outside /api/* so the bootstrap middleware and
 	// Better Auth never run — it answers purely from the D1 schema catalog.
 	app.get("/readyz", readinessRoute(deps));

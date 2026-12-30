@@ -109,6 +109,35 @@ describe("MaintenanceGate", () => {
 		expect(page()).not.toBeNull();
 	});
 
+	it("asks for the status with the sign-in cookie", async () => {
+		const network = globalThis.fetch;
+		await open();
+		expect(network).toHaveBeenCalledWith(
+			"http://api.test/public/maintenance",
+			expect.objectContaining({ credentials: "include", cache: "no-store" }),
+		);
+	});
+
+	it("stays open for a read-only account whose write was refused", async () => {
+		server.status = { ...OFF, readOnly: true };
+		server.api = () =>
+			json({ code: "MAINTENANCE", error: "x", readOnly: true, ...HOURS }, 503);
+		await open();
+		const response = await fetch("http://api.test/api/classes");
+		expect(await response.json()).toMatchObject({ readOnly: true });
+		await flush();
+		expect(page()).toBeNull();
+		await flush(MAINTENANCE_POLL_OPEN_MS);
+		expect(page()).toBeNull();
+
+		// Hết phiên thì phản hồi không còn dấu chỉ đọc, và trang bảo trì phải hiện.
+		server.status = ON;
+		server.api = () => json({ code: "MAINTENANCE", error: "x", ...HOURS }, 503);
+		await fetch("http://api.test/api/kernel");
+		await flush();
+		expect(page()).not.toBeNull();
+	});
+
 	it("ignores 503 answers that mean something else", async () => {
 		await open();
 		for (const response of [

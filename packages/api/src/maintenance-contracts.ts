@@ -32,6 +32,18 @@ export const MAINTENANCE_OFF: MaintenanceStatus = {
 	endsAt: null,
 };
 
+/**
+ * Đánh dấu tài khoản thử: đang bảo trì nhưng người này được vào xem, còn mọi thao
+ * tác ghi vẫn bị từ chối. Vắng mặt với tất cả người khác.
+ */
+export interface MaintenanceReadOnlyMark {
+	readOnly?: true;
+}
+
+/** Trả lời của `MAINTENANCE_STATUS_PATH`; tài khoản thử nhận `enabled: false`. */
+export type PublicMaintenanceStatus = MaintenanceStatus &
+	MaintenanceReadOnlyMark;
+
 export interface AdminMaintenanceResponse {
 	/** Giữ giờ của lần bật gần nhất kể cả khi đang tắt. */
 	maintenance: MaintenanceStatus & { updatedAt: string | null };
@@ -40,7 +52,8 @@ export interface AdminMaintenanceResponse {
 export type MaintenanceErrorBody = {
 	error: string;
 	code: typeof MAINTENANCE_CODE;
-} & Pick<MaintenanceStatus, "startsAt" | "endsAt">;
+} & Pick<MaintenanceStatus, "startsAt" | "endsAt"> &
+	MaintenanceReadOnlyMark;
 
 const VIETNAM_OFFSET_MS = 7 * 60 * 60 * 1000;
 

@@ -11,6 +11,14 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-30
+
+### Added
+- **Vào xem khi đang bảo trì (`apps/server`, `packages/ui`, `packages/infra`):** một số tài khoản kiểm tra được chọn trước vẫn mở được cổng giáo viên và học viên để xem khi hệ thống đang bảo trì; mọi thao tác lưu vẫn bị từ chối. Những người khác vẫn thấy trang bảo trì. (#1409)
+
+### CI/Infra
+- **Chụp và so dữ liệu khi gộp thử giáo viên (`merge-trial-snapshot-prod.yml`, `staging-test-accounts.yml`):** chụp toàn bộ cơ sở dữ liệu ở ba thời điểm, chỉ đọc và có mã hóa, rồi báo mọi dòng thiếu hoặc thay đổi chưa giải thích được. Kịch bản gộp thử rồi hoàn tác nằm trong runbook. (#1409)
+
 ## 2026-12-29
 
 ### Added

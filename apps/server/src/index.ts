@@ -245,6 +245,10 @@ const app = buildApp({
 	// Cổng admin — allowlist email + origin console cho CSRF (fail-closed theo exact origin).
 	adminEmails: parseCORSOrigins(env.ADMIN_EMAILS),
 	teacherEmails: parseCORSOrigins(env.TEACHER_EMAILS ?? ""),
+	// Rỗng ⇒ bảo trì chặn tất cả; không ghi giá trị này ra log.
+	maintenanceTesterEmails: parseCORSOrigins(
+		env.MAINTENANCE_TESTER_EMAILS ?? "",
+	),
 	assumeEmailVerified,
 	adminOrigins: parseCORSOrigins(env.ADMIN_ORIGINS || env.CORS_ORIGIN),
 	// Hạ tầng chỉ đặt tiền tố cookie cho stage nằm cạnh production (staging);

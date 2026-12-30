@@ -61,7 +61,7 @@ function membershipsOf(rows: readonly SqlRow[], email: string): Membership[] {
  * nhiều so với không chạy được.
  */
 export async function readTestOrganizations(
-	connection: D1Connection,
+	connection: Pick<D1Connection, "query">,
 ): Promise<TestOrganizations> {
 	const emails = STAGING_TEST_ACCOUNTS.map(({ slug }) =>
 		testAccountEmail(slug),

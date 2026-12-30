@@ -282,6 +282,11 @@ export const server = Cloudflare.Worker("server", {
 		ADMIN_ORIGINS: adminOriginsConfig,
 		ADMIN_EMAILS: adminEmailsConfig,
 		TEACHER_EMAILS: teacherEmails,
+		// Email được vào xem khi đang bảo trì. Rỗng ⇒ chặn tất cả. Plain string vì
+		// redacted không combine được với withDefault (cùng mẫu RESEND_API_KEY).
+		MAINTENANCE_TESTER_EMAILS: Config.String("MAINTENANCE_TESTER_EMAILS").pipe(
+			Config.withDefault(""),
+		),
 		// Lead intake (#506, #524): org đích + origin profile cho /public/leads.
 		LEAD_ORG_ID: leadOrgId,
 		LEAD_ORIGINS: leadOrigins,

@@ -555,6 +555,127 @@ const call = async (step, body) => {
 `MAX_TAKE_BACK_LOAD` before production. The `/finish` after taking back works in
 several short batches; if one is stopped, call `/finish` again.
 
+### Trial in production: merge, check, take back
+
+One session of at most 90 minutes under the maintenance page. The teacher is
+**always** taken back in the same session, also when everything passes. Suggested
+hours: 22:30 to 00:00 Vietnam time, never on a Saturday: the weekly
+reports go out that day at the hour set for each organization (18:00 by default).
+
+**Who may look during maintenance.** The GitHub environment **secret**
+`MAINTENANCE_TESTER_EMAILS` (comma separated) lists accounts that can open the
+teacher and student apps while maintenance is on. Use a secret, not a variable: the
+logs of this public repository print variables. Empty means nobody. The value is
+read at deploy time, so set it before the release and deploy again to change it.
+Their writes and all MCP calls are still refused with `503 MAINTENANCE`.
+
+**Opening a page can still write.** Some pages create what is missing when they are
+read: survey dispatches that are due, vocabulary cards, the payment code of an
+invoice. So:
+
+- Open every page of the check list once with both testers **before** the first
+  snapshot.
+- Do not open the grading queue or an ungraded speaking attempt during the trial.
+  The queue deletes old feedback-audio drafts together with their files, which
+  taking back does not return; a speaking attempt can start a paid analysis.
+- Do not type into a form. Close the tabs of the testers before maintenance is
+  switched off, because an open editor sends its draft again.
+
+#### Before the day
+
+1. The release with this section is live, and the whole script passed on staging.
+2. The real center exists, its owner has accepted the invitation, its bank account
+   is linked and its placement test is published.
+3. A test student is in a class of the teacher, with a submitted and a graded
+   assignment and an invoice. The teacher and this student are in
+   `MAINTENANCE_TESTER_EMAILS`.
+4. One or two days ahead, run a preview on `/platform/centers/merge` and clear the
+   blockers. `WEBSITE_INTAKE_POINTS_TO_SOURCE` and `STUDENT_INTAKE_POINTS_TO_SOURCE`
+   stay until the intake moves during the trial.
+5. On the day, reconcile the teacher's bank account and settle unmatched payments.
+6. Tell students not to start an assignment after 19:15. An attempt started in the
+   last 3 hours, or handed in during the last 10 minutes, blocks the merge **and**
+   the way back.
+
+#### The session
+
+| Time | Step | Go on when |
+| --- | --- | --- |
+| 0:00 | Turn on maintenance. Open the pages of the check list with both testers | a normal account sees the notice; the testers can read, saving is refused |
+| 0:10 | Make the center the default intake, then preview | no blockers |
+| 0:13 | One after another: D1 bookmark, snapshot `before`, D1 export. D1 may refuse other queries during the export | all three exist |
+| 0:22 | Preview again, then `apply` | no blockers, under 10 seconds |
+| 0:29 | `finish`, then snapshot `merged` | phase `merged` |
+| 0:35 | Check list | findings are written down, nothing is repaired |
+| **0:45** | **Latest start of the way back:** `undo-check`, `undo` | under 10 seconds |
+| 0:52 | `finish` | phase `undone`, the teacher is not locked |
+| 0:55 | Snapshot `undone`, compare with `before`, then remove the default intake | the comparison says PASS |
+| 1:10 | Check list again, close the testers' tabs, turn off maintenance | teacher and test student can save |
+
+The first preview without blockers creates what an unused center lacks: wallet, course
+catalog and message templates. That is why it comes **before** the first snapshot;
+otherwise a clean trial ends with those rows as unexplained.
+
+**Snapshots.** Read-only, every row and cell of the whole database, encrypted with a
+key derived from `BETTER_AUTH_SECRET`. Check first that no deploy is running, start
+one at a time, and never use "Re-run". They expire after 7 days.
+
+```bash
+gh workflow run merge-trial-snapshot-prod.yml --ref main -f mode=snapshot -f label=before   # then merged, undone
+gh workflow run merge-trial-snapshot-prod.yml --ref main -f mode=compare \
+  -f before_run=<id> -f merged_run=<id> -f undone_run=<id> -f ignore="lead+"
+```
+
+On staging use `staging-test-accounts.yml --ref develop` with `mode=trial-snapshot`
+and `trial_label`, or `mode=trial-compare`. The run is red when something is missing or
+unexplained; the public log names only the table and column. `ignore` takes rules
+separated by spaces: `table`, `table.column`, `table+` (new rows only),
+`table@others`. A rule never hides a missing row. For the
+row IDs, download the report and read it on your own machine with the secret of that
+environment exported:
+
+```bash
+gh run download <compare run id> -n merge-trial-prod-report-<compare run id> --dir /abs/folder
+pnpm --filter @teacher-os/auth exec tsx ../../apps/server/scripts/merge-trial-snapshot.ts \
+  --stage prod --mode reveal --files /abs/folder
+```
+
+Maintenance is switched on before `before` and off after `undone`; otherwise
+`maintenance_setting` shows up as a difference.
+
+Maintenance does not stop everything, so new rows can have a harmless cause. Read the
+report, confirm the cause, then compare again with the narrow rule:
+
+| Cause | Rule |
+| --- | --- |
+| A visitor sent the website form or the placement test | `lead+ placement_test_submission+` |
+| A student signed up or signed in with Google for the first time | `user+ account+ student+` |
+| SePay reported a payment | `payment_transaction+`; a changed invoice needs a look at the payment itself |
+| A scheduled reminder or notification | `notification_record+`, and `notification_record.<column>` as named in the log |
+| A Zoom recording was synced | `class_session_meeting.<column>` as named in the log |
+
+**Check list.** Teacher: number of classes and students, no amounts of money, an old
+exercise and file open. Test student: classes, schedule, results, vocabulary and
+invoice as before; **do not start an assignment**. Do not send a QR code: a code sent
+by the center keeps pointing to its account after the way back.
+
+#### When something goes wrong
+
+| Situation | What to do |
+| --- | --- |
+| The comparison says `NOT FINISHED` | `finish` has not passed yet. Finish, take the snapshot again, compare again. After an emergency `release` this line does not appear: a PASS counts only in phase `undone`, not `undo-released` |
+| The preview still has blockers at 0:30 | Call the trial off: restore the intake, turn off maintenance |
+| `apply` or `undo` answers `OUTCOME_UNKNOWN` | Reload the list and read `phase` before pressing anything again |
+| `finish` refuses after the merge | Write down `differences` and take back at once |
+| `ATTEMPTS_ACTIVE` when taking back | Keep maintenance on; wait 10 minutes after a submission. For an open attempt find out whose it is first |
+| `finish` refuses after the way back | Keep maintenance on and follow "When a run stops halfway". `release` unlocks the teacher but repairs nothing |
+| The comparison shows an unexplained difference | Keep maintenance on, read the detailed report, and explain or repair each row |
+| Rows are lost and cannot be repaired | Only the restore authority decides on Time Travel. It removes everything written after the bookmark, SePay payments included, and turns maintenance back to its state at the bookmark |
+
+What remains afterwards on purpose: revoked MCP tokens of the teacher, the seeded
+wallet, catalog and templates of the center, the merge ledger, and website leads that
+arrived while the center was the intake.
+
 ### When a run stops halfway
 
 The state is in the database, so any super admin can continue from any browser.
@@ -837,6 +958,8 @@ to users; nothing opens or closes at those times.
 - The switch is a row in D1. Restoring D1 to a point before it was turned on turns
   it off again, and so does running a build older than this feature. Take the
   bookmark after turning it on, or turn it on again right after the restore.
+- Accounts in the secret `MAINTENANCE_TESTER_EMAILS` can still open the apps to look.
+  See "Trial in production" above for its limits.
 - The clock of a timed quiz counts from its start time, so it keeps running. Nothing
   is submitted automatically when it reaches zero.
 - If the console cannot be reached, turn it off with
