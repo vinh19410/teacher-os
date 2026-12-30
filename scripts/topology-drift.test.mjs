@@ -351,6 +351,30 @@ test("deploy workflows wire unified LMS origin, legacy 301 redirect smoke, and u
 	);
 });
 
+test("deploy workflows pass the maintenance tester list as a secret, never as a printed variable", () => {
+	for (const workflow of [
+		"../.github/workflows/deploy.yml",
+		"../.github/workflows/deploy-staging.yml",
+	]) {
+		const content = read(workflow);
+		const deployStep = content
+			.split("- name: Deploy to Cloudflare")[1]
+			?.split("- name:")[0];
+		assert.ok(deployStep, `Deploy to Cloudflare step found in ${workflow}`);
+		assert.match(
+			deployStep,
+			/^\s*MAINTENANCE_TESTER_EMAILS:\s*\$\{\{\s*secrets\.MAINTENANCE_TESTER_EMAILS\s*\}\}\s*$/m,
+			`${workflow} Deploy step must pass MAINTENANCE_TESTER_EMAILS from secrets`,
+		);
+		assert.doesNotMatch(content, /vars\.MAINTENANCE_TESTER_EMAILS/);
+	}
+	assert.match(
+		read("../packages/infra/alchemy.run.ts"),
+		/MAINTENANCE_TESTER_EMAILS: Config\.String\(\s*"MAINTENANCE_TESTER_EMAILS",?\s*\)\.pipe\(\s*Config\.withDefault\(""\),?\s*\)/,
+		"an unset tester list must deploy as an empty list",
+	);
+});
+
 test("deploy workflows pass LEAD_ORG_ID and LEAD_ORIGINS to alchemy deploy and alchemy.run.ts wires resolveLeadOrigins (#524)", () => {
 	for (const workflow of [
 		"../.github/workflows/deploy.yml",
