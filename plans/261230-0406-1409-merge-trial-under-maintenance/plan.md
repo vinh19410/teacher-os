@@ -1,6 +1,6 @@
 # Gộp thử giáo viên rồi hoàn tác dưới bảo trì
 
-Issue #1409. Trạng thái: đang làm.
+Issue #1409. Trạng thái: diễn tập trên staging đã đạt; PR phát hành #1374 chờ chủ repo.
 
 ## Kết quả cần có
 Buổi thử trên production chạy theo kịch bản trong `docs/production-release-runbook.md`, tối đa 90 phút, luôn hoàn tác trong cùng buổi. Việc này chỉ chuẩn bị và diễn tập trên staging; không merge vào `main`, không chạm production.
@@ -20,6 +20,7 @@ Buổi thử trên production chạy theo kịch bản trong `docs/production-re
 - Không cần migration.
 - Bản chụp production được mã hóa trước khi thành artifact, vì artifact của repo công khai ai cũng tải được. Khóa suy ra từ `BETTER_AUTH_SECRET` bằng HKDF, nên không phải tạo secret mới. Log chỉ có tổng số.
 - Trên staging dùng `staging-test-accounts.yml` có sẵn; production có workflow riêng, chỉ chạy được sau khi file đó vào `main`.
+- PR phát hành chỉ lấy thêm #1408 và #1410, không kéo cả `develop`, theo cách phát hành đang dùng của repo.
 
 ## Nghiệm thu
 Theo "Done means" của #1409.

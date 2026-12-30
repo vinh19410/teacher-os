@@ -595,7 +595,8 @@ read: survey dispatches that are due, vocabulary cards, the payment code of an
 invoice. So:
 
 - Open every page of the check list once with both testers **before** the first
-  snapshot.
+  snapshot, in one tab, one page after another. Several student tabs opened at once
+  bounce through the sign-in page, which looks like a fault of the merge.
 - Do not open the grading queue or an ungraded speaking attempt during the trial.
   The queue deletes old feedback-audio drafts together with their files, which
   taking back does not return; a speaking attempt can start a paid analysis.
@@ -609,7 +610,10 @@ invoice. So:
    is linked and its placement test is published.
 3. A test student is in a class of the teacher, with a submitted and a graded
    assignment and an invoice. The teacher and this student are in
-   `MAINTENANCE_TESTER_EMAILS`.
+   `MAINTENANCE_TESTER_EMAILS`. The student has signed in once and finished the goal
+   setup: without it every page shows only that form, and it cannot be saved during
+   maintenance. Prefer a student without a profile in the center; one with a profile
+   in both places sees the goal setup again after the merge, until it is taken back.
 4. One or two days ahead, run a preview on `/platform/centers/merge` and clear the
    blockers. `WEBSITE_INTAKE_POINTS_TO_SOURCE` and `STUDENT_INTAKE_POINTS_TO_SOURCE`
    stay until the intake moves during the trial.
@@ -660,6 +664,10 @@ gh run download <compare run id> -n merge-trial-prod-report-<compare run id> --d
 pnpm --filter @teacher-os/auth exec tsx ../../apps/server/scripts/merge-trial-snapshot.ts \
   --stage prod --mode reveal --files /abs/folder
 ```
+
+Measured on staging on 2026-12-30 (7,105 ledger rows): `apply` 1.0 s, `finish` 1.6 s,
+`undo` 2.3 s, `finish` after it 2.8 s, a snapshot about 1:45 and the comparison about
+1:05 including the start of the run.
 
 Maintenance is switched on before `before` and off after `undone`; otherwise
 `maintenance_setting` shows up as a difference.

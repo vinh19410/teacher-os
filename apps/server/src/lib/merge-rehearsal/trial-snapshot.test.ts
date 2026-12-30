@@ -9,15 +9,23 @@ import {
 	type TrialEnvironment,
 } from "../../../scripts/merge-trial-snapshot";
 import { SCHEMA_INVENTORY } from "../org-merge/inventory";
-import { takeBack, undo } from "../org-merge/merge-test-fixtures";
+import { planOrgMerge } from "../org-merge/merge-run";
+import {
+	environmentAt,
+	succeeded,
+	takeBack,
+	undo,
+} from "../org-merge/merge-test-fixtures";
 import type { D1Connection } from "./d1-connection";
 import { ReadOnlyConnection } from "./read-only-connection";
 import {
+	CENTER,
 	connectTo,
 	createRehearsal,
 	mergeTeacher,
 	NOW,
 	type Rehearsal,
+	scopeFor,
 } from "./rehearsal-test-fixtures";
 import { deriveTrialKeys } from "./sealed-file";
 import { seedOrganizations } from "./seed";
@@ -377,6 +385,36 @@ describe("a merge trial", () => {
 		expect(log).toContain("NOT FINISHED");
 		expect(log).toContain("UNEXPLAINED: 0 missing, 0 new, 0 changed cells");
 	});
+
+	it.each([
+		{ order: "a preview first", previews: true, exit: 0 },
+		{ order: "no preview", previews: false, exit: 1 },
+	])(
+		"compares a center nobody opened yet after $order",
+		async ({ previews, exit }) => {
+			const rehearsal = await seeded();
+			const { connection, h } = rehearsal;
+			for (const table of ["message_template", "message_template_seed"]) {
+				await connection.query(`DELETE FROM ${table} WHERE org_id = ?1`, [
+					CENTER,
+				]);
+			}
+			if (previews) {
+				const scope = await scopeFor(rehearsal, "a");
+				succeeded(
+					await planOrgMerge(
+						h.db,
+						{ scope, adminUserId: "center-owner" },
+						environmentAt(h),
+					),
+				);
+			}
+			await take(rehearsal, "before");
+			await undo(h, await mergeTeacher(rehearsal, "a"));
+			await take(rehearsal, "undone");
+			expect(await run(rehearsal, ["--mode", "compare"])).toBe(exit);
+		},
+	);
 
 	it("does not let an ignore rule hide a lost row", async () => {
 		const rehearsal = await createRehearsal();
