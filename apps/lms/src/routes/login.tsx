@@ -5,6 +5,7 @@ import { LmsAuthShell } from "@/components/auth/auth-shell";
 import { type AuthMode, AuthTabs } from "@/components/auth/auth-tabs";
 import { BlockedAccountCard } from "@/components/auth/blocked-account-card";
 import { GoogleOAuthButton } from "@/components/auth/google-oauth-button";
+import { MaintenanceNotice } from "@/components/auth/maintenance-notice";
 import { SignInForm } from "@/components/auth/sign-in-form";
 import { SignUpForm } from "@/components/auth/sign-up-form";
 import Loader from "@/components/loader";
@@ -131,6 +132,8 @@ function LoginRoute() {
 						: "Đăng ký tài khoản học viên nhanh chóng."}
 				</p>
 			</div>
+
+			<MaintenanceNotice />
 
 			<AuthTabs mode={mode} onChange={setMode} disabled={anySubmitting} />
 

@@ -225,7 +225,7 @@ describe("CORS maxAge, Server-Timing, and api_ctx middleware", () => {
 		// Server-Timing contains only numeric durations, never PII/secret
 		const missTiming = missRes.headers.get("server-timing") ?? "";
 		expect(missTiming).toMatch(
-			/^auth;dur=\d+\.\d+, membership;dur=\d+\.\d+, total;dur=\d+\.\d+$/,
+			/^auth;dur=\d+\.\d+, membership;dur=\d+\.\d+, maintenance;dur=\d+\.\d+, total;dur=\d+\.\d+$/,
 		);
 		expect(missTiming).not.toContain("teacher@msmy.io.vn");
 		expect(missTiming).not.toContain(teacherUser.userId);
@@ -247,7 +247,7 @@ describe("CORS maxAge, Server-Timing, and api_ctx middleware", () => {
 		).toBeNull();
 		const hitTiming = hitRes.headers.get("server-timing") ?? "";
 		expect(hitTiming).toMatch(
-			/^auth;dur=\d+\.\d+, membership;dur=0\.0, total;dur=\d+\.\d+$/,
+			/^auth;dur=\d+\.\d+, membership;dur=0\.0, maintenance;dur=\d+\.\d+, total;dur=\d+\.\d+$/,
 		);
 
 		// 3. Expired api_ctx falls back to live auth + membership and re-mints cookie

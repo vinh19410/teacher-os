@@ -4,6 +4,7 @@ import {
 	GRADING_FEEDBACK_AUDIO_MAX_BYTES,
 	type GradingFeedbackAudio,
 } from "@teacher-os/api/contracts";
+import { setMaintenanceForTest } from "@teacher-os/ui/lib/testing/set-maintenance";
 import {
 	act,
 	cleanup,
@@ -253,6 +254,41 @@ describe("FeedbackAudioRecorder", () => {
 			expect.any(Object),
 		);
 		expect(currentHandle.tracks[0]?.stop).toHaveBeenCalled();
+	});
+
+	test("bảo trì thì dừng thu và giữ lại đoạn đã ghi để tải lên sau", async () => {
+		vi.useFakeTimers();
+		const onUpload = vi.fn(async () => {
+			throw new HttpError(503, "maintenance");
+		});
+		render(
+			<FeedbackAudioRecorder
+				audio={null}
+				onUpload={onUpload}
+				onDelete={vi.fn()}
+				onFetchAudioUrl={vi.fn()}
+			/>,
+		);
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("audio-feedback-record-btn"));
+			await Promise.resolve();
+		});
+		await act(() => vi.advanceTimersByTimeAsync(3_000));
+		try {
+			await act(async () => {
+				await setMaintenanceForTest(true);
+				await vi.advanceTimersByTimeAsync(0);
+			});
+			expect(currentHandle.tracks[0]?.stop).toHaveBeenCalled();
+			expect(onUpload).toHaveBeenCalledTimes(1);
+			expect(
+				screen
+					.getByTestId("audio-feedback-recorder")
+					.getAttribute("data-state"),
+			).toBe("upload_error");
+		} finally {
+			await act(() => setMaintenanceForTest(false));
+		}
 	});
 
 	test("chặn bản ghi < 1 giây không gọi upload và giữ nguyên bản ghi cũ (AC-04, AC-06)", async () => {

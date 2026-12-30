@@ -4,6 +4,7 @@ import {
 	type CommentSuggestionResponse,
 	type CommentSuggestionTone,
 } from "@teacher-os/api/contracts";
+import { MAINTENANCE_CODE } from "@teacher-os/api/maintenance-contracts";
 import { Loader2, RefreshCw, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -120,7 +121,7 @@ function formatSuggestionError(error: unknown): {
 			};
 		}
 		if (
-			error.status === 503 ||
+			(error.status === 503 && error.code !== MAINTENANCE_CODE) ||
 			error.code === COMMENT_SUGGESTION_ERROR_CODES.DISABLED ||
 			error.reason === COMMENT_SUGGESTION_ERROR_CODES.DISABLED
 		) {
