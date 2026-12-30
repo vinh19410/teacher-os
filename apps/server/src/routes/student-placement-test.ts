@@ -56,6 +56,7 @@ import {
 	runPlacementAiGrading,
 	schedulePlacementAiTask,
 } from "../lib/placement-ai/run-placement-grading";
+import { findPlacementAudio } from "../lib/placement-audio-lookup";
 import {
 	constantTimeEqualHex,
 	findLatestSubmissionForStudent,
@@ -479,15 +480,7 @@ export function studentPlacementTestRoutes(
 		const { orgId } = c.get("studentCtx");
 		const db = deps.getDb();
 
-		let [row] = await db
-			.select()
-			.from(placementTestAudio)
-			.where(
-				and(
-					eq(placementTestAudio.id, audioId),
-					eq(placementTestAudio.orgId, orgId),
-				),
-			);
+		let row = await findPlacementAudio(db, orgId, audioId, "signed-in");
 
 		if (!row && fallbackLeadOrgId && fallbackLeadOrgId !== orgId) {
 			const activeTest = await loadPublishedPlacementSnapshot(

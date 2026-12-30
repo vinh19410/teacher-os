@@ -9,7 +9,8 @@ import {
 } from "@teacher-os/api/contracts";
 import type { MaterialView } from "@teacher-os/api/material-contracts";
 import * as schema from "@teacher-os/db/schema/index";
-import { and, eq, isNull } from "drizzle-orm";
+import type { PromptOwnerKind } from "@teacher-os/db/schema/prompt-owner";
+import { and, eq, isNull, notInArray, type SQLWrapper } from "drizzle-orm";
 import {
 	afterEach,
 	beforeAll,
@@ -69,7 +70,7 @@ describe("snapshot của giáo viên đứng lớp", () => {
 		expect(ids(snap.enrollments)).toEqual(["enr-a"]);
 		expect(ids(snap.packages)).toEqual(["pkg-a"]);
 		expect(ids(snap.lessons)).toEqual(["les-a"]);
-		expect(ids(snap.syllabi)).toEqual(["syl-a"]);
+		expect(ids(snap.syllabi)).toEqual(["syl-a", "tpl-a", "tpl-b", "tpl-own-a"]);
 		expect(ids(snap.classAssignments)).toEqual(["ca-a"]);
 		expect(ids(snap.assignments)).toEqual(["asg-a"]);
 		expect(ids(snap.reports)).toEqual(["rep-a"]);
@@ -78,6 +79,7 @@ describe("snapshot của giáo viên đứng lớp", () => {
 			"deck-a",
 			"deck-org-a",
 			"deck-org-b",
+			"deck-own-a",
 		]);
 		expect(ids(snap.assignmentPrompts)).toEqual([
 			"prm-a",
@@ -932,13 +934,15 @@ describe("nội dung riêng và kho chung", () => {
 			classId: "cls-a",
 			materialId: "mat-own-a",
 		});
+		const now = Date.now();
+		vi.spyOn(Date, "now").mockReturnValue(now);
 		const select = vi.spyOn(h.db, "select");
 		const list = await h.getJson<{ items: MaterialView[] }>(
 			"teacher",
 			"/api/materials",
 		);
-		// Một lượt đọc tư cách thành viên, một lượt đọc tài liệu.
-		expect(select).toHaveBeenCalledTimes(2);
+		// Tư cách thành viên, tài liệu và trạng thái bảo trì; lượt sau đã nhớ trạng thái.
+		expect(select).toHaveBeenCalledTimes(3);
 		select.mockClear();
 		const detail = await h.getJson<{ material: MaterialView }>(
 			"teacher",
@@ -1051,11 +1055,11 @@ describe("nội dung riêng và kho chung", () => {
 			const batch = vi.spyOn(h.db, "batch");
 			const select = vi.spyOn(h.db, "select");
 			const remove = vi.spyOn(h.db, "delete");
-			// Số lượt đọc là của tư cách thành viên và các bước kiểm có sẵn.
+			// Số lượt đọc là của trạng thái bảo trì, tư cách thành viên và các bước kiểm có sẵn.
 			for (const [path, selects] of [
-				["/api/assignments/prompts/prm-left-class", 1],
-				["/api/assignments/tests/tst-left-class", 2],
-				["/api/materials/mat-left-class", 5],
+				["/api/assignments/prompts/prm-left-class", 2],
+				["/api/assignments/tests/tst-left-class", 3],
+				["/api/materials/mat-left-class", 6],
 			] as const) {
 				batch.mockClear();
 				select.mockClear();
@@ -1174,6 +1178,16 @@ describe("nhóm từ vựng dùng chung của trung tâm", () => {
 		]);
 	});
 
+	/** Giáo viên đứng lớp thêm và xóa được nội dung riêng, nên chỉ xét kho chung. */
+	const inBank = (kind: PromptOwnerKind, id: SQLWrapper) =>
+		notInArray(
+			id,
+			h.db
+				.select({ id: schema.promptOwner.itemId })
+				.from(schema.promptOwner)
+				.where(eq(schema.promptOwner.kind, kind)),
+		);
+
 	test(
 		"mọi route mở cho giáo viên đứng lớp không đổi danh mục chung",
 		async () => {
@@ -1184,11 +1198,19 @@ describe("nhóm từ vựng dùng chung của trung tâm", () => {
 					h.db.select().from(schema.courseCategory),
 					h.db.select().from(schema.materialFolder),
 					h.db.select().from(schema.commentBank),
-					h.db.select().from(schema.studyPack),
+					h.db
+						.select()
+						.from(schema.studyPack)
+						.where(inBank("study_pack", schema.studyPack.id)),
 					h.db
 						.select()
 						.from(schema.syllabus)
-						.where(isNull(schema.syllabus.classId)),
+						.where(
+							and(
+								isNull(schema.syllabus.classId),
+								inBank("syllabus", schema.syllabus.id),
+							),
+						),
 				]);
 			// Lần đọc đầu tiên tạo danh mục khóa học mặc định, giống nhau với mọi vai trò.
 			expect((await h.call("teacher", "/api/courses")).status).toBe(200);

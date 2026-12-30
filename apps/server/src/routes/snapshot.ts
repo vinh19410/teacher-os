@@ -31,6 +31,7 @@ import {
 	assignmentTest,
 	assignmentTestPart,
 } from "@teacher-os/db/schema/assignment-test";
+import { center } from "@teacher-os/db/schema/center";
 import { classTable } from "@teacher-os/db/schema/class";
 import {
 	classAssignment,
@@ -53,6 +54,7 @@ import {
 	organizationHoliday,
 	organizationHolidayClass,
 } from "@teacher-os/db/schema/organization-holiday";
+import type { PromptOwnerKind } from "@teacher-os/db/schema/prompt-owner";
 import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
 import { sessionPackage } from "@teacher-os/db/schema/session-package";
 import { student } from "@teacher-os/db/schema/student";
@@ -87,6 +89,7 @@ import {
 	canReadMaterialSql,
 	canReadPromptSql,
 	canReadSuggestionSql,
+	canReadSyllabusSql,
 	canReadTestSql,
 	classScopeOf,
 	inScopeClass,
@@ -98,6 +101,7 @@ import {
 } from "../lib/access/content-ownership";
 import { isOpeningStudentNotified } from "../lib/notifications/templates";
 import { toQuizAttemptGrade } from "../lib/quiz-grade";
+import { isHistoryStudent } from "../lib/students/listed-students";
 import { resolveTeacherUiMode } from "../lib/teacher-ui-mode";
 import {
 	buildCommentBankQuery,
@@ -412,11 +416,10 @@ export async function loadSnapshot(
 		scoped((s) => inScopeClass(s, classId));
 	const ofStudents = (studentId: SQLWrapper) =>
 		scoped((s) => inScopeStudent(s, studentId));
-	/** Giáo trình gốc là kho chung; bản sao của lớp chỉ hiện với lớp được phân công. */
 	const visibleSyllabusIds = (s: ClassScope) => sql`(
 		SELECT vs.id FROM ${syllabus} vs
 		WHERE vs.org_id = ${orgId}
-			AND (vs.class_id IS NULL OR vs.class_id IN ${s.classIds})
+			AND ${canReadSyllabusSql(s, { id: sql`vs.id`, classId: sql`vs.class_id` })}
 	)`;
 	// #960: gộp toàn bộ query đọc snapshot vào 1 db.batch([...]) duy nhất
 	// để giảm D1 HTTP round-trips từ 31 xuống 1. ClassAssignment header nằm
@@ -583,7 +586,7 @@ export async function loadSnapshot(
 			.where(
 				and(
 					eq(vocabDeck.orgId, orgId),
-					scoped((s) => canReadDeckSql(s, vocabDeck.classId)),
+					scoped((s) => canReadDeckSql(s, vocabDeck)),
 				),
 			)
 			.orderBy(asc(vocabDeck.createdAt), asc(vocabDeck.id)),
@@ -597,7 +600,7 @@ export async function loadSnapshot(
 			.where(
 				and(
 					eq(vocabDeck.orgId, orgId),
-					scoped((s) => canReadDeckSql(s, vocabDeck.classId)),
+					scoped((s) => canReadDeckSql(s, vocabDeck)),
 				),
 			)
 			.groupBy(vocabWord.deckId),
@@ -914,7 +917,20 @@ export async function loadSnapshot(
 			.select({ mode: teacherUiMode.mode })
 			.from(teacherUiMode)
 			.where(eq(teacherUiMode.userId, viewer.userId)),
-		buildContentOwnersQuery(db, orgId, ["prompt", "test"], scope),
+		db
+			.select({
+				displayName: center.displayName,
+				status: center.status,
+				portalEnabled: center.portalEnabled,
+			})
+			.from(center)
+			.where(eq(center.orgId, orgId)),
+		buildContentOwnersQuery(
+			db,
+			orgId,
+			["prompt", "test", "syllabus", "vocab_deck"],
+			scope,
+		),
 	] as const;
 
 	// Vai trò theo lớp nhận nhãn đóng phí, vai trò tài chính nhận hóa đơn; không
@@ -963,6 +979,7 @@ export async function loadSnapshot(
 		absenceShiftRows,
 		inProgressAttemptCounts,
 		uiModeRows,
+		centerRows,
 		contentOwnerRows,
 	] = batchResult;
 	const invoiceRows = (financeBatch?.[baseQueries.length] ?? []).map(
@@ -980,7 +997,7 @@ export async function loadSnapshot(
 			toContentOwnership(row, {
 				userId: viewer.userId,
 				scope,
-				// Route sửa đề và bộ đề không phân biệt vai trò trong trung tâm.
+				// Route sửa các loại này không phân biệt vai trò trong trung tâm.
 				canEditBank: true,
 			}),
 		]),
@@ -992,7 +1009,12 @@ export async function loadSnapshot(
 		return paymentStatus ? { paymentStatus } : {};
 	};
 	/** Trường `ownership` chỉ xuất hiện trên nội dung do giáo viên đứng lớp thêm. */
-	const ownershipOf = (kind: "prompt" | "test", itemId: string) => {
+	const visibleSyllabi = new Set(syllabusRows.map((row) => row.id));
+	const visibleDecks = new Set(vocabDeckRows.map((row) => row.id));
+	/** Với giáo viên đứng lớp, mã nguồn chỉ hiện khi họ đọc được chính nguồn đó. */
+	const visibleIdOf = (visible: ReadonlySet<string>, id: string | null) =>
+		id === null || (scope && !visible.has(id)) ? null : id;
+	const ownershipOf = (kind: PromptOwnerKind, itemId: string) => {
 		const ownership = ownershipByItem.get(`${kind}:${itemId}`);
 		return ownership ? { ownership } : {};
 	};
@@ -1163,8 +1185,13 @@ export async function loadSnapshot(
 		openingNotifiedByClass.set(classId, notifiedIds);
 	}
 
+	const historyStudents = studentRows
+		.filter((row) => isHistoryStudent(row.id))
+		.map(({ id, name }) => ({ id, name }));
+	const listedStudents = studentRows.filter((row) => !isHistoryStudent(row.id));
 	return {
-		students: studentRows.map((row) => ({
+		...(historyStudents.length > 0 ? { historyStudents } : {}),
+		students: listedStudents.map((row) => ({
 			id: row.id,
 			name: row.name,
 			phone: row.phone,
@@ -1238,9 +1265,10 @@ export async function loadSnapshot(
 				skills: parseSkills(row.skills),
 				description: row.description,
 				classId: row.classId,
-				sourceTemplateId: row.sourceTemplateId,
+				sourceTemplateId: visibleIdOf(visibleSyllabi, row.sourceTemplateId),
 				totalLessons: row.totalLessons,
 				modules: modulesBySyllabus.get(row.id) ?? [],
+				...ownershipOf("syllabus", row.id),
 			};
 		}),
 		lessons: scheduledRows.map((row) => ({
@@ -1406,7 +1434,8 @@ export async function loadSnapshot(
 			wordCount: vocabWordCountByDeck.get(row.id) ?? 0,
 			createdAt: row.createdAt.toISOString(),
 			sourceLibraryDeckId: row.sourceLibraryDeckId ?? null,
-			sourceDeckId: row.sourceDeckId ?? null,
+			sourceDeckId: visibleIdOf(visibleDecks, row.sourceDeckId),
+			...ownershipOf("vocab_deck", row.id),
 		})),
 		vocabSuggestions: vocabSuggestionRows.map((row) => ({
 			id: row.id,
@@ -1447,6 +1476,13 @@ export async function loadSnapshot(
 			role: viewerRole,
 			canAccessFinance: financeAllowed,
 			uiMode: resolveTeacherUiMode(viewerRole, uiModeRows[0]?.mode),
+			...(centerRows[0] ? { centerName: centerRows[0].displayName } : {}),
+			portal:
+				viewerRole === "owner" &&
+				centerRows[0]?.status === "active" &&
+				centerRows[0].portalEnabled
+					? "center"
+					: "teacher",
 		},
 		sessionMeetings: classSessionMeetingRows.map((row) => {
 			const isExpired =

@@ -7,6 +7,8 @@ import {
 	LIBRARY_AUDIO_MAX_BYTES,
 	LIBRARY_AUDIO_MIME,
 } from "@teacher-os/api/library-contracts";
+import { maintenanceWatch } from "@teacher-os/ui/lib/maintenance-watch";
+import { notifyWriteLocked, WRITE_LOCKED_STATUS } from "@/lib/write-lock";
 import { getApiBaseUrl } from "./api-base-url";
 
 export interface UploadedAssignmentAudio {
@@ -135,6 +137,9 @@ export function uploadAssignmentAudio(
 				return;
 			}
 		}
+		if (xhr.status === WRITE_LOCKED_STATUS) notifyWriteLocked();
+		// `maintenanceWatch` chỉ nghe `fetch`, nên phải tự hỏi khi tải lên bị từ chối.
+		if (xhr.status === 503) void maintenanceWatch.check();
 		reject(new Error(mapUploadErrorMessage(xhr.status)));
 	};
 

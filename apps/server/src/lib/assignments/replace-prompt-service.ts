@@ -16,6 +16,7 @@ import {
 	classAssignmentTarget,
 } from "@teacher-os/db/schema/class-assignment";
 import { gradingFeedbackAudioDraft } from "@teacher-os/db/schema/grading-feedback-audio-draft";
+import { promptOwner } from "@teacher-os/db/schema/prompt-owner";
 import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
 import { quizAttemptMedia } from "@teacher-os/db/schema/quiz-attempt-media";
 import {
@@ -186,9 +187,14 @@ export async function loadPromptUsage(
 
 /**
  * Bản nháp đang nằm ở một nơi dùng chung mà lệnh thay thế sẽ chuyển: Self Study
- * Plan, hoặc bộ đề kho chung chưa có lượt làm.
+ * Plan, hoặc bộ đề kho chung chưa có lượt làm. Bộ đề riêng của một người khác chủ
+ * đề thay thế cũng tính: người đó sẽ đọc được đề riêng của đồng nghiệp.
  */
-function movesSharedContentSql(orgId: string, promptId: string): SQL {
+function movesSharedContentSql(
+	orgId: string,
+	promptId: string,
+	replacementId: string,
+): SQL {
 	return sql`(
 		EXISTS (
 			SELECT 1 FROM ${studyPackItem} spi_s
@@ -199,7 +205,15 @@ function movesSharedContentSql(orgId: string, promptId: string): SQL {
 			JOIN ${assignmentTest} t_s ON t_s.id = tp_s.test_id
 			WHERE tp_s.prompt_id = ${promptId}
 				AND t_s.org_id = ${orgId}
-				AND ${isBankTestSql(orgId, sql`t_s.id`)}
+				AND (
+					${isBankTestSql(orgId, sql`t_s.id`)}
+					OR EXISTS (
+						SELECT 1 FROM ${promptOwner} test_mark
+						JOIN ${promptOwner} new_mark ON new_mark.kind = 'prompt' AND new_mark.item_id = ${replacementId}
+						WHERE test_mark.kind = 'test' AND test_mark.item_id = t_s.id
+							AND test_mark.owner_user_id IS NOT new_mark.owner_user_id
+					)
+				)
 				AND NOT EXISTS (
 					SELECT 1 FROM ${quizAttempt} qa_ts
 					WHERE qa_ts.org_id = ${orgId} AND qa_ts.test_id = t_s.id
@@ -312,7 +326,7 @@ async function checkReplaceable(
 		db,
 		orgId,
 		[replacement.id],
-		movesSharedContentSql(orgId, promptId),
+		movesSharedContentSql(orgId, promptId, replacement.id),
 	);
 	if (privatePrompts.length > 0) return privatePromptsFailure(privatePrompts);
 	const inProgress = openAssignments.reduce(
@@ -385,7 +399,7 @@ export async function replaceAssignmentPrompt(
 		) <= ${input.confirmedInProgressCount}
 		AND NOT (
 			${hasPrivatePromptSql(orgId, [replacement.id])}
-			AND ${movesSharedContentSql(orgId, promptId)}
+			AND ${movesSharedContentSql(orgId, promptId, replacement.id)}
 		)
 	)`;
 	const openAttemptIds = db

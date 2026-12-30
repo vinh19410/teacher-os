@@ -18,6 +18,7 @@ import {
 import { and, asc, eq, lt, sql } from "drizzle-orm";
 import type { Db } from "../app";
 import { isSqliteUniqueError } from "./course-catalog";
+import { isMergedAway } from "./org-merge/linked-orgs";
 
 type MessageTemplateRow = typeof messageTemplate.$inferSelect;
 
@@ -69,6 +70,30 @@ function toSeedRow(orgId: string, seed: DefaultMessageTemplateSeed, now: Date) {
 	};
 }
 
+/** D1 nhận tối đa 100 tham số mỗi câu lệnh; mỗi mẫu dùng 11 tham số. */
+const SEED_ROWS_PER_INSERT = 9;
+
+function insertSeedStatements(
+	db: Db,
+	orgId: string,
+	seeds: readonly DefaultMessageTemplateSeed[],
+	now: Date,
+) {
+	const rows = seeds.map((seed) => toSeedRow(orgId, seed, now));
+	const chunks: (typeof rows)[] = [];
+	for (let i = 0; i < rows.length; i += SEED_ROWS_PER_INSERT) {
+		chunks.push(rows.slice(i, i + SEED_ROWS_PER_INSERT));
+	}
+	return chunks.map((chunk) =>
+		db
+			.insert(messageTemplate)
+			.values(chunk)
+			.onConflictDoNothing({
+				target: [messageTemplate.orgId, messageTemplate.defaultSlug],
+			}),
+	);
+}
+
 /**
  * Khởi tạo / nâng cấp idempotent bộ mẫu tin nhắn mặc định theo `seed_version`
  * (10 mẫu: 3 Gửi học phí, 3 Xin feedback, 4 Gửi bài học daily).
@@ -98,6 +123,8 @@ export async function ensureDefaultMessageTemplates(
 	if (seedRow && seedRow.seedVersion >= CURRENT_MESSAGE_TEMPLATE_SEED_VERSION) {
 		return;
 	}
+	// Dữ liệu của nơi này đã chuyển đi; tạo mẫu ở đây chỉ để lại dòng thừa.
+	if (await isMergedAway(db, orgId)) return;
 
 	const now = new Date();
 
@@ -123,12 +150,7 @@ export async function ensureDefaultMessageTemplates(
 			if (pendingSeeds.length > 0) {
 				await db.batch([
 					bumpStmt,
-					db
-						.insert(messageTemplate)
-						.values(pendingSeeds.map((seed) => toSeedRow(orgId, seed, now)))
-						.onConflictDoNothing({
-							target: [messageTemplate.orgId, messageTemplate.defaultSlug],
-						}),
+					...insertSeedStatements(db, orgId, pendingSeeds, now),
 				]);
 			} else {
 				await bumpStmt;
@@ -161,12 +183,7 @@ export async function ensureDefaultMessageTemplates(
 					orgId,
 					seedVersion: CURRENT_MESSAGE_TEMPLATE_SEED_VERSION,
 				}),
-				db
-					.insert(messageTemplate)
-					.values(targetSeeds.map((seed) => toSeedRow(orgId, seed, now)))
-					.onConflictDoNothing({
-						target: [messageTemplate.orgId, messageTemplate.defaultSlug],
-					}),
+				...insertSeedStatements(db, orgId, targetSeeds, now),
 			]);
 		} else {
 			await db

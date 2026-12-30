@@ -11,7 +11,7 @@ import type {
 } from "@teacher-os/api/contracts";
 import { LIBRARY_AUDIO_MIME } from "@teacher-os/api/library-contracts";
 import { HttpError, type HttpErrorOptions } from "@/lib/kernel-load-state";
-import { parsePrivatePromptsError } from "@/lib/private-prompts-error";
+import { parsePrivatePromptsError } from "@/lib/private-parts-error";
 import { getApiBaseUrl } from "./api-base-url";
 
 export const STUDY_PACK_STALE_TIME_MS = 60_000;

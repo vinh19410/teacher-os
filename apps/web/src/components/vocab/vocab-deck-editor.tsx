@@ -15,6 +15,7 @@ import {
 	resolveVocabImageMimeType,
 	VOCAB_IMAGE_MAX_BYTES,
 } from "@teacher-os/api/lib/vocab-media";
+import { MAINTENANCE_CODE } from "@teacher-os/api/maintenance-contracts";
 import { stopAllAppAudio } from "@teacher-os/ui/lib/audio-playback-coordinator";
 import { SparklesIcon, Volume2Icon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -23,7 +24,10 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { useData } from "@/lib/data-store";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
-import { VocabCsvImportDialog } from "./vocab-csv-import-dialog";
+import {
+	IMPORT_CSV_LABEL,
+	VocabCsvImportDialog,
+} from "./vocab-csv-import-dialog";
 import { VocabWordRow } from "./vocab-word-row";
 
 export const AUTO_AUDIO_POLL_DELAYS_MS = [2_500, 6_000, 12_000] as const;
@@ -98,7 +102,10 @@ export function prepareVocabImageUpload(
 }
 
 function generateImageErrorMessage(status: number, code?: string): string {
-	if (code === VOCAB_ERROR_CODES.IMAGE_GEN_DISABLED || status === 503) {
+	if (
+		code === VOCAB_ERROR_CODES.IMAGE_GEN_DISABLED ||
+		(status === 503 && code !== MAINTENANCE_CODE)
+	) {
 		return "Tính năng tạo ảnh AI chưa được cấu hình trên máy chủ.";
 	}
 	if (code === VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED || status === 429) {
@@ -117,7 +124,10 @@ export function generateAudioErrorMessage(
 	status: number,
 	code?: string,
 ): string {
-	if (code === VOCAB_ERROR_CODES.AUDIO_GEN_DISABLED || status === 503) {
+	if (
+		code === VOCAB_ERROR_CODES.AUDIO_GEN_DISABLED ||
+		(status === 503 && code !== MAINTENANCE_CODE)
+	) {
 		return "Tính năng tạo audio AI chưa được cấu hình trên máy chủ.";
 	}
 	if (code === VOCAB_ERROR_CODES.AUDIO_GEN_QUOTA_EXCEEDED) {
@@ -1115,7 +1125,7 @@ export function VocabDeckEditorDialog({
 							disabled={anyBulkActive}
 							onClick={() => setCsvImportOpen(true)}
 						>
-							Import CSV
+							{IMPORT_CSV_LABEL}
 						</Button>
 					</div>
 				</div>

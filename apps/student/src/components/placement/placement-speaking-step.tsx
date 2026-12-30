@@ -14,6 +14,7 @@ import {
 	claimAudioPlayback,
 	stopAllAppAudio,
 } from "@teacher-os/ui/lib/audio-playback-coordinator";
+import { maintenanceWatch } from "@teacher-os/ui/lib/maintenance-watch";
 import {
 	selectBestSpeechVoice,
 	warmSpeechVoices,
@@ -198,8 +199,15 @@ export function PlacementSpeakingStep({
 		[],
 	);
 
+	/** Câu bị bảo trì cắt ngang, sẽ đọc lại đề khi mở lại. */
+	const interruptedTaskRef = useRef<{
+		taskIndex: number;
+		retriesUsed: number;
+	} | null>(null);
+
 	const abortWithError = useCallback(
 		(message: string) => {
+			interruptedTaskRef.current = null;
 			sessionTokenRef.current += 1;
 			isTransitioningRef.current = false;
 			isFinalizingRef.current = false;
@@ -702,6 +710,11 @@ export function PlacementSpeakingStep({
 	const beginTaskReading = useCallback(
 		(taskIndex: number) => {
 			clearPhaseTimer();
+			// Tới lượt câu mới đúng lúc đang bảo trì: chờ mở lại rồi mới đọc đề.
+			if (maintenanceWatch.isActive()) {
+				interruptedTaskRef.current = { taskIndex, retriesUsed: 0 };
+				return;
+			}
 			const nextState = startSpeakingTaskReading(
 				sessionRef.current,
 				taskIndex,
@@ -716,6 +729,49 @@ export function PlacementSpeakingStep({
 		},
 		[advanceAfterReading, clearPhaseTimer, playPrompt, tasks],
 	);
+
+	// Trang bảo trì che mất đề, nhưng đồng hồ và micro vẫn chạy. Dừng câu đang làm,
+	// bỏ đoạn đang thu, rồi đọc lại đề khi mở lại mà không trừ lượt làm lại.
+	useEffect(() => {
+		return maintenanceWatch.subscribe(() => {
+			const current = sessionRef.current;
+			if (maintenanceWatch.isActive()) {
+				if (
+					interruptedTaskRef.current ||
+					current.status !== "active" ||
+					current.phase === "paused" ||
+					isTransitioningRef.current ||
+					isFinalizingRef.current
+				) {
+					return;
+				}
+				interruptedTaskRef.current = {
+					taskIndex: current.taskIndex,
+					retriesUsed: current.retriesUsedForCurrentTask,
+				};
+				clearPhaseTimer();
+				teardownPromptPlayback();
+				void stopActiveRecorder(true);
+				return;
+			}
+			const interrupted = interruptedTaskRef.current;
+			if (!interrupted) return;
+			interruptedTaskRef.current = null;
+			const { taskIndex, retriesUsed } = interrupted;
+			beginTaskReading(taskIndex);
+			const restarted: SpeakingSessionState = {
+				...sessionRef.current,
+				retriesUsedForCurrentTask: retriesUsed,
+			};
+			sessionRef.current = restarted;
+			setSession(restarted);
+		});
+	}, [
+		beginTaskReading,
+		clearPhaseTimer,
+		stopActiveRecorder,
+		teardownPromptPlayback,
+	]);
 
 	const enterAnswerNow = () => {
 		const current = sessionRef.current;

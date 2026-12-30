@@ -150,12 +150,30 @@ function escapeRegExp(s) {
 	return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** Tiền tố của từng khu cần đăng nhập; `center` là khu chủ trung tâm. */
+const PORTAL_PREFIXES = Object.freeze({
+	teacher: "/teacher",
+	center: "/admin",
+	student: "/student",
+});
+
+function isValidAuth(auth) {
+	return (
+		auth === null ||
+		(typeof auth === "string" && Object.hasOwn(PORTAL_PREFIXES, auth))
+	);
+}
+
+function isUnderPrefix(pathname, prefix) {
+	return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
 /** Ánh xạ đường dẫn màn trong screens.json sang URL tuyệt đối của cổng LMS hợp
- * nhất theo `auth` (`null` → root, `"teacher"` → `/teacher`, `"student"` → `/student`).
+ * nhất theo `auth` (`null` → root, còn lại theo `PORTAL_PREFIXES`).
  * Fail-closed với auth lạ, origin bất thường, traversal `..`, backslash và ký tự điều khiển. */
 export function resolveAppScreenUrl(lmsOrigin, auth, appPath) {
 	const origin = normalizeStrictOrigin(lmsOrigin);
-	if (auth !== null && auth !== "teacher" && auth !== "student") {
+	if (!isValidAuth(auth)) {
 		throw new Error(`auth không hợp lệ: ${String(auth)}`);
 	}
 	if (
@@ -189,16 +207,11 @@ export function resolveAppScreenUrl(lmsOrigin, auth, appPath) {
 		candidate = decoded;
 	}
 
-	let prefixedPath = appPath;
-	if (auth === "teacher") {
-		prefixedPath = /^\/teacher(?:\/|\?|#|$)/.test(appPath)
+	const prefix = auth === null ? null : PORTAL_PREFIXES[auth];
+	const prefixedPath =
+		prefix === null || isUnderPrefix(rawPathname, prefix)
 			? appPath
-			: `/teacher${appPath}`;
-	} else if (auth === "student") {
-		prefixedPath = /^\/student(?:\/|\?|#|$)/.test(appPath)
-			? appPath
-			: `/student${appPath}`;
-	}
+			: `${prefix}${appPath}`;
 
 	let parsed;
 	try {
@@ -209,19 +222,8 @@ export function resolveAppScreenUrl(lmsOrigin, auth, appPath) {
 	if (parsed.origin !== origin) {
 		throw new Error(`appPath không hợp lệ (lệch origin): ${appPath}`);
 	}
-	if (
-		auth === "teacher" &&
-		parsed.pathname !== "/teacher" &&
-		!parsed.pathname.startsWith("/teacher/")
-	) {
-		throw new Error(`appPath không hợp lệ (thoát /teacher): ${appPath}`);
-	}
-	if (
-		auth === "student" &&
-		parsed.pathname !== "/student" &&
-		!parsed.pathname.startsWith("/student/")
-	) {
-		throw new Error(`appPath không hợp lệ (thoát /student): ${appPath}`);
+	if (prefix !== null && !isUnderPrefix(parsed.pathname, prefix)) {
+		throw new Error(`appPath không hợp lệ (thoát ${prefix}): ${appPath}`);
 	}
 	return parsed.href;
 }
@@ -230,6 +232,12 @@ export function resolveAppScreenUrl(lmsOrigin, auth, appPath) {
 export function buildTeacherDashboardRegex(lmsOrigin) {
 	const origin = normalizeStrictOrigin(lmsOrigin);
 	return new RegExp(`^${escapeRegExp(origin)}/teacher/dashboard(?:[/?#].*)?$`);
+}
+
+/** Regex neo origin cho đích sau khi chủ trung tâm đăng nhập. */
+export function buildCenterDashboardRegex(lmsOrigin) {
+	const origin = normalizeStrictOrigin(lmsOrigin);
+	return new RegExp(`^${escapeRegExp(origin)}/admin/dashboard(?:[/?#].*)?$`);
 }
 
 /** Regex neo origin cho đích sau khi học viên đăng nhập (`/student` có hoặc
@@ -357,7 +365,7 @@ export function evaluateAppScreenReadiness(authMode, env) {
 	const visibleMain =
 		Array.from(doc.querySelectorAll?.("main") ?? []).find(isVisible) ?? null;
 
-	if ((authMode === "teacher" || authMode === "student") && !visibleMain) {
+	if (authMode !== null && !visibleMain) {
 		for (const alertEl of Array.from(
 			doc.querySelectorAll?.('[role="alert"]') ?? [],
 		)) {
@@ -376,7 +384,7 @@ export function evaluateAppScreenReadiness(authMode, env) {
 		}
 	}
 
-	if (authMode === "teacher" || authMode === "student") {
+	if (authMode !== null) {
 		const h1List = Array.from(doc.querySelectorAll?.("h1") ?? []).filter(
 			isVisible,
 		);
@@ -408,7 +416,7 @@ export function evaluateAppScreenReadiness(authMode, env) {
 				return { ready: false, reason: "fatal-view", fatal: text };
 			}
 		}
-	} else if (authMode === null) {
+	} else {
 		const payFailed = Array.from(doc.querySelectorAll?.("main p") ?? []).find(
 			(el) =>
 				isVisible(el) &&
@@ -430,7 +438,7 @@ export function evaluateAppScreenReadiness(authMode, env) {
 	}
 
 	let contentRoot = null;
-	if (authMode === "teacher" || authMode === "student") {
+	if (authMode !== null) {
 		if (!visibleMain) {
 			return { ready: false, reason: "missing-main" };
 		}
@@ -569,22 +577,11 @@ function assertPortalUrlMatchesAuth(rawUrl, auth, expectedOrigin) {
 			`waitForAppScreenReady: lệch origin (auth=${String(auth)}, expected=${expectedOrigin}, url=${safeUrl})`,
 		);
 	}
-	if (auth === "teacher") {
-		if (
-			parsed.pathname !== "/teacher" &&
-			!parsed.pathname.startsWith("/teacher/")
-		) {
+	if (auth !== null) {
+		const prefix = PORTAL_PREFIXES[auth];
+		if (!isUnderPrefix(parsed.pathname, prefix)) {
 			throw new Error(
-				`waitForAppScreenReady: bị chuyển hướng khỏi /teacher (${safeUrl})`,
-			);
-		}
-	} else if (auth === "student") {
-		if (
-			parsed.pathname !== "/student" &&
-			!parsed.pathname.startsWith("/student/")
-		) {
-			throw new Error(
-				`waitForAppScreenReady: bị chuyển hướng khỏi /student (${safeUrl})`,
+				`waitForAppScreenReady: bị chuyển hướng khỏi ${prefix} (${safeUrl})`,
 			);
 		}
 	} else {
@@ -615,7 +612,7 @@ export async function waitForAppScreenReady(
 		pollMs = 100,
 	} = {},
 ) {
-	if (auth !== null && auth !== "teacher" && auth !== "student") {
+	if (!isValidAuth(auth)) {
 		throw new Error(
 			`waitForAppScreenReady: auth không hợp lệ: ${String(auth)}`,
 		);

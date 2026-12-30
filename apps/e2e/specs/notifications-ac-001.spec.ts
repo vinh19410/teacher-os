@@ -219,6 +219,8 @@ test("AC-001 thông báo email + in-app: hóa đơn, giao bài, đã xem, filter
 		email: student1Email,
 		// Portal bỏ wizard onboarding → hạ cánh overview có chuông thông báo.
 		onboarded: true,
+		// Spec khác chung DB có thể đã phát hành bài đầu vào; hộp mời che nút chuông.
+		placementPromptDismissed: true,
 	});
 	await seedStudent({
 		teacherEmail,

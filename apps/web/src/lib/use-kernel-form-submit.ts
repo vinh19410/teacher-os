@@ -5,17 +5,29 @@ import {
 	CLASS_ERROR_CODES,
 	CLASS_SCOPE_FORBIDDEN_CODE,
 	RECORDING_ERROR_CODES,
+	UNREADABLE_TEST_PARTS_CODE,
 } from "@teacher-os/api/contracts";
 import { useCallback, useState } from "react";
 import { CONTENT_FORBIDDEN_MESSAGE } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import { type HttpError, isHttpError } from "@/lib/kernel-load-state";
-import { privatePromptsMessage } from "@/lib/private-prompts-error";
+import { privatePromptsMessage } from "@/lib/private-parts-error";
 import type { KernelAction } from "./data-actions";
 import type { KernelCommandResult } from "./repos/kernel";
+import { WRITE_LOCKED_CODE, WRITE_LOCKED_MESSAGE } from "./write-lock";
 
 const GENERIC_FAILURE_MESSAGE =
 	"Không lưu được — dữ liệu chưa được ghi lên máy chủ. Vui lòng kiểm tra và thử lại.";
+
+/**
+ * Một số lời từ chối 409 không có mã, chỉ có câu tiếng Việt viết cho người dùng. Câu kỹ
+ * thuật của máy chủ viết bằng tiếng Anh, không dấu, nên không hiện.
+ */
+function refusalSentence({ status, code, reason }: HttpError): string | null {
+	return status === 409 && !code && reason && /[^ -~]/.test(reason)
+		? reason
+		: null;
+}
 
 /** Dedicated copy for 409 lock rejections: the write was refused because the
  * target is locked, so the generic "try again" message would mislead the
@@ -50,8 +62,13 @@ export function kernelFailureMessage(error: unknown): string {
 			return "Lớp đã đến ngày khai giảng hoặc đã có buổi học thực tế nên không sửa được lịch học hoặc số buổi. Dữ liệu lớp đã được tải lại.";
 		case CLASS_ERROR_CODES.START_DATE_LOCKED:
 			return "Lớp đã bắt đầu học hoặc lịch không hỗ trợ dời tự động nên không sửa được ngày khai giảng. Dữ liệu lớp đã được tải lại.";
+		case WRITE_LOCKED_CODE:
+			return WRITE_LOCKED_MESSAGE;
 		case CLASS_SCOPE_FORBIDDEN_CODE:
 			return CONTENT_FORBIDDEN_MESSAGE;
+		// Câu của máy chủ đã nêu tên bộ đề và phần phải thay.
+		case UNREADABLE_TEST_PARTS_CODE:
+			return error.reason ?? CONTENT_FORBIDDEN_MESSAGE;
 		case CLASS_ERROR_CODES.CLASS_PAUSED:
 			return "Lớp đang tạm dừng — mở lại lớp để tiếp tục thao tác này.";
 		case CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS:
@@ -75,7 +92,11 @@ export function kernelFailureMessage(error: unknown): string {
 		case CLASS_ASSIGNMENT_ERROR_CODES.PAST_TIME:
 			return "Giờ hạn nộp hôm nay phải sau thời điểm hiện tại.";
 		default:
-			return privatePromptsMessage(error) ?? GENERIC_FAILURE_MESSAGE;
+			return (
+				privatePromptsMessage(error) ??
+				refusalSentence(error) ??
+				GENERIC_FAILURE_MESSAGE
+			);
 	}
 }
 
@@ -94,6 +115,8 @@ export type KernelFormNotice =
 export interface KernelFormSubmitState {
 	saving: boolean;
 	error: string | undefined;
+	/** `error` là do máy chủ từ chối cả biểu mẫu, không phải do một ô nhập sai. */
+	refused: boolean;
 	failureError: HttpError | undefined;
 	setError: (error: string | undefined) => void;
 	notice: KernelFormNotice | undefined;
@@ -106,7 +129,12 @@ export interface KernelFormSubmitState {
 export function useKernelFormSubmit(): KernelFormSubmitState {
 	const { dispatch, refresh } = useData();
 	const [saving, setSaving] = useState(false);
-	const [error, setError] = useState<string | undefined>();
+	const [error, setErrorText] = useState<string | undefined>();
+	const [refused, setRefused] = useState(false);
+	const setError = useCallback((next: string | undefined) => {
+		setErrorText(next);
+		setRefused(false);
+	}, []);
 	const [failureError, setFailureError] = useState<HttpError | undefined>();
 	const [notice, setNotice] = useState<KernelFormNotice | undefined>();
 	// A committed/unknown outcome must not offer a blind replay: the write may
@@ -128,6 +156,7 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 					const httpErr = isHttpError(result.error) ? result.error : undefined;
 					setFailureError(httpErr);
 					setError(kernelFailureMessage(result.error));
+					setRefused(true);
 					if (
 						httpErr?.privatePrompts !== undefined ||
 						httpErr?.code === CLASS_ERROR_CODES.CLASS_PAUSED ||
@@ -166,7 +195,7 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 				setSaving(false);
 			}
 		},
-		[dispatch, refresh, saving, notice],
+		[dispatch, refresh, saving, notice, setError],
 	);
 
 	const reconcile = useCallback(async (): Promise<boolean> => {
@@ -185,7 +214,7 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 		} finally {
 			setSaving(false);
 		}
-	}, [refresh, saving]);
+	}, [refresh, saving, setError]);
 
 	/** Clear the submit outcome for a fresh form session. Call when the host
 	 * modal re-opens or switches target (mirror the grade-modal reset) so a
@@ -194,11 +223,12 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 		setError(undefined);
 		setFailureError(undefined);
 		setNotice(undefined);
-	}, []);
+	}, [setError]);
 
 	return {
 		saving,
 		error,
+		refused,
 		failureError,
 		setError,
 		notice,

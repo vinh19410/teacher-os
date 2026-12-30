@@ -31,6 +31,7 @@ import {
 	Button,
 	buttonVariants,
 } from "@teacher-os/ui/components/web-kit/button";
+import { CardTabs } from "@teacher-os/ui/components/web-kit/card-tabs";
 import { Field, Select } from "@teacher-os/ui/components/web-kit/field";
 import {
 	forwardRef,
@@ -43,7 +44,6 @@ import {
 	useState,
 } from "react";
 import { isLibraryHttpError } from "@/lib/repos/library";
-import { CardTabs } from "./card-tabs";
 import type { GroupCardTab } from "./group-card";
 import {
 	addGroup,

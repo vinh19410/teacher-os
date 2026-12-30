@@ -94,24 +94,34 @@ export const IDS: Record<
 	},
 	"deck-read": {
 		ok: "deck-org-a",
-		bad: { "bộ từ lớp khác": "deck-b", "trung tâm khác": "deck-org-x" },
+		bad: {
+			"bộ từ lớp khác": "deck-b",
+			"bộ từ riêng của người khác": "deck-own-b",
+			"trung tâm khác": "deck-org-x",
+		},
 	},
 	"deck-edit": {
 		ok: "deck-a",
 		bad: {
 			"bộ từ kho chung": "deck-org-a",
+			"bộ từ riêng của người khác": "deck-own-b",
 			"bộ từ lớp khác": "deck-b",
 			"trung tâm khác": "deck-x",
 		},
 	},
 	"word-read": {
 		ok: "word-org-a",
-		bad: { "từ của lớp khác": "word-b", "trung tâm khác": "word-org-x" },
+		bad: {
+			"từ của lớp khác": "word-b",
+			"từ trong bộ riêng của người khác": "word-own-b",
+			"trung tâm khác": "word-org-x",
+		},
 	},
 	"word-edit": {
 		ok: "word-a",
 		bad: {
 			"từ kho chung": "word-org-a",
+			"từ trong bộ riêng của người khác": "word-own-b",
 			"từ của lớp khác": "word-b",
 			"trung tâm khác": "word-x",
 		},
@@ -122,6 +132,41 @@ export const IDS: Record<
 			"học viên lớp khác": "sug-b",
 			"học viên của mình, bộ từ lớp khác": "sug-shared-b",
 			"trung tâm khác": "sug-x",
+		},
+	},
+	"study-pack-read": {
+		ok: "pack-a",
+		bad: {
+			"bộ đề riêng của người khác": "pack-own-b",
+			"trung tâm khác": "pack-x",
+		},
+	},
+	"study-pack-edit": {
+		ok: "pack-own-a",
+		bad: {
+			"bộ đề kho chung": "pack-a",
+			"bộ đề riêng của người khác": "pack-own-b",
+			"bộ đề của nền tảng": "pack-platform",
+			"bộ đề mình soạn đang giao ở lớp đã rời": "pack-left-used",
+			"trung tâm khác": "pack-own-x",
+		},
+	},
+	"syllabus-read": {
+		ok: "tpl-a",
+		bad: {
+			"giáo trình riêng của người khác": "tpl-own-b",
+			"bản sao của lớp khác": "syl-b",
+			"trung tâm khác": "tpl-x",
+		},
+	},
+	"syllabus-edit": {
+		ok: "tpl-own-a",
+		bad: {
+			"giáo trình kho chung": "tpl-a",
+			"giáo trình riêng của người khác": "tpl-own-b",
+			"bản sao của chính lớp mình": "syl-a",
+			"giáo trình mình soạn mà lớp đã rời đang dùng": "tpl-left-used",
+			"trung tâm khác": "tpl-own-x",
 		},
 	},
 };

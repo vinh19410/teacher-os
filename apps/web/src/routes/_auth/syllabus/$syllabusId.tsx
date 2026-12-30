@@ -1,3 +1,4 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	createFileRoute,
 	Link,
@@ -10,7 +11,9 @@ import {
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
 import { CopyPlus } from "lucide-react";
-import { type ChangeEvent, useRef, useState } from "react";
+import { type ChangeEvent, useId, useRef, useState } from "react";
+import { PrivatePartsNotice } from "@/components/content/private-parts-notice";
+import { ShareToBankButton } from "@/components/content/share-to-bank-button";
 import { AddLessonModal } from "@/components/modals/add-lesson-modal";
 import { AddModuleModal } from "@/components/modals/add-module-modal";
 import { DuplicateSyllabusModal } from "@/components/modals/duplicate-syllabus-modal";
@@ -36,9 +39,22 @@ import { Progress } from "@/components/ui/progress";
 import { SectionLabel } from "@/components/ui/section-label";
 import { Tag } from "@/components/ui/tag";
 import { classSessionProgress } from "@/lib/class-card-stats";
+import { useCanShareToBank } from "@/lib/class-scope";
 import { cn } from "@/lib/cn";
+import {
+	contentOwnershipLabel,
+	contentReadOnlyReason,
+	isPrivateContent,
+	privateParts,
+	useCanEditContent,
+} from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import { CLASS_TYPE_LABELS, type SyllabusTemplate } from "@/lib/mock-data";
+import {
+	fetchMaterials,
+	materialListQueryKey,
+	materialsAllQueryKey,
+} from "@/lib/repos/materials";
 import { useTemplates } from "@/lib/repos/use-syllabus";
 import {
 	downloadSyllabusSampleXlsx,
@@ -82,6 +98,32 @@ function SyllabusDetailRoute() {
 	return <SyllabusDetail key={sy.id} sy={sy} kernel={kernel} />;
 }
 
+const EVERY_MATERIAL = {};
+
+/**
+ * Tài liệu riêng còn gắn trong một giáo trình riêng. Chỉ người đưa được vào kho
+ * chung mới cần biết, nên chỉ lúc đó mới tải danh sách tài liệu.
+ */
+function usePrivateMaterials(sy: SyllabusTemplate) {
+	const queryClient = useQueryClient();
+	const canShare = useCanShareToBank();
+	const linkedIds = sy.modules.flatMap((mod) =>
+		mod.lessons.flatMap((lesson) =>
+			(lesson.bankMaterials ?? []).map((material) => material.id),
+		),
+	);
+	const materials = useQuery({
+		queryKey: materialListQueryKey(EVERY_MATERIAL),
+		queryFn: ({ signal }) => fetchMaterials(EVERY_MATERIAL, signal),
+		enabled: canShare && isPrivateContent(sy) && linkedIds.length > 0,
+	});
+	return {
+		privateMaterials: privateParts(linkedIds, materials.data ?? []),
+		reloadMaterials: () =>
+			queryClient.invalidateQueries({ queryKey: materialsAllQueryKey }),
+	};
+}
+
 function SyllabusDetail({
 	sy,
 	kernel,
@@ -92,6 +134,11 @@ function SyllabusDetail({
 	const navigate = useNavigate();
 	const { classesForSyllabus, refresh } = useData();
 	const { run, busy } = kernel;
+	const canEdit = useCanEditContent()(sy);
+	const ownershipLabel = contentOwnershipLabel(sy.ownership);
+	const privateNoteId = useId();
+	const { privateMaterials, reloadMaterials } = usePrivateMaterials(sy);
+	const shareItem = { id: sy.id, title: sy.name, ownership: sy.ownership };
 	const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 	const [addModuleOpen, setAddModuleOpen] = useState(false);
 	const [editModuleId, setEditModuleId] = useState<string | null>(null);
@@ -179,18 +226,51 @@ function SyllabusDetail({
 				title={sy.name}
 				lead={`${sy.description} · Đang dùng ${assigned.length} lớp`}
 				action={
-					<Button
-						type="button"
-						variant="outline"
-						data-testid="syllabus-detail-duplicate-btn"
-						aria-label={`Nhân bản giáo trình ${sy.name}`}
-						disabled={busy || parsing}
-						onClick={() => setDuplicateOpen(true)}
-					>
-						<CopyPlus aria-hidden="true" className="size-4" />
-						Nhân bản
-					</Button>
+					<>
+						<ShareToBankButton
+							kind="syllabus"
+							item={shareItem}
+							blockedNoteId={
+								privateMaterials.length > 0 ? privateNoteId : undefined
+							}
+							onShared={async () => {
+								await Promise.all([refresh(), reloadMaterials()]);
+							}}
+						/>
+						<Button
+							type="button"
+							variant="outline"
+							data-testid="syllabus-detail-duplicate-btn"
+							aria-label={`Nhân bản giáo trình ${sy.name}`}
+							disabled={busy || parsing}
+							onClick={() => setDuplicateOpen(true)}
+						>
+							<CopyPlus aria-hidden="true" className="size-4" />
+							Nhân bản
+						</Button>
+					</>
 				}
+			/>
+			{(ownershipLabel || !canEdit) && (
+				<p className="-mt-2 mb-4 text-muted-foreground text-sm">
+					{[
+						ownershipLabel,
+						canEdit
+							? null
+							: `${contentReadOnlyReason(sy.ownership, "chỉ xem được")} Bấm Nhân bản để có bản của riêng bạn.`,
+					]
+						.filter(Boolean)
+						.join(" · ")}
+				</p>
+			)}
+			<PrivatePartsNotice
+				noteId={privateNoteId}
+				item={shareItem}
+				kind="material"
+				parts={privateMaterials}
+				label="Tài liệu riêng trong giáo trình"
+				explanation={`Giáo trình còn ${privateMaterials.length} tài liệu riêng. Hãy đưa từng tài liệu dưới đây vào kho chung trước, rồi mới đưa được giáo trình.`}
+				onShared={reloadMaterials}
 			/>
 
 			<div className="mb-6 grid grid-cols-2 gap-4">
@@ -200,45 +280,47 @@ function SyllabusDetail({
 
 			<div className="mb-3 flex flex-wrap items-center justify-between gap-2">
 				<SectionLabel>Nội dung giáo trình</SectionLabel>
-				<div className="flex flex-wrap items-center gap-2">
-					{/* Trang này luôn là template (issue #394): import ghi đè luôn
+				{canEdit && (
+					<div className="flex flex-wrap items-center gap-2">
+						{/* Trang này luôn là template (issue #394): import ghi đè luôn
 					    khả dụng — bản copy của lớp không vào được đây nữa. */}
-					<input
-						ref={fileInputRef}
-						type="file"
-						accept=".xlsx"
-						className="hidden"
-						onChange={onImportFileChange}
-					/>
-					<Button
-						type="button"
-						variant="secondary"
-						size="sm"
-						onClick={downloadSyllabusSampleXlsx}
-					>
-						Tải file mẫu
-					</Button>
-					<Button
-						type="button"
-						variant="secondary"
-						size="sm"
-						disabled={parsing || busy}
-						onClick={() => fileInputRef.current?.click()}
-					>
-						Nhập từ Excel
-					</Button>
-					<Button
-						variant="secondary"
-						size="sm"
-						onClick={() => setAddModuleOpen(true)}
-					>
-						+ Thêm module
-					</Button>
-				</div>
+						<input
+							ref={fileInputRef}
+							type="file"
+							accept=".xlsx"
+							className="hidden"
+							onChange={onImportFileChange}
+						/>
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							onClick={downloadSyllabusSampleXlsx}
+						>
+							Tải file mẫu
+						</Button>
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							disabled={parsing || busy}
+							onClick={() => fileInputRef.current?.click()}
+						>
+							Nhập từ Excel
+						</Button>
+						<Button
+							variant="secondary"
+							size="sm"
+							onClick={() => setAddModuleOpen(true)}
+						>
+							+ Thêm module
+						</Button>
+					</div>
+				)}
 			</div>
 
 			{parsing && <p className="mb-3 text-xs">Đang đọc file…</p>}
-			{importResult !== null && (
+			{canEdit && importResult !== null && (
 				<div className="mb-3">
 					<SyllabusImportPreview
 						result={importResult}
@@ -264,8 +346,14 @@ function SyllabusDetail({
 			{sy.modules.length === 0 && (
 				<Card variant="white" className="p-8 text-center text-muted-foreground">
 					<p className="text-sm">
-						Chưa có module nào. Nhấn <strong>+ Thêm module</strong> để bắt đầu
-						xây dựng giáo trình.
+						{canEdit ? (
+							<>
+								Chưa có module nào. Nhấn <strong>+ Thêm module</strong> để bắt
+								đầu xây dựng giáo trình.
+							</>
+						) : (
+							"Giáo trình này chưa có module nào."
+						)}
 					</p>
 				</Card>
 			)}
@@ -288,23 +376,27 @@ function SyllabusDetail({
 								</h3>
 							</button>
 							<div className="flex flex-wrap items-center gap-3">
-								<button
-									type="button"
-									onClick={() => setEditModuleId(m.id)}
-									disabled={busy}
-									className="rounded-sm px-1.5 py-0.5 text-muted-foreground text-xs transition-colors duration-[150ms] hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-								>
-									Sửa
-								</button>
-								<SyllabusMutationButtons
-									label={m.title}
-									upDisabled={mi === 0}
-									downDisabled={mi === sy.modules.length - 1}
-									busy={busy}
-									onUp={() => mutations.moveModule(mi, -1)}
-									onDown={() => mutations.moveModule(mi, 1)}
-									onDelete={() => mutations.requestDeleteModule(m)}
-								/>
+								{canEdit && (
+									<>
+										<button
+											type="button"
+											onClick={() => setEditModuleId(m.id)}
+											disabled={busy}
+											className="rounded-sm px-1.5 py-0.5 text-muted-foreground text-xs transition-colors duration-[150ms] hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+										>
+											Sửa
+										</button>
+										<SyllabusMutationButtons
+											label={m.title}
+											upDisabled={mi === 0}
+											downDisabled={mi === sy.modules.length - 1}
+											busy={busy}
+											onUp={() => mutations.moveModule(mi, -1)}
+											onDown={() => mutations.moveModule(mi, 1)}
+											onDelete={() => mutations.requestDeleteModule(m)}
+										/>
+									</>
+								)}
 								<span className="text-muted-foreground">
 									{m.lessons.length} buổi
 								</span>
@@ -342,38 +434,42 @@ function SyllabusDetail({
 												Mục tiêu: {l.objectives}
 											</div>
 										</div>
-										<div className="flex flex-wrap items-center gap-2 max-app:pt-1">
-											<button
-												type="button"
-												onClick={() =>
-													setEditLessonRef({ moduleId: m.id, lessonId: l.id })
-												}
-												disabled={busy}
-												className="rounded-sm px-1.5 py-0.5 text-muted-foreground text-xs transition-colors duration-[150ms] hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-											>
-												Sửa
-											</button>
-											<SyllabusMutationButtons
-												label={l.title}
-												upDisabled={li === 0}
-												downDisabled={li === m.lessons.length - 1}
-												busy={busy}
-												onUp={() => mutations.moveLesson(m.id, li, -1)}
-												onDown={() => mutations.moveLesson(m.id, li, 1)}
-												onDelete={() =>
-													mutations.requestDeleteLesson(m.id, l.id, l.title)
-												}
-											/>
-										</div>
+										{canEdit && (
+											<div className="flex flex-wrap items-center gap-2 max-app:pt-1">
+												<button
+													type="button"
+													onClick={() =>
+														setEditLessonRef({ moduleId: m.id, lessonId: l.id })
+													}
+													disabled={busy}
+													className="rounded-sm px-1.5 py-0.5 text-muted-foreground text-xs transition-colors duration-[150ms] hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+												>
+													Sửa
+												</button>
+												<SyllabusMutationButtons
+													label={l.title}
+													upDisabled={li === 0}
+													downDisabled={li === m.lessons.length - 1}
+													busy={busy}
+													onUp={() => mutations.moveLesson(m.id, li, -1)}
+													onDown={() => mutations.moveLesson(m.id, li, 1)}
+													onDelete={() =>
+														mutations.requestDeleteLesson(m.id, l.id, l.title)
+													}
+												/>
+											</div>
+										)}
 									</div>
 								))}
-								<button
-									type="button"
-									onClick={() => setAddLessonModuleId(m.id)}
-									className="mt-2 w-full px-5 pb-3 text-left font-medium text-primary text-xs hover:text-primary"
-								>
-									+ Thêm buổi học
-								</button>
+								{canEdit && (
+									<button
+										type="button"
+										onClick={() => setAddLessonModuleId(m.id)}
+										className="mt-2 w-full px-5 pb-3 text-left font-medium text-primary text-xs hover:text-primary"
+									>
+										+ Thêm buổi học
+									</button>
+								)}
 							</div>
 						)}
 					</div>
@@ -424,25 +520,25 @@ function SyllabusDetail({
 			)}
 
 			<AddModuleModal
-				open={addModuleOpen}
+				open={canEdit && addModuleOpen}
 				onClose={() => setAddModuleOpen(false)}
 				target={{ kind: "template", syllabusId: sy.id }}
 			/>
 			<EditModuleModal
-				open={editModuleId !== null}
+				open={canEdit && editModuleId !== null}
 				onClose={() => setEditModuleId(null)}
 				target={{ kind: "template", syllabusId: sy.id }}
 				moduleId={editModuleId}
 			/>
 			<AddLessonModal
-				open={addLessonModuleId !== null}
+				open={canEdit && addLessonModuleId !== null}
 				onClose={() => setAddLessonModuleId(null)}
 				target={{ kind: "template", syllabusId: sy.id }}
 				moduleId={addLessonModuleId}
 				showKind
 			/>
 			<EditLessonModal
-				open={editLessonRef !== null}
+				open={canEdit && editLessonRef !== null}
 				onClose={() => setEditLessonRef(null)}
 				target={{ kind: "template", syllabusId: sy.id }}
 				moduleId={editLessonRef?.moduleId ?? null}
@@ -450,7 +546,7 @@ function SyllabusDetail({
 				showKind
 			/>
 			<Modal
-				open={confirmOverwriteOpen}
+				open={canEdit && confirmOverwriteOpen}
 				onClose={busy ? () => undefined : () => setConfirmOverwriteOpen(false)}
 				title="Ghi đè nội dung giáo trình?"
 			>

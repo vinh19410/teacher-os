@@ -1,11 +1,17 @@
 import { resolveLegacyHostRedirect } from "./legacy-redirect.ts";
 import {
+	CENTER_PREFIX,
 	isDotFilePath,
 	isHashedBuildAssetPath,
+	isPlatformPath,
+	isStaffInvitationPath,
 	isStaticAssetPath,
 	isValidLmsRootRoute,
 	isValidTeacherSubRoute,
+	matchesSegmentPrefix,
+	resolveFormerConsolePath,
 	resolveStaticPublicHtmlPath,
+	TEACHER_PREFIX,
 } from "./routes-matcher.ts";
 import {
 	applySecurityHeaders,
@@ -26,18 +32,22 @@ export interface WorkerExecutionContext {
 	waitUntil(promise: Promise<unknown>): void;
 }
 
-type ShellPath = "/" | "/teacher/" | "/student/" | "/admin/";
+type ShellPath = "/" | "/teacher/" | "/admin/" | "/student/" | "/platform/";
 
 const NO_CACHE_VALUE = "no-cache, no-store, must-revalidate";
 const IMMUTABLE_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const ROBOTS_TXT_BODY = "User-agent: *\nDisallow: /\n";
 
-function permanentRedirect(location: string): Response {
+function permanentRedirect(
+	location: string,
+	cacheControl?: "no-store",
+): Response {
 	return new Response(null, {
 		status: 301,
 		statusText: "Moved Permanently",
 		headers: {
 			Location: location,
+			...(cacheControl && { "Cache-Control": cacheControl }),
 			"Strict-Transport-Security": HSTS_HEADER_VALUE,
 		},
 	});
@@ -119,6 +129,11 @@ async function serveShell(
 			headers,
 		});
 	}
+	if (isStaffInvitationPath(new URL(request.url).pathname)) {
+		headers.delete("etag");
+		headers.delete("last-modified");
+		headers.set("Cache-Control", NO_CACHE_VALUE);
+	}
 	return new Response(shell.body, {
 		status: shell.status,
 		statusText: shell.statusText,
@@ -137,7 +152,12 @@ export async function handleLmsRequest(
 	// 0a. Legacy subdomain redirects -> canonical https://lms.<domain>
 	const legacyRedirect = resolveLegacyHostRedirect(request);
 	if (legacyRedirect) {
-		return permanentRedirect(legacyRedirect);
+		// Browsers keep a bare 301 forever. Builds older than `/platform` answer
+		// it with 404, so the console redirect must not outlive a code rollback.
+		return permanentRedirect(
+			legacyRedirect,
+			isPlatformPath(new URL(legacyRedirect).pathname) ? "no-store" : undefined,
+		);
 	}
 
 	// 0b. Plain HTTP -> HTTPS redirect (non-local hosts)
@@ -157,6 +177,17 @@ export async function handleLmsRequest(
 	// 1. Block dotfiles and path traversal immediately
 	if (isDotFilePath(pathname)) {
 		return plainTextNotFound(request, env, "no-store");
+	}
+
+	// 1b. Old console links under /admin -> /platform (302, no-store)
+	const formerConsolePath = resolveFormerConsolePath(pathname);
+	if (
+		formerConsolePath &&
+		(request.method === "GET" || request.method === "HEAD")
+	) {
+		const target = new URL(url.href);
+		target.pathname = formerConsolePath;
+		return temporaryRedirect(target.toString());
 	}
 
 	// 2. Serve /robots.txt with guaranteed 200 text/plain
@@ -334,15 +365,20 @@ export async function handleLmsRequest(
 		"text/html",
 	);
 
-	// 4a. Teacher portal: /teacher or /teacher/*
-	if (pathname === "/teacher" || pathname.startsWith("/teacher/")) {
-		const subPath =
-			pathname === "/teacher" ? "/" : pathname.slice("/teacher".length) || "/";
-		if (isGetOrHead && isValidTeacherSubRoute(subPath)) {
-			return serveShell(request, env, "/teacher/", 200);
+	// 4a. The two builds of apps/web: teacher app and center owner's portal
+	for (const [prefix, shellPath] of [
+		[TEACHER_PREFIX, "/teacher/"],
+		[CENTER_PREFIX, "/admin/"],
+	] as const) {
+		if (!matchesSegmentPrefix(pathname, prefix)) continue;
+		if (
+			isGetOrHead &&
+			isValidTeacherSubRoute(pathname.slice(prefix.length) || "/")
+		) {
+			return serveShell(request, env, shellPath, 200);
 		}
 		if (isGetOrHead && acceptsHtml) {
-			return serveShell(request, env, "/teacher/", 404);
+			return serveShell(request, env, shellPath, 404);
 		}
 		return plainTextNotFound(request, env);
 	}
@@ -355,10 +391,10 @@ export async function handleLmsRequest(
 		return plainTextNotFound(request, env);
 	}
 
-	// 4c. Admin console: /admin or /admin/*
-	if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+	// 4c. Platform console (apps/admin): /platform or /platform/*
+	if (isPlatformPath(pathname)) {
 		if (isGetOrHead && acceptsHtml) {
-			return serveShell(request, env, "/admin/", 200);
+			return serveShell(request, env, "/platform/", 200);
 		}
 		return plainTextNotFound(request, env);
 	}

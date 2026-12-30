@@ -164,8 +164,8 @@ export async function retryLeadPlacementAi(
 		body: "{}",
 	});
 	if (!res.ok) {
-		throw new HttpError(
-			res.status,
+		throw await toApiHttpError(
+			res,
 			`Failed to retry placement AI grading: ${res.status}`,
 		);
 	}

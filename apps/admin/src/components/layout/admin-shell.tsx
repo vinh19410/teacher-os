@@ -1,12 +1,20 @@
-import { Link, Outlet, useRouteContext } from "@tanstack/react-router";
+import {
+	Link,
+	Outlet,
+	useMatchRoute,
+	useRouteContext,
+} from "@tanstack/react-router";
 import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
 import {
 	BookOpenText,
+	Building2,
+	Construction,
 	Images,
 	LayoutPanelLeft,
 	LogOut,
+	Merge,
 	MessageSquareText,
 	Video,
 } from "lucide-react";
@@ -15,6 +23,16 @@ import { authClient } from "@/lib/auth-client";
 import { adminQueryClient } from "@/lib/query-client";
 
 const NAV_ITEMS = [
+	{
+		to: "/centers",
+		label: "Trung tâm",
+		icon: Building2,
+	},
+	{
+		to: "/centers/merge",
+		label: "Gộp giáo viên",
+		icon: Merge,
+	},
 	{
 		to: "/library/tests",
 		label: "Thư viện đề",
@@ -41,13 +59,19 @@ const NAV_ITEMS = [
 		label: "Giao diện giáo viên",
 		icon: LayoutPanelLeft,
 	},
+	{
+		to: "/maintenance",
+		label: "Bảo trì",
+		icon: Construction,
+	},
 ] as const;
 
 /** Shell admin (DESIGN.md: token packages/ui globals.css, Be Vietnam Pro, light):
- * sidebar gồm "Thư viện đề", "Self Study Plan", "Tài khoản Zoom", "Khảo sát học viên" và "Giao diện giáo viên",
+ * sidebar gồm "Trung tâm", "Gộp giáo viên", "Thư viện đề", "Self Study Plan", "Tài khoản Zoom", "Khảo sát học viên" và "Giao diện giáo viên",
  * header tên admin + ThemeToggle + nút đăng xuất. */
 export function AdminShell() {
 	const { admin } = useRouteContext({ from: "/_auth" });
+	const onMergePage = Boolean(useMatchRoute()({ to: "/centers/merge" }));
 
 	const handleSignOut = async () => {
 		const { error } = await authClient.signOut();
@@ -84,6 +108,8 @@ export function AdminShell() {
 							to={item.to}
 							data-testid={"testId" in item ? item.testId : undefined}
 							activeProps={{ "data-active": true }}
+							// Trang gộp nằm dưới "Trung tâm" nhưng có mục riêng: chỉ sáng một mục.
+							activeOptions={{ exact: item.to === "/centers" && onMergePage }}
 							className="flex items-center gap-2 rounded-md px-2 py-2 text-sm outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[active]:bg-sidebar-accent data-[active]:font-medium data-[active]:text-sidebar-accent-foreground"
 						>
 							<item.icon aria-hidden="true" className="size-4 shrink-0" />

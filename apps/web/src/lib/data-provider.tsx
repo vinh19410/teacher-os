@@ -8,6 +8,7 @@ import {
 	useContext,
 	useMemo,
 	useRef,
+	useState,
 	useSyncExternalStore,
 } from "react";
 import AccountBlockedView from "@/components/account-blocked-view";
@@ -24,6 +25,7 @@ import type {
 	Student,
 	Syllabus,
 } from "./mock-data";
+import { PORTAL } from "./portal";
 import { reauth } from "./reauth";
 import { attendanceBaseQueryKey } from "./repos/daily-attendance";
 import { remindersBaseQueryKey } from "./repos/dashboard-reminders";
@@ -63,6 +65,11 @@ interface DataStore {
 	/** Kernel slice — MockData shape plus raw `enrollments` rows (#61). */
 	data: KernelSlice;
 	/**
+	 * Có lần ghi có thể đã lưu mà `data` chưa có, vì chưa tải lại được. Nơi lưu đè
+	 * cả một danh sách đọc từ `data` phải chờ tới khi tải lại xong.
+	 */
+	dataOutdated: boolean;
+	/**
 	 * Kernel writes go through the serialized command bus and resolve the
 	 * truthful outcome — only `refreshed` permits close/reset/navigate.
 	 */
@@ -101,6 +108,7 @@ export function DataProvider({
 	const baseUrl = getServerUrl(env.VITE_SERVER_URL);
 	const queryClient = useQueryClient();
 	const busRef = useRef<KernelCommandBus | null>(null);
+	const [dataOutdated, setDataOutdated] = useState(false);
 	// Role-block exit (plan #260): the flag flips from QueryCache.onError (read
 	// path) or the bus seam below (write path) and re-renders the provider into
 	// the blocked view — no retry, the session can never become valid here.
@@ -126,8 +134,12 @@ export function DataProvider({
 		[snapshot],
 	);
 
+	// Khu chủ trung tâm chỉ có một giao diện, dựng trên các màn của giao diện gọn;
+	// công tắc giao diện theo tài khoản chỉ dành cho khu giáo viên.
 	const latestUiMode: TeacherUiMode =
-		data.viewer?.uiMode === "simple" ? "simple" : "classic";
+		PORTAL === "center" || data.viewer?.uiMode === "simple"
+			? "simple"
+			: "classic";
 	const latchedUiModeRef = useRef<TeacherUiMode | null>(null);
 	if (snapshot && latchedUiModeRef.current === null) {
 		latchedUiModeRef.current = latestUiMode;
@@ -186,6 +198,7 @@ export function DataProvider({
 					await invalidateSideQueries();
 				}
 			},
+			onSnapshotOutdated: setDataOutdated,
 			// A dead session mid-write/mid-refresh bounces to login (phase-4);
 			// the discriminated result still tells the caller what landed.
 			onAuthLost: reauth,
@@ -227,9 +240,12 @@ export function DataProvider({
 			uiMode,
 			uiModeChanged: latestUiMode !== uiMode,
 			data,
+			dataOutdated,
 			dispatch,
 			refresh,
-			studentById: (id) => data.students.find((s) => s.id === id),
+			studentById: (id) =>
+				data.students.find((s) => s.id === id) ??
+				data.historyStudents?.find((s) => s.id === id),
 			lessonById: (id) => data.lessons.find((l) => l.id === id),
 			invoiceById: (id) => data.invoices.find((i) => i.id === id),
 			assignmentById: (id) => data.assignments.find((a) => a.id === id),
@@ -248,7 +264,7 @@ export function DataProvider({
 					(m) => m.classId === classId && m.date === dateISO,
 				),
 		};
-	}, [data, dispatch, refresh, uiMode, latestUiMode]);
+	}, [data, dataOutdated, dispatch, refresh, uiMode, latestUiMode]);
 
 	// Blocking error UI is initial-load-only: once a snapshot exists, a
 	// failed refresh must never unmount the running workspace — the write

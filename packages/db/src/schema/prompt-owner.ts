@@ -10,19 +10,29 @@ import { user } from "./auth";
 import { classTable } from "./class";
 import { organization } from "./organization";
 
-export const PROMPT_OWNER_KINDS = ["prompt", "test", "material"] as const;
+export const PROMPT_OWNER_KINDS = [
+	"prompt",
+	"test",
+	"material",
+	"study_pack",
+	"syllabus",
+	"vocab_deck",
+] as const;
 export type PromptOwnerKind = (typeof PROMPT_OWNER_KINDS)[number];
 
 /**
- * Người soạn của nội dung do giáo viên đứng lớp thêm: đề, bộ đề và tài liệu.
+ * Người soạn của nội dung do giáo viên đứng lớp thêm hoặc mang theo khi gộp vào
+ * trung tâm: đề, bộ đề, tài liệu, bộ đề tự học, giáo trình mẫu và bộ từ không
+ * gắn lớp.
  *
  * - Không có dòng: nội dung thuộc kho chung của trung tâm.
  * - Có dòng, `sharedAt` null: nội dung riêng, chỉ người soạn, giáo viên của lớp
  *   được gắn và các vai trò quản lý kho thấy.
  * - Có dòng, `sharedAt` khác null: đã được đưa vào kho chung.
  *
- * `itemId` không có FK vì trỏ tới ba bảng khác nhau; id là UUID nên dòng mồ côi
- * không bao giờ khớp nội dung mới. Khi tài khoản người soạn bị xóa thì
+ * `itemId` không có FK vì trỏ tới nhiều bảng khác nhau; id là UUID nên dòng mồ côi
+ * không khớp nội dung mới, trừ bản sao đề trong bộ đề riêng: mã của nó tính ra được
+ * nên nơi chép phải dọn dòng mồ côi trước. Khi tài khoản người soạn bị xóa thì
  * `ownerUserId` về null nhưng dòng còn lại, nên nội dung riêng không tự thành
  * nội dung chung.
  */

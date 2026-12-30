@@ -10,6 +10,7 @@ export function ConfirmDialog({
 	confirmLabel,
 	cancelLabel = "Ở lại",
 	tone = "primary",
+	busyLabel,
 	onConfirm,
 	onClose,
 }: {
@@ -19,23 +20,36 @@ export function ConfirmDialog({
 	confirmLabel: string;
 	cancelLabel?: string;
 	tone?: "primary" | "danger";
+	/** Chữ trên nút trong lúc chờ; có giá trị thì chưa đóng hay bấm lại được. */
+	busyLabel?: string;
 	onConfirm: () => void;
 	onClose: () => void;
 }) {
 	return (
-		<Modal open={open} onClose={onClose} title={title}>
+		<Modal
+			open={open}
+			onClose={busyLabel ? () => undefined : onClose}
+			title={title}
+		>
 			<div className="text-muted-foreground text-sm">{description}</div>
 			<div className="mt-4 flex justify-end gap-2 border-border border-t border-solid pt-4">
-				<Button type="button" variant="secondary" size="sm" onClick={onClose}>
+				<Button
+					type="button"
+					variant="secondary"
+					size="sm"
+					disabled={busyLabel !== undefined}
+					onClick={onClose}
+				>
 					{cancelLabel}
 				</Button>
 				<Button
 					type="button"
 					variant={tone === "danger" ? "danger" : "primary"}
 					size="sm"
+					disabled={busyLabel !== undefined}
 					onClick={onConfirm}
 				>
-					{confirmLabel}
+					{busyLabel ?? confirmLabel}
 				</Button>
 			</div>
 		</Modal>

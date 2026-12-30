@@ -15,8 +15,13 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as RegisterRouteImport } from './routes/register'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthIndexRouteImport } from './routes/_auth/index'
+import { Route as AuthFeedbackRouteRouteImport } from './routes/_auth/feedback/route'
+import { Route as AuthMaintenanceRouteImport } from './routes/_auth/maintenance'
 import { Route as AuthTeacherUiRouteImport } from './routes/_auth/teacher-ui'
 import { Route as AuthZoomRouteImport } from './routes/_auth/zoom'
+import { Route as AuthCentersIndexRouteImport } from './routes/_auth/centers/index'
+import { Route as AuthCentersOrgIdRouteImport } from './routes/_auth/centers/$orgId'
+import { Route as AuthCentersMergeRouteImport } from './routes/_auth/centers/merge'
 import { Route as AuthFeedbackIndexRouteImport } from './routes/_auth/feedback/index'
 import { Route as AuthFeedbackFormIdRouteImport } from './routes/_auth/feedback/$formId'
 import { Route as AuthFeedbackNewRouteImport } from './routes/_auth/feedback/new'
@@ -55,6 +60,16 @@ const AuthIndexRoute = AuthIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AuthRouteRoute,
 } as any)
+const AuthFeedbackRouteRoute = AuthFeedbackRouteRouteImport.update({
+  id: '/feedback',
+  path: '/feedback',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
+const AuthMaintenanceRoute = AuthMaintenanceRouteImport.update({
+  id: '/maintenance',
+  path: '/maintenance',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
 const AuthTeacherUiRoute = AuthTeacherUiRouteImport.update({
   id: '/teacher-ui',
   path: '/teacher-ui',
@@ -65,20 +80,35 @@ const AuthZoomRoute = AuthZoomRouteImport.update({
   path: '/zoom',
   getParentRoute: () => AuthRouteRoute,
 } as any)
-const AuthFeedbackIndexRoute = AuthFeedbackIndexRouteImport.update({
-  id: '/feedback/',
-  path: '/feedback/',
+const AuthCentersIndexRoute = AuthCentersIndexRouteImport.update({
+  id: '/centers/',
+  path: '/centers/',
   getParentRoute: () => AuthRouteRoute,
+} as any)
+const AuthCentersOrgIdRoute = AuthCentersOrgIdRouteImport.update({
+  id: '/centers/$orgId',
+  path: '/centers/$orgId',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
+const AuthCentersMergeRoute = AuthCentersMergeRouteImport.update({
+  id: '/centers/merge',
+  path: '/centers/merge',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
+const AuthFeedbackIndexRoute = AuthFeedbackIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AuthFeedbackRouteRoute,
 } as any)
 const AuthFeedbackFormIdRoute = AuthFeedbackFormIdRouteImport.update({
-  id: '/feedback/$formId',
-  path: '/feedback/$formId',
-  getParentRoute: () => AuthRouteRoute,
+  id: '/$formId',
+  path: '/$formId',
+  getParentRoute: () => AuthFeedbackRouteRoute,
 } as any)
 const AuthFeedbackNewRoute = AuthFeedbackNewRouteImport.update({
-  id: '/feedback/new',
-  path: '/feedback/new',
-  getParentRoute: () => AuthRouteRoute,
+  id: '/new',
+  path: '/new',
+  getParentRoute: () => AuthFeedbackRouteRoute,
 } as any)
 const AuthLibraryPacksIndexRoute = AuthLibraryPacksIndexRouteImport.update({
   id: '/library/packs/',
@@ -112,10 +142,15 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/feedback': typeof AuthFeedbackRouteRouteWithChildren
+  '/maintenance': typeof AuthMaintenanceRoute
   '/teacher-ui': typeof AuthTeacherUiRoute
   '/zoom': typeof AuthZoomRoute
+  '/centers/$orgId': typeof AuthCentersOrgIdRoute
+  '/centers/merge': typeof AuthCentersMergeRoute
   '/feedback/$formId': typeof AuthFeedbackFormIdRoute
   '/feedback/new': typeof AuthFeedbackNewRoute
+  '/centers/': typeof AuthCentersIndexRoute
   '/feedback/': typeof AuthFeedbackIndexRoute
   '/library/packs/$packId': typeof AuthLibraryPacksPackIdRoute
   '/library/tests/$testId': typeof AuthLibraryTestsTestIdRoute
@@ -128,11 +163,15 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/maintenance': typeof AuthMaintenanceRoute
   '/teacher-ui': typeof AuthTeacherUiRoute
   '/zoom': typeof AuthZoomRoute
   '/': typeof AuthIndexRoute
+  '/centers/$orgId': typeof AuthCentersOrgIdRoute
+  '/centers/merge': typeof AuthCentersMergeRoute
   '/feedback/$formId': typeof AuthFeedbackFormIdRoute
   '/feedback/new': typeof AuthFeedbackNewRoute
+  '/centers': typeof AuthCentersIndexRoute
   '/feedback': typeof AuthFeedbackIndexRoute
   '/library/packs/$packId': typeof AuthLibraryPacksPackIdRoute
   '/library/tests/$testId': typeof AuthLibraryTestsTestIdRoute
@@ -147,11 +186,16 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/_auth/feedback': typeof AuthFeedbackRouteRouteWithChildren
+  '/_auth/maintenance': typeof AuthMaintenanceRoute
   '/_auth/teacher-ui': typeof AuthTeacherUiRoute
   '/_auth/zoom': typeof AuthZoomRoute
   '/_auth/': typeof AuthIndexRoute
+  '/_auth/centers/$orgId': typeof AuthCentersOrgIdRoute
+  '/_auth/centers/merge': typeof AuthCentersMergeRoute
   '/_auth/feedback/$formId': typeof AuthFeedbackFormIdRoute
   '/_auth/feedback/new': typeof AuthFeedbackNewRoute
+  '/_auth/centers/': typeof AuthCentersIndexRoute
   '/_auth/feedback/': typeof AuthFeedbackIndexRoute
   '/_auth/library/packs/$packId': typeof AuthLibraryPacksPackIdRoute
   '/_auth/library/tests/$testId': typeof AuthLibraryTestsTestIdRoute
@@ -167,10 +211,15 @@ export interface FileRouteTypes {
     | '/login'
     | '/register'
     | '/reset-password'
+    | '/feedback'
+    | '/maintenance'
     | '/teacher-ui'
     | '/zoom'
+    | '/centers/$orgId'
+    | '/centers/merge'
     | '/feedback/$formId'
     | '/feedback/new'
+    | '/centers/'
     | '/feedback/'
     | '/library/packs/$packId'
     | '/library/tests/$testId'
@@ -183,11 +232,15 @@ export interface FileRouteTypes {
     | '/login'
     | '/register'
     | '/reset-password'
+    | '/maintenance'
     | '/teacher-ui'
     | '/zoom'
     | '/'
+    | '/centers/$orgId'
+    | '/centers/merge'
     | '/feedback/$formId'
     | '/feedback/new'
+    | '/centers'
     | '/feedback'
     | '/library/packs/$packId'
     | '/library/tests/$testId'
@@ -201,11 +254,16 @@ export interface FileRouteTypes {
     | '/login'
     | '/register'
     | '/reset-password'
+    | '/_auth/feedback'
+    | '/_auth/maintenance'
     | '/_auth/teacher-ui'
     | '/_auth/zoom'
     | '/_auth/'
+    | '/_auth/centers/$orgId'
+    | '/_auth/centers/merge'
     | '/_auth/feedback/$formId'
     | '/_auth/feedback/new'
+    | '/_auth/centers/'
     | '/_auth/feedback/'
     | '/_auth/library/packs/$packId'
     | '/_auth/library/tests/$testId'
@@ -266,6 +324,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthIndexRouteImport
       parentRoute: typeof AuthRouteRoute
     }
+    '/_auth/feedback': {
+      id: '/_auth/feedback'
+      path: '/feedback'
+      fullPath: '/feedback'
+      preLoaderRoute: typeof AuthFeedbackRouteRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/_auth/maintenance': {
+      id: '/_auth/maintenance'
+      path: '/maintenance'
+      fullPath: '/maintenance'
+      preLoaderRoute: typeof AuthMaintenanceRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
     '/_auth/teacher-ui': {
       id: '/_auth/teacher-ui'
       path: '/teacher-ui'
@@ -280,26 +352,47 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthZoomRouteImport
       parentRoute: typeof AuthRouteRoute
     }
+    '/_auth/centers/': {
+      id: '/_auth/centers/'
+      path: '/centers'
+      fullPath: '/centers/'
+      preLoaderRoute: typeof AuthCentersIndexRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/_auth/centers/$orgId': {
+      id: '/_auth/centers/$orgId'
+      path: '/centers/$orgId'
+      fullPath: '/centers/$orgId'
+      preLoaderRoute: typeof AuthCentersOrgIdRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/_auth/centers/merge': {
+      id: '/_auth/centers/merge'
+      path: '/centers/merge'
+      fullPath: '/centers/merge'
+      preLoaderRoute: typeof AuthCentersMergeRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
     '/_auth/feedback/': {
       id: '/_auth/feedback/'
-      path: '/feedback'
+      path: '/'
       fullPath: '/feedback/'
       preLoaderRoute: typeof AuthFeedbackIndexRouteImport
-      parentRoute: typeof AuthRouteRoute
+      parentRoute: typeof AuthFeedbackRouteRoute
     }
     '/_auth/feedback/$formId': {
       id: '/_auth/feedback/$formId'
-      path: '/feedback/$formId'
+      path: '/$formId'
       fullPath: '/feedback/$formId'
       preLoaderRoute: typeof AuthFeedbackFormIdRouteImport
-      parentRoute: typeof AuthRouteRoute
+      parentRoute: typeof AuthFeedbackRouteRoute
     }
     '/_auth/feedback/new': {
       id: '/_auth/feedback/new'
-      path: '/feedback/new'
+      path: '/new'
       fullPath: '/feedback/new'
       preLoaderRoute: typeof AuthFeedbackNewRouteImport
-      parentRoute: typeof AuthRouteRoute
+      parentRoute: typeof AuthFeedbackRouteRoute
     }
     '/_auth/library/packs/': {
       id: '/_auth/library/packs/'
@@ -339,13 +432,30 @@ declare module '@tanstack/react-router' {
   }
 }
 
-interface AuthRouteRouteChildren {
-  AuthTeacherUiRoute: typeof AuthTeacherUiRoute
-  AuthZoomRoute: typeof AuthZoomRoute
-  AuthIndexRoute: typeof AuthIndexRoute
+interface AuthFeedbackRouteRouteChildren {
   AuthFeedbackFormIdRoute: typeof AuthFeedbackFormIdRoute
   AuthFeedbackNewRoute: typeof AuthFeedbackNewRoute
   AuthFeedbackIndexRoute: typeof AuthFeedbackIndexRoute
+}
+
+const AuthFeedbackRouteRouteChildren: AuthFeedbackRouteRouteChildren = {
+  AuthFeedbackFormIdRoute: AuthFeedbackFormIdRoute,
+  AuthFeedbackNewRoute: AuthFeedbackNewRoute,
+  AuthFeedbackIndexRoute: AuthFeedbackIndexRoute,
+}
+
+const AuthFeedbackRouteRouteWithChildren =
+  AuthFeedbackRouteRoute._addFileChildren(AuthFeedbackRouteRouteChildren)
+
+interface AuthRouteRouteChildren {
+  AuthFeedbackRouteRoute: typeof AuthFeedbackRouteRouteWithChildren
+  AuthMaintenanceRoute: typeof AuthMaintenanceRoute
+  AuthTeacherUiRoute: typeof AuthTeacherUiRoute
+  AuthZoomRoute: typeof AuthZoomRoute
+  AuthIndexRoute: typeof AuthIndexRoute
+  AuthCentersOrgIdRoute: typeof AuthCentersOrgIdRoute
+  AuthCentersMergeRoute: typeof AuthCentersMergeRoute
+  AuthCentersIndexRoute: typeof AuthCentersIndexRoute
   AuthLibraryPacksPackIdRoute: typeof AuthLibraryPacksPackIdRoute
   AuthLibraryTestsTestIdRoute: typeof AuthLibraryTestsTestIdRoute
   AuthLibraryTestsNewRoute: typeof AuthLibraryTestsNewRoute
@@ -354,12 +464,14 @@ interface AuthRouteRouteChildren {
 }
 
 const AuthRouteRouteChildren: AuthRouteRouteChildren = {
+  AuthFeedbackRouteRoute: AuthFeedbackRouteRouteWithChildren,
+  AuthMaintenanceRoute: AuthMaintenanceRoute,
   AuthTeacherUiRoute: AuthTeacherUiRoute,
   AuthZoomRoute: AuthZoomRoute,
   AuthIndexRoute: AuthIndexRoute,
-  AuthFeedbackFormIdRoute: AuthFeedbackFormIdRoute,
-  AuthFeedbackNewRoute: AuthFeedbackNewRoute,
-  AuthFeedbackIndexRoute: AuthFeedbackIndexRoute,
+  AuthCentersOrgIdRoute: AuthCentersOrgIdRoute,
+  AuthCentersMergeRoute: AuthCentersMergeRoute,
+  AuthCentersIndexRoute: AuthCentersIndexRoute,
   AuthLibraryPacksPackIdRoute: AuthLibraryPacksPackIdRoute,
   AuthLibraryTestsTestIdRoute: AuthLibraryTestsTestIdRoute,
   AuthLibraryTestsNewRoute: AuthLibraryTestsNewRoute,

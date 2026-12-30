@@ -43,6 +43,7 @@ import {
 } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../../app";
+import { deletedContentOwnerCleanup } from "../access/content-ownership";
 import type { MediaStore } from "../media-store";
 import {
 	buildVocabWordUpdateAutoAudioTask,
@@ -1438,6 +1439,7 @@ export async function deleteVocabDecks(
 				and(eq(vocabDeck.orgId, orgId), inArray(vocabDeck.id, uniqueDeckIds)),
 			)
 			.returning({ id: vocabDeck.id }),
+		deletedContentOwnerCleanup(db, orgId, "vocab_deck", ...uniqueDeckIds),
 	]);
 
 	if (deletedDecks.length === 0) {

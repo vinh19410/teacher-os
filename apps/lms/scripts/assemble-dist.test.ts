@@ -1,6 +1,7 @@
 import {
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -12,8 +13,11 @@ import {
 	assemblePortalDists,
 	bundleContainsServerUrl,
 	bundleMatchesStudentPracticeFlag,
+	bundleUsesMountBase,
 	extractViteEnvFromConfig,
 	isValidHttpUrl,
+	PORTAL_MOUNTS,
+	type PortalMount,
 } from "./assemble-dist.mjs";
 
 const tempDirs: string[] = [];
@@ -23,6 +27,30 @@ function createTempDir(): string {
 	tempDirs.push(dir);
 	return dir;
 }
+
+type BuildEnv = Record<string, string | undefined>;
+
+/** Writes a minimal build of `portal`: a shell that loads one JS asset. */
+function writePortalBuild(
+	repoRoot: string,
+	portal: PortalMount,
+	js: string,
+	base = portal.mount,
+): void {
+	const dir = path.join(repoRoot, "apps", portal.pkg, portal.outDir);
+	mkdirSync(path.join(dir, "assets"), { recursive: true });
+	writeFileSync(
+		path.join(dir, "index.html"),
+		`<!doctype html><title>${portal.mount}</title><script type="module" src="/${base}/assets/index-old.js"></script>`,
+	);
+	writeFileSync(path.join(dir, "assets", "index-old.js"), js);
+}
+
+function envJs(env: BuildEnv): string {
+	return `const runtimeEnv=${JSON.stringify(env)};`;
+}
+
+const MOUNTS = ["admin", "platform", "student", "teacher"];
 
 beforeEach(() => {
 	vi.stubEnv("VITE_STUDENT_PRACTICE_ENABLED", "");
@@ -121,24 +149,24 @@ describe("extractViteEnvFromConfig", () => {
 });
 
 describe("assemblePortalDists", () => {
-	it("forwards portalEnv into child portal builds and verifies assembled bundles contain VITE_SERVER_URL", () => {
+	it("builds and assembles exactly four portals, each with its own env, output and mount", () => {
 		const repoRoot = createTempDir();
 		const lmsOutDir = path.join(repoRoot, "apps/lms/dist");
 		const targetApi = "https://api.staging.teacheros.io.vn";
+		// A value left in the shell must not turn both builds into one portal.
+		vi.stubEnv("VITE_PORTAL", "center");
 
 		const buildPortal = vi.fn(
-			(pkg: string, env: Record<string, string | undefined>, cwd: string) => {
+			(portal: PortalMount, env: BuildEnv, cwd: string) => {
 				expect(env.VITE_SERVER_URL).toBe(targetApi);
 				expect(env.VITE_AI_ENABLED).toBe("true");
-				const assetsDir = path.join(cwd, "apps", pkg, "dist", "assets");
-				mkdirSync(assetsDir, { recursive: true });
-				writeFileSync(
-					path.join(cwd, "apps", pkg, "dist", "index.html"),
-					`<!doctype html><title>${pkg}</title>`,
-				);
-				writeFileSync(
-					path.join(assetsDir, "auth-client-abc.js"),
-					`const runtimeEnv={VITE_SERVER_URL:"${env.VITE_SERVER_URL}"};`,
+				writePortalBuild(
+					cwd,
+					portal,
+					envJs({
+						VITE_SERVER_URL: env.VITE_SERVER_URL,
+						VITE_PORTAL: env.VITE_PORTAL,
+					}),
 				);
 			},
 		);
@@ -147,52 +175,72 @@ describe("assemblePortalDists", () => {
 			lmsOutDir,
 			repoRoot,
 			rebuildPortals: true,
-			portalEnv: {
-				VITE_SERVER_URL: targetApi,
-				VITE_AI_ENABLED: "true",
-			},
+			portalEnv: { VITE_SERVER_URL: targetApi, VITE_AI_ENABLED: "true" },
 			buildPortal,
 		});
 
-		expect(buildPortal).toHaveBeenCalledTimes(3);
-		for (const mount of ["teacher", "student", "admin"]) {
-			expect(
-				bundleContainsServerUrl(path.join(lmsOutDir, mount), targetApi),
-			).toBe(true);
-			expect(
-				readFileSync(path.join(lmsOutDir, mount, "index.html"), "utf8"),
-			).toContain("<!doctype html>");
+		expect(
+			buildPortal.mock.calls.map(([portal, env]) => [
+				portal.pkg,
+				portal.mount,
+				env.VITE_PORTAL,
+			]),
+		).toEqual([
+			["web", "teacher", "teacher"],
+			["web", "admin", "center"],
+			["student", "student", undefined],
+			["admin", "platform", undefined],
+		]);
+		expect(readdirSync(lmsOutDir).sort()).toEqual(MOUNTS);
+		for (const mount of MOUNTS) {
+			const dir = path.join(lmsOutDir, mount);
+			expect(bundleContainsServerUrl(dir, targetApi)).toBe(true);
+			expect(bundleUsesMountBase(dir, mount)).toBe(true);
+			expect(readFileSync(path.join(dir, "index.html"), "utf8")).toContain(
+				`<title>${mount}</title>`,
+			);
 		}
+	});
+
+	it("assembles the same four portals from existing builds without building again", () => {
+		const repoRoot = createTempDir();
+		const lmsOutDir = path.join(repoRoot, "apps/lms/dist");
+		const targetApi = "https://api.msmy.io.vn";
+		for (const portal of PORTAL_MOUNTS) {
+			writePortalBuild(repoRoot, portal, envJs({ VITE_SERVER_URL: targetApi }));
+		}
+		const buildPortal = vi.fn();
+		assemblePortalDists({
+			lmsOutDir,
+			repoRoot,
+			rebuildPortals: false,
+			portalEnv: { VITE_SERVER_URL: targetApi },
+			buildPortal,
+		});
+		expect(buildPortal).not.toHaveBeenCalled();
+		expect(readdirSync(lmsOutDir).sort()).toEqual(MOUNTS);
 	});
 
 	it("rebuilds stale prebuilt portal dist when its embedded VITE_SERVER_URL disagrees with portalEnv", () => {
 		const repoRoot = createTempDir();
 		const lmsOutDir = path.join(repoRoot, "apps/lms/dist");
 		const targetApi = "https://api.msmy.io.vn";
-
-		for (const pkg of ["web", "student", "admin"]) {
-			const assetsDir = path.join(repoRoot, "apps", pkg, "dist", "assets");
-			mkdirSync(assetsDir, { recursive: true });
-			writeFileSync(
-				path.join(repoRoot, "apps", pkg, "dist", "index.html"),
-				"<!doctype html>",
-			);
-			writeFileSync(
-				path.join(assetsDir, "auth-client-old.js"),
-				'const runtimeEnv={VITE_SERVER_URL:"http://localhost:8000"};',
+		for (const portal of PORTAL_MOUNTS) {
+			writePortalBuild(
+				repoRoot,
+				portal,
+				envJs({ VITE_SERVER_URL: "http://localhost:8000" }),
 			);
 		}
 
 		const buildPortal = vi.fn(
-			(pkg: string, env: Record<string, string | undefined>, cwd: string) => {
-				const assetsDir = path.join(cwd, "apps", pkg, "dist", "assets");
-				writeFileSync(
-					path.join(assetsDir, "auth-client-old.js"),
-					`const runtimeEnv={VITE_SERVER_URL:"${env.VITE_SERVER_URL}"};`,
-				);
-			},
+			(portal: PortalMount, env: BuildEnv, cwd: string) =>
+				writePortalBuild(
+					cwd,
+					portal,
+					envJs({ VITE_SERVER_URL: env.VITE_SERVER_URL }),
+				),
 		);
-
 		assemblePortalDists({
 			lmsOutDir,
 			repoRoot,
@@ -201,10 +249,62 @@ describe("assemblePortalDists", () => {
 			buildPortal,
 		});
 
-		expect(buildPortal).toHaveBeenCalledTimes(3);
-		expect(
-			bundleContainsServerUrl(path.join(lmsOutDir, "teacher"), targetApi),
-		).toBe(true);
+		expect(buildPortal).toHaveBeenCalledTimes(PORTAL_MOUNTS.length);
+		for (const mount of MOUNTS) {
+			expect(
+				bundleContainsServerUrl(path.join(lmsOutDir, mount), targetApi),
+			).toBe(true);
+		}
+	});
+
+	it.each([
+		["platform", "admin"],
+		["admin", "teacher"],
+		["teacher", "admin"],
+	])(
+		"rebuilds the %s portal when its build loads /%s/assets and refuses to ship it",
+		(mount, wrongBase) => {
+			const repoRoot = createTempDir();
+			const lmsOutDir = path.join(repoRoot, "apps/lms/dist");
+			const targetApi = "https://api.msmy.io.vn";
+			const js = envJs({ VITE_SERVER_URL: targetApi });
+			for (const portal of PORTAL_MOUNTS) {
+				writePortalBuild(
+					repoRoot,
+					portal,
+					js,
+					portal.mount === mount ? wrongBase : portal.mount,
+				);
+			}
+
+			const options = {
+				lmsOutDir,
+				repoRoot,
+				rebuildPortals: false,
+				portalEnv: { VITE_SERVER_URL: targetApi },
+			};
+			expect(() =>
+				assemblePortalDists({ ...options, buildPortal: vi.fn() }),
+			).toThrow(`not built for "/${mount}/"`);
+
+			const buildPortal = vi.fn(
+				(portal: PortalMount, _env: BuildEnv, cwd: string) =>
+					writePortalBuild(cwd, portal, js),
+			);
+			assemblePortalDists({ ...options, buildPortal });
+			expect(buildPortal.mock.calls.map(([portal]) => portal.mount)).toEqual([
+				mount,
+			]);
+			expect(bundleUsesMountBase(path.join(lmsOutDir, mount), mount)).toBe(
+				true,
+			);
+		},
+	);
+
+	it("does not accept a shell that loads no assets", () => {
+		const dir = createTempDir();
+		writeFileSync(path.join(dir, "index.html"), "<!doctype html>");
+		expect(bundleUsesMountBase(dir, "teacher")).toBe(false);
 	});
 
 	it("fails loud when rebuilding portals without a valid VITE_SERVER_URL", () => {
@@ -228,18 +328,12 @@ describe("assemblePortalDists", () => {
 		const targetApi = "https://api.staging.teacheros.io.vn";
 
 		const brokenBuild = vi.fn(
-			(pkg: string, _env: Record<string, string | undefined>, cwd: string) => {
-				const assetsDir = path.join(cwd, "apps", pkg, "dist", "assets");
-				mkdirSync(assetsDir, { recursive: true });
-				writeFileSync(
-					path.join(cwd, "apps", pkg, "dist", "index.html"),
-					"<!doctype html>",
-				);
-				writeFileSync(
-					path.join(assetsDir, "auth-client-broken.js"),
+			(portal: PortalMount, _env: BuildEnv, cwd: string) =>
+				writePortalBuild(
+					cwd,
+					portal,
 					'const runtimeEnv={BASE_URL:"/teacher/",PROD:!0};',
-				);
-			},
+				),
 		);
 
 		expect(() =>
@@ -312,28 +406,28 @@ describe("assemblePortalDists", () => {
 		const lmsOutDir = path.join(repoRoot, "apps/lms/dist");
 		const targetApi = "https://api.staging.teacheros.io.vn";
 
-		for (const pkg of ["web", "student", "admin"]) {
-			const assetsDir = path.join(repoRoot, "apps", pkg, "dist", "assets");
-			mkdirSync(assetsDir, { recursive: true });
-			writeFileSync(
-				path.join(repoRoot, "apps", pkg, "dist", "index.html"),
-				"<!doctype html>",
-			);
-			writeFileSync(
-				path.join(assetsDir, "auth-client-old.js"),
-				`const runtimeEnv={VITE_SERVER_URL:"${targetApi}",VITE_STUDENT_PRACTICE_ENABLED:"false"};`,
+		for (const portal of PORTAL_MOUNTS) {
+			writePortalBuild(
+				repoRoot,
+				portal,
+				envJs({
+					VITE_SERVER_URL: targetApi,
+					VITE_STUDENT_PRACTICE_ENABLED: "false",
+				}),
 			);
 		}
 
 		const buildPortal = vi.fn(
-			(pkg: string, env: Record<string, string | undefined>, cwd: string) => {
-				const assetsDir = path.join(cwd, "apps", pkg, "dist", "assets");
-				const flag = env.VITE_STUDENT_PRACTICE_ENABLED ?? "false";
-				writeFileSync(
-					path.join(assetsDir, "auth-client-old.js"),
-					`const runtimeEnv={VITE_SERVER_URL:"${env.VITE_SERVER_URL}",VITE_STUDENT_PRACTICE_ENABLED:"${flag}"};`,
-				);
-			},
+			(portal: PortalMount, env: BuildEnv, cwd: string) =>
+				writePortalBuild(
+					cwd,
+					portal,
+					envJs({
+						VITE_SERVER_URL: env.VITE_SERVER_URL,
+						VITE_STUDENT_PRACTICE_ENABLED:
+							env.VITE_STUDENT_PRACTICE_ENABLED ?? "false",
+					}),
+				),
 		);
 
 		// Flip false -> true: only student dist is stale and must rebuild
@@ -348,7 +442,7 @@ describe("assemblePortalDists", () => {
 			buildPortal,
 		});
 		expect(buildPortal).toHaveBeenCalledTimes(1);
-		expect(buildPortal.mock.calls[0]?.[0]).toBe("student");
+		expect(buildPortal.mock.calls[0]?.[0].pkg).toBe("student");
 		expect(
 			bundleMatchesStudentPracticeFlag(path.join(lmsOutDir, "student"), true),
 		).toBe(true);
@@ -366,7 +460,7 @@ describe("assemblePortalDists", () => {
 			buildPortal,
 		});
 		expect(buildPortal).toHaveBeenCalledTimes(1);
-		expect(buildPortal.mock.calls[0]?.[0]).toBe("student");
+		expect(buildPortal.mock.calls[0]?.[0].pkg).toBe("student");
 		expect(
 			bundleMatchesStudentPracticeFlag(path.join(lmsOutDir, "student"), false),
 		).toBe(true);
@@ -386,18 +480,12 @@ describe("assemblePortalDists", () => {
 					VITE_SERVER_URL: targetApi,
 					VITE_STUDENT_PRACTICE_ENABLED: "true",
 				},
-				buildPortal: (pkg, env, cwd) => {
-					const assetsDir = path.join(cwd, "apps", pkg, "dist", "assets");
-					mkdirSync(assetsDir, { recursive: true });
-					writeFileSync(
-						path.join(cwd, "apps", pkg, "dist", "index.html"),
-						"<!doctype html>",
-					);
-					writeFileSync(
-						path.join(assetsDir, "env.js"),
-						`const runtimeEnv={VITE_SERVER_URL:"${env.VITE_SERVER_URL}"};`,
-					);
-				},
+				buildPortal: (portal, env, cwd) =>
+					writePortalBuild(
+						cwd,
+						portal,
+						envJs({ VITE_SERVER_URL: env.VITE_SERVER_URL }),
+					),
 			}),
 		).toThrow(/VITE_STUDENT_PRACTICE_ENABLED/);
 
@@ -412,18 +500,15 @@ describe("assemblePortalDists", () => {
 					VITE_SERVER_URL: "https://api.msmy.io.vn",
 					VITE_STUDENT_PRACTICE_ENABLED: "false",
 				},
-				buildPortal: (pkg, env, cwd) => {
-					const assetsDir = path.join(cwd, "apps", pkg, "dist", "assets");
-					mkdirSync(assetsDir, { recursive: true });
-					writeFileSync(
-						path.join(cwd, "apps", pkg, "dist", "index.html"),
-						"<!doctype html>",
-					);
-					writeFileSync(
-						path.join(assetsDir, "env.js"),
-						`const runtimeEnv={VITE_SERVER_URL:"${env.VITE_SERVER_URL}",VITE_STUDENT_PRACTICE_ENABLED:"true"};`,
-					);
-				},
+				buildPortal: (portal, env, cwd) =>
+					writePortalBuild(
+						cwd,
+						portal,
+						envJs({
+							VITE_SERVER_URL: env.VITE_SERVER_URL,
+							VITE_STUDENT_PRACTICE_ENABLED: "true",
+						}),
+					),
 			}),
 		).toThrow(/VITE_STUDENT_PRACTICE_ENABLED/);
 	});

@@ -2,6 +2,7 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import { Hono } from "hono";
 import type { Db } from "../app";
+import { admitStaff } from "../lib/access/write-admission";
 import { buildTeacherMcpServer } from "../lib/mcp/server";
 import {
 	type McpPrincipal,
@@ -129,6 +130,7 @@ export function mcpRoutes(deps: {
 			return c.json({ error: authResult.error }, authResult.status, NO_STORE);
 		}
 
+		admitStaff(authResult.principal);
 		const response = await handler.fetch(c.req.raw, {
 			authInfo: {
 				token: rawToken,

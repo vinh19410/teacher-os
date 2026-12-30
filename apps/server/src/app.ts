@@ -1,12 +1,18 @@
 import {
 	ACCOUNT_ERROR_CODES,
+	type AccountErrorCode,
 	STUDENT_ERROR_CODES,
+	WRITE_LOCKED_ERROR,
 } from "@teacher-os/api/contracts";
+import {
+	MAINTENANCE_OFF,
+	MAINTENANCE_STATUS_PATH,
+	type PublicMaintenanceStatus,
+} from "@teacher-os/api/maintenance-contracts";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import { crossSubDomainCookieDomain } from "@teacher-os/auth/topology";
 import { membership } from "@teacher-os/db/schema/membership";
 import { organization } from "@teacher-os/db/schema/organization";
-import { asc, eq } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
@@ -14,6 +20,17 @@ import { logger } from "hono/logger";
 import { secureHeaders } from "hono/secure-headers";
 import type { ClassScope } from "./lib/access/class-scope";
 import { requireRouteScope } from "./lib/access/require-route-scope";
+import {
+	loadMembershipAccess,
+	selfProvisionBlocker,
+	teacherGateError,
+} from "./lib/access/teacher-gate";
+import {
+	admitRequests,
+	admitStaff,
+	admitUploads,
+} from "./lib/access/write-admission";
+import { isReadMethod, isWriteLocked } from "./lib/access/write-lock";
 import type { AiGrader } from "./lib/ai-grading/grader";
 import {
 	type ApiCtxCookieConfig,
@@ -29,6 +46,12 @@ import type { CommentSuggester } from "./lib/comment-suggestion/suggester";
 import type { DictionaryRateLimiter } from "./lib/dictionary/rate-limit";
 import type { DictionaryUpstreamClient } from "./lib/dictionary/upstream";
 import type { ExamExtractor } from "./lib/exam-import/extractor";
+import {
+	createMaintenanceReader,
+	createMaintenanceTesterCheck,
+	isOpenDuringMaintenance,
+	maintenanceResponse,
+} from "./lib/maintenance";
 import type { MediaStore } from "./lib/media-store";
 import type { PlacementAiGrader } from "./lib/placement-ai/grader";
 import type { QuizExplanationGenerator } from "./lib/quiz-explanation/generator";
@@ -47,6 +70,7 @@ import type { ZoomClient, ZoomConfig } from "./lib/zoom/zoom-client";
 import { redactResetToken } from "./log-redaction";
 import { adminFeedbackRoutes } from "./routes/admin-feedback";
 import { adminLibraryRoutes } from "./routes/admin-library";
+import { adminMaintenanceRoutes } from "./routes/admin-maintenance";
 import { adminTeacherUiRoutes } from "./routes/admin-teacher-ui";
 import { adminZoomRoutes } from "./routes/admin-zoom";
 import { creditRoutes } from "./routes/credits";
@@ -54,12 +78,15 @@ import { examImportRoutes } from "./routes/exam-imports";
 import { githubWebhookRoutes } from "./routes/github-webhooks";
 import { kernelRoutes } from "./routes/kernel";
 import { mcpRoutes } from "./routes/mcp";
+import { platformCenterRoutes } from "./routes/platform-centers";
+import { platformOrgMergeRoutes } from "./routes/platform-org-merge";
 import { publicLeadRoutes } from "./routes/public-leads";
 import { publicLibraryImagesRoutes } from "./routes/public-library-images";
 import { publicPayRoutes } from "./routes/public-pay";
 import { publicPlacementTestRoutes } from "./routes/public-placement-test";
 import { readinessRoute } from "./routes/readiness";
 import { sepayWebhookRoutes } from "./routes/sepay-webhooks";
+import { staffInvitationRoutes } from "./routes/staff-invitations";
 import { studentRoutes } from "./routes/student";
 import { studentClassmatesRoutes } from "./routes/student-classmates";
 import { studentDictionaryRoutes } from "./routes/student-dictionary";
@@ -104,6 +131,8 @@ export interface KernelCtx {
 	/** TOS-17 (#451): `membership.role` của thành viên trong org. Optional cho
 	 * các test harness cục bộ tự set kernelCtx không qua bootstrapMiddleware. */
 	role?: string;
+	/** Phiên đang gọi; dùng để không cấp quyền lâu dài cho phiên đã bị xóa. */
+	sessionId?: string;
 	/** Chỉ có với `class_teacher`; đọc qua `classScopeOf(ctx)`, không đọc thẳng. */
 	classScope?: ClassScope;
 }
@@ -149,6 +178,11 @@ export interface AppDeps {
 	 */
 	adminEmails?: string[];
 	/**
+	 * Email được vào xem khi LMS đang bảo trì (binding MAINTENANCE_TESTER_EMAILS
+	 * đã parse; so khớp lowercase). Rỗng/vắng ⇒ bảo trì chặn tất cả.
+	 */
+	maintenanceTesterEmails?: string[];
+	/**
 	 * Allowlist email giáo viên (binding TEACHER_EMAILS). Rỗng = không giới hạn.
 	 */
 	teacherEmails?: string[];
@@ -165,6 +199,8 @@ export interface AppDeps {
 	 * write /api/admin bị 403 (fail-closed).
 	 */
 	adminOrigins?: string | string[];
+	/** Route thử tính nguyên tử của lô trên D1 thật; chỉ bật ở staging. */
+	batchProbeEnabled?: boolean;
 	/**
 	 * SePay cá nhân thường (#320) — vắng mặt (thiếu SEPAY_WEBHOOK_SECRET) thì
 	 * các route ngân hàng trả 503 SEPAY_DISABLED, y hệt hợp đồng của `getMediaStore`.
@@ -318,6 +354,7 @@ interface ApiRequestState {
 	timing: {
 		authMs?: number;
 		membershipMs?: number;
+		maintenanceMs?: number;
 	};
 	cachedSession?: { resolved: true; user: SessionUser | null };
 	pendingApiCtxSetCookie?: string;
@@ -404,66 +441,47 @@ function mutateResponseHeaders(
 	}
 }
 
-function checkTeacherBootstrapAccess(
-	c: Context,
-	session: SessionUser,
-	teacherEmails: string[] | undefined,
-): Response | null {
-	// Account-role gate (plan #260): the shared cross-subdomain cookie zone
-	// gives a portal session full API reach here, so a student role must
-	// never bootstrap an org/membership on the teacher app.
+function accountForbidden(c: Context, code: AccountErrorCode): Response {
+	return c.json({ error: code, code }, 403);
+}
+
+/**
+ * Loại tài khoản không bao giờ dùng app giáo viên. Mọi cổng chung một vùng
+ * cookie nên phiên của cổng khác vẫn tới được đây; học viên và quản trị không
+ * được có org hay tư cách thành viên trên kernel.
+ */
+function accountRoleError(session: SessionUser): AccountErrorCode | null {
 	if (session.role === "student") {
-		return c.json(
-			{
-				error: ACCOUNT_ERROR_CODES.STUDENT_ON_TEACHER_APP,
-				code: ACCOUNT_ERROR_CODES.STUDENT_ON_TEACHER_APP,
-			},
-			403,
-		);
+		return ACCOUNT_ERROR_CODES.STUDENT_ON_TEACHER_APP;
 	}
-	// Plan #413: role admin không bao giờ bootstrap org/membership trên
-	// kernel tree — admin chỉ làm việc trên /api/admin (bypass ở trên).
 	if (session.role === "admin") {
-		return c.json(
-			{
-				error: ACCOUNT_ERROR_CODES.ADMIN_ON_TEACHER_APP,
-				code: ACCOUNT_ERROR_CODES.ADMIN_ON_TEACHER_APP,
-			},
-			403,
-		);
-	}
-	// Single-org (#513, #524): khi TEACHER_EMAILS khác rỗng, chỉ email trong
-	// allowlist và đã xác thực mới được truy cập kernel và bootstrap org.
-	if ((teacherEmails ?? []).length > 0) {
-		const email = session.email?.trim().toLowerCase() ?? "";
-		const allow = (teacherEmails ?? []).some(
-			(e) => e.trim().toLowerCase() === email,
-		);
-		if (!email || !allow) {
-			return c.json(
-				{
-					error: ACCOUNT_ERROR_CODES.TEACHER_NOT_ALLOWED,
-					code: ACCOUNT_ERROR_CODES.TEACHER_NOT_ALLOWED,
-				},
-				403,
-			);
-		}
-		if (session.emailVerified !== true) {
-			return c.json(
-				{
-					error: ACCOUNT_ERROR_CODES.TEACHER_EMAIL_UNVERIFIED,
-					code: ACCOUNT_ERROR_CODES.TEACHER_EMAIL_UNVERIFIED,
-				},
-				403,
-			);
-		}
+		return ACCOUNT_ERROR_CODES.ADMIN_ON_TEACHER_APP;
 	}
 	return null;
+}
+
+function matchesApiPath(pathname: string): boolean {
+	return pathname === "/api" || pathname.startsWith("/api/");
 }
 
 /** Better-Auth handles its own session bootstrapping under /api/auth. */
 function isAuthPath(pathname: string): boolean {
 	return pathname === "/api/auth" || pathname.startsWith("/api/auth/");
+}
+
+/** Các nhánh API tự gắn guard riêng và không bao giờ có `kernelCtx`. */
+const SELF_GUARDED_API_PREFIXES = [
+	"/api/auth",
+	"/api/student",
+	"/api/admin",
+	// Người nhận lời mời thường còn là tài khoản học viên.
+	"/api/staff-invitations",
+] as const;
+
+function isSelfGuardedPath(pathname: string): boolean {
+	return SELF_GUARDED_API_PREFIXES.some(
+		(prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+	);
 }
 
 /**
@@ -482,13 +500,7 @@ function bootstrapMiddleware(
 		next: () => Promise<void>,
 	) => {
 		const pathname = c.req.path;
-		if (
-			isAuthPath(pathname) ||
-			pathname === "/api/student" ||
-			pathname.startsWith("/api/student/") ||
-			pathname === "/api/admin" ||
-			pathname.startsWith("/api/admin/")
-		) {
+		if (isSelfGuardedPath(pathname)) {
 			return next();
 		}
 
@@ -571,22 +583,32 @@ function bootstrapMiddleware(
 			}
 		}
 
-		const guardFailure = checkTeacherBootstrapAccess(
-			c,
-			session,
-			deps.teacherEmails,
-		);
-		if (guardFailure) {
+		const deny = (code: AccountErrorCode): Response => {
 			if (state && apiCtxRuntime && rawApiCtx) {
 				state.pendingApiCtxAction = "clear";
 				state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
 					apiCtxRuntime.config,
 				);
 			}
-			return guardFailure;
-		}
+			return accountForbidden(c, code);
+		};
+		const teacherEmails = deps.teacherEmails ?? [];
+		const roleError = accountRoleError(session);
+		if (roleError) return deny(roleError);
+		const writes = !isReadMethod(c.req.method);
 
 		if (hitPayload?.oid && hitPayload?.mr) {
+			// Bản lưu tạm có thể nhớ nơi vừa rời đi, nên khóa ghi luôn được đọc lại.
+			if (writes && (await isWriteLocked(deps.getDb(), session.userId))) {
+				return c.json(WRITE_LOCKED_ERROR, 423);
+			}
+			// Bản lưu tạm chỉ được ký sau khi đã qua cổng, nên không cần đọc lại
+			// tư cách thành viên; danh sách email vẫn được xét ở mỗi request.
+			const gateError = teacherGateError(session, teacherEmails, {
+				role: hitPayload.mr,
+				inActiveCenter: hitPayload.ct === 1,
+			});
+			if (gateError) return deny(gateError);
 			if (state) {
 				state.timing.membershipMs = 0;
 			}
@@ -594,20 +616,34 @@ function bootstrapMiddleware(
 				orgId: hitPayload.oid,
 				userId: hitPayload.uid,
 				role: hitPayload.mr,
+				sessionId: session.sessionId,
 			});
 			return next();
 		}
 
 		const memStart = performance.now();
 		const db = deps.getDb();
-		const readMemberships = () =>
-			db
-				.select()
-				.from(membership)
-				.where(eq(membership.userId, session.userId))
-				.orderBy(asc(membership.createdAt), asc(membership.id));
-		let rows = await readMemberships();
+		let rows = await loadMembershipAccess(db, session);
+		if (rows.some((row) => row.suspended)) {
+			return deny(ACCOUNT_ERROR_CODES.MEMBERSHIP_SUSPENDED);
+		}
+		if (rows[0]?.sessionEnded) {
+			if (state && apiCtxRuntime && rawApiCtx) {
+				state.pendingApiCtxAction = "clear";
+				state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
+					apiCtxRuntime.config,
+				);
+			}
+			return c.json({ error: "unauthorized" }, 401);
+		}
+		if (writes && rows[0]?.writeLocked) {
+			return c.json(WRITE_LOCKED_ERROR, 423);
+		}
+		const gateError = teacherGateError(session, teacherEmails, rows[0]);
+		if (gateError) return deny(gateError);
 		if (rows.length === 0) {
+			const blocker = await selfProvisionBlocker(db, session);
+			if (blocker) return deny(blocker);
 			const orgId = crypto.randomUUID();
 			await db.batch([
 				db.insert(organization).values({ id: orgId, name: session.userName }),
@@ -619,7 +655,7 @@ function bootstrapMiddleware(
 				}),
 			]);
 			// Re-read: a racing request may have created an earlier org — first wins.
-			rows = await readMemberships();
+			rows = await loadMembershipAccess(db, session);
 		}
 		if (state) {
 			state.timing.membershipMs = performance.now() - memStart;
@@ -638,6 +674,7 @@ function bootstrapMiddleware(
 			orgId: first.orgId,
 			userId: session.userId,
 			role: first.role,
+			sessionId: session.sessionId,
 		});
 		if (!bypassApiCtx && apiCtxRuntime && rawSessionToken && state) {
 			state.pendingApiCtxAction = "set";
@@ -646,6 +683,7 @@ function bootstrapMiddleware(
 					session,
 					orgId: first.orgId,
 					memberRole: first.role,
+					inActiveCenter: first.inActiveCenter,
 				},
 				rawSessionToken,
 				apiCtxRuntime.config,
@@ -656,10 +694,41 @@ function bootstrapMiddleware(
 	};
 }
 
-export function buildApp(deps: AppDeps) {
+/** Các kho file mà request ghi vào; mỗi lượt tải lên được xét lại khi ghi xong. */
+const UPLOAD_STORES = [
+	"getMediaStore",
+	"getLibraryAudioStore",
+	"getMaterialsStore",
+	"getExamImportStore",
+] as const;
+
+function withAdmittedUploads(deps: AppDeps): AppDeps {
+	const wrapped = new WeakMap<MediaStore, MediaStore>();
+	const admit = (store: MediaStore | undefined): MediaStore | undefined => {
+		if (!store) return undefined;
+		const known = wrapped.get(store);
+		if (known) return known;
+		const admitted = admitUploads(store, deps.getDb);
+		wrapped.set(store, admitted);
+		return admitted;
+	};
+	// Giữ các getter lười trên `deps` thay vì sao chép.
+	const result: AppDeps = Object.create(deps);
+	for (const name of UPLOAD_STORES) {
+		if (deps[name]) result[name] = () => admit(deps[name]?.());
+	}
+	return result;
+}
+
+export function buildApp(input: AppDeps) {
+	const deps = withAdmittedUploads(input);
 	const app = new Hono<{ Variables: { kernelCtx: KernelCtx } }>();
 	const requestStateByHeaders = new WeakMap<Headers, ApiRequestState>();
+	// Middleware giới hạn dung lượng body thay `c.req.raw` bằng một request mới,
+	// nên route phía sau nó phải tra trạng thái theo context.
+	const requestStateByContext = new WeakMap<Context, ApiRequestState>();
 	const getNowMs = () => (deps.now ? deps.now().getTime() : Date.now());
+	const maintenance = createMaintenanceReader(deps.getDb, getNowMs);
 	const apiCtxRuntime: ApiCtxRuntime | undefined =
 		deps.apiCtxCookie && deps.apiCtxCookie.secret.trim().length > 0
 			? {
@@ -751,6 +820,11 @@ export function buildApp(deps: AppDeps) {
 		return user;
 	};
 
+	const isMaintenanceTester = createMaintenanceTesterCheck(
+		deps.maintenanceTesterEmails ?? [],
+		wrappedGetSessionUser,
+	);
+
 	// Preserve lazy getters on `deps` (e.g. `get mailer()` in index.ts) instead of spreading.
 	const cachedSessionDeps: AppDeps = Object.create(deps, {
 		getSessionUser: {
@@ -763,6 +837,7 @@ export function buildApp(deps: AppDeps) {
 	app.use(
 		logger((line, ...rest) => console.log(redactResetToken(line), ...rest)),
 	);
+	app.use(admitRequests(getNowMs));
 	// Các route stream file/media xác thực bằng cookie `SameSite=None` (#305,
 	// #515, #647, #675): đặt `Cross-Origin-Resource-Policy: same-site` để app
 	// cùng site (web/student/admin) đọc/nhúng được nhưng chặn trang ngoài nhúng
@@ -899,6 +974,7 @@ export function buildApp(deps: AppDeps) {
 				) !== null;
 		}
 		requestStateByHeaders.set(c.req.raw.headers, state);
+		requestStateByContext.set(c, state);
 		await next();
 
 		if (apiCtxRuntime && !isAuthPath(c.req.path)) {
@@ -955,6 +1031,11 @@ export function buildApp(deps: AppDeps) {
 				`membership;dur=${formatTimingMs(state.timing.membershipMs)}`,
 			);
 		}
+		if (state.timing.maintenanceMs !== undefined) {
+			timingParts.push(
+				`maintenance;dur=${formatTimingMs(state.timing.maintenanceMs)}`,
+			);
+		}
 		timingParts.push(
 			`total;dur=${formatTimingMs(performance.now() - totalStart)}`,
 		);
@@ -963,23 +1044,53 @@ export function buildApp(deps: AppDeps) {
 			headers.set("Server-Timing", timingHeader);
 		});
 	});
+	// Chặn khi đang bảo trì: sau CORS để trình duyệt đọc được lý do, trước mọi việc
+	// tạo dữ liệu. Đường dẫn luôn mở được xét trước khi đọc cấu hình, nên đăng nhập và
+	// nút tắt không phụ thuộc lần đọc đó. Phiên chỉ được đọc khi đang bật, để cho tài
+	// khoản thử vào xem; MCP không dùng cookie nên luôn bị chặn.
+	app.use("/*", async (c, next) => {
+		const isMcp = isMcpEndpointPath(c.req.path);
+		const gated =
+			isMcp ||
+			(matchesApiPath(c.req.path) && !isOpenDuringMaintenance(c.req.path));
+		if (!gated || c.req.method === "OPTIONS") return next();
+		const startedAt = performance.now();
+		const fresh = isMcp || !isReadMethod(c.req.method);
+		let status = await maintenance.read({ fresh });
+		// Vừa tắt xong thì bản nhớ tạm còn nói đang bật; đọc lại trước khi từ chối.
+		if (status.enabled && !fresh) {
+			status = await maintenance.read({ fresh: true });
+		}
+		const state = requestStateByContext.get(c);
+		if (state) state.timing.maintenanceMs = performance.now() - startedAt;
+		if (!status.enabled) return next();
+		const isTester = !isMcp && (await isMaintenanceTester(c.req.raw.headers));
+		if (isTester && isReadMethod(c.req.method)) return next();
+		return maintenanceResponse(c, status, { readOnly: isTester });
+	});
 	app.use(
 		"/api/*",
 		bootstrapMiddleware(deps, requestStateByHeaders, apiCtxRuntime, getNowMs),
 	);
+	const clearApiCtx = (c: Context): void => {
+		const state = requestStateByContext.get(c);
+		if (!state?.hadRawApiCtx || !apiCtxRuntime) return;
+		state.pendingApiCtxAction = "clear";
+		state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
+			apiCtxRuntime.config,
+		);
+	};
+	app.use("/api/*", async (c, next) => {
+		const ctx: KernelCtx | undefined = c.get("kernelCtx");
+		if (ctx && !isReadMethod(c.req.method)) admitStaff(ctx);
+		return next();
+	});
 	// Chạy sau bootstrap để biết vai trò, trước mọi router để không route nào lọt.
 	app.use(
 		"/api/*",
 		requireRouteScope({
 			getDb: deps.getDb,
-			onStaleMembership: (c) => {
-				const state = requestStateByHeaders.get(c.req.raw.headers);
-				if (!state?.hadRawApiCtx || !apiCtxRuntime) return;
-				state.pendingApiCtxAction = "clear";
-				state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
-					apiCtxRuntime.config,
-				);
-			},
+			onStaleMembership: clearApiCtx,
 		}),
 	);
 	app.on(["POST", "GET"], "/api/auth/*", async (c) => {
@@ -1059,6 +1170,14 @@ export function buildApp(deps: AppDeps) {
 	app.route("/public/placement-test", publicPlacementTestRoutes(deps));
 	// Ảnh bản đồ/biểu đồ thư viện đề re-host trên R2 (read-only, immutable).
 	app.route("/public/library-images", publicLibraryImagesRoutes(deps));
+	app.get(MAINTENANCE_STATUS_PATH, async (c) => {
+		const status = await maintenance.read();
+		const body: PublicMaintenanceStatus =
+			status.enabled && (await isMaintenanceTester(c.req.raw.headers))
+				? { ...MAINTENANCE_OFF, readOnly: true }
+				: status;
+		return c.json(body, 200, { "Cache-Control": "no-store" });
+	});
 	// Readiness probe: mounted outside /api/* so the bootstrap middleware and
 	// Better Auth never run — it answers purely from the D1 schema catalog.
 	app.get("/readyz", readinessRoute(deps));
@@ -1132,12 +1251,64 @@ export function buildApp(deps: AppDeps) {
 		}),
 	);
 	app.route(
+		"/api/admin/maintenance",
+		adminMaintenanceRoutes({
+			getDb: deps.getDb,
+			getSessionUser: wrappedGetSessionUser,
+			adminEmails: deps.adminEmails ?? [],
+			adminOrigins: deps.adminOrigins ?? [],
+			reader: maintenance,
+			now: deps.now,
+		}),
+	);
+	app.route(
 		"/api/admin/teacher-ui",
 		adminTeacherUiRoutes({
 			getDb: deps.getDb,
 			getSessionUser: wrappedGetSessionUser,
 			adminEmails: deps.adminEmails ?? [],
 			adminOrigins: deps.adminOrigins ?? [],
+			now: deps.now,
+		}),
+	);
+	app.route(
+		"/api/admin/centers",
+		platformCenterRoutes({
+			getDb: deps.getDb,
+			getSessionUser: wrappedGetSessionUser,
+			adminEmails: deps.adminEmails ?? [],
+			adminOrigins: deps.adminOrigins ?? [],
+			// Mailer thật được dựng khi đọc tới; không dựng nó cho mọi request.
+			get mailer() {
+				return deps.mailer;
+			},
+			appOrigin: deps.appOrigin,
+			inviteResendCooldownMs: deps.inviteResendCooldownMs,
+			now: deps.now,
+		}),
+	);
+	app.route(
+		"/api/admin/org-merge",
+		platformOrgMergeRoutes({
+			getDb: deps.getDb,
+			getSessionUser: wrappedGetSessionUser,
+			adminEmails: deps.adminEmails ?? [],
+			adminOrigins: deps.adminOrigins ?? [],
+			leadOrgId: deps.leadOrgId,
+			teacherEmails: deps.teacherEmails,
+			now: deps.now,
+			batchProbeEnabled: deps.batchProbeEnabled,
+		}),
+	);
+	app.route(
+		"/api/staff-invitations",
+		staffInvitationRoutes({
+			getDb: deps.getDb,
+			getSessionUser: deps.getSessionUser,
+			adminEmails: deps.adminEmails ?? [],
+			teacherEmails: deps.teacherEmails ?? [],
+			allowedOrigins: [deps.corsOrigin].flat(),
+			clearCachedContext: clearApiCtx,
 			now: deps.now,
 		}),
 	);

@@ -9,6 +9,7 @@ import {
 	assemblePortalDists,
 	extractViteEnvFromConfig,
 } from "./scripts/assemble-dist.mjs";
+import { resolveFormerConsolePath } from "./src/routes-matcher.ts";
 
 const rootPkg = JSON.parse(
 	await fs.readFile(
@@ -57,6 +58,28 @@ function assemblePortalsPlugin(): Plugin {
 	};
 }
 
+/** The dev server does not run `worker.ts`; mirror its old console link 302. */
+function formerConsoleRedirectPlugin(): Plugin {
+	return {
+		name: "lms-former-console-redirect",
+		configureServer(server) {
+			server.middlewares.use((req, res, next) => {
+				const [pathname = "", ...query] = (req.url ?? "").split("?");
+				const target = resolveFormerConsolePath(pathname);
+				if (!target || (req.method !== "GET" && req.method !== "HEAD")) {
+					next();
+					return;
+				}
+				res.writeHead(302, {
+					Location: [target, ...query].join("?"),
+					"Cache-Control": "no-store",
+				});
+				res.end();
+			});
+		},
+	};
+}
+
 export default defineConfig({
 	define: {
 		__APP_VERSION__: JSON.stringify(rootPkg.version ?? "0.0.0"),
@@ -70,12 +93,17 @@ export default defineConfig({
 				changeOrigin: false,
 				ws: true,
 			},
+			"/admin": {
+				target: process.env.LMS_CENTER_DEV_URL ?? "http://localhost:8006",
+				changeOrigin: false,
+				ws: true,
+			},
 			"/student": {
 				target: process.env.LMS_STUDENT_DEV_URL ?? "http://localhost:8003",
 				changeOrigin: false,
 				ws: true,
 			},
-			"/admin": {
+			"/platform": {
 				target: process.env.LMS_ADMIN_DEV_URL ?? "http://localhost:8004",
 				changeOrigin: false,
 				ws: true,
@@ -93,6 +121,7 @@ export default defineConfig({
 			routeFileIgnorePattern: "\\.test\\.tsx?$",
 		}),
 		react(),
+		formerConsoleRedirectPlugin(),
 		assemblePortalsPlugin(),
 	],
 });

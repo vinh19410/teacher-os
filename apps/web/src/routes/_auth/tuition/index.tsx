@@ -54,7 +54,7 @@ export const Route = createFileRoute("/_auth/tuition/")({
 
 function TuitionRoute() {
 	const navigate = useNavigate();
-	const { data } = useData();
+	const { data, studentById } = useData();
 	const canAccessFinance = useFinanceRouteGuard();
 	const { run, isPending, busy } = useDirectKernelAction();
 	const [modalOpen, setModalOpen] = useState(false);
@@ -266,7 +266,7 @@ function TuitionRoute() {
 						]}
 						emptyMessage="Chưa có hóa đơn."
 						rows={data.invoices.map((i) => {
-							const s = data.students.find((st) => st.id === i.sid);
+							const s = studentById(i.sid);
 							const status = effectiveInvoiceStatus(i, today);
 							return {
 								// #345 — click/Enter trên dòng mở trang chi tiết;
@@ -360,7 +360,7 @@ function TuitionRoute() {
 						label:
 							invoiceCode(i.id) +
 							" · " +
-							(data.students.find((st) => st.id === i.sid)?.name ?? "") +
+							(studentById(i.sid)?.name ?? "") +
 							" · còn " +
 							fmtVND(i.amount - i.paidAmount),
 					}))}

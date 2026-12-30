@@ -147,6 +147,14 @@ describe("mapClasses", () => {
 		expect(classes.find((c) => c.id === "cl-2")?.studentIds).toEqual(["st-9"]);
 	});
 
+	test("a student who moved elsewhere is not on the roster", () => {
+		const [cls] = mapClasses({
+			...snapshot,
+			historyStudents: [{ id: "st-2", name: "Vũ Thảo Vy" }],
+		});
+		expect(cls?.studentIds).toEqual(["st-1"]);
+	});
+
 	test("class without enrollments maps to an empty roster", () => {
 		expect(classes.find((c) => c.id === "cl-3")?.studentIds).toEqual([]);
 	});

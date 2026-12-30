@@ -1,3 +1,9 @@
+import {
+	CENTER_PREFIX,
+	isStaffInvitationPath,
+	TEACHER_PREFIX,
+} from "./routes-matcher.ts";
+
 export const HSTS_HEADER_VALUE = "max-age=31536000; includeSubDomains";
 
 export function isLocalHost(hostname: string): boolean {
@@ -55,10 +61,14 @@ export function buildContentSecurityPolicy(
 ): string {
 	const apiOrigin = resolveApiOrigin(rawApiUrl);
 	const isStudent = isPrefixPath(pathname, "/student");
+	// Trang giữ token của lời mời thì không chạy script của bên thứ ba nào.
+	const analyticsSource = isStaffInvitationPath(pathname)
+		? ""
+		: " https://static.cloudflareinsights.com";
 
 	const directives = [
 		"default-src 'self'",
-		"script-src 'self' https://static.cloudflareinsights.com",
+		`script-src 'self'${analyticsSource}`,
 		...(isStudent ? ["worker-src 'self'"] : []),
 		"style-src 'self' 'unsafe-inline'",
 		"img-src 'self' data: blob: https:",
@@ -86,13 +96,21 @@ export function applySecurityHeaders(
 	const out = new Headers(headers);
 	const url = new URL(request.url);
 	const isStudent = isPrefixPath(url.pathname, "/student");
-	const isTeacher = isPrefixPath(url.pathname, "/teacher");
-	const allowMicrophone = isStudent || isTeacher;
+	// Teachers and center owners record spoken feedback; students record answers.
+	const allowMicrophone =
+		isStudent ||
+		isPrefixPath(url.pathname, TEACHER_PREFIX) ||
+		isPrefixPath(url.pathname, CENTER_PREFIX);
 
 	out.set("Strict-Transport-Security", HSTS_HEADER_VALUE);
 	out.set("X-Frame-Options", "DENY");
 	out.set("X-Content-Type-Options", "nosniff");
-	out.set("Referrer-Policy", "strict-origin-when-cross-origin");
+	out.set(
+		"Referrer-Policy",
+		isStaffInvitationPath(url.pathname)
+			? "no-referrer"
+			: "strict-origin-when-cross-origin",
+	);
 	out.set("Cross-Origin-Resource-Policy", "cross-origin");
 	out.set(
 		"Permissions-Policy",

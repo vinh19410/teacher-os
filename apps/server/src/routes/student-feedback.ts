@@ -29,12 +29,12 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppDeps } from "../app";
+import { toFeedbackQuestionView } from "../lib/feedback/management-views";
 import {
 	FEEDBACK_D1_IN_ARRAY_CHUNK,
 	reconcileStudentAutoFeedbackDispatches,
 	toEpochMs,
 } from "../lib/feedback/trigger-engine";
-import { toFeedbackQuestionView } from "./admin-feedback";
 import { createStudentGuard, type StudentEnv } from "./student";
 
 export type StudentFeedbackRouteDeps = Pick<
@@ -504,13 +504,10 @@ export function studentFeedbackRoutes(deps: StudentFeedbackRouteDeps) {
 					snoozedSessionId: null,
 					snoozedAt: null,
 				})
-				.where(
-					and(
-						eq(feedbackDispatch.id, row.dispatch.id),
-						eq(feedbackDispatch.orgId, ctx.orgId),
-						eq(feedbackDispatch.studentId, ctx.student.id),
-					),
-				)
+				// Chỉ theo mã: khảo sát đã được xác nhận là của học viên này ở trên, và
+				// lúc này nó có thể vừa chuyển trung tâm. Không cập nhật được dòng nào
+				// thì câu trả lời vẫn được lưu mà khảo sát cứ treo ở "chờ trả lời".
+				.where(eq(feedbackDispatch.id, row.dispatch.id))
 				.returning({ id: feedbackDispatch.id }),
 			db.insert(feedbackResponse).values({
 				id: responseId,

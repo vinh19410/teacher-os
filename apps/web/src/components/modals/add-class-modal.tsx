@@ -1,9 +1,20 @@
+import { QueryClientContext } from "@tanstack/react-query";
 import {
 	type ClassType,
 	classTypeUsesBand,
+	type KernelClassRow,
+	type KernelSnapshot,
 	normalizeClassLevel,
 } from "@teacher-os/api/contracts";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import {
+	type FormEvent,
+	type ReactNode,
+	useContext,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { TemplatePicker } from "@/components/syllabus/template-picker";
 import { Button } from "@/components/ui/button";
 import { ChipMulti } from "@/components/ui/chip-multi";
@@ -21,6 +32,8 @@ import {
 } from "@/lib/date-input";
 import { parseVndAmount } from "@/lib/format-currency";
 import { addMinutes } from "@/lib/format-schedule";
+import { PORTAL } from "@/lib/portal";
+import { kernelQueryKey } from "@/lib/repos/kernel";
 import { useClasses } from "@/lib/repos/use-classes";
 import { useTemplates } from "@/lib/repos/use-syllabus";
 import { findScheduleConflicts } from "@/lib/schedule-conflicts";
@@ -36,6 +49,11 @@ import {
 	sessionsFromTemplate,
 	skillsFromTemplate,
 } from "./class-form-helpers";
+import {
+	type ClassCreateAttempt,
+	CreatedClassCheck,
+	findCreatedClass,
+} from "./created-class-check";
 import { KernelSubmitNotice } from "./kernel-submit-notice";
 import { ScheduleConflictBanner } from "./schedule-conflict-banner";
 
@@ -48,9 +66,18 @@ const DEFAULT_END = SESSION_PRESETS.defaultEnd;
 export function AddClassModal({
 	open,
 	onClose,
+	extraFields,
+	onCreated,
 }: {
 	open: boolean;
 	onClose: () => void;
+	/** Phần khai thêm của nơi gọi, nằm ngay trên hàng nút. */
+	extraFields?: ReactNode;
+	/**
+	 * Lớp đã có trên máy chủ và form đã đóng. Có hàm này thì form chỉ đóng khi
+	 * biết chắc lớp nào vừa được tạo, để nơi gọi làm tiếp trên đúng lớp đó.
+	 */
+	onCreated?: (created: { id: string; name: string }) => void;
 }) {
 	const templates = useTemplates();
 	const [name, setName] = useState("");
@@ -75,11 +102,25 @@ export function AddClassModal({
 	const { saving, error, setError, notice, submitBlocked, run, reconcile } =
 		useKernelFormSubmit();
 
+	const queryClient = useContext(QueryClientContext);
+	/** Lượt tạo vừa gửi, để nhận ra lớp mới khi câu trả lời bị mất. */
+	const attemptRef = useRef<{
+		payload: ClassCreateAttempt;
+		knownIds: ReadonlySet<string>;
+		id?: string;
+	} | null>(null);
+	const submitRef = useRef<HTMLButtonElement>(null);
+	/** Các lớp trùng tên mà chưa chắc là lớp vừa tạo, đang chờ người dùng xác nhận. */
+	const [unsure, setUnsure] = useState<KernelClassRow[]>([]);
+	const snapshotNow = () =>
+		queryClient?.getQueryData<KernelSnapshot>(kernelQueryKey);
+
 	useEffect(() => {
 		setStartTimeInvalid(false);
 		setEndTimeInvalid(false);
 		setStartDateInvalid(false);
 		if (!open) {
+			setUnsure([]);
 			setShowFieldErrors(false);
 			return;
 		}
@@ -217,7 +258,7 @@ export function AddClassModal({
 
 	async function submit(e: FormEvent) {
 		e.preventDefault();
-		if (saving) return;
+		if (saving || unsure.length > 0) return;
 		const fieldErrors = collectFieldErrors();
 		if (Object.keys(fieldErrors).length > 0) {
 			setShowFieldErrors(true);
@@ -229,33 +270,69 @@ export function AddClassModal({
 		const parsedTotal =
 			templateId.trim() !== "" ? Number.parseInt(total, 10) : 12;
 		const parsedFee = parseVndAmount(fee);
+		const payload = {
+			name: name.trim(),
+			type: classType,
+			level: normalizeClassLevel(classType, level),
+			skills: classType === "ielts" ? skills : [],
+			mode,
+			templateId,
+			schedule: { days, start: startTime, end: endTime },
+			sessionsTotal: parsedTotal,
+			startDate: startDate.trim(),
+			tuitionFee: fee.trim() === "" ? null : parsedFee,
+		};
+		attemptRef.current = {
+			payload,
+			knownIds: new Set(snapshotNow()?.classes.map((cls) => cls.id)),
+		};
 		const result = await run({
 			type: "add-class",
 			payload: {
-				name: name.trim(),
-				type: classType,
-				level: normalizeClassLevel(classType, level),
-				skills: classType === "ielts" ? skills : [],
-				mode,
-				templateId,
+				...payload,
 				schedulingMode: templateId.trim() !== "" ? "auto" : "manual",
-				schedule: { days, start: startTime, end: endTime },
-				sessionsTotal: parsedTotal,
-				startDate: startDate.trim(),
-				tuitionFee: fee.trim() === "" ? null : parsedFee,
 			},
 		});
-		if (result?.kind === "refreshed") {
-			resetForm();
-			onClose();
+		if (result?.kind === "refreshed" || result?.kind === "committed") {
+			attemptRef.current.id = result.id;
 		}
+		if (result?.kind !== "refreshed") return;
+		if (attemptRef.current.id || !onCreated) finish(attemptRef.current.id);
+		else finishWhenFound();
+	}
+
+	/** `id` trống: nơi gọi không cần biết lớp nào vừa được tạo. */
+	function finish(id: string | undefined) {
+		const createdName = attemptRef.current?.payload.name;
+		if (onCreated && (!id || !createdName)) {
+			setError("Lớp chưa được tạo. Hãy bấm “Tạo lớp” lần nữa.");
+			return;
+		}
+		setUnsure([]);
+		resetForm();
+		onClose();
+		if (id && createdName) onCreated?.({ id, name: createdName });
 	}
 
 	async function reconcileAndFinish() {
-		if (await reconcile()) {
-			resetForm();
-			onClose();
+		if (await reconcile()) finishWhenFound();
+	}
+
+	/** Dữ liệu vừa tải lại xong: tìm lớp vừa tạo trong đó, chưa chắc thì hỏi. */
+	function finishWhenFound() {
+		const attempt = attemptRef.current;
+		const snapshot = snapshotNow();
+		if (!attempt || attempt.id || !snapshot) {
+			finish(attempt?.id);
+			return;
 		}
+		const { match, candidates } = findCreatedClass(
+			snapshot,
+			attempt.payload,
+			attempt.knownIds,
+		);
+		if (!match && candidates.length > 0) setUnsure(candidates);
+		else finish(match?.id);
 	}
 
 	const visibleErrors = showFieldErrors ? collectFieldErrors() : {};
@@ -371,8 +448,9 @@ export function AddClassModal({
 						</Field>
 					) : (
 						<p className="self-center rounded-md bg-muted p-3 text-muted-foreground text-xs">
-							Lớp sẽ bắt đầu với 0 buổi — thêm buổi học thủ công ở tab "Buổi học
-							&amp; luyện tập" sau khi tạo lớp.
+							{PORTAL === "center"
+								? "Lớp bắt đầu với 0 buổi. Bạn thêm buổi học ở trang lớp sau khi tạo."
+								: 'Lớp sẽ bắt đầu với 0 buổi — thêm buổi học thủ công ở tab "Buổi học & luyện tập" sau khi tạo lớp.'}
 						</p>
 					)}
 					<Field label="Học phí / học viên (VND)" error={visibleErrors.fee}>
@@ -392,6 +470,7 @@ export function AddClassModal({
 						onInvalidChange={setStartDateInvalid}
 					/>
 				</Field>
+				{extraFields}
 				<div className="flex flex-col gap-2 empty:hidden">
 					{error && (
 						<p role="alert" className="text-danger text-xs">
@@ -405,6 +484,17 @@ export function AddClassModal({
 							disabled={saving}
 						/>
 					)}
+					{unsure.length > 0 && (
+						<CreatedClassCheck
+							candidates={unsure}
+							onPick={(cls) => finish(cls.id)}
+							onNone={() => {
+								setUnsure([]);
+								requestAnimationFrame(() => submitRef.current?.focus());
+								setError("Lớp chưa được tạo. Hãy bấm “Tạo lớp” lần nữa.");
+							}}
+						/>
+					)}
 				</div>
 				<div className="flex justify-end gap-2 border-border border-t border-solid pt-4">
 					<Button
@@ -415,7 +505,12 @@ export function AddClassModal({
 					>
 						Hủy
 					</Button>
-					<Button type="submit" size="sm" disabled={saving || submitBlocked}>
+					<Button
+						ref={submitRef}
+						type="submit"
+						size="sm"
+						disabled={saving || submitBlocked || unsure.length > 0}
+					>
 						Tạo lớp
 					</Button>
 				</div>

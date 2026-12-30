@@ -7,6 +7,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
@@ -168,7 +169,7 @@ describe("Unified /login route", () => {
 		routerState.search = {
 			blocked: 1,
 			error: "NOT_ADMIN",
-			returnUrl: "/admin",
+			returnUrl: "/platform",
 		};
 
 		render(<LoginPage />);
@@ -287,7 +288,7 @@ describe("Unified /login route", () => {
 			data: { user: { id: "u4", role: "admin" } },
 			error: null,
 		});
-		routerState.search = { returnUrl: "/admin/library" };
+		routerState.search = { returnUrl: "/platform/library" };
 
 		render(<LoginPage />);
 		fireEvent.change(requireElement("#signin-email"), {
@@ -305,7 +306,7 @@ describe("Unified /login route", () => {
 				rememberMe: true,
 			});
 			expect(authMock.getSession).toHaveBeenCalledTimes(1);
-			expect(navMock.redirectAssign).toHaveBeenCalledWith("/admin/library");
+			expect(navMock.redirectAssign).toHaveBeenCalledWith("/platform/library");
 		});
 	});
 
@@ -504,6 +505,107 @@ describe("Unified /login route", () => {
 			expect(navMock.redirectAssign).toHaveBeenCalledWith("/student");
 		});
 	});
+
+	it.each(["teacher", "student", "admin"])(
+		"sends a signed-in %s back to the invitation instead of the role home",
+		(role) => {
+			authMock.session = { user: { id: "u-inv", role } };
+			routerState.search = { returnUrl: "/staff-invitation" };
+			render(<LoginPage />);
+			expect(navMock.redirectReplace).toHaveBeenCalledWith("/staff-invitation");
+			expect(
+				window.sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY),
+			).toBeNull();
+		},
+	);
+
+	it("keeps the invitation through sign-up, Google, its error page and Quên mật khẩu", async () => {
+		authMock.signUpEmail.mockResolvedValue({
+			data: { user: { id: "u-inv" } },
+			error: null,
+		});
+		authMock.getSession.mockResolvedValue({
+			data: { user: { id: "u-inv", role: "student" } },
+			error: null,
+		});
+		authMock.signInSocial.mockResolvedValue({ data: {}, error: null });
+		routerState.search = { tab: "signup", returnUrl: "/staff-invitation" };
+		const { origin } = window.location;
+
+		render(<LoginPage />);
+		expect(screen.getByRole("heading", { name: "Tạo tài khoản" })).toBeTruthy();
+		expect(screen.getByText(/Dùng đúng email đã nhận lời mời/)).toBeTruthy();
+		expect(
+			requireElement('a[href^="/forgot-password"]').getAttribute("href"),
+		).toBe("/forgot-password?returnUrl=%2Fstaff-invitation");
+
+		fireEvent.click(
+			screen.getByRole("button", { name: /Tiếp tục với Google/i }),
+		);
+		await waitFor(() =>
+			expect(authMock.signInSocial).toHaveBeenCalledWith(
+				expect.objectContaining({
+					callbackURL: `${origin}/?returnUrl=%2Fstaff-invitation`,
+					errorCallbackURL: `${origin}/login?returnUrl=%2Fstaff-invitation`,
+				}),
+			),
+		);
+
+		for (const [id, value] of [
+			["#signup-name", "Khách Mời"],
+			["#signup-email", "guest@example.com"],
+			["#signup-password", "Password123!"],
+			["#signup-confirm-password", "Password123!"],
+		] as const) {
+			fireEvent.change(requireElement(id), { target: { value } });
+		}
+		fireEvent.click(requireElement("#signup-accept-terms"));
+		fireEvent.submit(requireElement("#panel-signup"));
+		await waitFor(() =>
+			expect(navMock.redirectAssign).toHaveBeenCalledWith("/staff-invitation"),
+		);
+		expect(authMock.signUpEmail).toHaveBeenCalledWith(
+			expect.objectContaining({
+				callbackURL: `${origin}/verify-email?verified=ok&returnUrl=%2Fstaff-invitation`,
+			}),
+		);
+	});
+
+	it("shows an invited person how to get in when Google meets an unverified password account", () => {
+		routerState.search = {
+			returnUrl: "/staff-invitation",
+			error: "account_not_linked",
+		};
+		const { rerender } = render(<LoginPage />);
+		// Trang tự xóa lỗi khỏi địa chỉ; hướng dẫn vẫn phải còn.
+		routerState.search = { returnUrl: "/staff-invitation" };
+		rerender(<LoginPage />);
+
+		const notice = screen.getByRole("alert");
+		expect(notice.textContent).toContain("chưa đăng nhập bằng Google được");
+		expect(
+			within(notice)
+				.getByRole("link", { name: "Quên mật khẩu" })
+				.getAttribute("href"),
+		).toBe("/forgot-password?returnUrl=%2Fstaff-invitation");
+		expect(toast.error).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["account_not_linked", undefined],
+		["account_not_linked", "/teacher"],
+		["access_denied", "/staff-invitation"],
+	])(
+		"keeps the usual Google error for %s with returnUrl %s",
+		(error, returnUrl) => {
+			routerState.search = { returnUrl, error };
+			render(<LoginPage />);
+			expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+				"Đăng nhập Google thất bại. Vui lòng thử lại.",
+			);
+			expect(screen.queryByRole("alert")).toBeNull();
+		},
+	);
 
 	it("blocks sign-up when the confirmation does not match or terms are unchecked", async () => {
 		routerState.search = { tab: "signup" };

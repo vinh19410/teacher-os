@@ -25,6 +25,7 @@ import {
 	Wallet,
 } from "lucide-react";
 import { PARENT_REPORTS_ENABLED } from "@/lib/features";
+import { splitPortalPath } from "@/lib/portal";
 
 /**
  * Nav giáo viên theo nhóm design v2 — nhãn tiếng Việt. Nhãn giữ nguyên tên
@@ -239,6 +240,8 @@ const ACTIVE_KEY_BY_PREFIX: Record<string, string> = {
 	"/attendance": "attendance",
 	"/classes": "classes",
 	"/students": "students",
+	"/people": "people",
+	"/feedback": "feedback",
 	"/leads": "leads",
 	"/placement-test": "placement-test",
 	"/courses": "courses",
@@ -259,7 +262,7 @@ const ACTIVE_KEY_BY_PREFIX: Record<string, string> = {
 };
 
 export function teacherActiveKey(pathname: string): string {
-	const normalized = pathname.replace(/^\/teacher(?=\/|$)/, "") || "/";
+	const normalized = splitPortalPath(pathname)?.subPath ?? pathname;
 	if (normalized === "/") return "dashboard";
 	for (const [prefix, key] of Object.entries(ACTIVE_KEY_BY_PREFIX)) {
 		if (normalized.startsWith(prefix)) return key;

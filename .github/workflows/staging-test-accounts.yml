@@ -6,19 +6,67 @@
 #   chọn môi trường, và script từ chối D1 có tên giống production.
 # - Mật khẩu CHỈ lấy từ Environment secret STAGING_TEST_ACCOUNT_PASSWORD.
 # - Serialize với deploy staging qua cùng concurrency group.
+#
+# Các chế độ merge-* dùng chung workflow này vì workflow_dispatch chỉ chạy được file
+# đã có trên nhánh mặc định. Chúng chỉ ghi vào không gian của các tài khoản thử; bản
+# chụp chỉ có mã băm và số đếm, vì artifact của repo công khai ai cũng tải được.
+#
+# Các chế độ trial-* chụp TOÀN BỘ D1 staging và so các bản chụp của một lần gộp thử:
+# chỉ đọc, artifact được mã hóa bằng khóa suy từ BETTER_AUTH_SECRET, log chỉ có tổng số.
 name: Staging Test Accounts
 
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "apply: tạo tài khoản, đặt lại mật khẩu, đăng xuất phiên cũ; disable: thu hồi mật khẩu, phiên và token MCP (hiệu lực đầy đủ sau tối đa 5 phút)"
+        description: "apply: tạo tài khoản, đặt lại mật khẩu, đăng xuất phiên cũ; disable: thu hồi mật khẩu, phiên và token MCP (hiệu lực đầy đủ sau tối đa 5 phút); invitation-links: đặt lại mã link của lời mời đang chờ gửi tới tài khoản thử; merge-seed: điền dữ liệu mẫu để diễn tập gộp; merge-seed-late: sau khi gộp, thêm việc của những ngày sau; merge-snapshot: chụp mã băm mọi bảng thành artifact, không ghi gì; trial-snapshot: chụp toàn bộ D1 thành artifact mã hóa, không ghi gì; trial-compare: so các bản trial-snapshot"
         type: choice
         options:
           - disable
           - apply
+          - invitation-links
+          - merge-seed
+          - merge-seed-late
+          - merge-snapshot
+          - trial-snapshot
+          - trial-compare
         default: disable
         required: true
+      merge_size:
+        description: "Chỉ cho merge-seed và merge-seed-late. real: rehearsal-teacher-a; large: rehearsal-teacher-b; one-student: rehearsal-teacher-c; all: cả ba. Trung tâm của rehearsal-owner-a luôn được điền ở merge-seed"
+        type: choice
+        options:
+          - all
+          - real
+          - large
+          - one-student
+        default: all
+        required: true
+      trial_label:
+        description: "Chỉ cho trial-snapshot. before: trước khi gộp; merged: sau khi gộp xong; undone: sau khi hoàn tác xong"
+        type: choice
+        options:
+          - before
+          - merged
+          - undone
+        default: before
+        required: true
+      before_run:
+        description: "Chỉ cho trial-compare: mã lượt chạy đã chụp before"
+        type: string
+        default: ""
+      merged_run:
+        description: "Chỉ cho trial-compare: mã lượt chạy đã chụp merged (được bỏ trống nếu có undone)"
+        type: string
+        default: ""
+      undone_run:
+        description: "Chỉ cho trial-compare: mã lượt chạy đã chụp undone (được bỏ trống nếu có merged)"
+        type: string
+        default: ""
+      ignore:
+        description: "Chỉ cho trial-compare: các luật bỏ qua, cách nhau bằng dấu cách, ví dụ: lead+ notif+. Ai cũng đọc được ô này"
+        type: string
+        default: ""
 
 concurrency:
   group: deploy-staging
@@ -26,19 +74,78 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   accounts:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: ${{ startsWith(inputs.mode, 'merge-') && 30 || startsWith(inputs.mode, 'trial-') && 15 || 10 }}
     environment: staging
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-workspace
       - name: Provision or disable staging test accounts
+        if: ${{ !startsWith(inputs.mode, 'merge-') && !startsWith(inputs.mode, 'trial-') }}
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           STAGING_TEST_ACCOUNT_PASSWORD: ${{ secrets.STAGING_TEST_ACCOUNT_PASSWORD }}
           MODE: ${{ inputs.mode }}
         run: pnpm --filter @teacher-os/auth exec tsx scripts/staging-test-accounts.ts --mode "$MODE"
+      - name: Seed or snapshot the merge rehearsal data
+        if: ${{ startsWith(inputs.mode, 'merge-') }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          STAGING_TEST_ACCOUNT_PASSWORD: ${{ secrets.STAGING_TEST_ACCOUNT_PASSWORD }}
+          MODE: ${{ inputs.mode }}
+          MERGE_SIZE: ${{ inputs.merge_size }}
+          SNAPSHOT_FILE: ${{ runner.temp }}/merge-snapshot-${{ github.run_id }}.jsonl
+        run: pnpm --filter @teacher-os/auth exec tsx ../../apps/server/scripts/merge-rehearsal.ts --mode "$MODE" --size "$MERGE_SIZE" --out "$SNAPSHOT_FILE"
+      - name: Upload the snapshot
+        if: ${{ inputs.mode == 'merge-snapshot' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: merge-snapshot-${{ github.run_id }}
+          path: ${{ runner.temp }}/merge-snapshot-${{ github.run_id }}.jsonl
+          if-no-files-found: error
+          retention-days: 3
+      - name: Take the whole snapshot
+        if: ${{ inputs.mode == 'trial-snapshot' }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          LABEL: ${{ inputs.trial_label }}
+        run: pnpm --filter @teacher-os/auth exec tsx ../../apps/server/scripts/merge-trial-snapshot.ts --stage staging --mode snapshot --label="$LABEL" --files="$RUNNER_TEMP/merge-trial"
+      - name: Upload the encrypted snapshot
+        if: ${{ inputs.mode == 'trial-snapshot' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: merge-trial-staging-${{ inputs.trial_label }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/merge-trial/${{ inputs.trial_label }}.sealed
+          if-no-files-found: error
+          retention-days: 7
+      - name: Download the snapshots
+        if: ${{ inputs.mode == 'trial-compare' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_RUN: ${{ inputs.before_run }}
+          MERGED_RUN: ${{ inputs.merged_run }}
+          UNDONE_RUN: ${{ inputs.undone_run }}
+        run: bash scripts/download-merge-trial.sh staging "$RUNNER_TEMP/merge-trial"
+      - name: Compare the snapshots
+        id: compare
+        if: ${{ inputs.mode == 'trial-compare' }}
+        env:
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          IGNORE_RULES: ${{ inputs.ignore }}
+        run: pnpm --filter @teacher-os/auth exec tsx ../../apps/server/scripts/merge-trial-snapshot.ts --stage staging --mode compare --files="$RUNNER_TEMP/merge-trial" --ignore="$IGNORE_RULES"
+      - name: Upload the encrypted report
+        if: ${{ !cancelled() && (steps.compare.outcome == 'success' || steps.compare.outcome == 'failure') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: merge-trial-staging-report-${{ github.run_id }}
+          path: ${{ runner.temp }}/merge-trial/report.sealed
+          if-no-files-found: warn
+          retention-days: 7

@@ -15,6 +15,7 @@ import {
 	resolveFeedbackAudioUploadMeta,
 } from "@teacher-os/api/lib/feedback-audio";
 import { isLikelyInAppBrowser } from "@teacher-os/api/placement-test-contracts";
+import { maintenanceWatch } from "@teacher-os/ui/lib/maintenance-watch";
 import {
 	AlertCircle,
 	AlertTriangle,
@@ -624,6 +625,13 @@ export function FeedbackAudioRecorder({
 				return;
 			}
 
+			// Cấp quyền micro xong mới biết đang bảo trì: không thu ngầm dưới trang đó.
+			if (maintenanceWatch.isActive()) {
+				stopTracks(stream);
+				setPhase("idle");
+				return;
+			}
+
 			const mime = pickSupportedFeedbackAudioMime(window.MediaRecorder);
 			let recorder: MediaRecorder;
 			try {
@@ -834,6 +842,25 @@ export function FeedbackAudioRecorder({
 			restoreTriggerFocus,
 			teardownMedia,
 		],
+	);
+
+	// Trang bảo trì che mất nút Dừng. Dừng thu và giữ lại đoạn đã ghi để tải lên sau.
+	useEffect(
+		() =>
+			maintenanceWatch.subscribe(() => {
+				const active = recorderRef.current;
+				if (
+					!maintenanceWatch.isActive() ||
+					!active ||
+					active.state === "inactive"
+				) {
+					return;
+				}
+				intentionalStopRef.current = true;
+				clearTimer();
+				active.stop();
+			}),
+		[clearTimer],
 	);
 
 	const handleCancelRequestOrRecording = useCallback(() => {

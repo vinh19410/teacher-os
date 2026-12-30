@@ -5,8 +5,10 @@ import {
 	useRouteContext,
 	useRouterState,
 } from "@tanstack/react-router";
+import type { KernelViewer } from "@teacher-os/api/contracts";
 import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { AppShell as Shell } from "@teacher-os/ui/components/app-shell/app-shell";
+import type { NavGroup } from "@teacher-os/ui/components/app-shell/nav-group";
 import type { ShellUser } from "@teacher-os/ui/components/app-shell/user-footer";
 import { BrandMark } from "@teacher-os/ui/components/brand-mark";
 import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
@@ -18,9 +20,12 @@ import { isCenterOnlyPath, useClassScopeRedirect } from "@/lib/class-scope";
 import { cn } from "@/lib/cn";
 import { DataProvider, useData } from "@/lib/data-store";
 import { initialsFromName } from "@/lib/initials";
+import { CENTER_PORTAL_TITLE, PORTAL } from "@/lib/portal";
 import { readCollapsedPref, writeCollapsedPref } from "@/lib/sidebar-prefs";
 import { useTeacherUiMode } from "@/lib/use-teacher-ui-mode";
 import { AccountMenu } from "./account-menu";
+import { CENTER_NAV, centerActiveKey, centerCrumbs } from "./center-nav";
+import { PortalGate } from "./portal-gate";
 import {
 	extractUserPlan,
 	TeacherShellLink,
@@ -68,6 +73,12 @@ const ROUTE_CRUMBS: Record<string, string[]> = {
 	"/_auth/grading/$attemptId": ["Chấm bài"],
 	"/_auth/classes": ["Lớp học"],
 	"/_auth/classes/$classId": ["Lớp học"],
+	"/_auth/people/": ["Giáo viên"],
+	"/_auth/people/$teacherId": ["Giáo viên"],
+	"/_auth/feedback/": ["Khảo sát học viên"],
+	"/_auth/feedback/new": ["Khảo sát học viên", "Tạo biểu mẫu"],
+	"/_auth/feedback/$formId": ["Khảo sát học viên"],
+	"/_auth/feedback/platform-forms/$formId": ["Khảo sát học viên", "Kết quả cũ"],
 	"/_auth/vocab": ["Từ vựng"],
 	"/_auth/vocab/": ["Từ vựng"],
 	"/_auth/vocab/groups/$groupId": ["Từ vựng", "Nhóm bộ từ"],
@@ -82,7 +93,8 @@ const ROUTE_CRUMBS: Record<string, string[]> = {
 	"/_auth/changelog": ["Nhật ký cập nhật"],
 };
 
-const ORG_NAME = "Cô Mỹ Dạy Tiếng Anh";
+/** Tên hiện khi giáo viên không thuộc trung tâm nào. */
+const DEFAULT_ORG_NAME = "Cô Mỹ Dạy Tiếng Anh";
 
 export function AppShell() {
 	const queryClient = useQueryClient();
@@ -161,15 +173,17 @@ export function AppShell() {
 			key={user.id}
 			loadingFallback={<WorkspaceLoadingSkeleton collapsed={collapsed} />}
 		>
-			<AppShellFrame
-				routeCrumbs={ROUTE_CRUMBS[lastRouteId ?? ""] ?? []}
-				user={shellUser}
-				onSignOut={signOut}
-				collapsed={collapsed}
-				onToggleCollapse={() => setCollapsed((v) => !v)}
-				pathname={pathname}
-				mountedPath={(lastRouteId ?? "").replace(/^\/_auth/, "")}
-			/>
+			<PortalGate fallback={<WorkspaceLoadingSkeleton collapsed={collapsed} />}>
+				<AppShellFrame
+					routeCrumbs={ROUTE_CRUMBS[lastRouteId ?? ""] ?? []}
+					user={shellUser}
+					onSignOut={signOut}
+					collapsed={collapsed}
+					onToggleCollapse={() => setCollapsed((v) => !v)}
+					pathname={pathname}
+					mountedPath={(lastRouteId ?? "").replace(/^\/_auth/, "")}
+				/>
+			</PortalGate>
 		</DataProvider>
 	);
 }
@@ -222,6 +236,34 @@ function WorkspaceLoadingSkeleton({ collapsed }: { collapsed: boolean }) {
 	);
 }
 
+/** Menu, mục đang sáng và breadcrumb của khu và chế độ giao diện đang dùng. */
+function shellNavigation(
+	viewer: KernelViewer | undefined,
+	simple: boolean,
+	pathname: string,
+	routeCrumbs: string[],
+): { nav: NavGroup[]; activeKey: string; crumbs: string[] } {
+	if (PORTAL === "center") {
+		return {
+			nav: CENTER_NAV,
+			activeKey: centerActiveKey(pathname),
+			crumbs: centerCrumbs(pathname, routeCrumbs),
+		};
+	}
+	if (simple) {
+		return {
+			nav: simpleTeacherNav(viewer),
+			activeKey: simpleTeacherActiveKey(pathname),
+			crumbs: simpleTeacherCrumbs(pathname, routeCrumbs),
+		};
+	}
+	return {
+		nav: teacherNavForViewer(viewer?.canAccessFinance ?? true),
+		activeKey: teacherActiveKey(pathname),
+		crumbs: routeCrumbs,
+	};
+}
+
 /**
  * Mọi phần của khung phụ thuộc chế độ giao diện được tính ở đây, vì chế độ chỉ
  * đọc được bên trong DataProvider.
@@ -251,7 +293,18 @@ function AppShellFrame({
 	const refused = useClassScopeRedirect(
 		isCenterOnlyPath(pathname) || isCenterOnlyPath(mountedPath),
 	);
-	const canAccessFinance = data.viewer?.canAccessFinance ?? true;
+	const { nav, activeKey, crumbs } = shellNavigation(
+		data.viewer,
+		simple,
+		pathname,
+		routeCrumbs,
+	);
+	const centerName = data.viewer?.centerName;
+	const orgName = centerName ?? DEFAULT_ORG_NAME;
+	useEffect(() => {
+		if (PORTAL !== "center" || !centerName) return;
+		document.title = `${centerName} · ${CENTER_PORTAL_TITLE}`;
+	}, [centerName]);
 	const footerUser: ShellUser = simple
 		? {
 				...user,
@@ -283,19 +336,16 @@ function AppShellFrame({
 			};
 	return (
 		<Shell
-			nav={
-				simple
-					? simpleTeacherNav(data.viewer)
-					: teacherNavForViewer(canAccessFinance)
-			}
-			activeKey={
-				simple ? simpleTeacherActiveKey(pathname) : teacherActiveKey(pathname)
-			}
-			crumbs={[
-				ORG_NAME,
-				...(simple ? simpleTeacherCrumbs(pathname, routeCrumbs) : routeCrumbs),
-			]}
-			team={{ name: ORG_NAME, sub: "Bảng điều khiển giáo viên" }}
+			nav={nav}
+			activeKey={activeKey}
+			crumbs={[orgName, ...crumbs]}
+			team={{
+				name: orgName,
+				sub:
+					PORTAL === "center"
+						? "Khu chủ trung tâm"
+						: "Bảng điều khiển giáo viên",
+			}}
 			user={footerUser}
 			actions={<TopbarActions />}
 			linkComponent={TeacherShellLink}

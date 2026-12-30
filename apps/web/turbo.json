@@ -6,6 +6,18 @@
 			"inputs": ["$TURBO_DEFAULT$", ".env*", "../../CHANGELOG.md"],
 			"outputs": ["dist/**", "src/routeTree.gen.ts"]
 		},
+		"build:center": {
+			"dependsOn": ["build"],
+			"inputs": ["$TURBO_DEFAULT$", ".env*", "../../CHANGELOG.md"],
+			"outputs": ["dist-center/**"],
+			"env": [
+				"VITE_SERVER_URL",
+				"VITE_AI_ENABLED",
+				"VITE_PORTAL",
+				"VITE_TEACHER_SIGNUP_ENABLED",
+				"VITE_STUDENT_PRACTICE_ENABLED"
+			]
+		},
 		"test": {
 			"inputs": ["$TURBO_DEFAULT$", ".env*", "../../CHANGELOG.md"]
 		},

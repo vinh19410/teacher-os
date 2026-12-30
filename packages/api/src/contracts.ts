@@ -2533,6 +2533,17 @@ export type AssignmentTestPartsSet = z.infer<
 	typeof assignmentTestPartsSetSchema
 >;
 
+/** Phản hồi của `PUT /api/assignments/tests/:id/parts`. */
+export interface AssignmentTestPartsSavedResponse {
+	id: string;
+	/**
+	 * Mã các đề thật sự được gắn, cùng thứ tự và số lượng với danh sách đã gửi. Mã
+	 * khác với mã đã gửi khi đề riêng của giáo viên khác được chép lại cho bộ đề:
+	 * lần sửa và lần lưu sau phải dùng mã này.
+	 */
+	promptIds: string[];
+}
+
 export const CLASS_ASSIGNMENT_TARGET_SCOPES = ["class", "selected"] as const;
 export type ClassAssignmentTargetScope =
 	(typeof CLASS_ASSIGNMENT_TARGET_SCOPES)[number];
@@ -2972,6 +2983,26 @@ export const invoiceMarkPaidSchema = z
 export type InvoiceMarkPaid = z.infer<typeof invoiceMarkPaidSchema>;
 
 /**
+ * Lỗi 409 khi bấm «Đã nhận» trong lúc dữ liệu vừa gộp hoặc vừa hoàn tác chưa được đối
+ * chiếu. Nút đó không để lại giao dịch nào, nên bước đối chiếu sẽ coi là dữ liệu hỏng.
+ */
+export const ORG_MERGE_UNVERIFIED_ERROR = {
+	code: "ORG_MERGE_UNVERIFIED",
+	error:
+		"Dữ liệu vừa được gộp hoặc hoàn tác và đang chờ đối chiếu nên chưa dùng được «Đã nhận». Hãy ghi khoản tiền bằng nút «Thu» ở trang Công nợ, hoặc thử lại sau khi đối chiếu xong.",
+} as const;
+
+/**
+ * Lỗi 409 cùng mã khi super admin xóa dữ liệu của một nơi như vậy: dòng đã xóa không
+ * tạo lại được, nên lần gộp hay hoàn tác đó sẽ không bao giờ đối chiếu xong.
+ */
+export const ORG_MERGE_DELETE_REFUSED_ERROR = {
+	code: ORG_MERGE_UNVERIFIED_ERROR.code,
+	error:
+		"Dữ liệu của tổ chức này vừa được gộp hoặc hoàn tác và đang chờ đối chiếu nên chưa xóa được. Hãy thử lại sau khi đối chiếu xong.",
+} as const;
+
+/**
  * Issue #450 — record a manual tuition receipt (partial or full) on the
  * debts ledger. `clientRequestId` is the idempotency key: the dialog
  * generates it once per opening and the server stores it as
@@ -3170,6 +3201,8 @@ export interface KernelSyllabusRow {
 	/** Stored form value; the adapter recomputes from the tree. */
 	totalLessons: number;
 	modules: KernelSyllabusModuleRow[];
+	/** Chỉ có ở giáo trình mẫu là nội dung riêng hoặc từng là nội dung riêng. */
+	ownership?: ContentOwnership;
 }
 
 export interface KernelAssignmentRow {
@@ -3451,7 +3484,26 @@ export interface KernelCommentBankRow {
 }
 
 /** Loại nội dung của giáo viên đứng lớp mà trung tâm đưa được vào kho chung. */
-export const CONTENT_BANK_SHARE_KINDS = ["prompt", "test", "material"] as const;
+/**
+ * `POST /api/content-bank/share` nhận `{ kind, itemId }`, chỉ dành cho người sửa
+ * được kho chung (giáo viên đứng lớp nhận 403). Trả lời:
+ * - 200: mục đã ở kho chung; gọi lại không đổi gì.
+ * - 404: không có mục đó ở trung tâm, hoặc là giáo trình, bộ từ của riêng một lớp.
+ * - 409 `PRIVATE_PROMPTS_NOT_SHARED` (`test`, `study_pack`) kèm `privatePrompts`,
+ *   409 `PRIVATE_MATERIALS_NOT_SHARED` (`syllabus`) kèm `privateMaterials`: chia sẻ
+ *   từng mục trong danh sách trước rồi gọi lại.
+ *
+ * Mục nào còn là của riêng một người thì có `ownership` với `shared: false`: giáo
+ * trình và bộ từ trong snapshot, bộ đề tự học trong `/api/study-packs`.
+ */
+export const CONTENT_BANK_SHARE_KINDS = [
+	"prompt",
+	"test",
+	"material",
+	"study_pack",
+	"syllabus",
+	"vocab_deck",
+] as const;
 export type ContentBankShareKind = (typeof CONTENT_BANK_SHARE_KINDS)[number];
 
 export const contentBankShareSchema = z
@@ -3490,12 +3542,49 @@ export interface PrivatePromptsErrorResponse {
 	privatePrompts: PrivatePromptRef[];
 }
 
+/**
+ * Mã lỗi 403 khi giáo viên đứng lớp giao bộ đề còn chứa đề riêng của giáo viên
+ * khác mà họ không đọc được. `error` là câu hiển thị được, đã nêu các phần cần
+ * thay.
+ */
+export const UNREADABLE_TEST_PARTS_CODE = "UNREADABLE_TEST_PARTS";
+
+export interface UnreadableTestPart {
+	testId: string;
+	testTitle: string;
+	part: string;
+	/** Tên phần như trên màn hình soạn bộ đề, ví dụ "Task 2". */
+	partLabel: string;
+	promptId: string;
+}
+
+export interface UnreadableTestPartsErrorResponse {
+	error: string;
+	code: typeof UNREADABLE_TEST_PARTS_CODE;
+	/** Không bao giờ rỗng, xếp theo tên bộ đề rồi thứ tự phần. */
+	unreadableParts: UnreadableTestPart[];
+}
+
+/** Mã lỗi 409 khi chia sẻ giáo trình mẫu còn gắn tài liệu riêng. */
+export const PRIVATE_MATERIALS_CODE = "PRIVATE_MATERIALS_NOT_SHARED";
+
+export interface PrivateMaterialsErrorResponse {
+	error: string;
+	code: typeof PRIVATE_MATERIALS_CODE;
+	/** Không bao giờ rỗng, xếp theo tên. */
+	privateMaterials: { id: string; title: string }[];
+}
+
 /** Mã lỗi 403 khi giáo viên đứng lớp chạm vào dữ liệu ngoài lớp được phân công. */
 export const CLASS_SCOPE_FORBIDDEN_CODE = "CLASS_SCOPE_FORBIDDEN";
 
 /** Chế độ giao diện giáo viên: `classic` là menu đầy đủ, `simple` là menu gọn. */
 export const TEACHER_UI_MODES = ["classic", "simple"] as const;
 export type TeacherUiMode = (typeof TEACHER_UI_MODES)[number];
+
+/** `teacher` là app ở `/teacher`, `center` là khu chủ trung tâm ở `/admin`. */
+export const VIEWER_PORTALS = ["teacher", "center"] as const;
+export type ViewerPortal = (typeof VIEWER_PORTALS)[number];
 
 /**
  * TOS-17 (#451): ngữ cảnh phân quyền tài chính của thành viên hiện tại trong
@@ -3507,6 +3596,13 @@ export interface KernelViewer {
 	canAccessFinance: boolean;
 	/** Vắng mặt (server cũ) thì client coi là `classic`. */
 	uiMode?: TeacherUiMode;
+	/** Tên trung tâm; vắng mặt khi giáo viên dùng không gian riêng theo cách cũ. */
+	centerName?: string;
+	/**
+	 * Khu làm việc của người này. Chỉ để chọn giao diện, không phải quyền. Vắng
+	 * mặt (server cũ) thì client coi là `teacher`.
+	 */
+	portal?: ViewerPortal;
 }
 
 export interface KernelAbsenceShiftRow {
@@ -3521,6 +3617,11 @@ export interface KernelAbsenceShiftRow {
 
 export interface KernelSnapshot {
 	students: KernelStudentRow[];
+	/**
+	 * Hồ sơ chỉ giữ lịch sử của lớp cũ sau khi học viên đã sang nơi khác. Dùng để
+	 * hiện tên ở hóa đơn và bài cũ; không phải học viên của trung tâm.
+	 */
+	historyStudents?: { id: string; name: string }[];
 	classes: KernelClassRow[];
 	syllabi: KernelSyllabusRow[];
 	enrollments: KernelEnrollmentRow[];
@@ -3660,6 +3761,16 @@ export const ACCOUNT_ERROR_CODES = {
 	TEACHER_NOT_ALLOWED: "ACCOUNT_TEACHER_NOT_ALLOWED",
 	/** Session teacher trong TEACHER_EMAILS nhưng chưa xác thực email (#524). */
 	TEACHER_EMAIL_UNVERIFIED: "ACCOUNT_TEACHER_EMAIL_UNVERIFIED",
+	/** Giáo viên chưa thuộc trung tâm nào và có lời mời: phải nhận lời mời trước. */
+	STAFF_INVITATION_PENDING: "ACCOUNT_STAFF_INVITATION_PENDING",
+	/** Tư cách thành viên đang bị ngưng. */
+	MEMBERSHIP_SUSPENDED: "ACCOUNT_MEMBERSHIP_SUSPENDED",
+} as const;
+/** Trả kèm mã 423 khi tài khoản đang được chuyển sang trung tâm khác. */
+export const WRITE_LOCKED_ERROR = {
+	code: "WRITE_LOCKED",
+	error:
+		"Dữ liệu của bạn đang được chuyển, tạm thời chưa lưu được. Vui lòng thử lại sau ít phút.",
 } as const;
 export type AccountErrorCode =
 	(typeof ACCOUNT_ERROR_CODES)[keyof typeof ACCOUNT_ERROR_CODES];
@@ -5884,6 +5995,8 @@ export interface KernelVocabDeckRow {
 	createdAt: string;
 	sourceLibraryDeckId: string | null;
 	sourceDeckId?: string | null;
+	/** Chỉ có ở bộ từ không gắn lớp. */
+	ownership?: ContentOwnership;
 }
 export interface KernelVocabSuggestionRow {
 	id: string;
@@ -8720,6 +8833,7 @@ export interface StudyPackSummaryView {
 	itemCount: number;
 	createdAt: string;
 	updatedAt: string;
+	ownership?: ContentOwnership;
 }
 
 export interface StudyPackDetailView extends StudyPackSummaryView {

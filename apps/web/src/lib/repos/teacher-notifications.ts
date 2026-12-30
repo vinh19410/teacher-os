@@ -8,6 +8,7 @@ import {
 	teacherNotificationReadResponseSchema,
 } from "@teacher-os/api/contracts";
 import { HttpError, isHttpError } from "@/lib/kernel-load-state";
+import { splitPortalPath } from "@/lib/portal";
 import { reauth } from "@/lib/reauth";
 import { getApiBaseUrl } from "./api-base-url";
 
@@ -24,7 +25,7 @@ export interface ParsedTeacherNotificationTarget {
 /**
  * Parse an internal notification `linkPath` safely into a TanStack Router target:
  * - Rejects empty strings, protocol-relative URLs (`//...`), backslashes, and schemes (`http:`, `javascript:`).
- * - Strips the `/teacher` router basepath prefix when present.
+ * - Strips the router base path (`/teacher` or `/admin`) when present.
  */
 export function parseTeacherNotificationTarget(
 	linkPath: string,
@@ -41,12 +42,7 @@ export function parseTeacherNotificationTarget(
 	}
 	if (parsed.origin !== "http://localhost") return null;
 
-	let pathname = parsed.pathname;
-	if (pathname === "/teacher") {
-		pathname = "/";
-	} else if (pathname.startsWith("/teacher/")) {
-		pathname = pathname.slice("/teacher".length);
-	}
+	const pathname = splitPortalPath(parsed.pathname)?.subPath ?? parsed.pathname;
 	if (!pathname.startsWith("/") || pathname.startsWith("//")) return null;
 
 	const searchEntries: [string, string][] = [];

@@ -1,4 +1,11 @@
 /**
+ * Page where an invited owner or class teacher accepts. Same value as
+ * `STAFF_INVITATION_PATH` in the API contract, repeated here so the Worker and
+ * the entry bundle do not carry the contract's schemas.
+ */
+export const STAFF_INVITATION_ROUTE = "/staff-invitation";
+
+/**
  * Known exact routes served by the unified LMS gateway at root.
  */
 export const VALID_LMS_EXACT_ROUTES: Record<string, true> = {
@@ -7,6 +14,7 @@ export const VALID_LMS_EXACT_ROUTES: Record<string, true> = {
 	"/forgot-password": true,
 	"/reset-password": true,
 	"/verify-email": true,
+	[STAFF_INVITATION_ROUTE]: true,
 };
 
 /**
@@ -15,7 +23,7 @@ export const VALID_LMS_EXACT_ROUTES: Record<string, true> = {
 export const VALID_LMS_DYNAMIC_PREFIXES: readonly string[] = ["/pay/"];
 
 /**
- * Known exact application routes mounted under `/teacher` (mirrored from `apps/web`).
+ * Known exact routes of `apps/web`, served under both `/teacher` and `/admin`.
  */
 export const VALID_TEACHER_EXACT_ROUTES: Record<string, true> = {
 	"/": true,
@@ -40,6 +48,8 @@ export const VALID_TEACHER_EXACT_ROUTES: Record<string, true> = {
 	"/grading": true,
 	"/classes": true,
 	"/students": true,
+	"/people": true,
+	"/feedback": true,
 	"/notifications": true,
 	"/leads": true,
 	"/placement-test": true,
@@ -52,7 +62,7 @@ export const VALID_TEACHER_EXACT_ROUTES: Record<string, true> = {
 };
 
 /**
- * Known dynamic single-segment route prefixes under `/teacher`.
+ * Known dynamic single-segment route prefixes of `apps/web`.
  */
 export const VALID_TEACHER_DYNAMIC_PREFIXES: readonly string[] = [
 	"/assignments/",
@@ -61,16 +71,89 @@ export const VALID_TEACHER_DYNAMIC_PREFIXES: readonly string[] = [
 	"/classes/",
 	"/grading/",
 	"/students/",
+	"/people/",
+	"/feedback/",
+	"/feedback/platform-forms/",
 	"/syllabus/",
 	"/tuition/",
 	"/vocab/groups/",
 ];
 
+/** Mount prefix of the platform console (`apps/admin`). */
+export const PLATFORM_PREFIX = "/platform";
+
+/** Mount prefix of the teacher app (`apps/web`). */
+export const TEACHER_PREFIX = "/teacher";
+
+/**
+ * Mount prefix of the center owner's portal: the second build of `apps/web`.
+ * The platform console was served here before it moved to `/platform`.
+ */
+export const CENTER_PREFIX = "/admin";
+
+/**
+ * Who owns each first path segment the console once had under `/admin`. Old
+ * links to a `platform` route are redirected; a `center` route belongs to the
+ * owner's portal, which itself sends super admins on to `/platform`.
+ */
+export const FORMER_CONSOLE_ROUTE_OWNERS: Readonly<
+	Record<string, "platform" | "center">
+> = {
+	"": "center",
+	login: "center",
+	"forgot-password": "center",
+	"reset-password": "center",
+	feedback: "center",
+	register: "platform",
+	centers: "platform",
+	library: "platform",
+	maintenance: "platform",
+	"teacher-ui": "platform",
+	zoom: "platform",
+};
+
+export function matchesSegmentPrefix(
+	pathname: string,
+	prefix: string,
+): boolean {
+	return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+export function isPlatformPath(pathname: string): boolean {
+	return matchesSegmentPrefix(pathname, PLATFORM_PREFIX);
+}
+
+/**
+ * Maps `/admin` and `/admin/*` to the same path under `/platform`; `null` for
+ * every other path, including look-alikes such as `/administrator`. Only for
+ * the legacy `admin.<domain>` host, where every path meant the console.
+ */
+export function resolveFormerAdminPath(pathname: string): string | null {
+	return matchesSegmentPrefix(pathname, CENTER_PREFIX)
+		? `${PLATFORM_PREFIX}${pathname.slice(CENTER_PREFIX.length)}`
+		: null;
+}
+
+/**
+ * Maps an old console link on the LMS host to `/platform`; `null` when the
+ * path belongs to the center portal or is not under `/admin`.
+ */
+export function resolveFormerConsolePath(pathname: string): string | null {
+	const target = resolveFormerAdminPath(pathname);
+	const segment = pathname.split("/")[2] ?? "";
+	return target !== null &&
+		Object.hasOwn(FORMER_CONSOLE_ROUTE_OWNERS, segment) &&
+		FORMER_CONSOLE_ROUTE_OWNERS[segment] === "platform"
+		? target
+		: null;
+}
+
 const STATIC_ASSET_PREFIXES = [
 	"/assets/",
-	"/teacher/assets/",
+	`${TEACHER_PREFIX}/assets/`,
+	`${CENTER_PREFIX}/assets/`,
 	"/student/assets/",
-	"/admin/assets/",
+	`${PLATFORM_PREFIX}/assets/`,
 ] as const;
 
 const STATIC_ASSET_EXT_REGEX =
@@ -179,7 +262,7 @@ export function isHashedBuildAssetPath(pathname: string): boolean {
 }
 
 /**
- * Checks whether a sub-path (with `/teacher` stripped) is a valid teacher SPA route.
+ * Checks whether a sub-path (with the mount prefix stripped) is a route of `apps/web`.
  */
 export function isValidTeacherSubRoute(subPath: string): boolean {
 	if (isDotFilePath(subPath)) {
@@ -192,6 +275,13 @@ export function isValidTeacherSubRoute(subPath: string): boolean {
 	}
 
 	return matchesDynamicPrefix(normalized, VALID_TEACHER_DYNAMIC_PREFIXES);
+}
+
+/**
+ * The invitation page is never stored by a cache and never sent as a referrer.
+ */
+export function isStaffInvitationPath(pathname: string): boolean {
+	return normalizeRoutePath(pathname) === STAFF_INVITATION_ROUTE;
 }
 
 /**

@@ -33,7 +33,7 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 function ReportsRoute() {
-	const { data } = useData();
+	const { data, studentById } = useData();
 	const [modalOpen, setModalOpen] = useState(false);
 	// Issue #172: Ứng dụng hiện chưa có kênh Zalo OA kết nối.
 	// When unconnected, the CTA / claim "Gửi qua Zalo OA" is hidden to prevent
@@ -44,7 +44,7 @@ function ReportsRoute() {
 	const sendLog = data.reports
 		.filter((r) => r.status === "sent" || r.status === "read")
 		.map((r) => {
-			const s = data.students.find((st) => st.id === r.sid);
+			const s = studentById(r.sid);
 			return {
 				id: r.id,
 				date: r.sent,
@@ -123,7 +123,7 @@ function ReportsRoute() {
 							"Phụ huynh xem",
 						]}
 						rows={data.reports.map((r) => {
-							const s = data.students.find((st) => st.id === r.sid);
+							const s = studentById(r.sid);
 							return {
 								cells: [
 									<div key="s" className="flex items-center gap-2">

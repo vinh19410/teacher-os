@@ -18,19 +18,56 @@ export function resolveUserRole(role: string | null | undefined): AppRole {
 	return "teacher";
 }
 
+/** App giáo viên và khu chủ trung tâm: hai khu cùng dành cho `user.role = teacher`. */
+export const TEACHER_PORTAL_PATH = "/teacher";
+export const CENTER_PORTAL_PATH = "/admin";
+
 export const ROLE_HOME_PATH: Record<AppRole, string> = {
-	teacher: "/teacher",
+	teacher: TEACHER_PORTAL_PATH,
 	student: "/student",
-	admin: "/admin",
+	admin: "/platform",
 };
 
 export function roleHomePath(role: string | null | undefined): string {
 	return ROLE_HOME_PATH[resolveUserRole(role)];
 }
 
-export function isPathForRole(pathname: string, role: AppRole): boolean {
-	const prefix = ROLE_HOME_PATH[role];
+function isUnderPrefix(pathname: string, prefix: string): boolean {
 	return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+/** Đoạn đầu của các trang mà cổng quản trị từng có dưới `/admin`. */
+export const FORMER_CONSOLE_SEGMENTS: readonly string[] = [
+	"",
+	"centers",
+	"feedback",
+	"library",
+	"maintenance",
+	"teacher-ui",
+	"zoom",
+];
+
+/**
+ * `/admin` là khu chủ trung tâm của tài khoản `teacher`; khu đó tự xét tiếp theo
+ * `membership.role`. Với mọi vai trò khác, đây là địa chỉ trước đây của cổng
+ * quản trị (bookmark, `returnUrl` lưu từ trước): trang cổng quản trị còn có thì
+ * giữ đường dẫn, trang chỉ có ở khu trung tâm (`/admin` tự mở `/dashboard`) thì
+ * về trang đầu.
+ */
+function toCurrentPortalPath(pathname: string, role: AppRole): string {
+	if (role === "teacher" || !isUnderPrefix(pathname, CENTER_PORTAL_PATH)) {
+		return pathname;
+	}
+	return FORMER_CONSOLE_SEGMENTS.includes(pathname.split("/")[2] ?? "")
+		? `${ROLE_HOME_PATH.admin}${pathname.slice(CENTER_PORTAL_PATH.length)}`
+		: ROLE_HOME_PATH.admin;
+}
+
+export function isPathForRole(pathname: string, role: AppRole): boolean {
+	return (
+		isUnderPrefix(pathname, ROLE_HOME_PATH[role]) ||
+		(role === "teacher" && isUnderPrefix(pathname, CENTER_PORTAL_PATH))
+	);
 }
 
 const REDIRECT_SCHEME_PREFIX_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
@@ -128,16 +165,17 @@ export function resolvePostAuthRedirectWithNotice(
 		return { target: fallback, deniedArea: null };
 	}
 
-	if (isPathForRole(parsed.pathname, resolvedRole)) {
+	const pathname = toCurrentPortalPath(parsed.pathname, resolvedRole);
+	if (isPathForRole(pathname, resolvedRole)) {
 		return {
-			target: `${parsed.pathname}${parsed.search}${parsed.hash}`,
+			target: `${pathname}${parsed.search}${parsed.hash}`,
 			deniedArea: null,
 		};
 	}
 
 	const deniedArea =
 		PORTAL_ROLES.find(
-			(area) => area !== resolvedRole && isPathForRole(parsed.pathname, area),
+			(area) => area !== resolvedRole && isPathForRole(pathname, area),
 		) ?? null;
 	return { target: fallback, deniedArea };
 }
@@ -314,6 +352,22 @@ export const CLASS_SCOPED_ROLE = "class_teacher";
 
 export function isClassScopedRole(role: string | null | undefined): boolean {
 	return role === CLASS_SCOPED_ROLE;
+}
+
+/**
+ * Vai trò được trao qua lời mời của một trung tâm. Người giữ vai trò này trong
+ * một trung tâm đang hoạt động vào được app giáo viên mà không cần nằm trong
+ * `TEACHER_EMAILS`.
+ */
+export const CENTER_STAFF_ROLES = ["owner", CLASS_SCOPED_ROLE] as const;
+
+const CENTER_STAFF_ROLE_MAP: Record<string, true> = {
+	owner: true,
+	class_teacher: true,
+};
+
+export function isCenterStaffRole(role: string | null | undefined): boolean {
+	return typeof role === "string" && CENTER_STAFF_ROLE_MAP[role] === true;
 }
 
 /**

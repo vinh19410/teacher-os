@@ -4,6 +4,7 @@ import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import { createDb } from "@teacher-os/db";
 import { env } from "@teacher-os/env/server";
 import { buildApp, type Db, type MediaStore, type RecordingStore } from "./app";
+import { admitWrites } from "./lib/access/admitted-d1";
 import { createAiProviders } from "./lib/ai-gate";
 import { createCommentSuggester } from "./lib/comment-suggestion/openai-suggester";
 import type { CommentSuggester } from "./lib/comment-suggestion/suggester";
@@ -112,7 +113,7 @@ const getMailer = (): Mailer => {
 // on `/sign-in/*` and `/sign-up/*`.
 const getAuth = (): Auth => {
 	if (!db) {
-		db = createDb() as unknown as Db;
+		db = createDb(admitWrites(env.DB)) as unknown as Db;
 	}
 	if (!auth) {
 		const mailer = getMailer();
@@ -170,7 +171,7 @@ const appOrigin = appendPathPrefix(
 const assumeEmailVerified = env.AUTH_ASSUME_EMAIL_VERIFIED === "true";
 
 const app = buildApp({
-	getDb: () => (db ??= createDb() as unknown as Db),
+	getDb: () => (db ??= createDb(admitWrites(env.DB)) as unknown as Db),
 	corsOrigin: parseCORSOrigins(env.CORS_ORIGIN),
 	getSessionUser: (headers) =>
 		getSessionUser(getAuth(), headers, assumeEmailVerified),
@@ -244,8 +245,15 @@ const app = buildApp({
 	// Cổng admin — allowlist email + origin console cho CSRF (fail-closed theo exact origin).
 	adminEmails: parseCORSOrigins(env.ADMIN_EMAILS),
 	teacherEmails: parseCORSOrigins(env.TEACHER_EMAILS ?? ""),
+	// Rỗng ⇒ bảo trì chặn tất cả; không ghi giá trị này ra log.
+	maintenanceTesterEmails: parseCORSOrigins(
+		env.MAINTENANCE_TESTER_EMAILS ?? "",
+	),
 	assumeEmailVerified,
 	adminOrigins: parseCORSOrigins(env.ADMIN_ORIGINS || env.CORS_ORIGIN),
+	// Hạ tầng chỉ đặt tiền tố cookie cho stage nằm cạnh production (staging);
+	// production và local để rỗng, nên route thử này không mở ở đó.
+	batchProbeEnabled: Boolean(env.BETTER_AUTH_COOKIE_PREFIX),
 	// Thiếu SEPAY_WEBHOOK_SECRET (#320) → undefined → route ngân hàng
 	// trả 503 SEPAY_DISABLED; local/dev không cần cấu hình gì.
 	getSepay: () => {
@@ -294,7 +302,7 @@ export default {
 		ctx: { waitUntil: (promise: Promise<unknown>) => void },
 	) {
 		if (!db) {
-			db = createDb() as unknown as Db;
+			db = createDb(admitWrites(env.DB)) as unknown as Db;
 		}
 		ctx.waitUntil(
 			dispatchScheduledCron(controller, {

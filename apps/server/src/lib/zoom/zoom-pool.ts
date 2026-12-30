@@ -196,7 +196,7 @@ export async function assertZoomConfiguredForCreate(
 		if (!hasEnabled) {
 			throw new ZoomIntegrationError(
 				ZOOM_ERROR_CODES.NOT_CONFIGURED,
-				"Tất cả tài khoản Zoom trong pool đang tạm tắt. Hãy bật ít nhất một tài khoản tại /admin/zoom.",
+				"Tất cả tài khoản Zoom trong pool đang tạm tắt. Hãy bật ít nhất một tài khoản tại /platform/zoom.",
 				503,
 			);
 		}
@@ -281,7 +281,7 @@ export async function createMeetingWithPool(
 	if (enabledAccounts.length === 0) {
 		throw new ZoomIntegrationError(
 			ZOOM_ERROR_CODES.NOT_CONFIGURED,
-			"Tất cả tài khoản Zoom trong pool đang tạm tắt. Hãy bật ít nhất một tài khoản tại /admin/zoom.",
+			"Tất cả tài khoản Zoom trong pool đang tạm tắt. Hãy bật ít nhất một tài khoản tại /platform/zoom.",
 			503,
 		);
 	}
@@ -366,7 +366,7 @@ export async function createMeetingWithPool(
 	if (candidates.length === 0 && coolingDailyCount > 0) {
 		throw new ZoomIntegrationError(
 			ZOOM_ERROR_CODES.RATE_LIMITED,
-			"Tất cả tài khoản Zoom trong pool đã chạm hạn mức ngày. Vui lòng thử lại sau 00:00 UTC hoặc thêm tài khoản mới tại /admin/zoom.",
+			"Tất cả tài khoản Zoom trong pool đã chạm hạn mức ngày. Vui lòng thử lại sau 00:00 UTC hoặc thêm tài khoản mới tại /platform/zoom.",
 			429,
 		);
 	}
@@ -404,7 +404,7 @@ export async function createMeetingWithPool(
 			const overlapCount = overlapOf(acc);
 			const warning =
 				overlapCount > 0
-					? `Tất cả tài khoản Zoom Pro đang bật đều trùng khung giờ này (tài khoản "${acc.label}" đã có ${overlapCount} buổi khác giao giờ ±15 phút). Cân nhắc đổi giờ hoặc thêm tài khoản Zoom Pro tại /admin/zoom.`
+					? `Tất cả tài khoản Zoom Pro đang bật đều trùng khung giờ này (tài khoản "${acc.label}" đã có ${overlapCount} buổi khác giao giờ ±15 phút). Cân nhắc đổi giờ hoặc thêm tài khoản Zoom Pro tại /platform/zoom.`
 					: null;
 
 			return {

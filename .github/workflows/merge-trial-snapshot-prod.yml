@@ -1,0 +1,106 @@
+# Chụp toàn bộ D1 production ở ba thời điểm của một lần gộp thử, rồi so với nhau.
+#
+# Ràng buộc an toàn (test gate: scripts/ci-workflow.test.mjs):
+# - Chỉ workflow_dispatch. Chỉ đọc cơ sở dữ liệu: script từ chối mọi câu không phải SELECT.
+# - Repo công khai: artifact được mã hóa bằng khóa suy từ BETTER_AUTH_SECRET, log chỉ
+#   có tổng số và tên bảng, cột của phần chưa giải thích. Báo cáo có mã dòng thì tải về
+#   và đọc ở máy cá nhân bằng `--mode reveal`.
+# - Chụp dùng chung concurrency group với deploy để không có bản deploy nào chạy giữa
+#   chừng; đang deploy thì lượt chụp phải chờ. GitHub chỉ giữ một lượt chờ mỗi nhóm:
+#   gọi thêm lượt nữa là hủy lượt đang chờ. So sánh không chạm D1 nên có nhóm riêng.
+name: Merge Trial Snapshot Prod
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "snapshot: chụp mọi bảng, không ghi gì; compare: so các bản đã chụp"
+        type: choice
+        options:
+          - snapshot
+          - compare
+        default: snapshot
+        required: true
+      label:
+        description: "Chỉ cho snapshot. before: trước khi gộp; merged: sau khi gộp xong; undone: sau khi hoàn tác xong"
+        type: choice
+        options:
+          - before
+          - merged
+          - undone
+        default: before
+        required: true
+      before_run:
+        description: "Chỉ cho compare: mã lượt chạy đã chụp before"
+        type: string
+        default: ""
+      merged_run:
+        description: "Chỉ cho compare: mã lượt chạy đã chụp merged (được bỏ trống nếu có undone)"
+        type: string
+        default: ""
+      undone_run:
+        description: "Chỉ cho compare: mã lượt chạy đã chụp undone (được bỏ trống nếu có merged)"
+        type: string
+        default: ""
+      ignore:
+        description: "Chỉ cho compare: các luật bỏ qua, cách nhau bằng dấu cách, ví dụ: lead+ notif+. Ai cũng đọc được ô này, đừng ghi mã dòng"
+        type: string
+        default: ""
+
+concurrency:
+  group: ${{ inputs.mode == 'snapshot' && 'deploy-production' || 'merge-trial-compare-production' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-workspace
+
+      - name: Take the snapshot
+        if: ${{ inputs.mode == 'snapshot' }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          LABEL: ${{ inputs.label }}
+        run: pnpm --filter @teacher-os/auth exec tsx ../../apps/server/scripts/merge-trial-snapshot.ts --stage prod --mode snapshot --label="$LABEL" --files="$RUNNER_TEMP/merge-trial"
+      - name: Upload the encrypted snapshot
+        if: ${{ inputs.mode == 'snapshot' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: merge-trial-prod-${{ inputs.label }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/merge-trial/${{ inputs.label }}.sealed
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Download the snapshots
+        if: ${{ inputs.mode == 'compare' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_RUN: ${{ inputs.before_run }}
+          MERGED_RUN: ${{ inputs.merged_run }}
+          UNDONE_RUN: ${{ inputs.undone_run }}
+        run: bash scripts/download-merge-trial.sh prod "$RUNNER_TEMP/merge-trial"
+      - name: Compare the snapshots
+        id: compare
+        if: ${{ inputs.mode == 'compare' }}
+        env:
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          IGNORE_RULES: ${{ inputs.ignore }}
+        run: pnpm --filter @teacher-os/auth exec tsx ../../apps/server/scripts/merge-trial-snapshot.ts --stage prod --mode compare --files="$RUNNER_TEMP/merge-trial" --ignore="$IGNORE_RULES"
+      - name: Upload the encrypted report
+        if: ${{ !cancelled() && (steps.compare.outcome == 'success' || steps.compare.outcome == 'failure') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: merge-trial-prod-report-${{ github.run_id }}
+          path: ${{ runner.temp }}/merge-trial/report.sealed
+          if-no-files-found: warn
+          retention-days: 7

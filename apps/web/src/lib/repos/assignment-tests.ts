@@ -68,6 +68,29 @@ export function partsSetPayload(
 		});
 }
 
+/** Đề của từng part: mã đã gửi lên và mã máy chủ thật sự gắn vào. */
+export interface SavedTestParts {
+	sent: Record<string, string>;
+	attached: Record<string, string>;
+}
+
+/**
+ * Đề riêng của đồng nghiệp được gắn bằng một bản sao, nên mã trong bộ đề có thể
+ * khác mã đã chọn. `null` khi máy chủ không trả danh sách khớp từng part đã gửi.
+ */
+export function savedTestParts(
+	sent: AssignmentTestPartsSet,
+	promptIds: readonly string[] | undefined,
+): SavedTestParts | null {
+	if (promptIds?.length !== sent.length) return null;
+	return {
+		sent: Object.fromEntries(sent.map((item) => [item.part, item.promptId])),
+		attached: Object.fromEntries(
+			sent.map((item, index) => [item.part, promptIds[index] ?? item.promptId]),
+		),
+	};
+}
+
 /** Distinct collection names cho datalist header form (bỏ trống, giữ thứ tự xuất hiện). */
 export function collectionOptions(tests: KernelAssignmentTestRow[]): string[] {
 	const seen = new Set<string>();

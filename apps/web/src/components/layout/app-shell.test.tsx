@@ -48,9 +48,21 @@ vi.mock("@/lib/auth-client", () => ({
 	getServerUrl: (base?: string) => base ?? "http://localhost:8000",
 }));
 
+const build = vi.hoisted(() => ({ portal: "teacher" as "teacher" | "center" }));
+vi.mock("@/lib/portal", async (original) => {
+	const actual = await original<typeof import("@/lib/portal")>();
+	return {
+		...actual,
+		get PORTAL() {
+			return build.portal;
+		},
+	};
+});
+
 import { AppShell } from "./app-shell";
 
 afterEach(() => {
+	build.portal = "teacher";
 	cleanup();
 	window.localStorage.clear();
 	vi.unstubAllGlobals();
@@ -390,6 +402,23 @@ describe("Web AppShell v2", () => {
 		expect(breadcrumb.textContent).toContain("Hồ sơ");
 	});
 
+	it.each(["classic", "simple"] as const)(
+		"uses the center's name as the brand in the %s interface",
+		async (uiMode) => {
+			renderWebShell("/_auth/students", "/students", {
+				role: "owner",
+				canAccessFinance: true,
+				uiMode,
+				centerName: "Trung tâm Thử Nghiệm",
+			});
+			const breadcrumb = await screen.findByRole("navigation", {
+				name: "Breadcrumb",
+			});
+			expect(breadcrumb.textContent).toContain("Trung tâm Thử Nghiệm");
+			expect(screen.queryByText("Cô Mỹ Dạy Tiếng Anh")).toBeNull();
+		},
+	);
+
 	it("keeps the v1 e2e hooks in the sidebar footer", async () => {
 		renderWebShell("/_auth/profile", "/profile");
 		const email = await screen.findByTestId("sidebar-user-email");
@@ -583,7 +612,7 @@ describe("Web AppShell — giao diện gọn", () => {
 		expect(navLinks(nav)).not.toContain("Hồ sơ");
 	});
 
-	it("hides the management group from a class teacher", async () => {
+	it("gives a class teacher the teaching content instead of the management group", async () => {
 		renderWebShell("/_auth/dashboard", "/dashboard", {
 			role: "class_teacher",
 			canAccessFinance: false,
@@ -591,7 +620,11 @@ describe("Web AppShell — giao diện gọn", () => {
 		});
 		const nav = await mainNav();
 		expect(navLinks(nav)).toEqual(PRIMARY_LABELS);
-		expect(within(nav).queryByRole("button")).toBeNull();
+		expect(
+			within(nav)
+				.getAllByRole("button")
+				.map((el) => el.textContent),
+		).toEqual(["Học liệu"]);
 	});
 
 	it("keeps a class teacher out of center-only pages before they mount", async () => {
@@ -777,5 +810,51 @@ describe("Web AppShell — giao diện gọn", () => {
 		expect(crumbText()).toBe("Cô Mỹ Dạy Tiếng AnhChấm bài");
 		expect(screen.getByRole("link", { name: "Hồ sơ cá nhân" })).toBeTruthy();
 		expect(screen.getByRole("button", { name: "Đăng xuất" })).toBeTruthy();
+	});
+});
+
+describe("Khung của khu chủ trung tâm", () => {
+	it("shows the center menu, crumbs and account menu whatever the account's teacher UI mode", async () => {
+		build.portal = "center";
+		renderWebShell("/_auth/debts/", "/debts", {
+			role: "owner",
+			canAccessFinance: true,
+			uiMode: "classic",
+			centerName: "Trung tâm Một",
+			portal: "center",
+		});
+		const nav = await screen.findByRole("navigation", {
+			name: "Điều hướng chính",
+		});
+		for (const group of ["Tuyển sinh", "Học phí", "Học liệu", "Tin nhắn"]) {
+			expect(within(nav).getByText(group)).toBeTruthy();
+		}
+		expect(within(nav).queryByRole("link", { name: "Hồ sơ" })).toBeNull();
+		expect(
+			within(nav)
+				.getByRole("link", { name: "Công nợ" })
+				.getAttribute("aria-current"),
+		).toBe("page");
+		expect(
+			screen.getByRole("navigation", { name: "Breadcrumb" }).textContent,
+		).toBe("Trung tâm MộtHọc phíCông nợ");
+		expect(document.title).toBe("Trung tâm Một · Khu chủ trung tâm");
+		fireEvent.click(screen.getByRole("button", { name: "Tài khoản" }));
+		expect(screen.getByRole("menuitem", { name: "Hồ sơ" })).toBeTruthy();
+
+		// jsdom không có ResizeObserver mà bảng ⌘K cần khi mở.
+		vi.stubGlobal(
+			"ResizeObserver",
+			class {
+				observe() {}
+				unobserve() {}
+				disconnect() {}
+			},
+		);
+		Element.prototype.scrollIntoView ??= () => {};
+		fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+		const palette = await screen.findByRole("dialog");
+		expect(within(palette).getByText("Nhật ký gửi tin")).toBeTruthy();
+		expect(within(palette).getByText("Lịch dạy")).toBeTruthy();
 	});
 });

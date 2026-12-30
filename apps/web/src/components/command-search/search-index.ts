@@ -1,5 +1,6 @@
 import type { TeacherUiMode } from "@teacher-os/api/contracts";
 import type { LucideIcon } from "lucide-react";
+import { CENTER_SEARCH_NAV } from "@/components/layout/center-nav";
 import { teacherNavForViewer } from "@/components/layout/sidebar";
 import { simpleTeacherSearchNav } from "@/components/layout/teacher-nav-simple";
 import {
@@ -16,6 +17,7 @@ import type {
 } from "@/lib/mock-data";
 import { fmtVND } from "@/lib/mock-data";
 import { normalizeVi } from "@/lib/normalize-vi";
+import { PORTAL } from "@/lib/portal";
 
 /**
  * Chỉ mục tìm kiếm cho command palette ⌘K (phase 8) — thay search của topbar
@@ -130,11 +132,17 @@ function studentItems(data: MockData): SearchItem[] {
 	}));
 }
 
+/** Bài và hóa đơn cũ của học viên đã sang nơi khác vẫn tìm được theo tên. */
+const namedStudents = (data: MockData): Student[] => [
+	...data.students,
+	...(data.historyStudents ?? []),
+];
+
 function assignmentItems(data: MockData): SearchItem[] {
 	// Bảng tra tên học viên theo id — Record dựng 1 lần mỗi lần build
 	// (rule ts-set-map: khóa string, chỉ đọc, không xóa phần tử runtime).
 	const namesById: Record<string, string> = Object.fromEntries(
-		data.students.map((s) => [s.id, s.name] as const),
+		namedStudents(data).map((s) => [s.id, s.name] as const),
 	);
 	return data.assignments.map((a: Assignment) => {
 		const studentName = a.sid ? namesById[a.sid] : undefined;
@@ -151,7 +159,7 @@ function assignmentItems(data: MockData): SearchItem[] {
 
 function invoiceItems(data: MockData): SearchItem[] {
 	const namesById: Record<string, string> = Object.fromEntries(
-		data.students.map((s) => [s.id, s.name] as const),
+		namedStudents(data).map((s) => [s.id, s.name] as const),
 	);
 	return data.invoices.map((i: Invoice) => {
 		const studentName = i.sid ? namesById[i.sid] : undefined;
@@ -175,9 +183,11 @@ function navItems(
 	uiMode: TeacherUiMode,
 ): SearchItem[] {
 	const nav =
-		uiMode === "simple"
-			? simpleTeacherSearchNav(viewer)
-			: teacherNavForViewer(viewer?.canAccessFinance ?? true);
+		PORTAL === "center"
+			? CENTER_SEARCH_NAV
+			: uiMode === "simple"
+				? simpleTeacherSearchNav(viewer)
+				: teacherNavForViewer(viewer?.canAccessFinance ?? true);
 	return nav.flatMap((group) =>
 		group.items
 			.filter((item) => item.enabled !== false)

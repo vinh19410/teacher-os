@@ -34,6 +34,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
+import { studyPackSourceLabel } from "@/lib/content-ownership";
 import { initialsFromName } from "@/lib/initials";
 import {
 	assignStudyPackToClass,
@@ -711,7 +712,7 @@ export function ClassStudyPackSection({
 									<option key={p.id} value={p.id}>
 										{p.level ? `[${p.level}] ` : ""}
 										{p.title} ({p.dayCount} ngày · {p.itemCount} bài ·{" "}
-										{p.scope === "system" ? "Hệ thống" : "Trung tâm"})
+										{studyPackSourceLabel(p)})
 									</option>
 								))
 							)}

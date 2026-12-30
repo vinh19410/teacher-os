@@ -1,5 +1,8 @@
 import {
 	assignStudyPackSchema,
+	CLASS_SCOPE_FORBIDDEN_CODE,
+	type ContentOwnership,
+	type StudyPackDetailView,
 	studyPackCreateSchema,
 	studyPackUpdateSchema,
 } from "@teacher-os/api/contracts";
@@ -11,16 +14,33 @@ import {
 	studyPack,
 	studyPackItem,
 } from "@teacher-os/db/schema/study-pack";
-import { and, asc, desc, eq, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, or, type SQL, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../app";
 import {
+	canReadStudyPackSql,
+	classScopeOf,
+	hasUnreadablePrompt,
+	isBankStudyPackSql,
+	unreadablePromptIds,
+} from "../lib/access/class-scope";
+import {
+	buildContentOwnersQuery,
+	contentOwnerInserts,
+	deletedContentOwnerCleanup,
+	newContentOwner,
+	toContentOwnership,
+} from "../lib/access/content-ownership";
+import {
 	failureBody,
 	findPrivatePrompts,
+	hasPrivatePromptSql,
 	type PrivatePromptsFailure,
+	planPrivatePromptCopies,
 	privatePromptsFailure,
+	promptCopyInserts,
 } from "../lib/access/private-prompts";
 import type { MediaStore } from "../lib/media-store";
 import {
@@ -42,6 +62,21 @@ import {
 	type StudyPackItemSourceRef,
 	validateStudyPackItems,
 } from "../lib/study-pack-clone";
+
+const promptIdsOf = (
+	items: readonly Pick<StudyPackItemSourceRef, "sourceKind" | "sourceId">[],
+): string[] =>
+	items.flatMap((item) =>
+		item.sourceKind === "org_prompt" ? [item.sourceId] : [],
+	);
+
+function withOwnership<T extends { id: string }>(
+	pack: T,
+	ownershipById: ReadonlyMap<string, ContentOwnership>,
+): T & { ownership?: ContentOwnership } {
+	const ownership = ownershipById.get(pack.id);
+	return ownership ? { ...pack, ownership } : pack;
+}
 
 type Env = { Variables: { kernelCtx: KernelCtx } };
 type StudyPackContext = Context<Env>;
@@ -90,20 +125,94 @@ export function studyPackRoutes(deps: {
 		return { ok: true, data: parsed.data };
 	}
 
-	/** Self Study Plan là nội dung chung nên không nhận đề riêng. */
+	/** Self Study Plan của kho chung không nhận đề riêng. */
 	async function findPrivatePackPrompts(
 		db: Db,
 		orgId: string,
-		items: readonly StudyPackItemSourceRef[],
+		promptIds: readonly string[],
+		when?: SQL,
 	): Promise<PrivatePromptsFailure | null> {
-		const found = await findPrivatePrompts(
-			db,
-			orgId,
-			items.flatMap((item) =>
-				item.sourceKind === "org_prompt" ? [item.sourceId] : [],
-			),
-		);
+		const found = await findPrivatePrompts(db, orgId, promptIds, when);
 		return found.length > 0 ? privatePromptsFailure(found) : null;
+	}
+
+	/** Thông tin sở hữu của các bộ đề là nội dung riêng, hoặc từng là. */
+	async function loadPackOwnership(
+		db: Db,
+		ctx: KernelCtx,
+		packIds: readonly string[],
+	): Promise<Map<string, ContentOwnership>> {
+		const viewer = {
+			userId: ctx.userId,
+			scope: classScopeOf(ctx),
+			canEditBank: canPublishGrade(ctx.role),
+		};
+		const rows = await buildContentOwnersQuery(
+			db,
+			ctx.orgId,
+			["study_pack"],
+			viewer.scope,
+		);
+		const wanted = new Set(packIds);
+		return new Map(
+			rows
+				.filter((row) => wanted.has(row.itemId))
+				.map((row) => [row.itemId, toContentOwnership(row, viewer)]),
+		);
+	}
+
+	async function packDetail(
+		db: Db,
+		ctx: KernelCtx,
+		row: typeof studyPack.$inferSelect,
+	): Promise<StudyPackDetailView> {
+		const scope = classScopeOf(ctx);
+		const [pack, ownership] = await Promise.all([
+			loadStudyPackDetailFromRow(
+				db,
+				row,
+				scope ? (ids) => unreadablePromptIds(db, scope, ids) : undefined,
+			),
+			loadPackOwnership(db, ctx, [row.id]),
+		]);
+		return withOwnership(pack, ownership);
+	}
+
+	/**
+	 * Quyền đọc bộ đề không kéo theo quyền đọc đề riêng nằm trong đó: đề có thể là
+	 * của người khác, và quyền đọc đề đi theo lớp nên mất khi rời lớp. Trả `null`
+	 * khi mọi đề đều đọc được.
+	 */
+	async function denyUnreadablePrompts(
+		c: StudyPackContext,
+		db: Db,
+		ctx: KernelCtx,
+		readPromptIds: () => Promise<string[]>,
+	): Promise<Response | null> {
+		const scope = classScopeOf(ctx);
+		if (!scope) return null;
+		const hidden = await unreadablePromptIds(db, scope, await readPromptIds());
+		return hidden.length > 0
+			? c.json({ error: "forbidden", code: CLASS_SCOPE_FORBIDDEN_CODE }, 403)
+			: null;
+	}
+
+	async function packPromptIds(
+		db: Db,
+		packId: string,
+		itemId?: string,
+	): Promise<string[]> {
+		const rows = await db
+			.select({ id: studyPackItem.sourceId })
+			.from(studyPackItem)
+			.where(
+				and(
+					eq(studyPackItem.packId, packId),
+					eq(studyPackItem.sourceKind, "org_prompt"),
+					itemId ? eq(studyPackItem.id, itemId) : undefined,
+				),
+			);
+		return rows.map(({ id }) => id);
 	}
 
 	routes.get("/study-packs", async (c) => {
@@ -112,13 +221,17 @@ export function studyPackRoutes(deps: {
 		if (!canReviewGrade(ctx.role)) return forbidden(c);
 
 		const db = deps.getDb();
+		const scope = classScopeOf(ctx);
 		const rows = await db
 			.select()
 			.from(studyPack)
 			.where(
-				or(
-					eq(studyPack.orgId, ctx.orgId),
-					and(isNull(studyPack.orgId), eq(studyPack.status, "ready")),
+				and(
+					or(
+						eq(studyPack.orgId, ctx.orgId),
+						and(isNull(studyPack.orgId), eq(studyPack.status, "ready")),
+					),
+					scope ? canReadStudyPackSql(scope, studyPack.id) : undefined,
 				),
 			)
 			.orderBy(
@@ -127,8 +240,17 @@ export function studyPackRoutes(deps: {
 				asc(studyPack.id),
 			);
 
-		const packs = await loadStudyPackSummaries(db, rows);
-		return c.json({ packs });
+		const [packs, ownership] = await Promise.all([
+			loadStudyPackSummaries(db, rows),
+			loadPackOwnership(
+				db,
+				ctx,
+				rows.map((row) => row.id),
+			),
+		]);
+		return c.json({
+			packs: packs.map((pack) => withOwnership(pack, ownership)),
+		});
 	});
 
 	routes.get("/study-packs/exercises/:id/audio", async (c) => {
@@ -192,7 +314,7 @@ export function studyPackRoutes(deps: {
 			return c.json({ error: "study pack not found" }, 404);
 		}
 
-		const pack = await loadStudyPackDetailFromRow(db, row);
+		const pack = await packDetail(db, ctx, row);
 		return c.json({ pack });
 	});
 
@@ -209,6 +331,10 @@ export function studyPackRoutes(deps: {
 			return c.json({ error: "study pack not found" }, 404);
 		}
 
+		const denied = await denyUnreadablePrompts(c, db, ctx, () =>
+			packPromptIds(db, packId, itemId),
+		);
+		if (denied) return denied;
 		const item = await loadStudyPackItemDetail(db, packId, itemId);
 		if (!item) {
 			return c.json({ error: "study pack item not found" }, 404);
@@ -229,6 +355,10 @@ export function studyPackRoutes(deps: {
 			return c.json({ error: "study pack not found" }, 404);
 		}
 
+		const denied = await denyUnreadablePrompts(c, db, ctx, () =>
+			packPromptIds(db, packId, itemId),
+		);
+		if (denied) return denied;
 		const resolved = await loadStudyPackItemWithAudio(db, packId, itemId);
 		if (!resolved || (!resolved.audioUrl && !resolved.audioKey)) {
 			return c.json({ error: "audio not found" }, 404);
@@ -258,7 +388,7 @@ export function studyPackRoutes(deps: {
 		const privatePrompts = await findPrivatePackPrompts(
 			db,
 			ctx.orgId,
-			body.data.items,
+			promptIdsOf(body.data.items),
 		);
 		if (privatePrompts) {
 			return c.json(failureBody(privatePrompts), privatePrompts.status);
@@ -290,7 +420,7 @@ export function studyPackRoutes(deps: {
 		if (!created) {
 			return c.json({ error: "study pack creation failed" }, 500);
 		}
-		const pack = await loadStudyPackDetailFromRow(db, created);
+		const pack = await packDetail(db, ctx, created);
 		return c.json({ pack }, 201);
 	});
 
@@ -321,10 +451,13 @@ export function studyPackRoutes(deps: {
 		if (!valid.ok) {
 			return c.json({ error: valid.error }, valid.status);
 		}
+		const promptIds = promptIdsOf(body.data.items);
+		const inBank = isBankStudyPackSql(ctx.orgId, sql`${id}`);
 		const privatePrompts = await findPrivatePackPrompts(
 			db,
 			ctx.orgId,
-			body.data.items,
+			promptIds,
+			inBank,
 		);
 		if (privatePrompts) {
 			return c.json(failureBody(privatePrompts), privatePrompts.status);
@@ -339,6 +472,23 @@ export function studyPackRoutes(deps: {
 			})
 			.from(studyPackItem)
 			.where(eq(studyPackItem.packId, id));
+		// Mục đã có trong bộ đề thì được giữ, kể cả khi người sửa không còn đọc được
+		// đề đó ở nơi khác; mục thêm mới phải là đề họ đọc được.
+		const scope = classScopeOf(ctx);
+		const kept = new Set(promptIdsOf(existingItemRows));
+		if (
+			scope &&
+			(await hasUnreadablePrompt(
+				db,
+				scope,
+				promptIds.filter((promptId) => !kept.has(promptId)),
+			))
+		) {
+			return c.json(
+				{ error: "forbidden", code: CLASS_SCOPE_FORBIDDEN_CODE },
+				403,
+			);
+		}
 		const existingIdByTuple = new Map(
 			existingItemRows.map((row) => [
 				buildPackItemTupleKey(row.dayIndex, row.sourceKind, row.sourceId),
@@ -350,7 +500,9 @@ export function studyPackRoutes(deps: {
 			db
 				.update(studyPack)
 				.set({
-					title: body.data.title,
+					// Bộ đề có thể vừa được chia sẻ vào kho chung: giá trị NULL làm hỏng
+					// cả lô, nên đề riêng không lọt vào kho.
+					title: sql`CASE WHEN ${inBank} AND ${hasPrivatePromptSql(ctx.orgId, promptIds)} THEN NULL ELSE ${body.data.title} END`,
 					description: body.data.description,
 					level: body.data.level,
 					status: body.data.status,
@@ -370,7 +522,18 @@ export function studyPackRoutes(deps: {
 				existingIdByTuple,
 			),
 		];
-		await db.batch(statements);
+		try {
+			await db.batch(statements);
+		} catch (err) {
+			const conflict = await findPrivatePackPrompts(
+				db,
+				ctx.orgId,
+				promptIds,
+				inBank,
+			);
+			if (!conflict) throw err;
+			return c.json(failureBody(conflict), conflict.status);
+		}
 
 		const [updated] = await db
 			.select()
@@ -384,7 +547,7 @@ export function studyPackRoutes(deps: {
 		if (!updated) {
 			return c.json({ error: "study pack not found" }, 404);
 		}
-		const pack = await loadStudyPackDetailFromRow(db, updated);
+		const pack = await packDetail(db, ctx, updated);
 		return c.json({ pack }, 200);
 	});
 
@@ -430,6 +593,7 @@ export function studyPackRoutes(deps: {
 						or(eq(studyPack.orgId, ctx.orgId), isNull(studyPack.orgId)),
 					),
 				),
+			deletedContentOwnerCleanup(db, ctx.orgId, "study_pack", id),
 		]);
 		return c.json({ ok: true }, 200);
 	});
@@ -441,31 +605,43 @@ export function studyPackRoutes(deps: {
 
 		const db = deps.getDb();
 		const sourceId = c.req.param("id");
+		// Giáo viên đứng lớp chép được mọi bộ đề đọc được thành bản riêng của mình;
+		// lần nào cũng là một bản mới.
+		const owner = newContentOwner(ctx);
 		const [sourcePack] = await db
 			.select()
 			.from(studyPack)
 			.where(
 				and(
 					eq(studyPack.id, sourceId),
-					isNull(studyPack.orgId),
-					eq(studyPack.status, "ready"),
+					owner
+						? or(
+								eq(studyPack.orgId, ctx.orgId),
+								and(isNull(studyPack.orgId), eq(studyPack.status, "ready")),
+							)
+						: and(isNull(studyPack.orgId), eq(studyPack.status, "ready")),
 				),
 			);
 		if (!sourcePack) {
 			return c.json({ error: "study pack not found" }, 404);
 		}
 
-		const [existingClone] = await db
-			.select()
-			.from(studyPack)
-			.where(
-				and(
-					eq(studyPack.orgId, ctx.orgId),
-					eq(studyPack.sourcePackId, sourcePack.id),
-				),
-			);
-		if (existingClone) {
-			const pack = await loadStudyPackDetailFromRow(db, existingClone);
+		const [existingClone] = owner
+			? []
+			: await db
+					.select({
+						row: studyPack,
+						inBank: sql<number>`${isBankStudyPackSql(ctx.orgId, studyPack.id)}`,
+					})
+					.from(studyPack)
+					.where(
+						and(
+							eq(studyPack.orgId, ctx.orgId),
+							eq(studyPack.sourcePackId, sourcePack.id),
+						),
+					);
+		if (existingClone && Number(existingClone.inBank) === 1) {
+			const pack = await packDetail(db, ctx, existingClone.row);
 			return c.json({ pack }, 201);
 		}
 
@@ -479,7 +655,28 @@ export function studyPackRoutes(deps: {
 				asc(studyPackItem.id),
 			);
 
+		// Đề riêng của người khác được chép thành đề riêng của người sao chép. Giữ
+		// nguyên mã thì bản sao mở mãi được đề đó sau khi rời lớp, hoặc hỏng khi chủ
+		// đề sửa.
+		const promptIds = promptIdsOf(sourceItems);
+		const denied = await denyUnreadablePrompts(
+			c,
+			db,
+			ctx,
+			async () => promptIds,
+		);
+		if (denied) return denied;
 		const newPackId = crypto.randomUUID();
+		const promptCopies = owner
+			? await planPrivatePromptCopies(
+					db,
+					ctx.orgId,
+					newPackId,
+					owner,
+					promptIds,
+				)
+			: new Map<string, string>();
+
 		const now = new Date();
 		const clonedItemValues: Array<typeof studyPackItem.$inferInsert> =
 			sourceItems.map((item) => ({
@@ -488,7 +685,10 @@ export function studyPackRoutes(deps: {
 				dayIndex: item.dayIndex,
 				position: item.position,
 				sourceKind: item.sourceKind,
-				sourceId: item.sourceId,
+				sourceId:
+					(item.sourceKind === "org_prompt" &&
+						promptCopies.get(item.sourceId)) ||
+					item.sourceId,
 				note: item.note,
 			}));
 
@@ -496,11 +696,17 @@ export function studyPackRoutes(deps: {
 			db.insert(studyPack).values({
 				id: newPackId,
 				orgId: ctx.orgId,
-				title: sourcePack.title,
+				title:
+					sourcePack.orgId === null
+						? sourcePack.title
+						: `${sourcePack.title.slice(0, 190)} (bản sao)`,
 				description: sourcePack.description,
 				level: sourcePack.level,
 				status: sourcePack.status,
-				sourcePackId: sourcePack.id,
+				// Mỗi nơi chỉ một bản sao được ghi nguồn. Bản riêng không giành chỗ đó,
+				// và khi chỗ đã thuộc bản riêng của một giáo viên thì kho chung nhận bản
+				// không ghi nguồn thay vì sửa vào bản của họ.
+				sourcePackId: owner || existingClone ? null : sourcePack.id,
 				createdBy: ctx.userId,
 				createdAt: now,
 				updatedAt: now,
@@ -514,6 +720,12 @@ export function studyPackRoutes(deps: {
 			const chunk = clonedItemValues.slice(i, i + D1_PACK_ITEM_INSERT_CHUNK);
 			statements.push(db.insert(studyPackItem).values(chunk));
 		}
+		statements.push(
+			...contentOwnerInserts(db, ctx.orgId, "study_pack", newPackId, owner),
+			...(owner && promptCopies.size > 0
+				? promptCopyInserts(db, ctx.orgId, owner, promptCopies)
+				: []),
+		);
 		try {
 			await db.batch(statements);
 		} catch (err) {
@@ -527,7 +739,7 @@ export function studyPackRoutes(deps: {
 					),
 				);
 			if (racedClone) {
-				const pack = await loadStudyPackDetailFromRow(db, racedClone);
+				const pack = await packDetail(db, ctx, racedClone);
 				return c.json({ pack }, 201);
 			}
 			throw err;
@@ -540,7 +752,7 @@ export function studyPackRoutes(deps: {
 		if (!created) {
 			return c.json({ error: "study pack clone failed" }, 500);
 		}
-		const pack = await loadStudyPackDetailFromRow(db, created);
+		const pack = await packDetail(db, ctx, created);
 		return c.json({ pack }, 201);
 	});
 
@@ -593,6 +805,10 @@ export function studyPackRoutes(deps: {
 
 		const db = deps.getDb();
 		const classId = c.req.param("classId");
+		const denied = await denyUnreadablePrompts(c, db, ctx, () =>
+			packPromptIds(db, body.data.packId),
+		);
+		if (denied) return denied;
 		const result = await assignStudyPackToClass(db, {
 			orgId: ctx.orgId,
 			classId,

@@ -10,10 +10,10 @@ import { ChipFilter } from "@/components/ui/chip-filter";
 import { DataTable } from "@/components/ui/data-table";
 import { PageHead } from "@/components/ui/page-head";
 import { Tag } from "@/components/ui/tag";
-
 import { useIsClassScoped } from "@/lib/class-scope";
 import { useData } from "@/lib/data-store";
 import { classMeta } from "@/lib/mock-data";
+import { PORTAL } from "@/lib/portal";
 import { classesByStudent } from "@/lib/repos/enrollments";
 import { useStudents } from "@/lib/repos/use-students";
 import {
@@ -91,7 +91,9 @@ function StudentsRoute() {
 					<p className="mx-auto mt-2 max-w-md text-muted-foreground text-sm">
 						{isClassScoped
 							? "Học viên hiện ở đây sau khi chủ trung tâm phân công lớp cho bạn và xếp học viên vào lớp."
-							: "Thêm học viên thủ công để quản lý lớp học, học phí, bài tập ngay lập tức, hoặc học viên tự đăng ký trên student portal sẽ tự động xuất hiện tại đây."}
+							: PORTAL === "center"
+								? "Thêm học viên để xếp lớp, ghi học phí và giao bài tập."
+								: "Thêm học viên thủ công để quản lý lớp học, học phí, bài tập ngay lập tức, hoặc học viên tự đăng ký trên student portal sẽ tự động xuất hiện tại đây."}
 					</p>
 					{!isClassScoped && (
 						<div className="mt-4 flex justify-center">

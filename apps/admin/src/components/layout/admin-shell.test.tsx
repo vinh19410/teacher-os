@@ -13,15 +13,18 @@ let mockAdmin: { id: string; name: string; email: string } = {
 
 vi.mock("@tanstack/react-router", () => ({
 	useRouteContext: () => ({ admin: mockAdmin }),
+	useMatchRoute: () => () => false,
 	Outlet: () => <div data-testid="outlet-stub" />,
 	Link: ({
 		to,
 		activeProps,
+		activeOptions: _activeOptions,
 		children,
 		...rest
 	}: {
 		to: string;
 		activeProps?: Record<string, unknown>;
+		activeOptions?: unknown;
 		children?: ReactNode;
 		className?: string;
 	}) => (

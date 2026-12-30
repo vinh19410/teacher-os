@@ -18,8 +18,16 @@ export function AddModuleModal({
 }) {
 	const [title, setTitle] = useState("");
 	const [description, setDescription] = useState("");
-	const { saving, error, setError, notice, submitBlocked, run, reconcile } =
-		useKernelFormSubmit();
+	const {
+		saving,
+		error,
+		refused,
+		setError,
+		notice,
+		submitBlocked,
+		run,
+		reconcile,
+	} = useKernelFormSubmit();
 	const sy = useTargetSyllabus(target);
 
 	async function submit(e: FormEvent) {
@@ -56,7 +64,7 @@ export function AddModuleModal({
 			title={`Thêm module${sy ? ` — ${sy.name}` : ""}`}
 		>
 			<form noValidate onSubmit={submit}>
-				<Field label="Tên module *" error={error}>
+				<Field label="Tên module *" error={refused ? undefined : error}>
 					<Input
 						value={title}
 						onChange={(e) => setTitle(e.target.value)}
@@ -72,7 +80,7 @@ export function AddModuleModal({
 					/>
 				</Field>
 				<div className="flex flex-col gap-2 empty:hidden">
-					{error && (
+					{refused && (
 						<p role="alert" className="text-danger text-xs">
 							{error}
 						</p>

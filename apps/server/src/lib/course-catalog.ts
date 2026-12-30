@@ -11,6 +11,7 @@ import {
 } from "@teacher-os/db/schema/course-catalog";
 import { and, asc, eq } from "drizzle-orm";
 import type { Db } from "../app";
+import { isMergedAway } from "./org-merge/linked-orgs";
 
 export function toCourseItemDto(
 	row: typeof course.$inferSelect,
@@ -55,7 +56,7 @@ export async function ensureDefaultCourseCatalog(
 		.from(courseCatalogSeed)
 		.where(eq(courseCatalogSeed.orgId, orgId))
 		.limit(1);
-	if (alreadySeeded) return;
+	if (alreadySeeded || (await isMergedAway(db, orgId))) return;
 
 	const [existingCategory] = await db
 		.select({ id: courseCategory.id })

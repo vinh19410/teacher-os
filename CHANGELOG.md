@@ -11,6 +11,49 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-30
+
+### Added
+- **Vào xem khi đang bảo trì (`apps/server`, `packages/ui`, `packages/infra`):** một số tài khoản kiểm tra được chọn trước vẫn mở được cổng giáo viên và học viên để xem khi hệ thống đang bảo trì; mọi thao tác lưu vẫn bị từ chối. Những người khác vẫn thấy trang bảo trì. (#1409)
+
+### CI/Infra
+- **Chụp và so dữ liệu khi gộp thử giáo viên (`merge-trial-snapshot-prod.yml`, `staging-test-accounts.yml`):** chụp toàn bộ cơ sở dữ liệu ở ba thời điểm, chỉ đọc và có mã hóa, rồi báo mọi dòng thiếu hoặc thay đổi chưa giải thích được. Kịch bản gộp thử rồi hoàn tác nằm trong runbook. (#1409)
+
+## 2026-12-29
+
+### Added
+- **Trang thông báo bảo trì (`apps/admin`, `apps/web`, `apps/student`, `apps/lms`, `apps/server`):** super admin bật bảo trì tại `/platform/maintenance` và nhập giờ bắt đầu, giờ dự kiến xong. Giáo viên, chủ trung tâm và học viên thấy trang bảo trì với đúng giờ đó, kể cả khi đang mở sẵn trang, và hệ thống không nhận thay đổi cho tới khi tắt. Trang tự mở lại khi xong, nội dung đang nhập dở vẫn còn. Trang đăng nhập có báo trước. (#1407)
+
+## 2026-12-27
+
+### Added
+- **Khu chủ trung tâm (`apps/web`, `apps/lms`, `apps/admin`, `packages/auth`, `packages/infra`):** chủ trung tâm được quản trị viên bật khu riêng làm việc ở `lms.<domain>/admin` với menu của người điều hành. Trang Tổng quan cho biết hôm nay cần làm gì và các bước bắt đầu cho trung tâm mới. Link cũ dưới `/teacher` tự mở đúng trang tương ứng. Tài khoản giáo viên hiện có và giáo viên đứng lớp vẫn dùng `/teacher` như trước. (#1362)
+- **Trang Giáo viên (`apps/web`, `apps/server`, `packages/api`):** chủ trung tâm xem ai đang đứng lớp nào, còn bao nhiêu bài chờ chấm, rồi gán hoặc gỡ giáo viên. Lớp chủ trung tâm tự dạy thì không cần gán ai. Gỡ người cuối cùng của một lớp thì được nhắc trước; bài đã nộp vẫn ở lớp và chủ trung tâm chấm tiếp được. (#1362)
+- **Tạo lớp trọn gói (`apps/web`):** tạo lớp, gán giáo viên và thêm học viên trong một lần ở khu chủ trung tâm, có đếm số học viên đã thêm và hỏi lại nếu rời trang giữa chừng. Hết phiên đăng nhập giữa chừng thì được báo còn bao nhiêu học viên chưa thêm, và đăng nhập xong về thẳng trang của lớp mới. Bước nào chưa xong thì chỉ làm lại đúng bước đó, lớp đã tạo giữ nguyên. (#1362)
+- **Khảo sát học viên cho từng trung tâm (`apps/web`, `apps/server`, `packages/ui`, `packages/api`):** chủ trung tâm tự soạn biểu mẫu hoặc sao chép biểu mẫu có sẵn của nền tảng, gửi ngay hoặc gửi tự động theo buổi học, và xem câu trả lời của học viên trung tâm mình. (#1362)
+- **Gộp một giáo viên vào trung tâm (`apps/admin`, `apps/server`, `packages/api`, `packages/db`):** ở `/platform/centers/merge`, quản trị viên chuyển lớp, học viên và học liệu từ không gian riêng của một giáo viên sang một trung tâm. Xem trước cho biết cái gì chuyển, cái gì ở lại, việc nào phải xử lý trước và học viên nào đã có hồ sơ ở cả hai nơi để duyệt ghép; hai hồ sơ trùng email mà khác tên được cảnh báo riêng, kèm cách giữ thành hai người. Hộp xác nhận nêu tên từng cặp sẽ ghép. Màn hình luôn kèm email của giáo viên, tìm được giáo viên theo tên hay email khi danh sách dài, và cho biết các hóa đơn sắp chuyển còn nợ bao nhiêu. Trong lúc chuyển, giáo viên chỉ xem được, còn học viên vẫn học bình thường; màn hình đếm giờ chờ, mở lại ở máy nào cũng thấy đúng chỗ đang dở, và người quản trị bấm Hoàn tất thì giáo viên lưu lại được. Nếu trong lúc chờ có người ở trung tâm sửa hoặc xóa dữ liệu vừa chuyển, màn hình liệt kê từng chỗ lệch: chỗ nào được phép thì người quản trị đọc, xem ví dụ để biết hỏi ai, rồi xác nhận từng dòng, chỗ còn lại phải sửa xong mới mở khóa. Bộ đề thư viện mà giáo viên đã thay phần bằng đề của mình vẫn là của riêng giáo viên sau khi gộp; học viên của trung tâm luyện tập với bản sạch của thư viện. (#1362)
+- **Hoàn tác lần gộp (`apps/admin`, `apps/server`):** kiểm tra trước rồi trả lớp, học viên, học liệu, vai trò và tài khoản nhận học phí về như cũ, kể cả bài làm và nhận xét phát sinh sau khi gộp. Còn việc phải xử lý thì màn hình nêu rõ là việc gì, học viên nào và ai làm. Trước khi xác nhận, người quản trị thấy học viên nào rời trung tâm, hóa đơn nào cần gửi mã QR mới và những gì không trở lại như cũ: kết nối ứng dụng AI phải tạo lại, nội dung dùng chung tạo sau khi gộp ở lại trung tâm. Nếu một người khác vừa kiểm tra lại, hộp thoại đang mở yêu cầu đọc kết quả mới trước khi hoàn tác. (#1362)
+- **Mở khóa cho giáo viên khi chưa đối chiếu được (`apps/admin`, `apps/server`):** nếu bước Hoàn tất của lần gộp hay hoàn tác không qua được mà giáo viên cần làm việc, người quản trị ghi lý do rồi mở khóa trước. Lần đó vẫn nằm trong danh sách với nhãn «Chưa đối chiếu», kèm ai mở khóa, lúc nào, lần chạy hỏng gần nhất, những chỗ đã lệch từ trước khi mở khóa và số dòng còn nằm sai nơi. Sau này bấm khóa lại, chờ hết giờ rồi hoàn tất như bình thường. Trong lúc đó giáo viên và trung tâm ấy chưa có lần gộp mới; màn hình xem trước dẫn thẳng tới lần cần đối chiếu. Trước khi hoàn tác cũng có cảnh báo khi trung tâm đã lớn hơn nhiều so với lúc gộp. (#1362)
+- **Sổ công nợ (`apps/web`):** học viên đã sang nơi khác mà còn hóa đơn chưa thu đủ vẫn có một dòng trong sổ, ghi «Không còn học ở đây», để mở hóa đơn và ghi nhận tiền thu. Tổng trong sổ vì vậy khớp với «Còn phải thu». Thu đủ thì dòng đó mất; những người này không được chọn để nhắc học phí, không có nút soạn tin ở trang hóa đơn và không tính vào số học viên. (#1362)
+- **Học liệu riêng của giáo viên đứng lớp (`apps/web`, `apps/server`, `packages/api`, `packages/db`):** Self Study Plan, giáo trình mẫu và bộ từ vựng của giáo viên đứng lớp giờ là của riêng họ, như đề và tài liệu trước đây; đồng nghiệp không thấy. Họ nhân bản nội dung của trung tâm thành bản riêng rồi sửa, và có nhóm menu Học liệu ở `/teacher`. Chủ trung tâm thấy ai soạn nội dung nào và bấm Đưa vào kho chung để mọi giáo viên dùng được, sau một hộp xác nhận vì việc này không rút lại được và người soạn không sửa được nữa; đề hay tài liệu riêng nằm bên trong thì được nhắc đưa vào trước. Tài khoản giáo viên hiện có không thay đổi gì. (#1362)
+
+### Changed
+- **Gắn đề riêng của đồng nghiệp vào bộ đề của mình (`apps/server`, `apps/web`):** bộ đề nhận một bản sao đứng tên người gắn, thay vì dùng thẳng đề gốc. Đồng nghiệp sửa đề gốc sau đó thì bản sao không đổi theo. Trong lúc soạn bộ đề mới, nút Chỉnh sửa của đề đó khóa cho tới khi bộ đề được tạo. (#1362)
+- **Khảo sát ở cổng quản trị nền tảng (`apps/admin`, `apps/server`):** `/platform/feedback` chỉ còn biểu mẫu dùng chung và khảo sát của các tổ chức chưa phải trung tâm; khảo sát của mỗi trung tâm do trung tâm đó quản lý. (#1362)
+- **Lưu dữ liệu khi tài khoản đang được chuyển (`apps/web`):** giáo viên được báo rõ là tạm thời chưa lưu được và nên thử lại sau ít phút. Nội dung đang nhập giữ nguyên trên trang; bản chấm đang soạn tự lưu lại khi chuyển xong. File tải lên quá lâu trong lúc đó cũng được báo như vậy, thay vì mất mà không ai biết. (#1362)
+- **Nút «Đã nhận» khi dữ liệu vừa chuyển chưa đối chiếu xong (`apps/web`, `apps/server`):** nút tạm không dùng được và trang nói rõ lý do; hóa đơn giữ nguyên trạng thái. Tiền đã thu ghi bằng nút «Thu» ở trang Công nợ. (#1362)
+- **Xóa khảo sát ở cổng quản trị nền tảng (`apps/server`, `packages/ui`):** quản trị viên tạm thời chưa xóa được biểu mẫu, quy tắc tự động hay câu hỏi khảo sát của một tổ chức có lần gộp hoặc hoàn tác chưa đối chiếu xong. Trang nói rõ lý do và giữ nguyên những gì đang soạn. (#1362)
+
+### Fixed
+- **Lời báo khi không lưu được giáo trình và Self Study Plan (`apps/web`):** lý do máy chủ từ chối chỉ hiện một lần ở cuối form, không còn lặp lại dưới ô tên. Self Study Plan vừa được đưa vào kho chung trong lúc đang sửa thì được báo đúng như vậy, kèm cách nhân bản để sửa tiếp. (#1362)
+- **Mất part khi mạng lỗi ngay sau khi tạo bộ đề (`apps/web`):** trang sửa có thể mở ra với các part trống dù part đã được lưu, và lần lưu tiếp theo xóa mất chúng. Nay trang khóa việc lưu, nói rõ lý do và có nút Tải lại; tải xong thì hiện đủ part rồi mới sửa được. (#1362)
+- **Giao đề có phần không còn mở được (`apps/web`, `apps/server`):** lời báo nêu tên bộ đề và phần cần thay, thay vì chỉ báo không giao được. (#1362)
+- **Hóa đơn và khảo sát khi dữ liệu của trung tâm đang được chuyển (`apps/server`):** tiền học phí vào đúng lúc đó và câu trả lời khảo sát học viên vừa gửi vẫn được ghi đủ, đúng hóa đơn và đúng trung tâm. (#1362)
+- **Nhân bản Self Study Plan (`apps/server`):** bản sao có luôn các bộ đề riêng nằm bên trong, nên người nhân bản giao được cả bộ. (#1362)
+- **Hộp thoại bật, tắt khu chủ trung tâm (`apps/admin`):** luôn giữ đúng thao tác đã chọn khi dữ liệu được tải lại lúc hộp thoại đang mở. (#1362)
+- **Tạo lớp khi mạng chập chờn (`apps/web`):** nếu chưa rõ lớp đã được tạo hay chưa mà lại có lớp trùng tên nhưng khác lịch, loại lớp hoặc ngày bắt đầu, form cho xem lớp đó và hỏi trước khi tiếp tục. (#1362)
+- **Hộp thoại xác nhận trên màn hình thấp (`packages/ui`):** nội dung dài thì cuộn được, không còn che mất nút bấm. (#1362)
+
 ## 2026-12-26
 
 ### Added
@@ -18,12 +61,17 @@ Quy ước khi cập nhật:
 - **Giao diện gọn cho giáo viên (`apps/web`, `packages/ui`, `apps/server`):** chỉ hiện với tài khoản được quản trị viên bật và với giáo viên đứng lớp. Menu còn 5 mục (Hôm nay, Lịch dạy, Lớp học, Học viên, Bài tập & chấm bài), các mục khác nằm trong nhóm "Quản lý". Trang Hôm nay mở thẳng đúng buổi, phòng Zoom và điểm danh bằng một lần bấm, kèm việc cần làm. Trang lớp còn 4 tab. Bài tập và chấm bài gộp thành một khu, lọc được theo lớp. Mọi đường dẫn cũ vẫn dùng được. (#1362)
 - **Đường dẫn tới một buổi học (`apps/web`):** link buổi học tải lại hoặc chia sẻ được, và có thể mở sẵn hộp điểm danh; dùng được ở cả hai giao diện. (#1362)
 - **Vai trò giáo viên đứng lớp (`apps/server`, `apps/web`, `packages/auth`, `packages/api`, `packages/db`):** chỉ thấy và thao tác trên lớp được phân công. Không thấy số tiền, chỉ thấy nhãn "Đã đóng phí" hoặc "Chưa đóng phí". Bài tự soạn là của riêng lớp cho tới khi trung tâm bấm "Đưa vào kho chung"; đề riêng phải được đưa vào kho trước khi vào bộ đề chung. Chưa ai được gán vai trò này. (#1362)
+- **Trung tâm (`apps/admin`, `apps/server`, `packages/db`, `packages/api`):** trang quản trị có mục "Trung tâm" để tạo, đổi tên và chọn trung tâm nhận học viên mới cùng khách đăng ký từ website. Khi chưa chọn trung tâm nào, việc nhận học viên giữ như trước. (#1362)
+- **Lời mời nhân sự (`apps/admin`, `apps/lms`, `apps/server`, `packages/auth`):** quản trị viên mời chủ trung tâm hoặc giáo viên đứng lớp qua email, gửi lại hoặc thu hồi được. Người được mời đăng nhập bằng đúng email đó rồi bấm nhận; các cách đăng nhập cũ của tài khoản được gỡ, lần sau dùng Google với cùng email hoặc "Quên mật khẩu". (#1362)
+- **Ngưng và khôi phục thành viên (`apps/admin`, `apps/server`, `apps/web`):** quản trị viên ngưng một thành viên kèm lý do và khôi phục khi cần, lớp học và dữ liệu giữ nguyên. Người bị ngưng thấy rõ lý do không vào được. (#1362)
 
 ### Changed
+- **Cổng quản trị chuyển sang địa chỉ `/platform` (`apps/admin`, `apps/lms`, `packages/auth`, `packages/infra`):** trang quản trị nền tảng nay ở `lms.<domain>/platform`. Địa chỉ cũ `/admin` và tên miền `admin.<domain>` tự chuyển sang đúng trang tương ứng, giữ nguyên đường dẫn và bộ lọc. API `/api/admin` không đổi. (#1362)
 - **Tên giáo viên trong app học viên (`apps/student`, `apps/server`):** hiện đủ giáo viên được phân công của lớp. (#1362)
 - **Tạo lại phòng Zoom (`apps/server`):** chủ trung tâm chỉ kết thúc phòng của trung tâm mình. (#1362)
 
 ### Fixed
+- **Kho mẫu tin nhắn của trung tâm mới (`apps/server`):** mở được ngay từ lần đầu. (#1362)
 - **Ghi chú lớp (`apps/web`):** ghi chú đang gõ dở ở một lớp không còn theo sang lớp khác khi chuyển lớp, tránh lưu đè nhầm. (#1362)
 - **Từ điển của học viên (`apps/server`):** không còn tra ra bộ từ của lớp mà học viên không học. (#1362)
 - **Tạo bộ đề mới (`apps/web`):** khi gán phần thi bị từ chối, lý do hiện ra thay vì biến mất. (#1362)

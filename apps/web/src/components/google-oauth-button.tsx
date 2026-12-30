@@ -3,7 +3,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { authClient } from "@/lib/auth-client";
-import { toTeacherReturnUrl, validateReturnUrl } from "@/lib/kernel-load-state";
+import { toPortalReturnUrl, validateReturnUrl } from "@/lib/kernel-load-state";
 
 function GoogleIcon() {
 	return (
@@ -49,7 +49,7 @@ export default function GoogleOAuthButton({
 			// the API worker live on different origins. The return URL is
 			// validated first so a crafted `?returnUrl=` cannot redirect the
 			// OAuth callback to a foreign origin.
-			callbackURL: `${window.location.origin}${toTeacherReturnUrl(validateReturnUrl(returnUrl))}`,
+			callbackURL: `${window.location.origin}${toPortalReturnUrl(validateReturnUrl(returnUrl))}`,
 			// Role-mismatch rejections (plan #260) land back on /login, which
 			// reads the ?error= params and toasts the message. The server stamps
 			// the app into the OAuth state itself; client only forwards rememberMe.

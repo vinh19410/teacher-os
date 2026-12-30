@@ -11,6 +11,7 @@ import {
 	buildTargetVocabDeckProvenance,
 	groupTeacherVocabDecks,
 	isVocabDeckAlreadyInTarget,
+	vocabDeckSourceLabel,
 } from "./vocab-deck-folders";
 
 function GroupCheckbox({
@@ -271,10 +272,7 @@ export function VocabTeacherDecksTab({
 			}
 
 			if (!q) return true;
-			const sourceLabel =
-				deck.classId === null
-					? "Riêng"
-					: `Lớp ${classNameById.get(deck.classId) ?? deck.classId}`;
+			const sourceLabel = vocabDeckSourceLabel(deck, classNameById);
 			return (
 				deck.title.toLowerCase().includes(q) ||
 				(deck.topic?.toLowerCase().includes(q) ?? false) ||
@@ -330,10 +328,7 @@ export function VocabTeacherDecksTab({
 		const alreadyInDestination = alreadyInDestinationSet.has(deck.id);
 		const rowDisabled = disabled || oversized || alreadyInDestination;
 		const checked = selectedDecks.has(deck.id);
-		const sourceLabel =
-			deck.classId === null
-				? "Riêng"
-				: `Lớp ${classNameById.get(deck.classId) ?? deck.classId}`;
+		const sourceLabel = vocabDeckSourceLabel(deck, classNameById);
 		const resolvedGroupName = deck.groupId
 			? (groupNameById.get(deck.groupId) ?? null)
 			: null;

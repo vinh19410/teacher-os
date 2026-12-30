@@ -70,6 +70,24 @@ describe("AddInvoiceModal", () => {
 		).toBeTruthy();
 	});
 
+	it("does not offer a student who moved elsewhere", async () => {
+		startKernelServer({
+			...enrolled(),
+			historyStudents: [{ id: "moved", name: "Học viên Cũ" }],
+			enrollments: [
+				enrollmentRow({ id: "en-0", classId: "cl-1", studentId: "moved" }),
+				enrollmentRow({ id: "en-1", classId: "cl-1", studentId: "st-1" }),
+			],
+		});
+		renderWithKernel(<AddInvoiceModal open onClose={() => {}} />);
+		const dialog = await screen.findByRole("dialog");
+		expect(
+			within(dialog)
+				.getAllByRole("option")
+				.map((option) => option.textContent),
+		).toEqual(["Học viên Một · IELTS Writing"]);
+	});
+
 	it("requires an amount before writing", async () => {
 		const server = startKernelServer(enrolled());
 		renderWithKernel(<AddInvoiceModal open onClose={() => {}} />);

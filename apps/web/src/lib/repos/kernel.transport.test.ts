@@ -166,6 +166,16 @@ describe("GET snapshot transport role reason (plan #260)", () => {
 		expect(isStudentRoleRejected(caught)).toBe(true);
 	});
 
+	test.each([
+		ACCOUNT_ERROR_CODES.STAFF_INVITATION_PENDING,
+		ACCOUNT_ERROR_CODES.MEMBERSHIP_SUSPENDED,
+	])("403 %s swaps the workspace for the blocked view", async (code) => {
+		stubFetchOnce(403, JSON.stringify({ error: code, code }));
+		const caught: unknown = await fetchKernelSnapshot(BASE).catch((e) => e);
+		expect(caught).toMatchObject({ status: 403, reason: code });
+		expect(isStudentRoleRejected(caught)).toBe(true);
+	});
+
 	test("403 body {reason: ...} (legacy shape) still parses", async () => {
 		stubFetchOnce(403, JSON.stringify({ reason: "some-legacy-reason" }));
 		await expect(fetchKernelSnapshot(BASE)).rejects.toMatchObject({

@@ -2,12 +2,21 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import {
+	CENTER_PORTAL_PATH,
+	ROLE_HOME_PATH,
+	TEACHER_PORTAL_PATH,
+} from "@teacher-os/auth/role";
 import { describe, expect, it, vi } from "vitest";
 import {
 	VALID_DYNAMIC_PREFIXES,
 	VALID_EXACT_ROUTES,
 } from "../../web/src/routes-matcher.ts";
 import {
+	CENTER_PREFIX,
+	PLATFORM_PREFIX,
+	resolveFormerConsolePath,
+	TEACHER_PREFIX,
 	VALID_LMS_DYNAMIC_PREFIXES,
 	VALID_TEACHER_DYNAMIC_PREFIXES,
 	VALID_TEACHER_EXACT_ROUTES,
@@ -17,6 +26,7 @@ import worker, { handleLmsRequest, type WorkerEnv } from "./worker.ts";
 const LMS_SHELL = "<!doctype html><title>LMS Gateway</title>";
 const TEACHER_SHELL = "<!doctype html><title>Teacher Portal</title>";
 const STUDENT_SHELL = "<!doctype html><title>Student Portal</title>";
+const CENTER_SHELL = "<!doctype html><title>Center Portal</title>";
 const ADMIN_SHELL = "<!doctype html><title>Admin Console</title>";
 const GAME_HTML = "<!DOCTYPE html><title>Communication English Level 2</title>";
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -59,13 +69,19 @@ function createMockEnv(
 						},
 					});
 				}
+				if (pathname === "/admin/") {
+					return new Response(CENTER_SHELL, {
+						status: 200,
+						headers: { "Content-Type": "text/html; charset=utf-8" },
+					});
+				}
 				if (pathname === "/student/") {
 					return new Response(STUDENT_SHELL, {
 						status: 200,
 						headers: { "Content-Type": "text/html; charset=utf-8" },
 					});
 				}
-				if (pathname === "/admin/") {
+				if (pathname === "/platform/") {
 					return new Response(ADMIN_SHELL, {
 						status: 200,
 						headers: { "Content-Type": "text/html; charset=utf-8" },
@@ -111,7 +127,7 @@ function createMockEnv(
 					pathname === "/assets/app.js" ||
 					pathname === "/teacher/assets/main.js" ||
 					pathname === "/student/assets/chunk.css" ||
-					pathname === "/admin/assets/admin.js" ||
+					pathname === "/platform/assets/admin.js" ||
 					pathname === "/theme-init.js"
 				) {
 					return new Response("/* asset */", {
@@ -143,7 +159,7 @@ describe("apps/lms worker fetch handler", () => {
 			},
 			{
 				from: "https://admin.msmy.io.vn/",
-				to: "https://lms.msmy.io.vn/admin",
+				to: "https://lms.msmy.io.vn/platform",
 			},
 			{
 				from: "https://www.lms.msmy.io.vn/login",
@@ -289,7 +305,7 @@ describe("apps/lms worker fetch handler", () => {
 			"/assets/app.js",
 			"/teacher/assets/main.js",
 			"/student/assets/chunk.css",
-			"/admin/assets/admin.js",
+			"/platform/assets/admin.js",
 			"/theme-init.js",
 		]) {
 			const res = await handleLmsRequest(
@@ -433,15 +449,15 @@ describe("apps/lms worker fetch handler", () => {
 		expect(nonHtml.headers.get("content-type")).toContain("text/plain");
 	});
 
-	it("serves /admin routes with admin shell for HTML GET/HEAD and 404 plain text for non-HTML", async () => {
+	it("serves /platform routes with admin shell for HTML GET/HEAD and 404 plain text for non-HTML", async () => {
 		const env = createMockEnv();
 
 		for (const path of [
-			"/admin",
-			"/admin/",
-			"/admin/library/tests",
-			"/admin/feedback",
-			"/admin/feedback/form-123",
+			"/platform",
+			"/platform/",
+			"/platform/library/tests",
+			"/platform/feedback",
+			"/platform/feedback/form-123",
 		]) {
 			const res = await handleLmsRequest(
 				new Request(`https://lms.msmy.io.vn${path}`, {
@@ -460,11 +476,211 @@ describe("apps/lms worker fetch handler", () => {
 		}
 
 		const nonHtml = await handleLmsRequest(
-			new Request("https://lms.msmy.io.vn/admin/library/tests"),
+			new Request("https://lms.msmy.io.vn/platform/library/tests"),
 			env,
 		);
 		expect(nonHtml.status).toBe(404);
 		expect(nonHtml.headers.get("content-type")).toContain("text/plain");
+	});
+
+	it("mounts each portal where the shared role map sends its people", () => {
+		expect(PLATFORM_PREFIX).toBe(ROLE_HOME_PATH.admin);
+		expect(TEACHER_PREFIX).toBe(TEACHER_PORTAL_PATH);
+		expect(CENTER_PREFIX).toBe(CENTER_PORTAL_PATH);
+	});
+
+	it("serves the center portal under /admin with the same headers as /teacher", async () => {
+		const env = createMockEnv();
+		for (const subPath of [
+			"",
+			"/",
+			"/dashboard",
+			"/tuition?status=unpaid",
+			"/syllabus/s-1",
+			"/login",
+		]) {
+			const [center, teacher] = await Promise.all(
+				["/admin", "/teacher"].map((prefix) =>
+					handleLmsRequest(
+						new Request(`https://lms.msmy.io.vn${prefix}${subPath}`),
+						env,
+					),
+				),
+			);
+			expect(center?.status, subPath).toBe(200);
+			expect(await center?.text()).toBe(CENTER_SHELL);
+			for (const name of [
+				"content-security-policy",
+				"permissions-policy",
+				"strict-transport-security",
+				"cache-control",
+			]) {
+				expect(center?.headers.get(name), name).toBe(
+					teacher?.headers.get(name) ?? null,
+				);
+			}
+			expect(center?.headers.get("permissions-policy")).toContain(
+				"microphone=(self)",
+			);
+		}
+	});
+
+	it("answers an unknown /admin page with the center shell and status 404", async () => {
+		const env = createMockEnv();
+		const html = await handleLmsRequest(
+			new Request("https://lms.msmy.io.vn/admin/no-such-page", {
+				headers: { Accept: "text/html" },
+			}),
+			env,
+		);
+		expect(html.status).toBe(404);
+		expect(await html.text()).toBe(CENTER_SHELL);
+		const other = await handleLmsRequest(
+			new Request("https://lms.msmy.io.vn/admin/no-such-page"),
+			env,
+		);
+		expect(other.status).toBe(404);
+		expect(other.headers.get("content-type")).toContain("text/plain");
+	});
+
+	it("answers old console links under /admin with one uncached 302 to /platform", async () => {
+		const env = createMockEnv();
+		for (const [from, to] of [
+			["/admin/library", "/platform/library"],
+			["/admin/library/tests", "/platform/library/tests"],
+			[
+				"/admin/library/packs?q=a%20b&page=2",
+				"/platform/library/packs?q=a%20b&page=2",
+			],
+			["/admin/zoom", "/platform/zoom"],
+			["/admin/teacher-ui/", "/platform/teacher-ui/"],
+			["/admin/centers/c1", "/platform/centers/c1"],
+			["/admin/register", "/platform/register"],
+		] as const) {
+			for (const method of ["GET", "HEAD"]) {
+				const res = await handleLmsRequest(
+					new Request(`https://lms.msmy.io.vn${from}`, { method }),
+					env,
+				);
+				expect(res.status, from).toBe(302);
+				expect(res.headers.get("location"), from).toBe(
+					`https://lms.msmy.io.vn${to}`,
+				);
+				expect(res.headers.get("cache-control"), from).toBe("no-store");
+				expect(res.headers.get("strict-transport-security")).toBeTruthy();
+			}
+			// The target is never redirected again.
+			expect(resolveFormerConsolePath(to.split("?")[0] ?? "")).toBeNull();
+		}
+		expect(env.ASSETS?.fetch).not.toHaveBeenCalled();
+	});
+
+	it("does not redirect center routes, look-alike names, dotfiles, the API path or non-GET requests", async () => {
+		const env = createMockEnv();
+		for (const path of [
+			"/admin/feedback",
+			"/admin/feedback/new",
+			"/admin/feedback/form-123",
+			"/admin/feedback/platform-forms/form-123",
+			"/admin/people",
+			"/admin/people/user-123",
+		]) {
+			const own = await handleLmsRequest(
+				new Request(`https://lms.msmy.io.vn${path}`, {
+					headers: { Accept: "text/html" },
+				}),
+				env,
+			);
+			expect(own.status, path).toBe(200);
+			expect(own.headers.get("location"), path).toBeNull();
+		}
+		for (const path of [
+			"/admin/libraryx",
+			"/admin/constructor",
+			"/admin//evil.com",
+			"/administrator",
+			"/admin-tools",
+			"/admin.html",
+			"/admins/library",
+			"/teacher/admin",
+			"/api/admin/me",
+			"/admin/.hidden",
+			"/admin/..%2fteacher",
+		]) {
+			const res = await handleLmsRequest(
+				new Request(`https://lms.msmy.io.vn${path}`, {
+					headers: { Accept: "text/html" },
+				}),
+				env,
+			);
+			expect(res.status, path).toBe(404);
+			expect(res.headers.get("location"), path).toBeNull();
+		}
+		const post = await handleLmsRequest(
+			new Request("https://lms.msmy.io.vn/admin/library/tests", {
+				method: "POST",
+			}),
+			env,
+		);
+		expect(post.status).toBe(404);
+	});
+
+	it("never answers an /admin asset with a file of another portal", async () => {
+		const asset = "assets/react-AbCd1234.js";
+		const requested: string[] = [];
+		const env = createMockEnv(async (req) => {
+			const { pathname } = new URL(req.url);
+			requested.push(pathname);
+			return pathname === `/admin/${asset}`
+				? new Response("/* center */", {
+						status: 200,
+						headers: { "Content-Type": "text/javascript; charset=utf-8" },
+					})
+				: new Response("Not Found", { status: 404 });
+		});
+		const own = await handleLmsRequest(
+			new Request(`https://lms.msmy.io.vn/admin/${asset}`),
+			env,
+		);
+		expect(await own.text()).toBe("/* center */");
+		expect(own.headers.get("cache-control")).toBe(
+			"public, max-age=31536000, immutable",
+		);
+
+		// A tab of the console opened before it moved: the missing chunk makes its
+		// router reload, and that navigation is what moves the tab to /platform.
+		const gone = await handleLmsRequest(
+			new Request("https://lms.msmy.io.vn/admin/assets/zoom-Gone1234.js"),
+			env,
+		);
+		expect(gone.status).toBe(404);
+		expect(gone.headers.get("location")).toBeNull();
+		expect(gone.headers.get("cache-control") ?? "").not.toContain("immutable");
+		expect(requested).toEqual([
+			`/admin/${asset}`,
+			"/admin/assets/zoom-Gone1234.js",
+		]);
+	});
+
+	it("keeps the legacy admin domain redirect out of browser caches so an older build can serve /admin again", async () => {
+		const env = createMockEnv();
+		for (const [from, to] of [
+			["https://admin.msmy.io.vn/", "https://lms.msmy.io.vn/platform"],
+			[
+				"https://admin.msmy.io.vn/admin/library/tests?page=2",
+				"https://lms.msmy.io.vn/platform/library/tests?page=2",
+			],
+		] as const) {
+			const res = await handleLmsRequest(new Request(from), env);
+			expect(res.status, from).toBe(301);
+			expect(res.headers.get("location"), from).toBe(to);
+			expect(res.headers.get("cache-control"), from).toBe("no-store");
+		}
+		const student = await handleLmsRequest(
+			new Request("https://student.msmy.io.vn/schedule"),
+			env,
+		);
+		expect(student.headers.get("cache-control")).toBeNull();
 	});
 
 	it("serves valid root LMS routes with 200 and handles unknown root routes with 404 HTML vs plain text", async () => {
@@ -496,7 +712,24 @@ describe("apps/lms worker fetch handler", () => {
 			expect(res.headers.get("content-security-policy")).toContain(
 				"form-action 'self' https://accounts.google.com",
 			);
+			expect(res.headers.get("content-security-policy"), path).toContain(
+				"script-src 'self' https://static.cloudflareinsights.com;",
+			);
 		}
+
+		// Trang nhận lời mời: không để địa chỉ của nó đi theo bất kỳ request nào.
+		const invitation = await handleLmsRequest(
+			new Request("https://lms.msmy.io.vn/staff-invitation"),
+			env,
+		);
+		expect(invitation.status).toBe(200);
+		expect(await invitation.text()).toBe(LMS_SHELL);
+		expect(invitation.headers.get("referrer-policy")).toBe("no-referrer");
+		expect(invitation.headers.get("cache-control")).toContain("no-store");
+		expect(invitation.headers.get("etag")).toBeNull();
+		expect(invitation.headers.get("content-security-policy")).toContain(
+			"script-src 'self';",
+		);
 
 		const html404 = await handleLmsRequest(
 			new Request("https://lms.msmy.io.vn/unknown-root-page", {
@@ -612,7 +845,7 @@ describe("apps/lms worker fetch handler", () => {
 			"/",
 			"/teacher/dashboard",
 			"/student/classes",
-			"/admin/library/tests",
+			"/platform/library/tests",
 		]) {
 			const res = await handleLmsRequest(
 				new Request(`https://lms.msmy.io.vn${path}`, {

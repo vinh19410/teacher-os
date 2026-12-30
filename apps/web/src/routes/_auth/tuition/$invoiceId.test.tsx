@@ -93,6 +93,7 @@ function invoiceFixture(overrides?: Partial<Invoice>): Invoice {
 	};
 }
 
+let storeHistoryStudents: Student[] = [];
 let storeInvoices: Invoice[] = [invoiceFixture()];
 let storeViewer = { role: "teacher", canAccessFinance: true };
 
@@ -100,6 +101,7 @@ vi.mock("@/lib/data-store", () => ({
 	useData: () => ({
 		data: {
 			students: [studentFixture],
+			historyStudents: storeHistoryStudents,
 			classes: [classFixture],
 			enrollments: [
 				{
@@ -115,6 +117,10 @@ vi.mock("@/lib/data-store", () => ({
 			syllabi: [],
 			viewer: storeViewer,
 		},
+		studentById: (id: string) =>
+			[studentFixture, ...storeHistoryStudents].find(
+				(student) => student.id === id,
+			),
 	}),
 }));
 
@@ -185,6 +191,7 @@ async function renderDetail(): Promise<string> {
 
 beforeEach(() => {
 	storeInvoices = [invoiceFixture()];
+	storeHistoryStudents = [];
 	transactionsFixture = TRANSACTIONS;
 	paymentFixture = PAYABLE_PAYMENT;
 	vi.stubGlobal(
@@ -511,6 +518,20 @@ describe("Invoice detail template composer trigger", () => {
 		await waitFor(() => {
 			expect(writeText).toHaveBeenCalledWith(preview.value);
 		});
+	});
+
+	it("an old invoice of a student who moved elsewhere keeps the name, without a profile link or a message", async () => {
+		storeHistoryStudents = [
+			{ ...studentFixture, id: "moved", name: "Học viên Cũ" },
+		];
+		storeInvoices = [invoiceFixture({ sid: "moved" })];
+		await renderDetail();
+		const name = screen.getByText("Học viên Cũ");
+		expect(name.closest("a")).toBeNull();
+		expect(screen.getByText("Không còn học ở đây")).toBeTruthy();
+
+		// Không có liên hệ nào để gửi tin.
+		expect(screen.queryByTestId("invoice-open-template-btn")).toBeNull();
 	});
 
 	it("still renders Soạn tin học phí button when invoice is already paid", async () => {

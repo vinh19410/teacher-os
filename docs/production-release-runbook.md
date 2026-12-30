@@ -6,7 +6,7 @@ values** — only secret names, owners, and rotation paths.
 
 ## Topology — single source of truth
 
-The production topology is `APP_DOMAIN=msmy.io.vn`: `msmy.io.vn` (+ `www.`, teacher profile), `lms.<domain>` (unified LMS gateway serving `/login`, `/teacher`, `/student`, `/admin`, `/pay/:token`, with legacy 301 aliases `app.<domain>`, `student.<domain>`, `admin.<domain>`) + `api.<domain>` (API). Landing gets no custom domain on prod (the apex belongs to the profile). The former prod apex `teacheros.io.vn` now hosts staging only. It is
+The production topology is `APP_DOMAIN=msmy.io.vn`: `msmy.io.vn` (+ `www.`, teacher profile), `lms.<domain>` (unified LMS gateway serving `/login`, `/teacher`, `/admin`, `/student`, `/platform`, `/pay/:token`, with legacy 301 aliases `app.<domain>`, `student.<domain>`, `admin.<domain>`) + `api.<domain>` (API). Landing gets no custom domain on prod (the apex belongs to the profile). The former prod apex `teacheros.io.vn` now hosts staging only. It is
 **encoded in runtime configuration, not in this document**: the deploy-time
 variable `APP_DOMAIN` (bare lowercase domain) derives every URL below via
 `packages/infra/src/topology.ts`, wired in `packages/infra/alchemy.run.ts`.
@@ -17,9 +17,9 @@ environment — never editing this runbook.
 | --- | --- | --- |
 | Landing origin | `https://<domain>` (+ `https://www.<domain>`) on staging; none on prod (workers.dev only) | Website.StaticSite `domain: { name: landingHost, aliases: landingAliases }`, skipped when `landingHost` is undefined |
 | Profile origin | `https://msmy.io.vn` (+ `https://www.msmy.io.vn`) on prod (`APP_DOMAIN=msmy.io.vn`), `https://profile.<domain>` elsewhere | Website.StaticSite (`profile`) `domain: { name: profileHost, aliases: profileAliases }` from `packages/infra/src/topology.ts` (#536) |
-| Unified LMS origin | `https://lms.<domain>` (`/login`, `/forgot-password`, `/reset-password`, `/verify-email`, `/pay/:token`, `/teacher/*`, `/student/*`, `/admin/*`) | Single Website.Vite (`lms`) `domain: { name: lmsHost, aliases: lmsAliases }` from `packages/infra/src/topology.ts` |
-| Legacy 301 aliases | `app.<domain>` → `https://lms.<domain>/teacher/*` (`/pay/*` and unified auth routes keep path; `/sw.js` and `/registerSW.js` serve 200 JS self-heal stubs in place); `student.<domain>` → `https://lms.<domain>/student/*`; `admin.<domain>` → `https://lms.<domain>/admin/*` | `lmsAliases` attached to Website.Vite (`lms`) + `apps/lms/src/legacy-redirect.ts` |
-| Portal URLs | Teacher: `https://lms.<domain>/teacher` · Student: `https://lms.<domain>/student` · Admin: `https://lms.<domain>/admin` | `teacherUrl`, `studentPortalUrl`, `adminUrl` in `packages/infra/src/topology.ts` |
+| Unified LMS origin | `https://lms.<domain>` (`/login`, `/forgot-password`, `/reset-password`, `/verify-email`, `/pay/:token`, `/teacher/*`, `/admin/*`, `/student/*`, `/platform/*`) | Single Website.Vite (`lms`) `domain: { name: lmsHost, aliases: lmsAliases }` from `packages/infra/src/topology.ts` |
+| Legacy 301 aliases | `app.<domain>` → `https://lms.<domain>/teacher/*` (`/pay/*` and unified auth routes keep path; `/sw.js` and `/registerSW.js` serve 200 JS self-heal stubs in place); `student.<domain>` → `https://lms.<domain>/student/*`; `admin.<domain>` → `https://lms.<domain>/platform/*` | `lmsAliases` attached to Website.Vite (`lms`) + `apps/lms/src/legacy-redirect.ts` |
+| Portal URLs | Teacher: `https://lms.<domain>/teacher` · Center owner: `https://lms.<domain>/admin` · Student: `https://lms.<domain>/student` · Admin: `https://lms.<domain>/platform` | `teacherUrl`, `centerUrl`, `studentPortalUrl`, `adminUrl` in `packages/infra/src/topology.ts` |
 | API origin | `https://api.<domain>` | Worker `domain: api.<APP_DOMAIN>` |
 | `CORS_ORIGIN` (server binding) | `https://lms.<domain>` | default derived from `APP_DOMAIN`; an explicit value missing `lmsOrigin` fails the run |
 | `STUDENT_ORIGINS` (server binding) | `https://lms.<domain>` | default derived from `APP_DOMAIN`; an explicit value missing `lmsOrigin` fails the run |
@@ -60,7 +60,7 @@ different stages never overlap.
 **Never rehearse against the production or pilot D1 database.** The staging
 database is the only rehearsal target (see "Provision staging").
 
-Staging is the QC browser target: `https://staging.teacheros.io.vn` (landing), `https://profile.staging.teacheros.io.vn` (profile), `https://lms.staging.teacheros.io.vn` (unified LMS: `/login`, `/teacher`, `/student`, `/admin`, with 301 aliases `app/student/admin.staging.teacheros.io.vn`),
+Staging is the QC browser target: `https://staging.teacheros.io.vn` (landing), `https://profile.staging.teacheros.io.vn` (profile), `https://lms.staging.teacheros.io.vn` (unified LMS: `/login`, `/teacher`, `/student`, `/platform`, with 301 aliases `app/student/admin.staging.teacheros.io.vn`),
 and `https://api.staging.teacheros.io.vn` (API). It lives in the same
 Cloudflare zone but in its own Alchemy stage, with its own D1 database, its
 own `BETTER_AUTH_SECRET` value, and cookies scoped to
@@ -246,7 +246,7 @@ round-trip (throwaway unified-LMS sign-up via `Origin: https://lms.staging.teach
 poisoned by a prod-shaped parent-domain session cookie — the exact shape that
 broke QC sign-in before issue #125; unknown emails auto-classify as `student` even when `TEACHER_EMAILS` is set), a check that the removed PWA service
 worker's stubs (`/sw.js`, `/registerSW.js`) are served as JavaScript with
-network-first cache headers on both `lms.` and legacy `app.`, and `Smoke check LMS & legacy 301 redirects` verifying `200 text/html` on `/login` plus `301` redirects from `app.` (`/classes` → `/teacher/classes`, `/pay/smoke-token` → `/pay/smoke-token`), `student.` (`/schedule` → `/student/schedule`), and `admin.` (`/library/tests` → `/admin/library/tests`), as well as verifying the live `/student/` JS bundle embeds `VITE_STUDENT_PRACTICE_ENABLED` = `"true"` (while `deploy.yml` runs the mirror negative check ensuring prod `/student/` never leaks it). Throwaway smoke accounts are accepted junk rows
+network-first cache headers on both `lms.` and legacy `app.`, and `Smoke check LMS & legacy 301 redirects` verifying `200 text/html` on `/login` plus `301` redirects from `app.` (`/classes` → `/teacher/classes`, `/pay/smoke-token` → `/pay/smoke-token`), `student.` (`/schedule` → `/student/schedule`), and `admin.` (`/library/tests` → `/platform/library/tests`), the `302` from `/admin/*` to `/platform/*`, as well as verifying the live `/student/` JS bundle embeds `VITE_STUDENT_PRACTICE_ENABLED` = `"true"` (while `deploy.yml` runs the mirror negative check ensuring prod `/student/` never leaks it). Throwaway smoke accounts are accepted junk rows
 in the staging D1; prod deliberately gets no signup smoke. The manual
 "Provision staging" procedure below remains the path for first provisioning
 or destroy/recreate.
@@ -382,16 +382,523 @@ redeploy past the tag `rollback-floor-readyz`.
 Prefer `git revert` of the one bad release over redeploying an old commit:
 redeploying also removes every unrelated feature shipped after that commit.
 
-**Teacher interface (`/admin/teacher-ui`).** The simple interface is switched
+**Console address (`/platform`).** Builds released before the move serve the
+console at `/admin` and do not know `/platform`. After going back to one of
+them, `/admin` works at once, because the new build sends its redirects to
+`/platform` with `Cache-Control: no-store` and browsers keep no copy. Links and
+open tabs under `/platform` show the LMS "not found" page: open `/admin` (or
+`/login`) instead. Going forward again needs no action.
+
+**Center owner's portal (`/admin`).** It is a second build of `apps/web` and is
+switched per center in the database, so going back needs no deploy: open the
+center in `/platform/centers` and choose "Tắt khu chủ trung tâm". Owners return
+to `/teacher` at their next page load with the same rights and data; from a page
+that exists only in the portal (`/people`, `/feedback`) they land on the start
+page with a short explanation, and class staffing and surveys wait there until
+the portal is switched on again. Going back
+to a build without this portal needs no change either: `/admin` leads teachers
+to `/teacher` there, and the switch has no effect.
+
+**Teacher interface (`/platform/teacher-ui`).** The simple interface is switched
 per account in the database, so going back needs no deploy: switch the teacher
 to "Đầy đủ", or use "Tắt giao diện gọn cho tất cả", then have them reload. An
 open page keeps its interface until it is reloaded. The switch never changes
 permissions or data. Class teachers (`membership.role = class_teacher`) always
 use the simple interface; the switch does not apply to them.
 
+**Centers and invited staff.** Builds released before staff invitations do not
+know centers, invitations or suspensions. Before going back to one of them:
+
+1. In `/platform`, suspend every `owner` and `class_teacher` who joined through
+   an invitation. The last owner of a center needs the extra confirmation.
+2. Wait more than 300 seconds, the lifetime of the cached session context.
+   Suspension is not instant: until that context expires, a browser that was
+   already open can still read **and write** in the center, an owner included.
+   MCP tokens stop at once and new ones cannot be created.
+3. Deploy the older build.
+
+While suspended, a person sees an empty organization on the older build and a
+"suspended" notice on the current one. After going forward again, restore each
+person: they get back exactly the same membership. Their sessions, MCP tokens
+and pending invitations stay revoked. The older build also ignores the default
+intake center and routes website leads by `TEACHER_EMAILS` again, so keep that
+variable unchanged.
+
+**Teachers merged into a center.** Builds released before the merge tool cannot
+take a merge back and ignore the write lock. Take back every merge with the
+current release first ("Merging a teacher into a center" below).
+`deploy.yml` and `deploy-staging.yml` run
+[check-open-org-merges.mjs](../scripts/check-open-org-merges.mjs) and refuse such a build while a merge or a lock is open. The check lives in the
+commit being deployed, so keep it when going back:
+
+```bash
+git checkout "$newest" -- .github/workflows/deploy.yml scripts/check-open-org-merges.mjs
+```
+
+Do this before the `git commit` above. If the older tree needs its own version of
+`deploy.yml`, keep that one and add only the check step. A `workflow_dispatch`
+run on an old commit uses the old workflow **without** the check: look at the
+merge list yourself first. A merge or take-back that was released without its
+check also counts as open.
+
+The check only sees a deploy that runs this version of the workflows. It does not
+see a run of an older workflow file, a rollback or an upload in the Cloudflare
+dashboard, or `wrangler deploy` and `wrangler rollback` from a machine. For each
+of those, open the merge list first and go on only when no merge is in the center
+and nobody is locked.
+
 If a migration must be undone, that is a **restore**, not a rollback: stop,
 rehearse the restore path on staging first (Phase 2 drill), and only the
 restore authority below may execute it against production.
+
+## Merging a teacher into a center
+
+A super admin works on the screen `/platform/centers/merge`: preview, merge, wait,
+check, and the same to take back. It shows only the steps that work now. If the
+screen fails, call the routes of [org-merge-api.md](org-merge-api.md) from the
+browser console of `/platform` with the `call` helper below; both use the same
+state, so either can continue what the other started. IDs go in the body only; do
+not copy answers that contain names, emails or IDs into an issue or a log.
+
+**A preview can write.** `dry-run` first releases AI jobs of the teacher that died
+halfway. When nothing blocks the merge, it also creates the credit wallet, the
+course catalog and the default message templates of the center if they are
+missing, saves the batch, and cancels an earlier unused batch of the same
+teacher. It locks nobody and moves nothing.
+
+### Before the first merge in production
+
+1. Rehearse on staging (next section) with the release that will be used.
+2. Set `MAX_TAKE_BACK_LOAD` in
+   [blockers.ts](../apps/server/src/lib/org-merge/blockers.ts) from the times
+   measured there. It limits the rows that move plus one eighth of the rows of the
+   center, because taking back also looks through those; a merge whose take-back
+   would not fit is refused in the preview. The value was checked on staging on
+   28 December 2026: the slower of the two measurements in step 8 took 0.184 ms per
+   row, about 6.4 seconds at the limit
+   ([record](../plans/reports/261228-0630-merge-rehearsal.md)). The slowest case
+   measured locally, 0.27 ms per row, also stays under 10 seconds. Measure again
+   after a change to what moves.
+3. Take a D1 bookmark right before `apply`. Taking back uses the ledger; the
+   bookmark is for the case where the ledger itself is not enough.
+4. Tell the teacher: they can read but not write from `apply` until `finish`, at
+   least 330 seconds. Students are not affected. A merge refuses to start while a
+   student has an open attempt or has just submitted one.
+5. The teacher's MCP tokens are revoked for good. Taking the merge back does not
+   return them; the teacher creates new ones.
+6. Tell the center what changes until `finish`. "Đã nhận" on an invoice is refused
+   for the whole center, with a message that points to the button "Thu" on the
+   page "Công nợ". That one keeps working, also for cash: it records a payment and
+   does not stop `finish`. "Thu học phí" only shows the QR code. The teacher's
+   classes must not be given to somebody else; the app does not prevent it, and it
+   stops `finish`.
+7. Choose the hour. Scheduled jobs do not read the write lock. Avoid 05:50 to
+   06:20 Vietnam time, when the daily homework reminder runs, and Saturday, when
+   the weekly reports go out. The jobs that run every ten minutes are short, and
+   `finish` collects the rows they write late.
+
+### Rehearsal on staging
+
+Use test accounts only, never a copy of production data. Do the steps on the
+screen; the browser's network panel shows how long each request took. The helper
+is for step 1, which has no button, and for the fallback:
+
+```js
+const call = async (step, body) => {
+	const started = performance.now();
+	const res = await fetch(`https://api.<staging-domain>/api/admin/org-merge${step}`, {
+		method: body ? "POST" : "GET",
+		credentials: "include",
+		headers: body ? { "Content-Type": "application/json" } : {},
+		body: body && JSON.stringify(body),
+	});
+	return { ms: Math.round(performance.now() - started), status: res.status, ...(await res.json()) };
+};
+```
+
+1. **Atomicity.** `await call("/batch-atomicity-probe", {})` must answer
+   `atomic: true`. Anything else: stop, the tool must not be used.
+2. **Data.** Prepare a teacher with about as many students, classes, submissions
+   and files as the real one. Export the staging database and keep the file
+   outside the repository.
+3. **Merge.** `/dry-run`, then `/apply`. Write down `ms` and the row counts of the
+   report. In the locked time check that the teacher gets "locked" when saving and
+   that a student can still submit. Call `/finish` after `continueAt`.
+4. **Continued use.** Sign in as the teacher, the center owner and a student.
+   Teach for a while: attendance, a new assignment on an old and on a new
+   exercise, a submission, a recording, a new student in an old class. Check that
+   the teacher sees only their own classes and that their own exercises, study
+   packs, syllabus templates and word sets are not in the common bank.
+5. **Take back.** `/undo-check`, `/undo`, wait, `/finish`. Write down `ms`.
+6. **Compare. Never skip this step:** `finish` does not look at the content of
+   rows ("What `finish` checks" in [org-merge-api.md](org-merge-api.md)). Export
+   again. Every row of the first export must be there with the
+   same values, apart from what was changed on purpose in step 4 and the tables
+   `org_merge_batch`, `org_merge_ledger`, `user_write_lock` and the session
+   tables. Open an old file, recording and submission as the teacher and as a
+   student.
+7. **Interruption.** Repeat `/apply`, close the tab before the answer, open the
+   list from another browser and finish from there.
+8. **The two slow cases.** With test data, write down `ms` and
+   `report.takeBackLoad` of `/undo` for:
+   - one student with very many rows in one table, for example several thousand
+     vocabulary reviews, merged as a pair with a profile of the center;
+   - a late take-back: the teacher and the center work on for a while and add many
+     rows, so that `takeBackLoad` is clearly higher than in the preview of the
+     merge.
+
+   Divide `ms` by `takeBackLoad`. The limit is right when the higher of the two
+   results times `MAX_TAKE_BACK_LOAD` stays under 10,000 ms.
+
+`/apply` and `/undo` each change everything in one D1 batch, which D1 stops after
+30 seconds. If either takes more than 10 seconds on staging, lower
+`MAX_TAKE_BACK_LOAD` before production. The `/finish` after taking back works in
+several short batches; if one is stopped, call `/finish` again.
+
+### Trial in production: merge, check, take back
+
+One session of at most 90 minutes under the maintenance page. The teacher is
+**always** taken back in the same session, also when everything passes. Suggested
+hours: 22:30 to 00:00 Vietnam time, never on a Saturday: the weekly
+reports go out that day at the hour set for each organization (18:00 by default).
+
+**Who may look during maintenance.** The GitHub environment **secret**
+`MAINTENANCE_TESTER_EMAILS` (comma separated) lists accounts that can open the
+teacher and student apps while maintenance is on. Use a secret, not a variable: the
+logs of this public repository print variables. Empty means nobody. The value is
+read at deploy time, so set it before the release and deploy again to change it.
+Their writes and all MCP calls are still refused with `503 MAINTENANCE`.
+
+**Opening a page can still write.** Some pages create what is missing when they are
+read: survey dispatches that are due, vocabulary cards, the payment code of an
+invoice. So:
+
+- Open every page of the check list once with both testers **before** the first
+  snapshot, in one tab, one page after another. Several student tabs opened at once
+  bounce through the sign-in page, which looks like a fault of the merge.
+- Do not open the grading queue or an ungraded speaking attempt during the trial.
+  The queue deletes old feedback-audio drafts together with their files, which
+  taking back does not return; a speaking attempt can start a paid analysis.
+- Do not type into a form. Close the tabs of the testers before maintenance is
+  switched off, because an open editor sends its draft again.
+
+#### Before the day
+
+1. The release with this section is live, and the whole script passed on staging.
+2. The real center exists, its owner has accepted the invitation, its bank account
+   is linked and its placement test is published.
+3. A test student is in a class of the teacher, with a submitted and a graded
+   assignment and an invoice. The teacher and this student are in
+   `MAINTENANCE_TESTER_EMAILS`. The student has signed in once and finished the goal
+   setup: without it every page shows only that form, and it cannot be saved during
+   maintenance. Prefer a student without a profile in the center; one with a profile
+   in both places sees the goal setup again after the merge, until it is taken back.
+4. One or two days ahead, run a preview on `/platform/centers/merge` and clear the
+   blockers. `WEBSITE_INTAKE_POINTS_TO_SOURCE` and `STUDENT_INTAKE_POINTS_TO_SOURCE`
+   stay until the intake moves during the trial.
+5. On the day, reconcile the teacher's bank account and settle unmatched payments.
+6. Tell students not to start an assignment after 19:15. An attempt started in the
+   last 3 hours, or handed in during the last 10 minutes, blocks the merge **and**
+   the way back.
+
+#### The session
+
+| Time | Step | Go on when |
+| --- | --- | --- |
+| 0:00 | Turn on maintenance. Open the pages of the check list with both testers | a normal account sees the notice; the testers can read, saving is refused |
+| 0:10 | Make the center the default intake, then preview | no blockers |
+| 0:13 | One after another: D1 bookmark, snapshot `before`, D1 export. D1 may refuse other queries during the export | all three exist |
+| 0:22 | Preview again, then `apply` | no blockers, under 10 seconds |
+| 0:29 | `finish`, then snapshot `merged` | phase `merged` |
+| 0:35 | Check list | findings are written down, nothing is repaired |
+| **0:45** | **Latest start of the way back:** `undo-check`, `undo` | under 10 seconds |
+| 0:52 | `finish` | phase `undone`, the teacher is not locked |
+| 0:55 | Snapshot `undone`, compare with `before`, then remove the default intake | the comparison says PASS |
+| 1:10 | Check list again, close the testers' tabs, turn off maintenance | teacher and test student can save |
+
+The first preview without blockers creates what an unused center lacks: wallet, course
+catalog and message templates. That is why it comes **before** the first snapshot;
+otherwise a clean trial ends with those rows as unexplained.
+
+**Snapshots.** Read-only, every row and cell of the whole database, encrypted with a
+key derived from `BETTER_AUTH_SECRET`. Check first that no deploy is running, start
+one at a time, and never use "Re-run". They expire after 7 days.
+
+```bash
+gh workflow run merge-trial-snapshot-prod.yml --ref main -f mode=snapshot -f label=before   # then merged, undone
+gh workflow run merge-trial-snapshot-prod.yml --ref main -f mode=compare \
+  -f before_run=<id> -f merged_run=<id> -f undone_run=<id> -f ignore="lead+"
+```
+
+On staging use `staging-test-accounts.yml --ref develop` with `mode=trial-snapshot`
+and `trial_label`, or `mode=trial-compare`. The run is red when something is missing or
+unexplained; the public log names only the table and column. `ignore` takes rules
+separated by spaces: `table`, `table.column`, `table+` (new rows only),
+`table@others`. A rule never hides a missing row. For the
+row IDs, download the report and read it on your own machine with the secret of that
+environment exported:
+
+```bash
+gh run download <compare run id> -n merge-trial-prod-report-<compare run id> --dir /abs/folder
+pnpm --filter @teacher-os/auth exec tsx ../../apps/server/scripts/merge-trial-snapshot.ts \
+  --stage prod --mode reveal --files /abs/folder
+```
+
+Measured on staging on 2026-12-30 (7,105 ledger rows): `apply` 1.0 s, `finish` 1.6 s,
+`undo` 2.3 s, `finish` after it 2.8 s, a snapshot about 1:45 and the comparison about
+1:05 including the start of the run.
+
+Maintenance is switched on before `before` and off after `undone`; otherwise
+`maintenance_setting` shows up as a difference.
+
+Maintenance does not stop everything, so new rows can have a harmless cause. Read the
+report, confirm the cause, then compare again with the narrow rule:
+
+| Cause | Rule |
+| --- | --- |
+| A visitor sent the website form or the placement test | `lead+ placement_test_submission+` |
+| A student signed up or signed in with Google for the first time | `user+ account+ student+` |
+| SePay reported a payment | `payment_transaction+`; a changed invoice needs a look at the payment itself |
+| A scheduled reminder or notification | `notification_record+`, and `notification_record.<column>` as named in the log |
+| A Zoom recording was synced | `class_session_meeting.<column>` as named in the log |
+
+**Check list.** Teacher: number of classes and students, no amounts of money, an old
+exercise and file open. Test student: classes, schedule, results, vocabulary and
+invoice as before; **do not start an assignment**. Do not send a QR code: a code sent
+by the center keeps pointing to its account after the way back.
+
+#### When something goes wrong
+
+| Situation | What to do |
+| --- | --- |
+| The comparison says `NOT FINISHED` | `finish` has not passed yet. Finish, take the snapshot again, compare again. After an emergency `release` this line does not appear: a PASS counts only in phase `undone`, not `undo-released` |
+| The preview still has blockers at 0:30 | Call the trial off: restore the intake, turn off maintenance |
+| `apply` or `undo` answers `OUTCOME_UNKNOWN` | Reload the list and read `phase` before pressing anything again |
+| `finish` refuses after the merge | Write down `differences` and take back at once |
+| `ATTEMPTS_ACTIVE` when taking back | Keep maintenance on; wait 10 minutes after a submission. For an open attempt find out whose it is first |
+| `finish` refuses after the way back | Keep maintenance on and follow "When a run stops halfway". `release` unlocks the teacher but repairs nothing |
+| The comparison shows an unexplained difference | Keep maintenance on, read the detailed report, and explain or repair each row |
+| Rows are lost and cannot be repaired | Only the restore authority decides on Time Travel. It removes everything written after the bookmark, SePay payments included, and turns maintenance back to its state at the bookmark |
+
+What remains afterwards on purpose: revoked MCP tokens of the teacher, the seeded
+wallet, catalog and templates of the center, the merge ledger, and website leads that
+arrived while the center was the intake.
+
+### When a run stops halfway
+
+The state is in the database, so any super admin can continue from any browser.
+Nothing continues by itself: **until somebody does, the teacher stays locked.**
+`GET /api/admin/org-merge` lists the locked batch first, with `teacherLocked` and
+the `actions` that work now. No other merge can start in the meantime.
+
+| `phase` | What happened | How the lock is released |
+| --- | --- | --- |
+| `interrupted` | the merge is running, or died before changing data | wait one minute and reload; then `cancel`, or `apply` again |
+| `settling`, `to-verify` | data moved, not checked yet | `finish` after `continueAt`, or take back |
+| `undo-interrupted` | taking back is running, or died before changing data | wait one minute and reload; then `cancel` (the merge stays), or `undo-check` and `undo` |
+| `undo-settling`, `undo-to-verify` | data returned, not checked yet | `finish` after `continueAt` |
+
+`cancel` works only while no data has changed, so it needs no verification. The
+normal way out is `finish`, which passes the check; `release` below is the last
+resort. If `finish` answers `VERIFICATION_FAILED`, its
+`differences` name the check, the table and the number of rows. Find and correct
+those rows, or after a merge take it back, and call `finish` again. A difference
+marked `acceptable` may be the work of the center itself, for example an owner who
+deleted an assignment during the wait: ask them, then accept it. Invoices, payments,
+credits and the price of a session package are never acceptable.
+`packages:changed` is a session package with another number of sessions; the app
+changes that number itself when lessons are added or removed. A package that is gone
+while its enrollment is still there is damage. A package without an enrollment is
+only counted: its price and number of sessions are not compared.
+`packages:price` is a package with another price. The app writes the price only when
+it creates the package, so somebody changed it in D1, or it is damage. The price from
+the move is in `org_merge_ledger`: the second number in `old_value` of the row with
+the `row_id` of the enrollment and the field `check:merge:students:active`, or
+`check:split:students:active` after a take-back. Find out why it differs, set the
+price back, and call `finish` again.
+`people:classesWithoutTeacher` after a merge, and `CLASS_HAS_OTHER_TEACHER` when
+taking back, mean that a class was given to another teacher: assign it to the
+merged teacher again, and before taking back remove the other one.
+`LATE_ROWS_REFUSED` means that rows written just after the move cannot follow it.
+`lateRows` names the table, the count and up to ten IDs. Most collisions are
+resolved without help, so look at those rows, remove the link or the duplicate
+through the app, and call `finish` again. Never delete
+the row in `user_write_lock` or change `org_merge_batch` by hand: the teacher
+could then write into half-moved data, and later steps would trust a check that
+never passed.
+
+Until `finish` has passed, do not run the tools in `packages/db` that delete rows
+(syncing class sessions, rebuilding a syllabus, orphaned materials, duplicate
+vocabulary groups) on either organization. The app itself refuses a super admin who
+deletes a survey, a rule or a question there.
+
+### Releasing the teacher without the check
+
+Use `release` when `finish` or `undo` keeps failing and the teacher has to work:
+the same request ends in `OUTCOME_UNKNOWN` again and again, or a difference cannot
+be repaired today. It works from `continueAt` on, in any state in which the data
+has moved, and it reads no data to unlock, so its cost does not grow with the
+data.
+
+It does not repair anything. The batch stays open as `released` or
+`undo-released`:
+
+1. Give a reason, without names. Read `state.release`: the last failed step, its
+   code, what the last check refused, and the rows left per table. "Not measured"
+   and "not known" are not zero.
+2. Tell the teacher that they can work, and that a few entries from the minutes
+   around the move may be missing until the check is done. "Đã nhận" on an invoice
+   stays refused, for them and for the center, until `finish` has passed. The
+   button "Thu" on the page "Công nợ" works.
+3. **Scheduled jobs do not read the lock.** Up to the release, `finish` would have
+   collected the rows they wrote late; a released batch keeps them in the old
+   organization until somebody finishes it. No job adds rows for an organization it
+   read more than 330 seconds before: the weekly reports and the recovery of stuck
+   notifications start nothing new after 25 seconds, and both reminder jobs write
+   all their records before they send the first mail. The recording job, at most a few
+   minutes, only updates rows by their ID. So nothing new goes to the old
+   organization after the release.
+4. Find the cause, then `resume`. It locks the teacher again, so agree on the hour.
+   After 330 seconds call `finish`. After a merge, taking back also works then.
+   What the teacher deleted or changed in between shows up as `acceptable`: ask
+   them, then accept it.
+5. A difference that `finish` refused before the release is not the teacher's work,
+   and releasing does not make it acceptable. Such a batch is closed as if it had
+   never been released: repair those rows, from the bookmark or an export if
+   needed, and call `finish` again. Release the teacher again if the repair takes
+   longer. After a merge, taking back is the other way out. The entry shows how many
+   rows were missing before the release (`refusedBefore`); once those are back, what
+   the teacher deleted since can be accepted. If the teacher has deleted the parent
+   of a lost row in the meantime, put the parent back too, call `finish`, and let the
+   teacher delete it again. When more than 5,000 row IDs were affected, only the
+   count is compared: repair such a loss before you release the teacher.
+   **Repair a loss in a table that follows its parent row before you release, too.**
+   Those tables have no `org_id` column of their own, and the check only wants at
+   least as many rows as before. Once the teacher adds a row there, for example a
+   word to a deck, the lost one is no longer reported and `finish` can pass without
+   it. They are `rows:assignment_test_part`, `rows:feedback_question`,
+   `rows:organization_holiday_class`, `rows:study_pack_item`,
+   `rows:teacher_notification_read`, `rows:vocab_card`, `rows:vocab_review_log` and
+   `rows:vocab_word`; in `org-merge/rules.ts` their action is `follow`. If you had to
+   release first, write down the lost rows and put them back even when `finish` no
+   longer names them.
+6. **`notRestored:<table>.<column>` after a take-back** means that a setting has the
+   value again that the merge had given it. If the teacher set it that way while
+   released, for example the weekly report switched off, the check cannot tell it
+   from a value that never came back. Let the teacher switch it back on, call
+   `finish`, and switch it off again. A survey rule needs no detour: when the
+   take-back had switched it on, it is listed as `surveys:enabled-rules` and can be
+   accepted. If a super admin switched a rule off, archived a form, or gave either to
+   another organization while the teacher was locked, change it back, call `finish`,
+   then change it again.
+7. **`bank:sourceLink`** can be accepted only when the teacher removed or replaced
+   the account in the app, which keeps the old number in the list of former
+   accounts, or only changed the virtual account. Otherwise the link was never given
+   back. Release the teacher and let them link the account from before the merge, not
+   another one; a new account comes after that. The app cannot restore the list of
+   former accounts: if `org_bank_link.past_bank_account_xids` of the teacher's
+   organization is still `[]`, set it to the `old_value` of that field in
+   `org_merge_ledger`. Then `resume` and `finish`.
+   One narrow case looks like the teacher's work and is not: when the linked account
+   was already in the list of former accounts before the merge, a link that came back
+   incomplete can be accepted too. Look at the fields named in the entry and ask the
+   teacher before accepting it.
+8. **The details of the release cannot be read.** The list shows a released merge
+   without a reason, or `release_json` has no `stage`. The check then treats
+   everything as damage, and takes the teacher's own changes for older ones. After
+   `resume` and the wait, call `release` again **before** `finish`, then `resume`,
+   wait, `finish`.
+
+Until then no other merge can start for this teacher or this center, and a build
+without the merge tool cannot be deployed.
+
+### An invoice was marked as paid during the wait
+
+The app refuses "Đã nhận" (`409 ORG_MERGE_UNVERIFIED`) in both organizations from
+the move until `finish` has passed, also while the merge is released. Used before
+the move, it is recorded as the state from before and does not matter. So this
+section is for an invoice that got into this state another way: through a server
+build without the refusal, or a change in D1 by hand.
+
+`finish` answers `money:paid-without-payment`. It cannot be accepted: the mark
+has no time and no name, so the check cannot tell it from damage. The app has no
+way to set the status back. What works:
+
+1. **The money came through the bank.** The invoice still has an open amount, so
+   it is in the list of invoices at "Giao dịch chưa khớp" on the tuition page.
+   The center matches the payment to it there. When the payments cover the
+   amount, call `finish` again.
+2. **There is no such payment** (cash, or marked by mistake). After a merge, take
+   the merge back. The invoice returns to the teacher's own workspace still marked
+   as paid; the later merge treats that as the state from before and does not
+   stop. In a take-back that is not checked yet, only the first way works.
+
+Do not change the invoice in D1 by hand.
+
+### Taking back stops with a list
+
+`undo-check` answers `manual` with reasons and changes nothing.
+`report.takeBackLoad` above `report.maxTakeBackLoad` is not a reason to stop: the
+center has grown, and the batch may run into the limit of D1. It then changes
+nothing. Choose a quiet hour.
+`CLASS_HAS_OTHER_TEACHER`: remove the other teachers from the teacher's classes,
+then run it again. `STUDENT_IN_BOTH_PLACES`: `details.studentsInBothPlaces` names
+the students and their classes; remove each from the classes on one side. A
+removed enrollment does not count. The other reasons are explained in Vietnamese
+in `ORG_MERGE_UNDO_MESSAGES`.
+
+### A request that was refused halfway
+
+A slow request that ends after the data has moved answers 423, but what it saved
+before the move stays. A student can exist although "add student" answered 423,
+and a second try then says that the e-mail is in use. Reload the page and look
+for the entry before trying again.
+
+### Library tests with the teacher's own exercises
+
+The preview counts them (`libraryTestsWithOwnPrompts`). To list them before a
+merge, read-only:
+
+```sql
+SELECT t.id, count(*) AS own_parts
+FROM assignment_test t
+JOIN assignment_test_part part ON part.test_id = t.id
+JOIN assignment_prompt p ON p.id = part.prompt_id
+WHERE t.org_id = '<source-org-id>' AND t.library_ref IS NOT NULL
+  AND p.library_ref IS NULL
+GROUP BY t.id;
+```
+
+An exercise from the library that the teacher edited in place is still a library
+exercise and becomes common.
+
+### A suspended teacher
+
+Suspending a teacher works at any time, also while they are locked, and `finish`
+still ends. A merge of a suspended teacher can only be taken back after restoring
+them: `undo-check` answers `TEACHER_NOT_IN_CENTER`. Restore the member in
+`/platform/centers`, start taking back at once, and tell the teacher to sign in
+again afterwards.
+
+### What taking back leaves behind
+
+- **Payments.** A QR code sent by the center still points to the center's account.
+  A parent who uses it pays the center, where the payment stays unmatched. Send
+  new codes for every invoice in `details.openInvoices`, and look at the center's
+  unmatched payments for some weeks.
+- **Students who moved on.** A student who now studies only at the center stays
+  there. The class that returns keeps its history under a copy of the profile
+  without contact data; the copy is not a student in any list or count.
+- **New students.** A student added at the center leaves with the class only if
+  they study in no other class and owe or paid the center nothing outside that
+  class. Read `details.leavingStudents` before going on.
+- **Copies in the teacher's library.** Shared content of the center that the
+  teacher's classes used, for example an exercise or a word set, comes along as a
+  private copy. Merging and taking back again adds one more copy each time. The
+  teacher can delete copies that no class uses.
+- **Common content.** Comments, folders, courses, message templates, events, leads
+  and forms created since the merge stay in the center; `report.staysInCenter`
+  counts them.
 
 ## D1 ledger, migration 0006, and recovery drill
 
@@ -442,7 +949,30 @@ apply, not as “staging already rebuilt.”
 
 **Quiesce (approved maintenance procedure):** do not POST to the staging
 Worker, do not `alchemy deploy`, optionally disable/unbind the staging
-Worker. Confirm `COUNT(*)` stable twice. There is no in-app maintenance flag.
+Worker. Confirm `COUNT(*)` stable twice. The in-app maintenance switch
+(`/platform/maintenance`) does not replace this step: it leaves some writers
+running, and a restore can switch it off. See "In-app maintenance page" below.
+
+**In-app maintenance page (`/platform/maintenance`, migration `0146`).** Turning it
+on shows the notice to teachers, center owners and students at once, and the API
+answers `503 MAINTENANCE` on `/api/*` and `/mcp`. The from/to hours are only shown
+to users; nothing opens or closes at those times.
+
+- Wait a few minutes before touching data. Requests accepted before the switch,
+  and their background work, still finish (an AI exam import can take 2 minutes).
+- Still open and still writing: `/api/auth/*` (sign-up, email verification and a
+  first Google sign-in create student records), `/api/admin/*`, cron jobs, SePay
+  and GitHub webhooks, `/public/*` (lead form, placement test, pay page).
+- The switch is a row in D1. Restoring D1 to a point before it was turned on turns
+  it off again, and so does running a build older than this feature. Take the
+  bookmark after turning it on, or turn it on again right after the restore.
+- Accounts in the secret `MAINTENANCE_TESTER_EMAILS` can still open the apps to look.
+  See "Trial in production" above for its limits.
+- The clock of a timed quiz counts from its start time, so it keeps running. Nothing
+  is submitted automatically when it reaches zero.
+- If the console cannot be reached, turn it off with
+  `UPDATE maintenance_setting SET enabled = 0 WHERE id = 'global';`. No deploy is
+  needed; it takes effect within 5 seconds.
 
 **Restore (Time Travel, in-place, no clone):**
 
@@ -951,8 +1481,9 @@ Tuition transfer matching (#320) uses standard SePay (`my.sepay.vn`) instead of 
 ## Admin console go-live (plan #413)
 
 Cổng quản trị Cô Mỹ Dạy Tiếng Anh (`apps/admin`) được mount tại
-`https://lms.<domain>/admin` (staging: `https://lms.staging.teacheros.io.vn/admin`;
-domain cũ `https://admin.<domain>` trả 301 sang `https://lms.<domain>/admin`;
+`https://lms.<domain>/platform` (staging: `https://lms.staging.teacheros.io.vn/platform`;
+domain cũ `https://admin.<domain>` trả 301 sang `https://lms.<domain>/platform`;
+link cũ tới các trang của cổng quản trị dưới `https://lms.<domain>/admin/*` trả 302 sang cùng đường dẫn dưới `/platform`, danh sách ở `FORMER_CONSOLE_ROUTE_OWNERS` trong `apps/lms/src/routes-matcher.ts`; phần còn lại của `/admin` là khu chủ trung tâm;
 dev cục bộ đi qua unified LMS port 8001 hoặc riêng 8004) và API của nó nằm ở `/api/admin` trên Worker API,
 ngoài kernel tree.
 
@@ -975,7 +1506,7 @@ ngoài kernel tree.
    không ghi vào file `.env` cho production) rồi deploy.
 2. Người vận hành mở `https://lms.<domain>/login` và đăng nhập bằng **Google OAuth** với đúng email trong `ADMIN_EMAILS`; role `admin` được cấp tự động theo allowlist (trên unified origin, `POST /api/auth/sign-up/email` chặn `403 ROLE_SIGNUP_FORBIDDEN` đối với email thuộc `ADMIN_EMAILS`/`TEACHER_EMAILS` để chống đăng ký chiếm chỗ, và mọi email ngoài danh sách không thể nhận role admin).
 3. Đảm bảo tài khoản có `email_verified = 1` (Google OAuth xác thực sẵn) — `requireAdmin` đòi `email_verified` bên cạnh `role='admin'`.
-4. Smoke: đăng nhập tại `https://lms.<domain>/login` → tự điều hướng sang `https://lms.<domain>/admin`, shell hiện mục
+4. Smoke: đăng nhập tại `https://lms.<domain>/login` → tự điều hướng sang `https://lms.<domain>/platform`, shell hiện mục
    "Thư viện đề" và `GET /api/admin/me` trả 200.
 
 #### Đường B — Tài khoản Email/Mật khẩu không dùng Google OAuth (hoặc không có hộp thư nhận mail)
@@ -985,17 +1516,45 @@ ngoài kernel tree.
 3. Chạy workflow thủ công **Provision Admin Account** (`.github/workflows/provision-admin.yml`) theo thứ tự `audit` → `dry-run` → `apply` (với production bắt buộc `confirm_prod=prod`; bước `apply` băm scrypt bằng `better-auth/crypto`, gắn `role='admin'`, `email_verified=1`, thu hồi toàn bộ phiên cũ và verify lại bản ghi).
 4. Xóa ngay secret tạm thời (`gh secret delete ADMIN_BOOTSTRAP_PASSWORD --env <staging|production>`) và kiểm tra đăng nhập bằng Email/Mật khẩu tại `https://lms.<domain>/login`.
 
-**Tài khoản thử nhiều vai trò (chỉ staging):** workflow `.github/workflows/staging-test-accounts.yml` tạo hoặc khóa danh sách email cố định trong `packages/auth/scripts/staging-test-accounts.ts`.
+**Tài khoản thử nhiều vai trò (chỉ staging):** workflow `.github/workflows/staging-test-accounts.yml` tạo hoặc khóa danh sách email cố định trong `packages/auth/src/staging-test-account-list.ts`.
 
 1. Thêm email quản trị và giáo viên thử vào cuối `ADMIN_EMAILS` / `TEACHER_EMAILS` của Environment `staging`, đặt secret `STAGING_TEST_ACCOUNT_PASSWORD` (ít nhất 24 ký tự ngẫu nhiên), rồi deploy lại staging để Worker nhận danh sách mới.
 2. Chạy `gh workflow run staging-test-accounts.yml --ref develop -f mode=apply`. File phải có trên `main` thì GitHub mới cho chạy; Environment `staging` chỉ nhận ref `develop` và `staging`.
-3. Khi xong: chạy `-f mode=disable`, xóa secret, gỡ email thử khỏi hai biến rồi deploy lại staging.
+3. Diễn tập lời mời nhân sự: email thử không nhận được thư, nên sau khi mời hoặc gửi lại, chạy `-f mode=invitation-links`. Mã trong link của lời mời đang chờ được thay bằng `HMAC-SHA256(mật khẩu thử, "staff-invitation:<id lời mời>")` dạng base64url. Mã không xuất hiện trong log.
+4. Khi xong: chạy `-f mode=disable`, xóa secret, gỡ email thử khỏi hai biến rồi deploy lại staging.
+
+**Diễn tập gộp giáo viên vào trung tâm (chỉ staging):** cùng workflow, thêm ba chế độ `merge-*`. Trước đó mọi tài khoản thử phải đăng nhập được, ba giáo viên thử đã vào `/` một lần để có không gian riêng, và `rehearsal-owner-a` đang là chủ của đúng một trung tâm đang mở. Script kiểm lại chủ sở hữu trong cơ sở dữ liệu và dừng trước câu ghi đầu tiên nếu có ai khác ở đó.
+
+1. `-f mode=merge-seed -f merge_size=all`: điền trung tâm và không gian của giáo viên. `real` là `rehearsal-teacher-a`, `large` là `rehearsal-teacher-b`, `one-student` là `rehearsal-teacher-c`. Chạy lại chỉ thêm dòng còn thiếu; giáo viên đã gộp thì bị từ chối. Log có số dòng, khối lượng hoàn tác và các điểm chặn, trừ các điểm chặn phụ thuộc cấu hình nhận đăng ký (xem ở `/platform`).
+2. `-f mode=merge-snapshot`: tạo artifact `merge-snapshot-<run id>` (giữ 3 ngày) chỉ gồm mã dòng của nơi thử, mã băm từng ô và số đếm. Đừng dùng ứng dụng trong lúc chụp, và đừng đổi `STAGING_TEST_ACCOUNT_PASSWORD` giữa hai lần chụp.
+3. `-f mode=merge-seed-late -f merge_size=real`: sau khi gộp và mở khóa, thêm việc của những ngày sau đó để hoàn tác nặng hơn lúc gộp.
+4. So hai bản chụp ở máy cá nhân, không cần quyền Cloudflare:
+
+   ```bash
+   gh run download <run id> --dir <thư mục ngoài repo>
+   pnpm --filter @teacher-os/auth exec tsx ../../apps/server/scripts/merge-rehearsal-compare.ts <trước.jsonl> <sau.jsonl> \
+     --ignore '*#rehearsal-late-' --ignore 'vocab_deck+' --ignore 'vocab_word+'
+   ```
+
+   Dùng đường dẫn tuyệt đối. Bỏ các `--ignore` nếu không chạy bước 3: hai dòng sau bỏ qua bản sao bộ từ mà lần hoàn tác tạo cho học viên về cùng giáo viên. Còn dòng `UNEXPLAINED` thì lệnh lỗi. Dòng `Changed outside the test organizations` nghĩa là dữ liệu của nơi khác đã đổi; staging đang có người dùng thì tìm hiểu trước khi bỏ qua bằng `--ignore '<bảng>@others'`.
+
+Dữ liệu mẫu không có file thật trên R2: tài liệu, bản ghi âm bài nói và file đề nhập đều trỏ tới chỗ trống. Muốn thử file thật thì tải lên qua ứng dụng.
+
+**Thử tính nguyên tử của `db.batch` trên D1 staging (bắt buộc trước khi gộp giáo viên nào vào trung tâm):** đăng nhập `/platform` của staging bằng tài khoản super admin, mở Console của trình duyệt và chạy:
+
+```js
+await (await fetch("https://api.<staging-domain>/api/admin/org-merge/batch-atomicity-probe", { method: "POST", credentials: "include" })).json()
+```
+
+Kết quả phải là `{ batchRejected: true, rowsLeft: 0, atomic: true }`. Khác đi thì dừng: không được dùng công cụ gộp. Route chỉ tạo dòng `organization` do nó tự đặt tên và tự dọn; nó trả `404` ở production và local vì chỉ mở khi `BETTER_AUTH_COOKIE_PREFIX` khác rỗng.
 
 ### Single-org allowlist giáo viên (`TEACHER_EMAILS`, #513)
 
 1. **Hard Gate kiểm tra trước khi deploy production (#513, #524):** chạy truy vấn đọc `SELECT id, email, email_verified, created_at FROM user WHERE role = 'teacher';` trên D1 production để đối chiếu chính xác địa chỉ email và trạng thái xác thực của chủ app. **Bắt buộc tài khoản đưa vào `TEACHER_EMAILS` phải đã tồn tại (`role = 'teacher'`) VÀ có `email_verified = 1`** trước khi deploy (vì `bootstrapMiddleware` đòi `session.emailVerified === true` và trả 403 `ACCOUNT_TEACHER_EMAIL_UNVERIFIED` nếu chưa xác thực nhằm chống đăng ký chiếm chỗ). Nếu tài khoản chủ app trên D1 đang có `email_verified = 0`, chủ app phải xác thực qua email (hoặc nếu cập nhật `UPDATE user SET email_verified = 1` thủ công trên D1 thì bắt buộc chạy kèm `DELETE FROM session WHERE user_id = '<id>';` để thu hồi mọi session cũ trước khi mở gate).
 2. Đặt biến `TEACHER_EMAILS` trên GitHub Environment `production` (`gh variable set TEACHER_EMAILS --env production --body "<email-chủ-app>"`, hoặc truyền trong môi trường deploy) khớp đúng email đã `email_verified = 1` trong kết quả truy vấn. Nếu `TEACHER_EMAILS` rỗng trên `APP_DOMAIN=msmy.io.vn`, Alchemy fail-closed ngay lúc deploy. Các tài khoản `role = 'teacher'` khác (nếu có) sẽ bị chặn ở mỗi request bằng 403 `ACCOUNT_TEACHER_NOT_ALLOWED`; không xoá dữ liệu trong bước này.
 3. **Rollback / đổi danh sách:** đổi hoặc bổ sung email trong binding `TEACHER_EMAILS` rồi deploy lại; có hiệu lực ngay ở request kế tiếp và không cần migration D1.
+4. **Chủ trung tâm và giáo viên đứng lớp không cần có trong danh sách này:** super admin tạo trung tâm rồi gửi lời mời; người nhận vào được sau khi nhận lời mời. Người còn lời mời đang chờ (kể cả đã quá hạn) hoặc từng bị ngưng sẽ không được tự tạo không gian riêng, dù có trong danh sách: thu hồi lời mời nếu gửi nhầm.
+5. **Nơi nhận mặc định:** khi một trung tâm được chọn làm nơi nhận mặc định, đăng ký từ website, học viên lạ và các script tự tìm trung tâm theo `TEACHER_EMAILS` đều vào trung tâm đó. Script vẫn ưu tiên mã trung tâm truyền tường minh; `LEAD_ORG_ID` rỗng vẫn tắt nhận đăng ký.
 
 ### Bucket `library-audio` (kho audio đề Listening)
 

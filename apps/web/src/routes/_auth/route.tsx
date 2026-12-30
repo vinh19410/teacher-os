@@ -1,6 +1,9 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createFileRoute, isRedirect, redirect } from "@tanstack/react-router";
-import { resolveUserRole, roleHomePath } from "@teacher-os/auth/role";
+import {
+	resolvePostAuthRedirectWithNotice,
+	resolveUserRole,
+} from "@teacher-os/auth/role";
 import { isTransientSessionError } from "@teacher-os/auth/session-cache";
 import { markWrongRoleNotice } from "@teacher-os/auth/wrong-role-notice";
 import { env } from "@teacher-os/env/web";
@@ -10,7 +13,7 @@ import {
 	authClient,
 	getServerUrl,
 } from "@/lib/auth-client";
-import { toTeacherReturnUrl } from "@/lib/kernel-load-state";
+import { toPortalReturnUrl } from "@/lib/kernel-load-state";
 import { getAppQueryClient } from "@/lib/query-client";
 import { reauth } from "@/lib/reauth";
 import {
@@ -21,12 +24,29 @@ import {
 } from "@/lib/repos/kernel";
 import { beginSessionRevalidation } from "@/lib/role-block";
 
-export { toTeacherReturnUrl };
+export { toPortalReturnUrl };
 
 const lastUserIdByClient = new WeakMap<QueryClient, string>();
 
+/**
+ * Cổng của tài khoản không phải giáo viên. Super admin mở địa chỉ cũ của cổng
+ * quản trị (`/admin…`) sang thẳng `/platform…` và không bị báo là mở nhầm.
+ */
+function otherRoleTarget(
+	role: string,
+	locationHref: string,
+	markNotice: boolean,
+): string {
+	const { target, deniedArea } = resolvePostAuthRedirectWithNotice(
+		role,
+		toPortalReturnUrl(locationHref),
+	);
+	if (markNotice && deniedArea) markWrongRoleNotice(deniedArea);
+	return target;
+}
+
 function loginRedirectHref(locationHref: string): string {
-	return `/login?returnUrl=${encodeURIComponent(toTeacherReturnUrl(locationHref))}`;
+	return `/login?returnUrl=${encodeURIComponent(toPortalReturnUrl(locationHref))}`;
 }
 
 export const Route = createFileRoute("/_auth")({
@@ -94,9 +114,13 @@ export const Route = createFileRoute("/_auth")({
 									endRevalidation(true);
 									authClient.clearSessionCache?.();
 									clearWebCache();
-									markWrongRoleNotice("teacher");
+									const target = otherRoleTarget(
+										freshRole,
+										location.href,
+										true,
+									);
 									if (typeof window !== "undefined") {
-										window.location.assign(roleHomePath(freshRole));
+										window.location.assign(target);
 									}
 									return;
 								}
@@ -145,8 +169,8 @@ export const Route = createFileRoute("/_auth")({
 				authClient.clearSessionCache?.();
 				clearWebCache();
 			}
-			// Carry the current location with `/teacher` prefix so a re-auth on root
-			// `/login` lands the teacher back where they were. `location.href` is
+			// Carry the current location with the portal's prefix so a re-auth on root
+			// `/login` lands the person back where they were. `location.href` is
 			// the full path incl. search + hash (no origin, stripped of basepath).
 			throw redirect({
 				href: loginRedirectHref(location.href),
@@ -155,16 +179,15 @@ export const Route = createFileRoute("/_auth")({
 		}
 
 		// Cross-role auto-redirect: giữ nguyên cookie session (không gọi signOut)
-		// và chuyển sang đúng cổng (`/student` hoặc `/admin`).
+		// và chuyển sang đúng cổng (`/student` hoặc `/platform`).
 		const role = (session.data.user as { role?: string | null } | undefined)
 			?.role;
 		if (role && resolveUserRole(role) !== "teacher") {
 			discardSpeculative();
 			authClient.clearSessionCache?.();
 			clearWebCache();
-			if (!isPreload) markWrongRoleNotice("teacher");
 			throw redirect({
-				href: roleHomePath(role),
+				href: otherRoleTarget(role, location.href, !isPreload),
 				reloadDocument: true,
 			});
 		}

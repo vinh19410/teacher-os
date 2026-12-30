@@ -65,6 +65,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-workspace
+      # Bản không có công cụ hoàn tác gộp giáo viên thì không được lên khi còn lô
+      # gộp chưa hoàn tác: nó bỏ qua khóa ghi và không trả lại dữ liệu được.
+      - name: Refuse a build that would strand a merged teacher
+        timeout-minutes: 2
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/check-open-org-merges.mjs --stage prod
       - name: Detach legacy Worker custom domains before unified LMS cutover
         if: ${{ !inputs.dry_run }}
         timeout-minutes: 2
@@ -120,6 +128,8 @@ jobs:
           ADMIN_EMAILS: ${{ vars.ADMIN_EMAILS }}
           # Single-org (#513): danh sách email giáo viên chủ app; rỗng trên prod sẽ fail-closed.
           TEACHER_EMAILS: ${{ vars.TEACHER_EMAILS }}
+          # Email được vào xem khi đang bảo trì; là secret vì log công khai in giá trị vars. Rỗng = chặn tất cả.
+          MAINTENANCE_TESTER_EMAILS: ${{ secrets.MAINTENANCE_TESTER_EMAILS }}
           # Lead intake & placement test (#506, #515, #524): truyền từ GitHub Environment production.
           LEAD_ORG_ID: ${{ vars.LEAD_ORG_ID }}
           LEAD_ORIGINS: ${{ vars.LEAD_ORIGINS }}
@@ -193,17 +203,17 @@ jobs:
         run: |
           fail() { echo "::error::$1"; exit 1; }
           check_redirect() {
-            local url="$1" expected="$2" code location
+            local url="$1" expected="$2" expected_code="${3:-301}" code location
             code=$(curl -sS --connect-timeout 5 --max-time 30 \
               -D /tmp/lms-redir-headers.txt -o /dev/null -w '%{http_code}' \
               "$url") || { echo "curl failed for $url"; return 1; }
-            [ "$code" = "301" ] || { echo "GET $url returned HTTP $code, expected 301"; return 1; }
+            [ "$code" = "$expected_code" ] || { echo "GET $url returned HTTP $code, expected $expected_code"; return 1; }
             location=$(grep -i '^location:' /tmp/lms-redir-headers.txt | head -n 1 | sed -E 's/^[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:[[:space:]]*//' | tr -d '\r' || true)
             [ "$location" = "$expected" ] || { echo "GET $url redirected to '$location', expected '$expected'"; return 1; }
             return 0
           }
           check_shell_headers() {
-            local url="$1" verify_bundle="${2:-false}" forbidden_pattern="${3:-}" code asset_path asset_prefix lazy_ref found_api
+            local url="$1" verify_bundle="${2:-false}" forbidden_pattern="${3:-}" code asset_path asset_prefix lazy_ref found_api asset_refs mount
             code=$(curl -sS --connect-timeout 5 --max-time 30 \
               -D /tmp/lms-shell-headers.txt -o /tmp/lms-shell.html -w '%{http_code}' \
               -H "Accept: text/html" \
@@ -215,6 +225,16 @@ jobs:
               || { echo "GET $url missing Strict-Transport-Security header (runWorkerFirst regression?)"; return 1; }
             grep -qi "^content-security-policy:.*media-src[^;]*${API_BASE_URL}" /tmp/lms-shell-headers.txt \
               || { echo "GET $url missing CSP media-src for $API_BASE_URL"; return 1; }
+            # Every asset must live under the portal's own mount: a bundle built for
+            # another address boots a router that never matches its URL.
+            mount=$(printf '%s' "${url#"$LMS_ORIGIN"}" | cut -d/ -f2)
+            case "$mount" in teacher|admin|student|platform) mount="/$mount" ;; *) mount="" ;; esac
+            asset_refs=$( (grep -oE '(src|href)="/([^"]*/)?assets/[^"]+"' /tmp/lms-shell.html || true) | sed -E 's/^(src|href)="([^"]+)"$/\2/')
+            [ -n "$asset_refs" ] || { echo "GET $url references no build assets"; return 1; }
+            if printf '%s\n' "$asset_refs" | grep -v "^$mount/assets/" >/dev/null; then
+              echo "GET $url loads assets from outside $mount/assets/"
+              return 1
+            fi
             if [ "$verify_bundle" = "true" ]; then
               found_api=""
               : > /tmp/lms-lazy-assets.txt
@@ -265,15 +285,17 @@ jobs:
             check_shell_headers "$LMS_ORIGIN/" || return 1
             check_shell_headers "$LMS_ORIGIN/login" "true" || return 1
             check_shell_headers "$LMS_ORIGIN/teacher/" "true" || return 1
-            check_shell_headers "$LMS_ORIGIN/student/" "true" "$forbidden_practice_regex" || return 1
             check_shell_headers "$LMS_ORIGIN/admin/" "true" || return 1
+            check_shell_headers "$LMS_ORIGIN/student/" "true" "$forbidden_practice_regex" || return 1
+            check_shell_headers "$LMS_ORIGIN/platform/" "true" || return 1
             check_redirect "$LEGACY_APP_ORIGIN/" "$LMS_ORIGIN/teacher" || return 1
             check_redirect "$LEGACY_APP_ORIGIN/classes" "$LMS_ORIGIN/teacher/classes" || return 1
             check_redirect "$LEGACY_APP_ORIGIN/pay/smoke-token" "$LMS_ORIGIN/pay/smoke-token" || return 1
             check_redirect "$LEGACY_STUDENT_ORIGIN/" "$LMS_ORIGIN/student" || return 1
             check_redirect "$LEGACY_STUDENT_ORIGIN/schedule" "$LMS_ORIGIN/student/schedule" || return 1
-            check_redirect "$LEGACY_ADMIN_ORIGIN/" "$LMS_ORIGIN/admin" || return 1
-            check_redirect "$LEGACY_ADMIN_ORIGIN/library/tests" "$LMS_ORIGIN/admin/library/tests" || return 1
+            check_redirect "$LEGACY_ADMIN_ORIGIN/" "$LMS_ORIGIN/platform" || return 1
+            check_redirect "$LEGACY_ADMIN_ORIGIN/library/tests" "$LMS_ORIGIN/platform/library/tests" || return 1
+            check_redirect "$LMS_ORIGIN/admin/library/tests?page=2" "$LMS_ORIGIN/platform/library/tests?page=2" "302" || return 1
             return 0
           }
           ok=""

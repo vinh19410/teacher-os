@@ -3,6 +3,7 @@ import type {
 	FeedbackRuleScope,
 	FeedbackTriggerType,
 } from "@teacher-os/api/feedback-contracts";
+import { center } from "@teacher-os/db/schema/center";
 import { classTable } from "@teacher-os/db/schema/class";
 import { enrollment } from "@teacher-os/db/schema/enrollment";
 import {
@@ -167,12 +168,19 @@ export function ruleMatchesClass(
 		orgId: string;
 		type: string;
 		status: string;
+		/** Lớp thuộc một trung tâm trong bảng `center`. */
+		inCenter: boolean;
 	},
 ): boolean {
 	if (!rule.enabled || form.status !== "active" || cls.status !== "active") {
 		return false;
 	}
 	if (form.orgId !== null && form.orgId !== cls.orgId) {
+		return false;
+	}
+	// Quy tắc và biểu mẫu dùng chung là của nền tảng; học viên của một trung tâm
+	// chỉ nhận khảo sát do chính trung tâm đó đặt.
+	if (cls.inCenter && (rule.scope === "global" || form.orgId === null)) {
 		return false;
 	}
 	if (rule.classType !== null && rule.classType !== cls.type) {
@@ -494,9 +502,11 @@ export async function evaluateFeedbackAutoTriggersForEnrollments(
 			schedulingMode: classTable.schedulingMode,
 			sessionsTotal: classTable.sessionsTotal,
 			orgName: organization.name,
+			centerOrgId: center.orgId,
 		})
 		.from(classTable)
 		.innerJoin(organization, eq(classTable.orgId, organization.id))
+		.leftJoin(center, eq(center.orgId, classTable.orgId))
 		.where(
 			and(
 				eq(classTable.id, params.classId),
@@ -510,7 +520,7 @@ export async function evaluateFeedbackAutoTriggersForEnrollments(
 			ruleMatchesClass(
 				r,
 				{ status: r.formStatus, orgId: r.formOrgId },
-				classRow,
+				{ ...classRow, inCenter: classRow.centerOrgId !== null },
 			),
 		);
 
@@ -840,10 +850,12 @@ export async function reconcileStudentAutoFeedbackDispatches(
 			schedulingMode: classTable.schedulingMode,
 			sessionsTotal: classTable.sessionsTotal,
 			orgName: organization.name,
+			centerOrgId: center.orgId,
 		})
 		.from(enrollment)
 		.innerJoin(classTable, eq(enrollment.classId, classTable.id))
 		.innerJoin(organization, eq(enrollment.orgId, organization.id))
+		.leftJoin(center, eq(center.orgId, enrollment.orgId))
 		.where(
 			and(
 				eq(enrollment.orgId, params.orgId),
@@ -942,6 +954,7 @@ export async function reconcileStudentAutoFeedbackDispatches(
 						orgId: enr.classOrgId,
 						type: enr.classType,
 						status: enr.classStatus,
+						inCenter: enr.centerOrgId !== null,
 					},
 				)
 			) {

@@ -4,6 +4,7 @@ import {
 	useRouteContext,
 } from "@tanstack/react-router";
 import { AlertTriangle, RefreshCw } from "lucide-react";
+import { CenterOverviewPage } from "@/components/center/center-overview-page";
 import { FocusSessionCard } from "@/components/dashboard/focus-session-card";
 import { MonthCalendarSection } from "@/components/dashboard/month-calendar-section";
 import { OrgStatsSection } from "@/components/dashboard/org-stats-section";
@@ -29,6 +30,7 @@ import {
 	vietnamNowMinutes,
 } from "@/lib/dashboard-from-kernel";
 import { useData } from "@/lib/data-store";
+import { PORTAL } from "@/lib/portal";
 import { getAppQueryClient } from "@/lib/query-client";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
 import { dashboardRemindersQueryOptions } from "@/lib/repos/dashboard-reminders";
@@ -46,7 +48,9 @@ export const Route = createFileRoute("/_auth/dashboard")({
 });
 
 function DashboardRoute() {
-	return useTeacherUiMode() === "simple" ? <TodayPage /> : <ClassicDashboard />;
+	const simple = useTeacherUiMode() === "simple";
+	if (PORTAL === "center") return <CenterOverviewPage />;
+	return simple ? <TodayPage /> : <ClassicDashboard />;
 }
 
 function ClassicDashboard() {

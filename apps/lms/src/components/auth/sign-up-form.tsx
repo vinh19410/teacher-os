@@ -10,6 +10,10 @@ import { authClient, getSessionUserRole } from "@/lib/auth-client";
 import { authErrorMessage } from "@/lib/auth-error";
 import { signUpSchema } from "@/lib/auth-schemas";
 import { redirectAfterAuth } from "@/lib/post-auth-redirect";
+import {
+	staffInvitationReturnUrl,
+	withStaffInvitationReturn,
+} from "@/lib/staff-invitation";
 
 export function SignUpForm({
 	hidden,
@@ -39,7 +43,10 @@ export function SignUpForm({
 					email: value.email.trim(),
 					password: value.password,
 					name: value.name.trim(),
-					callbackURL: `${window.location.origin}/verify-email?verified=ok`,
+					callbackURL: withStaffInvitationReturn(
+						"/verify-email?verified=ok",
+						returnUrl,
+					),
 				});
 				if (result.error) {
 					toast.error(authErrorMessage(result.error, AUTH_FAILED));
@@ -245,7 +252,11 @@ export function SignUpForm({
 						disabled={!canSubmit || isSubmitting || accountCreated}
 						spinning={isSubmitting}
 						spinningLabel="Đang tạo tài khoản…"
-						label="Tạo tài khoản học viên"
+						label={
+							staffInvitationReturnUrl(returnUrl)
+								? "Tạo tài khoản"
+								: "Tạo tài khoản học viên"
+						}
 					/>
 				)}
 			</form.Subscribe>

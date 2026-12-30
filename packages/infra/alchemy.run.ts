@@ -282,6 +282,11 @@ export const server = Cloudflare.Worker("server", {
 		ADMIN_ORIGINS: adminOriginsConfig,
 		ADMIN_EMAILS: adminEmailsConfig,
 		TEACHER_EMAILS: teacherEmails,
+		// Email được vào xem khi đang bảo trì. Rỗng ⇒ chặn tất cả. Plain string vì
+		// redacted không combine được với withDefault (cùng mẫu RESEND_API_KEY).
+		MAINTENANCE_TESTER_EMAILS: Config.String("MAINTENANCE_TESTER_EMAILS").pipe(
+			Config.withDefault(""),
+		),
 		// Lead intake (#506, #524): org đích + origin profile cho /public/leads.
 		LEAD_ORG_ID: leadOrgId,
 		LEAD_ORIGINS: leadOrigins,
@@ -433,8 +438,9 @@ export default Alchemy.Stack(
 			rootDir: "../../apps/lms",
 			main: "src/worker.ts",
 			memo: {
-				// Hash all 3 sub-portals and shared packages alongside apps/lms so
-				// edits inside web/student/admin always trigger a fresh composite build.
+				// Hash all sub-portals and shared packages alongside apps/lms so edits
+				// inside web (built for /teacher and /admin), student or admin always
+				// trigger a fresh composite build.
 				workspaces: [
 					{ cwd: "../web" },
 					{ cwd: "../student" },

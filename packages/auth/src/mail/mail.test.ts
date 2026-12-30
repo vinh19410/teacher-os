@@ -226,6 +226,20 @@ describe("createLogMailer", () => {
 		infoSpy.mockRestore();
 	});
 
+	test("redacts the token of a staff invitation link", async () => {
+		const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+		await createLogMailer().send({
+			to: "guest@example.com",
+			subject: "Lời mời",
+			html: "",
+			text: "Nhận: https://lms.example.com/staff-invitation#token=AbC-123_xyz",
+		});
+		const logged = infoSpy.mock.calls.flat().join(" ");
+		infoSpy.mockRestore();
+		expect(logged).toContain("/staff-invitation#token=[redacted]");
+		expect(logged).not.toContain("AbC-123_xyz");
+	});
+
 	test("redacts /pay/<token> capability paths while preserving non-pay URLs", async () => {
 		const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
 

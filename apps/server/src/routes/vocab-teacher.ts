@@ -73,17 +73,7 @@ import {
 	vocabSuggestion,
 	vocabWord,
 } from "@teacher-os/db/schema/index";
-import {
-	and,
-	asc,
-	eq,
-	gte,
-	inArray,
-	isNull,
-	ne,
-	notLike,
-	sql,
-} from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, ne, not, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -95,10 +85,16 @@ import {
 	canReadReviewLogSql,
 	canReadSuggestionSql,
 	classScopeOf,
+	isBankDeckSql,
 } from "../lib/access/class-scope";
+import { deletedContentOwnerCleanup } from "../lib/access/content-ownership";
 import { mediaObjectResponse } from "../lib/media-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import { type PeekedStream, peekStream } from "../lib/peek-stream";
+import {
+	isHistoryStudentSql,
+	isListedStudentSql,
+} from "../lib/students/listed-students";
 import type { VocabAudioGenerator } from "../lib/vocab/audio-generator";
 import type { VocabImageGenerator } from "../lib/vocab/image-generator";
 import {
@@ -577,7 +573,7 @@ export function vocabTeacherRoutes(deps: {
 		const skipDup = baseParsed.data.skipDuplicates ?? false;
 		const targetScopeFilter = and(
 			classId === null
-				? isNull(vocabDeck.classId)
+				? isBankDeckSql(ctx.orgId)
 				: eq(vocabDeck.classId, classId),
 			eq(vocabDeck.orgId, ctx.orgId),
 		);
@@ -1001,6 +997,7 @@ export function vocabTeacherRoutes(deps: {
 							.where(
 								and(eq(vocabDeck.id, deck.id), eq(vocabDeck.orgId, ctx.orgId)),
 							),
+						deletedContentOwnerCleanup(db, ctx.orgId, "vocab_deck", deck.id),
 					]
 				: [
 						db
@@ -1012,6 +1009,7 @@ export function vocabTeacherRoutes(deps: {
 							.where(
 								and(eq(vocabDeck.id, deck.id), eq(vocabDeck.orgId, ctx.orgId)),
 							),
+						deletedContentOwnerCleanup(db, ctx.orgId, "vocab_deck", deck.id),
 					];
 
 		await db.batch(statements);
@@ -1138,6 +1136,7 @@ export function vocabTeacherRoutes(deps: {
 					and(
 						eq(student.id, body.data.studentId),
 						eq(student.orgId, ctx.orgId),
+						sql`NOT ${isHistoryStudentSql(student.id)}`,
 					),
 				)
 				.limit(1),
@@ -1298,13 +1297,23 @@ export function vocabTeacherRoutes(deps: {
 		const endOfTodayVN = Date.parse(`${todayISO}T23:59:59.999+07:00`);
 
 		const classScope = classScopeOf(ctx);
-		const accessibleDecks = (
-			await loadStudentAccessibleDecks(db, st.id, ctx.orgId)
-		).filter(
-			(deck) =>
-				classScope === null ||
-				deck.classId === null ||
-				classScope.assignedClassIds.includes(deck.classId),
+		const [studentDecks, hiddenRows] = await Promise.all([
+			loadStudentAccessibleDecks(db, st.id, ctx.orgId),
+			classScope
+				? db
+						.select({ id: vocabDeck.id })
+						.from(vocabDeck)
+						.where(
+							and(
+								eq(vocabDeck.orgId, ctx.orgId),
+								not(canReadDeckSql(classScope, vocabDeck)),
+							),
+						)
+				: [],
+		]);
+		const hiddenDecks = new Set(hiddenRows.map(({ id }) => id));
+		const accessibleDecks = studentDecks.filter(
+			({ deckId }) => !hiddenDecks.has(deckId),
 		);
 		const startOfWindowVN = Date.parse(
 			`${addDaysISO(todayISO, -6)}T00:00:00+07:00`,
@@ -1526,7 +1535,7 @@ export function vocabTeacherRoutes(deps: {
 						eq(student.orgId, ctx.orgId),
 						eq(enrollment.classId, classIdParam),
 						sql`${enrollment.status} = 'active'`,
-						notLike(student.id, "demo-student:%"),
+						isListedStudentSql(student.id),
 					),
 				)
 				.orderBy(asc(student.createdAt), asc(student.id));
@@ -1551,7 +1560,7 @@ export function vocabTeacherRoutes(deps: {
 				.where(
 					and(
 						eq(student.orgId, ctx.orgId),
-						notLike(student.id, "demo-student:%"),
+						isListedStudentSql(student.id),
 						sql`NOT EXISTS (
 							SELECT 1 FROM ${enrollment}
 							WHERE ${enrollment.studentId} = ${student.id}
@@ -1576,7 +1585,7 @@ export function vocabTeacherRoutes(deps: {
 					and(
 						eq(student.id, studentIdParam),
 						eq(student.orgId, ctx.orgId),
-						notLike(student.id, "demo-student:%"),
+						isListedStudentSql(student.id),
 					),
 				)
 				.limit(1);
@@ -1637,9 +1646,7 @@ export function vocabTeacherRoutes(deps: {
 							eq(vocabDeck.orgId, ctx.orgId),
 							sql`${enrollment.status} = 'active'`,
 							inArray(enrollment.studentId, studentChunk),
-							classScope
-								? canReadDeckSql(classScope, vocabDeck.classId)
-								: undefined,
+							classScope ? canReadDeckSql(classScope, vocabDeck) : undefined,
 						),
 					)
 					.orderBy(asc(vocabDeck.createdAt), asc(vocabDeck.id)),
@@ -1667,9 +1674,7 @@ export function vocabTeacherRoutes(deps: {
 							eq(vocabDeck.orgId, ctx.orgId),
 							sql`${vocabSuggestion.status} = 'accepted'`,
 							inArray(vocabSuggestion.studentId, studentChunk),
-							classScope
-								? canReadDeckSql(classScope, vocabDeck.classId)
-								: undefined,
+							classScope ? canReadDeckSql(classScope, vocabDeck) : undefined,
 						),
 					)
 					.orderBy(asc(vocabDeck.createdAt), asc(vocabDeck.id)),

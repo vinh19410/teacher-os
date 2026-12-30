@@ -1,18 +1,26 @@
 import {
 	CLASS_ERROR_CODES,
 	ENROLLMENT_ERROR_CODES,
+	ORG_MERGE_UNVERIFIED_ERROR,
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import { toast } from "sonner";
 import type { KernelAction } from "./data-actions";
 import { isHttpError } from "./kernel-load-state";
 import type { KernelCommandResult } from "./repos/kernel";
+import {
+	WRITE_LOCKED_MESSAGE,
+	WRITE_LOCKED_STATUS,
+	WRITE_LOCKED_TOAST_ID,
+} from "./write-lock";
 
 export type DirectOutcomePlan = {
 	toastKind: "success" | "info" | "error" | "warning";
 	message: string;
 	/** none = settled; check = reconcile after unknown; heal-409 = server state moved on. */
 	reconcile: "none" | "check" | "heal-409";
+	/** Thông báo mang cùng id thì thay nhau, không chồng lên nhau. */
+	toastId?: string;
 };
 
 /** Server refused a check-in on a session dated after today (422 `future-session`). */
@@ -93,6 +101,14 @@ export function planDirectOutcome(
 				reconcile: "none",
 			};
 		case "definite-failure":
+			if (result.status === WRITE_LOCKED_STATUS) {
+				return {
+					toastKind: "error",
+					message: WRITE_LOCKED_MESSAGE,
+					reconcile: "none",
+					toastId: WRITE_LOCKED_TOAST_ID,
+				};
+			}
 			if (isClassPaused(result)) {
 				return {
 					toastKind: "error",
@@ -105,6 +121,14 @@ export function planDirectOutcome(
 					toastKind: "error",
 					message: RECORDING_LOCKED_MESSAGE,
 					reconcile: "heal-409",
+				};
+			}
+			if (hasConflictCode(result, ORG_MERGE_UNVERIFIED_ERROR.code)) {
+				// Bị từ chối từ đầu, không phải đã ghi từ trước, nên không có gì để tải lại.
+				return {
+					toastKind: "error",
+					message: ORG_MERGE_UNVERIFIED_ERROR.error,
+					reconcile: "none",
 				};
 			}
 			if (isFutureSession(result)) {
@@ -189,7 +213,8 @@ export async function reportDirectOutcome(
 	actionType?: KernelAction["type"],
 ): Promise<void> {
 	const plan = planDirectOutcome(result, successText, actionType);
-	toast[plan.toastKind](plan.message);
+	if (plan.toastId) toast[plan.toastKind](plan.message, { id: plan.toastId });
+	else toast[plan.toastKind](plan.message);
 	if (plan.reconcile === "none") return;
 	if (await refresh()) {
 		if (plan.toastKind !== "error") {
@@ -229,6 +254,9 @@ export function occurrenceSummary(
 		return { kind: "success", message: `${prefix}${suffix}` };
 	}
 	if (result.kind === "definite-failure") {
+		if (result.status === WRITE_LOCKED_STATUS) {
+			return { kind: "error", message: WRITE_LOCKED_MESSAGE };
+		}
 		if (isClassPaused(result)) {
 			return { kind: "error", message: CLASS_PAUSED_MESSAGE };
 		}
