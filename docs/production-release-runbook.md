@@ -580,8 +580,8 @@ several short batches; if one is stopped, call `/finish` again.
 
 One session of at most 90 minutes under the maintenance page. The teacher is
 **always** taken back in the same session, also when everything passes. Suggested
-hours: 22:30 to 00:00 Vietnam time, never on a Friday or Saturday night: the weekly
-reports start on Saturday at midnight.
+hours: 22:30 to 00:00 Vietnam time, never on a Saturday: the weekly
+reports go out that day at the hour set for each organization (18:00 by default).
 
 **Who may look during maintenance.** The GitHub environment **secret**
 `MAINTENANCE_TESTER_EMAILS` (comma separated) lists accounts that can open the
@@ -672,7 +672,7 @@ report, confirm the cause, then compare again with the narrow rule:
 | A visitor sent the website form or the placement test | `lead+ placement_test_submission+` |
 | A student signed up or signed in with Google for the first time | `user+ account+ student+` |
 | SePay reported a payment | `payment_transaction+`; a changed invoice needs a look at the payment itself |
-| A scheduled reminder or notification | `notification_record+ notif+` |
+| A scheduled reminder or notification | `notification_record+`, and `notification_record.<column>` as named in the log |
 | A Zoom recording was synced | `class_session_meeting.<column>` as named in the log |
 
 **Check list.** Teacher: number of classes and students, no amounts of money, an old
@@ -684,7 +684,7 @@ by the center keeps pointing to its account after the way back.
 
 | Situation | What to do |
 | --- | --- |
-| The comparison says `NOT FINISHED` | `finish` has not passed yet. Finish, take the snapshot again, compare again |
+| The comparison says `NOT FINISHED` | `finish` has not passed yet. Finish, take the snapshot again, compare again. After an emergency `release` this line does not appear: a PASS counts only in phase `undone`, not `undo-released` |
 | The preview still has blockers at 0:30 | Call the trial off: restore the intake, turn off maintenance |
 | `apply` or `undo` answers `OUTCOME_UNKNOWN` | Reload the list and read `phase` before pressing anything again |
 | `finish` refuses after the merge | Write down `differences` and take back at once |
