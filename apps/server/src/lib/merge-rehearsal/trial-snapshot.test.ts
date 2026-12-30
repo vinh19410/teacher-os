@@ -9,7 +9,7 @@ import {
 	type TrialEnvironment,
 } from "../../../scripts/merge-trial-snapshot";
 import { SCHEMA_INVENTORY } from "../org-merge/inventory";
-import { undo } from "../org-merge/merge-test-fixtures";
+import { takeBack, undo } from "../org-merge/merge-test-fixtures";
 import type { D1Connection } from "./d1-connection";
 import { ReadOnlyConnection } from "./read-only-connection";
 import {
@@ -363,6 +363,37 @@ describe("a merge trial", () => {
 		const byId = [...compare, "--ignore", "notif#new-"];
 		await expect(run(rehearsal, byId)).rejects.toThrow(/public log/);
 		expect(await run(rehearsal, byId, { isPublic: false })).toBe(0);
+	});
+
+	it("does not pass while the take-back has not been finished", async () => {
+		const rehearsal = await seeded();
+		await take(rehearsal, "before");
+		const batchId = await mergeTeacher(rehearsal, "a");
+		await takeBack(rehearsal.h, batchId);
+		await take(rehearsal, "undone");
+		expect(await run(rehearsal, ["--mode", "compare"])).toBe(1);
+		const log = lines.join("\n");
+		expect(log).toContain("after taking it back: FAIL");
+		expect(log).toContain("NOT FINISHED");
+		expect(log).toContain("UNEXPLAINED: 0 missing, 0 new, 0 changed cells");
+	});
+
+	it("does not let an ignore rule hide a lost row", async () => {
+		const rehearsal = await createRehearsal();
+		const { connection } = rehearsal;
+		await connection.query(
+			"INSERT INTO notif (id, org_id, text) SELECT 'old-notif', id, 'x' FROM organization LIMIT 1",
+		);
+		await take(rehearsal, "before");
+		await connection.query("DELETE FROM notif WHERE id = 'old-notif'");
+		await take(rehearsal, "undone");
+		for (const rule of ["notif", "*"]) {
+			lines = [];
+			expect(
+				await run(rehearsal, ["--mode", "compare", "--ignore", rule]),
+			).toBe(1);
+			expect(lines).toContain("    Missing rows: notif: 1");
+		}
 	});
 
 	it("only sends SELECT statements", async () => {

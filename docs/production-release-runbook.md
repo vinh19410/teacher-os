@@ -580,7 +580,8 @@ several short batches; if one is stopped, call `/finish` again.
 
 One session of at most 90 minutes under the maintenance page. The teacher is
 **always** taken back in the same session, also when everything passes. Suggested
-hours: 22:30 to 00:00 Vietnam time, never on a Saturday.
+hours: 22:30 to 00:00 Vietnam time, never on a Friday or Saturday night: the weekly
+reports start on Saturday at midnight.
 
 **Who may look during maintenance.** The GitHub environment **secret**
 `MAINTENANCE_TESTER_EMAILS` (comma separated) lists accounts that can open the
@@ -622,15 +623,19 @@ invoice. So:
 | Time | Step | Go on when |
 | --- | --- | --- |
 | 0:00 | Turn on maintenance. Open the pages of the check list with both testers | a normal account sees the notice; the testers can read, saving is refused |
-| 0:10 | Snapshot `before`, D1 export and bookmark | all three exist |
-| 0:20 | Make the center the default intake, then preview | no blockers |
-| 0:23 | `apply` | under 10 seconds |
+| 0:10 | Make the center the default intake, then preview | no blockers |
+| 0:13 | One after another: D1 bookmark, snapshot `before`, D1 export. D1 may refuse other queries during the export | all three exist |
+| 0:22 | Preview again, then `apply` | no blockers, under 10 seconds |
 | 0:29 | `finish`, then snapshot `merged` | phase `merged` |
 | 0:35 | Check list | findings are written down, nothing is repaired |
 | **0:45** | **Latest start of the way back:** `undo-check`, `undo` | under 10 seconds |
 | 0:52 | `finish` | phase `undone`, the teacher is not locked |
-| 0:55 | Remove the default intake, snapshot `undone`, compare with `before` | no missing row, nothing unexplained |
+| 0:55 | Snapshot `undone`, compare with `before`, then remove the default intake | the comparison says PASS |
 | 1:10 | Check list again, close the testers' tabs, turn off maintenance | teacher and test student can save |
+
+The first preview without blockers creates what an unused center lacks: wallet, course
+catalog and message templates. That is why it comes **before** the first snapshot;
+otherwise a clean trial ends with those rows as unexplained.
 
 **Snapshots.** Read-only, every row and cell of the whole database, encrypted with a
 key derived from `BETTER_AUTH_SECRET`. Check first that no deploy is running, start
@@ -646,7 +651,7 @@ On staging use `staging-test-accounts.yml --ref develop` with `mode=trial-snapsh
 and `trial_label`, or `mode=trial-compare`. The run is red when something is missing or
 unexplained; the public log names only the table and column. `ignore` takes rules
 separated by spaces: `table`, `table.column`, `table+` (new rows only),
-`table@others`. Ignore only what you can explain, such as leads that arrived. For the
+`table@others`. A rule never hides a missing row. For the
 row IDs, download the report and read it on your own machine with the secret of that
 environment exported:
 
@@ -659,6 +664,17 @@ pnpm --filter @teacher-os/auth exec tsx ../../apps/server/scripts/merge-trial-sn
 Maintenance is switched on before `before` and off after `undone`; otherwise
 `maintenance_setting` shows up as a difference.
 
+Maintenance does not stop everything, so new rows can have a harmless cause. Read the
+report, confirm the cause, then compare again with the narrow rule:
+
+| Cause | Rule |
+| --- | --- |
+| A visitor sent the website form or the placement test | `lead+ placement_test_submission+` |
+| A student signed up or signed in with Google for the first time | `user+ account+ student+` |
+| SePay reported a payment | `payment_transaction+`; a changed invoice needs a look at the payment itself |
+| A scheduled reminder or notification | `notification_record+ notif+` |
+| A Zoom recording was synced | `class_session_meeting.<column>` as named in the log |
+
 **Check list.** Teacher: number of classes and students, no amounts of money, an old
 exercise and file open. Test student: classes, schedule, results, vocabulary and
 invoice as before; **do not start an assignment**. Do not send a QR code: a code sent
@@ -668,6 +684,7 @@ by the center keeps pointing to its account after the way back.
 
 | Situation | What to do |
 | --- | --- |
+| The comparison says `NOT FINISHED` | `finish` has not passed yet. Finish, take the snapshot again, compare again |
 | The preview still has blockers at 0:30 | Call the trial off: restore the intake, turn off maintenance |
 | `apply` or `undo` answers `OUTCOME_UNKNOWN` | Reload the list and read `phase` before pressing anything again |
 | `finish` refuses after the merge | Write down `differences` and take back at once |

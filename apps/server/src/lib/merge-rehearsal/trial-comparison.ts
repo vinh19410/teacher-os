@@ -68,6 +68,8 @@ interface Comparison {
 	title: string;
 	note: string;
 	diff: SnapshotDiff;
+	/** Lần gộp hoặc hoàn tác chưa đối chiếu xong, nên kết quả chưa có giá trị. */
+	isUnfinished: boolean;
 }
 
 const TRIAL_HEADINGS = { ...HEADINGS, others: "Changed shared tables" };
@@ -87,38 +89,70 @@ const totalsOf = (differences: readonly Difference[]): string =>
 		)
 		.join(", ");
 
-const verdictOf = ({ unexplained }: SnapshotDiff): string =>
-	unexplained.length === 0 ? "PASS" : "FAIL";
+const hasPassed = ({ diff, isUnfinished }: Comparison): boolean =>
+	diff.unexplained.length === 0 && !isUnfinished;
 
-const summarize = ({ title, note, diff }: Comparison): string[] => [
-	`${title}: ${verdictOf(diff)}`,
-	`  ${note}`,
-	`  Expected: ${totalsOf(diff.expected)}`,
-	`  Ignored on request: ${totalsOf(diff.ignored)}`,
-	`  UNEXPLAINED: ${totalsOf(diff.unexplained)}`,
-	...groupDifferences(diff.unexplained).map(
-		({ kind, place, details }) =>
-			`    ${TRIAL_HEADINGS[kind]}: ${place}: ${details.length}`,
-	),
+const headlineOf = (comparison: Comparison): string[] => [
+	`${comparison.title}: ${hasPassed(comparison) ? "PASS" : "FAIL"}`,
+	...(comparison.isUnfinished
+		? [
+				"  NOT FINISHED: a teacher was still locked when the later snapshot was taken. Call finish, then take that snapshot again.",
+			]
+		: []),
 ];
 
-const detail = ({ title, diff }: Comparison): string[] => [
-	`${title}: ${verdictOf(diff)}`,
-	...(
-		[
-			["UNEXPLAINED", diff.unexplained],
-			["Ignored on request", diff.ignored],
-			["Expected", diff.expected],
-		] as const
-	).flatMap(([name, differences]) => [
-		`${name}: ${differences.length}`,
-		...describeDifferences(
-			differences,
-			Number.POSITIVE_INFINITY,
-			TRIAL_HEADINGS,
+/** Khóa ghi chỉ mất khi bước đối chiếu đã đạt, hoặc khi mở khóa khẩn cấp. */
+const isLocked = (snapshot: Snapshot): boolean =>
+	(snapshot.tables.get("user_write_lock")?.rows.size ?? 0) > 0;
+
+/**
+ * Luật do người vận hành gõ không được che dòng bị mất: gõ thiếu dấu `+` là một bảng
+ * mất sạch dữ liệu vẫn báo đạt.
+ */
+function keepMissing(diff: SnapshotDiff): SnapshotDiff {
+	const isMissing = ({ kind }: Difference) => kind === "missing";
+	return {
+		expected: diff.expected,
+		ignored: diff.ignored.filter((found) => !isMissing(found)),
+		unexplained: [...diff.unexplained, ...diff.ignored.filter(isMissing)],
+	};
+}
+
+const summarize = (comparison: Comparison): string[] => {
+	const { note, diff } = comparison;
+	return [
+		...headlineOf(comparison),
+		`  ${note}`,
+		`  Expected: ${totalsOf(diff.expected)}`,
+		`  Ignored on request: ${totalsOf(diff.ignored)}`,
+		`  UNEXPLAINED: ${totalsOf(diff.unexplained)}`,
+		...groupDifferences(diff.unexplained).map(
+			({ kind, place, details }) =>
+				`    ${TRIAL_HEADINGS[kind]}: ${place}: ${details.length}`,
 		),
-	]),
-];
+	];
+};
+
+const detail = (comparison: Comparison): string[] => {
+	const { diff } = comparison;
+	return [
+		...headlineOf(comparison),
+		...(
+			[
+				["UNEXPLAINED", diff.unexplained],
+				["Ignored on request", diff.ignored],
+				["Expected", diff.expected],
+			] as const
+		).flatMap(([name, differences]) => [
+			`${name}: ${differences.length}`,
+			...describeDifferences(
+				differences,
+				Number.POSITIVE_INFINITY,
+				TRIAL_HEADINGS,
+			),
+		]),
+	];
+};
 
 /** Nhầm mã lượt chạy thì có thể đang so một bản chụp cũ, và kết quả đạt là giả. */
 function assertInOrder(snapshots: TrialSnapshots): void {
@@ -147,26 +181,31 @@ export function compareTrial(
 	assertInOrder(snapshots);
 	const comparisons: Comparison[] = [];
 	if (undone) {
-		const diff = compareSnapshots(before, undone, ignore);
-		const hasBatch = diff.expected.some(
-			({ table }) => table === "org_merge_batch",
+		const diff = keepMissing(compareSnapshots(before, undone, ignore));
+		// Sổ ghi chỉ có dòng khi dữ liệu đã thật sự chuyển; lô thì xem trước cũng tạo.
+		const hasMerge = diff.expected.some(
+			({ table }) => table === "org_merge_ledger",
 		);
 		comparisons.push({
 			title: "Before the merge -> after taking it back",
-			note: hasBatch
+			note: hasMerge
 				? "This is the acceptance check of the trial."
 				: "WARNING: no merge was recorded between these two snapshots.",
 			diff,
+			isUnfinished: isLocked(undone),
 		});
 	}
 	if (merged) {
 		comparisons.push({
 			title: "Before the merge -> after the merge",
 			note: "Checks only that no row is gone and that nothing changed where a merge never writes. Whether the merge itself is right is decided by its finish step on the server.",
-			diff: compareSnapshots(before, merged, ignore, [
-				...EXPECTED,
-				...mergeWrites(),
-			]),
+			diff: keepMissing(
+				compareSnapshots(before, merged, ignore, [
+					...EXPECTED,
+					...mergeWrites(),
+				]),
+			),
+			isUnfinished: isLocked(merged),
 		});
 	}
 	const times = TRIAL_LABELS.flatMap((label) => {
@@ -174,7 +213,7 @@ export function compareTrial(
 		return snapshot ? [`${label}: ${snapshot.takenAt}`] : [];
 	});
 	return {
-		passed: comparisons.every(({ diff }) => diff.unexplained.length === 0),
+		passed: comparisons.every(hasPassed),
 		summary: [...times, ...comparisons.flatMap(summarize)],
 		report: [
 			...times,
