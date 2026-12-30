@@ -16,7 +16,6 @@ import {
 	examImportPublishResponseSchema,
 } from "@teacher-os/api/contracts";
 import { MAINTENANCE_CODE } from "@teacher-os/api/maintenance-contracts";
-import { HttpError } from "@/lib/kernel-load-state";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
 
 /**
@@ -129,7 +128,7 @@ async function toCreateError(res: Response): Promise<ExamImportCreateError> {
 			"code" in body &&
 			body.code === MAINTENANCE_CODE;
 		return underMaintenance
-			? new ExamImportUnexpectedError(res.status)
+			? { kind: "unexpected", status: res.status }
 			: { kind: "disabled" };
 	}
 	if (res.status === 410) return { kind: "file_missing" };
