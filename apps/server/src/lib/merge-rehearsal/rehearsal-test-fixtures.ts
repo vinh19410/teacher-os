@@ -27,7 +27,9 @@ export const ORG_OF: Readonly<Record<TeacherKey, string>> = {
 };
 
 /** Cùng cách gọi với REST: từng câu một, trả về dòng và số dòng đã đổi. */
-export function connectTo(h: MergeHarness): D1Connection & {
+export function connectTo(h: {
+	client: Pick<MergeHarness["client"], "execute">;
+}): D1Connection & {
 	/** Số lượt gọi mà cùng việc này tốn trên REST. */
 	calls: number;
 } {
