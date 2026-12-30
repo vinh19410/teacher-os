@@ -36,21 +36,37 @@ const SESSIONS: Record<string, SessionUser> = {
 	admin: sessionOf("admin", "admin"),
 	teacher: sessionOf("teacher", "teacher"),
 	student: sessionOf("student", "student"),
+	testerTeacher: sessionOf("tester-teacher", "teacher"),
+	testerStudent: sessionOf("tester-student", "student"),
+	testerUnverified: {
+		...sessionOf("tester-unverified", "teacher"),
+		emailVerified: false,
+	},
 };
+const TESTERS = [
+	" Tester-Teacher@Test.local ",
+	"tester-student@test.local",
+	"tester-unverified@test.local",
+];
 
 describe("LMS maintenance", () => {
 	let db: Db;
 	let app: ServerApp;
 	let nowMs: number;
 
-	const appOn = (getDb: () => Db) =>
+	const getSessionUser = vi.fn(
+		async (headers: Headers): Promise<SessionUser | null> =>
+			SESSIONS[headers.get("x-test-user") ?? ""] ?? null,
+	);
+
+	const appOn = (getDb: () => Db, maintenanceTesterEmails?: string[]) =>
 		buildApp({
 			getDb,
 			corsOrigin: [ORIGIN],
 			adminOrigins: [ORIGIN],
 			adminEmails: ["admin@test.local"],
-			getSessionUser: async (headers) =>
-				SESSIONS[headers.get("x-test-user") ?? ""] ?? null,
+			maintenanceTesterEmails,
+			getSessionUser,
 			authHandler: () => new Response("auth", { status: 200 }),
 			now: () => new Date(nowMs),
 		});
@@ -72,6 +88,7 @@ describe("LMS maintenance", () => {
 			})),
 		);
 		app = appOn(() => db);
+		getSessionUser.mockClear();
 	});
 
 	afterEach(() => {
@@ -88,7 +105,7 @@ describe("LMS maintenance", () => {
 		return target.request(path, {
 			method,
 			headers: {
-				...(who ? { "x-test-user": who } : {}),
+				...(who ? { "x-test-user": who, Cookie: "session=test" } : {}),
 				Origin: ORIGIN,
 				"Content-Type": "application/json",
 			},
@@ -280,5 +297,141 @@ describe("LMS maintenance", () => {
 		down = true;
 		nowMs += 60_000;
 		expect((await status(flaky)).enabled).toBe(true);
+	});
+
+	describe("tester accounts", () => {
+		let trial: ServerApp;
+
+		beforeEach(() => {
+			trial = appOn(() => db, TESTERS);
+		});
+
+		const on = (who: string | null, path: string, method = "GET") =>
+			call(who, path, method, method === "GET" ? undefined : {}, trial);
+		const publicStatus = async (who: string | null, target = trial) => {
+			const res = await call(
+				who,
+				"/public/maintenance",
+				"GET",
+				undefined,
+				target,
+			);
+			expect(res.status).toBe(200);
+			expect(res.headers.get("cache-control")).toBe("no-store");
+			return res.json();
+		};
+		const expectPlainRefusal = async (res: Response) => {
+			expect(res.status).toBe(503);
+			expect(await res.json()).toEqual({
+				error: "Hệ thống đang bảo trì.",
+				code: "MAINTENANCE",
+				...HOURS,
+			});
+		};
+
+		it("lets a listed teacher and a listed student read", async () => {
+			await turnOn();
+			expect((await on("testerTeacher", "/api/kernel")).status).toBe(200);
+			expect((await on("testerStudent", "/api/student/overview")).status).toBe(
+				200,
+			);
+		});
+
+		it("refuses their writes and says the account is read-only", async () => {
+			await turnOn();
+			for (const [who, path, method] of [
+				["testerTeacher", "/api/classes", "POST"],
+				["testerTeacher", "/api/classes/any", "PATCH"],
+				["testerTeacher", "/api/classes/any", "DELETE"],
+				["testerStudent", "/api/student/feedback", "PUT"],
+				["testerStudent", "/api/staff-invitations/accept", "POST"],
+			] as const) {
+				const res = await on(who, path, method);
+				expect(res.status, path).toBe(503);
+				expect(res.headers.get("cache-control"), path).toBe("no-store");
+				expect(await res.json(), path).toMatchObject({
+					code: "MAINTENANCE",
+					readOnly: true,
+					...HOURS,
+				});
+			}
+		});
+
+		it("never opens the MCP endpoint", async () => {
+			await turnOn();
+			for (const method of ["GET", "POST"]) {
+				await expectPlainRefusal(await on("testerTeacher", "/mcp", method));
+			}
+			expect(getSessionUser).toHaveBeenCalledTimes(1);
+		});
+
+		it("still blocks everyone else", async () => {
+			await turnOn();
+			for (const who of ["teacher", "student", "testerUnverified", null]) {
+				await expectPlainRefusal(await on(who, "/api/kernel"));
+				await expectPlainRefusal(await on(who, "/api/classes", "POST"));
+			}
+		});
+
+		it("blocks everyone and looks up no session when the list is empty", async () => {
+			await turnOn();
+			getSessionUser.mockClear();
+			for (const emails of [undefined, [], ["", "  "]]) {
+				trial = appOn(() => db, emails);
+				await expectPlainRefusal(await on("testerTeacher", "/api/kernel"));
+				expect(await publicStatus("testerTeacher")).toEqual({
+					enabled: true,
+					...HOURS,
+				});
+			}
+			expect(getSessionUser).not.toHaveBeenCalled();
+		});
+
+		it("treats a failed session lookup as not a tester", async () => {
+			const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+			await turnOn();
+			getSessionUser.mockRejectedValueOnce(new Error("tester@test.local"));
+			await expectPlainRefusal(await on("testerTeacher", "/api/kernel"));
+			getSessionUser.mockRejectedValueOnce(new Error("tester@test.local"));
+			expect(await publicStatus("testerTeacher")).toEqual({
+				enabled: true,
+				...HOURS,
+			});
+			expect(JSON.stringify(logged.mock.calls)).not.toContain("@");
+		});
+
+		it("looks up a session only while maintenance is on and a cookie was sent", async () => {
+			expect(await publicStatus("testerTeacher")).toEqual({
+				enabled: false,
+				startsAt: null,
+				endsAt: null,
+			});
+			expect(getSessionUser).not.toHaveBeenCalled();
+
+			await turnOn();
+			nowMs += 5_000;
+			getSessionUser.mockClear();
+			await expectPlainRefusal(await on(null, "/api/kernel"));
+			expect(await publicStatus(null)).toMatchObject({ enabled: true });
+			expect(getSessionUser).not.toHaveBeenCalled();
+		});
+
+		it("tells only a tester's app to stay open, and lets it send the cookie", async () => {
+			await turnOn();
+			for (const who of ["testerTeacher", "testerStudent"]) {
+				expect(await publicStatus(who)).toEqual({
+					enabled: false,
+					startsAt: null,
+					endsAt: null,
+					readOnly: true,
+				});
+			}
+			for (const who of ["teacher", "testerUnverified", null]) {
+				expect(await publicStatus(who)).toEqual({ enabled: true, ...HOURS });
+			}
+			const res = await on("testerTeacher", "/public/maintenance");
+			expect(res.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+			expect(res.headers.get("access-control-allow-credentials")).toBe("true");
+		});
 	});
 });

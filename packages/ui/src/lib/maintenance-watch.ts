@@ -78,6 +78,8 @@ export function createMaintenanceWatch(): MaintenanceWatch {
 		try {
 			const response = await fetch(statusUrl, {
 				cache: "no-store",
+				// Máy chủ cần biết ai đang hỏi: tài khoản thử vẫn được vào xem.
+				credentials: "include",
 				signal: abort.signal,
 			});
 			if (!response.ok) return;
@@ -104,6 +106,8 @@ export function createMaintenanceWatch(): MaintenanceWatch {
 			) {
 				return;
 			}
+			// Tài khoản thử chỉ bị từ chối thao tác ghi, phần đang xem vẫn dùng được.
+			if ("readOnly" in body && body.readOnly === true) return;
 			const status = maintenanceStatusSchema.parse({ ...body, enabled: true });
 			refusals += 1;
 			apply(status);

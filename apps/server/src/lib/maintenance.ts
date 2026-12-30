@@ -11,6 +11,7 @@ import {
 import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import type { Db } from "../app";
+import type { SessionUser } from "../session";
 
 /** Request chỉ đọc dùng lại trạng thái vừa biết trong khoảng này. */
 export const MAINTENANCE_CACHE_MS = 5_000;
@@ -88,15 +89,47 @@ export function isOpenDuringMaintenance(pathname: string): boolean {
 	);
 }
 
+/**
+ * Tài khoản thử được vào xem khi đang bảo trì. Danh sách rỗng, không có cookie,
+ * email chưa xác minh hay đọc phiên lỗi đều tính là không phải tài khoản thử.
+ */
+export function createMaintenanceTesterCheck(
+	testerEmails: readonly string[],
+	getSessionUser: (headers: Headers) => Promise<SessionUser | null>,
+): (headers: Headers) => Promise<boolean> {
+	const testers = new Set(
+		testerEmails.map((email) => email.trim().toLowerCase()).filter(Boolean),
+	);
+	return async (headers) => {
+		if (testers.size === 0 || !headers.get("cookie")) return false;
+		try {
+			const session = await getSessionUser(headers);
+			const email = session?.email?.trim().toLowerCase();
+			return (
+				session?.emailVerified === true &&
+				email !== undefined &&
+				testers.has(email)
+			);
+		} catch (error) {
+			console.error("[maintenance] tester lookup failed", {
+				error: error instanceof Error ? error.name : "unknown",
+			});
+			return false;
+		}
+	};
+}
+
 export function maintenanceResponse(
 	c: Context,
 	{ startsAt, endsAt }: MaintenanceStatus,
+	{ readOnly = false }: { readOnly?: boolean } = {},
 ): Response {
 	const body: MaintenanceErrorBody = {
 		error: "Hệ thống đang bảo trì.",
 		code: MAINTENANCE_CODE,
 		startsAt,
 		endsAt,
+		...(readOnly ? { readOnly: true } : {}),
 	};
 	return c.json(body, 503, { "Cache-Control": "no-store" });
 }
