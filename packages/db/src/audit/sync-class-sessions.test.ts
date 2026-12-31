@@ -20,6 +20,7 @@ import {
 import * as schema from "../schema/index";
 import {
 	applySyncClassSessionsPlan,
+	assertExpectedRollbackDigest,
 	auditClassSessions,
 	buildSyncClassSessionsPlan,
 	createLibsqlVocabPromoteRunner,
@@ -489,6 +490,34 @@ describe("sync-class-sessions pipeline", () => {
 				"cls-1",
 			]),
 		).toThrow(/--confirm-prod prod/);
+		const prodDetach = [
+			"--d1",
+			"--mode",
+			"apply",
+			"--allow-prod",
+			"--confirm-prod",
+			"prod",
+			"--class-id",
+			"cls-1",
+			"--detach-trimmed-materials",
+		];
+		expect(() => parseSyncClassSessionsArgs(prodDetach)).toThrow(
+			/requires --expect-rollback-digest/,
+		);
+		expect(() =>
+			parseSyncClassSessionsArgs([
+				...prodDetach,
+				"--expect-rollback-digest",
+				"xyz",
+			]),
+		).toThrow(/Invalid --expect-rollback-digest/);
+		expect(
+			parseSyncClassSessionsArgs([
+				...prodDetach,
+				"--expect-rollback-digest",
+				"0123456789abcdef",
+			]).expectRollbackDigest,
+		).toBe("0123456789abcdef");
 
 		const parsed = parseSyncClassSessionsArgs([
 			"--d1",
@@ -1748,8 +1777,28 @@ describe("sync-class-sessions pipeline", () => {
 			expect(restored.stateHash).toBe(audit.stateHash);
 			expect(
 				buildSyncClassSessionsPlan(restored, { detachTrimmedMaterials: true })
-					.removedRowsDigest,
-			).toBe(plan.removedRowsDigest);
+					.rollbackDigest,
+			).toBe(plan.rollbackDigest);
+
+			const reviewed = plan.rollbackDigest.slice(0, 16);
+			expect(formatSyncClassSessionsPlanPreview(plan)).toContain(
+				`Rollback digest: ${reviewed}`,
+			);
+			// A package edited after the dry-run makes a saved rollback file stale.
+			const stale = buildSyncClassSessionsPlan(
+				{
+					...restored,
+					sessionPackages: restored.sessionPackages.map((p) => ({
+						...p,
+						total: p.total + 1,
+					})),
+				},
+				{ detachTrimmedMaterials: true },
+			);
+			expect(() => assertExpectedRollbackDigest(plan, reviewed)).not.toThrow();
+			expect(() => assertExpectedRollbackDigest(stale, reviewed)).toThrow(
+				/Refusing to apply: rollback digest/,
+			);
 
 			// A file deleted from the bank after detaching must not block the rest.
 			const secondPlan = buildSyncClassSessionsPlan(restored, {

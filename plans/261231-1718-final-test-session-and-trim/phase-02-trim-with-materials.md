@@ -28,7 +28,7 @@ dependencies: []
   2. `detachTrimmedMaterials` (mặc định `false`): gom link ở `allDeletedDates` thay vì throw.
   3. Xoá theo cặp `(date, material_id)` trong đúng org và lớp, tối đa 20 cặp mỗi câu, chạy sau chốt chặn `attendance_absence_shift` và ngay trước lệnh xoá `lesson`.
   4. Rollback đủ 10 cột, mỗi liên kết một câu và chỉ khi tài liệu còn trong kho, để một file bị xoá sau này không làm hỏng các liên kết khác.
-  5. `expectedStateHash` bỏ các link đã gỡ. Preview in số link theo ngày và mã đối chiếu các dòng bị xoá, không in ID.
+  5. `expectedStateHash` bỏ các link đã gỡ. Preview in số link theo ngày và mã đối chiếu của SQL hoàn tác, không in ID.
   6. CLI `--detach-trimmed-materials`; workflow input boolean `detach_trimmed_materials`, mặc định `false`.
 - Success criteria: mặc định không đổi hành vi; không câu SQL nào chạm bảng `material`.
 - Verify: lệnh ở 2.1, `node --test scripts/ci-workflow.test.mjs`, `pnpm --filter @teacher-os/db check-types` đều thoát 0.

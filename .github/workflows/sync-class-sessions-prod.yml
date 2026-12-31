@@ -56,6 +56,11 @@ on:
         type: boolean
         required: false
         default: false
+      expect_rollback_digest:
+        description: "Mã «Rollback digest» của lượt dry-run đã duyệt; apply từ chối ghi nếu lệch (bắt buộc khi apply prod kèm gỡ tài liệu)"
+        type: string
+        required: false
+        default: ""
       target_org_id:
         description: "Org đích (để trống sẽ tự phân giải theo TEACHER_EMAILS -> fallback LEAD_ORG_ID)"
         type: string
@@ -117,6 +122,7 @@ jobs:
           MARK_PAST_COMPLETED: ${{ inputs.mark_past_completed }}
           SYNC_SYLLABUS_STATUS: ${{ inputs.sync_syllabus_status }}
           DETACH_TRIMMED_MATERIALS: ${{ inputs.detach_trimmed_materials }}
+          EXPECT_ROLLBACK_DIGEST: ${{ inputs.expect_rollback_digest }}
           TARGET_ORG_ID: ${{ inputs.target_org_id }}
           CONFIRM_PROD: ${{ inputs.confirm_prod }}
         run: |
@@ -145,6 +151,9 @@ jobs:
           fi
           if [ "$DETACH_TRIMMED_MATERIALS" = "true" ]; then
             args+=(--detach-trimmed-materials)
+          fi
+          if [ -n "$EXPECT_ROLLBACK_DIGEST" ]; then
+            args+=(--expect-rollback-digest "$EXPECT_ROLLBACK_DIGEST")
           fi
           if [ -n "$TARGET_ORG_ID" ]; then
             args+=(--target-org-id "$TARGET_ORG_ID")

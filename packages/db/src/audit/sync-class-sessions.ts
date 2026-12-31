@@ -443,8 +443,11 @@ export interface SyncClassSessionsPlan {
 	meetingsToClearZoom: PlannedMeetingClear[];
 	zoomManualCleanupWarnings: ZoomManualCleanupWarning[];
 	materialsToDetach: SyncLessonMaterialDateRow[];
-	/** SHA-256 của đúng các dòng sẽ bị xóa; hai lượt chạy cùng mã thì dùng chung được file rollback. */
-	removedRowsDigest: string;
+	/**
+	 * SHA-256 của toàn bộ câu rollback: hai lượt chạy cùng mã thì dùng chung được file
+	 * rollback. Kế hoạch thêm buổi sinh id mới nên mã khác nhau ở mỗi lượt.
+	 */
+	rollbackDigest: string;
 	addedTeachingDates: string[];
 	lessonsToInsert: SyncLessonRow[];
 	holidayShiftsToInsert: SyncHolidayShiftRow[];
@@ -3103,7 +3106,7 @@ export function buildSyncClassSessionsPlan(
 		meetingsToClearZoom,
 		zoomManualCleanupWarnings,
 		materialsToDetach,
-		removedRowsDigest: sha256Canonical({ lessonsToDelete, materialsToDetach }),
+		rollbackDigest: sha256Canonical(rollbackStatements),
 		addedTeachingDates,
 		lessonsToInsert,
 		holidayShiftsToInsert,
@@ -3135,6 +3138,19 @@ export function buildSyncClassSessionsPlan(
  * Thực thi kế hoạch đồng bộ với single-use guard, live preflight SHA-256
  * chống TOCTOU, và live pre-DELETE guard cho `attendance_absence_shift`.
  */
+/** Từ chối trước khi ghi nếu dữ liệu sống đã khác lượt xem trước mà người vận hành đã duyệt. */
+export function assertExpectedRollbackDigest(
+	plan: Pick<SyncClassSessionsPlan, "rollbackDigest">,
+	expected: string,
+): void {
+	const actual = plan.rollbackDigest.slice(0, 16);
+	if (actual !== expected) {
+		throw new Error(
+			`Refusing to apply: rollback digest is ${actual}, expected ${expected}. Data changed since the reviewed dry-run; nothing was written.`,
+		);
+	}
+}
+
 export async function applySyncClassSessionsPlan(
 	runner: SyncClassSessionsSqlRunner,
 	plan: SyncClassSessionsPlan,
@@ -3483,6 +3499,7 @@ export function formatSyncClassSessionsPlanPreview(
 	const lines: string[] = [
 		"=== Sync Class Sessions Plan Preview ===",
 		`Summary: direction=${plan.direction}, K_current=${plan.currentTeachingDatesCount} -> M=${plan.targetLessonsCount}, protected=${plan.protectedDates.length}, trimmable=${plan.trimmableDates.length}, markPastCompleted=${plan.options.markPastCompleted}, syncSyllabusStatus=${plan.options.syncSyllabusStatus}, doneCount=${plan.doneCount}, expectedHash=${plan.expectedStateHash.slice(0, 12)}`,
+		`Rollback digest: ${plan.rollbackDigest.slice(0, 16)}`,
 		`Syllabus status: (${formatStatusDist(plan.syllabusStatusBefore)}) -> (${formatStatusDist(plan.syllabusStatusAfter)}), statusUpdates=${plan.syllabusStatusChanges.length}, totalLessons=${plan.audit.syllabus?.totalLessons ?? "N/A"} -> ${plan.updateSyllabusTotalLessonsTo ?? plan.audit.syllabus?.totalLessons ?? "N/A"}`,
 		`Class meta: sessionsTotal=${plan.audit.classInfo.sessionsTotal} -> ${plan.updateClassSessionsTotalTo ?? plan.audit.classInfo.sessionsTotal}, updateSyllabusPointer=${plan.updateClassSyllabusIdTo !== null}`,
 		`Past marked completed: rows=${plan.pastMarkedLessons.length}, dates=[${plan.pastMarkedDates.join(", ")}]`,
@@ -3513,7 +3530,6 @@ export function formatSyncClassSessionsPlanPreview(
 		}
 		lines.push(
 			`Detached material links: ${plan.materialsToDetach.length} on [${[...linksByDate].map(([date, n]) => `${date} (${n})`).join(", ")}], files stay in the material bank`,
-			`Removed rows digest: ${plan.removedRowsDigest.slice(0, 16)}`,
 		);
 		for (const w of plan.zoomManualCleanupWarnings) {
 			const idPart = publicLogs ? "[REDACTED]" : w.zoomMeetingId;

@@ -26,7 +26,7 @@ Mã chạy ở staging rồi production, và lớp được yêu cầu kết th�
 - Steps:
   0. Diễn tập dry-run, apply, verify và rollback trên bản sao cục bộ dựng từ bản sao lưu production. Giữ file rollback ngoài repo.
   1. Workflow `sync-class-sessions-prod.yml` từ `main`: `mode=dry-run`, `detach_trimmed_materials=true`, `mark_past_completed=false`, `sync_syllabus_status=false`.
-  2. Chỉ tiếp tục khi preview nói: `K_current=26 -> M=11`, ngày bị cắt đúng 15 ngày từ 2027-01-13 đến 2027-03-03, gói học `26 -> 11`, không có buổi quá khứ nào bị đổi, và `Removed rows digest` trùng với bản diễn tập (khi đó file rollback cục bộ mới dùng được).
+  2. Chỉ tiếp tục khi preview nói: `K_current=26 -> M=11`, ngày bị cắt đúng 15 ngày từ 2027-01-13 đến 2027-03-03, gói học `26 -> 11`, không có buổi quá khứ nào bị đổi, và `Rollback digest` trùng với bản diễn tập (khi đó file rollback cục bộ mới dùng được). Truyền mã này vào `expect_rollback_digest` khi apply. Nếu lệch: không apply, lấy bản sao lưu mới và diễn tập lại.
   3. Ghi mốc giờ, rồi chạy ngay `mode=apply`, `confirm_prod=prod`.
 - Verify: log có `Verify: ok=true`, `sessionsTotal=11/11`, `invoiceUnchanged=true`; dry-run sau đó báo `direction=keep`.
 

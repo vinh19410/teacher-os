@@ -2408,6 +2408,11 @@ test("sync-class-sessions-prod.yml triggers only on manual workflow_dispatch, en
 	);
 	assert.match(
 		code,
+		/if \[ -n "\$EXPECT_ROLLBACK_DIGEST" \]; then\s+args\+=\(--expect-rollback-digest "\$EXPECT_ROLLBACK_DIGEST"\)/,
+		"sync-class-sessions-prod.yml must forward the reviewed rollback digest",
+	);
+	assert.match(
+		code,
 		/--public-logs/,
 		"sync-class-sessions-prod.yml must always pass --public-logs on this public repo",
 	);
