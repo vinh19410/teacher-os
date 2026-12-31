@@ -9,6 +9,7 @@ import {
 	sessionAttendanceState,
 	sessionIsEligibleDate,
 	sessionLessonInfo,
+	sessionListTitle,
 	sessionStatus,
 	sessionStudents,
 	sessionTimeRange,
@@ -700,6 +701,7 @@ describe("sessionLessonInfo", () => {
 			lessonId: "les-1",
 			materials: "Diagnostic test PDF",
 			objectives: "Assess current band score",
+			kind: "lesson",
 		});
 
 		const s2 = sessions[1] as ClassSession;
@@ -710,6 +712,7 @@ describe("sessionLessonInfo", () => {
 			lessonId: "les-2",
 			materials: "Phonetics chart",
 			objectives: "Master IPA vowels",
+			kind: "lesson",
 		});
 
 		const s3 = sessions[2] as ClassSession;
@@ -720,6 +723,7 @@ describe("sessionLessonInfo", () => {
 			lessonId: "les-3",
 			materials: "Grammar worksheet",
 			objectives: "Use conditional clauses",
+			kind: "lesson",
 		});
 	});
 
@@ -735,6 +739,7 @@ describe("sessionLessonInfo", () => {
 			lessonId: null,
 			materials: null,
 			objectives: null,
+			kind: null,
 		});
 	});
 
@@ -751,6 +756,7 @@ describe("sessionLessonInfo", () => {
 			lessonId: "les-1",
 			materials: "Diagnostic test PDF",
 			objectives: "Assess current band score",
+			kind: "lesson",
 		});
 	});
 
@@ -764,6 +770,7 @@ describe("sessionLessonInfo", () => {
 			lessonId: null,
 			materials: null,
 			objectives: null,
+			kind: null,
 		});
 
 		const s2 = sessions[1] as ClassSession;
@@ -774,6 +781,7 @@ describe("sessionLessonInfo", () => {
 			lessonId: null,
 			materials: null,
 			objectives: null,
+			kind: null,
 		});
 	});
 
@@ -806,6 +814,7 @@ describe("sessionLessonInfo", () => {
 			lessonId: "les-1",
 			materials: "Mat 1",
 			objectives: "Obj 1",
+			kind: "lesson",
 		});
 	});
 
@@ -824,6 +833,7 @@ describe("sessionLessonInfo", () => {
 			lessonId: null,
 			materials: null,
 			objectives: null,
+			kind: null,
 		});
 	});
 });
@@ -899,5 +909,54 @@ describe("buildClassSessions for manual class (Issue #649)", () => {
 			time: "19:00",
 			dur: 90,
 		});
+	});
+});
+
+describe("sessionListTitle", () => {
+	const numbered = { title: "Buổi 26", moduleTitle: "Module 8" };
+
+	test("names an exam session instead of hiding it behind the module title", () => {
+		expect(sessionListTitle({ ...numbered, kind: "final" })).toBe(
+			"Thi cuối kỳ",
+		);
+		expect(sessionListTitle({ ...numbered, kind: "midterm" })).toBe(
+			"Thi giữa kỳ",
+		);
+	});
+
+	test("keeps a descriptive exam title after the exam label", () => {
+		expect(
+			sessionListTitle({
+				title: "Speaking + Writing",
+				moduleTitle: "Module 8",
+				kind: "final",
+			}),
+		).toBe("Thi cuối kỳ · Speaking + Writing");
+	});
+
+	test("does not repeat a label the teacher already typed", () => {
+		expect(
+			sessionListTitle({
+				title: "Thi cuối kỳ: Speaking",
+				moduleTitle: "Module 8",
+				kind: "final",
+			}),
+		).toBe("Thi cuối kỳ: Speaking");
+	});
+
+	test("still names an exam session whose curriculum title is empty", () => {
+		expect(
+			sessionListTitle({ title: "", moduleTitle: "Module 8", kind: "final" }),
+		).toBe("Thi cuối kỳ");
+	});
+
+	test("leaves ordinary sessions unchanged", () => {
+		expect(sessionListTitle({ ...numbered, kind: "lesson" })).toBe("Module 8");
+		expect(
+			sessionListTitle({ title: "Reading", moduleTitle: "M", kind: "lesson" }),
+		).toBe("Reading");
+		expect(
+			sessionListTitle({ title: null, moduleTitle: null, kind: null }),
+		).toBe("Chưa có chủ đề");
 	});
 });

@@ -2162,6 +2162,21 @@ test("sync-class-sessions-prod.yml triggers only on manual workflow_dispatch, en
 	);
 	assert.match(
 		code,
+		/\n {6}detach_trimmed_materials:\n(?: {8,}[^\n]*\n)*? {8}default: false\n/,
+		"sync-class-sessions-prod.yml must not detach session materials unless requested",
+	);
+	assert.match(
+		code,
+		/if \[ "\$DETACH_TRIMMED_MATERIALS" = "true" \]; then\s+args\+=\(--detach-trimmed-materials\)/,
+		"sync-class-sessions-prod.yml must pass --detach-trimmed-materials only when the input is true",
+	);
+	assert.match(
+		code,
+		/if \[ -n "\$EXPECT_ROLLBACK_DIGEST" \]; then\s+args\+=\(--expect-rollback-digest "\$EXPECT_ROLLBACK_DIGEST"\)/,
+		"sync-class-sessions-prod.yml must forward the reviewed rollback digest",
+	);
+	assert.match(
+		code,
 		/--public-logs/,
 		"sync-class-sessions-prod.yml must always pass --public-logs on this public repo",
 	);

@@ -46,12 +46,14 @@ import {
 	parseStoredSchedule,
 	skeletonOf,
 } from "@teacher-os/api/skeleton";
+import { lessonKindLabel } from "@/components/syllabus/lesson-kind";
 import { addMinutes, parseSchedule } from "@/lib/format-schedule";
 import type {
 	ClassGroup,
 	ClassSessionItem,
 	Lesson,
 	Syllabus,
+	SyllabusLessonKind,
 } from "@/lib/mock-data";
 import { formatDayMonth } from "@/lib/week-grid";
 
@@ -582,6 +584,8 @@ export interface SessionLessonInfo {
 	lessonId: string | null;
 	materials: string | null;
 	objectives: string | null;
+	/** Loại buổi theo giáo trình; null khi số thứ tự buổi vượt quá giáo trình. */
+	kind: SyllabusLessonKind | null;
 }
 
 /**
@@ -601,6 +605,7 @@ export function sessionLessonInfo(
 				moduleTitle: m.title,
 				materials: l.materials,
 				objectives: l.objectives,
+				kind: l.kind,
 			})),
 		) ?? [];
 
@@ -613,20 +618,30 @@ export function sessionLessonInfo(
 		lessonId: mapped?.lessonId ?? null,
 		materials: mapped?.materials ?? null,
 		objectives: mapped?.objectives ?? null,
+		kind: mapped?.kind ?? null,
 	};
 }
 
 const NUMBERED_TITLE = /^(buổi|bài|lesson|session|unit)\s*\d+$/i;
 
 /** Tên hiển thị của buổi trong danh sách chọn. Bài giáo trình chỉ đặt tên kiểu
- * "Buổi 21" đọc như số thứ tự buổi của lớp, nên nhường chỗ cho tên module. */
+ * "Buổi 21" đọc như số thứ tự buổi của lớp, nên nhường chỗ cho tên module. Buổi
+ * thi luôn mở đầu bằng nhãn thi để không lẫn với buổi học thường. */
 export function sessionListTitle(
-	info: Pick<SessionLessonInfo, "title" | "moduleTitle">,
+	info: Pick<SessionLessonInfo, "title" | "moduleTitle" | "kind">,
 ): string {
+	const title = info.title?.trim() ?? "";
+	const numbered = NUMBERED_TITLE.test(title);
+	const examLabel = info.kind ? lessonKindLabel(info.kind) : null;
+	if (examLabel) {
+		if (!title || numbered) return examLabel;
+		// Giáo viên đã tự gõ nhãn thi vào tiêu đề thì không lặp lại.
+		return title.toLowerCase().includes(examLabel.toLowerCase())
+			? title
+			: `${examLabel} · ${title}`;
+	}
 	if (!info.title) return "Chưa có chủ đề";
-	return NUMBERED_TITLE.test(info.title.trim()) && info.moduleTitle
-		? info.moduleTitle
-		: info.title;
+	return numbered && info.moduleTitle ? info.moduleTitle : info.title;
 }
 
 /**

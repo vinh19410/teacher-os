@@ -44,6 +44,7 @@ import {
 	SliceBookModal,
 	type SliceSessionOption,
 } from "@/components/class-detail/slice-book-modal";
+import { LessonKindBadge } from "@/components/syllabus/lesson-kind";
 import {
 	TemplateComposerModal,
 	type TemplateSessionContext,
@@ -1060,6 +1061,7 @@ export function ClassSessionsSection({
 									{dateLabel} · {sessionTimeRange(s)}
 								</h2>
 								{statusBadge}
+								{info.kind && <LessonKindBadge kind={info.kind} />}
 							</div>
 							<p className="mt-1 break-words text-muted-foreground text-sm">
 								{s.index > 0 && (
