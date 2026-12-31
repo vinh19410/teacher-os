@@ -12,6 +12,8 @@
  *   `schedule` / `start_date` không hợp lệ, `M < protectedDates.length`,
  *   hoặc ngày sắp cắt dính `attendance_absence_shift`, `class_assignment.session_date`,
  *   `lesson_material`, hoặc chuỗi `holiday_session_shift` chồng phức tạp.
+ *   Riêng `lesson_material` có thể gỡ chủ động bằng `detachTrimmedMaterials`: chỉ
+ *   xóa liên kết ở ngày bị cắt, không bao giờ đụng bảng `material` hay file R2.
  * - Với `class_session_meeting` trên ngày sắp cắt: giữ nguyên bản ghi có recording
  *   (`recording_storage_key IS NOT NULL`, `trim(recording_url) != ''`, hoặc
  *   `recording_status = 'expired'`) và chỉ clear metadata Zoom; không có recording
@@ -55,6 +57,8 @@ const SCAN_CAP_DAYS = 7 * 52 * 4;
 const LESSON_INSERT_CHUNK = 5; // 5 * 16 = 80 <= 100
 const HOLIDAY_SHIFT_INSERT_CHUNK = 10; // 10 * 7 = 70 <= 100
 const HOLIDAY_CANCEL_INSERT_CHUNK = 12; // 12 * 6 = 72 <= 100
+// 2 + 20 * 2 = 42 bind; chuỗi OR ngắn để không chạm trần độ sâu biểu thức của D1.
+const MATERIAL_DELETE_CHUNK = 20;
 
 const REQUIRED_TABLES = [
 	"class",
@@ -282,6 +286,11 @@ export interface SyncLessonMaterialDateRow {
 	date: string;
 	materialId: string;
 	position: number;
+	category: string;
+	sourceTitle: string | null;
+	sourcePageStart: number | null;
+	sourcePageEnd: number | null;
+	createdAt: number;
 }
 
 export interface TimelineEntry {
@@ -400,6 +409,7 @@ export interface SyncClassSessionsPreimage {
 	holidaySessionCancels: SyncHolidayCancelRow[];
 	attendanceAbsenceShifts: SyncAbsenceShiftRow[];
 	meetings: SyncClassSessionMeetingRow[];
+	lessonMaterials: SyncLessonMaterialDateRow[];
 	stateHash: string;
 	removedLessonsHash: string;
 	invoiceStateHash: string;
@@ -408,6 +418,7 @@ export interface SyncClassSessionsPreimage {
 export interface SyncClassSessionsPlanOptions {
 	markPastCompleted: boolean;
 	syncSyllabusStatus: boolean;
+	detachTrimmedMaterials: boolean;
 }
 
 export interface SyncClassSessionsPlan {
@@ -431,6 +442,9 @@ export interface SyncClassSessionsPlan {
 	meetingsToDelete: SyncClassSessionMeetingRow[];
 	meetingsToClearZoom: PlannedMeetingClear[];
 	zoomManualCleanupWarnings: ZoomManualCleanupWarning[];
+	materialsToDetach: SyncLessonMaterialDateRow[];
+	/** SHA-256 của đúng các dòng sẽ bị xóa; hai lượt chạy cùng mã thì dùng chung được file rollback. */
+	removedRowsDigest: string;
 	addedTeachingDates: string[];
 	lessonsToInsert: SyncLessonRow[];
 	holidayShiftsToInsert: SyncHolidayShiftRow[];
@@ -445,6 +459,7 @@ export interface SyncClassSessionsPlan {
 	markPastStatements: SqlStatement[];
 	deleteHolidayStatements: SqlStatement[];
 	meetingCleanupStatements: SqlStatement[];
+	detachMaterialStatements: SqlStatement[];
 	deleteLessonStatements: SqlStatement[];
 	insertLessonStatements: SqlStatement[];
 	insertHolidayStatements: SqlStatement[];
@@ -838,6 +853,11 @@ export function computeSyncClassSessionsStateHash(input: {
 				date: m.date,
 				materialId: m.materialId,
 				position: m.position,
+				category: m.category,
+				sourceTitle: m.sourceTitle,
+				sourcePageStart: m.sourcePageStart,
+				sourcePageEnd: m.sourcePageEnd,
+				createdAt: m.createdAt,
 			})),
 		applicableHolidays: [...input.applicableHolidays]
 			.sort((a, b) => compareString(a.id, b.id))
@@ -1315,7 +1335,8 @@ export async function auditClassSessions(
 			[options.targetOrgId, classInfo.id],
 		),
 		runner.queryRows(
-			`SELECT org_id, class_id, date, material_id, position
+			`SELECT org_id, class_id, date, material_id, position, category,
+			        source_title, source_page_start, source_page_end, created_at
 			   FROM lesson_material
 			  WHERE org_id = ? AND class_id = ?
 			  ORDER BY date ASC, position ASC, material_id ASC`,
@@ -1498,6 +1519,11 @@ export async function auditClassSessions(
 			date: String(r.date),
 			materialId: String(r.material_id),
 			position: toInt(r.position, 0),
+			category: String(r.category),
+			sourceTitle: toNullableString(r.source_title),
+			sourcePageStart: toNullableInt(r.source_page_start),
+			sourcePageEnd: toNullableInt(r.source_page_end),
+			createdAt: toInt(r.created_at, 0),
 		}));
 
 	// Dựng timeline theo ngày từ active enrollments.
@@ -1822,6 +1848,39 @@ function buildHolidayCancelInsertStatements(
 	return stmts;
 }
 
+/**
+ * Mỗi liên kết một câu và chỉ khôi phục khi tài liệu còn trong kho: `OR IGNORE`
+ * không bỏ qua lỗi khóa ngoại, nên một file đã bị xóa sau khi gỡ không được phép
+ * làm hỏng các liên kết còn lại.
+ */
+function buildLessonMaterialRestoreStatements(
+	rows: readonly SyncLessonMaterialDateRow[],
+): SqlStatement[] {
+	return rows.map((m) =>
+		assertBindLimit({
+			sql: `INSERT OR IGNORE INTO lesson_material (
+				org_id, class_id, date, material_id, position, category,
+				source_title, source_page_start, source_page_end, created_at
+			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			  WHERE EXISTS (SELECT 1 FROM material WHERE id = ? AND org_id = ?)`,
+			args: [
+				m.orgId,
+				m.classId,
+				m.date,
+				m.materialId,
+				m.position,
+				m.category,
+				m.sourceTitle,
+				m.sourcePageStart,
+				m.sourcePageEnd,
+				m.createdAt,
+				m.materialId,
+				m.orgId,
+			],
+		}),
+	);
+}
+
 function buildMeetingRestoreInsertStatement(
 	m: SyncClassSessionMeetingRow,
 ): SqlStatement {
@@ -1879,12 +1938,14 @@ export function buildSyncClassSessionsPlan(
 	options?: {
 		markPastCompleted?: boolean;
 		syncSyllabusStatus?: boolean;
+		detachTrimmedMaterials?: boolean;
 		nowMs?: number;
 		generateId?: () => string;
 	},
 ): SyncClassSessionsPlan {
 	const markPastCompleted = options?.markPastCompleted ?? true;
 	const syncSyllabusStatus = options?.syncSyllabusStatus ?? true;
+	const detachTrimmedMaterials = options?.detachTrimmedMaterials ?? false;
 	const nowMs = Math.trunc(options?.nowMs ?? audit.cutoffAsOfMs ?? Date.now());
 	const genId = options?.generateId ?? (() => randomUUID());
 
@@ -2011,6 +2072,7 @@ export function buildSyncClassSessionsPlan(
 		audit.classAssignments.map((a) => a.sessionDate),
 	);
 	const materialDateSet = new Set(audit.lessonMaterials.map((m) => m.date));
+	const materialsToDetach: SyncLessonMaterialDateRow[] = [];
 
 	if (hasActiveEnrollments && targetLessonsCount < currentTeachingDatesCount) {
 		direction = "trim";
@@ -2165,11 +2227,13 @@ export function buildSyncClassSessionsPlan(
 			}
 		}
 		for (const m of audit.lessonMaterials) {
-			if (allDeletedDatesSet.has(m.date)) {
+			if (!allDeletedDatesSet.has(m.date)) continue;
+			if (!detachTrimmedMaterials) {
 				throw new Error(
-					`Refusing to trim: lesson_material exists on trimmed session date ${m.date}.`,
+					`Refusing to trim: lesson_material exists on trimmed session date ${m.date}. Pass --detach-trimmed-materials to unlink materials from trimmed sessions (files stay in the material bank).`,
 				);
 			}
+			materialsToDetach.push(m);
 		}
 
 		for (const meeting of audit.meetings) {
@@ -2686,6 +2750,22 @@ export function buildSyncClassSessionsPlan(
 		);
 	}
 
+	const detachMaterialStatements = chunkItems(
+		materialsToDetach,
+		MATERIAL_DELETE_CHUNK,
+	).map((chunk) =>
+		assertBindLimit({
+			sql: `DELETE FROM lesson_material
+			       WHERE org_id = ? AND class_id = ?
+			         AND (${chunk.map(() => "(date = ? AND material_id = ?)").join(" OR ")})`,
+			args: [
+				audit.targetOrgId,
+				audit.classInfo.id,
+				...chunk.flatMap((m) => [m.date, m.materialId]),
+			],
+		}),
+	);
+
 	const deleteLessonStatements: SqlStatement[] = [];
 	for (const chunk of chunkItems(lessonsToDelete, ID_CHUNK_SIZE)) {
 		const ph = chunk.map(() => "?").join(", ");
@@ -2904,6 +2984,10 @@ export function buildSyncClassSessionsPlan(
 		);
 	}
 
+	rollbackStatements.push(
+		...buildLessonMaterialRestoreStatements(materialsToDetach),
+	);
+
 	// --- Simulated expectedStateHash ---
 	const deletedMeetingIdSet = new Set(meetingsToDelete.map((m) => m.id));
 	const clearedMeetingById = new Map(
@@ -2929,6 +3013,10 @@ export function buildSyncClassSessionsPlan(
 			postMeetings.push(m);
 		}
 	}
+	const detachedMaterialSet = new Set(materialsToDetach);
+	const postLessonMaterials = audit.lessonMaterials.filter(
+		(m) => !detachedMaterialSet.has(m),
+	);
 	const deletedShiftIdSet = new Set(holidayShiftsToDelete.map((s) => s.id));
 	const postShifts = [
 		...audit.holidaySessionShifts.filter((s) => !deletedShiftIdSet.has(s.id)),
@@ -2970,7 +3058,7 @@ export function buildSyncClassSessionsPlan(
 		meetings: postMeetings,
 		classSessions: audit.classSessions,
 		classAssignments: audit.classAssignments,
-		lessonMaterials: audit.lessonMaterials,
+		lessonMaterials: postLessonMaterials,
 		applicableHolidays: audit.applicableHolidays,
 	});
 
@@ -2987,6 +3075,7 @@ export function buildSyncClassSessionsPlan(
 		holidaySessionCancels: audit.holidaySessionCancels,
 		attendanceAbsenceShifts: audit.attendanceAbsenceShifts,
 		meetings: audit.meetings,
+		lessonMaterials: audit.lessonMaterials,
 		stateHash: audit.stateHash,
 		removedLessonsHash: audit.removedLessonsHash,
 		invoiceStateHash: audit.invoiceStateHash,
@@ -2994,7 +3083,7 @@ export function buildSyncClassSessionsPlan(
 
 	return {
 		audit,
-		options: { markPastCompleted, syncSyllabusStatus },
+		options: { markPastCompleted, syncSyllabusStatus, detachTrimmedMaterials },
 		direction,
 		targetLessonsCount,
 		currentTeachingDatesCount,
@@ -3013,6 +3102,8 @@ export function buildSyncClassSessionsPlan(
 		meetingsToDelete,
 		meetingsToClearZoom,
 		zoomManualCleanupWarnings,
+		materialsToDetach,
+		removedRowsDigest: sha256Canonical({ lessonsToDelete, materialsToDetach }),
 		addedTeachingDates,
 		lessonsToInsert,
 		holidayShiftsToInsert,
@@ -3027,6 +3118,7 @@ export function buildSyncClassSessionsPlan(
 		markPastStatements,
 		deleteHolidayStatements,
 		meetingCleanupStatements,
+		detachMaterialStatements,
 		deleteLessonStatements,
 		insertLessonStatements,
 		insertHolidayStatements,
@@ -3107,6 +3199,10 @@ export async function applySyncClassSessionsPlan(
 			throw new Error(
 				`Safety abort before DELETE lesson: ${shiftRefs.length} attendance_absence_shift row(s) reference lessons scheduled for deletion.`,
 			);
+		}
+		if (plan.detachMaterialStatements.length > 0) {
+			await runner.run(plan.detachMaterialStatements);
+			statementsExecuted += plan.detachMaterialStatements.length;
 		}
 		await runner.run(plan.deleteLessonStatements);
 		statementsExecuted += plan.deleteLessonStatements.length;
@@ -3311,7 +3407,7 @@ export function formatSyncClassSessionsRollbackSql(
 		"-- Rollback SQL for class sessions sync",
 		`-- Captured at: ${plan.preimage.capturedAt}`,
 		`-- Direction: ${plan.direction}, targetLessons=${plan.targetLessonsCount}, previousTeachingDates=${plan.currentTeachingDatesCount}`,
-		`-- Scope: pastMarked=${plan.pastMarkedLessons.length}, deletedLessons=${plan.lessonsToDelete.length}, insertedLessons=${plan.lessonsToInsert.length}, deletedShifts=${plan.holidayShiftsToDelete.length}, insertedShifts=${plan.holidayShiftsToInsert.length}, deletedCancels=${plan.holidayCancelsToDelete.length}, insertedCancels=${plan.holidayCancelsToInsert.length}, deletedMeetings=${plan.meetingsToDelete.length}, clearedMeetings=${plan.meetingsToClearZoom.length}, syllabusStatusChanges=${plan.syllabusStatusChanges.length}, packageChanges=${plan.packageTotalChanges.length}`,
+		`-- Scope: pastMarked=${plan.pastMarkedLessons.length}, deletedLessons=${plan.lessonsToDelete.length}, insertedLessons=${plan.lessonsToInsert.length}, deletedShifts=${plan.holidayShiftsToDelete.length}, insertedShifts=${plan.holidayShiftsToInsert.length}, deletedCancels=${plan.holidayCancelsToDelete.length}, insertedCancels=${plan.holidayCancelsToInsert.length}, deletedMeetings=${plan.meetingsToDelete.length}, clearedMeetings=${plan.meetingsToClearZoom.length}, detachedMaterials=${plan.materialsToDetach.length}, syllabusStatusChanges=${plan.syllabusStatusChanges.length}, packageChanges=${plan.packageTotalChanges.length}`,
 		"-- Note: never modifies template syllabus, removed enrollments, invoice, or payment_transaction.",
 		"",
 	];
@@ -3410,6 +3506,14 @@ export function formatSyncClassSessionsPlanPreview(
 		);
 		lines.push(
 			`Meetings on trimmed dates: deleted=${plan.meetingsToDelete.length}, clearedZoomRecordingPreserved=${plan.meetingsToClearZoom.length}`,
+		);
+		const linksByDate = new Map<string, number>();
+		for (const m of plan.materialsToDetach) {
+			linksByDate.set(m.date, (linksByDate.get(m.date) ?? 0) + 1);
+		}
+		lines.push(
+			`Detached material links: ${plan.materialsToDetach.length} on [${[...linksByDate].map(([date, n]) => `${date} (${n})`).join(", ")}], files stay in the material bank`,
+			`Removed rows digest: ${plan.removedRowsDigest.slice(0, 16)}`,
 		);
 		for (const w of plan.zoomManualCleanupWarnings) {
 			const idPart = publicLogs ? "[REDACTED]" : w.zoomMeetingId;

@@ -11,6 +11,14 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-31
+
+### Fixed
+- **Buổi thi trong danh sách buổi học (`apps/web`):** buổi được đánh dấu thi giữa kỳ hoặc cuối kỳ trong giáo trình giờ hiện đúng «Thi giữa kỳ» hoặc «Thi cuối kỳ» trong danh sách buổi và ở phần chi tiết. Trước đây buổi này hiện tên module như một buổi học thường. (#1415)
+
+### CI/Infra
+- **Cắt buổi thừa khi khóa kết thúc sớm (`sync-class-sessions-prod.yml`):** thêm tùy chọn gỡ liên kết tài liệu ở các buổi bị cắt, mặc định tắt. File vẫn ở kho tài liệu và gắn lại được. (#1415)
+
 ## 2026-12-30
 
 ### Added

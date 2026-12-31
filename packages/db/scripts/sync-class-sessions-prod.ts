@@ -52,6 +52,7 @@ export interface SyncClassSessionsCliArgs {
 	teacherEmails: string | null;
 	markPastCompleted: boolean;
 	syncSyllabusStatus: boolean;
+	detachTrimmedMaterials: boolean;
 	asOfMs: number | null;
 	todayISO: string | null;
 	allowProd: boolean;
@@ -78,6 +79,8 @@ Sync Options:
   --no-mark-past-completed     Skip marking past upcoming teaching rows as completed
   --sync-syllabus-status       Sync syllabus_lesson.status 1..doneCount='done', rest='upcoming' (default: true)
   --no-sync-syllabus-status    Skip updating syllabus_lesson.status
+  --detach-trimmed-materials   Unlink materials from trimmed sessions instead of refusing (default: false;
+                               files stay in the material bank)
   --as-of-ms <epoch-ms>        Cutoff epoch ms (compares vietnamSessionEndMs <= asOfMs)
   --today <yyyy-mm-dd>         Cutoff VN calendar date (compares lesson.date < today)
 
@@ -106,6 +109,7 @@ export function parseSyncClassSessionsArgs(
 	let teacherEmails: string | null = null;
 	let markPastCompleted = true;
 	let syncSyllabusStatus = true;
+	let detachTrimmedMaterials = false;
 	let asOfMs: number | null = null;
 	let todayISO: string | null = null;
 	let allowProd = false;
@@ -160,6 +164,8 @@ export function parseSyncClassSessionsArgs(
 			syncSyllabusStatus = true;
 		} else if (arg === "--no-sync-syllabus-status") {
 			syncSyllabusStatus = false;
+		} else if (arg === "--detach-trimmed-materials") {
+			detachTrimmedMaterials = true;
 		} else if (arg === "--as-of-ms") {
 			const [next, nextIdx] = requireNext("--as-of-ms", i);
 			const parsed = Number(next);
@@ -200,6 +206,7 @@ export function parseSyncClassSessionsArgs(
 				teacherEmails: null,
 				markPastCompleted: true,
 				syncSyllabusStatus: true,
+				detachTrimmedMaterials: false,
 				asOfMs: null,
 				todayISO: null,
 				allowProd: false,
@@ -256,6 +263,7 @@ export function parseSyncClassSessionsArgs(
 		teacherEmails,
 		markPastCompleted,
 		syncSyllabusStatus,
+		detachTrimmedMaterials,
 		asOfMs,
 		todayISO,
 		allowProd,
@@ -468,6 +476,10 @@ export async function runSyncClassSessionsCli(
 			for (const c of audit.holidaySessionCancels) pushSecret(secrets, c.id);
 			for (const a of audit.attendanceAbsenceShifts) pushSecret(secrets, a.id);
 			for (const a of audit.classAssignments) pushSecret(secrets, a.id);
+			for (const m of audit.lessonMaterials) {
+				pushSecret(secrets, m.materialId);
+				pushSecret(secrets, m.sourceTitle);
+			}
 		}
 
 		write(
@@ -477,6 +489,7 @@ export async function runSyncClassSessionsCli(
 		const plan = buildSyncClassSessionsPlan(audit, {
 			markPastCompleted: args.markPastCompleted,
 			syncSyllabusStatus: args.syncSyllabusStatus,
+			detachTrimmedMaterials: args.detachTrimmedMaterials,
 		});
 
 		if (args.publicLogs) {
