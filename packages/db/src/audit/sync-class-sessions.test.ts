@@ -20,6 +20,7 @@ import {
 import * as schema from "../schema/index";
 import {
 	applySyncClassSessionsPlan,
+	assertExpectedRollbackDigest,
 	auditClassSessions,
 	buildSyncClassSessionsPlan,
 	createLibsqlVocabPromoteRunner,
@@ -489,6 +490,34 @@ describe("sync-class-sessions pipeline", () => {
 				"cls-1",
 			]),
 		).toThrow(/--confirm-prod prod/);
+		const prodDetach = [
+			"--d1",
+			"--mode",
+			"apply",
+			"--allow-prod",
+			"--confirm-prod",
+			"prod",
+			"--class-id",
+			"cls-1",
+			"--detach-trimmed-materials",
+		];
+		expect(() => parseSyncClassSessionsArgs(prodDetach)).toThrow(
+			/requires --expect-rollback-digest/,
+		);
+		expect(() =>
+			parseSyncClassSessionsArgs([
+				...prodDetach,
+				"--expect-rollback-digest",
+				"xyz",
+			]),
+		).toThrow(/Invalid --expect-rollback-digest/);
+		expect(
+			parseSyncClassSessionsArgs([
+				...prodDetach,
+				"--expect-rollback-digest",
+				"0123456789abcdef",
+			]).expectRollbackDigest,
+		).toBe("0123456789abcdef");
 
 		const parsed = parseSyncClassSessionsArgs([
 			"--d1",
@@ -1616,6 +1645,174 @@ describe("sync-class-sessions pipeline", () => {
 			});
 			expect(() => buildSyncClassSessionsPlan(auditChain)).toThrow(
 				/complex overlapping holiday_session_shift chain/i,
+			);
+		} finally {
+			client.close();
+		}
+	});
+
+	it("detaches materials only from trimmed dates when asked, keeps the material bank, and rolls back every column", async () => {
+		const dir = makeTempDir();
+		const { client, db } = await openMigratedDb(join(dir, "detach.sqlite"));
+		try {
+			const { classId } = await seedBaseClass(db, {
+				sessionsTotal: 4,
+				copyLessonCount: 2,
+				copyTotalLessonsCol: 4,
+			});
+			const dates = ["2026-12-14", "2026-12-16", "2026-12-18", "2026-12-21"];
+			await db.insert(schema.lesson).values(
+				dates.map((date, i) => ({
+					id: `dt-${date}`,
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: [1, 3, 5, 1][i] as number,
+					time: "19:00",
+					dur: 60,
+					date,
+					status: "upcoming",
+				})),
+			);
+			// 24 links on one trimmed date, so delete and rollback both span chunks.
+			const trimmedLinks = Array.from({ length: 24 }, (_, i) => ({
+				date: "2026-12-18",
+				materialId: `mat-dt-${String(i).padStart(2, "0")}`,
+				position: i,
+			}));
+			const links = [
+				{ date: "2026-12-14", materialId: "mat-dt-00", position: 0 },
+				...trimmedLinks,
+				{ date: "2026-12-21", materialId: "mat-dt-00", position: 3 },
+			];
+			await db.insert(schema.material).values(
+				trimmedLinks.map((l) => ({
+					id: l.materialId,
+					orgId: "org-sync-1",
+					title: `Handout ${l.materialId}`,
+					kind: "link",
+					url: "https://example.test/doc",
+					createdBy: "usr-sync-teacher",
+				})),
+			);
+			await db.insert(schema.lessonMaterial).values([
+				...links.map((l, i) => ({
+					...l,
+					orgId: "org-sync-1",
+					classId,
+					category: i % 2 === 0 ? "lecture" : "homework",
+					sourceTitle: i % 2 === 0 ? "Textbook.pdf" : null,
+					sourcePageStart: i % 2 === 0 ? i + 1 : null,
+					sourcePageEnd: i % 2 === 0 ? i + 3 : null,
+					createdAt: new Date(10_000 + i),
+				})),
+				// Same trimmed date in another class must survive.
+				{
+					orgId: "org-sync-1",
+					classId: "cls-sibling-1",
+					date: "2026-12-18",
+					materialId: "mat-dt-00",
+				},
+			]);
+
+			const readLinks = async () =>
+				(
+					await client.execute(
+						"SELECT * FROM lesson_material ORDER BY class_id, date, material_id",
+					)
+				).rows.map((r) => ({ ...r }));
+			const readMaterials = async () =>
+				(await client.execute("SELECT * FROM material ORDER BY id")).rows.map(
+					(r) => ({ ...r }),
+				);
+			const linksBefore = await readLinks();
+			const materialsBefore = await readMaterials();
+
+			const runner = createStrictD1LikeRunner(client);
+			const auditOptions = {
+				targetOrgId: "org-sync-1",
+				classId,
+				todayISO: "2026-12-09",
+			};
+			const audit = await auditClassSessions(runner, auditOptions);
+			expect(() => buildSyncClassSessionsPlan(audit)).toThrow(
+				/lesson_material.*--detach-trimmed-materials/,
+			);
+
+			const plan = buildSyncClassSessionsPlan(audit, {
+				detachTrimmedMaterials: true,
+			});
+			expect(plan.trimmedTeachingDates).toEqual(["2026-12-18", "2026-12-21"]);
+			expect(plan.materialsToDetach).toHaveLength(25);
+			expect(plan.preimage.lessonMaterials).toHaveLength(26);
+			const preview = formatSyncClassSessionsPlanPreview(plan, {
+				publicLogs: true,
+			});
+			expect(preview).toContain(
+				"Detached material links: 25 on [2026-12-18 (24), 2026-12-21 (1)]",
+			);
+			expect(preview).not.toContain("mat-dt-");
+
+			await applySyncClassSessionsPlan(runner, plan);
+			const verified = await verifySyncedClassSessions(runner, plan);
+			expect(verified.mismatches).toEqual([]);
+			expect(verified.ok).toBe(true);
+			expect(runner.stats.maxBindParamsSeen).toBeLessThanOrEqual(100);
+			expect(
+				(await readLinks()).map((r) => [r.class_id, r.date, r.material_id]),
+			).toEqual([
+				["cls-sibling-1", "2026-12-18", "mat-dt-00"],
+				[classId, "2026-12-14", "mat-dt-00"],
+			]);
+			expect(await readMaterials()).toEqual(materialsBefore);
+
+			const rollback = splitRollbackSql(
+				formatSyncClassSessionsRollbackSql(plan),
+			);
+			for (let replay = 0; replay < 2; replay++) {
+				for (const stmt of rollback) await client.execute(stmt);
+			}
+			expect(await readLinks()).toEqual(linksBefore);
+			const restored = await auditClassSessions(runner, auditOptions);
+			expect(restored.stateHash).toBe(audit.stateHash);
+			expect(
+				buildSyncClassSessionsPlan(restored, { detachTrimmedMaterials: true })
+					.rollbackDigest,
+			).toBe(plan.rollbackDigest);
+
+			const reviewed = plan.rollbackDigest.slice(0, 16);
+			expect(formatSyncClassSessionsPlanPreview(plan)).toContain(
+				`Rollback digest: ${reviewed}`,
+			);
+			// A package edited after the dry-run makes a saved rollback file stale.
+			const stale = buildSyncClassSessionsPlan(
+				{
+					...restored,
+					sessionPackages: restored.sessionPackages.map((p) => ({
+						...p,
+						total: p.total + 1,
+					})),
+				},
+				{ detachTrimmedMaterials: true },
+			);
+			expect(() => assertExpectedRollbackDigest(plan, reviewed)).not.toThrow();
+			expect(() => assertExpectedRollbackDigest(stale, reviewed)).toThrow(
+				/Refusing to apply: rollback digest/,
+			);
+
+			// A file deleted from the bank after detaching must not block the rest.
+			const secondPlan = buildSyncClassSessionsPlan(restored, {
+				detachTrimmedMaterials: true,
+			});
+			await applySyncClassSessionsPlan(runner, secondPlan);
+			await client.execute("DELETE FROM material WHERE id = 'mat-dt-05'");
+			for (const stmt of splitRollbackSql(
+				formatSyncClassSessionsRollbackSql(secondPlan),
+			)) {
+				await client.execute(stmt);
+			}
+			expect(await readLinks()).toEqual(
+				linksBefore.filter((l) => l.material_id !== "mat-dt-05"),
 			);
 		} finally {
 			client.close();
