@@ -23,6 +23,7 @@ import { createClient } from "@libsql/client";
 import { parseStartDateStrict } from "@teacher-os/api/skeleton";
 import {
 	applySyncClassSessionsPlan,
+	assertExpectedRollbackDigest,
 	auditClassSessions,
 	buildSyncClassSessionsPlan,
 	createD1VocabPromoteRunner,
@@ -52,6 +53,8 @@ export interface SyncClassSessionsCliArgs {
 	teacherEmails: string | null;
 	markPastCompleted: boolean;
 	syncSyllabusStatus: boolean;
+	detachTrimmedMaterials: boolean;
+	expectRollbackDigest: string | null;
 	asOfMs: number | null;
 	todayISO: string | null;
 	allowProd: boolean;
@@ -78,6 +81,10 @@ Sync Options:
   --no-mark-past-completed     Skip marking past upcoming teaching rows as completed
   --sync-syllabus-status       Sync syllabus_lesson.status 1..doneCount='done', rest='upcoming' (default: true)
   --no-sync-syllabus-status    Skip updating syllabus_lesson.status
+  --detach-trimmed-materials   Unlink materials from trimmed sessions instead of refusing (default: false;
+                               files stay in the material bank)
+  --expect-rollback-digest <hex>  Refuse to write unless the plan prints this "Rollback digest"
+                               (required for --detach-trimmed-materials when applying to D1 prod)
   --as-of-ms <epoch-ms>        Cutoff epoch ms (compares vietnamSessionEndMs <= asOfMs)
   --today <yyyy-mm-dd>         Cutoff VN calendar date (compares lesson.date < today)
 
@@ -106,6 +113,8 @@ export function parseSyncClassSessionsArgs(
 	let teacherEmails: string | null = null;
 	let markPastCompleted = true;
 	let syncSyllabusStatus = true;
+	let detachTrimmedMaterials = false;
+	let expectRollbackDigest: string | null = null;
 	let asOfMs: number | null = null;
 	let todayISO: string | null = null;
 	let allowProd = false;
@@ -160,6 +169,17 @@ export function parseSyncClassSessionsArgs(
 			syncSyllabusStatus = true;
 		} else if (arg === "--no-sync-syllabus-status") {
 			syncSyllabusStatus = false;
+		} else if (arg === "--detach-trimmed-materials") {
+			detachTrimmedMaterials = true;
+		} else if (arg === "--expect-rollback-digest") {
+			const [next, nextIdx] = requireNext("--expect-rollback-digest", i);
+			if (!/^[0-9a-f]{16}$/.test(next)) {
+				throw new Error(
+					"Invalid --expect-rollback-digest: expected the 16 hex characters printed by the dry-run.",
+				);
+			}
+			expectRollbackDigest = next;
+			i = nextIdx;
 		} else if (arg === "--as-of-ms") {
 			const [next, nextIdx] = requireNext("--as-of-ms", i);
 			const parsed = Number(next);
@@ -200,6 +220,8 @@ export function parseSyncClassSessionsArgs(
 				teacherEmails: null,
 				markPastCompleted: true,
 				syncSyllabusStatus: true,
+				detachTrimmedMaterials: false,
+				expectRollbackDigest: null,
 				asOfMs: null,
 				todayISO: null,
 				allowProd: false,
@@ -243,6 +265,11 @@ export function parseSyncClassSessionsArgs(
 				`Production apply over D1 requires --confirm-prod prod (received: "${confirmProd ?? ""}").`,
 			);
 		}
+		if (detachTrimmedMaterials && !expectRollbackDigest) {
+			throw new Error(
+				"Production apply with --detach-trimmed-materials requires --expect-rollback-digest from a reviewed dry-run.",
+			);
+		}
 	}
 
 	return {
@@ -256,6 +283,8 @@ export function parseSyncClassSessionsArgs(
 		teacherEmails,
 		markPastCompleted,
 		syncSyllabusStatus,
+		detachTrimmedMaterials,
+		expectRollbackDigest,
 		asOfMs,
 		todayISO,
 		allowProd,
@@ -468,6 +497,10 @@ export async function runSyncClassSessionsCli(
 			for (const c of audit.holidaySessionCancels) pushSecret(secrets, c.id);
 			for (const a of audit.attendanceAbsenceShifts) pushSecret(secrets, a.id);
 			for (const a of audit.classAssignments) pushSecret(secrets, a.id);
+			for (const m of audit.lessonMaterials) {
+				pushSecret(secrets, m.materialId);
+				pushSecret(secrets, m.sourceTitle);
+			}
 		}
 
 		write(
@@ -477,6 +510,7 @@ export async function runSyncClassSessionsCli(
 		const plan = buildSyncClassSessionsPlan(audit, {
 			markPastCompleted: args.markPastCompleted,
 			syncSyllabusStatus: args.syncSyllabusStatus,
+			detachTrimmedMaterials: args.detachTrimmedMaterials,
 		});
 
 		if (args.publicLogs) {
@@ -494,6 +528,10 @@ export async function runSyncClassSessionsCli(
 				"[sync-class-sessions] DRY-RUN plan preview complete (read-only, no writes performed).\n",
 			);
 			return;
+		}
+
+		if (args.expectRollbackDigest) {
+			assertExpectedRollbackDigest(plan, args.expectRollbackDigest);
 		}
 
 		const { preimageFile, rollbackSqlFile } = await saveSyncBackupArtifacts(

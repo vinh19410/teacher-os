@@ -823,6 +823,47 @@ describe("session materials", () => {
 			await within(dialog).findByTestId("session-materials-empty"),
 		).toBeTruthy();
 	});
+
+	it("names the final exam session in the list and in its detail", async () => {
+		const snapshot = mondayClass(["st-1"]);
+		snapshot.lessons = snapshot.lessons.map((l) => ({ ...l, topic: "" }));
+		const curriculumLesson = (id: string, title: string, kind: string) => ({
+			id,
+			title,
+			materials: "",
+			objectives: "",
+			kind,
+			status: "upcoming",
+		});
+		snapshot.syllabi = [
+			syllabusRow({
+				id: "sy-c",
+				name: "Writing (bản lớp)",
+				classId: "cl-1",
+				sourceTemplateId: "sy-t",
+				totalLessons: 2,
+				modules: [
+					{
+						id: "m-8",
+						title: "Module 8 — Health",
+						description: "",
+						lessons: [
+							curriculumLesson("l-25", "Buổi 25", "lesson"),
+							curriculumLesson("l-26", "Buổi 26", "final"),
+						],
+					},
+				],
+			}),
+		];
+		server = startKernelServer(snapshot);
+		await openSessionsTab();
+
+		expect(pickerRow("12/10").textContent).toContain("Module 8 — Health");
+		expect(pickerRow("19/10").textContent).toContain("Thi cuối kỳ");
+		expect(pickerRow("19/10").textContent).not.toContain("Module 8");
+		expect(within(openSession("12/10")).queryByText("Thi cuối kỳ")).toBeNull();
+		expect(within(openSession("19/10")).getByText("Thi cuối kỳ")).toBeTruthy();
+	});
 });
 
 describe("manual 0-lesson bucket với holiday shift — badge Đã dời (#665)", () => {
