@@ -3,15 +3,11 @@ import {
 	BackButtonIcon,
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
-import { Button } from "@teacher-os/ui/components/button";
 import {
-	Tooltip,
-	TooltipContent,
-	TooltipProvider,
-	TooltipTrigger,
-} from "@teacher-os/ui/components/tooltip";
-import { type ReactNode, useId } from "react";
-import { cn } from "@/lib/cn";
+	QUIZ_SAVE_STATE_LABELS,
+	QuizRuntimeHeaderBar,
+} from "@teacher-os/ui/components/quiz/quiz-runtime-header-bar";
+import type { ReactNode } from "react";
 import type { QuizSaveState } from "@/lib/quiz-attempt-store";
 import {
 	type QuizRuntimeExitTarget,
@@ -21,17 +17,7 @@ import {
 
 export type { QuizRuntimeExitTarget };
 
-export const QUIZ_SAVE_STATE_LABELS: Record<QuizSaveState, string> = {
-	saving: "Đang lưu…",
-	saved: "Đã lưu",
-	error: "Lỗi lưu",
-};
-
-const SAVE_STATE_CLASSES: Record<QuizSaveState, string> = {
-	saving: "text-muted-foreground",
-	saved: "text-primary",
-	error: "text-danger",
-};
+export { QUIZ_SAVE_STATE_LABELS };
 
 /**
  * Header runtime của take screen (Selfomy parity): thoát về lớp/overview + tiêu
@@ -67,9 +53,6 @@ export function QuizRuntimeHeader({
 	onExitClick?: (() => void) | null;
 	children?: ReactNode;
 }) {
-	const submitReasonId = useId();
-	const disabledReason =
-		submitDisabled && submitDisabledReason ? submitDisabledReason : null;
 	const exitClassName = backButtonVariants({ size: "compact" });
 	const exitLabel = resolveQuizExitLabel(exitTarget);
 
@@ -142,85 +125,16 @@ export function QuizRuntimeHeader({
 	};
 
 	return (
-		<header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-1.5 border-border border-b bg-background/95 px-2 backdrop-blur sm:gap-3 sm:px-4">
-			<div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
-				{renderExitControl()}
-				<div className="flex min-w-0 flex-col justify-center">
-					<h1 className="truncate font-semibold text-[15px] tracking-tight">
-						{title}
-					</h1>
-					{dueText ? (
-						<span
-							data-testid="quiz-runtime-due"
-							className="shrink-0 whitespace-nowrap font-mono text-[11px] text-muted-foreground tabular-nums"
-						>
-							{dueText}
-						</span>
-					) : null}
-				</div>
-			</div>
-			<div className="flex flex-none items-center gap-1.5 sm:gap-3">
-				{saveState !== null && (
-					<span
-						role="status"
-						data-testid="save-state"
-						data-state={saveState}
-						aria-live="polite"
-						className={cn(
-							"whitespace-nowrap font-mono text-[11px] uppercase tracking-normal sm:text-xs sm:tracking-[0.08em]",
-							SAVE_STATE_CLASSES[saveState],
-						)}
-					>
-						{QUIZ_SAVE_STATE_LABELS[saveState]}
-					</span>
-				)}
-				{children}
-				{onSubmitClick !== null && (
-					<TooltipProvider delay={0}>
-						<Tooltip disabled={disabledReason === null}>
-							<TooltipTrigger
-								render={
-									<span
-										data-testid={
-											disabledReason !== null
-												? "submit-disabled-trigger"
-												: undefined
-										}
-										className={cn(
-											"inline-flex shrink-0",
-											disabledReason !== null && "cursor-not-allowed",
-										)}
-									/>
-								}
-							>
-								<Button
-									onClick={onSubmitClick}
-									disabled={submitDisabled}
-									aria-describedby={disabledReason ? submitReasonId : undefined}
-									className="shrink-0 rounded-lg px-2.5 sm:px-4"
-								>
-									Nộp bài
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent
-								side="bottom"
-								align="end"
-								className={cn(
-									"max-w-[calc(100vw-16px)] rounded-md text-center",
-									disabledReason === null && "hidden",
-								)}
-							>
-								{disabledReason}
-							</TooltipContent>
-						</Tooltip>
-						{disabledReason !== null && (
-							<span id={submitReasonId} className="sr-only">
-								{disabledReason}
-							</span>
-						)}
-					</TooltipProvider>
-				)}
-			</div>
-		</header>
+		<QuizRuntimeHeaderBar
+			title={title}
+			dueText={dueText}
+			saveState={saveState}
+			onSubmitClick={onSubmitClick}
+			submitDisabled={submitDisabled}
+			submitDisabledReason={submitDisabledReason}
+			exitControl={renderExitControl()}
+		>
+			{children}
+		</QuizRuntimeHeaderBar>
 	);
 }

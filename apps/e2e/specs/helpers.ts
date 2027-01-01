@@ -720,3 +720,14 @@ export async function dismissPlacementPromptWhenBlocking(
 		},
 	);
 }
+
+/** Nộp bài trong bản xem trước của giáo viên: nút trên header rồi xác nhận,
+ * đúng hai bước như màn làm bài của học viên. */
+export async function submitStudentPreview(page: Page): Promise<void> {
+	const preview = page.getByRole("dialog", { name: /Xem trước phía học viên/ });
+	await preview.getByRole("button", { name: "Nộp bài" }).first().click();
+	await page
+		.getByRole("alertdialog")
+		.getByRole("button", { name: "Nộp bài" })
+		.click();
+}

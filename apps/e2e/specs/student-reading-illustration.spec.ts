@@ -90,6 +90,9 @@ test.describe("Reading passage illustration (#1145)", () => {
 
 			await teacherPage.getByRole("tab", { name: "Làm thử" }).click();
 			await assertLoadedIllustration(teacherPage);
+			await teacherPage
+				.getByRole("button", { name: "Đóng", exact: true })
+				.click();
 
 			// Verify newly illustrated exercises in both First Step/GT2 and Foun/GT1
 			await teacherPage

@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PreviewDraft } from "@/lib/assignment-preview-draft";
-import { buildQuizSim, type QuizSimulation } from "@/lib/assignment-quiz-sim";
-import { useQuizSimulation } from "@/lib/use-quiz-simulation";
-import { PreviewQuizSimulation } from "./preview-quiz-simulation";
+import { previewFromDraft } from "@/lib/student-preview";
+import { StudentTakePreview } from "./student-take-preview";
 
 afterEach(cleanup);
 
@@ -63,81 +67,62 @@ function mcqDraft(): PreviewDraft {
 	};
 }
 
-/** Harness mirror wiring của route preview.tsx: state sống ở harness
- * (route-level), tab render điều kiện đúng 1 tab tại một thời điểm. */
-function SimHarness({
-	sim,
-	transcript,
-}: {
-	sim: QuizSimulation;
-	transcript?: string;
-}) {
-	const [tab, setTab] = useState<"paper" | "sim">("paper");
-	const quiz = useQuizSimulation(sim);
+const NO_AUDIO = { src: null, loading: false, error: false };
+
+function element(
+	draft: PreviewDraft,
+	props: Partial<React.ComponentProps<typeof StudentTakePreview>> = {},
+) {
 	return (
-		<div>
-			<button
-				type="button"
-				data-testid="harness-tab-sim"
-				onClick={() => setTab("sim")}
-			>
-				sim
-			</button>
-			<button
-				type="button"
-				data-testid="harness-tab-paper"
-				onClick={() => setTab("paper")}
-			>
-				paper
-			</button>
-			{tab === "sim" ? (
-				<PreviewQuizSimulation
-					sim={sim}
-					answers={quiz.answers}
-					grade={quiz.grade}
-					onAnswer={quiz.onAnswer}
-					onSubmit={quiz.submit}
-					onReset={quiz.reset}
-					transcript={transcript}
-				/>
-			) : (
-				<div data-testid="harness-paper" />
-			)}
-		</div>
+		<StudentTakePreview
+			preview={previewFromDraft(draft)}
+			audio={NO_AUDIO}
+			onClose={vi.fn()}
+			closeLabel="Quay lại soạn đề"
+			{...props}
+		/>
 	);
 }
 
-/** Fixture auto-graded luôn dựng được — null là lỗi fixture, fail sớm. */
-function simOf(draft: PreviewDraft, key: string): QuizSimulation {
-	const sim = buildQuizSim(draft, key);
-	if (!sim) throw new Error(`fixture must build a sim: ${key}`);
-	return sim;
+function open(
+	draft: PreviewDraft,
+	props?: Partial<React.ComponentProps<typeof StudentTakePreview>>,
+) {
+	return render(element(draft, props));
 }
 
-function openSimHarness(sim: QuizSimulation) {
-	render(<SimHarness sim={sim} />);
-	fireEvent.click(screen.getByTestId("harness-tab-sim"));
+/** Nộp như học viên: nút trên header rồi xác nhận trong hộp thoại. */
+function submit() {
+	fireEvent.click(
+		screen.getAllByRole("button", { name: "Nộp bài" })[0] as HTMLElement,
+	);
+	const buttons = within(screen.getByRole("alertdialog")).getAllByRole(
+		"button",
+	);
+	fireEvent.click(buttons[buttons.length - 1] as HTMLElement);
 }
 
-describe("PreviewQuizSimulation — take view", () => {
+describe("StudentTakePreview — take view", () => {
 	it("DOM take không chứa key/alts/note (mirror leak contract)", () => {
-		openSimHarness(simOf(noteDraft(), "fixture-note"));
+		open(noteDraft());
 		const html = document.body.innerHTML;
 		for (const leak of LEAK_STRINGS) {
 			expect(html).not.toContain(leak);
 		}
 		expect(html).not.toContain("Band 6.0");
 		expect(screen.queryByTestId("quiz-review-item")).toBeNull();
-		expect(screen.getByRole("button", { name: /Nộp bài/ })).toBeTruthy();
+		expect(
+			screen.getAllByRole("button", { name: "Nộp bài" }).length,
+		).toBeGreaterThan(0);
 	});
 
 	it("điền cloze qua input; nộp → chấm đúng theo gradeQuiz", () => {
-		openSimHarness(simOf(noteDraft(), "fixture-note"));
+		open(noteDraft());
 		const first = screen.getByLabelText("Điền đáp án câu 1");
 		fireEvent.change(first, { target: { value: "steel" } }); // alt của iron
 		const second = screen.getByLabelText("Điền đáp án câu 2");
 		fireEvent.change(second, { target: { value: "lyon" } }); // sai
-		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		submit();
 
 		// Review: đúng 1 (steel ≈ alts), sai 1 (lyon).
 		expect(screen.getByTestId("attempt-correct-count").textContent).toBe("1");
@@ -154,9 +139,9 @@ describe("PreviewQuizSimulation — take view", () => {
 	});
 
 	it("mcq render radio pills; chọn đúng letter → correct", () => {
-		openSimHarness(simOf(mcqDraft(), "fixture-mcq"));
+		open(mcqDraft());
 		fireEvent.click(screen.getByRole("radio", { name: "C Paris" }));
-		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		submit();
 		expect(screen.getByTestId("attempt-correct").textContent).toBe("1");
 		expect(screen.queryByTestId("attempt-wrong")?.textContent).toBe("0");
 	});
@@ -175,12 +160,12 @@ describe("PreviewQuizSimulation — take view", () => {
 				},
 			],
 		};
-		openSimHarness(simOf(draftWithExplanation, "fixture-mcq-exp"));
+		open(draftWithExplanation);
 		expect(document.body.innerHTML).not.toContain(
 			"Giải thích riêng: Tháp Eiffel ở Paris.",
 		);
 		fireEvent.click(screen.getByRole("radio", { name: "C Paris" }));
-		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		submit();
 		const disclosure = screen.getByTestId("quiz-review-explanation");
 		expect(disclosure.getAttribute("data-source")).toBe("question");
 		expect(disclosure.textContent).toContain(
@@ -190,17 +175,19 @@ describe("PreviewQuizSimulation — take view", () => {
 	});
 });
 
-describe("PreviewQuizSimulation — composed state", () => {
+describe("StudentTakePreview — composed state", () => {
 	it("'Làm lại' reset answers + grade — DOM trở lại không chứa key", () => {
-		openSimHarness(simOf(noteDraft(), "fixture-note"));
+		open(noteDraft());
 		fireEvent.change(screen.getByLabelText("Điền đáp án câu 1"), {
 			target: { value: "iron" },
 		});
-		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		submit();
 		expect(document.body.innerHTML).toContain("iron");
 
 		fireEvent.click(screen.getByRole("button", { name: "Làm lại" }));
-		expect(screen.getByRole("button", { name: /Nộp bài/ })).toBeTruthy();
+		expect(
+			screen.getAllByRole("button", { name: "Nộp bài" }).length,
+		).toBeGreaterThan(0);
 		const html = document.body.innerHTML;
 		for (const leak of LEAK_STRINGS) {
 			expect(html).not.toContain(leak);
@@ -213,8 +200,8 @@ describe("PreviewQuizSimulation — composed state", () => {
 	});
 
 	it("bảng đáp án hiện câu hỏi như màn kết quả của học viên", () => {
-		openSimHarness(simOf(noteDraft(), "fixture-note"));
-		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		open(noteDraft());
+		submit();
 		expect(
 			screen
 				.getAllByTestId("attempt-item-question")
@@ -231,8 +218,8 @@ describe("PreviewQuizSimulation — composed state", () => {
 				{ stem: "say", opts: null, answer: "A", alts: "", type: "classify" },
 			],
 		};
-		openSimHarness(simOf(mixed, "fixture-mixed-classify"));
-		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		open(mixed);
+		submit();
 		expect(
 			screen
 				.getAllByTestId("attempt-item-question")
@@ -243,38 +230,23 @@ describe("PreviewQuizSimulation — composed state", () => {
 		).not.toContain("Chưa xếp");
 	});
 
-	it("đổi tab không mất bài làm (state lift ở route level)", () => {
-		openSimHarness(simOf(noteDraft(), "fixture-note"));
+	it("đổi đề reset grade + answers — không giữ grade cũ", () => {
+		const { rerender } = render(element(noteDraft()));
 		fireEvent.change(screen.getByLabelText("Điền đáp án câu 1"), {
 			target: { value: "steel" },
 		});
-		fireEvent.click(screen.getByTestId("harness-tab-paper"));
-		expect(screen.queryByLabelText("Điền đáp án câu 1")).toBeNull();
-		fireEvent.click(screen.getByTestId("harness-tab-sim"));
-		expect(
-			(screen.getByLabelText("Điền đáp án câu 1") as HTMLInputElement).value,
-		).toBe("steel");
-	});
-
-	it("đổi đề (simKey ?id=A → ?id=B) reset grade + answers — không giữ grade cũ", () => {
-		const { rerender } = render(
-			<SimHarness sim={simOf(noteDraft(), "prompt-a")} />,
-		);
-		fireEvent.click(screen.getByTestId("harness-tab-sim"));
-		fireEvent.change(screen.getByLabelText("Điền đáp án câu 1"), {
-			target: { value: "steel" },
-		});
-		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		submit();
 		expect(screen.getByTestId("attempt-correct-count").textContent).toBe("1");
 
-		// Search-only navigation: cùng component, chỉ simKey đổi.
-		rerender(<SimHarness sim={simOf(mcqDraft(), "prompt-b")} />);
-		expect(screen.getByRole("button", { name: /Nộp bài/ })).toBeTruthy();
+		rerender(element(mcqDraft()));
+		expect(
+			screen.getAllByRole("button", { name: "Nộp bài" }).length,
+		).toBeGreaterThan(0);
 		expect(screen.queryByTestId("attempt-correct-count")).toBeNull();
 	});
 });
 
-describe("PreviewQuizSimulation — Choose THREE unordered grading & answerSet cluster separation", () => {
+describe("StudentTakePreview — Choose THREE unordered grading & answerSet cluster separation", () => {
 	const BIKES_OPTS = [
 		"Option A",
 		"Option B",
@@ -321,16 +293,11 @@ describe("PreviewQuizSimulation — Choose THREE unordered grading & answerSet c
 	it("chấm 2/3 không thứ tự và hiển thị Đáp án: C, D, F trên cả 3 dòng AttemptCompactList (cả có và thiếu answerSet)", () => {
 		for (const withAnswerSet of [true, false]) {
 			cleanup();
-			openSimHarness(
-				simOf(
-					bikesDraft(withAnswerSet),
-					`bikes-${withAnswerSet ? "explicit" : "implicit"}`,
-				),
-			);
+			open(bikesDraft(withAnswerSet));
 			fireEvent.click(screen.getByLabelText("Questions 1–3 lựa chọn A"));
 			fireEvent.click(screen.getByLabelText("Questions 1–3 lựa chọn C"));
 			fireEvent.click(screen.getByLabelText("Questions 1–3 lựa chọn D"));
-			fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+			submit();
 
 			expect(screen.getByTestId("attempt-correct-count").textContent).toBe("2");
 			expect(screen.getByTestId("attempt-wrong").textContent).toBe("1");
@@ -387,7 +354,7 @@ describe("PreviewQuizSimulation — Choose THREE unordered grading & answerSet c
 			],
 		};
 
-		openSimHarness(simOf(twoClustersDraft, "two-clusters"));
+		open(twoClustersDraft);
 		expect(screen.getAllByText("Chọn 2 đáp án")).toHaveLength(2);
 		expect(screen.queryByText("Chọn 4 đáp án")).toBeNull();
 
@@ -396,7 +363,7 @@ describe("PreviewQuizSimulation — Choose THREE unordered grading & answerSet c
 		fireEvent.click(screen.getByLabelText("Questions 1–2 lựa chọn D"));
 		fireEvent.click(screen.getByLabelText("Questions 3–4 lựa chọn A"));
 		fireEvent.click(screen.getByLabelText("Questions 3–4 lựa chọn B"));
-		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		submit();
 
 		expect(screen.getByTestId("attempt-correct-count").textContent).toBe("0");
 		const rows = Array.from(
@@ -419,20 +386,14 @@ describe("PreviewQuizSimulation — Choose THREE unordered grading & answerSet c
 		};
 		const transcript =
 			"Speaker 1: Agent: CANARY-SECRET-TRANSCRIPT Good morning.\nSpeaker 2: Customer: Hello there.";
-		render(
-			<SimHarness
-				sim={simOf(listeningDraft, "listening-transcript-canary")}
-				transcript={transcript}
-			/>,
-		);
-		fireEvent.click(screen.getByTestId("harness-tab-sim"));
+		open({ ...listeningDraft, transcript });
 
 		// Take mode must never leak transcript
 		expect(document.body.innerHTML).not.toContain("CANARY-SECRET-TRANSCRIPT");
 		expect(screen.queryByTestId("quiz-review-transcript")).toBeNull();
 
 		fireEvent.click(screen.getByRole("radio", { name: "C Paris" }));
-		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		submit();
 
 		const transcriptBox = screen.getByTestId("quiz-review-transcript");
 		const speakers = Array.from(
@@ -445,59 +406,44 @@ describe("PreviewQuizSimulation — Choose THREE unordered grading & answerSet c
 
 	it("renders estimated Band on Reading/Listening sim review and omits for 0/N, hybrid writing, and grammar", () => {
 		const { rerender } = render(
-			<SimHarness
-				sim={simOf(
-					{ ...mcqDraft(), skill: "listening", part: "s1" },
-					"rl-band-ok",
-				)}
-			/>,
+			element({ ...mcqDraft(), skill: "listening", part: "s1" }),
 		);
-		fireEvent.click(screen.getByTestId("harness-tab-sim"));
 		fireEvent.click(screen.getByRole("radio", { name: "C Paris" }));
-		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		submit();
 		expect(screen.getByTestId("attempt-estimated-band").textContent).toBe(
 			"9.0",
 		);
 		expect(screen.getByTestId("attempt-band-short-note")).toBeTruthy();
 
 		// 0/N omits Band
-		rerender(<SimHarness sim={simOf(mcqDraft(), "rl-band-zero")} />);
-		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		rerender(element(mcqDraft()));
+		submit();
 		expect(screen.queryByTestId("attempt-estimated-band")).toBeNull();
 
 		// Hybrid Reading + Writing omits Band
 		rerender(
-			<SimHarness
-				sim={simOf(
-					{
-						...mcqDraft(),
-						writing: {
-							part: "task2",
-							type: "discuss",
-							prompt: "<p>Write an essay.</p>",
-						},
-					},
-					"rl-band-hybrid",
-				)}
-			/>,
+			element({
+				...mcqDraft(),
+				writing: {
+					part: "task2",
+					type: "discuss",
+					prompt: "<p>Write an essay.</p>",
+				},
+			}),
 		);
 		fireEvent.click(screen.getByRole("radio", { name: "C Paris" }));
-		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		submit();
 		expect(screen.queryByTestId("attempt-estimated-band")).toBeNull();
 
 		// Grammar omits Band
-		rerender(
-			<SimHarness
-				sim={simOf({ ...mcqDraft(), skill: "grammar", part: "" }, "rl-grammar")}
-			/>,
-		);
+		rerender(element({ ...mcqDraft(), skill: "grammar", part: "" }));
 		fireEvent.click(screen.getByRole("radio", { name: "C Paris" }));
-		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		submit();
 		expect(screen.queryByTestId("attempt-estimated-band")).toBeNull();
 	});
 });
 
-describe("PreviewQuizSimulation — classify simulation & reset", () => {
+describe("StudentTakePreview — classify simulation & reset", () => {
 	function classifyDraft(): PreviewDraft {
 		return {
 			...noteDraft(),
@@ -529,7 +475,7 @@ describe("PreviewQuizSimulation — classify simulation & reset", () => {
 	}
 
 	it("grades classify, shows clean column titles + stem in AttemptCompactList, hides IELTS Band, and rotates shuffleSeed on Làm lại", () => {
-		openSimHarness(simOf(classifyDraft(), "classify-sim-1"));
+		open(classifyDraft());
 
 		expect(screen.getByTestId("classify-board")).toBeTruthy();
 		const beforeOrder = Array.from(
@@ -545,7 +491,7 @@ describe("PreviewQuizSimulation — classify simulation & reset", () => {
 		fireEvent.click(screen.getByTestId("classify-word-chip-1"));
 		fireEvent.click(screen.getByTestId("classify-col-place-btn-C"));
 
-		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		submit();
 
 		expect(screen.getByTestId("attempt-correct-count").textContent).toBe("2");
 		expect(screen.queryByTestId("attempt-estimated-band")).toBeNull();
@@ -562,5 +508,157 @@ describe("PreviewQuizSimulation — classify simulation & reset", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Làm lại" }));
 		expect(screen.getByTestId("classify-word-bank")).toBeTruthy();
 		expect(screen.queryByTestId("attempt-correct-count")).toBeNull();
+	});
+});
+
+describe("StudentTakePreview — màn học viên", () => {
+	const writingDraft: PreviewDraft = {
+		...noteDraft(),
+		skill: "writing",
+		part: "task2",
+		type: "discuss",
+		prompt: "Discuss remote education.",
+		items: [],
+	};
+
+	it("hiện đúng khung làm bài của học viên, thanh giáo viên nằm ngoài khung đó", () => {
+		open(noteDraft());
+		const student = screen.getByTestId("student-preview-screen");
+		expect(
+			student.querySelector('[data-slot="quiz-take-layout"]'),
+		).not.toBeNull();
+		expect(
+			within(student).getByRole("button", { name: "Danh sách bài tập" }),
+		).toBeTruthy();
+		expect(within(student).queryByText(/Bản xem trước/)).toBeNull();
+		expect(
+			within(screen.getByTestId("student-preview-bar")).getByText(
+				"Bản xem trước — bài làm không được lưu.",
+			),
+		).toBeTruthy();
+	});
+
+	it("đề Writing: viết được, nộp chỉ báo rằng bản xem trước không nộp bài", () => {
+		open(writingDraft);
+		const essay = within(
+			screen.getByTestId("student-preview-screen"),
+		).getAllByRole("textbox")[0] as HTMLTextAreaElement;
+		fireEvent.change(essay, { target: { value: "My essay text." } });
+		expect(essay.value).toBe("My essay text.");
+		submit();
+		expect(screen.getByText(/Bản xem trước không nộp bài/)).toBeTruthy();
+		expect(essay.value).toBe("My essay text.");
+	});
+
+	it("đề Speaking: nút nộp khóa với cùng lý do học viên thấy, chọn file không tải lên", () => {
+		const { baseElement } = open({
+			...noteDraft(),
+			skill: "speaking",
+			part: "part1",
+			type: "hometown",
+			items: [],
+		});
+		for (const button of screen.getAllByRole("button", { name: /Nộp bài/ })) {
+			expect((button as HTMLButtonElement).disabled).toBe(true);
+		}
+		expect(baseElement.innerHTML).toContain(
+			"Bạn cần tải file bài nói lên trước khi nộp bài.",
+		);
+		const input = baseElement.querySelector(
+			'input[type="file"]',
+		) as HTMLInputElement;
+		fireEvent.change(input, {
+			target: { files: [new File(["x"], "a.mp3", { type: "audio/mpeg" })] },
+		});
+		expect(screen.getByText(/Bản xem trước không tải file lên/)).toBeTruthy();
+	});
+
+	it("rời khi đang làm dở hỏi lại như học viên, chưa làm gì thì đóng ngay", () => {
+		const onClose = vi.fn();
+		open(noteDraft(), { onClose });
+		const exit = screen.getByRole("button", { name: "Danh sách bài tập" });
+		fireEvent.change(screen.getByLabelText("Điền đáp án câu 1"), {
+			target: { value: "steel" },
+		});
+		fireEvent.click(exit);
+		expect(screen.getByRole("alertdialog")).toBeTruthy();
+		expect(onClose).not.toHaveBeenCalled();
+		cleanup();
+
+		open(noteDraft(), { onClose });
+		fireEvent.click(screen.getByRole("button", { name: "Danh sách bài tập" }));
+		expect(onClose).toHaveBeenCalledTimes(1);
+	});
+
+	it("Esc trong hộp thoại nộp bài chỉ đóng hộp thoại; Esc lần sau mới đóng bản xem trước", () => {
+		const onClose = vi.fn();
+		open(noteDraft(), { onClose, closeOnEscape: true });
+		fireEvent.click(
+			screen.getAllByRole("button", { name: "Nộp bài" })[0] as HTMLElement,
+		);
+		const target = document.activeElement ?? document.body;
+		fireEvent.keyDown(target, { key: "Escape" });
+		expect(onClose).not.toHaveBeenCalled();
+		expect(screen.queryByRole("alertdialog")).toBeNull();
+		fireEvent.keyDown(document.body, { key: "Escape" });
+		expect(onClose).toHaveBeenCalledTimes(1);
+	});
+
+	it("Esc khi đang làm dở hỏi lại thay vì bỏ bài", () => {
+		const onClose = vi.fn();
+		open(noteDraft(), { onClose, closeOnEscape: true });
+		const field = screen.getByLabelText("Điền đáp án câu 1");
+		fireEvent.change(field, { target: { value: "steel" } });
+		fireEvent.keyDown(field, { key: "Escape" });
+		expect(onClose).not.toHaveBeenCalled();
+		expect(screen.getByRole("alertdialog")).toBeTruthy();
+	});
+
+	it("nhường phím cho hộp thoại khác đang mở đè lên", () => {
+		const onClose = vi.fn();
+		open(noteDraft(), { onClose, closeOnEscape: true });
+		const other = document.createElement("div");
+		other.setAttribute("role", "dialog");
+		document.body.appendChild(other);
+		fireEvent.keyDown(document.body, { key: "Escape" });
+		expect(onClose).not.toHaveBeenCalled();
+		other.remove();
+	});
+
+	it("nộp thử và làm lại đều đưa màn hình về đầu trang", () => {
+		open(noteDraft());
+		const student = screen.getByTestId("student-preview-screen");
+		student.scrollTop = 400;
+		submit();
+		expect(student.scrollTop).toBe(0);
+		student.scrollTop = 400;
+		fireEvent.click(screen.getByRole("button", { name: "Làm lại" }));
+		expect(student.scrollTop).toBe(0);
+	});
+
+	it("file nghe hỏng ở màn kết quả vẫn thử lại được mà không mất điểm", () => {
+		const onRetry = vi.fn();
+		open(
+			{ ...noteDraft(), skill: "listening", part: "s1", type: "note" },
+			{ audio: { src: "/a.mp3", loading: false, error: true, onRetry } },
+		);
+		submit();
+		fireEvent.click(screen.getByRole("button", { name: "Thử lại" }));
+		expect(onRetry).toHaveBeenCalledTimes(1);
+		expect(screen.getByTestId("attempt-correct-count")).toBeTruthy();
+	});
+
+	it("Esc không đóng trang xem trước khi không bật closeOnEscape", () => {
+		const onClose = vi.fn();
+		open(noteDraft(), { onClose });
+		fireEvent.keyDown(document.body, { key: "Escape" });
+		expect(onClose).not.toHaveBeenCalled();
+	});
+
+	it("khóa cuộn trang nền và trả lại khi đóng", () => {
+		const { unmount } = open(noteDraft());
+		expect(document.body.style.overflow).toBe("hidden");
+		unmount();
+		expect(document.body.style.overflow).toBe("");
 	});
 });

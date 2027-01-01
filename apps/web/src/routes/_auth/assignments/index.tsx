@@ -1314,6 +1314,7 @@ function AssignmentBank({
 								navigate({
 									to: "/assignments/preview",
 									search: { id: p.id },
+									state: { previewFromBank: true },
 								})
 							}
 							onDuplicate={(p) => void handleDuplicate(p)}

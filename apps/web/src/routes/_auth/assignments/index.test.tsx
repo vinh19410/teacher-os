@@ -257,7 +257,7 @@ describe("AssignmentsRoute — redesign theo open-design/assignments.html", () =
 		};
 		const html = renderToStaticMarkup(<AssignmentsRoute />);
 
-		expect(html).toContain('alt="Ảnh biểu đồ đề Reading"');
+		expect(html).toContain('alt="Ảnh đề bài"');
 		expect(html).toContain("https://example.com/qc-269-bank.png");
 		expect(html).not.toContain("SECRET_ANSWER_THUMB");
 	});

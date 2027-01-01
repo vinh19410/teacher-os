@@ -1,72 +1,49 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import {
+	createFileRoute,
+	useLocation,
+	useNavigate,
+	useRouter,
+} from "@tanstack/react-router";
 import { isAssignmentImageUrl } from "@teacher-os/api/contracts";
 import { isLibraryImageBasedType } from "@teacher-os/api/library-contracts";
-import {
-	BackButtonIcon,
-	backButtonVariants,
-} from "@teacher-os/ui/components/back-button";
 import { useState } from "react";
-import { wordCount } from "@/components/assignments/assignment-presets";
-import { PreviewQuizSimulation } from "@/components/assignments/preview-quiz-simulation";
-import { StudentPreviewPaper } from "@/components/assignments/student-preview-paper";
+import { StudentTakePreview } from "@/components/assignments/student-take-preview";
 import { BANK_SEARCH } from "@/components/homework-hub/homework-hub-search";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Textarea } from "@/components/ui/field";
 import { PageHead } from "@/components/ui/page-head";
-import { Tabs } from "@/components/ui/tabs";
 import {
 	type PreviewDraft,
 	readPreviewDraft,
 } from "@/lib/assignment-preview-draft";
-import { buildQuizSim } from "@/lib/assignment-quiz-sim";
 import { useCanEditContent } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
-import type { AssignmentPrompt } from "@/lib/mock-data";
 import {
 	assignmentPromptAudioUrl,
 	assignmentTempAudioUrl,
 } from "@/lib/repos/assignment-audio";
-import { useQuizSimulation } from "@/lib/use-quiz-simulation";
+import {
+	previewDraftFromPrompt,
+	previewFromDraft,
+} from "@/lib/student-preview";
+import { usePreviewAudio } from "@/lib/use-preview-audio";
+
+declare module "@tanstack/react-router" {
+	interface HistoryState {
+		/** Mở từ ngân hàng bài tập: nút quay lại lùi lịch sử để giữ bộ lọc. */
+		previewFromBank?: boolean;
+	}
+}
 
 export const Route = createFileRoute("/_auth/assignments/preview")({
-	validateSearch: (search: Record<string, unknown>): { id?: string } => ({
+	validateSearch: (
+		search: Record<string, unknown>,
+	): { id?: string; classId?: string } => ({
 		id: typeof search.id === "string" ? search.id : undefined,
+		classId: typeof search.classId === "string" ? search.classId : undefined,
 	}),
 	component: PreviewAssignmentRoute,
 });
-
-/** Bank mode (?id=) — map a saved prompt onto the preview draft shape.
- * Field-for-field; `questions` doubles as `QuestionItem`
- * (assignment-presets aliases the contract type). */
-function previewDraftFromPrompt(p: AssignmentPrompt): PreviewDraft {
-	return {
-		task: p.task,
-		genre: p.genre,
-		title: p.title,
-		band: p.band,
-		source: p.source,
-		prompt: p.prompt,
-		note: p.note ?? "",
-		status: p.status,
-		skill: p.skill,
-		part: p.part,
-		type: p.type,
-		passage: p.passage,
-		intro: p.intro,
-		transcript: p.transcript,
-		cueTopic: p.cueTopic,
-		cuePoints: p.cuePoints,
-		audioName: p.audioName,
-		hasSavedAudio: Boolean(p.hasAudio || p.audioUrl?.trim()),
-		savedPromptId: p.id,
-		imageUrl: p.imageUrl,
-		optionBank: p.optionBank,
-		wordBank: p.wordBank ?? [],
-		items: p.questions,
-		writing: p.writing ?? null,
-	};
-}
 
 /**
  * Đề reading thông thường giữ nguyên ảnh minh hoạ hợp lệ (`https://`,
@@ -92,7 +69,11 @@ function sanitizeComposerDraftImageUrl(draft: PreviewDraft): PreviewDraft {
 
 function PreviewAssignmentRoute() {
 	const navigate = useNavigate();
-	const { id } = Route.useSearch();
+	const router = useRouter();
+	const fromBank = useLocation({
+		select: (location) => location.state.previewFromBank === true,
+	});
+	const { id, classId } = Route.useSearch();
 	const { data } = useData();
 	const canEditContent = useCanEditContent();
 	// Bank mode (?id=) resolves a saved prompt from the snapshot; an explicit
@@ -118,20 +99,7 @@ function PreviewAssignmentRoute() {
 				? assignmentPromptAudioUrl(savedAudioPromptId)
 				: null
 		: null;
-	const previewHasAudio = Boolean(
-		previewAudioSrc || (draft?.hasSavedAudio && draft?.audioFileId !== null),
-	);
-	const [answer, setAnswer] = useState("");
-	// Simulation chỉ tồn tại với đề auto-graded (reading/listening) có items —
-	// resolver/gating khớp khối isAuto của StudentPreviewPaper. simKey là
-	// fingerprint NỘI DUNG (mặc định của buildQuizSim) cho cả bank lẫn draft:
-	// draft map tạo object mới mỗi render nên không dùng object identity, và
-	// đề bank bị sửa ở nơi khác rồi kernel refresh về cùng ?id vẫn phải reset
-	// simulation cũ. useQuizSimulation reset bài làm khi key đổi
-	// (search-only navigation ?id=A → ?id=B không remount route).
-	const sim = draft ? buildQuizSim(draft) : null;
-	const [tab, setTab] = useState<"paper" | "sim">("paper");
-	const quiz = useQuizSimulation(sim);
+	const audio = usePreviewAudio(previewAudioSrc);
 
 	if (id && !bankPrompt) {
 		return (
@@ -188,167 +156,42 @@ function PreviewAssignmentRoute() {
 		);
 	}
 
+	const classType =
+		data.classes.find((item) => item.id === (classId ?? draft.classId))?.type ??
+		null;
+
 	return (
-		<div className="max-w-3xl">
-			<nav
-				aria-label="Breadcrumb"
-				className="mb-4 flex flex-wrap items-center gap-2 text-muted-foreground text-sm"
-			>
-				<Link
-					to="/assignments"
-					search={BANK_SEARCH}
-					className={backButtonVariants()}
-				>
-					<BackButtonIcon />
-					Bài tập
-				</Link>
-				{!bankPrompt && (
-					<>
-						<span aria-hidden="true">›</span>
-						<button
-							type="button"
-							onClick={() =>
-								navigate({
-									to: "/assignments/new",
-									search: draft.promptId
-										? { promptId: draft.promptId }
-										: undefined,
-								})
-							}
-							className="inline-flex min-h-10 items-center rounded-md px-2.5 text-foreground text-sm underline-offset-4 transition-colors hover:bg-accent hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
-						>
-							{draft.promptId ? "Chỉnh sửa" : "Tạo mới"}
-						</button>
-					</>
-				)}
-				<span aria-hidden="true">›</span>
-				<span>Xem trước</span>
-			</nav>
-			<div className="flex flex-wrap items-center justify-between gap-3">
-				<PageHead
-					title="Xem trước bài tập"
-					lead={
-						sim
-							? "Xem trước đề bài đúng như học viên sẽ đọc, hoặc làm thử rồi soi bài như học viên. Bài làm ở đây không được lưu."
-							: "Trang này mô phỏng đề bài đúng như học viên sẽ đọc khi làm. Bài làm ở đây không được lưu."
-					}
-				/>
-				{bankPrompt ? (
-					<div className="flex items-center gap-2">
-						<Button
-							variant="secondary"
-							onClick={() =>
-								navigate({ to: "/assignments", search: BANK_SEARCH })
-							}
-						>
-							Quay lại danh sách
-						</Button>
-						{canEditContent(bankPrompt) && (
-							<Button
-								onClick={() =>
-									navigate({
-										to: "/assignments/new",
-										search: { promptId: bankPrompt.id },
-									})
-								}
-							>
-								Chỉnh sửa
-							</Button>
-						)}
-					</div>
-				) : (
+		<StudentTakePreview
+			preview={previewFromDraft(draft, classType)}
+			audio={audio}
+			onClose={() => {
+				if (!bankPrompt) {
+					navigate({
+						to: "/assignments/new",
+						search: draft.promptId ? { promptId: draft.promptId } : undefined,
+					});
+					return;
+				}
+				// Quay lại đúng bộ lọc đang mở; vào bằng link trực tiếp thì về danh sách.
+				if (fromBank) router.history.back();
+				else navigate({ to: "/assignments", search: BANK_SEARCH });
+			}}
+			closeLabel={bankPrompt ? "Quay lại danh sách" : "Quay lại soạn đề"}
+			actions={
+				bankPrompt && canEditContent(bankPrompt) ? (
 					<Button
-						variant="secondary"
+						size="sm"
 						onClick={() =>
 							navigate({
 								to: "/assignments/new",
-								search: draft.promptId
-									? { promptId: draft.promptId }
-									: undefined,
+								search: { promptId: bankPrompt.id },
 							})
 						}
 					>
-						Quay lại soạn đề
+						Chỉnh sửa
 					</Button>
-				)}
-			</div>
-
-			<div className="mt-5 flex flex-col gap-5">
-				{sim && (
-					<Tabs
-						tabs={[
-							{ id: "paper", label: "Đề bài" },
-							{ id: "sim", label: "Làm thử & Soi bài" },
-						]}
-						active={tab}
-						onChange={(id) => setTab(id === "sim" ? "sim" : "paper")}
-					/>
-				)}
-
-				{sim && tab === "sim" ? (
-					<PreviewQuizSimulation
-						sim={sim}
-						answers={quiz.answers}
-						grade={quiz.grade}
-						onAnswer={quiz.onAnswer}
-						essay={quiz.essay}
-						onEssayChange={quiz.onEssayChange}
-						onSubmit={quiz.submit}
-						onReset={quiz.reset}
-						resetCount={quiz.resetCount}
-						audioSrc={previewAudioSrc}
-					/>
-				) : (
-					<StudentPreviewPaper
-						promptId={bankPrompt?.id ?? draft.promptId}
-						task={draft.task}
-						genre={draft.genre}
-						skill={draft.skill}
-						part={draft.part}
-						type={draft.type}
-						title={draft.title}
-						band={draft.band}
-						source={draft.source}
-						prompt={draft.prompt}
-						note={draft.note}
-						status={draft.status}
-						passage={draft.passage}
-						intro={draft.intro}
-						cueTopic={draft.cueTopic}
-						cuePoints={draft.cuePoints}
-						audioName={draft.audioName}
-						audioSrc={previewAudioSrc}
-						hasAudio={previewHasAudio}
-						imageUrl={draft.imageUrl}
-						optionBank={draft.optionBank}
-						wordBank={draft.wordBank}
-						items={draft.items}
-						writing={draft.writing ?? null}
-					/>
-				)}
-
-				{!sim && (
-					<Card className="flex flex-col gap-3">
-						<h2 className="font-extrabold text-[17px] tracking-[-0.03em]">
-							Bài làm của học viên (mô phỏng)
-						</h2>
-						<Textarea
-							value={answer}
-							onChange={(e) => setAnswer(e.target.value)}
-							className="min-h-42"
-							placeholder="Học viên sẽ viết bài ở đây…"
-						/>
-						<div className="flex items-center justify-between">
-							<span className="text-muted-foreground text-xs">
-								Bản xem trước — bài làm không được lưu.
-							</span>
-							<span className="text-muted-foreground text-xs">
-								{wordCount(answer)} từ
-							</span>
-						</div>
-					</Card>
-				)}
-			</div>
-		</div>
+				) : undefined
+			}
+		/>
 	);
 }
