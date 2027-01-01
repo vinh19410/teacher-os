@@ -62,6 +62,9 @@ Không migration. Lùi code thì làm theo mục "Held test papers" trong `docs/
 - Bài bám ngày của buổi, không bám bài học trong giáo trình (muốn bám bài học phải thêm cột). Khi lịch nghỉ làm buổi thi trượt sang ngày khác, giáo viên phải tự bấm mở.
 - Lớp nhóm có một học viên dời buổi: bài vẫn mở cho cả lớp, vì mở theo lớp.
 - Học viên không vào trang và cron chưa chạy thì thông báo trễ tối đa 10 phút; bài vẫn hiện đúng giờ khi học viên tải trang.
+- Lớp xếp lịch tự động đã dời một buổi sang ngày khác, sau đó có học viên mới vào lớp: học viên mới vẫn nhận ngày cũ (lỗi có từ trước, bộ sinh lịch không biết buổi đã dời). Lớp dư một ngày, số thứ tự buổi lệch, và buổi thi thật có thể mất nhãn thi: đề đã giao nằm chờ giáo viên mở, đề giao sau đó hiện ngay. AC4 không phủ trường hợp này.
+- Học viên trong một lớp có giờ khác nhau ở ngày thi: bài mở theo giờ sớm nhất. Chỉ gặp ở lớp từng đổi giờ rồi nhận thêm học viên trước bản này.
+- Gửi thông báo lúc bài tự mở bị lỗi thì chỉ ghi log, không gửi lại; bài vẫn hiện.
 
 ## Red Team Review
 ### Session — 2027-01-01
