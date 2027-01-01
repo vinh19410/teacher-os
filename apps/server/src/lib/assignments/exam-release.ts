@@ -433,7 +433,11 @@ export async function openDueExamAssignments(
 	// đây vì tài khoản kiểm tra vẫn tải được trang học viên khi bảo trì.
 	if (waiting.length === 0 || (await loadMaintenanceRow(db))?.enabled) return 0;
 	const startsByClass = new Map<string, Map<string, number>>();
-	let openedCount = 0;
+	const announcements: Array<{
+		orgId: string;
+		openAt: Date;
+		opened: OpenedAssignment[];
+	}> = [];
 	for (const { orgId, classId, sessionDate } of waiting) {
 		if (sessionDate === null) continue;
 		if (!(await hasStartedSession(db, orgId, classId, sessionDate, now))) {
@@ -462,6 +466,11 @@ export async function openDueExamAssignments(
 				eq(classAssignment.sessionDate, sessionDate),
 			),
 		);
+		announcements.push({ orgId, openAt, opened });
+	}
+	// Mở hết rồi mới báo: email gửi giãn cách nên lớp sau không phải chờ lớp trước.
+	let openedCount = 0;
+	for (const { orgId, openAt, opened } of announcements) {
 		openedCount += opened.length;
 		await announceOpened(db, orgId, opened, openAt, getNotificationDeps);
 	}

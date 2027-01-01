@@ -16,11 +16,16 @@ export function isExamDetail(detail: ExamSessionSource | undefined): boolean {
 	return kind === "midterm" || kind === "final";
 }
 
-/** Giờ bắt đầu của buổi thi còn `upcoming`; null với buổi khác. */
-export function upcomingExamStartMs(detail: ExamSessionSource): number | null {
+/**
+ * Giờ bắt đầu của buổi thi; null với buổi khác, buổi đã hủy, nghỉ hoặc học viên
+ * này đã dời. Giáo viên có thể điểm danh trước giờ nên không đòi `upcoming`.
+ */
+export function examStartMs(detail: ExamSessionSource): number | null {
 	if (!isExamDetail(detail)) return null;
-	if (detail.session.status !== "upcoming" || !detail.session.date) return null;
-	const startMs = vietnamDateTimeMs(detail.session.date, detail.session.time);
+	const { date, time, status, attendance } = detail.session;
+	if (!date || status === "cancelled" || status === "holiday") return null;
+	if (attendance === "excused_shift") return null;
+	const startMs = vietnamDateTimeMs(date, time);
 	return Number.isFinite(startMs) ? startMs : null;
 }
 
@@ -34,7 +39,7 @@ export function examPaperRefetchDelay(
 	nowMs: number,
 ): number | false {
 	if (!detail) return false;
-	const startMs = upcomingExamStartMs(detail);
+	const startMs = examStartMs(detail);
 	if (startMs === null) return false;
 	const untilStart = startMs - nowMs;
 	// Trình duyệt không hẹn giờ quá xa; quay lại tab hôm sau thì trang tự tải lại.

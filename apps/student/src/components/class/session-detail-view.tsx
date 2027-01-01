@@ -34,7 +34,7 @@ import { RecordingPassword } from "@/components/class/recording-password";
 import { ZoomJoinButton } from "@/components/class/zoom-join-button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
-import { upcomingExamStartMs } from "@/lib/exam-session";
+import { examStartMs } from "@/lib/exam-session";
 import {
 	getActiveStudentOrgId,
 	studentSessionRecordingVideoUrl,
@@ -71,8 +71,8 @@ export function SessionDetailView({
 	const isPaused = cls.status === "paused";
 	const sessionDate = session.date ?? "";
 	// Không cho biết đã có đề hay chưa: học viên thấy cùng một câu ở cả hai trường hợp.
-	const examStartMs = upcomingExamStartMs(detail);
-	const examNotStarted = examStartMs !== null && examStartMs > now.getTime();
+	const startMs = examStartMs(detail);
+	const examNotStarted = startMs !== null && startMs > now.getTime();
 	const isEnded = isLessonEnded(session, now);
 	const displayStatus =
 		isPaused && session.status === "upcoming"

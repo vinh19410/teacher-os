@@ -60,7 +60,12 @@ function StudentSessionDetailPage() {
 	const me = meQuery.data;
 	const userEmail = sessionEmail ?? me.user.email;
 
-	if (detailQuery.error) {
+	// Trang này tự tải lại để chờ đề: mất mạng một lúc thì giữ nội dung đang xem,
+	// chỉ thay bằng trang lỗi khi học viên không còn quyền xem buổi.
+	const lostAccess =
+		isHttpError(detailQuery.error) &&
+		[401, 403, 404].includes(detailQuery.error.status);
+	if (detailQuery.error && (lostAccess || !detailQuery.data)) {
 		const err = detailQuery.error;
 		if (isHttpError(err) && err.status === 404) {
 			return (

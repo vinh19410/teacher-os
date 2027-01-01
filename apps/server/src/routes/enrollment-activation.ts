@@ -398,43 +398,68 @@ export async function materializeScheduleForEnrollment(
 		const parsedSchedule = parseStoredSchedule(cls.schedule);
 		let scheduleShifted = false;
 
-		const [shifts, cancels, existingClassLessons, priorDateRows] =
-			await Promise.all([
-				loadClassShifts(db, orgId, cls.id),
-				loadClassCancels(db, orgId, cls.id),
-				db
-					.select({ id: lesson.id })
-					.from(lesson)
-					.innerJoin(
-						enrollment,
-						and(
-							eq(lesson.enrollmentId, enrollment.id),
-							eq(enrollment.status, "active"),
-						),
-					)
-					.where(and(eq(lesson.orgId, orgId), eq(lesson.classId, cls.id)))
-					.limit(1),
-				db
-					.selectDistinct({ date: lesson.date })
-					.from(lesson)
-					.innerJoin(
-						enrollment,
-						and(
-							eq(lesson.enrollmentId, enrollment.id),
-							eq(enrollment.orgId, orgId),
-							eq(enrollment.classId, cls.id),
-							eq(enrollment.studentId, studentId),
-							eq(enrollment.status, "removed"),
-						),
-					)
-					.where(
-						and(
-							eq(lesson.orgId, orgId),
-							eq(lesson.classId, cls.id),
-							isNotNull(lesson.date),
-						),
+		const [
+			shifts,
+			cancels,
+			existingClassLessons,
+			priorDateRows,
+			cancelledDateRows,
+		] = await Promise.all([
+			loadClassShifts(db, orgId, cls.id),
+			loadClassCancels(db, orgId, cls.id),
+			db
+				.select({ id: lesson.id })
+				.from(lesson)
+				.innerJoin(
+					enrollment,
+					and(
+						eq(lesson.enrollmentId, enrollment.id),
+						eq(enrollment.status, "active"),
 					),
-			]);
+				)
+				.where(and(eq(lesson.orgId, orgId), eq(lesson.classId, cls.id)))
+				.limit(1),
+			db
+				.selectDistinct({ date: lesson.date })
+				.from(lesson)
+				.innerJoin(
+					enrollment,
+					and(
+						eq(lesson.enrollmentId, enrollment.id),
+						eq(enrollment.orgId, orgId),
+						eq(enrollment.classId, cls.id),
+						eq(enrollment.studentId, studentId),
+						eq(enrollment.status, "removed"),
+					),
+				)
+				.where(
+					and(
+						eq(lesson.orgId, orgId),
+						eq(lesson.classId, cls.id),
+						isNotNull(lesson.date),
+					),
+				),
+			// Buổi giáo viên đã hủy cho cả lớp chỉ ghi trên dòng của từng học viên.
+			db
+				.select({ date: lesson.date })
+				.from(lesson)
+				.innerJoin(
+					enrollment,
+					and(
+						eq(lesson.enrollmentId, enrollment.id),
+						eq(enrollment.status, "active"),
+					),
+				)
+				.where(
+					and(
+						eq(lesson.orgId, orgId),
+						eq(lesson.classId, cls.id),
+						isNotNull(lesson.date),
+					),
+				)
+				.groupBy(lesson.date)
+				.having(sql`sum(${lesson.status} != 'cancelled') = 0`),
+		]);
 		let rows: GeneratorRow[] = generated.map((row) => ({ ...row }));
 		const newShifts: Array<{
 			holidayId: string;
@@ -551,6 +576,13 @@ export async function materializeScheduleForEnrollment(
 			}
 		} else if (priorDates.size > 0) {
 			rows = rows.filter((row) => !row.date || !priorDates.has(row.date));
+		}
+
+		const cancelledDates = new Set(cancelledDateRows.map((r) => r.date));
+		for (const row of rows) {
+			if (row.status === "upcoming" && cancelledDates.has(row.date ?? null)) {
+				row.status = "cancelled";
+			}
 		}
 
 		if (priorDates.size > 0) {

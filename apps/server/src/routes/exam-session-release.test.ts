@@ -107,7 +107,7 @@ async function createHarness() {
 			id: "cl-1",
 			orgId: "org-1",
 			name: "IELTS K12",
-			schedule: '{"days":[1],"start":"19:00","end":"20:30"}',
+			schedule: '{"days":[0],"start":"19:00","end":"20:30"}',
 			sessionsTotal: 4,
 			startDate: "2026-11-16",
 			status: "active",
@@ -596,6 +596,46 @@ describe("assignments given for a test session", () => {
 		});
 		expect(sentAt).toHaveLength(2);
 		expect((sentAt[1] ?? 0) - (sentAt[0] ?? 0)).toBeGreaterThan(400);
+	});
+
+	test("a cancelled test stays held after a new student joins the class", async () => {
+		const h = await createHarness();
+		const id = await h.assign();
+		await h.setExamRows({ status: "cancelled" });
+		await h.db.insert(schema.student).values({
+			id: "stu-new",
+			orgId: "org-1",
+			name: "Student new",
+			email: "s-new@test.local",
+		});
+		await h.db.insert(schema.enrollment).values({
+			id: "enr-new",
+			orgId: "org-1",
+			classId: "cl-1",
+			studentId: "stu-new",
+			status: "invited",
+		});
+		const joined = await h.send(
+			"t-1",
+			"/api/enrollments/enr-new/accept",
+			"POST",
+			{},
+		);
+		expect(joined.status).toBe(200);
+		const rows = await h.db
+			.select({ date: schema.lesson.date, status: schema.lesson.status })
+			.from(schema.lesson)
+			.where(eq(schema.lesson.enrollmentId, "enr-new"));
+		expect(rows.map((r) => `${r.date} ${r.status}`).sort()).toEqual([
+			"2026-11-16 upcoming",
+			`${LESSON_DATE} upcoming`,
+			`${EXAM_DATE} cancelled`,
+			"2026-12-07 upcoming",
+		]);
+
+		h.clock.now = minutesAfterStart(5);
+		await h.cron();
+		expect((await h.row(id)).availableAt).toEqual(EXAM_LOCKED_UNTIL);
 	});
 
 	test("two openings at the same time tell each student once", async () => {
