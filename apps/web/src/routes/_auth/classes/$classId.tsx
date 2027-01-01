@@ -107,6 +107,7 @@ import {
 } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
+import { isExamLocked } from "@/lib/exam-lock";
 import { formatSchedule } from "@/lib/format-schedule";
 import { isHttpError } from "@/lib/kernel-load-state";
 import { occurrenceSummary } from "@/lib/kernel-outcome";
@@ -645,20 +646,24 @@ function ClassDetailRoute() {
 			),
 		[classId, data.enrollments, data.invoices],
 	);
+	const openedAssignments = useMemo(
+		() => classAssignments.filter((ca) => !isExamLocked(ca)),
+		[classAssignments],
+	);
 	const totalTargetsCount = useMemo(() => {
-		return classAssignments.reduce((acc, ca) => acc + ca.targets.length, 0);
-	}, [classAssignments]);
+		return openedAssignments.reduce((acc, ca) => acc + ca.targets.length, 0);
+	}, [openedAssignments]);
 	const doneTargetsCount = useMemo(() => {
-		return classAssignments.reduce(
+		return openedAssignments.reduce(
 			(acc, ca) =>
 				acc + ca.targets.filter((t) => isSubmissionTargetSubmitted(t)).length,
 			0,
 		);
-	}, [classAssignments]);
+	}, [openedAssignments]);
 	const submissionStat = classSubmissionStat({
 		submitted: doneTargetsCount,
 		totalSlots: totalTargetsCount,
-		assignmentCount: classAssignments.length,
+		assignmentCount: openedAssignments.length,
 	});
 	const nowMs = Date.now();
 	const todayISO = todayISOVietnam();

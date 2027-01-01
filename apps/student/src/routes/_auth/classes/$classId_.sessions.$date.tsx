@@ -84,7 +84,9 @@ function StudentSessionDetailPage() {
 		return <Loader />;
 	}
 
-	const now = new Date();
+	// Đọc `dataUpdatedAt` để trang vẽ lại sau mỗi lần tải, kể cả khi dữ liệu y hệt:
+	// qua giờ thi mà chưa có đề thì câu chờ phải đổi.
+	const now = new Date(Math.max(Date.now(), detailQuery.dataUpdatedAt));
 
 	return (
 		<StudentShell userName={me.student.name} userEmail={userEmail}>

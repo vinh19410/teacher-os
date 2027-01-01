@@ -53,7 +53,7 @@ import {
 import { formatSessionDate } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
-import { examLockText } from "@/lib/exam-lock";
+import { examLockText, isExamLocked } from "@/lib/exam-lock";
 import type { ClassAssignment, ClassGroup } from "@/lib/mock-data";
 import type { DirectKernelAction } from "@/lib/use-direct-kernel-action";
 
@@ -217,11 +217,13 @@ export function ClassAssignmentsTab({
 		...new Set(visibleAssignments.map((ca) => ca.sessionDate ?? "")),
 	].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : b.localeCompare(a)));
 
-	const totalTargetsCount = classAssignments.reduce(
+	// Bài thi chưa mở thì chưa ai nộp được, không tính vào tỉ lệ nộp.
+	const openedAssignments = classAssignments.filter((ca) => !isExamLocked(ca));
+	const totalTargetsCount = openedAssignments.reduce(
 		(acc, ca) => acc + ca.targets.length,
 		0,
 	);
-	const doneTargetsCount = classAssignments.reduce(
+	const doneTargetsCount = openedAssignments.reduce(
 		(acc, ca) => acc + ca.targets.filter((t) => isTargetSubmitted(t)).length,
 		0,
 	);

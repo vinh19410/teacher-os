@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { canPublishGrade } from "@teacher-os/auth/role";
 import { RefreshCw } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
@@ -16,6 +17,7 @@ import {
 	lessonsToday,
 } from "@/lib/dashboard-from-kernel";
 import { useData } from "@/lib/data-store";
+import { examsWaitingForTeacher } from "@/lib/exam-lock";
 import { liveGradingQueueQueryOptions } from "@/lib/repos/grading";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -70,6 +72,11 @@ export function useTodayWork(): {
 						now,
 					)
 				: [],
+			// Trợ giảng không mở được bài nên không nhắc.
+			examsToOpen:
+				data.viewer?.role === undefined || canPublishGrade(data.viewer.role)
+					? examsWaitingForTeacher(data.classAssignments ?? [], data.classes)
+					: 0,
 			riskRows: risk.rows,
 			onSelectRisk: risk.onSelect,
 			onRetry: () => {

@@ -1,10 +1,10 @@
 import type { ClassAssignmentExamLock } from "@teacher-os/api/contracts";
 import {
 	addDaysISO,
-	vietnamDateKeyOf,
 	vietnamDateTimeMs,
 	vietnamTodayISO,
 } from "@teacher-os/api/vietnam-date";
+import { classSession } from "@teacher-os/db/schema/class-session";
 import {
 	classAssignment,
 	classAssignmentTarget,
@@ -26,6 +26,7 @@ import {
 import type { Db } from "../../app";
 import { loadMaintenanceRow } from "../maintenance";
 import {
+	DEFAULT_EMIT_SEND_INTERVAL_MS,
 	emitNotifications,
 	type NotificationDeps,
 } from "../notifications/emit";
@@ -56,7 +57,9 @@ export function isExamKind(kind: string): boolean {
 /**
  * Giờ bắt đầu (ms) của các buổi thi còn diễn ra trong lớp, theo ngày. Loại buổi
  * suy từ giáo trình theo lịch hiện tại; buổi bị hủy, nghỉ lễ hoặc mọi học viên
- * đều dời thì không có mặt.
+ * đều dời thì không có mặt. Chỉ xét học viên đang học: dòng cũ của người đã rời
+ * lớp không được cập nhật khi đổi giờ hay hủy buổi. Ngày chưa có dòng nào của
+ * học viên đang học thì lấy giờ của buổi thêm tay.
  */
 export async function loadExamSessionStarts(
 	db: Db,
@@ -69,6 +72,17 @@ export async function loadExamSessionStarts(
 		.map(([date]) => date);
 	const starts = new Map<string, number>();
 	for (let i = 0; i < examDates.length; i += ID_CHUNK) {
+		const dates = examDates.slice(i, i + ID_CHUNK);
+		const manualSessions = await db
+			.select({ date: classSession.date, time: classSession.time })
+			.from(classSession)
+			.where(
+				and(
+					eq(classSession.orgId, orgId),
+					eq(classSession.classId, classId),
+					inArray(classSession.date, dates),
+				),
+			);
 		const rows = await db
 			.select({
 				date: lesson.date,
@@ -77,11 +91,18 @@ export async function loadExamSessionStarts(
 				attendance: lesson.attendance,
 			})
 			.from(lesson)
+			.innerJoin(
+				enrollment,
+				and(
+					eq(enrollment.id, lesson.enrollmentId),
+					eq(enrollment.status, "active"),
+				),
+			)
 			.where(
 				and(
 					eq(lesson.orgId, orgId),
 					eq(lesson.classId, classId),
-					inArray(lesson.date, examDates.slice(i, i + ID_CHUNK)),
+					inArray(lesson.date, dates),
 				),
 			);
 		for (const row of rows) {
@@ -94,6 +115,12 @@ export async function loadExamSessionStarts(
 			if (!Number.isFinite(startMs)) continue;
 			const known = starts.get(row.date);
 			if (known === undefined || startMs < known) starts.set(row.date, startMs);
+		}
+		const datesWithLessons = new Set(rows.map((row) => row.date));
+		for (const { date, time } of manualSessions) {
+			const startMs = vietnamDateTimeMs(date, time);
+			if (datesWithLessons.has(date) || !Number.isFinite(startMs)) continue;
+			starts.set(date, startMs);
 		}
 	}
 	return starts;
@@ -176,23 +203,25 @@ interface OpenedAssignment {
 
 /**
  * Mở các bài còn khóa khớp `where`. Mốc khóa là điều kiện của câu UPDATE nên mỗi
- * bài chỉ có một lượt mở thành công, và chỉ lượt đó được gửi thông báo. Hạn đã
- * qua lúc mở được nâng lên 23:59 ngày mở để học viên không bị tính trễ ngay.
+ * bài chỉ có một lượt mở thành công, và chỉ lượt đó được gửi thông báo. Mở muộn
+ * (sau bảo trì, lớp vừa hoạt động lại) mà hạn đã qua thì hạn lên 23:59 hôm nay,
+ * tính theo `now` chứ không theo giờ thi, để học viên không bị tính trễ ngay.
  */
 async function openLocked(
 	db: Db,
 	openAt: Date,
+	now: Date,
 	where: SQL | undefined,
 ): Promise<OpenedAssignment[]> {
-	const openDay = vietnamDateKeyOf(openAt);
-	const endOfOpenDay = vietnamDateTimeMs(openDay, "23:59");
-	const dueIsOver = sql`(${classAssignment.dueAt} IS NOT NULL AND ${classAssignment.dueAt} <= ${openAt.getTime()})`;
+	const today = vietnamTodayISO(now);
+	const endOfToday = vietnamDateTimeMs(today, "23:59");
+	const dueIsOver = sql`(${classAssignment.dueAt} IS NOT NULL AND ${classAssignment.dueAt} <= ${now.getTime()})`;
 	return db
 		.update(classAssignment)
 		.set({
 			availableAt: openAt,
-			due: sql`CASE WHEN ${dueIsOver} THEN ${openDay} ELSE ${classAssignment.due} END`,
-			dueAt: sql`CASE WHEN ${dueIsOver} THEN ${endOfOpenDay} ELSE ${classAssignment.dueAt} END`,
+			due: sql`CASE WHEN ${dueIsOver} THEN ${today} ELSE ${classAssignment.due} END`,
+			dueAt: sql`CASE WHEN ${dueIsOver} THEN ${endOfToday} ELSE ${classAssignment.dueAt} END`,
 		})
 		.where(
 			and(
@@ -325,9 +354,44 @@ async function announceOpened(
 	}
 }
 
+/** Lọc rẻ trước khi dò giáo trình: từ 0 giờ tới giờ thi, mỗi lượt tải trang của
+ * học viên chỉ tốn thêm truy vấn này. */
+async function hasStartedSession(
+	db: Db,
+	orgId: string,
+	classId: string,
+	date: string,
+	now: Date,
+): Promise<boolean> {
+	const manual = await db
+		.select({ time: classSession.time })
+		.from(classSession)
+		.where(
+			and(
+				eq(classSession.orgId, orgId),
+				eq(classSession.classId, classId),
+				eq(classSession.date, date),
+			),
+		);
+	const scheduled = await db
+		.selectDistinct({ time: lesson.time })
+		.from(lesson)
+		.where(
+			and(
+				eq(lesson.orgId, orgId),
+				eq(lesson.classId, classId),
+				eq(lesson.date, date),
+			),
+		);
+	return [...manual, ...scheduled].some(
+		({ time }) => vietnamDateTimeMs(date, time) <= now.getTime(),
+	);
+}
+
 /**
  * Mở mọi bài đã tới giờ thi, của một học viên (khi họ tải trang) hoặc của cả hệ
- * thống (cron). Chỉ xét buổi hôm qua và hôm nay nên truy vấn thường rỗng.
+ * thống (cron). Chỉ xét buổi hôm qua và hôm nay nên truy vấn thường rỗng. Đang
+ * bảo trì thì không mở; lượt đầu tiên sau bảo trì sẽ mở và báo.
  */
 export async function openDueExamAssignments(
 	db: Db,
@@ -365,10 +429,16 @@ export async function openDueExamAssignments(
 						),
 			),
 		);
+	// Đang bảo trì thì chưa mở: cả lớp nhận thông báo mà không ai vào được. Xét ở
+	// đây vì tài khoản kiểm tra vẫn tải được trang học viên khi bảo trì.
+	if (waiting.length === 0 || (await loadMaintenanceRow(db))?.enabled) return 0;
 	const startsByClass = new Map<string, Map<string, number>>();
 	let openedCount = 0;
 	for (const { orgId, classId, sessionDate } of waiting) {
 		if (sessionDate === null) continue;
+		if (!(await hasStartedSession(db, orgId, classId, sessionDate, now))) {
+			continue;
+		}
 		const starts =
 			startsByClass.get(classId) ??
 			(await loadExamSessionStarts(db, orgId, classId));
@@ -385,6 +455,7 @@ export async function openDueExamAssignments(
 		const opened = await openLocked(
 			db,
 			openAt,
+			now,
 			and(
 				eq(classAssignment.orgId, orgId),
 				eq(classAssignment.classId, classId),
@@ -421,7 +492,7 @@ export async function releaseExamAssignments(
 		.from(classAssignment)
 		.where(and(inThisClass, isNull(classAssignment.classStudyPackId)));
 	if (known.length !== ids.length) return { ok: false };
-	const opened = await openLocked(db, now, inThisClass);
+	const opened = await openLocked(db, now, now, inThisClass);
 	return {
 		ok: true,
 		releasedIds: opened.map((a) => a.id),
@@ -435,20 +506,18 @@ export async function releaseExamAssignments(
 	};
 }
 
-/**
- * Lượt cron. Đang bảo trì thì chưa mở: học viên không vào được mà đã nhận thông
- * báo. Lượt đầu tiên sau bảo trì sẽ mở và báo.
- */
+/** Lượt cron mỗi 10 phút; gửi email giãn cách để không vượt giới hạn nhà cung cấp. */
 export async function runExamReleaseCron(
 	deps: Omit<NotificationDeps, "mailer"> & {
 		getMailer?: () => NotificationDeps["mailer"];
 		now?: () => Date;
 	},
 ): Promise<number> {
-	if ((await loadMaintenanceRow(deps.db))?.enabled) return 0;
 	const { getMailer, now, ...notificationDeps } = deps;
 	return openDueExamAssignments(deps.db, "all", now?.() ?? new Date(), () => ({
 		...notificationDeps,
+		sendIntervalMs:
+			notificationDeps.sendIntervalMs ?? DEFAULT_EMIT_SEND_INTERVAL_MS,
 		mailer: getMailer?.(),
 	}));
 }

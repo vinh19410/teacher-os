@@ -2484,7 +2484,6 @@ export function kernelRoutes(deps: {
 				title: classAssignment.title,
 				due: classAssignment.due,
 				dueAt: classAssignment.dueAt,
-				availableAt: classAssignment.availableAt,
 			})
 			.from(classAssignment)
 			.where(
@@ -2530,7 +2529,8 @@ export function kernelRoutes(deps: {
 					eq(classAssignment.orgId, ctx.orgId),
 					eq(classAssignment.classId, classId),
 				),
-			);
+			)
+			.returning({ availableAt: classAssignment.availableAt });
 
 		const targetInsertChunkSize = 15;
 		const insertChunks: BatchItem<"sqlite">[] = [];
@@ -2601,7 +2601,14 @@ export function kernelRoutes(deps: {
 			}
 		}
 
-		if (actuallyAddedIds.length > 0 && !isExamLocked(ca.availableAt)) {
+		// Đọc trong chính batch thêm học viên: bài có thể vừa được mở sau lần đọc đầu.
+		const guarded = batchResults[0] as
+			| Array<{ availableAt: Date | null }>
+			| undefined;
+		if (
+			actuallyAddedIds.length > 0 &&
+			!isExamLocked(guarded?.[0]?.availableAt ?? null)
+		) {
 			await notify(
 				ctx.orgId,
 				assignmentPublishedEvents({

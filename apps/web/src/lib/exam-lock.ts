@@ -1,5 +1,5 @@
 import { fmtDueDisplay } from "@/components/assignments/assignment-status";
-import type { ClassAssignment } from "@/lib/mock-data";
+import type { ClassAssignment, ClassGroup } from "@/lib/mock-data";
 
 type ExamLockSource = Pick<ClassAssignment, "examLock">;
 
@@ -19,6 +19,19 @@ export function examLockText(ca: ExamLockSource): string | null {
 	return ca.examLock.opensAt
 		? `Tự mở lúc ${fmtExamOpening(ca.examLock.opensAt)}`
 		: "Chờ bạn mở";
+}
+
+/** Bài thi không có giờ tự mở nên chờ giáo viên. Lớp tạm dừng thì chưa cần mở. */
+export function examsWaitingForTeacher(
+	classAssignments: readonly Pick<ClassAssignment, "classId" | "examLock">[],
+	classes: readonly Pick<ClassGroup, "id" | "status">[],
+): number {
+	const active = new Set(
+		classes.filter((c) => c.status !== "paused").map((c) => c.id),
+	);
+	return classAssignments.filter(
+		(ca) => ca.examLock?.opensAt === null && active.has(ca.classId),
+	).length;
 }
 
 /** Bài của một buổi được phép nêu tên trong tin nhắn gửi học viên. */

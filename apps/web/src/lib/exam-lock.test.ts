@@ -8,7 +8,11 @@ import {
 	studentRiskDetails,
 } from "@/lib/dashboard-from-kernel";
 import type { ClassAssignment } from "@/lib/mock-data";
-import { examLockText, shareableSessionAssignments } from "./exam-lock";
+import {
+	examLockText,
+	examsWaitingForTeacher,
+	shareableSessionAssignments,
+} from "./exam-lock";
 
 const NOW = new Date("2026-12-10T03:00:00.000Z");
 
@@ -46,7 +50,7 @@ describe("a paper students cannot see yet", () => {
 		);
 	});
 
-	test("shows as not opened instead of overdue, and matches only the unfiltered list", () => {
+	test("shows as not opened instead of overdue, and is found with its own filter", () => {
 		const view = buildHistoryItemView(
 			held,
 			"Lớp A",
@@ -56,6 +60,8 @@ describe("a paper students cannot see yet", () => {
 		expect(view).toMatchObject({ badgeKey: "locked", badgeLabel: "Chưa mở" });
 		const ctx = { todayISO: "2026-12-10", nowMs: NOW.getTime() };
 		expect(matchesAssignmentFilter(held, "all", ctx)).toBe(true);
+		expect(matchesAssignmentFilter(held, "locked", ctx)).toBe(true);
+		expect(matchesAssignmentFilter(opened, "locked", ctx)).toBe(false);
 		expect(matchesAssignmentFilter(held, "missing", ctx)).toBe(false);
 		expect(matchesAssignmentFilter(held, "open", ctx)).toBe(false);
 		expect(matchesAssignmentFilter(opened, "missing", ctx)).toBe(true);
@@ -73,6 +79,19 @@ describe("a paper students cannot see yet", () => {
 			).toBe(count);
 			expect(studentRiskDetails("st-1", [], NOW, [], [ca])).toHaveLength(count);
 		}
+	});
+
+	test("is raised with the teacher only when it will not open by itself", () => {
+		const scheduled = {
+			...held,
+			examLock: { opensAt: "2026-12-30T12:00:00.000Z" },
+		};
+		const count = (status: string) =>
+			examsWaitingForTeacher([held, scheduled, opened], [
+				{ id: "cl-1", status },
+			] as never);
+		expect(count("active")).toBe(1);
+		expect(count("paused")).toBe(0);
 	});
 
 	test("does not count as homework the class can do now", () => {

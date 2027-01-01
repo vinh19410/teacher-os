@@ -386,6 +386,24 @@ describe("Hôm nay — việc cần làm", () => {
 		expect(screen.queryByTestId("today-task-homework")).toBeNull();
 	});
 
+	it("names test papers that will not open by themselves and links to them", async () => {
+		const paper = {
+			id: "ca-1",
+			classId: "cl-1",
+			title: "Đề giữa kỳ",
+			sessionDate: TODAY,
+			due: "2099-01-01",
+			examLock: { opensAt: null },
+			targets: [],
+		};
+		await openToday(twoSessions({ classAssignments: [paper] as never }));
+		const task = await screen.findByTestId("today-task-exams");
+		expect(within(task).getByText("1 bài thi chờ bạn mở")).toBeTruthy();
+		expect(hrefOf(within(task).getByRole("link"))).toBe(
+			"/assignments?view=assigned&work=locked",
+		);
+	});
+
 	it("expands a long list in place", async () => {
 		const ids = ["cl-1", "cl-2", "cl-3", "cl-4", "cl-5"];
 		await openToday(

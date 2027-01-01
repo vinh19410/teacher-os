@@ -4,9 +4,7 @@ import { examPaperRefetchDelay, upcomingExamStartMs } from "./exam-session";
 
 const START = Date.parse("2026-11-30T12:00:00.000Z");
 
-function detail(
-	patch: { kind?: string; status?: string; papers?: number } = {},
-) {
+function detail(patch: { kind?: string; status?: string } = {}) {
 	return {
 		session: {
 			date: "2026-11-30",
@@ -14,7 +12,6 @@ function detail(
 			status: patch.status ?? "upcoming",
 		},
 		curriculum: { kind: patch.kind ?? "midterm" },
-		assignments: Array.from({ length: patch.papers ?? 0 }, () => ({})),
 	} as unknown as StudentSessionDetailResponse;
 }
 
@@ -36,9 +33,6 @@ describe("examPaperRefetchDelay", () => {
 
 	test("does not poll when there is nothing to wait for", () => {
 		expect(examPaperRefetchDelay(undefined, START - 1000)).toBe(false);
-		expect(examPaperRefetchDelay(detail({ papers: 1 }), START - 1000)).toBe(
-			false,
-		);
 		expect(
 			examPaperRefetchDelay(detail({ kind: "lesson" }), START - 1000),
 		).toBe(false);

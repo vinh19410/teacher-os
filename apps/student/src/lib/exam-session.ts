@@ -11,10 +11,14 @@ type ExamSessionSource = Pick<
 	"session" | "curriculum"
 >;
 
+export function isExamDetail(detail: ExamSessionSource | undefined): boolean {
+	const kind = detail?.curriculum?.kind;
+	return kind === "midterm" || kind === "final";
+}
+
 /** Giờ bắt đầu của buổi thi còn `upcoming`; null với buổi khác. */
 export function upcomingExamStartMs(detail: ExamSessionSource): number | null {
-	const kind = detail.curriculum?.kind;
-	if (kind !== "midterm" && kind !== "final") return null;
+	if (!isExamDetail(detail)) return null;
 	if (detail.session.status !== "upcoming" || !detail.session.date) return null;
 	const startMs = vietnamDateTimeMs(detail.session.date, detail.session.time);
 	return Number.isFinite(startMs) ? startMs : null;
@@ -22,19 +26,18 @@ export function upcomingExamStartMs(detail: ExamSessionSource): number | null {
 
 /**
  * Học viên mở sẵn trang chờ tới giờ thi: tải lại đúng lúc bắt đầu để đề hiện mà
- * không phải bấm gì. `false` là không hẹn giờ tải lại.
+ * không phải bấm gì. Đã thấy một đề vẫn hẹn, vì giáo viên có thể chỉ mở sớm một
+ * phần. `false` là không hẹn giờ tải lại.
  */
 export function examPaperRefetchDelay(
-	detail:
-		| (ExamSessionSource & Pick<StudentSessionDetailResponse, "assignments">)
-		| undefined,
+	detail: ExamSessionSource | undefined,
 	nowMs: number,
 ): number | false {
-	if (!detail || detail.assignments.length > 0) return false;
+	if (!detail) return false;
 	const startMs = upcomingExamStartMs(detail);
 	if (startMs === null) return false;
 	const untilStart = startMs - nowMs;
-	// Trình duyệt không hẹn giờ quá xa; mở lại tab hôm sau thì trang tự tải lại.
+	// Trình duyệt không hẹn giờ quá xa; quay lại tab hôm sau thì trang tự tải lại.
 	if (untilStart > 24 * HOUR_MS || untilStart <= -RETRY_AFTER_START_MS) {
 		return false;
 	}

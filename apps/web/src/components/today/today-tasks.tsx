@@ -26,6 +26,8 @@ export interface TodayTasksProps {
 	gradingStatus: LoadStatus;
 	/** Rỗng khi chưa đủ dữ liệu để khẳng định lớp nào chưa có bài. */
 	classesWithoutHomework: readonly { id: string; name: string }[];
+	/** Bài của buổi thi đã hủy hoặc dời: không tự mở, học viên chưa thấy. */
+	examsToOpen: number;
 	riskRows: readonly DashboardRiskRow[];
 	onSelectRisk: (row: DashboardRiskRow, trigger: HTMLButtonElement) => void;
 	onRetry: () => void;
@@ -52,6 +54,7 @@ export function TodayTasks({
 	grading,
 	gradingStatus,
 	classesWithoutHomework,
+	examsToOpen,
 	riskRows,
 	onSelectRisk,
 	onRetry,
@@ -82,6 +85,7 @@ export function TodayTasks({
 		attendance?.pending === 0 &&
 		grading.waiting === 0 &&
 		classesWithoutHomework.length === 0 &&
+		examsToOpen === 0 &&
 		riskRows.length === 0;
 
 	return (
@@ -221,6 +225,22 @@ export function TodayTasks({
 								className={buttonVariants({ variant: "outline", size: "sm" })}
 							>
 								Chấm bài
+							</Link>
+						}
+					/>
+				)}
+				{examsToOpen > 0 && (
+					<Task
+						testId="today-task-exams"
+						title={`${examsToOpen} bài thi chờ bạn mở`}
+						note="Buổi thi đã hủy, dời hoặc qua lâu nên bài không tự mở. Học viên chưa thấy."
+						action={
+							<Link
+								to="/assignments"
+								search={{ view: "assigned", work: "locked" }}
+								className={buttonVariants({ variant: "outline", size: "sm" })}
+							>
+								Xem bài
 							</Link>
 						}
 					/>

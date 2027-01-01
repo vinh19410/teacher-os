@@ -9,14 +9,18 @@ import * as schema from "@teacher-os/db/schema/index";
 import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { and, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
 import {
 	createClassAssignment,
 	listClassAssignments,
 	listClassSessionsForAssignment,
 } from "../lib/assignments/class-assignment-service";
-import { runExamReleaseCron } from "../lib/assignments/exam-release";
+import {
+	EXAM_LOCKED_UNTIL,
+	openDueExamAssignments,
+	runExamReleaseCron,
+} from "../lib/assignments/exam-release";
 import type { SessionUser } from "../session";
 import { backfillClassAssignmentTargetsForStudent } from "./enrollment-activation";
 
@@ -496,6 +500,110 @@ describe("assignments given for a test session", () => {
 		const row = await h.row(id);
 		expect(row.due).toBe(EXAM_DATE);
 		expect(row.dueAt?.toISOString()).toBe("2026-11-30T16:59:00.000Z");
+	});
+
+	test("a paper opened late gets a deadline that is still ahead", async () => {
+		const h = await createHarness();
+		const id = await h.assign({ due: EXAM_DATE, dueTime: "21:00" });
+		h.clock.now = minutesAfterStart(6 * 60);
+		await h.cron();
+		const row = await h.row(id);
+		expect(row.availableAt).toEqual(EXAM_START);
+		expect(row.due).toBe("2026-12-01");
+		expect(row.dueAt?.toISOString()).toBe("2026-12-01T16:59:00.000Z");
+	});
+
+	test("a student page loaded during maintenance opens nothing", async () => {
+		const h = await createHarness();
+		const id = await h.assign();
+		h.clock.now = minutesAfterStart(5);
+		const open = (enabled: boolean) =>
+			h.db
+				.insert(schema.maintenanceSetting)
+				.values({ id: "global", enabled })
+				.onConflictDoUpdate({
+					target: schema.maintenanceSetting.id,
+					set: { enabled },
+				})
+				.then(() =>
+					openDueExamAssignments(
+						h.db,
+						{ orgId: "org-1", studentId: "stu-1" },
+						h.clock.now,
+						() => ({ db: h.db }),
+					),
+				);
+		expect(await open(true)).toBe(0);
+		expect((await h.row(id)).availableAt).toEqual(EXAM_LOCKED_UNTIL);
+		expect(await open(false)).toBe(1);
+	});
+
+	test("old lesson rows of a student who left do not decide the opening time", async () => {
+		const h = await createHarness();
+		const id = await h.assign({ studentIds: ["stu-2"] });
+		await h.db
+			.update(schema.lesson)
+			.set({ time: "08:00" })
+			.where(eq(schema.lesson.id, `l-${EXAM_DATE}-1`));
+		await h.db
+			.update(schema.enrollment)
+			.set({ status: "removed" })
+			.where(eq(schema.enrollment.studentId, "stu-1"));
+		expect(await h.lockShownToTeacher(id)).toEqual({
+			opensAt: EXAM_START.toISOString(),
+		});
+	});
+
+	test("a manual session without lesson rows counts toward which session is the test", async () => {
+		const h = await createHarness();
+		await h.db.insert(schema.classSession).values({
+			id: "cs-early",
+			orgId: "org-1",
+			classId: "cl-1",
+			date: "2026-11-10",
+			time: "19:00",
+			dur: 90,
+		});
+		const sessions = await listClassSessionsForAssignment(
+			h.db,
+			"org-1",
+			"cl-1",
+			{ now: h.clock.now, onlyAssignable: false },
+		);
+		if (!sessions.ok) throw new Error("sessions unavailable");
+		const exams = sessions.data.sessions.filter((s) => s.isExam);
+		expect(exams.map((s) => s.date)).toEqual([LESSON_DATE]);
+
+		const atTest = await h.assign({ sessionDate: LESSON_DATE });
+		const atLesson = await h.assign({ promptId: "prompt-2" });
+		expect((await h.row(atTest)).availableAt).toEqual(EXAM_LOCKED_UNTIL);
+		expect((await h.row(atLesson)).availableAt).toBeNull();
+	});
+
+	test("the cron spaces out the emails it sends", async () => {
+		const h = await createHarness();
+		await h.assign();
+		h.clock.now = minutesAfterStart(1);
+		const sentAt: number[] = [];
+		const send = vi.fn(async () => {
+			sentAt.push(performance.now());
+			return { id: "mail" };
+		});
+		await runExamReleaseCron({
+			db: h.db,
+			now: () => h.clock.now,
+			getMailer: () => ({ send }) as never,
+		});
+		expect(sentAt).toHaveLength(2);
+		expect((sentAt[1] ?? 0) - (sentAt[0] ?? 0)).toBeGreaterThan(400);
+	});
+
+	test("two openings at the same time tell each student once", async () => {
+		const h = await createHarness();
+		await h.assign();
+		h.clock.now = minutesAfterStart(1);
+		await Promise.all([h.cron(), h.cron()]);
+		expect(await h.notices()).toHaveLength(2);
 	});
 
 	test("the deadline of a held paper can still be changed", async () => {
