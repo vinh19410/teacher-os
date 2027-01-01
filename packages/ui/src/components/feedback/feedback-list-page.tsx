@@ -584,9 +584,7 @@ export function FeedbackListPage() {
 											</p>
 										)}
 										<p className="mt-0.5 text-muted-foreground text-xs">
-											{form.allowSkip ? "Cho phép bỏ qua" : "Không cho bỏ qua"}
-											{multiOrg ? ` · ${form.orgName ?? "Toàn hệ thống"}` : ""}
-											{" · "}
+											{multiOrg ? `${form.orgName ?? "Toàn hệ thống"} · ` : ""}
 											{formatFeedbackDateTime(form.updatedAt)}
 										</p>
 									</td>

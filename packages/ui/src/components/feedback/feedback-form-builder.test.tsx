@@ -237,24 +237,16 @@ describe("FeedbackFormBuilder + Live Preview", () => {
 		expect(confirmAlert).not.toBeNull();
 		expect(getDraft().questions).toHaveLength(3);
 
-		// Bật/tắt allowSkip cập nhật Live Preview ngay, không gọi API
-		const previewBefore = container.querySelector(
-			'[data-testid="feedback-live-preview"]',
-		)?.textContent;
-		expect(previewBefore).toContain("Bỏ qua");
-
-		act(() => {
-			(
-				container.querySelector(
-					'[data-testid="feedback-allow-skip-switch"]',
-				) as HTMLButtonElement
-			).click();
-		});
+		// Khảo sát luôn bắt buộc: không còn công tắc hay nút bỏ qua ở bản xem trước
+		expect(
+			container.querySelector('[data-testid="feedback-allow-skip-switch"]'),
+		).toBeNull();
 		expect(getDraft().allowSkip).toBe(false);
-		const previewAfter = container.querySelector(
+		const preview = container.querySelector(
 			'[data-testid="feedback-live-preview"]',
 		)?.textContent;
-		expect(previewAfter).not.toContain("Bỏ qua");
+		expect(preview).toContain("Để sau");
+		expect(preview).not.toContain("Bỏ qua");
 		expect(fetchSpy).not.toHaveBeenCalled();
 	});
 

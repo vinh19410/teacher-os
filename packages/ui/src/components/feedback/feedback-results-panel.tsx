@@ -461,7 +461,7 @@ export function FeedbackResultsPanel({
 						sub={
 							(summary?.dismissedCount ?? 0) > 0
 								? `${summary?.dismissedCount} đã bỏ qua`
-								: "Chưa có lượt bỏ qua"
+								: undefined
 						}
 					/>
 				</div>

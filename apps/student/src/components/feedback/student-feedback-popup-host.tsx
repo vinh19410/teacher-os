@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { ACCOUNT_ERROR_CODES } from "@teacher-os/api/contracts";
 import {
@@ -19,12 +20,15 @@ import {
 	StudentFeedbackModal,
 } from "@/components/feedback/student-feedback-modal";
 import { useFeedbackPlacementBlocking } from "@/lib/feedback-modal-gate";
+import { subscribeFeedbackReopen } from "@/lib/feedback-reopen-request";
 import {
 	getSnoozedFeedbackDispatchIds,
 	markFeedbackSessionSnoozed,
 } from "@/lib/feedback-snooze-storage";
 import { isHttpError } from "@/lib/query-client";
 import {
+	listOutstandingFeedback,
+	removeOutstandingFeedback,
 	useDismissStudentFeedback,
 	useStudentPendingFeedback,
 	useSubmitStudentFeedback,
@@ -118,6 +122,7 @@ export function StudentFeedbackPopupHost({
 		enabled: canFetchPending,
 		orgId: me?.student.orgId ?? activeOrgId,
 	});
+	const queryClient = useQueryClient();
 	const submitMutation = useSubmitStudentFeedback();
 	const dismissMutation = useDismissStudentFeedback();
 
@@ -135,9 +140,10 @@ export function StudentFeedbackPopupHost({
 
 	const [versionNotice, setVersionNotice] = useState<string | null>(null);
 	const [submitError, setSubmitError] = useState<string | null>(null);
-	const [preservedByDispatch, setPreservedByDispatch] = useState<
-		Record<string, Record<string, StudentFeedbackAnswerDraft>>
-	>({});
+	/** Học viên bấm mở lại từ thẻ nhắc: hiện cả khảo sát đã hoãn trong phiên. */
+	const [reopened, setReopened] = useState(false);
+	const [pinnedDispatchId, setPinnedDispatchId] = useState<string | null>(null);
+	/** Câu trả lời nhập dở, còn nguyên khi đóng popup rồi mở lại. */
 	const [liveDraftByDispatch, setLiveDraftByDispatch] = useState<
 		Record<string, Record<string, StudentFeedbackAnswerDraft>>
 	>({});
@@ -160,9 +166,27 @@ export function StudentFeedbackPopupHost({
 		setOpenSessionResolvedCount(0);
 		setVersionNotice(null);
 		setSubmitError(null);
+		setReopened(false);
+		setLiveDraftByDispatch({});
 	}, [scopeKey]);
 
+	const canReopen = canFetchPending && !otherModalOpen;
+	useEffect(() => {
+		if (!canReopen) return;
+		return subscribeFeedbackReopen(() => {
+			setSubmitError(null);
+			setVersionNotice(null);
+			setReopened(true);
+		});
+	}, [canReopen]);
+
 	const visibleQueue = useMemo(() => {
+		const resolved = new Set(resolvedDispatchIds);
+		if (reopened) {
+			return listOutstandingFeedback(pendingQuery.data).filter(
+				(it) => !resolved.has(it.dispatchId),
+			);
+		}
 		const rawItems = pendingQuery.data?.items ?? [];
 		if (rawItems.length === 0) return [];
 		const storageSnoozed = userId
@@ -171,7 +195,6 @@ export function StudentFeedbackPopupHost({
 				)
 			: new Set<string>();
 		const localSnoozed = new Set(sessionSnoozedLocally);
-		const resolved = new Set(resolvedDispatchIds);
 
 		return rawItems.filter(
 			(it) =>
@@ -180,7 +203,8 @@ export function StudentFeedbackPopupHost({
 				!resolved.has(it.dispatchId),
 		);
 	}, [
-		pendingQuery.data?.items,
+		pendingQuery.data,
+		reopened,
 		userId,
 		resolvedOrgId,
 		sessionKey,
@@ -188,13 +212,33 @@ export function StudentFeedbackPopupHost({
 		resolvedDispatchIds,
 	]);
 
-	const currentFormItem = visibleQueue[0] ?? null;
+	// Hạ cờ khi hết khảo sát hoặc rời sang trang không được hiện popup, để popup
+	// không tự bật lại ở trang sau.
+	const queueDrained = modalState === "form" && visibleQueue.length === 0;
+	useEffect(() => {
+		if (reopened && (!canFetchPending || queueDrained)) setReopened(false);
+	}, [reopened, canFetchPending, queueDrained]);
+
+	// Khảo sát đang mở được ghim lại: lần tải lại hàng đợi có thể đổi thứ tự, và
+	// không được thay form khi học viên đang điền dở.
+	const currentFormItem =
+		visibleQueue.find((it) => it.dispatchId === pinnedDispatchId) ??
+		visibleQueue[0] ??
+		null;
 	const canShowPopup =
 		canFetchPending &&
 		!otherModalOpen &&
 		(modalState === "thank_you"
 			? thankYouDispatch !== null
 			: currentFormItem !== null);
+
+	const openFormDispatchId =
+		canShowPopup && modalState === "form"
+			? (currentFormItem?.dispatchId ?? null)
+			: null;
+	useEffect(() => {
+		setPinnedDispatchId(openFormDispatchId);
+	}, [openFormDispatchId]);
 
 	const activeItem =
 		modalState === "thank_you" ? thankYouDispatch : currentFormItem;
@@ -242,6 +286,7 @@ export function StudentFeedbackPopupHost({
 				Array.from(new Set([...prev, ...pendingIds])),
 			);
 		}
+		setReopened(false);
 		setModalState("form");
 		setThankYouDispatch(null);
 		setOpenSessionResolvedCount(0);
@@ -251,7 +296,7 @@ export function StudentFeedbackPopupHost({
 		const firstPendingId = pendingIds[0];
 		if (firstPendingId) {
 			dismissMutation.mutate(
-				{ dispatchId: firstPendingId, scope: "session" },
+				{ dispatchId: firstPendingId },
 				{
 					onError: () => {
 						// Session snooze already applied in sessionStorage so modal stays closed.
@@ -269,41 +314,13 @@ export function StudentFeedbackPopupHost({
 		dismissMutation,
 	]);
 
-	const handleSkip = useCallback(async () => {
-		if (!currentFormItem) return;
-		const target = currentFormItem;
-		const remaining = Math.max(0, visibleQueue.length - 1);
-		setSubmitError(null);
-		setVersionNotice(null);
-
-		try {
-			await dismissMutation.mutateAsync({
-				dispatchId: target.dispatchId,
-				scope: "permanent",
-			});
-			setResolvedDispatchIds((prev) => [...prev, target.dispatchId]);
-			if (remaining === 0) {
-				setOpenSessionResolvedCount(0);
-				toast.success("Đã bỏ qua khảo sát.");
-			} else {
-				setOpenSessionResolvedCount((c) => c + 1);
-			}
-		} catch (err) {
-			if (
-				isHttpError(err) &&
-				err.code === FEEDBACK_ERROR_CODES.DISPATCH_ALREADY_RESOLVED
-			) {
-				setResolvedDispatchIds((prev) => [...prev, target.dispatchId]);
-				void pendingQuery.refetch();
-				return;
-			}
-			setSubmitError(
-				err instanceof Error
-					? err.message
-					: "Không thể bỏ qua khảo sát lúc này. Vui lòng thử lại.",
-			);
-		}
-	}, [currentFormItem, visibleQueue.length, dismissMutation, pendingQuery]);
+	const markResolved = useCallback(
+		(dispatchId: string) => {
+			setResolvedDispatchIds((prev) => [...prev, dispatchId]);
+			removeOutstandingFeedback(queryClient, dispatchId);
+		},
+		[queryClient],
+	);
 
 	const handleSubmit = useCallback(
 		async (answers: StudentFeedbackAnswerInput[]) => {
@@ -321,7 +338,7 @@ export function StudentFeedbackPopupHost({
 						answers,
 					},
 				});
-				setResolvedDispatchIds((prev) => [...prev, target.dispatchId]);
+				markResolved(target.dispatchId);
 				const currentPos = openSessionResolvedCount + 1;
 				const currentTotal = openSessionResolvedCount + visibleQueue.length;
 				setThankYouDispatch(target);
@@ -333,11 +350,6 @@ export function StudentFeedbackPopupHost({
 			} catch (err) {
 				if (isHttpError(err)) {
 					if (err.code === FEEDBACK_ERROR_CODES.FORM_VERSION_CHANGED) {
-						const snapshot = liveDraftByDispatch[target.dispatchId] ?? {};
-						setPreservedByDispatch((prev) => ({
-							...prev,
-							[target.dispatchId]: snapshot,
-						}));
 						setVersionNotice(
 							"Biểu mẫu vừa được cập nhật nội dung mới. Các câu trả lời bạn đã nhập đã được giữ lại — vui lòng kiểm tra và gửi lại.",
 						);
@@ -346,10 +358,11 @@ export function StudentFeedbackPopupHost({
 					}
 					if (
 						err.code === FEEDBACK_ERROR_CODES.DISPATCH_ALREADY_RESOLVED ||
+						err.code === FEEDBACK_ERROR_CODES.DISPATCH_NOT_FOUND ||
 						err.code === FEEDBACK_ERROR_CODES.FORM_NOT_ACTIVE
 					) {
 						toast.info("Khảo sát này đã được xử lý hoặc đóng trước đó.");
-						setResolvedDispatchIds((prev) => [...prev, target.dispatchId]);
+						markResolved(target.dispatchId);
 						void pendingQuery.refetch();
 						return;
 					}
@@ -364,7 +377,7 @@ export function StudentFeedbackPopupHost({
 			visibleQueue.length,
 			openSessionResolvedCount,
 			submitMutation,
-			liveDraftByDispatch,
+			markResolved,
 			pendingQuery,
 		],
 	);
@@ -405,16 +418,14 @@ export function StudentFeedbackPopupHost({
 			multiOrg={multiOrg}
 			modalState={modalState}
 			initialAnswers={
-				activeItem ? preservedByDispatch[activeItem.dispatchId] : undefined
+				activeItem ? liveDraftByDispatch[activeItem.dispatchId] : undefined
 			}
 			versionUpdatedNotice={versionNotice}
 			submitError={submitError}
 			isSubmitting={submitMutation.isPending}
-			isDismissing={dismissMutation.isPending}
 			onAnswersSnapshot={handleAnswersSnapshot}
 			onSubmit={(ans) => void handleSubmit(ans)}
 			onDefer={handleDefer}
-			onSkip={() => void handleSkip()}
 			onContinueNext={handleContinueNext}
 			onDoneThankYou={handleDoneThankYou}
 		/>
