@@ -42,7 +42,7 @@ bài đọc chia đôi, ô trả lời, thanh số câu, hộp thoại nộp bà
 - Overlay xem trước ở trang quản trị, màn bắt đầu/tiếp tục làm bài, và đề tự luyện.
 - Không đổi giao diện hay hành vi của học viên. Không migration, không route API mới.
 - Không mở route tra từ điển cho giáo viên: ô tra từ hiện giống học viên, khi tra thì báo chỉ tra được trong màn học viên.
-- Giữ `disableMicrophone` của bài shadowing ở phía giáo viên (`docs/study-packs-runbook.md`).
+- Không ghi âm thật ở bài shadowing phía giáo viên: nút ghi âm vẫn hiện như học viên, bấm vào chỉ có thông báo (`docs/study-packs-runbook.md`).
 
 ## Quyết định thiết kế
 
@@ -65,12 +65,12 @@ bài đọc chia đôi, ô trả lời, thanh số câu, hộp thoại nộp bà
 
 ## Acceptance criteria
 
-- [ ] AC1: cùng một đề, DOM của khung làm bài ở học viên và ở bản xem trước bằng nhau với Reading, Listening có nhóm câu, Writing, Speaking, Grammar có phần Writing và Shadowing. Chỉ được khác đúng danh sách sau, và test khẳng định đúng danh sách này: id sinh tự động, URL file nghe, thứ tự xáo lựa chọn, dòng hạn nộp, nút thoát, class chiều cao của khung ngoài cùng, micro của Shadowing.
-- [ ] AC2: ảnh chụp 1440×900, 768×1024 và 375×812 của hai bên trùng bố cục; sáng và tối đều đúng.
-- [ ] AC3: trước khi nộp, bản xem trước không chứa đáp án, đáp án thay thế, giải thích, transcript; ghi chú giáo viên chỉ hiện với Speaking, đúng như học viên thấy.
-- [ ] AC4: nộp thử đề tự chấm thì xem được điểm và giải thích; «Làm lại» xóa bài làm. Không có request ghi nào.
-- [ ] AC5: từ bản xem trước quay lại trang soạn thì bản nháp còn nguyên; quay lại ngân hàng giữ nguyên bộ lọc và từ khóa khi mở từ ngân hàng; mở bằng link trực tiếp thì về danh sách ngân hàng.
-- [ ] AC6: panel ngân hàng, hộp giao bài và tab «Làm thử» hiện đề bằng cùng component với học viên.
+- [x] AC1: cùng một đề, DOM của khung làm bài ở học viên và ở bản xem trước bằng nhau với Reading, Listening có nhóm câu, Listening có file nghe và ngân hàng lựa chọn, sơ đồ, phân loại, Writing, Speaking, Grammar có phần Writing và Shadowing. Chỉ được khác đúng danh sách sau, và test khẳng định đúng danh sách này: id sinh tự động, URL file nghe, thứ tự xáo lựa chọn, dòng hạn nộp, nút thoát, class chiều cao của khung ngoài cùng.
+- [x] AC2: ảnh chụp 1440×900, 768×1024 và 375×812 của hai bên trùng bố cục; sáng và tối đều đúng.
+- [x] AC3: trước khi nộp, bản xem trước không chứa đáp án, đáp án thay thế, giải thích, transcript; ghi chú giáo viên chỉ hiện với Speaking, đúng như học viên thấy.
+- [x] AC4: nộp thử đề tự chấm thì xem được điểm và giải thích; «Làm lại» xóa bài làm. Không có request ghi nào.
+- [x] AC5: từ bản xem trước quay lại trang soạn thì bản nháp còn nguyên; quay lại ngân hàng giữ nguyên bộ lọc và từ khóa khi mở từ ngân hàng; mở bằng link trực tiếp thì về danh sách ngân hàng.
+- [x] AC6: panel ngân hàng, hộp giao bài và tab «Làm thử» hiện đề bằng cùng component với học viên.
 - [ ] AC7: toàn bộ test sẵn có của màn học viên pass mà không sửa kỳ vọng.
 
 ## Red Team Review
@@ -95,6 +95,40 @@ Session 2027-01-01: `code-reviewer` 10 phát hiện (0 Critical, 5 High, 5 Mediu
 ## Validation Log
 
 - Không có câu hỏi nào cần người dùng quyết trước khi làm. Hai điểm phải nêu trong PR và báo cáo: tra từ điển chưa chạy trong bản xem trước; hai tab cũ gộp thành một màn.
+- Khi kiểm chứng: spec so sánh bắt được nút ghi âm của Shadowing bị ẩn và vùng thông báo không cuộn theo nội dung; cả hai đã sửa. Spec so cả trạng thái đã trả lời, đã cuộn và hộp nộp bài.
+- Bản xem trước không có các trạng thái sau nên không so: dòng hạn nộp, «Đang lưu…»/lỗi lưu, hết phiên, file bài nói đã tải lên, điểm sau khi ghi âm Shadowing.
 - Whole-plan consistency sweep: 0 mâu thuẫn còn lại sau khi sửa AC1, AC3, AC5.
 
 <!-- slug: assignment-preview-parity -->
+
+<!-- agentkit:progress:start -->
+## Progress snapshot (AgentKit)
+
+Written by an AgentKit hook; edits inside this block are replaced.
+Updated: 2027-01-01T10:56:50.303Z (Stop)
+Branch: vinh19410/assignment-preview-parity at 38052e9a
+
+Plan phases (from the plan checkboxes): 0 of 5 complete
+- phase-01-shared-student-content.md: pending
+- phase-02-shared-take-layout.md: pending
+- phase-03-teacher-preview.md: pending
+- phase-04-verify-and-release.md: pending
+- plan.md: in progress (6/7)
+
+Open steps in plan.md:
+- open: AC7: toàn bộ test sẵn có của màn học viên pass mà không sửa kỳ vọng.
+
+Uncommitted files: 91
+- CHANGELOG.md
+- DESIGN.md
+- apps/e2e/specs/assignment-bank.spec.ts
+- apps/e2e/specs/assignment-prompt-create.spec.ts
+- apps/e2e/specs/assignment-prompt-reading-types.spec.ts
+- apps/e2e/specs/helpers-quiz.ts
+- apps/e2e/specs/helpers.ts
+- apps/e2e/specs/hybrid-multi-skill-assignment.spec.ts
+- apps/e2e/specs/rich-text-content.spec.ts
+- apps/e2e/specs/shadowing-lesson.spec.ts
+- apps/e2e/specs/student-reading-illustration.spec.ts
+- apps/e2e/specs/study-pack.spec.ts
+<!-- agentkit:progress:end -->
