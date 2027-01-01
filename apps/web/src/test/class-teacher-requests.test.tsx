@@ -235,15 +235,18 @@ async function open(page: PageCase) {
 		session: { data: { user: { name: "Giáo viên A" } } },
 	};
 	const server = startClassTeacherServer();
-	const { container } = renderWithKernel(
+	renderWithKernel(
 		<RouteErrorBoundary>
 			<Page />
 		</RouteErrorBoundary>,
 	);
-	await waitFor(() => expect(container.childElementCount).toBeGreaterThan(0));
+	// Tính cả trang phủ toàn màn hình, vốn nằm ngoài khung render của test.
+	await waitFor(() =>
+		expect(document.body.querySelectorAll("*").length).toBeGreaterThan(1),
+	);
 	await settle(server.writes);
 	expect(screen.queryByTestId("route-error")).toBeNull();
-	if (page.shows) expect(container.textContent).toContain(page.shows);
+	if (page.shows) expect(document.body.textContent).toContain(page.shows);
 	return server;
 }
 

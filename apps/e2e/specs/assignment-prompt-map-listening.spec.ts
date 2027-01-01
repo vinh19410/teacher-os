@@ -102,8 +102,12 @@ test("create a ready listening map with bank, pins and audio; round-trip through
 	await page.goto("/teacher/assignments");
 	await page.getByRole("button", { name: "Listening", exact: true }).click();
 	await page.getByRole("button", { name: /QC-271 Listening Map/ }).click();
-	await expect(page.getByLabel("Điền đáp án câu 11")).toBeVisible();
-	await expect(page.getByLabel("Điền đáp án câu 12")).toBeVisible();
+	await expect(
+		page.getByLabel("Điền đáp án câu 1", { exact: true }).first(),
+	).toBeVisible();
+	await expect(
+		page.getByLabel("Điền đáp án câu 2", { exact: true }).first(),
+	).toBeVisible();
 	await expect(page.getByText("Reception").first()).toBeVisible();
 });
 

@@ -102,12 +102,16 @@ test("bank lists prompts with filters, search, and preview", async ({
 	).toBeVisible();
 
 	// Xem trước (#282) → trang riêng góc nhìn học viên (?id=).
+	// Quay lại phải giữ nguyên địa chỉ danh sách, gồm cả bộ lọc đang chọn.
+	const bankUrl = page.url();
 	await page.getByRole("button", { name: "Xem trước", exact: true }).click();
 	await expect(page).toHaveURL(/\/teacher\/assignments\/preview\?id=/);
 	await expect(page.getByText("QC-208 Bank Chart Draft").first()).toBeVisible();
-	await expect(page.getByText("Xem trước phía học viên").first()).toBeVisible();
+	await expect(
+		page.getByRole("dialog", { name: /Xem trước phía học viên/ }),
+	).toBeVisible();
 	await page.getByRole("button", { name: "Quay lại danh sách" }).click();
-	await expect(page).toHaveURL(/\/teacher\/assignments\?view=bank$/);
+	await expect(page).toHaveURL(bankUrl);
 	await expect(
 		page.getByRole("heading", { name: "QC-208 Bank Discuss" }),
 	).toBeVisible();

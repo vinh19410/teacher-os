@@ -42,16 +42,16 @@ afterEach(() => {
 function ControlledWorkspace({
 	mode = "take",
 	sentences = SENTENCES,
-	disableMicrophone = false,
+	onRecordAttempt,
 	shortcutsDisabled = false,
 	hasAudio = false,
 	audioSrc,
 	onCommitSpy,
 	onResetSpy,
 }: {
-	mode?: "take" | "review" | "preview";
+	mode?: "take" | "review";
 	sentences?: ReadonlyArray<{ stem: string; translation?: string }>;
-	disableMicrophone?: boolean;
+	onRecordAttempt?: () => void;
 	shortcutsDisabled?: boolean;
 	hasAudio?: boolean;
 	audioSrc?: string | null;
@@ -77,7 +77,7 @@ function ControlledWorkspace({
 				setProgress({});
 				onResetSpy?.();
 			}}
-			disableMicrophone={disableMicrophone}
+			onRecordAttempt={onRecordAttempt}
 			shortcutsDisabled={shortcutsDisabled}
 			hasAudio={hasAudio}
 			audioSrc={audioSrc}
@@ -264,6 +264,37 @@ describe("ShadowingLessonWorkspace", () => {
 		globalThis.Blob = OrigBlob;
 	});
 
+	it("keeps shortcuts working when the workspace itself sits inside an aria-modal overlay", () => {
+		const { container } = render(
+			<div role="dialog" aria-modal="true" aria-label="Xem trước">
+				<ControlledWorkspace />
+			</div>,
+		);
+		fireEvent.keyDown(document, { key: "ArrowRight" });
+		expect(screen.getByTestId("shadowing-sentence-pos").textContent).toContain(
+			"Câu 02/02",
+		);
+
+		const nested = document.createElement("div");
+		nested.setAttribute("aria-modal", "true");
+		container.firstElementChild?.appendChild(nested);
+		fireEvent.keyDown(document, { key: "ArrowLeft" });
+		expect(screen.getByTestId("shadowing-sentence-pos").textContent).toContain(
+			"Câu 02/02",
+		);
+	});
+
+	it("keeps the record button but never opens the microphone when onRecordAttempt is set", () => {
+		const onRecordAttempt = vi.fn();
+		render(<ControlledWorkspace onRecordAttempt={onRecordAttempt} />);
+		fireEvent.click(screen.getByRole("button", { name: /Bắt đầu ghi âm/i }));
+		fireEvent.keyDown(document, { key: "r" });
+		expect(onRecordAttempt).toHaveBeenCalledTimes(2);
+		expect(
+			screen.getByRole("button", { name: /Bắt đầu ghi âm/i }),
+		).toBeTruthy();
+	});
+
 	it("Invariant #3c: cancels speechSynthesis cleanly and blocks shortcuts on shortcutsDisabled, aria-modal, or interactive targets", () => {
 		const cancelSpy = vi.fn();
 		const speakSpy = vi.fn();
@@ -344,9 +375,9 @@ describe("ShadowingLessonWorkspace", () => {
 		expect(cancelSpy).toHaveBeenCalled();
 	});
 
-	it("disables microphone with hint when disableMicrophone=true and requires confirmation before resetting in take mode", () => {
+	it("requires confirmation before resetting in take mode", () => {
 		const onResetTake = vi.fn();
-		const { rerender } = render(
+		render(
 			<ShadowingLessonWorkspace
 				mode="take"
 				title="Buổi 2"
@@ -371,23 +402,6 @@ describe("ShadowingLessonWorkspace", () => {
 			within(confirmDialog).getByRole("button", { name: /Xóa tiến độ/i }),
 		);
 		expect(onResetTake).toHaveBeenCalledTimes(1);
-
-		// Preview mode with disableMicrophone hides/disables mic and resets immediately
-		const onResetPreview = vi.fn();
-		rerender(
-			<ControlledWorkspace
-				mode="preview"
-				disableMicrophone={true}
-				onResetSpy={onResetPreview}
-			/>,
-		);
-		expect(
-			screen.queryByRole("button", { name: /Bắt đầu ghi âm/i }),
-		).toBeNull();
-		expect(screen.getByTestId("shadowing-mic-disabled-hint")).toBeTruthy();
-
-		fireEvent.click(screen.getByRole("button", { name: /Làm lại từ đầu/i }));
-		expect(onResetPreview).toHaveBeenCalledTimes(1);
 	});
 
 	it("escapes 'scoring' state cleanly via settle timeout when browser drops onstop/onend", async () => {

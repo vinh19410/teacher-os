@@ -39,7 +39,7 @@ export interface ShadowingSentenceItem {
 	translation?: string | null;
 }
 
-export type ShadowingWorkspaceMode = "take" | "review" | "preview";
+export type ShadowingWorkspaceMode = "take" | "review";
 export type ShadowingWorkspaceView = "practice" | "summary";
 
 export interface ShadowingLessonWorkspaceProps {
@@ -56,7 +56,8 @@ export interface ShadowingLessonWorkspaceProps {
 	onResetProgress: () => void;
 	initialSentenceIndex?: number;
 	initialView?: ShadowingWorkspaceView;
-	disableMicrophone?: boolean;
+	/** Bản xem trước: nút ghi âm vẫn hiện như học viên, bấm vào gọi hàm này thay vì mở micro. */
+	onRecordAttempt?: () => void;
 	shortcutsDisabled?: boolean;
 	hasAudio?: boolean;
 	audioSrc?: string | null;
@@ -260,7 +261,7 @@ export function ShadowingLessonWorkspace({
 	onResetProgress,
 	initialSentenceIndex = 0,
 	initialView = "practice",
-	disableMicrophone = false,
+	onRecordAttempt,
 	shortcutsDisabled = false,
 	hasAudio = false,
 	audioSrc,
@@ -286,6 +287,7 @@ export function ShadowingLessonWorkspace({
 	const [showLessonAudio, setShowLessonAudio] = useState(false);
 	const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
+	const workspaceRef = useRef<HTMLDivElement>(null);
 	const fullAudioRef = useRef<HTMLAudioElement>(null);
 	const progressByIndexRef = useRef(progressByIndex);
 	progressByIndexRef.current = progressByIndex;
@@ -305,7 +307,7 @@ export function ShadowingLessonWorkspace({
 
 	const speech = useShadowingSpeech({
 		disabled: confirmResetOpen,
-		disableMicrophone,
+		disableMicrophone: onRecordAttempt !== undefined,
 		onBeforeAudioStart: pauseFullAudio,
 		onScored: ({ sentenceIndex, text, score }) => {
 			const prev = progressByIndexRef.current[sentenceIndex] ?? null;
@@ -411,7 +413,11 @@ export function ShadowingLessonWorkspace({
 	}, [currentSentence, loops, rate, speakSentence, speaking, stopSpeaking]);
 
 	const handleToggleRecord = useCallback(() => {
-		if (!currentSentence || disableMicrophone) return;
+		if (!currentSentence) return;
+		if (onRecordAttempt) {
+			onRecordAttempt();
+			return;
+		}
 		if (recPhase === "recording") {
 			stopRecording(currentSentence.stem);
 			return;
@@ -422,7 +428,7 @@ export function ShadowingLessonWorkspace({
 	}, [
 		currentIdx,
 		currentSentence,
-		disableMicrophone,
+		onRecordAttempt,
 		recPhase,
 		startRecording,
 		stopRecording,
@@ -471,7 +477,12 @@ export function ShadowingLessonWorkspace({
 		if (shortcutsDisabled || confirmResetOpen) return;
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.metaKey || event.ctrlKey || event.altKey) return;
-			if (document.querySelector("[aria-modal='true']") !== null) return;
+			// Bài có thể nằm trong lớp phủ xem trước (cũng là aria-modal): chỉ
+			// nhường phím cho modal khác đang mở.
+			const blockedByOtherModal = Array.from(
+				document.querySelectorAll("[aria-modal='true']"),
+			).some((modal) => !modal.contains(workspaceRef.current));
+			if (blockedByOtherModal) return;
 			if (isInteractiveShortcutTarget(event.target)) return;
 
 			if (event.key === " " && view === "practice") {
@@ -479,11 +490,7 @@ export function ShadowingLessonWorkspace({
 				handleToggleSpeak();
 				return;
 			}
-			if (
-				(event.key === "r" || event.key === "R") &&
-				view === "practice" &&
-				!disableMicrophone
-			) {
+			if ((event.key === "r" || event.key === "R") && view === "practice") {
 				event.preventDefault();
 				handleToggleRecord();
 				return;
@@ -503,7 +510,6 @@ export function ShadowingLessonWorkspace({
 	}, [
 		confirmResetOpen,
 		currentIdx,
-		disableMicrophone,
 		handleToggleRecord,
 		handleToggleSpeak,
 		selectSentence,
@@ -524,6 +530,7 @@ export function ShadowingLessonWorkspace({
 
 	return (
 		<div
+			ref={workspaceRef}
 			className={cn(
 				"@container/workspace mx-auto w-full max-w-6xl space-y-5",
 				className,
@@ -906,61 +913,49 @@ export function ShadowingLessonWorkspace({
 
 						{/* Recording & Fallback Zone */}
 						<div className="space-y-4 rounded-xl border border-border bg-muted/25 p-4 sm:p-5">
-							{disableMicrophone ? (
-								<p
-									data-testid="shadowing-mic-disabled-hint"
-									className="text-center text-muted-foreground text-sm"
+							<div className="flex flex-col items-center gap-2 text-center">
+								<button
+									type="button"
+									onClick={handleToggleRecord}
+									disabled={recPhase === "starting" || recPhase === "scoring"}
+									aria-label={
+										recPhase === "recording" ? "Dừng ghi âm" : "Bắt đầu ghi âm"
+									}
+									className={cn(
+										"flex size-16 items-center justify-center rounded-full border-2 shadow-sm transition-all focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60",
+										recPhase === "recording"
+											? "animate-pulse border-destructive bg-primary text-primary-foreground ring-4 ring-destructive/35 motion-reduce:animate-none"
+											: "border-primary bg-primary text-primary-foreground hover:bg-primary/90",
+									)}
 								>
-									Micro tạm tắt ở chế độ xem thử của giáo viên. Bạn có thể nghe
-									mẫu, gõ câu để kiểm tra hoặc tự đánh giá bên dưới.
+									{recPhase === "recording" ? (
+										<Square className="size-6" aria-hidden="true" />
+									) : (
+										<Mic className="size-6" aria-hidden="true" />
+									)}
+								</button>
+								<p className="font-medium text-foreground text-sm">
+									{recPhase === "recording"
+										? "Đang ghi âm… Nhấn lại để dừng"
+										: recPhase === "starting"
+											? "Đang khởi tạo micro…"
+											: recPhase === "scoring"
+												? "Đang chấm điểm…"
+												: "Nhấn để nói theo câu mẫu"}
 								</p>
-							) : (
-								<div className="flex flex-col items-center gap-2 text-center">
-									<button
-										type="button"
-										onClick={handleToggleRecord}
-										disabled={recPhase === "starting" || recPhase === "scoring"}
-										aria-label={
-											recPhase === "recording"
-												? "Dừng ghi âm"
-												: "Bắt đầu ghi âm"
-										}
-										className={cn(
-											"flex size-16 items-center justify-center rounded-full border-2 shadow-sm transition-all focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60",
-											recPhase === "recording"
-												? "animate-pulse border-destructive bg-primary text-primary-foreground ring-4 ring-destructive/35 motion-reduce:animate-none"
-												: "border-primary bg-primary text-primary-foreground hover:bg-primary/90",
-										)}
+								{liveTranscript ? (
+									<p
+										lang="en"
+										aria-live="polite"
+										className="max-w-full rounded-md border border-border bg-card px-3 py-1.5 text-muted-foreground text-sm italic"
 									>
-										{recPhase === "recording" ? (
-											<Square className="size-6" aria-hidden="true" />
-										) : (
-											<Mic className="size-6" aria-hidden="true" />
-										)}
-									</button>
-									<p className="font-medium text-foreground text-sm">
-										{recPhase === "recording"
-											? "Đang ghi âm… Nhấn lại để dừng"
-											: recPhase === "starting"
-												? "Đang khởi tạo micro…"
-												: recPhase === "scoring"
-													? "Đang chấm điểm…"
-													: "Nhấn để nói theo câu mẫu"}
+										{liveTranscript}
 									</p>
-									{liveTranscript ? (
-										<p
-											lang="en"
-											aria-live="polite"
-											className="max-w-full rounded-md border border-border bg-card px-3 py-1.5 text-muted-foreground text-sm italic"
-										>
-											{liveTranscript}
-										</p>
-									) : null}
-								</div>
-							)}
+								) : null}
+							</div>
 
 							<div className="flex flex-wrap items-center justify-center gap-2">
-								{recordingUrl && !disableMicrophone ? (
+								{recordingUrl ? (
 									<Button
 										type="button"
 										variant="outline"
@@ -1160,14 +1155,12 @@ export function ShadowingLessonWorkspace({
 									</kbd>{" "}
 									nghe mẫu
 								</span>
-								{!disableMicrophone ? (
-									<span>
-										<kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px]">
-											R
-										</kbd>{" "}
-										ghi âm
-									</span>
-								) : null}
+								<span>
+									<kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+										R
+									</kbd>{" "}
+									ghi âm
+								</span>
 								<span>
 									<kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px]">
 										←/→
