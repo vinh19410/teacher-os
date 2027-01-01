@@ -664,6 +664,7 @@ function ClassDetailRoute() {
 		submitted: doneTargetsCount,
 		totalSlots: totalTargetsCount,
 		assignmentCount: openedAssignments.length,
+		lockedCount: classAssignments.length - openedAssignments.length,
 	});
 	const nowMs = Date.now();
 	const todayISO = todayISOVietnam();

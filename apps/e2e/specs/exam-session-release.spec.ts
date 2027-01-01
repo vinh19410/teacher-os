@@ -4,7 +4,7 @@
  */
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	acceptEnrollment,
 	addDaysISO,
@@ -45,7 +45,8 @@ async function runSql(
 	}
 }
 
-async function shots(page: Page, name: string) {
+/** Ảnh 3 khổ màn hình, sáng và tối; `subject` là phần phải nằm trong ảnh. */
+async function shots(page: Page, name: string, subject: Locator) {
 	if (process.env.CAPTURE_POT !== "1") return;
 	for (const [width, height] of [
 		[1440, 900],
@@ -53,6 +54,7 @@ async function shots(page: Page, name: string) {
 		[375, 812],
 	] as const) {
 		await page.setViewportSize({ width, height });
+		await subject.scrollIntoViewIfNeeded();
 		for (const theme of ["light", "dark"] as const) {
 			await page.evaluate((next) => {
 				document.documentElement.classList.toggle("dark", next === "dark");
@@ -73,7 +75,7 @@ test("a test paper stays hidden until the teacher opens it early or the session 
 	page,
 	context,
 }) => {
-	test.setTimeout(150_000);
+	test.setTimeout(240_000);
 	const stamp = Date.now();
 	const today = vietnamTodayISO();
 	const examDate = addDaysISO(today, 1);
@@ -186,11 +188,12 @@ test("a test paper stays hidden until the teacher opens it early or the session 
 	for (const title of [earlyTitle, onTimeTitle]) {
 		await assignDialog.getByRole("button").filter({ hasText: title }).click();
 	}
-	await assignDialog
-		.getByTestId("assign-exam-lock-note")
-		.scrollIntoViewIfNeeded();
-	await shots(page, "assign-exam");
-	await assignDialog.getByRole("button", { name: "Giao bài tập" }).click();
+	await shots(
+		page,
+		"assign-exam",
+		assignDialog.getByTestId("assign-exam-lock-note"),
+	);
+	await assignDialog.getByRole("button", { name: "Giao 2 bài tập" }).click();
 	await expect(assignDialog).toBeHidden({ timeout: 15_000 });
 
 	const lockedRow = (title: string) =>
@@ -199,7 +202,7 @@ test("a test paper stays hidden until the teacher opens it early or the session 
 		"Chưa mở · Tự mở lúc 19:00",
 	);
 	await expectNoHorizontalOverflow(page, "class assignments");
-	await shots(page, "class-locked");
+	await shots(page, "class-locked", lockedRow(earlyTitle));
 
 	// Học viên vào trang buổi thi: chưa thấy đề.
 	const browser = context.browser();
@@ -230,8 +233,7 @@ test("a test paper stays hidden until the teacher opens it early or the session 
 		await expect(papers).toContainText(
 			"Bài thi sẽ hiện ở đây khi tới giờ bắt đầu buổi.",
 		);
-		await papers.scrollIntoViewIfNeeded();
-		await shots(studentPage, "student-before");
+		await shots(studentPage, "student-before", papers);
 		const overview = await studentPage.request.get(
 			`${API_ORIGIN}/api/student/classes/${classId}`,
 		);
@@ -245,7 +247,7 @@ test("a test paper stays hidden until the teacher opens it early or the session 
 		const releaseDialog = page.getByRole("dialog", { name: "Mở bài thi sớm?" });
 		await expect(releaseDialog.getByRole("checkbox")).toHaveCount(2);
 		await releaseDialog.getByRole("checkbox", { name: onTimeTitle }).uncheck();
-		await shots(page, "release-dialog");
+		await shots(page, "release-dialog", releaseDialog);
 		await releaseDialog.getByRole("button", { name: "Mở 1 bài" }).click();
 		await expect(releaseDialog).toBeHidden({ timeout: 15_000 });
 		await expect(lockedRow(earlyTitle)).toContainText("Đang mở");
@@ -254,13 +256,30 @@ test("a test paper stays hidden until the teacher opens it early or the session 
 		await studentPage.reload();
 		await expect(papers).toContainText(earlyTitle);
 		await expect(papers).not.toContainText(onTimeTitle);
-		await papers.scrollIntoViewIfNeeded();
-		await shots(studentPage, "student-after");
+		await shots(studentPage, "student-after", papers);
+
+		// Buổi thi bị hủy: bài không tự mở nữa nên giáo viên được nhắc.
+		await runSql([
+			{
+				sql: "UPDATE lesson SET status = 'cancelled' WHERE class_id = ? AND date = ?",
+				args: [classId, examDate],
+			},
+		]);
+		await page.goto(`${TEACHER_BASE_URL}/dashboard`);
+		const reminder = page.getByTestId("today-task-exams");
+		await expect(reminder).toContainText("1 bài thi chờ bạn mở");
+		await shots(page, "today-reminder", reminder);
+		await reminder.getByRole("link", { name: "Xem bài" }).click();
+		await expect(page).toHaveURL(/work=locked/);
+		await expect(page.getByText("Chờ bạn mở").first()).toBeVisible();
+		await expect(page.getByText(onTimeTitle).first()).toBeVisible();
+		await expect(page.getByText(earlyTitle)).toHaveCount(0);
+		await shots(page, "locked-filter", page.getByText(onTimeTitle).first());
 
 		// Buổi thi dời về hôm nay và đã bắt đầu: học viên mở trang là thấy đề.
 		await runSql([
 			{
-				sql: "UPDATE lesson SET date = ?, day = ?, time = '00:00' WHERE class_id = ? AND date = ?",
+				sql: "UPDATE lesson SET date = ?, day = ?, time = '00:00', status = 'upcoming' WHERE class_id = ? AND date = ?",
 				args: [today, vnWeekdayMon0(today), classId, examDate],
 			},
 			{

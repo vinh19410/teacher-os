@@ -1,3 +1,4 @@
+import { canPublishGrade } from "@teacher-os/auth/role";
 import { fmtDueDisplay } from "@/components/assignments/assignment-status";
 import type { ClassAssignment, ClassGroup } from "@/lib/mock-data";
 
@@ -21,11 +22,17 @@ export function examLockText(ca: ExamLockSource): string | null {
 		: "Chờ bạn mở";
 }
 
-/** Bài thi không có giờ tự mở nên chờ giáo viên. Lớp tạm dừng thì chưa cần mở. */
-export function examsWaitingForTeacher(
-	classAssignments: readonly Pick<ClassAssignment, "classId" | "examLock">[],
-	classes: readonly Pick<ClassGroup, "id" | "status">[],
-): number {
+/**
+ * Số bài thi không có giờ tự mở nên chờ người đang xem mở. Lớp tạm dừng thì chưa
+ * cần mở; trợ giảng không mở được bài nên không nhắc.
+ */
+export function examsWaitingForViewer(data: {
+	classAssignments?: readonly Pick<ClassAssignment, "classId" | "examLock">[];
+	classes: readonly Pick<ClassGroup, "id" | "status">[];
+	viewer?: { role?: string } | null;
+}): number {
+	const { classAssignments = [], classes, viewer } = data;
+	if (viewer?.role !== undefined && !canPublishGrade(viewer.role)) return 0;
 	const active = new Set(
 		classes.filter((c) => c.status !== "paused").map((c) => c.id),
 	);

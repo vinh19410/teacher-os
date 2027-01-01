@@ -229,22 +229,7 @@ export function TodayTasks({
 						}
 					/>
 				)}
-				{examsToOpen > 0 && (
-					<Task
-						testId="today-task-exams"
-						title={`${examsToOpen} bài thi chờ bạn mở`}
-						note="Buổi thi đã hủy, dời hoặc qua lâu nên bài không tự mở. Học viên chưa thấy."
-						action={
-							<Link
-								to="/assignments"
-								search={{ view: "assigned", work: "locked" }}
-								className={buttonVariants({ variant: "outline", size: "sm" })}
-							>
-								Xem bài
-							</Link>
-						}
-					/>
-				)}
+				<ExamsToOpenTask count={examsToOpen} />
 				{classesWithoutHomework.length > 0 && (
 					<Task
 						testId="today-task-homework"
@@ -296,6 +281,27 @@ export function TodayTasks({
 				)}
 			</div>
 		</section>
+	);
+}
+
+/** Bài thi không tự mở được; dùng chung cho mọi trang mở đầu của giáo viên. */
+export function ExamsToOpenTask({ count }: { count: number }) {
+	if (count === 0) return null;
+	return (
+		<Task
+			testId="today-task-exams"
+			title={`${count} bài thi chờ bạn mở`}
+			note="Buổi thi đã hủy, dời hoặc qua lâu nên bài không tự mở. Học viên chưa thấy."
+			action={
+				<Link
+					to="/assignments"
+					search={{ view: "assigned", work: "locked" }}
+					className={buttonVariants({ variant: "outline", size: "sm" })}
+				>
+					Xem bài
+				</Link>
+			}
+		/>
 	);
 }
 

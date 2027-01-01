@@ -230,7 +230,9 @@ export function ClassAssignmentsTab({
 	const summaryText =
 		classAssignments.length === 0
 			? "Chưa giao bài"
-			: `${doneTargetsCount}/${totalTargetsCount} đã nộp`;
+			: openedAssignments.length === 0
+				? "Chưa mở bài nào"
+				: `${doneTargetsCount}/${totalTargetsCount} đã nộp`;
 
 	const renderItem = (ca: ClassAssignment) => {
 		const rollup = rollupStatus(ca, todayVN, effectiveNowMs);

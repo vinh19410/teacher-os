@@ -10,7 +10,7 @@ import {
 import type { ClassAssignment } from "@/lib/mock-data";
 import {
 	examLockText,
-	examsWaitingForTeacher,
+	examsWaitingForViewer,
 	shareableSessionAssignments,
 } from "./exam-lock";
 
@@ -86,11 +86,14 @@ describe("a paper students cannot see yet", () => {
 			...held,
 			examLock: { opensAt: "2026-12-30T12:00:00.000Z" },
 		};
-		const count = (status: string) =>
-			examsWaitingForTeacher([held, scheduled, opened], [
-				{ id: "cl-1", status },
-			] as never);
+		const count = (status: string, role = "teacher") =>
+			examsWaitingForViewer({
+				classAssignments: [held, scheduled, opened],
+				classes: [{ id: "cl-1", status }] as never,
+				viewer: { role },
+			});
 		expect(count("active")).toBe(1);
+		expect(count("active", "ta")).toBe(0);
 		expect(count("paused")).toBe(0);
 	});
 
