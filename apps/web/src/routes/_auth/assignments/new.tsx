@@ -1082,6 +1082,9 @@ function NewAssignmentRoute() {
 									onClick={() => {
 										savePreviewDraft({
 											...previewDraftFrom(value, status),
+											...(existingPrompt?.level
+												? { level: existingPrompt.level }
+												: {}),
 											promptId:
 												isEditing && existingPrompt
 													? existingPrompt.id

@@ -7,6 +7,7 @@ import {
 	orgIdForTeacherEmail,
 	selectWritingTask2,
 	signUpViaApi,
+	submitStudentPreview,
 	verifyStudentEmailFromMailLog,
 } from "./helpers";
 import { seedQuizFixture } from "./helpers-quiz";
@@ -121,7 +122,11 @@ test("preview as a student, return to the form without losing it, then save read
 	await expect(
 		page.getByText("Bản xem trước — bài làm không được lưu."),
 	).toBeVisible();
-	await expect(page.getByText("Bài làm của học viên (mô phỏng)")).toBeVisible();
+	await expect(
+		page
+			.getByTestId("student-preview-screen")
+			.getByTestId("navigator-progress"),
+	).toBeVisible();
 
 	// readPreviewDraft must not clear: reload keeps the paper.
 	await page.reload();
@@ -678,12 +683,11 @@ test("author answer explanation, preserve through preview and test-builder updat
 		page.getByRole("button", { name: "Câu 1: FALSE", exact: true }),
 	).toHaveAttribute("aria-pressed", "true");
 
-	// Xem trước -> Làm thử & Soi bài: ẩn ở take, hiện ở review, giữ nguyên khi quay lại.
+	// Xem trước: ẩn khi làm bài, hiện sau khi nộp thử, giữ nguyên khi quay lại.
 	await page.getByRole("button", { name: "Xem trước" }).click();
 	await expect(page).toHaveURL(/\/assignments\/preview$/);
-	await page.getByRole("tab", { name: "Làm thử & Soi bài" }).click();
 	await expect(page.getByText(INITIAL_EXPLANATION)).toHaveCount(0);
-	await page.getByRole("button", { name: /Nộp bài/ }).click();
+	await submitStudentPreview(page);
 	await page.getByText("Giải thích", { exact: true }).click();
 	await expect(page.getByText(INITIAL_EXPLANATION)).toBeVisible();
 

@@ -144,13 +144,12 @@ test("hybrid Grammar + Writing assignment: author, preview, assign, student take
 	});
 	await teacherPage.getByRole("switch", { name: "Giao diện tối" }).click();
 
-	// Preview check (both Paper and Sim tabs show both sections!)
+	// The preview shows both sections, like the student screen.
 	await teacherPage.getByRole("button", { name: "Xem trước" }).click();
 	await expect(teacherPage).toHaveURL(/\/assignments\/preview$/);
 	await expect(
 		teacherPage.getByText("Phần 2 · Writing (Task 2)"),
 	).toBeVisible();
-	await teacherPage.getByRole("tab", { name: "Làm thử & Soi bài" }).click();
 	await expect(teacherPage.getByTestId("hybrid-writing-section")).toBeVisible();
 	await teacherPage.getByRole("button", { name: "Quay lại soạn đề" }).click();
 	await expect(teacherPage).toHaveURL(/\/assignments\/new$/);

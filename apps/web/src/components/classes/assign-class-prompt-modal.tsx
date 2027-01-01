@@ -2,14 +2,8 @@ import { Link } from "@tanstack/react-router";
 import {
 	CLASS_ASSIGNMENT_BULK_MAX_PROMPTS,
 	classTypeUsesBand,
-	writingPartLabel,
 } from "@teacher-os/api/contracts";
 import { parseSchedule } from "@teacher-os/api/format-schedule";
-import {
-	extractInlineWordBank,
-	parseSpeakingGuidance,
-} from "@teacher-os/api/lib/speaking-word-bank";
-import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { parseStartDateStrict } from "@teacher-os/api/skeleton";
 import {
 	formatVietnamTimeHHMM,
@@ -18,31 +12,12 @@ import {
 	vietnamDateTimeMs,
 	vietnamTodayISO,
 } from "@teacher-os/api/vietnam-date";
-import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem";
-import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
-import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
-import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
-import {
-	SpeakingWordBankCard,
-	WordBankCard,
-} from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
-import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
-import {
-	resolveAssignmentImageSrc,
-	shouldShowReadingIllustration,
-} from "@teacher-os/ui/lib/study-pack-images";
 import { Check, ChevronDown, Minus, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-	isAutoSkill,
-	isBankableType,
-	isImageBased,
-	kindOf,
 	partOf,
-	qStartOf,
 	type SkillId,
-	selectedTypeOf,
 	skillOf,
 } from "@/components/assignments/assignment-presets";
 import {
@@ -50,11 +25,12 @@ import {
 	fmtDueDisplay,
 } from "@/components/assignments/assignment-status";
 import { DuePresetChips } from "@/components/assignments/due-preset-chips";
+import { PromptStudentPaper } from "@/components/assignments/prompt-student-paper";
 import { StatusTag } from "@/components/assignments/status-tag";
 import { KernelSubmitNotice } from "@/components/modals/kernel-submit-notice";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { ChipFilter } from "@/components/ui/chip-filter";
 import {
 	DatePickerInput,
@@ -72,7 +48,6 @@ import {
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
 import type { AssignmentPrompt, ClassGroup, Student } from "@/lib/mock-data";
-import { assignmentPromptAudioUrl } from "@/lib/repos/assignment-audio";
 import { useKernelFormSubmit } from "@/lib/use-kernel-form-submit";
 
 const MAX_STUDENTS_PER_ASSIGN = 100;
@@ -1092,10 +1067,28 @@ export function AssignClassPromptModal({
 									</span>
 								</button>
 								{previewExpanded && (
-									<div className="mt-3 max-h-52 overflow-y-auto border-border border-t pt-3">
-										<SelectedPromptPreviewContent
-											prompt={activePreviewPrompt}
-										/>
+									<div className="mt-3 border-border border-t pt-3">
+										<div className="max-h-96 overflow-y-auto">
+											<PromptStudentPaper
+												prompt={activePreviewPrompt}
+												classType={classGroup.type}
+											/>
+										</div>
+										<Link
+											to="/assignments/preview"
+											search={{
+												id: activePreviewPrompt.id,
+												classId: classGroup.id,
+											}}
+											target="_blank"
+											className={buttonVariants({
+												variant: "outline",
+												size: "sm",
+												className: "mt-3",
+											})}
+										>
+											Mở toàn màn hình
+										</Link>
 									</div>
 								)}
 							</div>
@@ -1446,299 +1439,5 @@ export function AssignClassPromptModal({
 				</div>
 			</div>
 		</Modal>
-	);
-}
-
-/** Nội dung xem trước phía học viên cho đề đang chọn trong Modal. */
-function SelectedPromptPreviewContent({
-	prompt,
-}: {
-	prompt: AssignmentPrompt;
-}) {
-	const skillId = prompt.skill ?? "writing";
-	const partId = prompt.part ?? prompt.task ?? "task2";
-	const typeId = prompt.type ?? prompt.genre ?? "";
-	const type = selectedTypeOf(skillId, partId, typeId);
-	const isAuto = isAutoSkill(skillId);
-	const isSpeakingPart2 = skillId === "speaking" && partId === "part2";
-	const introWordBank = isAuto
-		? extractInlineWordBank(prompt.intro ?? "")
-		: null;
-	const visibleIntro = introWordBank
-		? introWordBank.visibleText
-		: (prompt.intro ?? "");
-	const passageWordBank =
-		skillId === "grammar" || skillId === "vocabulary"
-			? extractInlineWordBank(prompt.passage ?? "")
-			: null;
-	const visiblePassage = passageWordBank
-		? passageWordBank.visibleText
-		: (prompt.passage ?? "");
-	const writingPromptWordBank =
-		skillId === "writing" ? extractInlineWordBank(prompt.prompt) : null;
-	const visibleWritingPrompt = writingPromptWordBank
-		? writingPromptWordBank.visibleText
-		: prompt.prompt;
-	const speakingGuidance =
-		skillId === "speaking"
-			? parseSpeakingGuidance({
-					intro: prompt.intro ?? "",
-					note: prompt.note ?? "",
-					wordBank: prompt.wordBank,
-					hideTeacherAnswerKey: true,
-				})
-			: null;
-	const questions = prompt.questions ?? [];
-	const bankTypeId = isBankableType(skillId, typeId)
-		? typeId
-		: (questions.find((item) => item.type && isBankableType(skillId, item.type))
-				?.type ?? null);
-	const bankable = bankTypeId !== null;
-	const bank = prompt.optionBank ?? [];
-	const bankKind = kindOf(bankTypeId ?? typeId);
-	const trimmedImageUrl = prompt.imageUrl?.trim() ?? "";
-	const resolvedImageUrl = resolveAssignmentImageSrc(trimmedImageUrl);
-	const hasValidImage = resolvedImageUrl.length > 0;
-	const readingIllustrationUrl = shouldShowReadingIllustration({
-		skill: skillId,
-		type: typeId,
-		questions,
-		imageUrl: trimmedImageUrl,
-	})
-		? trimmedImageUrl
-		: "";
-	const hasPins = questions.some((item) => item.pin);
-	const showPlainImage =
-		hasValidImage &&
-		!readingIllustrationUrl &&
-		!hasPins &&
-		((skillId === "reading" && typeId === "diagram") ||
-			(skillId === "listening" && typeId === "map"));
-	const showPinOverlay =
-		hasValidImage && hasPins && isImageBased(skillId, typeId);
-	const hasRealAudio = Boolean(prompt.hasAudio || prompt.audioUrl?.trim());
-
-	return (
-		<>
-			{skillId === "listening" &&
-				(hasRealAudio && prompt.id ? (
-					<div className="flex flex-col gap-2 rounded-md bg-muted p-2.5 text-xs">
-						<span>🔊 {prompt.audioName?.trim() || "Đã đính file nghe"}</span>
-						{/* biome-ignore lint/a11y/useMediaCaption: Listening audio preview has no caption track */}
-						<audio
-							controls
-							preload="metadata"
-							src={assignmentPromptAudioUrl(prompt.id)}
-							aria-label="Bài nghe"
-							className="w-full"
-						/>
-					</div>
-				) : prompt.audioName?.trim() ? (
-					<p
-						role="alert"
-						className="rounded-md border border-warn/40 bg-warn-soft p-2.5 text-foreground text-xs"
-					>
-						🔊 {prompt.audioName.trim()} — File nghe chưa có trên hệ thống.
-					</p>
-				) : (
-					<p className="rounded-md bg-muted p-2.5 text-xs">
-						🔊 Chưa đính file nghe
-					</p>
-				))}
-
-			{(skillId === "reading" ||
-				skillId === "grammar" ||
-				skillId === "vocabulary") &&
-				(readingIllustrationUrl ||
-					!isEmptyRichText(
-						skillId === "reading" ? (prompt.passage ?? "") : visiblePassage,
-					) ||
-					(passageWordBank?.chunks.length ?? 0) > 0) && (
-					<>
-						{readingIllustrationUrl && (
-							<ReadingIllustrationFigure
-								imageUrl={readingIllustrationUrl}
-								alt="Hình minh hoạ bài đọc"
-								className="mt-2"
-							/>
-						)}
-						{!isEmptyRichText(
-							skillId === "reading" ? (prompt.passage ?? "") : visiblePassage,
-						) && (
-							<RichTextBody
-								text={
-									skillId === "reading"
-										? (prompt.passage ?? "")
-										: visiblePassage
-								}
-								className="mt-2 text-foreground text-sm leading-[1.55]"
-							/>
-						)}
-						{passageWordBank && passageWordBank.chunks.length > 0 && (
-							<WordBankCard
-								chunks={passageWordBank.chunks}
-								subtitle={passageWordBank.subtitle || undefined}
-								className="mt-2"
-							/>
-						)}
-					</>
-				)}
-
-			{showPlainImage && (
-				<img
-					src={resolvedImageUrl}
-					alt={
-						skillId === "reading"
-							? "Ảnh biểu đồ đề Reading"
-							: "Ảnh bản đồ đề Listening"
-					}
-					className="mt-2 max-h-48 rounded-md border border-border"
-					referrerPolicy="no-referrer"
-					loading="lazy"
-				/>
-			)}
-
-			{showPinOverlay && (
-				<div className="mt-2">
-					<PinOverlay
-						imageUrl={resolvedImageUrl}
-						items={questions}
-						qStart={qStartOf(skillId, partId)}
-					/>
-				</div>
-			)}
-
-			{isAuto && (
-				<div className="mt-2 flex flex-col gap-2">
-					<p className="font-medium text-foreground text-xs">
-						{prompt.writing != null ? "Phần 1 · " : ""}
-						{questions.length} câu hỏi
-						{type ? ` · ${type.label}` : ""}
-					</p>
-					{!isEmptyRichText(visibleIntro) && (
-						<RichTextBody
-							text={visibleIntro}
-							className="text-muted-foreground text-xs"
-						/>
-					)}
-					{introWordBank && introWordBank.chunks.length > 0 && (
-						<WordBankCard
-							chunks={introWordBank.chunks}
-							subtitle={introWordBank.subtitle || undefined}
-						/>
-					)}
-					{bankable && (
-						<div>
-							<OptionBankList bank={bank} kind={bankKind} />
-						</div>
-					)}
-					{questions.map((item, index) => {
-						const qNumber = qStartOf(skillId, partId) + index;
-						return (
-							<div key={`${qNumber}-${item.stem}`} className="text-sm">
-								<strong>{qNumber}.</strong>{" "}
-								{item.stem.trim() ? (
-									<ClozeStemText
-										stem={item.stem}
-										answer={item.answer}
-										typeId={item.type ?? typeId}
-										number={qNumber}
-									/>
-								) : (
-									"Câu hỏi sẽ hiện ở đây."
-								)}
-								{item.opts?.map((option, optionIndex) => (
-									<div
-										key={`${qNumber}-opt-${optionIndex}-${option}`}
-										className="ml-5 text-muted-foreground"
-									>
-										{String.fromCharCode(65 + optionIndex)} {option}
-									</div>
-								))}
-							</div>
-						);
-					})}
-				</div>
-			)}
-
-			{speakingGuidance &&
-				(!isEmptyRichText(speakingGuidance.visibleIntro) ||
-					!isEmptyRichText(speakingGuidance.visibleNote) ||
-					speakingGuidance.chunks.length > 0) && (
-					<div className="mt-2 flex flex-col gap-2.5">
-						{!isEmptyRichText(speakingGuidance.visibleIntro) && (
-							<RichTextBody
-								text={speakingGuidance.visibleIntro}
-								className="text-muted-foreground text-xs"
-							/>
-						)}
-						{!isEmptyRichText(speakingGuidance.visibleNote) && (
-							<RichTextBody
-								text={speakingGuidance.visibleNote}
-								className="text-muted-foreground text-xs"
-							/>
-						)}
-						{speakingGuidance.chunks.length > 0 && (
-							<SpeakingWordBankCard
-								chunks={speakingGuidance.chunks}
-								title={speakingGuidance.title}
-								subtitle={speakingGuidance.subtitle || undefined}
-							/>
-						)}
-					</div>
-				)}
-
-			{isSpeakingPart2 && (
-				<div className="mt-2 text-foreground text-sm">
-					<p>Describe {prompt.cueTopic || "the topic"}.</p>
-					<p className="mt-1.5 font-medium">You should say:</p>
-					<ul className="ml-5 list-disc">
-						{(prompt.cuePoints ?? "")
-							.split("\n")
-							.filter(Boolean)
-							.map((point, idx) => (
-								<li key={`${idx}-${point}`}>{point}</li>
-							))}
-					</ul>
-				</div>
-			)}
-
-			{!isAuto && !isSpeakingPart2 && (
-				<>
-					{!isEmptyRichText(
-						skillId === "writing" ? visibleWritingPrompt : prompt.prompt,
-					) && (
-						<RichTextBody
-							text={
-								skillId === "writing" ? visibleWritingPrompt : prompt.prompt
-							}
-							legacyWhitespace="pre-wrap"
-							className="mt-2 text-foreground text-sm leading-[1.55]"
-						/>
-					)}
-					{writingPromptWordBank && writingPromptWordBank.chunks.length > 0 && (
-						<WordBankCard
-							chunks={writingPromptWordBank.chunks}
-							subtitle={writingPromptWordBank.subtitle || undefined}
-							className="mt-2"
-						/>
-					)}
-				</>
-			)}
-
-			{prompt.writing != null && (
-				<div className="mt-3 border-border border-t pt-2.5 text-sm">
-					<p className="font-medium text-foreground text-xs">
-						Phần 2 · Writing ({writingPartLabel(prompt.writing.part)})
-					</p>
-					{!isEmptyRichText(prompt.writing.prompt) && (
-						<RichTextBody
-							text={prompt.writing.prompt}
-							className="mt-1 text-foreground text-sm leading-[1.55]"
-						/>
-					)}
-				</div>
-			)}
-		</>
 	);
 }

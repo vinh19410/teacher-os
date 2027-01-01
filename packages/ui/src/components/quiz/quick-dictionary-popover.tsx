@@ -168,6 +168,8 @@ export interface QuickDictionaryPopoverProps {
 	lookupWord: QuickDictionaryLookupFn;
 	/** Chuyển đường dẫn first-party `/api/student/dictionary/audio/...` thành URL đầy đủ cùng API origin. */
 	resolveAudioUrl?: (audioPath: string) => string;
+	/** Nơi gắn popover; mặc định `document.body`. Lớp phủ modal truyền chính nó để popover không nằm ngoài vùng giữ focus. */
+	portalContainer?: HTMLElement | null;
 	/** Tùy chọn inject Audio constructor cho unit test. */
 	createAudio?: (src: string) => HTMLAudioElement;
 }
@@ -202,6 +204,7 @@ export function QuickDictionaryPopover({
 	onClose,
 	lookupWord,
 	resolveAudioUrl,
+	portalContainer,
 	createAudio,
 }: QuickDictionaryPopoverProps) {
 	const popoverRef = useRef<HTMLDivElement>(null);
@@ -446,7 +449,7 @@ export function QuickDictionaryPopover({
 		startSpeech();
 	};
 
-	const portalRoot = document.body;
+	const portalRoot = portalContainer ?? document.body;
 
 	return createPortal(
 		<div

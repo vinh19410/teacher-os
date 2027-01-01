@@ -121,12 +121,12 @@ test.describe("Shadowing practice UI (#1091)", () => {
 			await expect(
 				teacherPage.getByTestId("shadowing-sentence-pos"),
 			).toContainText("Câu 01/");
+			await teacherPage
+				.getByRole("button", { name: /Bắt đầu ghi âm/i })
+				.click();
 			await expect(
-				teacherPage.getByTestId("shadowing-mic-disabled-hint"),
+				teacherPage.getByText(/Bản xem trước không ghi âm/),
 			).toBeVisible();
-			await expect(
-				teacherPage.getByRole("button", { name: /Bắt đầu ghi âm/i }),
-			).toHaveCount(0);
 
 			await teacherPage
 				.getByRole("button", { name: /Gõ câu để kiểm tra/i })

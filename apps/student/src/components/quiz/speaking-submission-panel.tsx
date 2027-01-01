@@ -1,9 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
-	QUIZ_MEDIA_TYPES,
 	type QuizAttemptMedia,
 	type QuizAttemptMediaItem,
-	SPEAKING_AUDIO_MAX_BYTES,
 	SPEAKING_MEDIA_MAX_FILES,
 	SPEAKING_VIDEO_INPUT_MAX_BYTES,
 	STUDENT_MEDIA_ERROR_CODES,
@@ -23,8 +21,11 @@ import {
 	AttachmentMedia,
 	AttachmentTitle,
 } from "@teacher-os/ui/components/attachment";
-import { Button, buttonVariants } from "@teacher-os/ui/components/button";
-import { MediaDropzone } from "@teacher-os/ui/components/quiz/media-dropzone";
+import { Button } from "@teacher-os/ui/components/button";
+import {
+	SpeakingSubmissionFrame,
+	SpeakingUploadDropzone,
+} from "@teacher-os/ui/components/quiz/speaking-upload-area";
 import { cn } from "@teacher-os/ui/lib/utils";
 import {
 	AlertTriangleIcon,
@@ -62,24 +63,6 @@ import {
 	speakingFileFingerprint,
 } from "@/lib/speaking-upload-queue";
 import { extractAudioFileFromVideo } from "@/lib/speaking-video-audio-extractor";
-
-/** `accept` của input file: MIME allowlist + đuôi (Windows hay báo MIME rỗng). */
-const MEDIA_ACCEPT = [
-	...Object.keys(QUIZ_MEDIA_TYPES),
-	".mp3",
-	".m4a",
-	".aac",
-	".wav",
-	".wave",
-	".webm",
-	".weba",
-	".ogg",
-	".oga",
-	".opus",
-	".mp4",
-	".mov",
-	".qt",
-].join(",");
 
 export interface LocalSpeakingPreview {
 	url: string;
@@ -203,335 +186,274 @@ export function SpeakingSubmissionView({
 	).length;
 
 	return (
-		<section aria-labelledby="speaking-submission-heading">
-			<div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-				<h2
-					id="speaking-submission-heading"
-					className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.08em]"
-				>
-					Bài nói của bạn
-				</h2>
-				<span
-					data-testid="speaking-file-counter"
+		<SpeakingSubmissionFrame
+			counterText={counterText}
+			counterTone={
+				isFullSaved
+					? "full"
+					: savedCount > 0 || inFlightCount > 0
+						? "active"
+						: "empty"
+			}
+		>
+			{notice && (
+				<div
+					role={notice.tone === "destructive" ? "alert" : "status"}
+					data-testid="speaking-batch-notice"
+					data-tone={notice.tone}
 					className={cn(
-						"font-mono text-xs tabular-nums",
-						isFullSaved
-							? "rounded-md bg-muted px-2 py-0.5 font-medium text-foreground"
-							: savedCount > 0 || inFlightCount > 0
-								? "font-medium text-foreground"
-								: "text-muted-foreground",
+						"flex items-start justify-between gap-2 rounded-lg border px-3 py-2 text-foreground text-sm",
+						notice.tone === "destructive"
+							? "border-destructive/40 bg-destructive-soft"
+							: "border-warn/50 bg-warn-soft",
 					)}
 				>
-					{counterText}
-				</span>
-			</div>
+					<p className="min-w-0 flex-1 whitespace-normal break-words">
+						{notice.message}
+					</p>
+					{onDismissNotice && (
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon-xs"
+							onClick={onDismissNotice}
+							aria-label="Đóng thông báo"
+							className="shrink-0 text-muted-foreground hover:text-foreground"
+						>
+							<XIcon aria-hidden="true" />
+						</Button>
+					)}
+				</div>
+			)}
 
-			<div className="flex flex-col gap-3">
-				{notice && (
-					<div
-						role={notice.tone === "destructive" ? "alert" : "status"}
-						data-testid="speaking-batch-notice"
-						data-tone={notice.tone}
-						className={cn(
-							"flex items-start justify-between gap-2 rounded-lg border px-3 py-2 text-foreground text-sm",
-							notice.tone === "destructive"
-								? "border-destructive/40 bg-destructive-soft"
-								: "border-warn/50 bg-warn-soft",
-						)}
-					>
-						<p className="min-w-0 flex-1 whitespace-normal break-words">
-							{notice.message}
-						</p>
-						{onDismissNotice && (
-							<Button
-								type="button"
-								variant="ghost"
-								size="icon-xs"
-								onClick={onDismissNotice}
-								aria-label="Đóng thông báo"
-								className="shrink-0 text-muted-foreground hover:text-foreground"
+			{savedCount > 0 && (
+				<ol
+					data-testid="speaking-media-list"
+					aria-label="Danh sách file bài nói đã tải lên"
+					className="flex flex-col gap-2.5"
+				>
+					{mediaItems.map((item, idx) => {
+						const preview = localPreviews[item.id] ?? null;
+						const itemKey = speakingMediaItemKey(item);
+						const isVideo = isVideoMediaType(item.type);
+						const playerLabel = isVideo
+							? "Xem lại bài nói"
+							: "Nghe lại bài nói";
+						return (
+							<li
+								key={itemKey}
+								data-testid="speaking-media-item"
+								data-media-id={item.id}
+								data-index={idx + 1}
+								className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-card p-3"
 							>
-								<XIcon aria-hidden="true" />
-							</Button>
-						)}
-					</div>
-				)}
-
-				{savedCount > 0 && (
-					<ol
-						data-testid="speaking-media-list"
-						aria-label="Danh sách file bài nói đã tải lên"
-						className="flex flex-col gap-2.5"
-					>
-						{mediaItems.map((item, idx) => {
-							const preview = localPreviews[item.id] ?? null;
-							const itemKey = speakingMediaItemKey(item);
-							const isVideo = isVideoMediaType(item.type);
-							const playerLabel = isVideo
-								? "Xem lại bài nói"
-								: "Nghe lại bài nói";
-							return (
-								<li
-									key={itemKey}
-									data-testid="speaking-media-item"
-									data-media-id={item.id}
-									data-index={idx + 1}
-									className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-card p-3"
-								>
-									<div className="flex min-w-0 items-start gap-2.5">
-										<span
-											aria-hidden="true"
-											className="mt-1 inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-muted font-medium font-mono text-muted-foreground text-xs tabular-nums"
-										>
-											{idx + 1}
-										</span>
-										<Attachment
-											state="done"
-											className="min-w-0 flex-1 rounded-md bg-background"
-										>
-											<AttachmentMedia>
-												<MediaKindIcon type={item.type} />
-											</AttachmentMedia>
-											<AttachmentContent>
-												<AttachmentTitle
-													data-testid="speaking-media-name"
-													title={item.name}
-												>
-													{item.name}
-												</AttachmentTitle>
-												<AttachmentDescription className="whitespace-normal break-words">
-													{formatMediaSize(item.size)}
-													{item.uploadedAt &&
-														` · Đã tải lên ${formatVietnamSubmittedAt(item.uploadedAt)}`}
-												</AttachmentDescription>
-											</AttachmentContent>
-											<AttachmentActions className="gap-1">
-												<AttachmentAction
-													size="sm"
-													variant="ghost"
-													data-testid="speaking-delete-btn"
-													aria-label={
-														savedCount === 1
-															? "Xoá"
-															: `Xoá file ${idx + 1}: ${item.name}`
-													}
-													onClick={() => onRequestDelete(item, idx)}
-													disabled={disabled || deletingId === item.id}
-												>
-													Xoá
-												</AttachmentAction>
-											</AttachmentActions>
-										</Attachment>
-									</div>
-
-									{preview?.extractedFrom && (
-										<p
-											data-testid="speaking-extracted-hint"
-											className="flex items-start gap-1.5 text-muted-foreground text-xs"
-										>
-											<CheckCircle2Icon
-												aria-hidden="true"
-												className="mt-0.5 size-3.5 shrink-0 text-success"
-											/>
-											<span>
-												Đã tách riêng phần âm thanh từ video (
-												{formatMediaSize(preview.extractedFrom.size)} →{" "}
-												{formatMediaSize(item.size)}) để tải nhanh và hỗ trợ
-												chấm bài.
-											</span>
-										</p>
-									)}
-
-									<QuizMediaPlayer
-										key={itemKey}
-										media={item}
-										mediaId={item.id}
-										attemptId={attemptId}
-										localUrl={preview?.url ?? null}
-										playButtonAriaLabel={
-											savedCount > 1
-												? `${playerLabel} — File ${idx + 1}: ${item.name}`
-												: undefined
-										}
-									/>
-								</li>
-							);
-						})}
-					</ol>
-				)}
-
-				{queueItems.length > 0 && (
-					<div
-						data-testid="speaking-upload-queue"
-						className="flex flex-col gap-2"
-					>
-						{showBatchHeader && (
-							<div className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/30 px-3 py-2.5">
-								{inFlightCount > 0 ? (
-									<>
-										<div className="flex flex-wrap items-center justify-between gap-2">
-											<span className="font-medium text-foreground text-xs tabular-nums">
-												Đang xử lý {batchCompleted}/{batchTotal} file…
-											</span>
-											<span className="font-mono text-muted-foreground text-xs tabular-nums">
-												{batchPercent}%
-											</span>
-										</div>
-										<div
-											role="progressbar"
-											aria-label="Tiến trình tải lên đợt hiện tại"
-											aria-valuemin={0}
-											aria-valuemax={100}
-											aria-valuenow={batchPercent}
-											aria-valuetext={`${batchCompleted}/${batchTotal} file đã hoàn tất`}
-											className="h-1.5 w-full overflow-hidden rounded-full bg-muted ring-1 ring-border/70 ring-inset"
-										>
-											<div
-												className="h-full bg-primary transition-[width] motion-reduce:transition-none"
-												style={{ width: `${batchPercent}%` }}
-											/>
-										</div>
-										{invalidQueueCount > 0 && (
-											<p
-												role="alert"
-												className="font-medium text-destructive text-xs"
+								<div className="flex min-w-0 items-start gap-2.5">
+									<span
+										aria-hidden="true"
+										className="mt-1 inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-muted font-medium font-mono text-muted-foreground text-xs tabular-nums"
+									>
+										{idx + 1}
+									</span>
+									<Attachment
+										state="done"
+										className="min-w-0 flex-1 rounded-md bg-background"
+									>
+										<AttachmentMedia>
+											<MediaKindIcon type={item.type} />
+										</AttachmentMedia>
+										<AttachmentContent>
+											<AttachmentTitle
+												data-testid="speaking-media-name"
+												title={item.name}
 											>
-												{invalidQueueCount} file không hợp lệ đã bị bỏ qua. Các
-												file hợp lệ đang được tải lên.
-											</p>
-										)}
-									</>
-								) : (
+												{item.name}
+											</AttachmentTitle>
+											<AttachmentDescription className="whitespace-normal break-words">
+												{formatMediaSize(item.size)}
+												{item.uploadedAt &&
+													` · Đã tải lên ${formatVietnamSubmittedAt(item.uploadedAt)}`}
+											</AttachmentDescription>
+										</AttachmentContent>
+										<AttachmentActions className="gap-1">
+											<AttachmentAction
+												size="sm"
+												variant="ghost"
+												data-testid="speaking-delete-btn"
+												aria-label={
+													savedCount === 1
+														? "Xoá"
+														: `Xoá file ${idx + 1}: ${item.name}`
+												}
+												onClick={() => onRequestDelete(item, idx)}
+												disabled={disabled || deletingId === item.id}
+											>
+												Xoá
+											</AttachmentAction>
+										</AttachmentActions>
+									</Attachment>
+								</div>
+
+								{preview?.extractedFrom && (
+									<p
+										data-testid="speaking-extracted-hint"
+										className="flex items-start gap-1.5 text-muted-foreground text-xs"
+									>
+										<CheckCircle2Icon
+											aria-hidden="true"
+											className="mt-0.5 size-3.5 shrink-0 text-success"
+										/>
+										<span>
+											Đã tách riêng phần âm thanh từ video (
+											{formatMediaSize(preview.extractedFrom.size)} →{" "}
+											{formatMediaSize(item.size)}) để tải nhanh và hỗ trợ chấm
+											bài.
+										</span>
+									</p>
+								)}
+
+								<QuizMediaPlayer
+									key={itemKey}
+									media={item}
+									mediaId={item.id}
+									attemptId={attemptId}
+									localUrl={preview?.url ?? null}
+									playButtonAriaLabel={
+										savedCount > 1
+											? `${playerLabel} — File ${idx + 1}: ${item.name}`
+											: undefined
+									}
+								/>
+							</li>
+						);
+					})}
+				</ol>
+			)}
+
+			{queueItems.length > 0 && (
+				<div
+					data-testid="speaking-upload-queue"
+					className="flex flex-col gap-2"
+				>
+					{showBatchHeader && (
+						<div className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/30 px-3 py-2.5">
+							{inFlightCount > 0 ? (
+								<>
 									<div className="flex flex-wrap items-center justify-between gap-2">
+										<span className="font-medium text-foreground text-xs tabular-nums">
+											Đang xử lý {batchCompleted}/{batchTotal} file…
+										</span>
+										<span className="font-mono text-muted-foreground text-xs tabular-nums">
+											{batchPercent}%
+										</span>
+									</div>
+									<div
+										role="progressbar"
+										aria-label="Tiến trình tải lên đợt hiện tại"
+										aria-valuemin={0}
+										aria-valuemax={100}
+										aria-valuenow={batchPercent}
+										aria-valuetext={`${batchCompleted}/${batchTotal} file đã hoàn tất`}
+										className="h-1.5 w-full overflow-hidden rounded-full bg-muted ring-1 ring-border/70 ring-inset"
+									>
+										<div
+											className="h-full bg-primary transition-[width] motion-reduce:transition-none"
+											style={{ width: `${batchPercent}%` }}
+										/>
+									</div>
+									{invalidQueueCount > 0 && (
 										<p
 											role="alert"
-											className="font-medium text-destructive text-xs tabular-nums"
+											className="font-medium text-destructive text-xs"
 										>
-											{errorCount} file chưa tải lên được
+											{invalidQueueCount} file không hợp lệ đã bị bỏ qua. Các
+											file hợp lệ đang được tải lên.
 										</p>
-										<div className="flex flex-wrap items-center gap-1.5">
-											{retryableErrorCount >= 2 && remainingSlots > 0 && (
-												<Button
-													type="button"
-													variant="outline"
-													size="sm"
-													data-testid="speaking-retry-all-btn"
-													disabled={disabled}
-													onClick={onRetryAll}
-												>
-													{`Thử lại tất cả (${retryableErrorCount})`}
-												</Button>
-											)}
+									)}
+								</>
+							) : (
+								<div className="flex flex-wrap items-center justify-between gap-2">
+									<p
+										role="alert"
+										className="font-medium text-destructive text-xs tabular-nums"
+									>
+										{errorCount} file chưa tải lên được
+									</p>
+									<div className="flex flex-wrap items-center gap-1.5">
+										{retryableErrorCount >= 2 && remainingSlots > 0 && (
 											<Button
 												type="button"
-												variant="ghost"
+												variant="outline"
 												size="sm"
-												data-testid="speaking-dismiss-all-errors-btn"
+												data-testid="speaking-retry-all-btn"
 												disabled={disabled}
-												onClick={onDismissAllErrors}
+												onClick={onRetryAll}
 											>
-												Bỏ các file lỗi
+												{`Thử lại tất cả (${retryableErrorCount})`}
 											</Button>
-										</div>
-									</div>
-								)}
-							</div>
-						)}
-
-						<ul aria-label="Hàng đợi tải lên" className="flex flex-col gap-2">
-							{queueItems.map((item) => (
-								<QueueItemRow
-									key={item.id}
-									item={item}
-									isMultiQueue={isMultiQueue}
-									useInlineAlert={inFlightCount === 0 && errorCount === 1}
-									remainingSlots={remainingSlots}
-									disabled={disabled}
-									onCancel={() => onCancelItem(item.id)}
-									onRetry={() => onRetryItem(item.id)}
-									onDismissError={() => onDismissError(item.id)}
-								/>
-							))}
-						</ul>
-					</div>
-				)}
-
-				{isMaxReached ? (
-					<div
-						data-testid="speaking-max-files-notice"
-						tabIndex={-1}
-						className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-muted-foreground text-xs focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none sm:text-sm"
-					>
-						{isFullSaved ? (
-							<CheckCircle2Icon
-								aria-hidden="true"
-								className="mt-0.5 size-4 shrink-0 text-success"
-							/>
-						) : (
-							<ClockIcon
-								aria-hidden="true"
-								className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-							/>
-						)}
-						<span>{MAX_FILES_STATIC_NOTICE}</span>
-					</div>
-				) : (
-					<MediaDropzone
-						accept={MEDIA_ACCEPT}
-						maxBytes={SPEAKING_AUDIO_MAX_BYTES}
-						videoMaxBytes={SPEAKING_VIDEO_INPUT_MAX_BYTES}
-						disabled={disabled}
-						multiple
-						variant={isCompactDropzone ? "compact" : "default"}
-						actionLabel={isCompactDropzone ? "Thêm file" : "Chọn file"}
-						draggingLabel={
-							isCompactDropzone ? "Thả để thêm file" : "Thả để tải lên"
-						}
-						ariaLabel={
-							isCompactDropzone
-								? "Kéo thả file vào đây hoặc thêm file"
-								: "Kéo thả file vào đây hoặc chọn file"
-						}
-						promptLabel={
-							isCompactDropzone ? (
-								<>
-									Kéo thả thêm file vào đây hoặc{" "}
-									<span
-										className={cn(
-											buttonVariants({ variant: "outline", size: "sm" }),
-											"ml-1 align-middle",
 										)}
-									>
-										Thêm file
-									</span>
-								</>
-							) : undefined
-						}
-						onFiles={onFiles}
-						onReject={onReject}
-						hint={
-							isCompactDropzone ? (
-								<span>
-									Còn thêm được {remainingSlots}/{SPEAKING_MEDIA_MAX_FILES} file
-									· âm thanh ≤ 50 MB hoặc video ≤ 200 MB/file.
-								</span>
-							) : (
-								<>
-									<span>
-										Tối đa {SPEAKING_MEDIA_MAX_FILES} file · âm thanh tối đa 50
-										MB/file hoặc video tối đa 200 MB/file.
-									</span>
-									<span className="mt-1 block">
-										Có thể chọn nhiều file cùng lúc. Với video, hệ thống tự tách
-										riêng phần âm thanh (tối đa 50 MB) để tải nhanh hơn.
-									</span>
-								</>
-							)
-						}
-					/>
-				)}
-			</div>
-		</section>
+										<Button
+											type="button"
+											variant="ghost"
+											size="sm"
+											data-testid="speaking-dismiss-all-errors-btn"
+											disabled={disabled}
+											onClick={onDismissAllErrors}
+										>
+											Bỏ các file lỗi
+										</Button>
+									</div>
+								</div>
+							)}
+						</div>
+					)}
+
+					<ul aria-label="Hàng đợi tải lên" className="flex flex-col gap-2">
+						{queueItems.map((item) => (
+							<QueueItemRow
+								key={item.id}
+								item={item}
+								isMultiQueue={isMultiQueue}
+								useInlineAlert={inFlightCount === 0 && errorCount === 1}
+								remainingSlots={remainingSlots}
+								disabled={disabled}
+								onCancel={() => onCancelItem(item.id)}
+								onRetry={() => onRetryItem(item.id)}
+								onDismissError={() => onDismissError(item.id)}
+							/>
+						))}
+					</ul>
+				</div>
+			)}
+
+			{isMaxReached ? (
+				<div
+					data-testid="speaking-max-files-notice"
+					tabIndex={-1}
+					className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-muted-foreground text-xs focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none sm:text-sm"
+				>
+					{isFullSaved ? (
+						<CheckCircle2Icon
+							aria-hidden="true"
+							className="mt-0.5 size-4 shrink-0 text-success"
+						/>
+					) : (
+						<ClockIcon
+							aria-hidden="true"
+							className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+						/>
+					)}
+					<span>{MAX_FILES_STATIC_NOTICE}</span>
+				</div>
+			) : (
+				<SpeakingUploadDropzone
+					compact={isCompactDropzone}
+					remainingSlots={remainingSlots}
+					disabled={disabled}
+					onFiles={onFiles}
+					onReject={onReject}
+				/>
+			)}
+		</SpeakingSubmissionFrame>
 	);
 }
 
