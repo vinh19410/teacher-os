@@ -251,6 +251,25 @@ describe("thay thế bản nháp đang được dùng", () => {
 		});
 	}
 
+	/** Bộ đề Other: bản nháp cũ ở phần đầu, thêm đề khác ở phần sau nếu có. */
+	async function addOtherTest(second?: string) {
+		await db.insert(schema.assignmentTest).values({
+			id: "test-other",
+			orgId: "org-1",
+			title: "Bộ tự do",
+			skill: "other",
+		});
+		await db.insert(schema.assignmentTestPart).values(
+			[OLD, ...(second ? [second] : [])].map((promptId, position) => ({
+				id: `atp-other-${position}`,
+				testId: "test-other",
+				promptId,
+				part: `o${position + 1}`,
+				position,
+			})),
+		);
+	}
+
 	async function addPack(id = "pack-1", orgId: string | null = "org-1") {
 		await db
 			.insert(schema.studyPack)
@@ -481,6 +500,60 @@ describe("thay thế bản nháp đang được dùng", () => {
 			const res = await replace({ replacementId });
 			expect(res.body.code).toBe(CODES.REPLACEMENT_INVALID);
 		}
+	});
+
+	test("bộ đề Other nhận bài khác part và đề kèm Writing", async () => {
+		await addOtherTest();
+		await db.insert(schema.assignmentPrompt).values(
+			promptRow({
+				id: "p-free",
+				part: "p2",
+				writingPart: "task2",
+				writingType: "discuss",
+			}),
+		);
+		const res = await replace({ replacementId: "p-free" });
+		expect(res.body).toMatchObject({ updated: 1, deleted: 1 });
+		const [part] = (await dump()).parts;
+		expect(part?.promptId).toBe("p-free");
+	});
+
+	test("có thêm bộ theo kỹ năng thì bộ Other không nới luật của bộ đó", async () => {
+		await addOtherTest();
+		await addTest();
+		await db
+			.insert(schema.assignmentPrompt)
+			.values(promptRow({ id: "p-free", part: "p2" }));
+		const before = await dump();
+		const res = await replace({ replacementId: "p-free" });
+		expect(res.body.code).toBe(CODES.REPLACEMENT_INVALID);
+		expect(await dump()).toEqual(before);
+	});
+
+	test("từ chối bài thay thế đã nằm trong cùng bộ đề Other", async () => {
+		await addOtherTest(NEW);
+		const before = await dump();
+		const res = await replace();
+		expect(res.status).toBe(400);
+		expect(res.body.code).toBe(CODES.REPLACEMENT_INVALID);
+		expect(await dump()).toEqual(before);
+	});
+
+	test("bài thay thế vào cùng bộ đề Other ngay trước khi ghi thì không đổi nơi nào", async () => {
+		await addOtherTest();
+		await assign("ca-1");
+		runBeforeBatch(() =>
+			db.insert(schema.assignmentTestPart).values({
+				id: "atp-late",
+				testId: "test-other",
+				promptId: NEW,
+				part: "o2",
+				position: 1,
+			}),
+		);
+		const res = await replace();
+		expect(res.body.code).toBe(CODES.REPLACEMENT_INVALID);
+		expect(await promptIdOf("ca-1")).toBe(OLD);
 	});
 
 	test("chỉ dùng ở lớp học thì nhận bài khác part và đề kèm Writing", async () => {

@@ -969,6 +969,9 @@ export const PRACTICE_SKILLS = [
 	"speaking",
 ] as const;
 export type PracticeSkill = (typeof PRACTICE_SKILLS)[number];
+/** Loại bộ đề soạn được: theo kỹ năng, hoặc tự do (`ASSIGNMENT_TEST_OTHER_SKILL`). */
+export const ASSIGNMENT_TEST_SKILLS = [...PRACTICE_SKILLS, "other"] as const;
+export type AssignmentTestSkill = (typeof ASSIGNMENT_TEST_SKILLS)[number];
 
 type AssignmentPartTypes = Record<
 	AssignmentSkill,
@@ -1158,6 +1161,30 @@ export const ASSIGNMENT_TEST_PRESETS: Record<
 		slots: [{ part: "v1", label: "Vocabulary" }],
 	},
 };
+
+/**
+ * Bộ đề tự do: số phần tùy giáo viên, mỗi phần là một đề bất kỳ trong ngân hàng.
+ * Mã phần chỉ để định danh, còn thứ tự và nhãn đi theo vị trí.
+ */
+export const ASSIGNMENT_TEST_OTHER_SKILL = "other";
+export const ASSIGNMENT_TEST_OTHER_MAX_PARTS = 10;
+export const ASSIGNMENT_TEST_OTHER_SLOTS: readonly string[] = Array.from(
+	{ length: ASSIGNMENT_TEST_OTHER_MAX_PARTS },
+	(_, index) => `o${index + 1}`,
+);
+
+/** Nhãn hiển thị của một phần trong bộ đề; `position` tính từ 0. */
+export function assignmentTestPartLabel(
+	skill: string,
+	part: string,
+	position: number,
+): string {
+	if (skill === ASSIGNMENT_TEST_OTHER_SKILL) return `Part ${position + 1}`;
+	const preset = Object.entries(ASSIGNMENT_TEST_PRESETS).find(
+		([key]) => key === skill,
+	)?.[1];
+	return preset?.slots.find((slot) => slot.part === part)?.label ?? part;
+}
 
 export const ASSIGNMENT_ANSWER_CHOICES = {
 	tfng: ["TRUE", "FALSE", "NOT GIVEN"],
@@ -2462,7 +2489,7 @@ export const assignmentTestCreateSchema = z
 	.object({
 		title: z.string().trim().min(1).max(200),
 		description: richTextField(2000).optional(),
-		skill: z.enum(PRACTICE_SKILLS),
+		skill: z.enum(ASSIGNMENT_TEST_SKILLS),
 		timeLimitSeconds: z
 			.number()
 			.int()
@@ -2486,10 +2513,10 @@ export type AssignmentTestUpdate = z.infer<typeof assignmentTestUpdateSchema>;
 
 /**
  * Replace-all parts body (PUT /assignments/tests/:id/parts). Slot id phải
- * thuộc UNION các preset (slot id toàn cục duy nhất); membership theo skill
- * CỦA TEST và cap "≤ số slot preset" do route kiểm (route có test.skill từ
- * DB — phase-02). Contract chặn: slot lạ, trùng part, quá 4 slot (listening
- * là preset lớn nhất).
+ * thuộc UNION các preset và slot của bộ tự do (slot id toàn cục duy nhất);
+ * membership theo skill CỦA TEST và cap "≤ số slot preset" do service kiểm (có
+ * test.skill từ DB). Contract chặn: slot lạ, trùng part, quá số phần tối đa (4
+ * khi có slot preset, vì listening là preset lớn nhất).
  */
 export const assignmentTestPartsSetSchema = z
 	.array(
@@ -2501,16 +2528,22 @@ export const assignmentTestPartsSetSchema = z
 			})
 			.strict(),
 	)
-	.max(4)
+	.max(ASSIGNMENT_TEST_OTHER_MAX_PARTS)
 	.superRefine((parts, ctx) => {
-		const validSlots: Record<string, true> = Object.fromEntries(
+		const presetSlots = new Set(
 			Object.values(ASSIGNMENT_TEST_PRESETS).flatMap((preset) =>
-				preset.slots.map((slot) => [slot.part, true] as const),
+				preset.slots.map((slot) => slot.part),
 			),
 		);
+		if (parts.length > 4 && parts.some(({ part }) => presetSlots.has(part))) {
+			ctx.addIssue({ code: "custom", message: "too many parts" });
+		}
 		const seen = new Set<string>();
 		for (const [index, item] of parts.entries()) {
-			if (!validSlots[item.part]) {
+			if (
+				!presetSlots.has(item.part) &&
+				!ASSIGNMENT_TEST_OTHER_SLOTS.includes(item.part)
+			) {
 				ctx.addIssue({
 					code: "custom",
 					path: [index, "part"],

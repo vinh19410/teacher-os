@@ -744,6 +744,154 @@ describe("assignment tests routes (full-test builder)", () => {
 	});
 });
 
+describe("bộ đề Other: số phần động, mỗi phần một đề bất kỳ", () => {
+	let t: TestApp;
+	let orgA: TestSession;
+	let reading: string;
+	let grammar: string;
+	let speaking: string;
+	let hybrid: string;
+
+	beforeAll(async () => {
+		t = await createTestApp();
+		orgA = await t.insertUser("Giáo viên Other");
+		await t.kernel(orgA);
+		reading = await createPrompt(t, orgA, {});
+		grammar = await createPrompt(t, orgA, {
+			skill: "grammar",
+			part: "g1",
+			type: "gap",
+			title: "Grammar",
+			passage: "",
+			questions: [{ stem: "She ____ (go) home.", answer: "went" }],
+		});
+		speaking = await createPrompt(t, orgA, {
+			skill: "speaking",
+			part: "part1",
+			type: "hometown",
+			title: "Speaking",
+			prompt: "Talk about your home.",
+			passage: "",
+			questions: [],
+		});
+		hybrid = await createPrompt(t, orgA, {
+			title: "Reading kèm Writing",
+			writing: {
+				part: "task2",
+				type: "discuss",
+				prompt: "Discuss both views.",
+			},
+		});
+	});
+
+	async function createTest(skill: string): Promise<string> {
+		const res = await t.call("/api/assignments/tests", {
+			session: orgA,
+			method: "POST",
+			body: { title: `Bộ ${skill}`, skill, timeLimitSeconds: null },
+		});
+		expect(res.status).toBe(201);
+		return ((await res.json()) as { id: string }).id;
+	}
+
+	const putParts = (id: string, body: unknown) =>
+		t.call(`/api/assignments/tests/${id}/parts`, {
+			session: orgA,
+			method: "PUT",
+			body,
+		});
+
+	async function partsOf(id: string) {
+		const snapshot = await t.kernel(orgA);
+		return snapshot.assignmentTests
+			.find((row) => row.id === id)
+			?.parts.map(({ part, promptId, position }) => [part, promptId, position]);
+	}
+
+	test("gắn đề của nhiều kỹ năng, vị trí theo thứ tự gửi", async () => {
+		const id = await createTest("other");
+		const res = await putParts(id, [
+			{ part: "o3", promptId: grammar },
+			{ part: "o1", promptId: speaking },
+			{ part: "o7", promptId: reading },
+		]);
+		expect(res.status).toBe(200);
+		expect(await partsOf(id)).toEqual([
+			["o3", grammar, 0],
+			["o1", speaking, 1],
+			["o7", reading, 2],
+		]);
+	});
+
+	test("chỉ đổi thứ tự phần cũng được ghi lại", async () => {
+		const id = await createTest("other");
+		await putParts(id, [
+			{ part: "o1", promptId: grammar },
+			{ part: "o2", promptId: speaking },
+		]);
+		const res = await putParts(id, [
+			{ part: "o2", promptId: speaking },
+			{ part: "o1", promptId: grammar },
+		]);
+		expect(res.status).toBe(200);
+		expect(await partsOf(id)).toEqual([
+			["o2", speaking, 0],
+			["o1", grammar, 1],
+		]);
+	});
+
+	test("nhận đề kèm phần Writing, còn bộ theo kỹ năng vẫn từ chối", async () => {
+		const other = await createTest("other");
+		expect(
+			(await putParts(other, [{ part: "o1", promptId: hybrid }])).status,
+		).toBe(200);
+		const preset = await createTest("reading");
+		expect(
+			(await putParts(preset, [{ part: "p1", promptId: hybrid }])).status,
+		).toBe(400);
+	});
+
+	test("từ chối mã phần của bộ khác, mã lạ và quá 10 phần", async () => {
+		const other = await createTest("other");
+		const preset = await createTest("reading");
+		const tooMany = Array.from({ length: 11 }, (_, index) => ({
+			part: `o${index + 1}`,
+			promptId: `p-${index}`,
+		}));
+		for (const [id, body] of [
+			[other, [{ part: "p1", promptId: reading }]],
+			[other, [{ part: "o11", promptId: reading }]],
+			[preset, [{ part: "o1", promptId: reading }]],
+			[other, tooMany],
+		] as const) {
+			expect((await putParts(id, body)).status).toBe(400);
+		}
+		expect(await partsOf(other)).toEqual([]);
+	});
+
+	test("một đề không được nằm ở hai phần", async () => {
+		const id = await createTest("other");
+		const res = await putParts(id, [
+			{ part: "o1", promptId: grammar },
+			{ part: "o2", promptId: grammar },
+		]);
+		expect(res.status).toBe(400);
+		expect(await partsOf(id)).toEqual([]);
+	});
+
+	test("không đổi được loại và không mở cho tự luyện", async () => {
+		const id = await createTest("other");
+		for (const body of [{ skill: "reading" }, { status: "ready" }]) {
+			const res = await t.call(`/api/assignments/tests/${id}`, {
+				session: orgA,
+				method: "PATCH",
+				body,
+			});
+			expect(res.status).toBe(400);
+		}
+	});
+});
+
 describe("PATCH /assignments/prompts/:id (full-test builder phase-2)", () => {
 	let t: TestApp;
 	let orgA: TestSession;
