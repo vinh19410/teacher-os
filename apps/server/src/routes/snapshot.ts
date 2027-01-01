@@ -100,6 +100,7 @@ import {
 	toContentOwnership,
 } from "../lib/access/content-ownership";
 import { describeExamLocks } from "../lib/assignments/exam-release";
+import { testDeliveryOf } from "../lib/assignments/test-delivery";
 import { isOpeningStudentNotified } from "../lib/notifications/templates";
 import { toQuizAttemptGrade } from "../lib/quiz-grade";
 import { isHistoryStudent } from "../lib/students/listed-students";
@@ -762,6 +763,9 @@ export async function loadSnapshot(
 				note: classAssignment.note,
 				sessionDate: classAssignment.sessionDate,
 				availableAt: classAssignment.availableAt,
+				testDeliveryKey: classAssignment.testDeliveryKey,
+				testTitle: classAssignment.testTitle,
+				testPosition: classAssignment.testPosition,
 				createdAt: classAssignment.createdAt,
 				promptSkill: assignmentPrompt.skill,
 				promptWritingPart: assignmentPrompt.writingPart,
@@ -1409,6 +1413,7 @@ export async function loadSnapshot(
 			note: row.note,
 			sessionDate: row.sessionDate ?? null,
 			examLock: examLocks.get(row.id) ?? null,
+			...testDeliveryOf(row),
 			inProgressCount: inProgressCountByAssignment.get(row.id) ?? 0,
 			createdAt: row.createdAt.toISOString(),
 			targets: targetsByAssignment.get(row.id) ?? [],

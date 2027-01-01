@@ -28,6 +28,7 @@ import {
 	STUDENT_ERROR_CODES,
 	STUDENT_INVITATION_ERROR_CODES,
 	STUDENT_MEDIA_ERROR_CODES,
+	type StudentAssignment,
 	type StudentClassDetail,
 	type StudentMe,
 	type StudentOrgItem,
@@ -36,6 +37,7 @@ import {
 	type StudentScheduleLesson,
 	type StudentScheduleResponse,
 	type StudentSessionDetailResponse,
+	type StudentTestDeliveryResponse,
 	type StudentZoomJoinError,
 	type StudentZoomJoinResponse,
 	sanitizeStudentDisplayTitle,
@@ -174,6 +176,7 @@ import { activateEnrollment } from "./enrollment-activation";
 import { isRollbackableConstraintError } from "./holidays";
 import { parsePin, parseWordBank } from "./snapshot";
 import {
+	countAssignedWork,
 	isValidZoomJoinUrl,
 	loadClassAssignmentItems,
 	loadClassTeachers,
@@ -989,6 +992,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 	// quiz/attempt PHẢI khai báo ngay trong router này (bootstrapMiddleware
 	// bỏ qua /api/student — router mount riêng sẽ không có auth).
 	router.use("/assignments/:assignmentId/quiz", requireStudent, openDueExams);
+	router.use("/test-deliveries/:deliveryKey", requireStudent, openDueExams);
 	router.use("/assignments/:assignmentId/quiz/*", requireStudent);
 	router.use("/assignments/:assignmentId/audio", requireStudent);
 	router.use("/attempts/*", requireStudent);
@@ -1495,6 +1499,30 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		return c.json(response);
 	});
 
+	/** Các phần của một bộ đề đã giao cho chính học viên, đúng thứ tự phần. */
+	router.get("/test-deliveries/:deliveryKey", async (c) => {
+		const { student: s, orgId } = c.get("studentCtx");
+		const assignments = await loadClassAssignmentItems(
+			deps.getDb(),
+			orgId,
+			s.id,
+			undefined,
+			getNow(),
+			{ testDeliveryKey: c.req.param("deliveryKey") },
+		);
+		assignments.sort(
+			(a, b) =>
+				(a.testDelivery?.position ?? 0) - (b.testDelivery?.position ?? 0),
+		);
+		const delivery = assignments[0]?.testDelivery;
+		if (!delivery) return c.json({ error: "test not found" }, 404);
+		return c.json({
+			key: delivery.key,
+			title: delivery.title,
+			assignments,
+		} satisfies StudentTestDeliveryResponse);
+	});
+
 	router.get("/classes/:classId", async (c) => {
 		const { student: s, orgId } = c.get("studentCtx");
 		const classId = c.req.param("classId");
@@ -1615,13 +1643,12 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			directByDate.set(item.date, bucket);
 		}
 
-		const assignmentCountByDate = new Map<string, number>();
+		const assignmentsByDate = new Map<string, StudentAssignment[]>();
 		for (const item of assignments) {
 			if (!item.sessionDate) continue;
-			assignmentCountByDate.set(
-				item.sessionDate,
-				(assignmentCountByDate.get(item.sessionDate) ?? 0) + 1,
-			);
+			const list = assignmentsByDate.get(item.sessionDate) ?? [];
+			list.push(item);
+			assignmentsByDate.set(item.sessionDate, list);
 		}
 
 		const meetingByDate = new Map(meetingRows.map((m) => [m.date, m]));
@@ -1659,7 +1686,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			}
 			const assignmentCount =
 				l.date && l.status !== "holiday"
-					? (assignmentCountByDate.get(l.date) ?? 0)
+					? countAssignedWork(assignmentsByDate.get(l.date) ?? [])
 					: 0;
 			return {
 				...base,
@@ -2008,7 +2035,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					: {}),
 				lectureCount: lectures.length,
 				homeworkCount: homeworkMaterials.length,
-				assignmentCount: sessionAssignments.length,
+				assignmentCount: countAssignedWork(sessionAssignments),
 				sessionNumber,
 				totalTeachingSessions: teachingDates.length,
 			},

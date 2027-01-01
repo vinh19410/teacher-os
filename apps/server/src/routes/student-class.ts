@@ -51,6 +51,7 @@ import {
 	overviewAssignmentFilter,
 	visibleAssignmentFilter,
 } from "../lib/assignment-visibility";
+import { testDeliveryOf } from "../lib/assignments/test-delivery";
 import {
 	computeStudyPackSchedule,
 	extractPackItemIdFromAssignmentId,
@@ -286,7 +287,7 @@ export async function loadClassAssignmentItems(
 	studentId: string,
 	classId?: string,
 	now: Date = new Date(),
-	options?: { mode?: ClassAssignmentLoadMode },
+	options?: { mode?: ClassAssignmentLoadMode; testDeliveryKey?: string },
 ): Promise<StudentAssignment[]> {
 	const mode: ClassAssignmentLoadMode = options?.mode ?? "overview";
 	const visibilityPredicate =
@@ -312,6 +313,9 @@ export async function loadClassAssignmentItems(
 			studyPackStatus: classStudyPack.status,
 			studyPackStartDate: classStudyPack.startDate,
 			sessionDate: classAssignment.sessionDate,
+			testDeliveryKey: classAssignment.testDeliveryKey,
+			testTitle: classAssignment.testTitle,
+			testPosition: classAssignment.testPosition,
 			submittedAt: classAssignmentTarget.submittedAt,
 			// TOS-30 #478: skill của đề — cổng học viên phân biệt nhãn chờ
 			// chấm giáo viên (Writing/Speaking) với bài tự chấm.
@@ -378,6 +382,9 @@ export async function loadClassAssignmentItems(
 				classId === undefined
 					? undefined
 					: eq(classAssignment.classId, classId),
+				options?.testDeliveryKey === undefined
+					? undefined
+					: eq(classAssignment.testDeliveryKey, options.testDeliveryKey),
 			),
 		)
 		.orderBy(desc(classAssignment.createdAt));
@@ -565,6 +572,12 @@ export async function loadClassAssignmentItems(
 					}
 				: {}),
 			...(row.writingPart !== null ? { hasWriting: true } : {}),
+			...testDeliveryOf({
+				...row,
+				testTitle:
+					row.testTitle &&
+					sanitizeStudentDisplayTitle(row.testTitle, resolvedClassType),
+			}),
 			...(row.sessionDate != null ? { sessionDate: row.sessionDate } : {}),
 			...(row.classStudyPackId != null
 				? {
@@ -589,6 +602,13 @@ export async function loadClassAssignmentItems(
 				: {}),
 		};
 	});
+}
+
+/** Số bài học viên phải làm: các phần của một bộ đề tính là một. */
+export function countAssignedWork(
+	items: readonly Pick<StudentAssignment, "id" | "testDelivery">[],
+): number {
+	return new Set(items.map((item) => item.testDelivery?.key ?? item.id)).size;
 }
 
 /** Hạng trạng thái trong một slot legacy: buổi đã diễn ra trước, rồi buổi

@@ -40,6 +40,14 @@ export const classAssignment = sqliteTable(
 		/** Ngày buổi học (ISO yyyy-mm-dd) nếu bài tập được gắn với một buổi cụ thể; NULL = bài tập chung cấp lớp. */
 		sessionDate: text("session_date"),
 		targetScope: text("target_scope").notNull().default("class"),
+		/**
+		 * Các phần của một lần giao bộ đề dùng chung khóa này; NULL = bài giao lẻ.
+		 * Khóa do client sinh để gửi lại không giao trùng. Tên bộ đề và thứ tự phần
+		 * là bản chụp lúc giao nên sửa hay xóa bộ đề sau đó không đổi bài đã giao.
+		 */
+		testDeliveryKey: text("test_delivery_key"),
+		testTitle: text("test_title"),
+		testPosition: integer("test_position"),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -56,6 +64,10 @@ export const classAssignment = sqliteTable(
 		index("class_assignment_class_session_idx").on(
 			table.classId,
 			table.sessionDate,
+		),
+		index("class_assignment_class_delivery_idx").on(
+			table.classId,
+			table.testDeliveryKey,
 		),
 		// Tối ưu truy vấn lọc bài tập đến hạn trong ngày cho cả due_at lẫn legacy due.
 		index("class_assignment_due_at_idx").on(table.dueAt),

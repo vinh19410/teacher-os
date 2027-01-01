@@ -2601,6 +2601,14 @@ export const CLASS_ASSIGNMENT_ERROR_CODES = {
 	NOT_FOUND: "ASSIGNMENT_NOT_FOUND",
 	/** Hạn nộp không sau giờ bắt đầu buổi thi, tức là hết hạn trước khi bài mở. */
 	DUE_BEFORE_RELEASE: "DUE_BEFORE_RELEASE",
+	/** Bộ đề không tồn tại hoặc người giao không đọc được. */
+	TEST_NOT_FOUND: "TEST_NOT_FOUND",
+	/** Bộ đề chưa gắn đề nào. */
+	TEST_EMPTY: "TEST_EMPTY",
+	/** Khóa giao bộ đề đã dùng cho một lớp khác. */
+	TEST_DELIVERY_CONFLICT: "TEST_DELIVERY_CONFLICT",
+	/** Bài là một phần của bộ đề đã giao: phải thu hồi cả bộ bằng đúng khóa giao. */
+	ASSIGNMENT_IN_TEST: "ASSIGNMENT_IN_TEST",
 } as const;
 export type ClassAssignmentErrorCode =
 	(typeof CLASS_ASSIGNMENT_ERROR_CODES)[keyof typeof CLASS_ASSIGNMENT_ERROR_CODES];
@@ -2659,6 +2667,34 @@ export const classAssignmentBulkCreatedResponseSchema = z
 export type ClassAssignmentBulkCreatedResponse = z.infer<
 	typeof classAssignmentBulkCreatedResponseSchema
 >;
+
+/**
+ * Giao cả bộ đề cho một lớp: mỗi phần thành một bài giao, dùng chung
+ * `deliveryKey`. Khóa do client sinh, mỗi lớp một khóa; gửi lại cùng khóa nhận
+ * lại kết quả cũ thay vì giao thêm lần nữa.
+ */
+export const classTestAssignSchema = z
+	.object({
+		testId: z.string().trim().min(1).max(100),
+		deliveryKey: z.string().uuid(),
+		...classAssignmentBaseFields,
+	})
+	.strict();
+export type ClassTestAssign = z.infer<typeof classTestAssignSchema>;
+
+export interface ClassTestAssignedResponse
+	extends ClassAssignmentBulkCreatedResponse {
+	deliveryKey: string;
+}
+
+/** Bài giao là một phần của bộ đề. Các phần cùng `key` được giao một lượt. */
+export const testDeliverySchema = z.object({
+	key: z.string(),
+	title: z.string(),
+	/** Thứ tự phần, tính từ 0. */
+	position: z.number().int().min(0),
+});
+export type TestDelivery = z.infer<typeof testDeliverySchema>;
 
 /** `examLock` null: học viên thấy đề ngay; khác null: đề đang được giữ. */
 export interface ClassAssignmentCreatedResponse {
@@ -3483,6 +3519,8 @@ export interface KernelClassAssignmentRow {
 	sessionDate?: string | null;
 	/** Có mặt khi bài của buổi thi chưa mở cho học viên. */
 	examLock?: ClassAssignmentExamLock | null;
+	/** Có mặt khi bài là một phần của bộ đề đã giao. */
+	testDelivery?: TestDelivery;
 	/** Số học viên đang làm dở (quiz_attempt status='in_progress', loại trừ demo-student) để cảnh báo trước khi thu hồi. */
 	inProgressCount?: number;
 	createdAt: string;
@@ -4069,8 +4107,20 @@ export const studentAssignmentSchema = z.object({
 	gradeScore: z.number().nullable().optional(),
 	/** Điểm từng tiêu chí thang 100 khi lớp Giao tiếp chấm theo thang 100. */
 	gradeCriteria: z.record(z.string(), z.number()).nullable().optional(),
+	/** Có mặt khi bài là một phần của bộ đề đã giao. */
+	testDelivery: testDeliverySchema.optional(),
 });
 export type StudentAssignment = z.infer<typeof studentAssignmentSchema>;
+
+/** `GET /api/student/test-deliveries/:key`: các phần học viên được giao, đúng thứ tự. */
+export const studentTestDeliveryResponseSchema = z.object({
+	key: z.string(),
+	title: z.string(),
+	assignments: z.array(studentAssignmentSchema).min(1),
+});
+export type StudentTestDeliveryResponse = z.infer<
+	typeof studentTestDeliveryResponseSchema
+>;
 
 export const studentOverviewSchema = z.object({
 	student: z.object({

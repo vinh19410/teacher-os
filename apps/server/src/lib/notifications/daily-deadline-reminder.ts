@@ -31,6 +31,7 @@ import {
 	type DailyDeadlineReminderItem,
 	dailyDeadlineReminderEvent,
 	type NotificationEvent,
+	testDeliveryLinkPath,
 } from "./templates";
 
 /** 23:00 UTC hằng ngày = 06:00 sáng theo giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7). */
@@ -69,7 +70,8 @@ interface StudentReminderBucket {
 	studentId: string;
 	studentName: string;
 	studentEmail: string;
-	seenAssignmentIds: Set<string>;
+	/** Id bài, hoặc khóa giao với các phần của một bộ đề. */
+	seenWork: Set<string>;
 	homework: InternalReminderEntry[];
 	selfStudy: InternalReminderEntry[];
 }
@@ -118,6 +120,8 @@ export async function runDailyDeadlineReminderCron(
 			studentEmail: student.email,
 			assignmentId: classAssignment.id,
 			title: classAssignment.title,
+			testDeliveryKey: classAssignment.testDeliveryKey,
+			testTitle: classAssignment.testTitle,
 			className: classTable.name,
 			dueAt: classAssignment.dueAt,
 			availableAt: classAssignment.availableAt,
@@ -217,17 +221,18 @@ export async function runDailyDeadlineReminderCron(
 				studentId: row.studentId,
 				studentName: row.studentName,
 				studentEmail: row.studentEmail,
-				seenAssignmentIds: new Set<string>(),
+				seenWork: new Set<string>(),
 				homework: [],
 				selfStudy: [],
 			};
 			orgBuckets.set(row.studentId, bucket);
 		}
 
-		if (bucket.seenAssignmentIds.has(row.assignmentId)) {
+		const workId = row.testDeliveryKey ?? row.assignmentId;
+		if (bucket.seenWork.has(workId)) {
 			continue;
 		}
-		bucket.seenAssignmentIds.add(row.assignmentId);
+		bucket.seenWork.add(workId);
 
 		const dueAtMs = row.dueAt ? row.dueAt.getTime() : null;
 		const dueTimeLabel = row.dueAt
@@ -238,10 +243,13 @@ export async function runDailyDeadlineReminderCron(
 		const entry: InternalReminderEntry = {
 			item: {
 				assignmentId: row.assignmentId,
-				title: row.title,
+				title: row.testTitle ?? row.title,
 				className: row.className,
 				dueTimeLabel,
 				opensAtLabel,
+				...(row.testDeliveryKey === null
+					? {}
+					: { linkPath: testDeliveryLinkPath(row.testDeliveryKey) }),
 			},
 			dueAtMs,
 		};

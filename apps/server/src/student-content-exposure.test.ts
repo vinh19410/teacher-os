@@ -29,6 +29,7 @@ const HIDDEN_IDS: Readonly<Record<string, string>> = {
 	wordId: "word-secret-b",
 	deckId: "deck-b",
 	courseId: "libcourse-khac",
+	deliveryKey: "giao-lop-b",
 	id: "inv-b",
 };
 
@@ -95,6 +96,14 @@ beforeEach(async () => {
 		.update(schema.assignmentPrompt)
 		.set({ band: "Riêng tư 4", audioUrl: "https://example.com/b.mp3" })
 		.where(eq(schema.assignmentPrompt.id, "prm-library-a"));
+	await db
+		.update(schema.classAssignment)
+		.set({
+			testDeliveryKey: "giao-lop-b",
+			testTitle: "Riêng tư 5",
+			testPosition: 0,
+		})
+		.where(eq(schema.classAssignment.id, "ca-b"));
 	await db.insert(schema.vocabWord).values({
 		id: "word-secret-b",
 		deckId: "deck-b",

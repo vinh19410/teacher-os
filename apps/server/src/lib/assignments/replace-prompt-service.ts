@@ -226,8 +226,8 @@ function movesSharedContentSql(
 }
 
 /**
- * Bài thay thế đã nằm ở một phần khác của chính bộ đề tự do đang chứa bản nháp:
- * chuyển sang nó thì một đề nằm ở hai phần. Bộ theo kỹ năng không gặp, vì mỗi
+ * Bài thay thế đã nằm ở một phần khác của chính bộ đề tự do đang chứa bản nháp,
+ * hoặc của chính lần giao bộ đề đó: chuyển sang nó thì một đề nằm ở hai phần. Bộ theo kỹ năng không gặp, vì mỗi
  * phần chỉ nhận đề đúng phần đó.
  */
 function duplicatesInTestSql(
@@ -235,7 +235,7 @@ function duplicatesInTestSql(
 	promptId: string,
 	replacementId: string,
 ): SQL {
-	return sql`EXISTS (
+	return sql`(EXISTS (
 		SELECT 1 FROM ${assignmentTestPart} tp_old
 		JOIN ${assignmentTestPart} tp_new
 			ON tp_new.test_id = tp_old.test_id AND tp_new.prompt_id = ${replacementId}
@@ -247,7 +247,16 @@ function duplicatesInTestSql(
 				SELECT 1 FROM ${quizAttempt} qa_d
 				WHERE qa_d.org_id = ${orgId} AND qa_d.test_id = t_d.id
 			)
-	)`;
+	) OR EXISTS (
+		SELECT 1 FROM ${classAssignment} ca
+		JOIN ${classAssignment} ca_new
+			ON ca_new.class_id = ca.class_id
+			AND ca_new.test_delivery_key = ca.test_delivery_key
+			AND ca_new.prompt_id = ${replacementId}
+		WHERE ca.prompt_id = ${promptId}
+			AND ca.org_id = ${orgId}
+			AND NOT ${assignmentSubmittedSql}
+	))`;
 }
 
 function usageTotal(usage: AssignmentPromptUsage): number {
