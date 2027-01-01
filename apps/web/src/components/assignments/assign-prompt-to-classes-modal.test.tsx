@@ -28,11 +28,14 @@ const mockData = {
 };
 const mockSessions: AssignSessionOption[] = [];
 const mockDispatch = vi.fn();
+const mockToastWarning = vi.fn();
+const mockStore = { dataOutdated: false };
 const mockRefresh = vi.fn();
 
 vi.mock("@/lib/data-store", () => ({
 	useData: () => ({
 		data: mockData,
+		dataOutdated: mockStore.dataOutdated,
 		dispatch: mockDispatch,
 		refresh: mockRefresh,
 	}),
@@ -43,6 +46,7 @@ vi.mock("sonner", () => ({
 		success: vi.fn(),
 		info: vi.fn(),
 		error: vi.fn(),
+		warning: (message: string) => mockToastWarning(message),
 	},
 }));
 
@@ -513,6 +517,9 @@ describe("giving a whole test", () => {
 	beforeEach(() => {
 		mockData.assignmentPrompts = [promptFixture, second];
 		mockSessions.length = 0;
+		mockStore.dataOutdated = false;
+		mockToastWarning.mockReset();
+		mockRefresh.mockReset();
 		mockRefresh.mockResolvedValue(true);
 	});
 
@@ -645,5 +652,95 @@ describe("giving a whole test", () => {
 		submit();
 		await waitFor(() => expect(sent()).toHaveLength(2));
 		expect(sent()[0]).not.toHaveProperty("sessionDate");
+	});
+
+	test("asks for a reload first when the screen may not show what was already given", async () => {
+		mockStore.dataOutdated = true;
+		open();
+		const give = () =>
+			screen.getByRole("button", { name: "Giao bộ đề" }) as HTMLButtonElement;
+		expect(give().disabled).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: /Tải lại/ }));
+		await waitFor(() => expect(give().disabled).toBe(false));
+		expect(mockDispatch).not.toHaveBeenCalled();
+	});
+
+	test("giving again after a lost answer is a new delivery, not a replay", async () => {
+		mockDispatch.mockResolvedValueOnce({ kind: "outcome-unknown" });
+		const props = {
+			open: true,
+			test: testRow,
+			classes: classesFixture,
+			onClose: vi.fn(),
+			onAssigned: vi.fn(),
+		};
+		const { rerender } = render(
+			<AssignPromptToClassesModal {...props} classAssignments={[]} />,
+		);
+		pick(/K12/);
+		submit();
+		await waitFor(() => expect(sent()).toHaveLength(1));
+		const key = sent()[0].deliveryKey;
+		rerender(
+			<AssignPromptToClassesModal
+				{...props}
+				classAssignments={[given("c1", 0, key), given("c1", 1, key)]}
+			/>,
+		);
+		mockDispatch.mockResolvedValue({ kind: "committed" });
+		fireEvent.click(
+			await screen.findByRole("button", {
+				name: "Giao lại cho IELTS 6.5 · K12",
+			}),
+		);
+		submit();
+		await waitFor(() => expect(sent()).toHaveLength(2));
+		expect(sent()[1].deliveryKey).not.toBe(key);
+	});
+
+	test("tells the teacher when the class keeps the deadline of an earlier attempt", async () => {
+		mockDispatch.mockResolvedValue({
+			kind: "committed",
+			dueAt: "2099-03-05T13:00:00.000Z",
+		});
+		open();
+		pick(/K12/);
+		submit();
+		await waitFor(() =>
+			expect(mockToastWarning).toHaveBeenCalledWith(
+				expect.stringMatching(/đã nhận bộ đề từ lần gửi trước, hạn .*05\/03/),
+			),
+		);
+	});
+
+	test("warns when the server did not hold the test for the exam", async () => {
+		const startMs = Date.now() + 3 * 86_400_000;
+		const dateISO = vietnamTodayISO(new Date(startMs));
+		mockSessions.push({ dateISO, label: "Buổi 8", examStartMs: startMs });
+		mockDispatch.mockResolvedValue({ kind: "committed", examLock: null });
+		open();
+		pick(/K12/);
+		fireEvent.change(screen.getByLabelText(/Gắn với buổi học/), {
+			target: { value: dateISO },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Một tuần" }));
+		submit();
+		await waitFor(() =>
+			expect(mockToastWarning).toHaveBeenCalledWith(
+				expect.stringContaining("Đề không được giữ kín"),
+			),
+		);
+	});
+
+	test("reloads after a refusal so the next try starts from current data", async () => {
+		mockDispatch.mockResolvedValue({
+			kind: "definite-failure",
+			status: 404,
+			error: new HttpError(404, "gone"),
+		});
+		open();
+		pick(/K12/);
+		submit();
+		await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
 	});
 });

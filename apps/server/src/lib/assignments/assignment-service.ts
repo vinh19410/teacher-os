@@ -2018,11 +2018,13 @@ export async function updateAssignmentTest(
 
 	const updates: Partial<typeof assignmentTest.$inferInsert> = {};
 	if (data.title !== undefined) updates.title = data.title;
-	if (data.description !== undefined) updates.description = data.description;
+	if (data.description !== undefined)
+		updates.description = data.description || null;
 	if (data.timeLimitSeconds !== undefined)
 		updates.timeLimitSeconds = data.timeLimitSeconds;
-	if (data.collection !== undefined) updates.collection = data.collection;
-	if (data.testGroup !== undefined) updates.testGroup = data.testGroup;
+	if (data.collection !== undefined)
+		updates.collection = data.collection || null;
+	if (data.testGroup !== undefined) updates.testGroup = data.testGroup || null;
 	if (data.status !== undefined) updates.status = data.status;
 
 	if (Object.keys(updates).length === 0) {

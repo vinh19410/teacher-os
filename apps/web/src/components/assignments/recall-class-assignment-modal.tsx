@@ -42,7 +42,7 @@ export function RecallClassAssignmentModal({
 	const resetSubmitRef = useRef(submit.reset);
 	resetSubmitRef.current = submit.reset;
 
-	const assignmentId = assignment?.id ?? null;
+	const assignmentId = target?.id ?? null;
 	const prevTargetRef = useRef<{ open: boolean; id: string | null }>({
 		open: false,
 		id: null,
@@ -190,7 +190,7 @@ export function RecallClassAssignmentModal({
 						className="mt-0.5 size-4 shrink-0 text-warn"
 					/>
 					<p>
-						{`Hiện có ${inProgressCount} học viên đang làm dở ${test ? "bộ đề" : "bài"} này. Nếu thu hồi, các bản nháp (bài viết hoặc file ghi âm đang làm dở) sẽ bị xoá vĩnh viễn.`}
+						{`${test ? "Ít nhất" : "Hiện có"} ${inProgressCount} học viên đang làm dở ${test ? "bộ đề" : "bài"} này. Nếu thu hồi, các bản nháp (bài viết hoặc file ghi âm đang làm dở) sẽ bị xoá vĩnh viễn.`}
 					</p>
 				</div>
 			)}

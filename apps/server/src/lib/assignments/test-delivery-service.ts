@@ -39,6 +39,7 @@ export async function findTestDelivery(
 			classId: classAssignment.classId,
 			sessionDate: classAssignment.sessionDate,
 			availableAt: classAssignment.availableAt,
+			dueAt: classAssignment.dueAt,
 		})
 		.from(classAssignment)
 		.where(
@@ -66,6 +67,7 @@ export async function findTestDelivery(
 			ids: rows.map((row) => row.id),
 			count: rows.length,
 			examLock: locks.get(first.id) ?? null,
+			dueAt: first.dueAt?.toISOString() ?? null,
 		},
 	};
 }

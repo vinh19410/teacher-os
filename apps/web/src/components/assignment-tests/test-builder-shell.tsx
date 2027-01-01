@@ -28,6 +28,7 @@ import {
 	formatTimeLimit,
 	TestHeaderForm,
 	type TestHeaderFormValue,
+	testUpdatePayload,
 } from "@/components/assignment-tests/test-header-form";
 import { TestPartSlot } from "@/components/assignment-tests/test-part-slot";
 import {
@@ -223,6 +224,24 @@ export function TestBuilderShell({
 			? bannerDraft?.createdTestId
 			: undefined,
 	);
+	/** Lần tạo bị mất phản hồi: có thể bộ đề đã nằm trên máy chủ. */
+	const [lostCreate, setLostCreate] = useState<{
+		title: string;
+		knownIds: ReadonlySet<string>;
+	} | null>(null);
+	useEffect(() => {
+		if (!lostCreate) return;
+		const landed = data.assignmentTests.find(
+			({ id, title, skill, parts }) =>
+				!lostCreate.knownIds.has(id) &&
+				title === lostCreate.title &&
+				skill === ASSIGNMENT_TEST_OTHER_SKILL &&
+				parts.length === 0,
+		);
+		if (!landed) return;
+		setCreatedTestId(landed.id);
+		setLostCreate(null);
+	}, [lostCreate, data.assignmentTests]);
 	const [overrides, setOverrides] = useState<Record<string, number | null>>(
 		() => (mode === "edit" && test ? overridesOf(test) : {}),
 	);
@@ -402,7 +421,7 @@ export function TestBuilderShell({
 		if (!focusSlot) return;
 		document
 			.getElementById(`${slotIdPrefix}-${focusSlot}`)
-			?.querySelector("button")
+			?.querySelector<HTMLButtonElement>("button:not(:disabled)")
 			?.focus();
 		setFocusSlot(null);
 	}, [focusSlot, slotIdPrefix]);
@@ -740,18 +759,19 @@ export function TestBuilderShell({
 			const saved = await submit.run({
 				type: "update-assignment-test",
 				testId: createdTestId,
-				payload: built.payload,
+				payload: testUpdatePayload(built.payload),
 			});
 			if (saved?.kind === "refreshed" || saved?.kind === "committed")
 				await attachParts(createdTestId);
 			return;
 		}
+		const knownIds = new Set(data.assignmentTests.map(({ id }) => id));
 		const result = await submit.run(
 			mode === "edit" && test
 				? {
 						type: "update-assignment-test",
 						testId: test.id,
-						payload: built.payload,
+						payload: testUpdatePayload(built.payload),
 					}
 				: {
 						type: "create-assignment-test",
@@ -769,6 +789,8 @@ export function TestBuilderShell({
 		)
 			clearAssignmentTestDraft();
 		if (result?.kind === "committed" && isOther) setCreatedTestId(result.id);
+		if (result?.kind === "outcome-unknown" && isOther)
+			setLostCreate({ title: built.payload.title, knownIds });
 		if (result?.kind !== "refreshed") return;
 		if (mode === "edit") {
 			setSavedNotice("Đã lưu thông tin bộ đề.");

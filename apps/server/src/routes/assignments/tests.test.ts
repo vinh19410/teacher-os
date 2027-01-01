@@ -313,6 +313,22 @@ describe("assignment tests routes (full-test builder)", () => {
 		// PATCH meta không đụng parts.
 		expect(row?.parts.length).toBe(2);
 
+		// Ô bị xóa trống thì nội dung cũ mất hẳn; ô không gửi thì giữ nguyên.
+		const cleared = await t.call(`/api/assignments/tests/${id}`, {
+			session: orgA,
+			method: "PATCH",
+			body: { description: "", collection: "" },
+		});
+		expect(cleared.status).toBe(200);
+		const before = row;
+		snapshot = await t.kernel(orgA);
+		row = snapshot.assignmentTests.find((r) => r.id === id);
+		expect(row).toMatchObject({
+			description: null,
+			collection: null,
+			testGroup: before?.testGroup,
+		});
+
 		const removed = await t.call(`/api/assignments/tests/${id}`, {
 			session: orgA,
 			method: "DELETE",

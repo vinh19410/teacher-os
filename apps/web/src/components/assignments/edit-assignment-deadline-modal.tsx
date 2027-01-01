@@ -120,7 +120,7 @@ export function EditAssignmentDeadlineModal({
 	const [validationNowMs, setValidationNowMs] = useState(() => Date.now());
 	const [formResetKey, setFormResetKey] = useState(0);
 
-	const assignmentId = assignment?.id ?? null;
+	const assignmentId = target?.id ?? null;
 	const assignmentRef = useRef(assignment);
 	assignmentRef.current = assignment;
 	const prevTargetRef = useRef<{ open: boolean; id: string | null }>({

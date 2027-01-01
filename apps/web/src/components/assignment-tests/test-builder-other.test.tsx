@@ -385,6 +385,84 @@ describe("preset Other: lưu và tải lại", () => {
 		).toHaveLength(1);
 		expect(sentParts(server)).toHaveLength(2);
 	}, 20_000);
+
+	it("tạo bộ mà mất phản hồi: tải lại thì nhận ra bộ đã tạo, không tạo thêm", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const server = startKernelServer(
+			snapshotFixture({ assignmentPrompts: BANK, assignmentTests: [] }),
+			({ method, path, body }, current) => {
+				if (method === "POST" && path === "/api/assignments/tests") {
+					current.snapshot.assignmentTests = [
+						{ ...otherTest([]), ...(body as KernelAssignmentTestRow) },
+					];
+					return { status: 503, body: {} };
+				}
+				return path.startsWith("/api/assignments/tests/at-new")
+					? { status: 200, body: { id: "at-new" } }
+					: undefined;
+			},
+		);
+		await openOther();
+		fireEvent.change(screen.getByLabelText(/Tiêu đề/), {
+			target: { value: "Giữa khóa" },
+		});
+		await pick("Thì quá khứ");
+		server.snapshotReply = () => ({ status: 503, body: {} });
+		fireEvent.click(button("Tạo bộ đề"));
+		await screen.findByRole("button", { name: /Tải lại & kiểm tra/ });
+		server.snapshotReply = undefined;
+		fireEvent.click(button(/Tải lại & kiểm tra/));
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Gắn lại các part" }),
+		);
+		await waitFor(() => expect(sentParts(server)).toEqual([[["o1", "pr-g"]]]));
+		expect(
+			server.writes.filter(({ method }) => method === "POST"),
+		).toHaveLength(1);
+	}, 20_000);
+});
+
+describe("giao bộ đề từ trang sửa", () => {
+	it("khóa nút giao khi còn thay đổi chưa lưu; xóa trống một ô rồi lưu thì mở lại", async () => {
+		const server = startKernelServer(
+			snapshotFixture({
+				assignmentPrompts: BANK,
+				assignmentTests: [
+					{ ...otherTest([["o1", "pr-g"]]), collection: "Đề cũ" },
+				],
+			}),
+			({ method, body }, current) => {
+				const [test] = current.snapshot.assignmentTests ?? [];
+				if (method !== "PATCH" || !test) return undefined;
+				const { collection } = body as { collection?: string };
+				if (collection !== undefined) test.collection = collection || null;
+				return { status: 200, body: { id: test.id } };
+			},
+		);
+		const onAssign = vi.fn();
+		function Page() {
+			const [test] = useData().data.assignmentTests;
+			return test ? (
+				<TestBuilderShell mode="edit" test={test} onAssign={onAssign} />
+			) : null;
+		}
+		renderWithKernel(<Page />);
+		const give = () => button("Giao cho lớp");
+		await screen.findByRole("button", { name: "Giao cho lớp" });
+		expect(give().disabled).toBe(false);
+		fireEvent.change(screen.getByDisplayValue("Đề cũ"), {
+			target: { value: "" },
+		});
+		expect(give().disabled).toBe(true);
+		expect(
+			screen.getByText("Lưu thay đổi trước khi giao cho lớp."),
+		).toBeTruthy();
+		fireEvent.click(button("Lưu thông tin"));
+		await waitFor(() => expect(give().disabled).toBe(false));
+		expect(server.writes[0]?.body).toMatchObject({ collection: "" });
+		fireEvent.click(give());
+		expect(onAssign).toHaveBeenCalledTimes(1);
+	});
 });
 
 describe("preset Other: bản nháp tự lưu và xem trước", () => {

@@ -2685,6 +2685,8 @@ export type ClassTestAssign = z.infer<typeof classTestAssignSchema>;
 export interface ClassTestAssignedResponse
 	extends ClassAssignmentBulkCreatedResponse {
 	deliveryKey: string;
+	/** Chỉ có khi khóa đã được dùng: hạn của lượt đã giao, có thể khác hạn vừa gửi. */
+	dueAt?: string | null;
 }
 
 /** Bài giao là một phần của bộ đề. Các phần cùng `key` được giao một lượt. */

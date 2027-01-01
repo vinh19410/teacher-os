@@ -1,6 +1,7 @@
 import {
 	ASSIGNMENT_TEST_OTHER_SKILL,
 	type AssignmentTestCreate,
+	type AssignmentTestUpdate,
 	assignmentTestCreateSchema,
 } from "@teacher-os/api/contracts";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
@@ -119,6 +120,18 @@ export function buildTestPayload(value: TestHeaderFormValue): BuiltTestPayload {
 		return { ok: false, errors };
 	}
 	return { ok: true, payload: parsed.data };
+}
+
+/** Ô để trống khi sửa nghĩa là xóa nội dung cũ, nên phải gửi lên. */
+export function testUpdatePayload(
+	payload: AssignmentTestCreate,
+): AssignmentTestUpdate {
+	return {
+		...payload,
+		description: payload.description ?? "",
+		collection: payload.collection ?? "",
+		testGroup: payload.testGroup ?? "",
+	};
 }
 
 export const PRESET_LABELS: Record<string, string> = {

@@ -2280,15 +2280,15 @@ export async function updateClassAssignmentDeadline(
 	)?.opensAt;
 	if (opensAt && dueAtMs <= Date.parse(opensAt)) return dueBeforeRelease();
 
-	const previousDue = existing.due;
-	const previousDueAt = existing.dueAt ? existing.dueAt.toISOString() : null;
+	const needsMove = (row: (typeof group)[number]) =>
+		row.due !== input.due || row.dueAt?.getTime() !== dueAtMs;
+	// Các phần đã lệch hạn nhau thì hạn cũ là của phần thật sự đổi.
+	const moved = needsMove(existing) ? existing : group.find(needsMove);
+	const previousDue = (moved ?? existing).due;
+	const previousDueAt = (moved ?? existing).dueAt?.toISOString() ?? null;
 
 	// 2. Idempotent No-op (chỉ tính no-op khi bản ghi đã có dueAt khác null).
-	if (
-		group.every(
-			(row) => row.due === input.due && row.dueAt?.getTime() === dueAtMs,
-		)
-	) {
+	if (!moved) {
 		return {
 			ok: true,
 			data: {
@@ -2790,12 +2790,21 @@ export async function createClassAssignmentsBulk(
 
 	let catchUpStudentIds: string[] = [];
 	if (resolvedTargetScope === "class") {
-		const catchUpRows = await db.all<{ student_id: string }>(
-			sql`INSERT OR IGNORE INTO ${classAssignmentTarget} (id, org_id, assignment_id, student_id, submitted_at) SELECT 'cat_ca_' || ${classAssignment.id} || '_' || ${enrollment.studentId}, ${orgId}, ${classAssignment.id}, ${enrollment.studentId}, NULL FROM ${classAssignment} INNER JOIN ${enrollment} ON ${enrollment.orgId} = ${classAssignment.orgId} AND ${enrollment.classId} = ${classAssignment.classId} WHERE ${classAssignment.orgId} = ${orgId} AND ${inArray(classAssignment.id, assignmentIds)} AND ${enrollment.status} = 'active' AND ${enrollment.studentId} NOT LIKE 'demo-student:%' RETURNING student_id`,
-		);
-		catchUpStudentIds = catchUpRows
-			.map((row) => row.student_id)
-			.filter((id): id is string => typeof id === "string");
+		// Bài đã ghi xong: lỗi ở bước bù này không được làm mất thông báo, và báo
+		// lỗi thì giáo viên sẽ giao lại lần nữa.
+		try {
+			const catchUpRows = await db.all<{ student_id: string }>(
+				sql`INSERT OR IGNORE INTO ${classAssignmentTarget} (id, org_id, assignment_id, student_id, submitted_at) SELECT 'cat_ca_' || ${classAssignment.id} || '_' || ${enrollment.studentId}, ${orgId}, ${classAssignment.id}, ${enrollment.studentId}, NULL FROM ${classAssignment} INNER JOIN ${enrollment} ON ${enrollment.orgId} = ${classAssignment.orgId} AND ${enrollment.classId} = ${classAssignment.classId} WHERE ${classAssignment.orgId} = ${orgId} AND ${inArray(classAssignment.id, assignmentIds)} AND ${enrollment.status} = 'active' AND ${enrollment.studentId} NOT LIKE 'demo-student:%' RETURNING student_id`,
+			);
+			catchUpStudentIds = catchUpRows
+				.map((row) => row.student_id)
+				.filter((id): id is string => typeof id === "string");
+		} catch (error) {
+			console.error(
+				"[createClassAssignmentsBulk] catch-up for new students failed",
+				error,
+			);
+		}
 	}
 
 	const notifiedStudentIds = [

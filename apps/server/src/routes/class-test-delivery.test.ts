@@ -461,7 +461,12 @@ describe("giving a whole test to a class", () => {
 			.where(eq(schema.assignmentTest.id, "test-1"));
 		const again = await h.post();
 		expect(again.status).toBe(201);
-		expect(await again.json()).toMatchObject({ ids, count: 4 });
+		const [given] = await h.rows();
+		expect(await again.json()).toMatchObject({
+			ids,
+			count: 4,
+			dueAt: given?.dueAt?.toISOString(),
+		});
 		expect(await h.rows()).toHaveLength(4);
 		expect(await h.notices()).toHaveLength(2);
 
@@ -479,7 +484,10 @@ describe("giving a whole test to a class", () => {
 		const h = await createHarness();
 		const [a, b] = await Promise.all([h.post(), h.post()]);
 		expect([a.status, b.status]).toEqual([201, 201]);
-		expect(await a.json()).toEqual(await b.json());
+		const [first, second] = (await Promise.all([a.json(), b.json()])) as {
+			ids: string[];
+		}[];
+		expect(first?.ids).toEqual(second?.ids);
 		expect(await h.rows()).toHaveLength(4);
 		expect(await h.notices()).toHaveLength(2);
 	});
@@ -570,6 +578,17 @@ describe("changing a test that was given", () => {
 		);
 		const again = await h.setDue(ids[0] ?? "", { due: "2026-12-05" });
 		expect(await again.json()).toMatchObject({ changed: false });
+
+		// Bấm từ phần đã đúng hạn: hạn cũ báo cho học viên là của phần bị lệch.
+		await h.db
+			.update(schema.classAssignment)
+			.set({ due: "2026-12-20", dueAt: new Date("2026-12-20T16:59:00.000Z") })
+			.where(eq(schema.classAssignment.id, ids[3] ?? ""));
+		const realigned = await h.setDue(ids[0] ?? "", { due: "2026-12-05" });
+		expect(await realigned.json()).toMatchObject({
+			changed: true,
+			previousDue: "2026-12-20",
+		});
 	});
 
 	test("added students receive every part with one notice, and gaps are filled", async () => {

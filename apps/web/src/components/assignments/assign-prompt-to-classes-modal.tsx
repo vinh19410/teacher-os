@@ -78,7 +78,7 @@ export function AssignPromptToClassesModal({
 	onClose,
 	onAssigned,
 }: AssignPromptToClassesModalProps) {
-	const { data, dispatch, refresh } = useData();
+	const { data, dataOutdated, dispatch, refresh } = useData();
 	const title = test?.title ?? prompt?.title ?? "";
 	const parts = useMemo(
 		() => (test ? testPartSummaries(test, data.assignmentPrompts) : []),
@@ -124,6 +124,7 @@ export function AssignPromptToClassesModal({
 	const dueDateRef = useRef<HTMLInputElement>(null);
 	const dueTimeRef = useRef<HTMLInputElement>(null);
 
+	const givesTest = test !== null;
 	const wasOpenRef = useRef(false);
 	useEffect(() => {
 		if (open && !wasOpenRef.current) {
@@ -143,12 +144,14 @@ export function AssignPromptToClassesModal({
 			setSubmitAllErrors(false);
 			setSaving(false);
 			setFailedEntries([]);
-			setSyncPendingNotice(false);
+			// Dữ liệu trên màn hình còn cũ thì chưa biết lớp nào đã nhận bộ đề: tải
+			// lại trước, kẻo giao thêm một lượt.
+			setSyncPendingNotice(givesTest && dataOutdated);
 			pendingSyncMetaRef.current = null;
 			setFormResetKey((k) => k + 1);
 		}
 		wasOpenRef.current = open;
-	}, [open]);
+	}, [open, givesTest, dataOutdated]);
 
 	const assignedByClassId = useMemo(() => {
 		const map = new Map<string, ClassAssignment>();
@@ -392,7 +395,11 @@ export function AssignPromptToClassesModal({
 
 	function deliveryKeyFor(classId: string): string {
 		const known = deliveryKeysRef.current.get(classId);
-		if (known) return known;
+		// Khóa đã thấy trong dữ liệu là lượt đã giao xong: lần này là lượt mới.
+		const landed = classAssignments.some(
+			({ testDelivery }) => testDelivery?.key === known,
+		);
+		if (known && !landed) return known;
 		const key = crypto.randomUUID();
 		deliveryKeysRef.current.set(classId, key);
 		return key;
@@ -502,6 +509,8 @@ export function AssignPromptToClassesModal({
 		const succeededIds: string[] = [];
 		const failures: ClassFailureEntry[] = [];
 		let heldUntil: string | null = null;
+		/** Điều giáo viên cần biết dù việc giao đã xong. */
+		const warnings: string[] = [];
 
 		try {
 			for (const cls of targetClasses) {
@@ -543,6 +552,23 @@ export function AssignPromptToClassesModal({
 					deliveryKeysRef.current.delete(cls.id);
 					setRegiveClassIds((prev) => prev.filter((id) => id !== cls.id));
 					if (res.examLock?.opensAt) heldUntil = res.examLock.opensAt;
+					if (test && opensAt && res.examLock === null) {
+						warnings.push(
+							`Đề không được giữ kín: học viên lớp ${cls.name} đã thấy đề. Nếu chưa muốn mở, bạn thu hồi bộ đề này.`,
+						);
+					}
+					// Lần gửi trước đã tới máy chủ: lớp giữ hạn của lần đó.
+					if (test && res.dueAt) {
+						const givenDue = fmtDueDisplay(
+							vietnamTodayISO(new Date(res.dueAt)),
+							res.dueAt,
+						);
+						if (givenDue !== fmtDueDisplay(due, dueAtIso)) {
+							warnings.push(
+								`Lớp ${cls.name} đã nhận bộ đề từ lần gửi trước, hạn ${givenDue}. Muốn đổi hạn, bạn sửa ở trang lớp.`,
+							);
+						}
+					}
 					setSelectedClassIds((prev) => prev.filter((id) => id !== cls.id));
 				} else if (res.kind === "definite-failure") {
 					failures.push({
@@ -568,9 +594,11 @@ export function AssignPromptToClassesModal({
 			const dueDisplay = fmtDueDisplay(due, dueAtIso);
 			const hasUnknownOutcome = failures.some((f) => f.outcomeUnknown === true);
 			let refreshOk = true;
-			if (succeededIds.length > 0 || hasUnknownOutcome) {
+			// Bộ đề bị từ chối thường vì dữ liệu đã đổi: tải lại để sửa cho đúng.
+			if (succeededIds.length > 0 || hasUnknownOutcome || test) {
 				refreshOk = await refresh();
 			}
+			for (const warning of warnings) toast.warning(warning);
 
 			if (failures.length === 0 && refreshOk) {
 				toast.success(
