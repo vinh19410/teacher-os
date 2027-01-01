@@ -5,8 +5,6 @@ import {
 	type LibraryQuestionGroup,
 	optionBankKindFor,
 	quizTypeDisplay,
-	type StudentQuizGroup,
-	type StudyPackItemDetailView,
 	type StudyPackItemView,
 } from "@teacher-os/api/contracts";
 import {
@@ -19,10 +17,7 @@ import {
 	isAcceptedAnswer,
 } from "@teacher-os/api/lib/grade-quiz";
 import { inferQuestionTypes } from "@teacher-os/api/lib/infer-question-types";
-import {
-	isShadowingQuiz,
-	type ShadowingSentenceProgress,
-} from "@teacher-os/api/lib/shadowing";
+import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
 import { extractInlineWordBank } from "@teacher-os/api/lib/speaking-word-bank";
 import { htmlToPlainText, isEmptyRichText } from "@teacher-os/api/rich-text";
 import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem";
@@ -36,7 +31,6 @@ import {
 	questionChoiceRows,
 } from "@teacher-os/ui/components/quiz/quiz-question-item";
 import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
-import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowing-lesson-workspace";
 import { TranscriptBody } from "@teacher-os/ui/components/quiz/transcript-body";
 import { parseTableStem } from "@teacher-os/ui/lib/cloze";
 import {
@@ -52,21 +46,19 @@ import {
 	Volume2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isAutoSkill } from "@/components/assignments/assignment-presets";
-import { PreviewQuizSimulation } from "@/components/assignments/preview-quiz-simulation";
+import { StudentTakePreview } from "@/components/assignments/student-take-preview";
 import { formatPackSkillLabel } from "@/components/study-packs/study-pack-editor-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Tabs } from "@/components/ui/tabs";
-import { buildQuizSim, type QuizSimulation } from "@/lib/assignment-quiz-sim";
 import { cn } from "@/lib/cn";
 import { isValidPin } from "@/lib/image-pin";
 import {
 	fetchStudyPackItemAudio,
 	studyPackItemDetailQueryOptions,
 } from "@/lib/repos/study-pack";
-import { useQuizSimulation } from "@/lib/use-quiz-simulation";
+import { previewFromPackItem } from "@/lib/student-preview";
 
 export interface StudyPackItemViewerProps {
 	packId: string;
@@ -125,98 +117,6 @@ function hasValidGroups(
 		cursor += group.count;
 	}
 	return cursor === questionCount;
-}
-
-function toQuizSimulation(
-	packId: string,
-	detail: StudyPackItemDetailView,
-): QuizSimulation | null {
-	if (!isAutoSkill(detail.skill) || detail.questions.length === 0) {
-		return null;
-	}
-	const fallbackType = detail.type || "mcq";
-	const validGroups = hasValidGroups(detail.groups, detail.questions.length)
-		? detail.groups
-		: null;
-	const hasGroupOptionBank =
-		detail.groups?.some((group) => group.optionBank.length > 0) ?? false;
-	const normalizedItems = detail.questions.map((question, index) => {
-		const ownerGroup = validGroups?.find(
-			(group) =>
-				index >= group.startIndex && index < group.startIndex + group.count,
-		);
-		const resolvedType = question.type?.trim()
-			? question.type
-			: (ownerGroup?.type ?? question.type);
-		if (question.stem.trim() !== "") {
-			return resolvedType !== question.type
-				? { ...question, type: resolvedType }
-				: question;
-		}
-		const hasInteractiveTarget =
-			(Array.isArray(question.opts) && question.opts.length > 0) ||
-			detail.optionBank.length > 0 ||
-			hasGroupOptionBank ||
-			question.pin != null ||
-			question.answer.trim() !== "";
-		if (!hasInteractiveTarget) {
-			return resolvedType !== question.type
-				? { ...question, type: resolvedType }
-				: question;
-		}
-		return {
-			...question,
-			...(resolvedType !== question.type ? { type: resolvedType } : {}),
-			stem: `Chọn đáp án phù hợp cho câu ${index + 1}.`,
-		};
-	});
-	const base = buildQuizSim(
-		{
-			task: detail.part || "part1",
-			genre: fallbackType,
-			title: detail.title,
-			band: detail.band,
-			source: detail.source,
-			prompt: detail.prompt,
-			note: detail.exerciseNote,
-			status: detail.status === "draft" ? "draft" : "ready",
-			skill: detail.skill,
-			part: detail.part,
-			type: fallbackType,
-			passage: detail.passage,
-			intro: detail.intro,
-			audioName: detail.audioName,
-			imageUrl: detail.imageUrl,
-			optionBank: detail.optionBank,
-			items: normalizedItems,
-			writing: null,
-		},
-		`${packId}:${detail.id}`,
-	);
-	if (!base) return null;
-	const mappedGroups: StudentQuizGroup[] | undefined =
-		validGroups && base.fullQuestions.length === detail.questions.length
-			? validGroups.map((group) => ({
-					id: group.id,
-					type: group.type,
-					instruction: group.instruction,
-					startIndex: group.startIndex,
-					count: group.count,
-					optionBank: [...group.optionBank],
-					answersInline: group.answersInline,
-					splitContent: group.splitContent,
-					dragDrop: group.dragDrop,
-				}))
-			: undefined;
-	return {
-		...base,
-		detail: {
-			...base.detail,
-			level: detail.level ?? null,
-			hasAudio: detail.hasAudio,
-			...(mappedGroups ? { groups: mappedGroups } : {}),
-		},
-	};
 }
 
 function QuestionKeyCard({
@@ -405,7 +305,7 @@ function ClassifyExplanationList({
 /**
  * Displays a single Study Pack item with two accessible tabs:
  * - "Đề & Đáp án" (teacher review mode with highlighted answer keys & explanations)
- * - "Làm thử" (interactive quiz simulation reusing PreviewQuizSimulation)
+ * - "Làm thử" (the student take screen, full-screen)
  */
 export function StudyPackItemViewer({
 	packId,
@@ -416,9 +316,6 @@ export function StudyPackItemViewer({
 	const itemKey = `${packId}:${item.id}`;
 	const [audioState, setAudioState] = useState<AudioState>(INITIAL_AUDIO_STATE);
 	const [transcriptOpen, setTranscriptOpen] = useState(false);
-	const [shadowingPreviewProgress, setShadowingPreviewProgress] = useState<
-		Record<number, ShadowingSentenceProgress | undefined>
-	>({});
 	const audioAbortRef = useRef<AbortController | null>(null);
 	const autoAudioRequestedKeyRef = useRef<string>("");
 
@@ -443,7 +340,6 @@ export function StudyPackItemViewer({
 		audioAbortRef.current = null;
 		autoAudioRequestedKeyRef.current = "";
 		setTranscriptOpen(false);
-		setShadowingPreviewProgress({});
 		setAudioState({
 			itemKey,
 			blobUrl: null,
@@ -527,20 +423,10 @@ export function StudyPackItemViewer({
 		loadAudio,
 	]);
 
-	const sim = useMemo(
-		() => (detail ? toQuizSimulation(packId, detail) : null),
+	const preview = useMemo(
+		() => (detail ? previewFromPackItem(packId, detail) : null),
 		[packId, detail],
 	);
-	const {
-		answers,
-		grade,
-		onAnswer,
-		essay,
-		onEssayChange,
-		submit,
-		reset,
-		resetCount,
-	} = useQuizSimulation(sim);
 
 	if (isPending) {
 		return (
@@ -552,7 +438,7 @@ export function StudyPackItemViewer({
 		);
 	}
 
-	if (isError || !detail) {
+	if (isError || !detail || !preview) {
 		return (
 			<Card variant="white" className="space-y-3 p-6">
 				<p className="font-medium text-destructive text-sm">
@@ -595,7 +481,6 @@ export function StudyPackItemViewer({
 	);
 	const isClassify =
 		!hasGroupedClassify && isClassifyQuiz(detail.questions, detail.type);
-	const canSimulate = isAutoSkill(detail.skill) && sim !== null;
 	const introWordBank = extractInlineWordBank(detail.intro);
 
 	return (
@@ -1053,87 +938,19 @@ export function StudyPackItemViewer({
 						</section>
 					)}
 				</Card>
-			) : isShadowing ? (
-				<ShadowingLessonWorkspace
-					key={itemKey}
-					mode="preview"
-					title={detail.title}
-					level={detail.level}
-					intro={detail.intro}
-					sentences={detail.questions.map((question) => ({
-						stem: question.stem,
-						translation: question.translation,
-					}))}
-					progressByIndex={shadowingPreviewProgress}
-					onCommitProgress={(index, next) =>
-						setShadowingPreviewProgress((prev) => ({
-							...prev,
-							[index]: next,
-						}))
-					}
-					onResetProgress={() => setShadowingPreviewProgress({})}
-					disableMicrophone={true}
-					hasAudio={detail.hasAudio}
-					audioSrc={currentAudioUrl}
-					audioLoading={currentAudioLoading}
-					audioError={currentAudioError}
-					onRetryAudio={() => void loadAudio()}
-					transcript={detail.transcript}
-				/>
-			) : canSimulate && sim ? (
-				<div className="space-y-3">
-					{detail.hasAudio && currentAudioError && (
-						<Card className="flex flex-wrap items-center justify-between gap-2 border-destructive/40 bg-destructive/5 p-3">
-							<p className="text-destructive text-xs">{currentAudioError}</p>
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								onClick={() => void loadAudio()}
-							>
-								<RefreshCw className="size-3.5" />
-								Tải lại file nghe
-							</Button>
-						</Card>
-					)}
-					<PreviewQuizSimulation
-						key={sim.simKey}
-						sim={sim}
-						answers={answers}
-						grade={grade}
-						onAnswer={onAnswer}
-						essay={essay}
-						onEssayChange={onEssayChange}
-						onSubmit={submit}
-						onReset={reset}
-						resetCount={resetCount}
-						audioSrc={currentAudioUrl}
-						audioLoading={currentAudioLoading}
-						audioError={currentAudioError}
-						transcript={detail.transcript}
-					/>
-				</div>
 			) : (
-				<Card variant="white" className="space-y-3 p-6 text-center">
-					<p className="font-medium text-foreground text-sm">
-						{!isAutoSkill(detail.skill)
-							? `Kỹ năng ${formatPackSkillLabel(detail.skill)} chưa hỗ trợ làm thử trực tiếp.`
-							: "Bài tập này chưa có câu hỏi tự chấm để làm thử."}
-					</p>
-					<p className="text-muted-foreground text-xs">
-						Bạn có thể xem toàn bộ nội dung đề và đáp án ở tab Đề & Đáp án.
-					</p>
-					<div>
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							onClick={() => onTabChange("key")}
-						>
-							Mở Đề & Đáp án
-						</Button>
-					</div>
-				</Card>
+				<StudentTakePreview
+					preview={preview}
+					audio={{
+						src: currentAudioUrl,
+						loading: currentAudioLoading,
+						error: currentAudioError !== null,
+						onRetry: () => void loadAudio(),
+					}}
+					onClose={() => onTabChange("key")}
+					closeLabel="Đóng"
+					closeOnEscape
+				/>
 			)}
 		</div>
 	);

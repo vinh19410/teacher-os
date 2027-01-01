@@ -11,6 +11,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -145,37 +146,6 @@ const listeningDetail: StudyPackItemDetailView = {
 	],
 };
 
-const writingItem: StudyPackItemView = {
-	id: "item-write",
-	dayIndex: 3,
-	position: 0,
-	sourceKind: "org_prompt",
-	sourceId: "ap-write-1",
-	title: "Writing Task 2: Remote Work",
-	skill: "writing",
-	part: "task2",
-	type: "opinion",
-	level: "B2",
-	status: "ready",
-	note: "",
-};
-
-const writingDetail: StudyPackItemDetailView = {
-	...writingItem,
-	band: "7.0",
-	source: "",
-	prompt: "Discuss remote work advantages.",
-	intro: "",
-	passage: "",
-	transcript: "",
-	audioName: "",
-	hasAudio: false,
-	imageUrl: "",
-	optionBank: [],
-	exerciseNote: "",
-	questions: [],
-};
-
 let urlCounter = 0;
 let createObjectUrlSpy: ReturnType<typeof vi.spyOn>;
 let revokeObjectUrlSpy: ReturnType<typeof vi.spyOn>;
@@ -197,6 +167,17 @@ afterEach(() => {
 	createObjectUrlSpy.mockRestore();
 	revokeObjectUrlSpy.mockRestore();
 });
+
+/** Nộp như học viên: bấm nút rồi xác nhận trong hộp thoại. */
+function submitAttempt() {
+	fireEvent.click(
+		screen.getAllByRole("button", { name: "Nộp bài" })[0] as HTMLElement,
+	);
+	const buttons = within(screen.getByRole("alertdialog")).getAllByRole(
+		"button",
+	);
+	fireEvent.click(buttons[buttons.length - 1] as HTMLElement);
+}
 
 describe("StudyPackItemViewer", () => {
 	it("renders passage, option bank, deduplicated notes, highlighted keys, and explanations in Đề & Đáp án tab", async () => {
@@ -327,7 +308,7 @@ describe("StudyPackItemViewer", () => {
 		// Answer question B (Library) and submit simulation
 		const libraryRadio = await screen.findByRole("radio", { name: /Library/ });
 		fireEvent.click(libraryRadio);
-		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		submitAttempt();
 
 		const correctCount = await screen.findByTestId("attempt-correct-count");
 		expect(correctCount.textContent?.trim()).toBe("1");
@@ -344,23 +325,26 @@ describe("StudyPackItemViewer", () => {
 		expect(screen.queryByText(/🔊/)).toBeNull();
 	});
 
-	it("shows clear empty/notice state for non-auto skills in Làm thử tab and allows switching back", async () => {
-		mockGetStudyPackItemDetail.mockResolvedValue(writingDetail);
+	it("opens the student screen over the page and returns to the key tab on close", async () => {
+		mockGetStudyPackItemDetail.mockResolvedValue(readingDetail);
 		const onTabChange = vi.fn();
 
 		renderWithQuery(
 			<StudyPackItemViewer
 				packId="pack-1"
-				item={writingItem}
+				item={readingItem}
 				activeTab="sim"
 				onTabChange={onTabChange}
 			/>,
 		);
 
+		const overlay = await screen.findByRole("dialog", {
+			name: /Xem trước phía học viên/,
+		});
 		expect(
-			await screen.findByText(/chưa hỗ trợ làm thử trực tiếp/),
-		).toBeTruthy();
-		fireEvent.click(screen.getByRole("button", { name: "Mở Đề & Đáp án" }));
+			overlay.querySelector('[data-slot="quiz-take-layout"]'),
+		).not.toBeNull();
+		fireEvent.click(within(overlay).getByRole("button", { name: "Đóng" }));
 		expect(onTabChange).toHaveBeenCalledWith("key");
 	});
 
@@ -415,7 +399,7 @@ describe("StudyPackItemViewer", () => {
 			/>,
 		);
 
-		await screen.findByRole("button", { name: /Nộp bài/ });
+		await screen.findAllByRole("button", { name: "Nộp bài" });
 		expect(mockFetchStudyPackItemAudio).not.toHaveBeenCalled();
 	});
 
@@ -433,7 +417,7 @@ describe("StudyPackItemViewer", () => {
 					opts: ["Option X", "Option Y"],
 					answer: "B",
 					alts: "",
-					type: null,
+					type: "mcq",
 					pin: null,
 					explanation: "",
 				},
@@ -520,7 +504,7 @@ describe("StudyPackItemViewer", () => {
 		});
 	});
 
-	it("renders numbered EN/VI sentence list in Đề & Đáp án tab and ShadowingLessonWorkspace with disableMicrophone in Làm thử tab", async () => {
+	it("renders numbered EN/VI sentence list in Đề & Đáp án tab and the student shadowing screen without recording in Làm thử tab", async () => {
 		const shadowItem: StudyPackItemView = {
 			id: "item-shadow",
 			dayIndex: 2,
@@ -607,10 +591,9 @@ describe("StudyPackItemViewer", () => {
 		);
 
 		expect(await screen.findByTestId("shadowing-sentence-pos")).toBeTruthy();
-		expect(
-			screen.queryByRole("button", { name: /Bắt đầu ghi âm/i }),
-		).toBeNull();
-		expect(screen.getByTestId("shadowing-mic-disabled-hint")).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: /Bắt đầu ghi âm/i }));
+		expect(screen.getByText(/Bản xem trước không ghi âm/)).toBeTruthy();
+		expect(screen.queryByTestId("shadowing-mic-disabled-hint")).toBeNull();
 
 		// Typed check works & resets immediately via Làm lại từ đầu
 		fireEvent.click(
@@ -622,7 +605,12 @@ describe("StudyPackItemViewer", () => {
 		fireEvent.click(screen.getByRole("button", { name: /Chấm thử/i }));
 		expect(screen.getByTestId("shadowing-score").textContent).toBe("100%");
 
-		fireEvent.click(screen.getByRole("button", { name: /Làm lại từ đầu/i }));
+		// Cùng nút và cùng bước xác nhận như màn làm bài của học viên.
+		fireEvent.click(screen.getByRole("button", { name: /Xóa tiến độ/i }));
+		const confirmReset = within(screen.getByRole("alertdialog")).getAllByRole(
+			"button",
+		);
+		fireEvent.click(confirmReset[confirmReset.length - 1] as HTMLElement);
 		expect(screen.queryByTestId("shadowing-score")).toBeNull();
 	});
 
@@ -1018,7 +1006,7 @@ describe("StudyPackItemViewer", () => {
 		fireEvent.click(screen.getByTestId("classify-col-place-btn-A"));
 		fireEvent.click(screen.getByTestId("classify-word-chip-1"));
 		fireEvent.click(screen.getByTestId("classify-col-place-btn-B"));
-		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		submitAttempt();
 
 		expect(
 			(await screen.findByTestId("attempt-correct-count")).textContent,

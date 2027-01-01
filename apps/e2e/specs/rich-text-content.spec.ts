@@ -122,7 +122,7 @@ test("multi-line prompt keeps its line breaks through the editor round trip", as
 
 	await page.getByRole("button", { name: "Xem trước" }).click();
 	await expect(page).toHaveURL(/\/assignments\/preview$/);
-	const paper = page.getByText("Xem trước phía học viên").locator("..");
+	const paper = page.getByTestId("student-preview-screen");
 	await expect(paper.getByText("Dòng thứ nhất")).toBeVisible();
 	await expect(paper.getByText("Dòng thứ hai")).toBeVisible();
 	// Two separate block lines, not one merged paragraph.

@@ -136,7 +136,7 @@ describe("TestPreviewPaper (phase-04 Task 4.2)", () => {
 		expect(html).toContain("Questions 1–12");
 		expect(html).toContain("Questions 13–26");
 		expect(html).toContain("Questions 27–40");
-		// MCQ options render chữ cái như student-preview-paper.
+		// MCQ options render chữ cái như màn học viên.
 		expect(html).toContain("A Option甲");
 		expect(html).toContain("D Option丁");
 	});
