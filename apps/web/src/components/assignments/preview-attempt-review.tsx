@@ -163,6 +163,8 @@ export function PreviewAttemptReview({
 				audioSrc={audio.src}
 				audioLoading={audio.loading}
 				audioError={audio.error}
+				onAudioError={audio.onError}
+				onAudioRetry={audio.onRetry}
 				transcript={preview.transcript || undefined}
 				shuffleSeed={shuffleSeed}
 			/>

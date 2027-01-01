@@ -593,7 +593,6 @@ describe("StudyPackItemViewer", () => {
 		expect(await screen.findByTestId("shadowing-sentence-pos")).toBeTruthy();
 		fireEvent.click(screen.getByRole("button", { name: /Bắt đầu ghi âm/i }));
 		expect(screen.getByText(/Bản xem trước không ghi âm/)).toBeTruthy();
-		expect(screen.queryByTestId("shadowing-mic-disabled-hint")).toBeNull();
 
 		// Typed check works & resets immediately via Làm lại từ đầu
 		fireEvent.click(

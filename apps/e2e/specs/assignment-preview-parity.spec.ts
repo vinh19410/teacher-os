@@ -259,7 +259,7 @@ async function describeScreen(page: Page): Promise<string[]> {
 		if (!root) throw new Error("Không thấy màn làm bài");
 		const origin = root.getBoundingClientRect();
 		const ignoredAttributes =
-			/^(id|for|name|src|style|href|type|tabindex|aria-(labelledby|describedby|controls|owns)|data-base-ui-.*)$/;
+			/^(id|for|name|src|aria-(labelledby|describedby|controls|owns)|data-base-ui-.*)$/;
 		const lines: string[] = [];
 		const visit = (element: Element, depth: number) => {
 			if (element.matches('[data-testid="quiz-runtime-due"]')) return;
@@ -283,7 +283,7 @@ async function describeScreen(page: Page): Promise<string[]> {
 				.filter(
 					(attribute) =>
 						!(element === root && attribute.name === "class") &&
-						!(isExit && attribute.name.startsWith("data-")),
+						!(isExit && /^(data-|href$|type$|tabindex$)/.test(attribute.name)),
 				)
 				.map((attribute) => `${attribute.name}=${attribute.value}`)
 				.sort()

@@ -636,6 +636,18 @@ describe("StudentTakePreview — màn học viên", () => {
 		expect(student.scrollTop).toBe(0);
 	});
 
+	it("file nghe hỏng ở màn kết quả vẫn thử lại được mà không mất điểm", () => {
+		const onRetry = vi.fn();
+		open(
+			{ ...noteDraft(), skill: "listening", part: "s1", type: "note" },
+			{ audio: { src: "/a.mp3", loading: false, error: true, onRetry } },
+		);
+		submit();
+		fireEvent.click(screen.getByRole("button", { name: "Thử lại" }));
+		expect(onRetry).toHaveBeenCalledTimes(1);
+		expect(screen.getByTestId("attempt-correct-count")).toBeTruthy();
+	});
+
 	it("Esc không đóng trang xem trước khi không bật closeOnEscape", () => {
 		const onClose = vi.fn();
 		open(noteDraft(), { onClose });

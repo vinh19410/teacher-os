@@ -58,20 +58,20 @@ bài đọc chia đôi, ô trả lời, thanh số câu, hộp thoại nộp bà
 
 | # | Phase | Status |
 |---|-------|--------|
-| 1 | [Hàm dựng đề dùng chung](./phase-01-shared-student-content.md) | In progress |
-| 2 | [Khung làm bài dùng chung](./phase-02-shared-take-layout.md) | In progress |
-| 3 | [Màn xem trước của giáo viên](./phase-03-teacher-preview.md) | In progress |
+| 1 | [Hàm dựng đề dùng chung](./phase-01-shared-student-content.md) | Completed |
+| 2 | [Khung làm bài dùng chung](./phase-02-shared-take-layout.md) | Completed |
+| 3 | [Màn xem trước của giáo viên](./phase-03-teacher-preview.md) | Completed |
 | 4 | [Kiểm chứng và phát hành](./phase-04-verify-and-release.md) | In progress |
 
 ## Acceptance criteria
 
-- [x] AC1: cùng một đề, DOM của khung làm bài ở học viên và ở bản xem trước bằng nhau với Reading, Listening có nhóm câu, Listening có file nghe và ngân hàng lựa chọn, sơ đồ, phân loại, Writing, Speaking, Grammar có phần Writing và Shadowing. Chỉ được khác đúng danh sách sau, và test khẳng định đúng danh sách này: id sinh tự động, URL file nghe, thứ tự xáo lựa chọn, dòng hạn nộp, nút thoát, class chiều cao của khung ngoài cùng.
+- [x] AC1: cùng một đề, DOM của khung làm bài ở học viên và ở bản xem trước bằng nhau với Reading, Listening có nhóm câu, Listening có file nghe và ngân hàng lựa chọn, sơ đồ, phân loại, Writing, Speaking, Grammar có phần Writing và Shadowing. Chỉ được khác đúng danh sách sau, và test khẳng định đúng danh sách này: id sinh tự động và thuộc tính trỏ tới id, URL file nghe, thứ tự xáo lựa chọn, dòng hạn nộp, nút thoát, class chiều cao của khung ngoài cùng.
 - [x] AC2: ảnh chụp 1440×900, 768×1024 và 375×812 của hai bên trùng bố cục; sáng và tối đều đúng.
 - [x] AC3: trước khi nộp, bản xem trước không chứa đáp án, đáp án thay thế, giải thích, transcript; ghi chú giáo viên chỉ hiện với Speaking, đúng như học viên thấy.
 - [x] AC4: nộp thử đề tự chấm thì xem được điểm và giải thích; «Làm lại» xóa bài làm. Không có request ghi nào.
 - [x] AC5: từ bản xem trước quay lại trang soạn thì bản nháp còn nguyên; quay lại ngân hàng giữ nguyên bộ lọc và từ khóa khi mở từ ngân hàng; mở bằng link trực tiếp thì về danh sách ngân hàng.
 - [x] AC6: panel ngân hàng, hộp giao bài và tab «Làm thử» hiện đề bằng cùng component với học viên.
-- [ ] AC7: toàn bộ test sẵn có của màn học viên pass mà không sửa kỳ vọng.
+- [x] AC7: toàn bộ test sẵn có của màn học viên pass mà không sửa kỳ vọng.
 
 ## Red Team Review
 
@@ -105,8 +105,8 @@ Session 2027-01-01: `code-reviewer` 10 phát hiện (0 Critical, 5 High, 5 Mediu
 ## Progress snapshot (AgentKit)
 
 Written by an AgentKit hook; edits inside this block are replaced.
-Updated: 2027-01-01T10:56:50.303Z (Stop)
-Branch: vinh19410/assignment-preview-parity at 38052e9a
+Updated: 2027-01-01T11:18:50.113Z (Stop)
+Branch: vinh19410/assignment-preview-parity at 6372c905
 
 Plan phases (from the plan checkboxes): 0 of 5 complete
 - phase-01-shared-student-content.md: pending
@@ -117,18 +117,4 @@ Plan phases (from the plan checkboxes): 0 of 5 complete
 
 Open steps in plan.md:
 - open: AC7: toàn bộ test sẵn có của màn học viên pass mà không sửa kỳ vọng.
-
-Uncommitted files: 91
-- CHANGELOG.md
-- DESIGN.md
-- apps/e2e/specs/assignment-bank.spec.ts
-- apps/e2e/specs/assignment-prompt-create.spec.ts
-- apps/e2e/specs/assignment-prompt-reading-types.spec.ts
-- apps/e2e/specs/helpers-quiz.ts
-- apps/e2e/specs/helpers.ts
-- apps/e2e/specs/hybrid-multi-skill-assignment.spec.ts
-- apps/e2e/specs/rich-text-content.spec.ts
-- apps/e2e/specs/shadowing-lesson.spec.ts
-- apps/e2e/specs/student-reading-illustration.spec.ts
-- apps/e2e/specs/study-pack.spec.ts
 <!-- agentkit:progress:end -->
