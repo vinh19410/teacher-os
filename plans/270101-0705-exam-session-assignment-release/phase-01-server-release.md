@@ -1,7 +1,7 @@
 ---
 phase: 1
 title: "Server: khóa, mở, thông báo"
-status: pending
+status: completed
 priority: P1
 dependencies: []
 ---

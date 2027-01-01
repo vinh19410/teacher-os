@@ -42,7 +42,7 @@ Giáo viên giao bài cho buổi có loại «Thi giữa kỳ» hoặc «Thi cu�
 |---|---|---|
 | 1 | [Server: khóa, mở, thông báo](./phase-01-server-release.md) | Completed |
 | 2 | [Giao diện giáo viên và học viên](./phase-02-web-student-ui.md) | Completed |
-| 3 | [Tài liệu, E2E, phát hành staging](./phase-03-docs-e2e-ship.md) | Pending |
+| 3 | [Tài liệu, E2E, phát hành staging](./phase-03-docs-e2e-ship.md) | Completed |
 
 ## Acceptance criteria
 - [x] AC1: giao bài (một, nhiều đề, MCP) cho buổi thi chưa bắt đầu → học viên không thấy ở trang chủ, lớp, buổi, và mở thẳng đường dẫn bị 404; không có thông báo nào được tạo.
@@ -62,7 +62,7 @@ Không migration. Lùi code thì làm theo mục "Held test papers" trong `docs/
 - Bài bám ngày của buổi, không bám bài học trong giáo trình (muốn bám bài học phải thêm cột). Khi lịch nghỉ làm buổi thi trượt sang ngày khác, giáo viên phải tự bấm mở.
 - Lớp nhóm có một học viên dời buổi: bài vẫn mở cho cả lớp, vì mở theo lớp.
 - Học viên không vào trang và cron chưa chạy thì thông báo trễ tối đa 10 phút; bài vẫn hiện đúng giờ khi học viên tải trang.
-- Lớp xếp lịch tự động đã dời một buổi sang ngày khác, sau đó có học viên mới vào lớp: học viên mới vẫn nhận ngày cũ (lỗi có từ trước, bộ sinh lịch không biết buổi đã dời). Lớp dư một ngày, số thứ tự buổi lệch, và buổi thi thật có thể mất nhãn thi: đề đã giao nằm chờ giáo viên mở, đề giao sau đó hiện ngay. AC4 không phủ trường hợp này.
+- Lớp xếp lịch tự động đã dời một buổi sang ngày khác, sau đó có học viên mới vào lớp: học viên mới vẫn nhận ngày cũ (lỗi có từ trước, bộ sinh lịch không biết buổi đã dời). Lớp dư một ngày, số thứ tự buổi lệch, và buổi thi thật có thể mất nhãn thi: đề đã giao nằm chờ giáo viên mở, đề giao sau đó hiện ngay. AC4 không phủ trường hợp này. Theo dõi ở #1423.
 - Học viên trong một lớp có giờ khác nhau ở ngày thi: bài mở theo giờ sớm nhất. Chỉ gặp ở lớp từng đổi giờ rồi nhận thêm học viên trước bản này.
 - Gửi thông báo lúc bài tự mở bị lỗi thì chỉ ghi log, không gửi lại; bài vẫn hiện.
 
@@ -96,34 +96,12 @@ Bậc Standard. Hai quyết định nghiệp vụ đã có câu trả lời củ
 ## Progress snapshot (AgentKit)
 
 Written by an AgentKit hook; edits inside this block are replaced.
-Updated: 2027-01-01T11:05:18.157Z (Stop)
-Branch: vinh19410/exam-session-assignment-reveal at 5e054c10
+Updated: 2027-01-01T12:50:12.259Z (Stop)
+Branch: vinh19410/exam-session-assignment-reveal at 3b8e0917
 
-Plan phases (from the plan checkboxes): 0 of 4 complete
+Plan phases (from the plan checkboxes): 1 of 4 complete
 - phase-01-server-release.md: pending
 - phase-02-web-student-ui.md: pending
 - phase-03-docs-e2e-ship.md: pending
-- plan.md: not started (0/6)
-
-Open steps in plan.md:
-- open: AC1: giao bài (một, nhiều đề, MCP) cho buổi thi chưa bắt đầu → học viên không thấy ở trang chủ, lớp, buổi, và mở thẳng đường dẫn bị 404; không có thông báo n...
-- open: AC2: tới giờ bắt đầu → học viên thấy và làm được; cron gửi đúng một thông báo mỗi học viên.
-- open: AC3: «Mở sớm» → cả lớp thấy ngay, được báo một lần, cron không gửi lại.
-- open: AC4: dời ngày hoặc đổi giờ buổi thi → bài mở theo giờ mới, không mở ở giờ cũ; hủy, dời vì vắng, tạm dừng lớp, hoặc lịch nghỉ làm ngày đó không còn là buổi th...
-- open: AC5: buổi học thường, bài không gắn buổi, bài đã giao trước đây và Self Study Plan không đổi hành vi.
-- more open steps: 1
-
-Uncommitted files: 36
-- plans/reports/1418-assign-exam-1440-dark.png
-- plans/reports/1418-assign-exam-1440-light.png
-- plans/reports/1418-assign-exam-375-dark.png
-- plans/reports/1418-assign-exam-375-light.png
-- plans/reports/1418-assign-exam-768-dark.png
-- plans/reports/1418-assign-exam-768-light.png
-- plans/reports/1418-class-locked-1440-dark.png
-- plans/reports/1418-class-locked-1440-light.png
-- plans/reports/1418-class-locked-375-dark.png
-- plans/reports/1418-class-locked-375-light.png
-- plans/reports/1418-class-locked-768-dark.png
-- plans/reports/1418-class-locked-768-light.png
+- plan.md: done (6/6)
 <!-- agentkit:progress:end -->

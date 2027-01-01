@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: "Giao diện giáo viên và học viên"
-status: pending
+status: completed
 priority: P1
 dependencies: [1]
 ---

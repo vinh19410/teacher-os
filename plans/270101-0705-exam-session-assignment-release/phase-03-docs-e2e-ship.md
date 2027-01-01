@@ -1,7 +1,7 @@
 ---
 phase: 3
 title: "Tài liệu, E2E, phát hành staging"
-status: pending
+status: completed
 priority: P2
 dependencies: [1, 2]
 ---
