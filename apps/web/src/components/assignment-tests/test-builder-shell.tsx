@@ -228,7 +228,11 @@ export function TestBuilderShell({
 	const [lostCreate, setLostCreate] = useState<{
 		title: string;
 		knownIds: ReadonlySet<string>;
-	} | null>(null);
+	} | null>(() =>
+		bannerDraft?.unconfirmedTitle
+			? { title: bannerDraft.unconfirmedTitle, knownIds: new Set() }
+			: null,
+	);
 	useEffect(() => {
 		if (!lostCreate) return;
 		const landed = data.assignmentTests.find(
@@ -394,6 +398,7 @@ export function TestBuilderShell({
 			assigned: picked,
 			...(isOther ? { otherSlots } : {}),
 			...(createdTestId ? { createdTestId } : {}),
+			...(lostCreate ? { unconfirmedTitle: lostCreate.title } : {}),
 		});
 	}, [
 		mode,
@@ -404,6 +409,7 @@ export function TestBuilderShell({
 		isOther,
 		otherSlots,
 		createdTestId,
+		lostCreate,
 	]);
 
 	// Debounced autosave (create only): form + slot drafts, skip untouched.
@@ -469,6 +475,7 @@ export function TestBuilderShell({
 						: current.timeLimit,
 		}));
 		setOtherSlots(otherSlotsOf([]));
+		setLostCreate(null);
 		setAssigned({});
 		setOverrides({});
 		setSlotDrafts({});
@@ -914,6 +921,7 @@ export function TestBuilderShell({
 		setHeader(emptyTestHeader());
 		setOtherSlots(otherSlotsOf([]));
 		setCreatedTestId(undefined);
+		setLostCreate(null);
 		setAssigned({});
 		setOverrides({});
 		setSlotDrafts({});

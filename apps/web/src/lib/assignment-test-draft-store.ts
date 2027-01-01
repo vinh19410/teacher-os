@@ -42,6 +42,8 @@ export interface StoredAssignmentTestDraft {
 	assigned?: Record<string, string>;
 	/** Bộ đề đã tạo trên máy chủ nhưng chưa gắn được phần nào. */
 	createdTestId?: string;
+	/** Tiêu đề của lần tạo chưa rõ kết quả: bộ đề có thể đã nằm trên máy chủ. */
+	unconfirmedTitle?: string;
 }
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -171,6 +173,11 @@ function testDraftShape(value: unknown): value is StoredAssignmentTestDraft {
 	)
 		return false;
 	if (v.createdTestId !== undefined && typeof v.createdTestId !== "string")
+		return false;
+	if (
+		v.unconfirmedTitle !== undefined &&
+		typeof v.unconfirmedTitle !== "string"
+	)
 		return false;
 	return Object.values(v.slotDrafts).every(
 		(entry) => entry === null || composerValueShape(entry),

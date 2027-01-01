@@ -61,6 +61,8 @@ export function groupDeliveries(
 			{
 				...first,
 				title,
+				// Còn một phần giữ kín thì cả bộ vẫn cần được mở.
+				examLock: parts.find((part) => part.examLock)?.examLock ?? null,
 				inProgressCount: Math.max(
 					...parts.map((part) => part.inProgressCount ?? 0),
 				),

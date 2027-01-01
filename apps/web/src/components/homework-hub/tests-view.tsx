@@ -1,8 +1,8 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import type { KernelAssignmentTestRow } from "@teacher-os/api/contracts";
 import { canPublishGrade } from "@teacher-os/auth/role";
 import { Search, Send } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { PRESET_LABELS } from "@/components/assignment-tests/test-header-form";
 import { AssignPromptToClassesModal } from "@/components/assignments/assign-prompt-to-classes-modal";
 import {
@@ -30,9 +30,16 @@ export function TestsView({
 	const { data } = useData();
 	const [query, setQuery] = useState(q);
 	const lastEmitted = useRef(q);
-	const [assigning, setAssigning] = useState<KernelAssignmentTestRow | null>(
-		null,
-	);
+	// Giữ mã chứ không giữ dòng: dữ liệu tải lại thì hộp giao phải theo bản mới.
+	const [assigningId, setAssigningId] = useState<string | null>(null);
+	const assigning =
+		data.assignmentTests.find(({ id }) => id === assigningId) ?? null;
+	const assigningGone = assigningId !== null && assigning === null;
+	useEffect(() => {
+		if (!assigningGone) return;
+		setAssigningId(null);
+		toast.error("Bộ đề này không còn nữa nên chưa giao được.");
+	}, [assigningGone]);
 	const canManage =
 		data.viewer?.role === undefined || canPublishGrade(data.viewer.role);
 
@@ -175,7 +182,7 @@ export function TestsView({
 												type="button"
 												size="sm"
 												aria-label={`Giao cho lớp: ${test.title}`}
-												onClick={() => setAssigning(test)}
+												onClick={() => setAssigningId(test.id)}
 											>
 												<Send aria-hidden="true" />
 												Giao cho lớp
@@ -194,8 +201,8 @@ export function TestsView({
 				test={assigning}
 				classes={data.classes ?? []}
 				classAssignments={data.classAssignments ?? []}
-				onClose={() => setAssigning(null)}
-				onAssigned={() => setAssigning(null)}
+				onClose={() => setAssigningId(null)}
+				onAssigned={() => setAssigningId(null)}
 			/>
 		</div>
 	);

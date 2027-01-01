@@ -12,6 +12,7 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AssignSessionOption } from "@/lib/assign-sessions";
 import { HttpError } from "@/lib/kernel-load-state";
@@ -730,6 +731,7 @@ describe("giving a whole test", () => {
 				expect.stringMatching(/đã nhận bộ đề từ lần gửi trước, hạn .*05\/03/),
 			),
 		);
+		expect(vi.mocked(toast.success).mock.lastCall?.[0]).not.toContain("hạn");
 	});
 
 	test("warns when the server did not hold the test for the exam", async () => {
@@ -761,5 +763,41 @@ describe("giving a whole test", () => {
 		pick(/K12/);
 		submit();
 		await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
+	});
+
+	test("unticking a class while its result is unknown does not revive the old key", async () => {
+		mockDispatch.mockResolvedValueOnce({ kind: "outcome-unknown" });
+		mockRefresh.mockResolvedValueOnce(false);
+		const props = {
+			open: true,
+			test: testRow,
+			classes: classesFixture,
+			onClose: vi.fn(),
+			onAssigned: vi.fn(),
+		};
+		const { rerender } = render(
+			<AssignPromptToClassesModal {...props} classAssignments={[]} />,
+		);
+		pick(/K12/);
+		submit();
+		const reload = await screen.findByRole("button", { name: /Tải lại/ });
+		const key = sent()[0].deliveryKey;
+		pick(/K12/);
+		fireEvent.click(reload);
+		rerender(
+			<AssignPromptToClassesModal
+				{...props}
+				classAssignments={[given("c1", 0, key), given("c1", 1, key)]}
+			/>,
+		);
+		const again = (await screen.findByRole("button", {
+			name: "Giao lại cho IELTS 6.5 · K12",
+		})) as HTMLButtonElement;
+		await waitFor(() => expect(again.disabled).toBe(false));
+		mockDispatch.mockResolvedValue({ kind: "committed" });
+		fireEvent.click(again);
+		submit();
+		await waitFor(() => expect(sent()).toHaveLength(2));
+		expect(sent()[1].deliveryKey).not.toBe(key);
 	});
 });

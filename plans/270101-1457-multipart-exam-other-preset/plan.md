@@ -42,12 +42,12 @@ từng phần.
 
 | # | Phase | Depends | Status |
 |---|-------|---------|--------|
-| 1 | [Hợp đồng và máy chủ cho preset Other](./phase-01-other-preset-server.md) | - | Pending |
-| 2 | [Trình soạn preset Other](./phase-02-other-preset-builder.md) | 1 | Pending |
-| 3 | [Máy chủ giao bộ đề](./phase-03-test-delivery-server.md) | 1 | Pending |
-| 4 | [Màn học viên](./phase-04-student-test-view.md) | 3 | Pending |
-| 5 | [Màn giáo viên](./phase-05-teacher-delivery-ui.md) | 2, 3 | Pending |
-| 6 | [E2E, tài liệu và cổng cuối](./phase-06-e2e-docs-gates.md) | 4, 5 | Pending |
+| 1 | [Hợp đồng và máy chủ cho preset Other](./phase-01-other-preset-server.md) | - | Done |
+| 2 | [Trình soạn preset Other](./phase-02-other-preset-builder.md) | 1 | Done |
+| 3 | [Máy chủ giao bộ đề](./phase-03-test-delivery-server.md) | 1 | Done |
+| 4 | [Màn học viên](./phase-04-student-test-view.md) | 3 | Done |
+| 5 | [Màn giáo viên](./phase-05-teacher-delivery-ui.md) | 2, 3 | Done |
+| 6 | [E2E, tài liệu và cổng cuối](./phase-06-e2e-docs-gates.md) | 4, 5 | Done |
 
 ## Success Criteria
 

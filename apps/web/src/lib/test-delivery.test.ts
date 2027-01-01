@@ -75,6 +75,14 @@ describe("a test given to a class", () => {
 		);
 	});
 
+	test("still waits to be opened while any part is held", () => {
+		const held = { examLock: { opensAt: null } };
+		const [partly] = groupDeliveries([part(0, []), part(1, [], held)]);
+		expect(partly?.examLock).toEqual({ opensAt: null });
+		const [opened] = groupDeliveries([part(0, []), part(1, [])]);
+		expect(opened?.examLock).toBeNull();
+	});
+
 	test("cannot be taken back once any part has been handed in", () => {
 		const untouched = [part(0, [open("st-1")]), part(1, [open("st-1")])];
 		const started = [part(0, [open("st-1")]), part(1, [done("st-1")])];

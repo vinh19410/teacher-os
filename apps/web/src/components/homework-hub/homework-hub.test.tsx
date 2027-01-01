@@ -625,6 +625,32 @@ describe("saved tests", () => {
 		expect(screen.getByTestId("test-row-t-2")).toBeTruthy();
 	});
 
+	it("are given as they are now, not as they were when the dialog opened", async () => {
+		await open("/assignments?view=tests");
+		// Kho dữ liệu giả không tự báo thay đổi: gõ ô tìm để trang đọc lại.
+		const reread = (value: string) =>
+			fireEvent.change(
+				screen.getByRole("searchbox", { name: "Tìm bộ đề", hidden: true }),
+				{ target: { value } },
+			);
+		const give = () =>
+			within(screen.getByTestId("test-row-t-1")).getByRole("button", {
+				name: "Giao cho lớp: Đề giữa kỳ",
+			});
+		await screen.findByTestId("test-row-t-1");
+		fireEvent.click(give());
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getAllByText(/^Part \d/)).toHaveLength(1);
+		store.assignmentTests = [makeTest("t-1", "Đề giữa kỳ", ["ap-1", "ap-2"])];
+		reread("giua");
+		await waitFor(() =>
+			expect(within(dialog).getAllByText(/^Part \d/)).toHaveLength(2),
+		);
+		store.assignmentTests = [];
+		reread("giua k");
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	});
+
 	it("lead to the builder when there are none", async () => {
 		store.assignmentTests = [];
 		await open("/assignments?view=tests");
