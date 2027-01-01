@@ -991,6 +991,9 @@ to users; nothing opens or closes at those times.
   See "Trial in production" above for its limits.
 - The clock of a timed quiz counts from its start time, so it keeps running. Nothing
   is submitted automatically when it reaches zero.
+- Test-session papers do not open by the cron while maintenance is on. The first run
+  after it is turned off opens them and tells students, unless the session started
+  more than 24 hours earlier; those wait for the teacher to open them.
 - If the console cannot be reached, turn it off with
   `UPDATE maintenance_setting SET enabled = 0 WHERE id = 'global';`. No deploy is
   needed; it takes effect within 5 seconds.
