@@ -13,7 +13,7 @@ export type StatusTone =
 	| "draft"
 	| "used";
 
-export type RollupKind = "Đã nộp hết" | "Quá hạn" | "Đang mở";
+export type RollupKind = "Đã nộp hết" | "Quá hạn" | "Đang mở" | "Chưa mở";
 
 export interface RollupResult {
 	label: RollupKind;
@@ -129,6 +129,7 @@ export function extractDateISO(submittedAt: string): string {
 
 /**
  * Rollup trạng thái cấp bài giao (v2):
+ * - Chưa mở (neutral) nếu là bài của buổi thi học viên chưa thấy, kể cả đã qua hạn
  * - Đã nộp hết (ok) nếu tất cả target đã nộp (`submittedAt !== null || attemptId != null`)
  * - Quá hạn (danger) nếu chưa đủ && due < today
  * - Đang mở (neutral) còn lại
@@ -138,11 +139,15 @@ export function rollupStatus(
 	assignment: {
 		due: string;
 		dueAt?: string | null;
+		examLock?: { opensAt: string | null } | null;
 		targets: Array<{ submittedAt: string | null; attemptId?: string | null }>;
 	},
 	todayISO: string,
 	nowMs?: number,
 ): RollupResult {
+	if (assignment.examLock) {
+		return { label: "Chưa mở", tone: "neutral" };
+	}
 	if (assignment.targets.length === 0) {
 		return { label: "Đang mở", tone: "neutral" };
 	}

@@ -6,7 +6,8 @@ export type PromptStatusBadgeTone =
 	| "used"
 	| "open"
 	| "closed"
-	| "late";
+	| "late"
+	| "locked";
 
 const DOT_CLASSES: Record<PromptStatusBadgeTone, string> = {
 	draft: "border-[1.5px] border-dashed border-muted-foreground bg-transparent",
@@ -15,6 +16,7 @@ const DOT_CLASSES: Record<PromptStatusBadgeTone, string> = {
 	open: "bg-success",
 	closed: "bg-muted-foreground",
 	late: "bg-destructive",
+	locked: "border-[1.5px] border-muted-foreground bg-transparent",
 };
 
 const TEXT_CLASSES: Record<PromptStatusBadgeTone, string> = {
@@ -24,6 +26,7 @@ const TEXT_CLASSES: Record<PromptStatusBadgeTone, string> = {
 	open: "text-foreground",
 	closed: "text-foreground",
 	late: "text-destructive",
+	locked: "text-muted-foreground",
 };
 
 export function PromptStatusBadge({

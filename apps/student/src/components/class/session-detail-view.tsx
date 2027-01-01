@@ -34,6 +34,7 @@ import { RecordingPassword } from "@/components/class/recording-password";
 import { ZoomJoinButton } from "@/components/class/zoom-join-button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
+import { examStartMs } from "@/lib/exam-session";
 import {
 	getActiveStudentOrgId,
 	studentSessionRecordingVideoUrl,
@@ -69,6 +70,9 @@ export function SessionDetailView({
 	} = detail;
 	const isPaused = cls.status === "paused";
 	const sessionDate = session.date ?? "";
+	// Không cho biết đã có đề hay chưa: học viên thấy cùng một câu ở cả hai trường hợp.
+	const startMs = examStartMs(detail);
+	const examNotStarted = startMs !== null && startMs > now.getTime();
 	const isEnded = isLessonEnded(session, now);
 	const displayStatus =
 		isPaused && session.status === "upcoming"
@@ -405,8 +409,9 @@ export function SessionDetailView({
 						data-testid="session-assignments-empty"
 						className="rounded-lg border border-dashed p-5 text-center text-muted-foreground text-sm"
 					>
-						Chưa có bài tập nào được giao cho buổi học này. Giáo viên có thể
-						giao bài trước hoặc sau buổi học.
+						{examNotStarted
+							? "Bài thi sẽ hiện ở đây khi tới giờ bắt đầu buổi."
+							: "Chưa có bài tập nào được giao cho buổi học này. Giáo viên có thể giao bài trước hoặc sau buổi học."}
 					</div>
 				) : (
 					<ClassAssignmentTable

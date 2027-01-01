@@ -16,6 +16,7 @@ import {
 	lessonsToday,
 } from "@/lib/dashboard-from-kernel";
 import { useData } from "@/lib/data-store";
+import { examsWaitingForViewer } from "@/lib/exam-lock";
 import { liveGradingQueueQueryOptions } from "@/lib/repos/grading";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -70,6 +71,7 @@ export function useTodayWork(): {
 						now,
 					)
 				: [],
+			examsToOpen: examsWaitingForViewer(data),
 			riskRows: risk.rows,
 			onSelectRisk: risk.onSelect,
 			onRetry: () => {

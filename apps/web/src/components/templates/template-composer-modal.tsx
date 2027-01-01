@@ -26,6 +26,7 @@ import { Modal } from "@/components/ui/modal";
 import { resolveClassSessions, sessionLessonInfo } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
+import { shareableSessionAssignments } from "@/lib/exam-lock";
 import { invoiceCode } from "@/lib/format-invoice";
 import { historyStudentIds } from "@/lib/history-students";
 import { fmtVND } from "@/lib/mock-data";
@@ -417,13 +418,11 @@ export function TemplateComposerModal({
 		const sy =
 			syllabi.find((item) => item.id === selectedClass.syllabusId) ?? null;
 		const info = sessionLessonInfo(activeDerivedSession, sy);
-		const matchedAssignments = classAssignments
-			.filter(
-				(ca) =>
-					ca.classId === selectedClass.id &&
-					ca.sessionDate === activeDerivedSession.dateISO,
-			)
-			.map((ca) => ({ title: ca.title, due: ca.due }));
+		const matchedAssignments = shareableSessionAssignments(
+			classAssignments,
+			selectedClass.id,
+			activeDerivedSession.dateISO,
+		);
 		const meeting = sessionMeetings.find(
 			(m) =>
 				m.classId === selectedClass.id &&

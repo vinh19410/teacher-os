@@ -1576,6 +1576,34 @@ describe("bus 4-state through a real QueryClient", () => {
 		}
 	});
 
+	test("kernelCommand maps release-class-assignments and keeps which papers opened", async () => {
+		const release = {
+			type: "release-class-assignments" as const,
+			classId: "cl-1",
+			assignmentIds: ["ca-1", "ca-2"],
+		};
+		expect(kernelCommand(release)).toEqual({
+			path: "/api/classes/cl-1/assignments/release",
+			body: { assignmentIds: ["ca-1", "ca-2"] },
+		});
+
+		globalThis.fetch = ((input: RequestInfo | URL) =>
+			Promise.resolve(
+				String(input).endsWith("/api/classes/cl-1/assignments/release")
+					? jsonResponse(200, {
+							releasedIds: ["ca-1"],
+							notifiedStudentCount: 3,
+						})
+					: jsonResponse(200, snapshot),
+			)) as typeof fetch;
+		const { bus } = makeBus();
+		expect(await bus.run(release)).toMatchObject({
+			kind: "refreshed",
+			releasedIds: ["ca-1"],
+			notifiedStudentCount: 3,
+		});
+	});
+
 	test("kernelCommand maps recall-class-assignment to DELETE and parses deletedDraftCount", async () => {
 		expect(
 			kernelCommand({

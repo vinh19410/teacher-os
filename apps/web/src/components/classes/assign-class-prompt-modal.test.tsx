@@ -183,10 +183,12 @@ let currentDataFixture = {
 };
 
 const mockToastSuccess = vi.fn();
+const mockToastWarning = vi.fn();
 
 vi.mock("sonner", () => ({
 	toast: {
 		success: (...args: unknown[]) => mockToastSuccess(...args),
+		warning: (...args: unknown[]) => mockToastWarning(...args),
 		error: vi.fn(),
 	},
 }));
@@ -258,6 +260,7 @@ afterEach(() => {
 	mockSubmit.reconcile.mockReset();
 	mockSubmit.reset.mockReset();
 	mockToastSuccess.mockReset();
+	mockToastWarning.mockReset();
 });
 
 describe("AssignClassPromptModal", () => {
@@ -1784,5 +1787,96 @@ describe("AssignClassPromptModal", () => {
 		);
 		expect(screen.queryByText(/Đã chọn/)).toBeNull();
 		expect(screen.getByText("Chưa chọn đề")).toBeTruthy();
+	});
+
+	it("explains that a test paper stays hidden until the session and needs a later deadline", async () => {
+		mockSubmit.run.mockResolvedValue({
+			kind: "refreshed",
+			id: "ca-new",
+			examLock: { opensAt: "2030-11-30T12:30:00.000Z" },
+		});
+		render(
+			<AssignClassPromptModal
+				open
+				onClose={vi.fn()}
+				classGroup={testClass}
+				sessions={[
+					{ dateISO: "2030-11-28", label: "Buổi 2", examStartMs: null },
+					{
+						dateISO: "2030-11-30",
+						label: "Buổi 3",
+						examStartMs: Date.parse("2030-11-30T12:00:00.000Z"),
+					},
+				]}
+				defaultSessionDate="2030-11-28"
+			/>,
+		);
+		expect(screen.queryByTestId("assign-exam-lock-note")).toBeNull();
+		fireEvent.change(
+			screen.getByLabelText("Gắn với buổi học (không bắt buộc)"),
+			{ target: { value: "2030-11-30" } },
+		);
+		expect(screen.getByTestId("assign-exam-lock-note").textContent).toContain(
+			"tự mở lúc 19:00 30/11/2030",
+		);
+		fireEvent.click(
+			screen.getByRole("button", { name: /Writing Task 2 — Opinion/ }),
+		);
+
+		// «Hôm nay» là trước giờ thi.
+		fireEvent.click(screen.getByRole("button", { name: "Hôm nay" }));
+		expect(
+			screen.getByText(/Hạn nộp phải sau giờ bắt đầu buổi thi/),
+		).toBeTruthy();
+		const submit = screen.getByRole("button", {
+			name: "Giao bài tập",
+		}) as HTMLButtonElement;
+		expect(submit.disabled).toBe(true);
+
+		const date = screen.getByLabelText(/Ngày/);
+		fireEvent.change(date, { target: { value: "01/12/2030" } });
+		fireEvent.blur(date);
+		fireEvent.click(submit);
+		await waitFor(() =>
+			expect(mockToastSuccess).toHaveBeenCalledWith(
+				expect.stringContaining("Học viên sẽ thấy đề lúc 19:30 30/11/2030."),
+			),
+		);
+	});
+
+	it("warns when the server did not hold a paper the dialog expected to be held", async () => {
+		mockSubmit.run.mockResolvedValue({
+			kind: "refreshed",
+			id: "ca-new",
+			examLock: null,
+		});
+		render(
+			<AssignClassPromptModal
+				open
+				onClose={vi.fn()}
+				classGroup={testClass}
+				sessions={[
+					{
+						dateISO: "2030-11-30",
+						label: "Buổi 3",
+						examStartMs: Date.parse("2030-11-30T12:00:00.000Z"),
+					},
+				]}
+				defaultSessionDate="2030-11-30"
+			/>,
+		);
+		fireEvent.click(
+			screen.getByRole("button", { name: /Writing Task 2 — Opinion/ }),
+		);
+		const date = screen.getByLabelText(/Ngày/);
+		fireEvent.change(date, { target: { value: "01/12/2030" } });
+		fireEvent.blur(date);
+		fireEvent.click(screen.getByRole("button", { name: "Giao bài tập" }));
+		await waitFor(() =>
+			expect(mockToastWarning).toHaveBeenCalledWith(
+				expect.stringContaining("học viên đã thấy đề"),
+			),
+		);
+		expect(mockToastSuccess).not.toHaveBeenCalled();
 	});
 });
