@@ -1,7 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+	type QueryClient,
+	useMutation,
+	useQuery,
+	useQueryClient,
+} from "@tanstack/react-query";
 import type {
-	FeedbackDismissScope,
 	StudentFeedbackDismissResponse,
+	StudentFeedbackPendingItem,
 	StudentFeedbackPendingResponse,
 	StudentFeedbackSubmitInput,
 	StudentFeedbackSubmitResponse,
@@ -14,6 +19,35 @@ import {
 
 export function studentFeedbackPendingQueryKey(orgId: string | null) {
 	return ["student", "feedback", "pending", orgId ?? "default"] as const;
+}
+
+/** Mọi khảo sát chưa nộp, gồm cả khảo sát học viên đã đóng trong phiên này. */
+export function listOutstandingFeedback(
+	data: StudentFeedbackPendingResponse | undefined,
+): StudentFeedbackPendingItem[] {
+	if (!data) return [];
+	return [...data.items, ...(data.deferredItems ?? [])];
+}
+
+/**
+ * Gỡ một khảo sát đã kết thúc (đã nộp, bị thu hồi hoặc đã đóng biểu mẫu) khỏi
+ * cache để thẻ nhắc cập nhật ngay, không đợi lần tải lại.
+ */
+export function removeOutstandingFeedback(
+	queryClient: QueryClient,
+	dispatchId: string,
+): void {
+	const isOther = (it: StudentFeedbackPendingItem) =>
+		it.dispatchId !== dispatchId;
+	queryClient.setQueriesData<StudentFeedbackPendingResponse>(
+		{ queryKey: ["student", "feedback", "pending"] },
+		(prev) =>
+			prev && {
+				...prev,
+				items: prev.items.filter(isOther),
+				deferredItems: prev.deferredItems?.filter(isOther),
+			},
+	);
 }
 
 export async function fetchStudentPendingFeedback(): Promise<StudentFeedbackPendingResponse> {
@@ -52,9 +86,9 @@ export async function submitStudentFeedback(
 	return (await res.json()) as StudentFeedbackSubmitResponse;
 }
 
+/** «Để sau»: tạm đóng khảo sát trong phiên này. Khảo sát vẫn phải hoàn thành. */
 export async function dismissStudentFeedback(
 	dispatchId: string,
-	scope: FeedbackDismissScope,
 ): Promise<StudentFeedbackDismissResponse> {
 	const headers = getStudentHeaders({ "Content-Type": "application/json" });
 	const sentOrgId = headers["x-student-org-id"];
@@ -64,7 +98,7 @@ export async function dismissStudentFeedback(
 			method: "POST",
 			headers,
 			credentials: "include",
-			body: JSON.stringify({ scope }),
+			body: JSON.stringify({ scope: "session" }),
 		},
 	);
 	if (!res.ok) {
@@ -107,14 +141,10 @@ export function useSubmitStudentFeedback() {
 export function useDismissStudentFeedback() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: ({
-			dispatchId,
-			scope,
-		}: {
-			dispatchId: string;
-			scope: FeedbackDismissScope;
-		}) => dismissStudentFeedback(dispatchId, scope),
-		onSuccess: () => {
+		mutationFn: ({ dispatchId }: { dispatchId: string }) =>
+			dismissStudentFeedback(dispatchId),
+		// Cả khi lỗi: 404/409 nghĩa là khảo sát đã bị thu hồi, thẻ nhắc phải biết.
+		onSettled: () => {
 			void queryClient.invalidateQueries({
 				queryKey: ["student", "feedback", "pending"],
 			});

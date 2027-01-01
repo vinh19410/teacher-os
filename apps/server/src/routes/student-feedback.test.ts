@@ -461,7 +461,7 @@ describe("Student feedback API (/api/student/feedback/*) & 4 kernel attendance h
 		expect(idorOtherOrg.status).toBe(404);
 	});
 
-	test("queue orders manual before auto (FIFO), snooze session works with allowSkip=false and reappears on new sessionId, permanent skip blocked when allowSkip=false", async () => {
+	test("queue orders manual before auto (FIFO), deferring moves the queue to deferredItems for that session only, and permanent skip is always refused", async () => {
 		await db.insert(feedbackDispatch).values([
 			{
 				id: "d-auto-old",
@@ -507,19 +507,33 @@ describe("Student feedback API (/api/student/feedback/*) & 4 kernel attendance h
 			"d-manual-skip",
 			"d-auto-old",
 		]);
+		expect(q1.deferredItems).toEqual([]);
+		// Forms stored with allow_skip=true are mandatory for students too.
+		expect(q1.items.map((i) => i.form.allowSkip)).toEqual([
+			false,
+			false,
+			false,
+		]);
 
-		// Permanent skip on allowSkip=false -> 403 FEEDBACK_SKIP_NOT_ALLOWED
-		const permBlocked = await stuReq("/d-manual-req/dismiss", {
-			method: "POST",
-			body: JSON.stringify({ scope: "permanent" }),
-		});
-		expect(permBlocked.status).toBe(403);
-		expect(await permBlocked.json()).toMatchObject({
-			code: FEEDBACK_ERROR_CODES.SKIP_NOT_ALLOWED,
-		});
+		// Permanent skip is refused whatever the stored allow_skip value is.
+		for (const dispatchId of ["d-manual-req", "d-manual-skip"]) {
+			const permBlocked = await stuReq(`/${dispatchId}/dismiss`, {
+				method: "POST",
+				body: JSON.stringify({ scope: "permanent" }),
+			});
+			expect(permBlocked.status).toBe(403);
+			expect(await permBlocked.json()).toMatchObject({
+				code: FEEDBACK_ERROR_CODES.SKIP_NOT_ALLOWED,
+			});
+			const [row] = await db
+				.select({ status: feedbackDispatch.status })
+				.from(feedbackDispatch)
+				.where(eq(feedbackDispatch.id, dispatchId));
+			expect(row?.status).toBe("pending");
+		}
 
-		// Decision 5: scope="session" ("Để sau") MUST succeed even when allowSkip=false,
-		// AND snoozes ALL pending dispatches for (orgId, studentId) in this session!
+		// scope="session" ("Để sau") defers ALL pending dispatches of this student
+		// in this org for the current session.
 		const snoozeRes = await stuReq("/d-manual-req/dismiss", {
 			method: "POST",
 			body: JSON.stringify({ scope: "session" }),
@@ -537,6 +551,13 @@ describe("Student feedback API (/api/student/feedback/*) & 4 kernel attendance h
 			await stuReq("/pending", { user: "stu1-s1" })
 		).json()) as StudentFeedbackPendingResponse;
 		expect(qSameSess.items).toHaveLength(0);
+		// ...but they stay reachable so the overview card can reopen them.
+		expect(qSameSess.deferredItems?.map((i) => i.dispatchId)).toEqual([
+			"d-manual-req",
+			"d-manual-skip",
+			"d-auto-old",
+		]);
+		expect(qSameSess.deferredItems?.[0]?.form.questions).toHaveLength(4);
 
 		// New login sessionId -> entire queue immediately visible again!
 		const qNewSess = (await (
@@ -548,27 +569,72 @@ describe("Student feedback API (/api/student/feedback/*) & 4 kernel attendance h
 			"d-manual-skip",
 			"d-auto-old",
 		]);
+		expect(qNewSess.deferredItems).toEqual([]);
+	});
 
-		// Permanent skip on allowSkip=true -> status="dismissed"
-		const permOk = await stuReq("/d-manual-skip/dismiss", {
-			method: "POST",
-			body: JSON.stringify({ scope: "permanent" }),
-		});
-		expect(permOk.status).toBe(200);
-		expect((await permOk.json()) as StudentFeedbackDismissResponse).toEqual({
-			ok: true,
-			dispatchId: "d-manual-skip",
-			scope: "permanent",
-			status: "dismissed",
-		});
-
-		const qAfterPerm = (await (
-			await stuReq("/pending", { user: "stu1-s2" })
-		).json()) as StudentFeedbackPendingResponse;
-		expect(qAfterPerm.items.map((i) => i.dispatchId)).toEqual([
-			"d-manual-req",
-			"d-auto-old",
+	test("a full page of deferred surveys never hides a survey that arrived later", async () => {
+		await db.insert(feedbackDispatch).values([
+			...Array.from({ length: 10 }, (_, i) => ({
+				id: `d-deferred-${i}`,
+				orgId: "org-1",
+				formId: "form-required",
+				studentId: "stu-1",
+				source: "manual" as const,
+				manualDedupeKey: `manual:deferred:${i}`,
+				status: "pending" as const,
+				snoozedSessionId: "sess-stu1-1",
+				snoozedAt: new Date(nowMs - 1_000),
+				createdAt: new Date(nowMs - 60_000 + i),
+			})),
+			{
+				id: "d-fresh",
+				orgId: "org-1",
+				formId: "form-required",
+				studentId: "stu-1",
+				classId: "cls-1",
+				enrollmentId: "enr-1",
+				source: "auto",
+				autoDedupeKey: "auto:fresh:enr-1",
+				status: "pending",
+				createdAt: new Date(nowMs),
+			},
 		]);
+
+		const body = (await (
+			await stuReq("/pending")
+		).json()) as StudentFeedbackPendingResponse;
+		expect(body.items.map((i) => i.dispatchId)).toEqual(["d-fresh"]);
+		expect(body.deferredItems).toHaveLength(9);
+	});
+
+	test("refuses a submission without any answer, even when every question is optional", async () => {
+		await db
+			.update(feedbackQuestion)
+			.set({ required: false })
+			.where(eq(feedbackQuestion.formId, "form-skippable"));
+		await db.insert(feedbackDispatch).values({
+			id: "d-empty",
+			orgId: "org-1",
+			formId: "form-skippable",
+			studentId: "stu-1",
+			source: "manual",
+			manualDedupeKey: "manual:form-skippable:stu-1:empty",
+			status: "pending",
+		});
+
+		const empty = await stuReq("/d-empty/submit", {
+			method: "POST",
+			body: JSON.stringify({ formVersion: 1, answers: [] }),
+		});
+		expect(empty.status).toBe(422);
+		expect(await empty.json()).toMatchObject({
+			code: FEEDBACK_ERROR_CODES.INVALID_ANSWERS,
+		});
+		const [row] = await db
+			.select({ status: feedbackDispatch.status })
+			.from(feedbackDispatch)
+			.where(eq(feedbackDispatch.id, "d-empty"));
+		expect(row?.status).toBe("pending");
 	});
 
 	test("submit validates required fields, optionIds, maxLength, version drift, and handles concurrent double-submit (1x201 + 1x409)", async () => {

@@ -34,6 +34,7 @@ import {
 	OnboardingChecklistCard,
 	OnboardingChecklistRestoreButton,
 } from "@/components/overview/onboarding-checklist-card";
+import { PendingFeedbackCard } from "@/components/overview/pending-feedback-card";
 import { StudentErrorView } from "@/components/overview/student-error-view";
 import { TodayScheduleCard } from "@/components/overview/today-schedule-card";
 import { TuitionSummaryCard } from "@/components/overview/tuition-summary-card";
@@ -360,6 +361,12 @@ function StudentOverviewContent({
 						: undefined
 				}
 				nowMs={nowMs}
+			/>
+
+			<PendingFeedbackCard
+				orgId={me.student.orgId}
+				isOrgAligned={isOrgAligned}
+				className="mb-8"
 			/>
 
 			{showPlacementHighlight && !goalSummary.hasGoalData ? (

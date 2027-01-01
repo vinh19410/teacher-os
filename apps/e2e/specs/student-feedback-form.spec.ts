@@ -529,6 +529,22 @@ test.describe("Student Feedback Form & Popup Trigger E2E", () => {
 			await student1Page.waitForTimeout(300);
 			await expect(s1Modal).toHaveCount(0);
 
+			// Thẻ nhắc đỏ ở trang tổng quan vẫn còn sau F5 và mở lại được popup
+			const s1Card = student1Page.getByTestId("pending-feedback-card");
+			await expect(s1Card).toContainText("1 khảo sát chưa hoàn thành");
+			await expect(s1Card).toContainText(formTitle);
+			await captureViewportMatrix(student1Page, "student-feedback-card", {
+				fullPage: false,
+			});
+			await student1Page.getByTestId("pending-feedback-open-btn").focus();
+			await student1Page.keyboard.press("Enter");
+			await expect(s1Modal).toBeVisible();
+			await student1Page.keyboard.press("Escape");
+			await expect(s1Modal).toHaveCount(0);
+			await expect(
+				student1Page.getByTestId("pending-feedback-open-btn"),
+			).toBeFocused();
+
 			// Đăng xuất & đăng nhập lại -> popup hiện lại ngay
 			await student1Page
 				.getByRole("button", { name: "Tài khoản học viên" })
@@ -546,6 +562,7 @@ test.describe("Student Feedback Form & Popup Trigger E2E", () => {
 				ratingStars: 5,
 				textareaValue: textareaFeedback,
 			});
+			await expect(s1Card).toHaveCount(0);
 
 			// ---- LUỒNG 3: Admin Results KPI, Snapshot Preservation, Manual Trigger & Thu hồi ----
 			await adminPage.goto(`${ADMIN_BASE_URL}/feedback/${formId}?tab=results`);
@@ -623,7 +640,7 @@ test.describe("Student Feedback Form & Popup Trigger E2E", () => {
 				textareaValue: "Phản hồi đợt 2 rất ổn",
 			});
 
-			// student2 đăng nhập nhận popup Manual và bấm "Bỏ qua"
+			// student2 nhận popup Manual: không có nút "Bỏ qua", đóng rồi mở lại từ thẻ còn nguyên chữ đã gõ
 			student2Ctx = await browser.newContext({
 				viewport: { width: 1440, height: 900 },
 			});
@@ -631,6 +648,13 @@ test.describe("Student Feedback Form & Popup Trigger E2E", () => {
 			await signInStudentAndAwaitPending(student2Page, s2Email);
 			const s2Modal = student2Page.getByTestId("student-feedback-modal");
 			await expect(s2Modal).toBeVisible({ timeout: 15_000 });
+			await expect(s2Modal.getByRole("button", { name: "Bỏ qua" })).toHaveCount(
+				0,
+			);
+			const s2Textarea = s2Modal.locator(
+				'[data-question-type="textarea"] textarea',
+			);
+			await s2Textarea.fill("Đang viết dở");
 
 			await Promise.all([
 				student2Page.waitForResponse(
@@ -640,12 +664,20 @@ test.describe("Student Feedback Form & Popup Trigger E2E", () => {
 						r.request().method() === "POST" &&
 						r.status() === 200,
 				),
-				student2Page.getByTestId("student-feedback-skip-btn").click(),
+				student2Page.getByTestId("student-feedback-close-btn").click(),
 			]);
 			await expect(s2Modal).toHaveCount(0);
+			await student2Page.getByTestId("pending-feedback-open-btn").click();
+			await expect(s2Textarea).toHaveValue("Đang viết dở");
+			await student2Page.getByTestId("student-feedback-defer-btn").click();
+			await expect(s2Modal).toHaveCount(0);
+
 			await reloadStudentAndAwaitPending(student2Page);
 			await student2Page.waitForTimeout(300);
 			await expect(s2Modal).toHaveCount(0);
+			await expect(
+				student2Page.getByTestId("pending-feedback-card"),
+			).toBeVisible();
 
 			// Kiểm Results KPI sau đợt 2 & chụp POT Admin Results
 			await adminPage.goto(`${ADMIN_BASE_URL}/feedback/${formId}?tab=results`);
@@ -657,7 +689,10 @@ test.describe("Student Feedback Form & Popup Trigger E2E", () => {
 			).toContainText("2");
 			await expect(
 				adminPage.getByTestId("feedback-kpi-responded"),
-			).toContainText("1 đã bỏ qua");
+			).not.toContainText("bỏ qua");
+			await expect(adminPage.getByTestId("feedback-kpi-pending")).toContainText(
+				"1",
+			);
 			await expect(adminPage.getByTestId("feedback-kpi-rate")).toContainText(
 				"66,7%",
 			);
