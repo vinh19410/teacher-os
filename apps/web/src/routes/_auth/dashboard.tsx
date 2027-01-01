@@ -101,7 +101,7 @@ function ClassicDashboard() {
 	const examsToOpen = examsWaitingForViewer(data);
 	const openTasks = reminders.isSuccess
 		? [
-				examsToOpen > 0,
+				examsToOpen.length > 0,
 				reminders.data.attendance.pending > 0,
 				reminders.data.overdueGrading.count > 0,
 				canAccessFinance && (reminders.data.tuition?.students ?? 0) > 0,
@@ -218,9 +218,9 @@ function ClassicDashboard() {
 						{reminders.isFetching ? "Đang tải…" : "Làm mới"}
 					</Button>
 				</div>
-				{examsToOpen > 0 && (
+				{examsToOpen.length > 0 && (
 					<div className="mb-4">
-						<ExamsToOpenTask count={examsToOpen} />
+						<ExamsToOpenTask exams={examsToOpen} />
 					</div>
 				)}
 				{reminders.isPending ? (

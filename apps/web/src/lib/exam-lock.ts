@@ -22,23 +22,36 @@ export function examLockText(ca: ExamLockSource): string | null {
 		: "Chờ bạn mở";
 }
 
+export interface WaitingExam {
+	id: string;
+	title: string;
+	classId: string;
+	className: string;
+}
+
 /**
- * Số bài thi không có giờ tự mở nên chờ người đang xem mở. Lớp tạm dừng thì chưa
+ * Bài thi không có giờ tự mở nên chờ người đang xem mở. Lớp tạm dừng thì chưa
  * cần mở; trợ giảng không mở được bài nên không nhắc.
  */
 export function examsWaitingForViewer(data: {
-	classAssignments?: readonly Pick<ClassAssignment, "classId" | "examLock">[];
-	classes: readonly Pick<ClassGroup, "id" | "status">[];
+	classAssignments?: readonly Pick<
+		ClassAssignment,
+		"id" | "title" | "classId" | "examLock"
+	>[];
+	classes: readonly Pick<ClassGroup, "id" | "name" | "status">[];
 	viewer?: { role?: string } | null;
-}): number {
+}): WaitingExam[] {
 	const { classAssignments = [], classes, viewer } = data;
-	if (viewer?.role !== undefined && !canPublishGrade(viewer.role)) return 0;
-	const active = new Set(
-		classes.filter((c) => c.status !== "paused").map((c) => c.id),
+	if (viewer?.role !== undefined && !canPublishGrade(viewer.role)) return [];
+	const activeNames = new Map(
+		classes.filter((c) => c.status !== "paused").map((c) => [c.id, c.name]),
 	);
-	return classAssignments.filter(
-		(ca) => ca.examLock?.opensAt === null && active.has(ca.classId),
-	).length;
+	return classAssignments.flatMap(({ id, title, classId, examLock }) => {
+		const className = activeNames.get(classId);
+		return examLock?.opensAt === null && className !== undefined
+			? [{ id, title, classId, className }]
+			: [];
+	});
 }
 
 /** Bài của một buổi được phép nêu tên trong tin nhắn gửi học viên. */

@@ -269,12 +269,14 @@ test("a test paper stays hidden until the teacher opens it early or the session 
 		const reminder = page.getByTestId("today-task-exams");
 		await expect(reminder).toContainText("1 bài thi chờ bạn mở");
 		await shots(page, "today-reminder", reminder);
-		await reminder.getByRole("link", { name: "Xem bài" }).click();
-		await expect(page).toHaveURL(/work=locked/);
-		await expect(page.getByText("Chờ bạn mở").first()).toBeVisible();
-		await expect(page.getByText(onTimeTitle).first()).toBeVisible();
-		await expect(page.getByText(earlyTitle)).toHaveCount(0);
-		await shots(page, "locked-filter", page.getByText(onTimeTitle).first());
+		await reminder.getByRole("link", { name: onTimeTitle }).click();
+		await expect(lockedRow(onTimeTitle)).toContainText("Chờ bạn mở");
+		await page.getByRole("button", { name: /^Chưa mở/ }).click();
+		await expect(lockedRow(earlyTitle)).toHaveCount(0);
+		await expect(
+			lockedRow(onTimeTitle).getByRole("button", { name: /^Mở sớm/ }),
+		).toBeVisible();
+		await shots(page, "locked-filter", lockedRow(onTimeTitle));
 
 		// Buổi thi dời về hôm nay và đã bắt đầu: học viên mở trang là thấy đề.
 		await runSql([

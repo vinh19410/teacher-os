@@ -88,3 +88,39 @@ Không migration. Sau khi lùi code, bài còn khóa sẽ ẩn mãi; mở bằng
 
 ## Validation Log
 Bậc Standard. Hai quyết định nghiệp vụ đã có câu trả lời của người dùng (mở cả lớp; bài cũ giữ nguyên). Các điểm còn lại là lựa chọn kỹ thuật đảo ngược được, chọn theo hướng không lộ đề. Failed: 0 sau khi sửa.
+
+<!-- agentkit:progress:start -->
+## Progress snapshot (AgentKit)
+
+Written by an AgentKit hook; edits inside this block are replaced.
+Updated: 2027-01-01T10:21:01.880Z (Stop)
+Branch: vinh19410/exam-session-assignment-reveal at 96b431b6
+
+Plan phases (from the plan checkboxes): 0 of 4 complete
+- phase-01-server-release.md: pending
+- phase-02-web-student-ui.md: pending
+- phase-03-docs-e2e-ship.md: pending
+- plan.md: not started (0/6)
+
+Open steps in plan.md:
+- open: AC1: giao bài (một, nhiều đề, MCP) cho buổi thi chưa bắt đầu → học viên không thấy ở trang chủ, lớp, buổi, và mở thẳng đường dẫn bị 404; không có thông báo n...
+- open: AC2: tới giờ bắt đầu → học viên thấy và làm được; cron gửi đúng một thông báo mỗi học viên.
+- open: AC3: «Mở sớm» → cả lớp thấy ngay, được báo một lần, cron không gửi lại.
+- open: AC4: dời ngày hoặc đổi giờ buổi thi → bài mở theo giờ mới, không mở ở giờ cũ; hủy, dời vì vắng, tạm dừng lớp, hoặc lịch nghỉ làm ngày đó không còn là buổi th...
+- open: AC5: buổi học thường, bài không gắn buổi, bài đã giao trước đây và Self Study Plan không đổi hành vi.
+- more open steps: 1
+
+Uncommitted files: 30
+- plans/reports/1418-assign-exam-1440-dark.png
+- plans/reports/1418-assign-exam-1440-light.png
+- plans/reports/1418-assign-exam-375-dark.png
+- plans/reports/1418-assign-exam-375-light.png
+- plans/reports/1418-assign-exam-768-dark.png
+- plans/reports/1418-assign-exam-768-light.png
+- plans/reports/1418-class-locked-1440-dark.png
+- plans/reports/1418-class-locked-1440-light.png
+- plans/reports/1418-class-locked-375-dark.png
+- plans/reports/1418-class-locked-375-light.png
+- plans/reports/1418-class-locked-768-dark.png
+- plans/reports/1418-class-locked-768-light.png
+<!-- agentkit:progress:end -->

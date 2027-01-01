@@ -89,9 +89,9 @@ describe("a paper students cannot see yet", () => {
 		const count = (status: string, role = "teacher") =>
 			examsWaitingForViewer({
 				classAssignments: [held, scheduled, opened],
-				classes: [{ id: "cl-1", status }] as never,
+				classes: [{ id: "cl-1", name: "K12", status }] as never,
 				viewer: { role },
-			});
+			}).length;
 		expect(count("active")).toBe(1);
 		expect(count("active", "ta")).toBe(0);
 		expect(count("paused")).toBe(0);

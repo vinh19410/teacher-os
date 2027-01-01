@@ -399,8 +399,9 @@ describe("Hôm nay — việc cần làm", () => {
 		await openToday(twoSessions({ classAssignments: [paper] as never }));
 		const task = await screen.findByTestId("today-task-exams");
 		expect(within(task).getByText("1 bài thi chờ bạn mở")).toBeTruthy();
+		expect(within(task).getByText("Đề giữa kỳ")).toBeTruthy();
 		expect(hrefOf(within(task).getByRole("link"))).toBe(
-			"/assignments?view=assigned&work=locked",
+			"/classes/cl-1?tab=assignments",
 		);
 	});
 
