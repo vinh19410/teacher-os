@@ -1,4 +1,6 @@
 import {
+	ASSIGNMENT_TEST_OTHER_SKILL,
+	ASSIGNMENT_TEST_OTHER_SLOTS,
 	ASSIGNMENT_TEST_PRESETS,
 	type AssignmentQuestion,
 	type AssignmentSkill,
@@ -46,26 +48,60 @@ export function mapAssignmentTests(
  * preset của skill — thứ tự mảng chính là position 0,1,2… trên server.
  * `assignedByPart` chỉ chứa slot đã gán prompt (replace-all: slot trống
  * rơi khỏi mảng). qStartOverride giữ nguyên giá trị hiện có khi part còn
- * được gán lại.
+ * được gán lại. Bộ đề tự do không có thứ tự sẵn nên truyền `otherSlots`.
  */
 export function partsSetPayload(
 	skill: string,
 	assignedByPart: Record<string, string | null>,
 	overridesByPart: Record<string, number | null> = {},
+	otherSlots: readonly string[] = [],
 ): AssignmentTestPartsSet {
-	const preset = ASSIGNMENT_TEST_PRESETS[skill as AssignmentSkill];
-	const slots = preset?.slots ?? [];
+	const slots =
+		skill === ASSIGNMENT_TEST_OTHER_SKILL
+			? otherSlots
+			: (ASSIGNMENT_TEST_PRESETS[skill as AssignmentSkill]?.slots ?? []).map(
+					(slot) => slot.part,
+				);
 	return slots
-		.filter((slot) => assignedByPart[slot.part])
-		.map((slot) => {
+		.filter((part) => assignedByPart[part])
+		.map((part) => {
 			const item: AssignmentTestPartsSet[number] = {
-				part: slot.part,
-				promptId: assignedByPart[slot.part] as string,
+				part,
+				promptId: assignedByPart[part] as string,
 			};
-			const override = overridesByPart[slot.part];
+			const override = overridesByPart[part];
 			if (override != null) item.qStartOverride = override;
 			return item;
 		});
+}
+
+/** Các phần của một bộ đề tự do theo thứ tự đã lưu; luôn có ít nhất một phần. */
+export function otherSlotsOf(
+	parts: readonly { part: string; position: number }[],
+): string[] {
+	const slots = [...parts]
+		.sort((a, b) => a.position - b.position)
+		.map(({ part }) => part);
+	return slots.length > 0 ? slots : ASSIGNMENT_TEST_OTHER_SLOTS.slice(0, 1);
+}
+
+/** Mã còn trống đầu tiên; `undefined` khi đã đủ số phần tối đa. */
+export const nextOtherSlot = (slots: readonly string[]): string | undefined =>
+	ASSIGNMENT_TEST_OTHER_SLOTS.find((slot) => !slots.includes(slot));
+
+/**
+ * Ghép các phần máy chủ đang có vào danh sách trên màn hình. Phần trống vừa thêm
+ * chưa từng gửi lên nên được giữ lại.
+ */
+export function mergeOtherSlots(
+	current: string[],
+	saved: readonly string[],
+): string[] {
+	const known = current.filter((slot) => saved.includes(slot));
+	return known.length === saved.length &&
+		known.every((slot, index) => slot === saved[index])
+		? current
+		: [...saved, ...current.filter((slot) => !saved.includes(slot))];
 }
 
 /** Đề của từng part: mã đã gửi lên và mã máy chủ thật sự gắn vào. */

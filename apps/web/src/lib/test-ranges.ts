@@ -29,9 +29,13 @@ export interface TestRange {
  * qStartOverride nếu có); qStart part sau = qStart + count của part trước,
  * trừ khi part đó có qStartOverride. Part chưa gắn prompt (count 0) giữ
  * nguyên mốc cho part sau — một slot trống không dịch số.
+ *
+ * `restartEachPart`: bộ đề tự do giao từng phần riêng, nên học viên thấy phần nào
+ * cũng bắt đầu từ câu 1.
  */
 export function computeTestRanges(test: {
 	parts: TestRangePartInput[];
+	restartEachPart?: boolean;
 }): TestRange[] {
 	const ranges: TestRange[] = [];
 	let next = 1;
@@ -39,7 +43,7 @@ export function computeTestRanges(test: {
 		const qStart = part.qStartOverride ?? next;
 		const count = part.promptQuestions.length;
 		ranges.push({ part: part.part, qStart, count });
-		next = qStart + count;
+		next = test.restartEachPart ? 1 : qStart + count;
 	}
 	return ranges;
 }

@@ -272,6 +272,22 @@ describe("DeleteDraftPromptModal — bản nháp đang được dùng", () => {
 		});
 	});
 
+	test("phần của bộ đề Other nhận bài khác phần thi và đề kèm Writing", async () => {
+		mockFetchUsage.mockResolvedValue({
+			...NO_USAGE,
+			tests: [{ id: "atp-1", title: "Bộ tự do", part: "o3", locked: false }],
+		} satisfies AssignmentPromptUsage);
+		renderModal(bank);
+		const list = await screen.findByRole("list", {
+			name: "Nơi đang dùng bản nháp",
+		});
+		expect(list.textContent).toContain("Bộ tự do");
+		expect(list.textContent).not.toContain("o3");
+		expect(optionTitles()).toContain("Task 1");
+		expect(optionTitles()).toContain("Đề kèm Writing");
+		expect(optionTitles()).not.toContain("Reading");
+	});
+
 	test("không giữ lựa chọn đã bị ô tìm kiếm lọc mất", async () => {
 		mockFetchUsage.mockResolvedValue(usedInClass);
 		renderModal(bank);

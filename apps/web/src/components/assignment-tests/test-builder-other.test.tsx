@@ -1,0 +1,457 @@
+// @vitest-environment jsdom
+
+import type {
+	KernelAssignmentPromptRow,
+	KernelAssignmentTestRow,
+} from "@teacher-os/api/contracts";
+import {
+	cleanup,
+	fireEvent,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { saveAssignmentTestDraft } from "@/lib/assignment-test-draft-store";
+import { useData } from "@/lib/data-store";
+import {
+	type KernelServer,
+	renderWithKernel,
+	snapshotFixture,
+	startKernelServer,
+} from "@/test/kernel-harness";
+
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
+vi.mock("@/lib/reauth", () => ({ reauth: vi.fn() }));
+
+import { TestBuilderShell } from "./test-builder-shell";
+
+afterEach(() => {
+	cleanup();
+	localStorage.clear();
+	sessionStorage.clear();
+	navigate.mockReset();
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
+
+const prompt = (
+	id: string,
+	title: string,
+	skill: string,
+	part: string,
+	type: string,
+	count: number,
+	extra: Partial<KernelAssignmentPromptRow> = {},
+) =>
+	({
+		id,
+		skill,
+		part,
+		type,
+		task: part,
+		genre: type,
+		title,
+		band: "7.0",
+		source: "",
+		prompt: "Đề bài",
+		passage: "",
+		questions: Array.from({ length: count }, (_, index) => ({
+			stem: `Câu ${index + 1}`,
+			answer: "went",
+			opts: null,
+			alts: "",
+		})),
+		status: "ready",
+		createdAt: "2026-09-27T00:00:00Z",
+		...extra,
+	}) as KernelAssignmentPromptRow;
+
+const BANK = [
+	prompt("pr-g", "Thì quá khứ", "grammar", "g1", "gap", 5),
+	prompt("pr-s", "Quê hương", "speaking", "part1", "hometown", 0),
+	prompt("pr-r", "Đường sắt", "reading", "p2", "tfng", 3),
+];
+
+const otherTest = (
+	parts: [part: string, promptId: string][],
+): KernelAssignmentTestRow => ({
+	id: "at-new",
+	title: "Bộ tự do",
+	description: null,
+	skill: "other",
+	timeLimitSeconds: null,
+	collection: null,
+	testGroup: null,
+	status: "draft",
+	parts: parts.map(([part, promptId], position) => ({
+		testId: "at-new",
+		promptId,
+		part,
+		position,
+		qStartOverride: null,
+	})),
+});
+
+type SentPart = { part: string; promptId: string };
+const sentParts = (server: KernelServer) =>
+	server.writes
+		.filter(({ path }) => path.endsWith("/parts"))
+		.map(({ body }) =>
+			(body as SentPart[]).map(({ part, promptId }) => [part, promptId]),
+		);
+
+const start = (
+	tests: KernelAssignmentTestRow[] = [],
+	partsStatus: () => number = () => 200,
+	bank = BANK,
+) =>
+	startKernelServer(
+		snapshotFixture({ assignmentPrompts: bank, assignmentTests: tests }),
+		({ method, path, body }, server) => {
+			if (method === "POST" && path === "/api/assignments/tests") {
+				server.snapshot.assignmentTests = [
+					{ ...otherTest([]), ...(body as KernelAssignmentTestRow) },
+				];
+				return { status: 201, body: { id: "at-new" } };
+			}
+			if (path === "/api/assignments/tests/at-new/parts") {
+				const status = partsStatus();
+				const [test] = server.snapshot.assignmentTests ?? [];
+				if (test && status === 200) {
+					test.parts = otherTest(
+						(body as SentPart[]).map(({ part, promptId }) => [part, promptId]),
+					).parts;
+				}
+				return { status, body: { id: "at-new" } };
+			}
+			return undefined;
+		},
+	);
+
+/** Trang soạn mới, rồi trang sửa mở ra từ dữ liệu đang có trong bộ nhớ. */
+function Pages() {
+	const { data } = useData();
+	const [editing, setEditing] = useState<string | null>(null);
+	navigate.mockImplementation(({ params }) => {
+		if (params) setEditing(params.id);
+	});
+	const test = data.assignmentTests.find((row) => row.id === editing);
+	return test ? (
+		<TestBuilderShell key={test.id} mode="edit" test={test} />
+	) : (
+		<TestBuilderShell mode="create" />
+	);
+}
+
+function EditPage() {
+	const { data } = useData();
+	const [test] = data.assignmentTests;
+	return test ? <TestBuilderShell mode="edit" test={test} /> : null;
+}
+
+const button = (name: string | RegExp, index = 0) =>
+	screen.getAllByRole("button", { name })[index] as HTMLButtonElement;
+const count = (name: string | RegExp) =>
+	screen.queryAllByRole("button", { name }).length;
+
+async function openOther() {
+	renderWithKernel(<Pages />);
+	fireEvent.change(await screen.findByLabelText("Preset"), {
+		target: { value: "Other" },
+	});
+}
+
+async function pick(title: string, slot = 0) {
+	fireEvent.click(button("Chọn từ ngân hàng", slot));
+	fireEvent.click(
+		await within(await screen.findByRole("dialog")).findByText(title),
+	);
+}
+
+describe("preset Other: thêm và bớt part", () => {
+	it("bắt đầu với một part trống, chỉ chọn từ ngân hàng, không giới hạn giờ", async () => {
+		start();
+		await openOther();
+		expect(count("Chọn từ ngân hàng")).toBe(1);
+		expect(count("Soạn mới")).toBe(0);
+		expect(count("Bỏ Part 1")).toBe(0);
+		expect(
+			(screen.getByLabelText(/^Time limit/) as HTMLInputElement).value,
+		).toBe("");
+	});
+
+	it("thêm tới 10 part rồi khóa, mỗi lần thêm đưa focus vào part mới", async () => {
+		start();
+		await openOther();
+		for (let index = 1; index < 10; index += 1) {
+			fireEvent.click(button("Thêm part"));
+			await waitFor(() =>
+				expect(document.activeElement).toBe(button("Chọn từ ngân hàng", index)),
+			);
+		}
+		expect(button("Thêm part").disabled).toBe(true);
+		expect(screen.getByText(/Tối đa 10 part/)).toBeTruthy();
+	}, 20_000);
+
+	it("✕ gỡ đề trước, lần nữa mới bỏ part; nhãn đánh lại theo thứ tự", async () => {
+		start();
+		await openOther();
+		fireEvent.click(button("Thêm part"));
+		fireEvent.click(button("Thêm part"));
+		await pick("Quê hương", 1);
+		fireEvent.click(button("Gỡ đề khỏi Part 2"));
+		expect(count("Chọn từ ngân hàng")).toBe(3);
+		fireEvent.click(button("Bỏ Part 2"));
+		expect(count("Chọn từ ngân hàng")).toBe(2);
+		expect(count("Bỏ Part 2")).toBe(1);
+		await waitFor(() =>
+			expect(document.activeElement).toBe(button("Chọn từ ngân hàng", 0)),
+		);
+	});
+
+	it("chọn lại preset theo kỹ năng thì trở về part cố định và thời gian mặc định", async () => {
+		start();
+		await openOther();
+		fireEvent.change(screen.getByLabelText("Preset"), {
+			target: { value: "Academic IELTS Listening" },
+		});
+		expect(screen.getByText("Parts (4 slot)")).toBeTruthy();
+		expect(count("Thêm part")).toBe(0);
+		expect(
+			(screen.getByLabelText(/^Time limit/) as HTMLInputElement).value,
+		).toBe("60:00");
+	});
+});
+
+describe("preset Other: hộp chọn đề", () => {
+	it("mọi kỹ năng, lọc theo kỹ năng, tìm không dấu, khóa đề đã dùng", async () => {
+		start();
+		await openOther();
+		fireEvent.click(button("Chọn từ ngân hàng"));
+		let dialog = within(await screen.findByRole("dialog"));
+		for (const { title } of BANK) expect(dialog.getByText(title)).toBeTruthy();
+		fireEvent.click(dialog.getByRole("button", { name: "Speaking" }));
+		expect(dialog.queryByText("Thì quá khứ")).toBeNull();
+		expect(dialog.getByText("Quê hương")).toBeTruthy();
+		fireEvent.click(dialog.getByRole("button", { name: "Tất cả" }));
+		fireEvent.change(dialog.getByRole("searchbox"), {
+			target: { value: "duong sat" },
+		});
+		expect(dialog.queryByText("Quê hương")).toBeNull();
+		fireEvent.click(dialog.getByText("Đường sắt"));
+
+		fireEvent.click(button("Thêm part"));
+		fireEvent.click(button("Chọn từ ngân hàng"));
+		dialog = within(await screen.findByRole("dialog"));
+		const used = dialog.getByText("Đường sắt").closest("button");
+		expect(used?.disabled).toBe(true);
+		expect(used?.textContent).toContain("Đã dùng ở Part 1");
+	});
+
+	it("chỉ hiện 50 đề đầu và nói còn bao nhiêu", async () => {
+		start(
+			[],
+			undefined,
+			Array.from({ length: 53 }, (_, index) =>
+				prompt(`pr-${index}`, `Đề số ${index}`, "grammar", "g1", "gap", 1),
+			),
+		);
+		await openOther();
+		fireEvent.click(button("Chọn từ ngân hàng"));
+		const dialog = within(await screen.findByRole("dialog"));
+		expect(dialog.getAllByText(/^Đề số/)).toHaveLength(50);
+		expect(dialog.getByText(/Còn 3 đề khác/)).toBeTruthy();
+	});
+
+	it("ngân hàng trống thì không nhắc Soạn mới", async () => {
+		start([], undefined, []);
+		await openOther();
+		fireEvent.click(button("Chọn từ ngân hàng"));
+		const dialog = await screen.findByRole("dialog");
+		expect(dialog.textContent).toContain("Chưa có đề");
+		expect(dialog.textContent).not.toContain("Soạn mới");
+	});
+});
+
+describe("preset Other: lưu và tải lại", () => {
+	it("tạo bộ trộn kỹ năng, gửi đúng thứ tự trên màn hình", async () => {
+		const server = start();
+		await openOther();
+		fireEvent.change(screen.getByLabelText(/Tiêu đề/), {
+			target: { value: "Giữa khóa" },
+		});
+		await pick("Thì quá khứ");
+		fireEvent.click(button("Thêm part"));
+		await pick("Đường sắt");
+		expect(screen.getByText("2/2 parts · 8 questions")).toBeTruthy();
+		// Học viên thấy mỗi phần đánh số từ 1.
+		expect(screen.getByText(/Đường sắt · Câu 1–3/)).toBeTruthy();
+		expect(screen.getByText(/^Reading · .+ · 3 câu$/)).toBeTruthy();
+		fireEvent.click(button("Tạo bộ đề"));
+		await screen.findByRole("button", { name: "Lưu thông tin" });
+		expect(sentParts(server)).toEqual([
+			[
+				["o1", "pr-g"],
+				["o2", "pr-r"],
+			],
+		]);
+		expect(localStorage.length).toBe(0);
+	});
+
+	it("mở bộ có mã phần rời rạc: giữ thứ tự đã lưu, phần mới lấy mã còn trống", async () => {
+		const server = start([
+			otherTest([
+				["o3", "pr-s"],
+				["o1", "pr-g"],
+			]),
+		]);
+		renderWithKernel(<EditPage />);
+		await screen.findByText("Bộ tự do");
+		expect(screen.getAllByRole("button", { name: /^Gỡ đề khỏi/ }).length).toBe(
+			2,
+		);
+		const cardOf = (name: string) =>
+			button(name).closest(".border")?.parentElement?.textContent;
+		expect(cardOf("Gỡ đề khỏi Part 1")).toContain("Part 1Quê hương");
+		expect(cardOf("Gỡ đề khỏi Part 2")).toContain("Part 2Thì quá khứ");
+		fireEvent.click(button("Thêm part"));
+		await pick("Đường sắt");
+		await waitFor(() =>
+			expect(sentParts(server)).toEqual([
+				[
+					["o3", "pr-s"],
+					["o1", "pr-g"],
+					["o2", "pr-r"],
+				],
+			]),
+		);
+	});
+
+	it("bộ chưa có phần nào vẫn hiện một phần trống", async () => {
+		start([otherTest([])]);
+		renderWithKernel(<EditPage />);
+		await screen.findByText("Bộ tự do");
+		expect(count("Chọn từ ngân hàng")).toBe(1);
+	});
+
+	it("đồng bộ từ máy chủ không làm mất phần trống vừa thêm", async () => {
+		const server = start([otherTest([["o1", "pr-g"]])]);
+		renderWithKernel(<EditPage />);
+		await screen.findByText("Bộ tự do");
+		fireEvent.click(button("Thêm part"));
+		fireEvent.click(button("Thêm part"));
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		server.snapshotReply = () => ({ status: 503, body: {} });
+		await pick("Đường sắt", 1);
+		await screen.findByRole("button", { name: /ải lại$/ });
+		// Một tab khác vừa gắn thêm phần.
+		server.snapshot.assignmentTests = [
+			otherTest([
+				["o1", "pr-g"],
+				["o3", "pr-r"],
+				["o5", "pr-s"],
+			]),
+		];
+		server.snapshotReply = undefined;
+		fireEvent.click(button(/ải lại$/));
+		await waitFor(() => expect(count(/^Gỡ đề khỏi/)).toBe(3));
+		expect(count("Chọn từ ngân hàng")).toBe(1);
+	}, 20_000);
+
+	it("gắn phần thất bại thì ở lại, giữ lựa chọn, và lần lưu sau không tạo bộ thứ hai", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		let status = 400;
+		const server = start([], () => status);
+		await openOther();
+		fireEvent.change(screen.getByLabelText(/Tiêu đề/), {
+			target: { value: "Giữa khóa" },
+		});
+		await pick("Thì quá khứ");
+		fireEvent.click(button("Tạo bộ đề"));
+		await screen.findByText(/Đã tạo bộ đề nhưng chưa gắn được/);
+		expect(navigate).not.toHaveBeenCalled();
+		expect(count("Gỡ đề khỏi Part 1")).toBe(1);
+		expect(
+			(screen.getByLabelText(/^Preset/) as HTMLSelectElement).disabled,
+		).toBe(true);
+		status = 200;
+		fireEvent.click(button("Gắn lại các part"));
+		await screen.findByRole("button", { name: "Lưu thông tin" });
+		expect(
+			server.writes.filter(({ method }) => method === "POST"),
+		).toHaveLength(1);
+		expect(sentParts(server)).toHaveLength(2);
+	}, 20_000);
+});
+
+describe("preset Other: bản nháp tự lưu và xem trước", () => {
+	it("chọn đề rồi bấm xem trước ngay thì quay lại vẫn còn nguyên", async () => {
+		start();
+		await openOther();
+		await pick("Thì quá khứ");
+		fireEvent.click(button("Thêm part"));
+		fireEvent.click(button("Thêm part"));
+		await pick("Quê hương", 1);
+		fireEvent.click(button("Xem trước"));
+		expect(navigate).toHaveBeenCalledWith({ to: "/assignments/tests/preview" });
+		cleanup();
+		renderWithKernel(<Pages />);
+		await screen.findByText(/Đã phục hồi bản nháp/);
+		expect(count("Gỡ đề khỏi Part 1")).toBe(1);
+		expect(count("Gỡ đề khỏi Part 3")).toBe(1);
+		expect(count("Chọn từ ngân hàng")).toBe(1);
+		fireEvent.click(button("Hủy"));
+		expect(screen.getByText("Parts (3 slot)")).toBeTruthy();
+	});
+
+	it("không khôi phục đề đã bị xóa khỏi ngân hàng", async () => {
+		start();
+		saveAssignmentTestDraft({
+			schemaVersion: 2,
+			savedAt: Date.now(),
+			test: {
+				title: "Cũ",
+				description: "",
+				skill: "other",
+				timeLimitSeconds: null,
+				collection: "",
+				testGroup: "",
+			},
+			slotDrafts: {},
+			otherSlots: ["o2", "o1"],
+			assigned: { o2: "pr-mất", o1: "pr-g" },
+		});
+		renderWithKernel(<Pages />);
+		await screen.findByText(/Đã phục hồi bản nháp/);
+		expect(count("Chọn từ ngân hàng")).toBe(1);
+		expect(count("Gỡ đề khỏi Part 2")).toBe(1);
+	});
+});
+
+it("preset Other: soát đáp án theo từng part vì part nào cũng đánh số từ 1", async () => {
+	const server = start([
+		otherTest([
+			["o1", "pr-g"],
+			["o2", "pr-s"],
+			["o3", "pr-r"],
+		]),
+	]);
+	vi.spyOn(window, "confirm").mockReturnValue(true);
+	renderWithKernel(<EditPage />);
+	await screen.findByText("Bộ tự do");
+	fireEvent.click(button("Soát đáp án"));
+	const keys = screen.getAllByLabelText("Nội dung key dán vào");
+	// Part Speaking không có câu hỏi nên không có ô soát.
+	expect(keys).toHaveLength(2);
+	fireEvent.change(keys[1] as HTMLElement, { target: { value: "1. FALSE" } });
+	fireEvent.click(button(/^Áp dụng 1/));
+	await waitFor(() =>
+		expect(
+			server.writes.filter(({ path }) => path.includes("/prompts/")),
+		).toHaveLength(1),
+	);
+	expect(server.writes.at(-1)?.path).toContain("pr-r");
+});

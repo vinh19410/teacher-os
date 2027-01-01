@@ -1,4 +1,5 @@
 import {
+	ASSIGNMENT_TEST_OTHER_SKILL,
 	type AssignmentTestCreate,
 	assignmentTestCreateSchema,
 } from "@teacher-os/api/contracts";
@@ -125,6 +126,7 @@ const PRESET_LABELS: Record<string, string> = {
 	listening: "Academic IELTS Listening",
 	writing: "Academic IELTS Writing",
 	speaking: "Academic IELTS Speaking",
+	[ASSIGNMENT_TEST_OTHER_SKILL]: "Other",
 };
 
 export function TestHeaderForm({
@@ -192,7 +194,15 @@ export function TestHeaderForm({
 				</Field>
 				<Field
 					label="Preset"
-					help={skillLocked ? "Kỹ năng cố định theo parts đã gắn." : undefined}
+					help={
+						value.skill === ASSIGNMENT_TEST_OTHER_SKILL
+							? skillLocked
+								? "Không đổi được preset của bộ đề đã tạo."
+								: "Tự chọn số part, mỗi part là một đề bất kỳ trong ngân hàng."
+							: skillLocked
+								? "Kỹ năng cố định theo parts đã gắn."
+								: undefined
+					}
 				>
 					<Select
 						value={PRESET_LABELS[value.skill] ?? value.skill}
