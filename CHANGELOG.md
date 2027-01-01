@@ -14,9 +14,11 @@ Quy ước khi cập nhật:
 ## 2027-01-01
 
 ### Added
+- **Thẻ nhắc khảo sát chưa hoàn thành ở trang tổng quan (`apps/student`, `apps/server`):** học viên lỡ tắt khảo sát thì bấm thẻ đỏ ở trang tổng quan để làm tiếp, câu trả lời đang nhập dở vẫn còn nếu chưa tải lại trang. Thẻ hiện cho tới khi gửi xong. (#1427)
 - **Bài của buổi thi chỉ hiện khi tới giờ (`apps/web`, `apps/student`, `apps/server`):** bài giao cho buổi thi giữa kỳ hoặc cuối kỳ được giữ kín tới giờ bắt đầu buổi, sau đó tự hiện và học viên mới nhận thông báo. Khi cả lớp thống nhất làm vào giờ khác, giáo viên bấm «Mở sớm» để mở ngay cho cả lớp. Buổi thi bị hủy hoặc dời thì bài chờ giáo viên mở; trang Hôm nay và Tổng quan có mục nhắc dẫn thẳng tới lớp. Hạn nộp phải sau giờ thi. Bộ đề tự luyện có chứa đề đang giữ cũng ẩn với học viên được giao đề đó. Bài đã giao trước đây không đổi. (#1418)
 
 ### Changed
+- **Khảo sát học viên là bắt buộc (`apps/student`, `apps/server`, `packages/ui`):** không còn nút «Bỏ qua», kể cả với biểu mẫu tạo trước đây, và phải trả lời ít nhất một câu mới gửi được. Học viên vẫn đóng khảo sát để làm sau được. Công tắc «Cho phép học viên bỏ qua hoàn toàn» đã gỡ khỏi màn soạn. (#1427)
 - **Xem trước bài tập giống hệt màn làm bài của học viên (`apps/web`, `apps/student`, `packages/ui`, `packages/api`):** nút «Xem trước» ở trang soạn và ngân hàng bài tập mở đúng màn hình học viên thấy khi làm bài, cho mọi kỹ năng và mọi cỡ màn hình. Hai tab «Đề bài» và «Làm thử & Soi bài» gộp thành một màn; nộp thử đề tự chấm vẫn xem được điểm, đáp án và giải thích. Tab «Làm thử» của Self Study Plan mở cùng màn này. Panel ở ngân hàng và hộp giao bài hiện đề đúng như học viên thấy. Quay lại ngân hàng giữ nguyên bộ lọc. Bản xem trước không lưu bài làm, không tra từ điển và không mở micro. (#1419)
 
 ### Fixed

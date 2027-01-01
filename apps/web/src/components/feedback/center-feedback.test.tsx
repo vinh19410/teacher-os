@@ -247,7 +247,7 @@ describe("Khảo sát học viên của trung tâm", () => {
 		expect(write(server, "POST")?.body).toEqual({
 			title: "Cuối khóa",
 			description: "",
-			allowSkip: true,
+			allowSkip: false,
 			status: "draft",
 			questions: [],
 		});

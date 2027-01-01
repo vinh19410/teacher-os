@@ -456,10 +456,7 @@ export function ManualTriggerModal({
 										{currentForm.title}
 									</div>
 									<div className="text-muted-foreground text-xs">
-										{currentForm.questionCount} câu ·{" "}
-										{currentForm.allowSkip
-											? "Cho phép bỏ qua"
-											: "Không cho bỏ qua"}
+										{currentForm.questionCount} câu
 										{multiOrg && currentForm.orgName
 											? ` · ${currentForm.orgName}`
 											: ""}

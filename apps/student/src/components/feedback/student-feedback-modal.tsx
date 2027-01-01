@@ -36,13 +36,11 @@ export interface StudentFeedbackModalProps {
 	versionUpdatedNotice?: string | null;
 	submitError?: string | null;
 	isSubmitting: boolean;
-	isDismissing: boolean;
 	onAnswersSnapshot?: (
 		answers: Record<string, StudentFeedbackAnswerDraft>,
 	) => void;
 	onSubmit: (answers: StudentFeedbackAnswerInput[]) => void;
 	onDefer: () => void;
-	onSkip: () => void;
 	onContinueNext: () => void;
 	onDoneThankYou: () => void;
 }
@@ -99,18 +97,6 @@ export function formatStudentFeedbackContext(
 	return `Khảo sát từ ${orgName}`;
 }
 
-function hasAnyDraftAnswer(
-	answers: Record<string, StudentFeedbackAnswerDraft>,
-): boolean {
-	for (const ans of Object.values(answers)) {
-		if (ans.type === "single_choice" && ans.optionId) return true;
-		if (ans.type === "multiple_choice" && ans.optionIds.length > 0) return true;
-		if (ans.type === "rating" && ans.rating > 0) return true;
-		if (ans.type === "textarea" && ans.text.trim().length > 0) return true;
-	}
-	return false;
-}
-
 function filterValidDraftsForQuestions(
 	questions: readonly FeedbackQuestionView[],
 	drafts: Record<string, StudentFeedbackAnswerDraft> | undefined,
@@ -159,11 +145,9 @@ export function StudentFeedbackModal({
 	versionUpdatedNotice,
 	submitError,
 	isSubmitting,
-	isDismissing,
 	onAnswersSnapshot,
 	onSubmit,
 	onDefer,
-	onSkip,
 	onContinueNext,
 	onDoneThankYou,
 }: StudentFeedbackModalProps) {
@@ -183,9 +167,9 @@ export function StudentFeedbackModal({
 	>({});
 	const [errors, setErrors] = useState<Record<string, string>>({});
 	const [missingCount, setMissingCount] = useState(0);
-	const [skipConfirmOpen, setSkipConfirmOpen] = useState(false);
+	const [emptySubmit, setEmptySubmit] = useState(false);
 
-	const busy = isSubmitting || isDismissing;
+	const busy = isSubmitting;
 	const itemKey = item ? `${item.dispatchId}:${item.form.version}` : "";
 	const prevItemKeyRef = useRef("");
 
@@ -200,7 +184,7 @@ export function StudentFeedbackModal({
 			setAnswers(filtered);
 			setErrors({});
 			setMissingCount(0);
-			setSkipConfirmOpen(false);
+			setEmptySubmit(false);
 		}
 	}, [open, item, itemKey, initialAnswers]);
 
@@ -219,7 +203,14 @@ export function StudentFeedbackModal({
 			previousFocusRef.current = null;
 			if (prev?.isConnected) {
 				prev.focus();
+				return;
 			}
+			// Popup mở từ thẻ nhắc, và thẻ biến mất sau lần nộp cuối: đưa focus về
+			// tiêu đề trang để người dùng bàn phím không bị rơi về đầu tài liệu.
+			const heading = document.querySelector<HTMLElement>("h1");
+			if (!prev || !heading) return;
+			if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+			heading.focus({ preventScroll: true });
 		};
 	}, [open]);
 
@@ -259,7 +250,7 @@ export function StudentFeedbackModal({
 			setErrors(nextErrors);
 			setMissingCount(Object.keys(nextErrors).length);
 		}
-		setSkipConfirmOpen(false);
+		setEmptySubmit(false);
 	};
 
 	const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -393,17 +384,13 @@ export function StudentFeedbackModal({
 
 		setErrors({});
 		setMissingCount(0);
-		onSubmit(payloadAnswers);
-	};
-
-	const handleSkipClick = () => {
-		if (busy || !item.form.allowSkip) return;
-		if (hasAnyDraftAnswer(answers) && !skipConfirmOpen) {
-			setSkipConfirmOpen(true);
+		if (payloadAnswers.length === 0) {
+			setEmptySubmit(true);
+			const firstId = item.form.questions[0]?.id;
+			if (firstId) questionFirstControlRefs.current.get(firstId)?.focus();
 			return;
 		}
-		setSkipConfirmOpen(false);
-		onSkip();
+		onSubmit(payloadAnswers);
 	};
 
 	const contextText = formatStudentFeedbackContext(item, multiOrg);
@@ -598,13 +585,15 @@ export function StudentFeedbackModal({
 								</div>
 							)}
 
-							{missingCount > 0 && (
+							{(missingCount > 0 || emptySubmit) && (
 								<div
 									role="alert"
 									data-testid="student-feedback-validation-summary"
 									className="rounded-md border border-destructive/40 bg-destructive-soft px-3 py-2 text-foreground text-xs"
 								>
-									Vui lòng hoàn thành {missingCount} câu hỏi bắt buộc còn thiếu.
+									{missingCount > 0
+										? `Vui lòng hoàn thành ${missingCount} câu hỏi bắt buộc còn thiếu.`
+										: "Vui lòng trả lời ít nhất một câu hỏi trước khi gửi."}
 								</div>
 							)}
 
@@ -1031,45 +1020,12 @@ export function StudentFeedbackModal({
 								</div>
 							)}
 
-							{skipConfirmOpen && item.form.allowSkip && (
-								<div
-									role="alertdialog"
-									aria-label="Xác nhận bỏ qua khảo sát"
-									data-testid="student-feedback-skip-confirm"
-									className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warn/50 bg-warn-soft px-3 py-2 text-foreground text-xs"
-								>
-									<span>
-										Bạn đã nhập một số câu trả lời. Xác nhận bỏ qua khảo sát
-										này?
-									</span>
-									<div className="flex items-center gap-2">
-										<Button
-											type="button"
-											variant="outline"
-											size="sm"
-											disabled={busy}
-											onClick={() => setSkipConfirmOpen(false)}
-										>
-											Quay lại
-										</Button>
-										<Button
-											type="button"
-											variant="destructive"
-											size="sm"
-											disabled={busy}
-											onClick={() => {
-												setSkipConfirmOpen(false);
-												onSkip();
-											}}
-										>
-											Xác nhận bỏ qua
-										</Button>
-									</div>
-								</div>
-							)}
-
 							<p className="text-muted-foreground text-xs">
 								Câu trả lời được gửi kèm tên của bạn.
+							</p>
+							<p className="text-muted-foreground text-xs">
+								Khảo sát này là bắt buộc. Nếu đóng lại, bạn mở tiếp được ở trang
+								Tổng quan.
 							</p>
 							<div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
 								<Button
@@ -1087,26 +1043,10 @@ export function StudentFeedbackModal({
 									disabled={busy}
 									data-testid="student-feedback-defer-btn"
 									onClick={onDefer}
-									className={cn(
-										"min-h-11 sm:order-2 sm:min-h-9",
-										item.form.allowSkip ? "col-span-1" : "col-span-2",
-									)}
+									className="col-span-2 min-h-11 sm:order-2 sm:ml-auto sm:min-h-9"
 								>
 									Để sau
 								</Button>
-								{item.form.allowSkip && (
-									<Button
-										type="button"
-										variant="ghost"
-										size="sm"
-										disabled={busy}
-										data-testid="student-feedback-skip-btn"
-										onClick={handleSkipClick}
-										className="col-span-1 min-h-11 text-muted-foreground sm:order-1 sm:mr-auto sm:min-h-9"
-									>
-										Bỏ qua
-									</Button>
-								)}
 							</div>
 						</div>
 					</>

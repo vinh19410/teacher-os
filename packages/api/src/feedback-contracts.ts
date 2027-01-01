@@ -998,7 +998,13 @@ export interface StudentFeedbackPendingResponse {
 	orgId: string;
 	orgName: string;
 	sessionKey: string | null;
+	/** Khảo sát chưa bị đóng trong phiên này: cổng học viên tự bật popup. */
 	items: StudentFeedbackPendingItem[];
+	/**
+	 * Khảo sát chưa nộp mà học viên đã đóng trong phiên này: không tự bật popup,
+	 * chỉ mở lại từ thẻ nhắc ở trang tổng quan. Worker cũ không trả trường này.
+	 */
+	deferredItems?: StudentFeedbackPendingItem[];
 }
 
 export interface StudentFeedbackSubmitResponse {
