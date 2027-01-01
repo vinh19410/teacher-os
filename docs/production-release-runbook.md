@@ -1011,9 +1011,10 @@ Rolling forward again needs nothing: papers still held open on their own schedul
 so an older build runs on the migrated database and no work or score is lost, but:
 
 - Teachers and students see each part as a separate assignment, without the test's name.
-- Changing a deadline or recalling then acts on that one part only. Ask teachers not to
-  do either on such parts until the newer build is back, or the parts of a test end up
-  with different deadlines or missing.
+- Changing a deadline, recalling, opening early or adding students then acts on that one
+  part only. Ask teachers not to do any of these on such parts until the newer build is
+  back, or the parts of a test end up with different deadlines, different students or
+  missing. Adding students or opening early again on the newer build covers every part.
 - `/learn/tests/<key>` links in notifications already sent do not open. Students reach
   the same work from their assignment list.
 - Saved tests with the preset "Other" stay in the database, but the older builder does

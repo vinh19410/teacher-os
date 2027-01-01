@@ -153,6 +153,26 @@ export function AssignPromptToClassesModal({
 		wasOpenRef.current = open;
 	}, [open, givesTest, dataOutdated]);
 
+	// Lần gửi bị mất phản hồi mà dữ liệu mới đã có khóa của nó: lớp đó giao xong,
+	// kể cả khi đang "Giao lại". Coi là chưa xong thì bấm tiếp sẽ giao thêm lượt nữa.
+	useEffect(() => {
+		if (saving || failedEntries.length === 0) return;
+		const given = new Set(classAssignments.map((ca) => ca.testDelivery?.key));
+		const landed = failedEntries.filter((entry) => {
+			const key = deliveryKeysRef.current.get(entry.classId);
+			return key !== undefined && given.has(key);
+		});
+		if (landed.length === 0) return;
+		const ids = new Set(landed.map(({ classId }) => classId));
+		for (const id of ids) deliveryKeysRef.current.delete(id);
+		setRegiveClassIds((prev) => prev.filter((id) => !ids.has(id)));
+		setSelectedClassIds((prev) => prev.filter((id) => !ids.has(id)));
+		setFailedEntries((prev) => prev.filter(({ classId }) => !ids.has(classId)));
+		toast.info(
+			`Lần gửi vừa rồi đã tới: ${landed.map(({ className }) => className).join(", ")} đã nhận bộ đề.`,
+		);
+	}, [saving, failedEntries, classAssignments]);
+
 	const assignedByClassId = useMemo(() => {
 		const map = new Map<string, ClassAssignment>();
 		if (test) {
@@ -395,11 +415,7 @@ export function AssignPromptToClassesModal({
 
 	function deliveryKeyFor(classId: string): string {
 		const known = deliveryKeysRef.current.get(classId);
-		// Khóa đã thấy trong dữ liệu là lượt đã giao xong: lần này là lượt mới.
-		const landed = classAssignments.some(
-			({ testDelivery }) => testDelivery?.key === known,
-		);
-		if (known && !landed) return known;
+		if (known) return known;
 		const key = crypto.randomUUID();
 		deliveryKeysRef.current.set(classId, key);
 		return key;

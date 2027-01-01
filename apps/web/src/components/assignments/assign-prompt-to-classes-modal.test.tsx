@@ -687,15 +687,34 @@ describe("giving a whole test", () => {
 				classAssignments={[given("c1", 0, key), given("c1", 1, key)]}
 			/>,
 		);
-		mockDispatch.mockResolvedValue({ kind: "committed" });
 		fireEvent.click(
 			await screen.findByRole("button", {
 				name: "Giao lại cho IELTS 6.5 · K12",
 			}),
 		);
+		mockDispatch.mockResolvedValue({ kind: "outcome-unknown" });
 		submit();
 		await waitFor(() => expect(sent()).toHaveLength(2));
-		expect(sent()[1].deliveryKey).not.toBe(key);
+		const second = sent()[1].deliveryKey;
+		expect(second).not.toBe(key);
+
+		// Lần giao lại cũng mất phản hồi nhưng đã tới: lớp khóa lại như đã giao.
+		rerender(
+			<AssignPromptToClassesModal
+				{...props}
+				classAssignments={[key, second].flatMap((k) => [
+					given("c1", 0, k),
+					given("c1", 1, k),
+				])}
+			/>,
+		);
+		const box = screen.getByRole("checkbox", {
+			name: /K12/,
+		}) as HTMLInputElement;
+		await waitFor(() => expect(box.disabled).toBe(true));
+		expect(screen.queryByText(/Có 1 lớp chưa giao được/)).toBeNull();
+		submit();
+		expect(sent()).toHaveLength(2);
 	});
 
 	test("tells the teacher when the class keeps the deadline of an earlier attempt", async () => {
