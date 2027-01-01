@@ -1,5 +1,5 @@
 import {
-	ASSIGNMENT_TEST_PRESETS,
+	assignmentTestPartLabel,
 	CLASS_SCOPE_FORBIDDEN_CODE,
 	UNREADABLE_TEST_PARTS_CODE,
 	type UnreadableTestPart,
@@ -23,11 +23,6 @@ export type PromptReadRefusal =
 	| UnreadableTestPartsErrorResponse
 	| { error: "forbidden"; code: typeof CLASS_SCOPE_FORBIDDEN_CODE };
 
-const slotLabel = (skill: string, part: string): string =>
-	Object.entries(ASSIGNMENT_TEST_PRESETS)
-		.find(([key]) => key === skill)?.[1]
-		.slots.find((slot) => slot.part === part)?.label ?? part;
-
 /**
  * Lý do giáo viên đứng lớp không giao được các đề này; `null` khi đọc được hết.
  *
@@ -48,6 +43,7 @@ export async function findPromptReadRefusal(
 			testTitle: assignmentTest.title,
 			skill: assignmentTest.skill,
 			part: assignmentTestPart.part,
+			position: assignmentTestPart.position,
 			promptId: assignmentTestPart.promptId,
 		})
 		.from(assignmentTestPart)
@@ -68,7 +64,10 @@ export async function findPromptReadRefusal(
 		return { error: "forbidden", code: CLASS_SCOPE_FORBIDDEN_CODE };
 	}
 	const unreadableParts: UnreadableTestPart[] = rows.map(
-		({ skill, ...row }) => ({ ...row, partLabel: slotLabel(skill, row.part) }),
+		({ skill, position, ...row }) => ({
+			...row,
+			partLabel: assignmentTestPartLabel(skill, row.part, position),
+		}),
 	);
 	const names = unreadableParts
 		.map(({ partLabel, testTitle }) => `${partLabel} của bộ đề “${testTitle}”`)

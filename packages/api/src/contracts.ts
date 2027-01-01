@@ -969,6 +969,9 @@ export const PRACTICE_SKILLS = [
 	"speaking",
 ] as const;
 export type PracticeSkill = (typeof PRACTICE_SKILLS)[number];
+/** Loại bộ đề soạn được: theo kỹ năng, hoặc tự do (`ASSIGNMENT_TEST_OTHER_SKILL`). */
+export const ASSIGNMENT_TEST_SKILLS = [...PRACTICE_SKILLS, "other"] as const;
+export type AssignmentTestSkill = (typeof ASSIGNMENT_TEST_SKILLS)[number];
 
 type AssignmentPartTypes = Record<
 	AssignmentSkill,
@@ -1158,6 +1161,30 @@ export const ASSIGNMENT_TEST_PRESETS: Record<
 		slots: [{ part: "v1", label: "Vocabulary" }],
 	},
 };
+
+/**
+ * Bộ đề tự do: số phần tùy giáo viên, mỗi phần là một đề bất kỳ trong ngân hàng.
+ * Mã phần chỉ để định danh, còn thứ tự và nhãn đi theo vị trí.
+ */
+export const ASSIGNMENT_TEST_OTHER_SKILL = "other";
+export const ASSIGNMENT_TEST_OTHER_MAX_PARTS = 10;
+export const ASSIGNMENT_TEST_OTHER_SLOTS: readonly string[] = Array.from(
+	{ length: ASSIGNMENT_TEST_OTHER_MAX_PARTS },
+	(_, index) => `o${index + 1}`,
+);
+
+/** Nhãn hiển thị của một phần trong bộ đề; `position` tính từ 0. */
+export function assignmentTestPartLabel(
+	skill: string,
+	part: string,
+	position: number,
+): string {
+	if (skill === ASSIGNMENT_TEST_OTHER_SKILL) return `Part ${position + 1}`;
+	const preset = Object.entries(ASSIGNMENT_TEST_PRESETS).find(
+		([key]) => key === skill,
+	)?.[1];
+	return preset?.slots.find((slot) => slot.part === part)?.label ?? part;
+}
 
 export const ASSIGNMENT_ANSWER_CHOICES = {
 	tfng: ["TRUE", "FALSE", "NOT GIVEN"],
@@ -2462,7 +2489,7 @@ export const assignmentTestCreateSchema = z
 	.object({
 		title: z.string().trim().min(1).max(200),
 		description: richTextField(2000).optional(),
-		skill: z.enum(PRACTICE_SKILLS),
+		skill: z.enum(ASSIGNMENT_TEST_SKILLS),
 		timeLimitSeconds: z
 			.number()
 			.int()
@@ -2486,10 +2513,10 @@ export type AssignmentTestUpdate = z.infer<typeof assignmentTestUpdateSchema>;
 
 /**
  * Replace-all parts body (PUT /assignments/tests/:id/parts). Slot id phải
- * thuộc UNION các preset (slot id toàn cục duy nhất); membership theo skill
- * CỦA TEST và cap "≤ số slot preset" do route kiểm (route có test.skill từ
- * DB — phase-02). Contract chặn: slot lạ, trùng part, quá 4 slot (listening
- * là preset lớn nhất).
+ * thuộc UNION các preset và slot của bộ tự do (slot id toàn cục duy nhất);
+ * membership theo skill CỦA TEST và cap "≤ số slot preset" do service kiểm (có
+ * test.skill từ DB). Contract chặn: slot lạ, trùng part, quá số phần tối đa (4
+ * khi có slot preset, vì listening là preset lớn nhất).
  */
 export const assignmentTestPartsSetSchema = z
 	.array(
@@ -2501,16 +2528,22 @@ export const assignmentTestPartsSetSchema = z
 			})
 			.strict(),
 	)
-	.max(4)
+	.max(ASSIGNMENT_TEST_OTHER_MAX_PARTS)
 	.superRefine((parts, ctx) => {
-		const validSlots: Record<string, true> = Object.fromEntries(
+		const presetSlots = new Set(
 			Object.values(ASSIGNMENT_TEST_PRESETS).flatMap((preset) =>
-				preset.slots.map((slot) => [slot.part, true] as const),
+				preset.slots.map((slot) => slot.part),
 			),
 		);
+		if (parts.length > 4 && parts.some(({ part }) => presetSlots.has(part))) {
+			ctx.addIssue({ code: "custom", message: "too many parts" });
+		}
 		const seen = new Set<string>();
 		for (const [index, item] of parts.entries()) {
-			if (!validSlots[item.part]) {
+			if (
+				!presetSlots.has(item.part) &&
+				!ASSIGNMENT_TEST_OTHER_SLOTS.includes(item.part)
+			) {
 				ctx.addIssue({
 					code: "custom",
 					path: [index, "part"],
@@ -2568,6 +2601,14 @@ export const CLASS_ASSIGNMENT_ERROR_CODES = {
 	NOT_FOUND: "ASSIGNMENT_NOT_FOUND",
 	/** Hạn nộp không sau giờ bắt đầu buổi thi, tức là hết hạn trước khi bài mở. */
 	DUE_BEFORE_RELEASE: "DUE_BEFORE_RELEASE",
+	/** Bộ đề không tồn tại hoặc người giao không đọc được. */
+	TEST_NOT_FOUND: "TEST_NOT_FOUND",
+	/** Bộ đề chưa gắn đề nào. */
+	TEST_EMPTY: "TEST_EMPTY",
+	/** Khóa giao bộ đề đã dùng cho một lớp khác. */
+	TEST_DELIVERY_CONFLICT: "TEST_DELIVERY_CONFLICT",
+	/** Bài là một phần của bộ đề đã giao: phải thu hồi cả bộ bằng đúng khóa giao. */
+	ASSIGNMENT_IN_TEST: "ASSIGNMENT_IN_TEST",
 } as const;
 export type ClassAssignmentErrorCode =
 	(typeof CLASS_ASSIGNMENT_ERROR_CODES)[keyof typeof CLASS_ASSIGNMENT_ERROR_CODES];
@@ -2626,6 +2667,36 @@ export const classAssignmentBulkCreatedResponseSchema = z
 export type ClassAssignmentBulkCreatedResponse = z.infer<
 	typeof classAssignmentBulkCreatedResponseSchema
 >;
+
+/**
+ * Giao cả bộ đề cho một lớp: mỗi phần thành một bài giao, dùng chung
+ * `deliveryKey`. Khóa do client sinh, mỗi lớp một khóa; gửi lại cùng khóa nhận
+ * lại kết quả cũ thay vì giao thêm lần nữa.
+ */
+export const classTestAssignSchema = z
+	.object({
+		testId: z.string().trim().min(1).max(100),
+		deliveryKey: z.string().uuid(),
+		...classAssignmentBaseFields,
+	})
+	.strict();
+export type ClassTestAssign = z.infer<typeof classTestAssignSchema>;
+
+export interface ClassTestAssignedResponse
+	extends ClassAssignmentBulkCreatedResponse {
+	deliveryKey: string;
+	/** Chỉ có khi khóa đã được dùng: hạn của lượt đã giao, có thể khác hạn vừa gửi. */
+	dueAt?: string | null;
+}
+
+/** Bài giao là một phần của bộ đề. Các phần cùng `key` được giao một lượt. */
+export const testDeliverySchema = z.object({
+	key: z.string(),
+	title: z.string(),
+	/** Thứ tự phần, tính từ 0. */
+	position: z.number().int().min(0),
+});
+export type TestDelivery = z.infer<typeof testDeliverySchema>;
 
 /** `examLock` null: học viên thấy đề ngay; khác null: đề đang được giữ. */
 export interface ClassAssignmentCreatedResponse {
@@ -3450,6 +3521,8 @@ export interface KernelClassAssignmentRow {
 	sessionDate?: string | null;
 	/** Có mặt khi bài của buổi thi chưa mở cho học viên. */
 	examLock?: ClassAssignmentExamLock | null;
+	/** Có mặt khi bài là một phần của bộ đề đã giao. */
+	testDelivery?: TestDelivery;
 	/** Số học viên đang làm dở (quiz_attempt status='in_progress', loại trừ demo-student) để cảnh báo trước khi thu hồi. */
 	inProgressCount?: number;
 	createdAt: string;
@@ -4036,8 +4109,27 @@ export const studentAssignmentSchema = z.object({
 	gradeScore: z.number().nullable().optional(),
 	/** Điểm từng tiêu chí thang 100 khi lớp Giao tiếp chấm theo thang 100. */
 	gradeCriteria: z.record(z.string(), z.number()).nullable().optional(),
+	/** Có mặt khi bài là một phần của bộ đề đã giao. */
+	testDelivery: testDeliverySchema.optional(),
+	/** Số câu đúng của phần tự chấm đã nộp; chỉ trang bộ đề trả về. */
+	objectiveScore: z
+		.object({
+			correctCount: z.number().int().min(0),
+			totalQuestions: z.number().int().positive(),
+		})
+		.optional(),
 });
 export type StudentAssignment = z.infer<typeof studentAssignmentSchema>;
+
+/** `GET /api/student/test-deliveries/:key`: các phần học viên được giao, đúng thứ tự. */
+export const studentTestDeliveryResponseSchema = z.object({
+	key: z.string(),
+	title: z.string(),
+	assignments: z.array(studentAssignmentSchema).min(1),
+});
+export type StudentTestDeliveryResponse = z.infer<
+	typeof studentTestDeliveryResponseSchema
+>;
 
 export const studentOverviewSchema = z.object({
 	student: z.object({

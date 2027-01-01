@@ -1,14 +1,24 @@
 import { useNavigate } from "@tanstack/react-router";
 import {
+	ASSIGNMENT_TEST_OTHER_MAX_PARTS,
+	ASSIGNMENT_TEST_OTHER_SKILL,
 	ASSIGNMENT_TEST_PRESETS,
 	type AssignmentBand,
 	type AssignmentSkill,
 	type AssignmentWritingSection,
+	assignmentTestPartLabel,
 	isExternalAssignmentImageUrl,
 	type KernelAssignmentTestRow,
 } from "@teacher-os/api/contracts";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { toast } from "sonner";
 import { AnswersCheckingPanel } from "@/components/assignment-tests/answers-checking-panel";
 import { PromptPickerDialog } from "@/components/assignment-tests/prompt-picker-dialog";
@@ -18,6 +28,7 @@ import {
 	formatTimeLimit,
 	TestHeaderForm,
 	type TestHeaderFormValue,
+	testUpdatePayload,
 } from "@/components/assignment-tests/test-header-form";
 import { TestPartSlot } from "@/components/assignment-tests/test-part-slot";
 import {
@@ -60,7 +71,10 @@ import {
 	saveAssignmentTestDraft,
 	testDraftHasContent,
 } from "@/lib/assignment-test-draft-store";
-import { saveTestPreviewDraft } from "@/lib/assignment-test-preview-draft";
+import {
+	freePartPreview,
+	saveTestPreviewDraft,
+} from "@/lib/assignment-test-preview-draft";
 import { canonicalJson } from "@/lib/canonical-json";
 import {
 	isPrivateContent,
@@ -74,6 +88,9 @@ import {
 	collectionOptions,
 	composerFromPrompt,
 	groupOptions,
+	mergeOtherSlots,
+	nextOtherSlot,
+	otherSlotsOf,
 	partsSetPayload,
 	type SavedTestParts,
 	savedTestParts,
@@ -90,7 +107,8 @@ import {
 
 /**
  * Test builder shell (phase-03 Task 3.3): outline trái + editor phải theo
- * bố cục Selfomy. Mọi slot render từ ASSIGNMENT_TEST_PRESETS[skill] —
+ * bố cục Selfomy. Mọi slot render từ ASSIGNMENT_TEST_PRESETS[skill], riêng
+ * preset Other từ danh sách phần do giáo viên tự thêm —
  * KHÔNG hard-code p1/p2/p3; đánh số CHỈ từ computeTestRanges. Composer nhúng
  * luôn lockPart (skill/part của slot không đổi được mid-test).
  */
@@ -105,6 +123,16 @@ interface OpenComposer {
 	baseline: ComposerValue | null;
 	status: "draft" | "ready";
 }
+
+const headerOf = (test: KernelAssignmentTestRow): TestHeaderFormValue => ({
+	title: test.title,
+	description: test.description ?? "",
+	skill: test.skill,
+	timeLimit:
+		test.timeLimitSeconds != null ? formatTimeLimit(test.timeLimitSeconds) : "",
+	collection: test.collection ?? "",
+	testGroup: test.testGroup ?? "",
+});
 
 const promptIdsOf = (test: KernelAssignmentTestRow): Record<string, string> =>
 	Object.fromEntries(test.parts.map((part) => [part.part, part.promptId]));
@@ -122,9 +150,12 @@ const COPIED_ON_CREATE =
 export function TestBuilderShell({
 	mode,
 	test,
+	onAssign,
 }: {
 	mode: "create" | "edit";
 	test?: KernelAssignmentTestRow;
+	/** Mở hộp thoại giao bộ đề đã lưu; vắng mặt khi người xem không được giao. */
+	onAssign?: () => void;
 }) {
 	const navigate = useNavigate();
 	const submit = useKernelFormSubmit();
@@ -166,23 +197,55 @@ export function TestBuilderShell({
 				collection: bannerDraft.test.collection,
 				testGroup: bannerDraft.test.testGroup,
 			};
-		if (mode === "edit" && test)
-			return {
-				title: test.title,
-				description: test.description ?? "",
-				skill: test.skill,
-				timeLimit:
-					test.timeLimitSeconds != null
-						? formatTimeLimit(test.timeLimitSeconds)
-						: "",
-				collection: test.collection ?? "",
-				testGroup: test.testGroup ?? "",
-			};
+		if (mode === "edit" && test) return headerOf(test);
 		return emptyTestHeader();
 	});
+	const isOther = header.skill === ASSIGNMENT_TEST_OTHER_SKILL;
 	const [assigned, setAssigned] = useState<Record<string, string | null>>(() =>
-		mode === "edit" && test ? promptIdsOf(test) : {},
+		mode === "edit" && test
+			? promptIdsOf(test)
+			: // Đề đã bị xóa khỏi ngân hàng thì không khôi phục được.
+				Object.fromEntries(
+					Object.entries(bannerDraft?.assigned ?? {}).filter(([, promptId]) =>
+						data.assignmentPrompts.some(({ id }) => id === promptId),
+					),
+				),
 	);
+	/** Các phần của preset Other, theo thứ tự trên màn hình. */
+	const [otherSlots, setOtherSlots] = useState<string[]>(
+		() => bannerDraft?.otherSlots ?? otherSlotsOf(test?.parts ?? []),
+	);
+	/** Bộ đề đã tạo nhưng chưa gắn được phần: lưu tiếp vào nó, không tạo bộ mới. */
+	const [createdTestId, setCreatedTestId] = useState<string | undefined>(() =>
+		data.assignmentTests.some(
+			({ id, parts }) =>
+				id === bannerDraft?.createdTestId && parts.length === 0,
+		)
+			? bannerDraft?.createdTestId
+			: undefined,
+	);
+	/** Lần tạo bị mất phản hồi: có thể bộ đề đã nằm trên máy chủ. */
+	const [lostCreate, setLostCreate] = useState<{
+		title: string;
+		knownIds: ReadonlySet<string>;
+	} | null>(() =>
+		bannerDraft?.unconfirmedTitle
+			? { title: bannerDraft.unconfirmedTitle, knownIds: new Set() }
+			: null,
+	);
+	useEffect(() => {
+		if (!lostCreate) return;
+		const landed = data.assignmentTests.find(
+			({ id, title, skill, parts }) =>
+				!lostCreate.knownIds.has(id) &&
+				title === lostCreate.title &&
+				skill === ASSIGNMENT_TEST_OTHER_SKILL &&
+				parts.length === 0,
+		);
+		if (!landed) return;
+		setCreatedTestId(landed.id);
+		setLostCreate(null);
+	}, [lostCreate, data.assignmentTests]);
 	const [overrides, setOverrides] = useState<Record<string, number | null>>(
 		() => (mode === "edit" && test ? overridesOf(test) : {}),
 	);
@@ -211,18 +274,26 @@ export function TestBuilderShell({
 	const [pickerPart, setPickerPart] = useState<string | null>(null);
 	const [showHeaderErrors, setShowHeaderErrors] = useState(false);
 	const [answersOpen, setAnswersOpen] = useState(false);
-	const [answersKeyText, setAnswersKeyText] = useState("");
+	/** Key đã dán, theo nhóm soát (bộ theo kỹ năng chỉ có một nhóm). */
+	const [answersKeyText, setAnswersKeyText] = useState<Record<string, string>>(
+		{},
+	);
 	const [showComposerErrors, setShowComposerErrors] = useState(false);
 	const [composerAudioUploading, setComposerAudioUploading] = useState(false);
 	const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
 	const slots = useMemo(() => {
+		if (isOther)
+			return otherSlots.map((part, index) => ({
+				part,
+				label: assignmentTestPartLabel(header.skill, part, index),
+			}));
 		// Slot catalog duy nhất — mọi skill render từ đây (risk: hard-code
 		// reading slots trong component).
 		return (
 			ASSIGNMENT_TEST_PRESETS[header.skill as AssignmentSkill]?.slots ?? []
 		);
-	}, [header.skill]);
+	}, [header.skill, isOther, otherSlots]);
 
 	const promptById = useMemo(() => {
 		const map = new Map<string, AssignmentPrompt>();
@@ -234,6 +305,7 @@ export function TestBuilderShell({
 		// computeTestRanges là NGUỒN SỐ DUY NHẤT — không dùng qStart tĩnh của
 		// preset part (contract test cấm chuỗi đó trong thư mục này).
 		const ranges = computeTestRanges({
+			restartEachPart: isOther,
 			parts: slots.map((slot) => {
 				const promptId = assigned[slot.part];
 				const prompt = promptId ? (promptById.get(promptId) ?? null) : null;
@@ -256,7 +328,7 @@ export function TestBuilderShell({
 				count: range?.count ?? 0,
 			};
 		});
-	}, [slots, assigned, overrides, promptById]);
+	}, [slots, assigned, overrides, promptById, isOther]);
 
 	const assignedCount = slotViews.filter((slot) => slot.prompt).length;
 	const totalQuestions = slotViews.reduce(
@@ -296,9 +368,13 @@ export function TestBuilderShell({
 	);
 
 	const built = buildTestPayload(header);
+	/** Giao là giao bản đã lưu, nên còn thay đổi chưa lưu thì phải lưu trước. */
+	const hasUnsavedChanges =
+		composer !== null ||
+		(test !== undefined &&
+			canonicalJson(built) !== canonicalJson(buildTestPayload(headerOf(test))));
 
-	// Debounced autosave (create only): form + slot drafts, skip untouched.
-	useEffect(() => {
+	const saveDraft = useCallback(() => {
 		if (mode !== "create") return;
 		const testMeta = {
 			title: header.title,
@@ -308,17 +384,69 @@ export function TestBuilderShell({
 			collection: header.collection,
 			testGroup: header.testGroup,
 		};
-		if (!testDraftHasContent(testMeta, slotDrafts)) return;
-		const timer = setTimeout(() => {
-			saveAssignmentTestDraft({
-				schemaVersion: ASSIGNMENT_TEST_DRAFT_SCHEMA_VERSION,
-				savedAt: Date.now(),
-				test: testMeta,
-				slotDrafts,
-			});
-		}, 1000);
+		const picked = Object.fromEntries(
+			Object.entries(assigned).flatMap(([part, promptId]) =>
+				promptId ? [[part, promptId]] : [],
+			),
+		);
+		if (!testDraftHasContent(testMeta, slotDrafts, picked)) return;
+		saveAssignmentTestDraft({
+			schemaVersion: ASSIGNMENT_TEST_DRAFT_SCHEMA_VERSION,
+			savedAt: Date.now(),
+			test: testMeta,
+			slotDrafts,
+			assigned: picked,
+			...(isOther ? { otherSlots } : {}),
+			...(createdTestId ? { createdTestId } : {}),
+			...(lostCreate ? { unconfirmedTitle: lostCreate.title } : {}),
+		});
+	}, [
+		mode,
+		header,
+		slotDrafts,
+		built,
+		assigned,
+		isOther,
+		otherSlots,
+		createdTestId,
+		lostCreate,
+	]);
+
+	// Debounced autosave (create only): form + slot drafts, skip untouched.
+	useEffect(() => {
+		const timer = setTimeout(saveDraft, 1000);
 		return () => clearTimeout(timer);
-	}, [mode, header, slotDrafts, built]);
+	}, [saveDraft]);
+
+	const slotIdPrefix = useId();
+	const assignNoteId = useId();
+	const slotDomId = (part: string) => `${slotIdPrefix}-${part}`;
+	/** Phần cần nhận focus sau khi thêm hoặc bỏ phần. */
+	const [focusSlot, setFocusSlot] = useState<string | null>(null);
+	useEffect(() => {
+		if (!focusSlot) return;
+		document
+			.getElementById(`${slotIdPrefix}-${focusSlot}`)
+			?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+			?.focus();
+		setFocusSlot(null);
+	}, [focusSlot, slotIdPrefix]);
+
+	function addOtherSlot() {
+		const part = nextOtherSlot(otherSlots);
+		if (!part) return;
+		setSavedNotice(null);
+		setOtherSlots((current) => [...current, part]);
+		setFocusSlot(part);
+	}
+
+	/** Phần trống chưa từng gửi lên máy chủ nên bỏ đi không cần lưu. */
+	function removeOtherSlot(part: string) {
+		const index = otherSlots.indexOf(part);
+		const next = otherSlots.filter((slot) => slot !== part);
+		setOtherSlots(next);
+		setFocusSlot(next[Math.max(0, index - 1)] ?? null);
+	}
 
 	function handleHeaderChange(patch: Partial<TestHeaderFormValue>) {
 		setSavedNotice(null);
@@ -332,7 +460,22 @@ export function TestBuilderShell({
 	>(null);
 
 	function applySkillChange(skill: string) {
-		setHeader((current) => ({ ...current, skill }));
+		const defaultTime = emptyTestHeader().timeLimit;
+		setHeader((current) => ({
+			...current,
+			skill,
+			// 60 phút là của đề IELTS; bộ tự do để giáo viên tự đặt.
+			timeLimit:
+				skill === ASSIGNMENT_TEST_OTHER_SKILL
+					? current.timeLimit === defaultTime
+						? ""
+						: current.timeLimit
+					: isOther && current.timeLimit.trim() === ""
+						? defaultTime
+						: current.timeLimit,
+		}));
+		setOtherSlots(otherSlotsOf([]));
+		setLostCreate(null);
 		setAssigned({});
 		setOverrides({});
 		setSlotDrafts({});
@@ -387,6 +530,12 @@ export function TestBuilderShell({
 	useEffect(() => {
 		if (!followServer || !test) return;
 		showSavedParts({ sent: lastSent.current, attached: promptIdsOf(test) });
+		if (test.skill === ASSIGNMENT_TEST_OTHER_SKILL) {
+			const saved = otherSlotsOf(test.parts);
+			setOtherSlots((current) =>
+				test.parts.length > 0 ? mergeOtherSlots(current, saved) : current,
+			);
+		}
 		setOverrides(overridesOf(test));
 	}, [followServer, test, showSavedParts]);
 
@@ -399,7 +548,12 @@ export function TestBuilderShell({
 		},
 	) {
 		if (mode !== "edit" || !test) return;
-		const parts = partsSetPayload(header.skill, nextAssigned, overrides);
+		const parts = partsSetPayload(
+			header.skill,
+			nextAssigned,
+			overrides,
+			otherSlots,
+		);
 		setFollowServer(false);
 		pendingSaves.current += 1;
 		const result = await submit.run({
@@ -608,12 +762,23 @@ export function TestBuilderShell({
 		setShowHeaderErrors(true);
 		setSavedNotice(null);
 		if (!built.ok) return;
+		if (createdTestId) {
+			const saved = await submit.run({
+				type: "update-assignment-test",
+				testId: createdTestId,
+				payload: testUpdatePayload(built.payload),
+			});
+			if (saved?.kind === "refreshed" || saved?.kind === "committed")
+				await attachParts(createdTestId);
+			return;
+		}
+		const knownIds = new Set(data.assignmentTests.map(({ id }) => id));
 		const result = await submit.run(
 			mode === "edit" && test
 				? {
 						type: "update-assignment-test",
 						testId: test.id,
-						payload: built.payload,
+						payload: testUpdatePayload(built.payload),
 					}
 				: {
 						type: "create-assignment-test",
@@ -624,11 +789,15 @@ export function TestBuilderShell({
 		// không được hồi sinh; definite-failure chắc CHƯA lưu → giữ draft.
 		if (
 			mode === "create" &&
+			!isOther &&
 			(result?.kind === "refreshed" ||
 				result?.kind === "committed" ||
 				result?.kind === "outcome-unknown")
 		)
 			clearAssignmentTestDraft();
+		if (result?.kind === "committed" && isOther) setCreatedTestId(result.id);
+		if (result?.kind === "outcome-unknown" && isOther)
+			setLostCreate({ title: built.payload.title, knownIds });
 		if (result?.kind !== "refreshed") return;
 		if (mode === "edit") {
 			setSavedNotice("Đã lưu thông tin bộ đề.");
@@ -641,13 +810,33 @@ export function TestBuilderShell({
 			);
 			return;
 		}
-		const parts = partsSetPayload(header.skill, assigned, overrides);
+		await attachParts(testId);
+	}
+
+	/** Gắn các phần vào bộ đề vừa tạo rồi mở trang sửa. */
+	async function attachParts(testId: string) {
+		const parts = partsSetPayload(
+			header.skill,
+			assigned,
+			overrides,
+			otherSlots,
+		);
 		if (parts.length > 0) {
 			const saved = await submit.run({
 				type: "set-assignment-test-parts",
 				testId,
 				parts,
 			});
+			// Bộ tự do chỉ có các đề đã chọn: rời trang là mất hết, nên ở lại để lưu
+			// tiếp vào đúng bộ vừa tạo.
+			if (
+				isOther &&
+				saved?.kind !== "refreshed" &&
+				saved?.kind !== "committed"
+			) {
+				setCreatedTestId(testId);
+				return;
+			}
 			// Trang này đóng lại ngay sau đây, nên lý do phải hiện ở thông báo nổi.
 			if (saved?.kind === "definite-failure") {
 				toast.error("Đã tạo bộ đề nhưng chưa gán được các part.", {
@@ -655,13 +844,14 @@ export function TestBuilderShell({
 				});
 			}
 		}
+		if (isOther) clearAssignmentTestDraft();
 		navigate({ to: "/assignments/tests/$id", params: { id: testId } });
 	}
 
 	async function handleReconcile() {
 		const applied = await submit.reconcile();
 		if (!applied) return;
-		if (mode === "create" && built.ok) {
+		if (mode === "create" && built.ok && !isOther) {
 			// Snapshot mới nhất đã vào store — đối chiếu bằng title+skill.
 			const row = data.assignmentTests.find(
 				(candidate) =>
@@ -680,6 +870,7 @@ export function TestBuilderShell({
 
 	/** Task 4.3: lưu handoff sessionStorage rồi mở preview — không qua server. */
 	function handlePreview() {
+		saveDraft();
 		saveTestPreviewDraft(
 			{
 				test: {
@@ -710,6 +901,7 @@ export function TestBuilderShell({
 						cueTopic: prompt?.cueTopic ?? slotDraft?.cueTopic ?? "",
 						cuePoints: prompt?.cuePoints ?? slotDraft?.cuePoints ?? "",
 						items: prompt?.questions ?? slotDraft?.items ?? [],
+						...(isOther ? freePartPreview(prompt) : {}),
 					};
 				}),
 			},
@@ -727,6 +919,9 @@ export function TestBuilderShell({
 		clearAssignmentTestDraft();
 		setBannerOpen(false);
 		setHeader(emptyTestHeader());
+		setOtherSlots(otherSlotsOf([]));
+		setCreatedTestId(undefined);
+		setLostCreate(null);
 		setAssigned({});
 		setOverrides({});
 		setSlotDrafts({});
@@ -737,12 +932,36 @@ export function TestBuilderShell({
 		return data.assignmentPrompts
 			.filter(
 				(prompt) =>
-					(prompt.skill ?? "writing") === header.skill &&
-					(prompt.part ?? prompt.task) === pickerPart &&
-					prompt.writing == null,
+					isOther ||
+					((prompt.skill ?? "writing") === header.skill &&
+						(prompt.part ?? prompt.task) === pickerPart &&
+						prompt.writing == null),
 			)
 			.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
-	}, [pickerPart, data.assignmentPrompts, header.skill]);
+	}, [pickerPart, data.assignmentPrompts, header.skill, isOther]);
+
+	const usedIn = useMemo(
+		() =>
+			isOther
+				? new Map(
+						slots.flatMap(({ part, label }) => {
+							const promptId = assigned[part];
+							return promptId ? [[promptId, label] as const] : [];
+						}),
+					)
+				: undefined,
+		[isOther, slots, assigned],
+	);
+	// Bộ tự do đánh số lại ở mỗi phần, mà bảng soát tra theo số câu: soát từng phần.
+	const answerGroups = isOther
+		? answerSlots
+				.filter((slot) => slot.questions.length > 0)
+				.map((slot) => ({
+					key: slot.part,
+					title: `Soát đáp án · ${slot.label}`,
+					slots: [slot],
+				}))
+		: [{ key: "", title: "Soát đáp án", slots: answerSlots }];
 
 	const pickerSlot = slots.find((slot) => slot.part === pickerPart);
 
@@ -825,7 +1044,7 @@ export function TestBuilderShell({
 						value={header}
 						errors={built.ok ? undefined : built.errors}
 						showErrors={showHeaderErrors}
-						skillLocked={mode === "edit"}
+						skillLocked={mode === "edit" || createdTestId !== undefined}
 						collections={collections}
 						groups={groups}
 						onSkillChange={handleSkillChange}
@@ -834,15 +1053,21 @@ export function TestBuilderShell({
 					{mode === "create" && (
 						<AuthoringClassField
 							value={authoringClass}
-							disabled={submit.saving}
+							disabled={submit.saving || createdTestId !== undefined}
 						/>
 					)}
 				</Card>
 				<Card variant="white" className="flex flex-col gap-3 py-4">
-					<SectionLabel>{`Parts (${slots.length} slot)`}</SectionLabel>
+					<SectionLabel>
+						{isOther
+							? `Parts (${slots.length}/${ASSIGNMENT_TEST_OTHER_MAX_PARTS})`
+							: `Parts (${slots.length} slot)`}
+					</SectionLabel>
 					{slotViews.map((slot) => (
 						<TestPartSlot
 							key={slot.part}
+							id={slotDomId(slot.part)}
+							free={isOther}
 							skill={header.skill}
 							part={slot.part}
 							label={slot.label}
@@ -864,26 +1089,67 @@ export function TestBuilderShell({
 									: undefined
 							}
 							onRemove={() => handleRemoveSlot(slot.part)}
+							onRemoveSlot={
+								isOther && slots.length > 1
+									? () => removeOtherSlot(slot.part)
+									: undefined
+							}
 						/>
 					))}
+					{isOther && (
+						<div className="flex flex-wrap items-center gap-3">
+							<Button
+								type="button"
+								variant="secondary"
+								disabled={
+									blocked || slots.length >= ASSIGNMENT_TEST_OTHER_MAX_PARTS
+								}
+								onClick={addOtherSlot}
+							>
+								Thêm part
+							</Button>
+							{slots.length >= ASSIGNMENT_TEST_OTHER_MAX_PARTS && (
+								<p className="text-muted-foreground text-xs">
+									Tối đa {ASSIGNMENT_TEST_OTHER_MAX_PARTS} part.
+								</p>
+							)}
+						</div>
+					)}
 				</Card>
-				{answersOpen && (
-					<Card variant="white" className="flex flex-col gap-4 py-4">
-						<SectionLabel>Soát đáp án</SectionLabel>
-						<AnswersCheckingPanel
-							slots={answerSlots}
-							keyText={answersKeyText}
-							onKeyTextChange={setAnswersKeyText}
-							busy={submit.saving || needsReload}
-							onPatchPart={patchAnswerKeyPart}
-						/>
+				{answersOpen && answerGroups.length === 0 && (
+					<Card variant="white" className="py-4">
+						<p className="text-muted-foreground text-sm">
+							Chưa có part nào có câu hỏi để soát đáp án.
+						</p>
 					</Card>
 				)}
+				{answersOpen &&
+					answerGroups.map((group) => (
+						<Card
+							key={group.key}
+							variant="white"
+							className="flex flex-col gap-4 py-4"
+						>
+							<SectionLabel>{group.title}</SectionLabel>
+							<AnswersCheckingPanel
+								slots={group.slots}
+								keyText={answersKeyText[group.key] ?? ""}
+								onKeyTextChange={(text) =>
+									setAnswersKeyText((current) => ({
+										...current,
+										[group.key]: text,
+									}))
+								}
+								busy={submit.saving || needsReload}
+								onPatchPart={patchAnswerKeyPart}
+							/>
+						</Card>
+					))}
 				{composer && (
 					<Card variant="white" className="flex flex-col gap-4 py-4">
 						<SectionLabel>{`${
 							composer.promptId ? "Chỉnh sửa part" : "Soạn mới part"
-						} — ${partOf(header.skill, composer.part).label}`}</SectionLabel>
+						} — ${slots.find(({ part }) => part === composer.part)?.label ?? ""}`}</SectionLabel>
 						<PromptComposer
 							value={composer.value}
 							errors={composerErrors}
@@ -967,6 +1233,12 @@ export function TestBuilderShell({
 							</Button>
 						</div>
 					)}
+					{createdTestId && (
+						<p role="status" className="mb-2 text-warn text-xs">
+							Đã tạo bộ đề nhưng chưa gắn được các part. Xem lại các part rồi
+							bấm «Gắn lại các part».
+						</p>
+					)}
 					{submit.error && (
 						<p role="alert" className="mb-2 text-destructive text-xs">
 							{submit.error}
@@ -980,8 +1252,15 @@ export function TestBuilderShell({
 					<div className="flex flex-wrap items-center justify-between gap-3">
 						<span className="text-muted-foreground text-xs">
 							{mode === "create"
-								? "Tạo bộ đề rồi gán part ở bước sau."
+								? isOther
+									? "Các part đã chọn được lưu cùng bộ đề."
+									: "Tạo bộ đề rồi gán part ở bước sau."
 								: "Thay đổi part lưu ngay vào bộ đề."}
+							{onAssign && hasUnsavedChanges && (
+								<span id={assignNoteId} className="block">
+									Lưu thay đổi trước khi giao cho lớp.
+								</span>
+							)}
 						</span>
 						<div className="flex flex-wrap gap-2">
 							<Button
@@ -994,15 +1273,35 @@ export function TestBuilderShell({
 							<Button type="button" variant="secondary" onClick={handlePreview}>
 								Xem trước
 							</Button>
+							{onAssign && (
+								<Button
+									type="button"
+									variant="secondary"
+									disabled={
+										hasUnsavedChanges ||
+										submit.saving ||
+										blocked ||
+										assignedCount === 0
+									}
+									aria-describedby={
+										hasUnsavedChanges ? assignNoteId : undefined
+									}
+									onClick={onAssign}
+								>
+									Giao cho lớp
+								</Button>
+							)}
 							<Button
 								type="submit"
 								disabled={!built.ok || submit.saving || blocked}
 							>
 								{submit.saving
 									? "Đang lưu…"
-									: mode === "create"
-										? "Tạo bộ đề"
-										: "Lưu thông tin"}
+									: createdTestId
+										? "Gắn lại các part"
+										: mode === "create"
+											? "Tạo bộ đề"
+											: "Lưu thông tin"}
 							</Button>
 						</div>
 					</div>
@@ -1017,6 +1316,7 @@ export function TestBuilderShell({
 					slotLabel={pickerSlot.label}
 					prompts={pickerPrompts}
 					sharedBankOnly={inSharedBank}
+					usedIn={usedIn}
 					onPick={(promptId) => handleAssign(pickerSlot.part, promptId)}
 				/>
 			)}

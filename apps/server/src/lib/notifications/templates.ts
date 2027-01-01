@@ -286,6 +286,65 @@ export function assignmentDeadlineUpdatedEvents(input: {
 	}));
 }
 
+/** Trang bộ đề đã giao ở cổng học viên. */
+export function testDeliveryLinkPath(deliveryKey: string): string {
+	return `/learn/tests/${encodeURIComponent(deliveryKey)}`;
+}
+
+/**
+ * Sự kiện "giao bộ đề": một thông báo cho cả bộ, kể cả bộ chỉ có một phần, dẫn
+ * tới trang bộ đề. Khóa theo lần giao nên học viên được thêm sau cũng chỉ nhận
+ * một lần.
+ */
+export function testPublishedEvents(input: {
+	deliveryKey: string;
+	title: string;
+	partCount: number;
+	due: string;
+	dueAt?: string | null;
+	studentIds: readonly string[];
+}): NotificationEvent[] {
+	const dueLabel = formatAssignmentDueLabel(input.due, input.dueAt);
+	return input.studentIds.map((studentId) => ({
+		studentId,
+		eventType: "assignment_published",
+		idempotencyKey: `test_published:${input.deliveryKey}:${studentId}`,
+		title: "Bộ đề mới",
+		body: `Có bộ đề mới: ${input.title} (${input.partCount} phần), hạn nộp ${dueLabel}.`,
+		linkPath: testDeliveryLinkPath(input.deliveryKey),
+		refType: "class_test_delivery",
+		refId: input.deliveryKey,
+	}));
+}
+
+/** Sự kiện "đổi hạn bộ đề": các phần đổi hạn cùng lúc nên chỉ báo một lần. */
+export function testDeadlineUpdatedEvents(input: {
+	deliveryKey: string;
+	title: string;
+	previousDue: string;
+	previousDueAt?: string | null;
+	due: string;
+	dueAt?: string | null;
+	editedAtMs: number;
+	studentIds: readonly string[];
+}): NotificationEvent[] {
+	const oldDueLabel = formatAssignmentDueLabel(
+		input.previousDue,
+		input.previousDueAt,
+	);
+	const newDueLabel = formatAssignmentDueLabel(input.due, input.dueAt);
+	return input.studentIds.map((studentId) => ({
+		studentId,
+		eventType: "assignment_deadline_updated",
+		idempotencyKey: `test_deadline_updated:${input.deliveryKey}:${input.editedAtMs}:${studentId}`,
+		title: "Cập nhật hạn nộp bộ đề",
+		body: `Hạn nộp bộ đề “${input.title}” đã được giáo viên điều chỉnh từ ${oldDueLabel} sang ${newDueLabel}.`,
+		linkPath: testDeliveryLinkPath(input.deliveryKey),
+		refType: "class_test_delivery",
+		refId: input.deliveryKey,
+	}));
+}
+
 /**
  * Render HTML email tổng hợp cho lượt giao nhiều bài tập trong một lần,
  * liệt kê đầy đủ từng bài kèm link làm bài trực tiếp và CTA chính.
@@ -698,6 +757,18 @@ export interface DailyDeadlineReminderItem {
 	className: string;
 	dueTimeLabel: string;
 	opensAtLabel?: string | null;
+	/** Trang mở từ thư; vắng = trang làm bài của `assignmentId`. */
+	linkPath?: string;
+}
+
+function reminderItemLink(
+	item: DailyDeadlineReminderItem,
+	baseOrigin: string,
+): string {
+	return buildStudentPortalLink(
+		baseOrigin,
+		item.linkPath ?? `/learn/quizzes/${encodeURIComponent(item.assignmentId)}`,
+	);
 }
 
 export interface DailyDeadlineReminderDigest {
@@ -727,10 +798,7 @@ function renderReminderSectionHtml(
 			const metaHtml = trimmedClass
 				? `${escapeHtml(trimmedClass)} &middot; Hạn ${escapeHtml(item.dueTimeLabel)}${opensHtml}`
 				: `Hạn ${escapeHtml(item.dueTimeLabel)}${opensHtml}`;
-			const itemUrl = buildStudentPortalLink(
-				baseOrigin,
-				`/learn/quizzes/${encodeURIComponent(item.assignmentId)}`,
-			);
+			const itemUrl = reminderItemLink(item, baseOrigin);
 			const safeItemUrl = isSafeLinkUrl(itemUrl) ? escapeHtml(itemUrl) : "";
 			const actionHtml = safeItemUrl
 				? `<div style="margin-top:8px"><a href="${safeItemUrl}" style="font-size:13px;font-weight:600;color:#2563eb;text-decoration:none">Làm bài →</a></div>`
@@ -811,10 +879,7 @@ function renderReminderSectionText(
 		lines.push(
 			`- ${item.title}${classClause} — Hạn ${item.dueTimeLabel}${opensClause}`,
 		);
-		const itemUrl = buildStudentPortalLink(
-			baseOrigin,
-			`/learn/quizzes/${encodeURIComponent(item.assignmentId)}`,
-		);
+		const itemUrl = reminderItemLink(item, baseOrigin);
 		if (isSafeLinkUrl(itemUrl)) {
 			lines.push(`  Làm bài: ${itemUrl}`);
 		}

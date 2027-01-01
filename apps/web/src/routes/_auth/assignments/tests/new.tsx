@@ -34,7 +34,7 @@ function NewAssignmentTestRoute() {
 			</nav>
 			<PageHead
 				title="Soạn bộ đề full test"
-				lead="Ghép các part IELTS thành một bộ đề trọn vẹn — chọn part từ ngân hàng hoặc soạn mới ngay trong slot. Số câu chạy liên tục theo số câu thật của từng part."
+				lead="Ghép nhiều part thành một bộ đề. Preset IELTS có sẵn part theo kỹ năng; Other để bạn tự chọn số part và lấy đề của mọi kỹ năng trong ngân hàng."
 				action={isClassScoped ? undefined : <ImportWithAiButton />}
 			/>
 			<TestBuilderShell mode="create" />

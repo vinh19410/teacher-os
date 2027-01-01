@@ -1,5 +1,7 @@
 import {
 	ASSIGNMENT_PROMPT_ERROR_CODES,
+	ASSIGNMENT_TEST_OTHER_SKILL,
+	ASSIGNMENT_TEST_OTHER_SLOTS,
 	type AssignmentPromptReplace,
 	type AssignmentPromptReplaceResponse,
 	type AssignmentPromptUsage,
@@ -31,6 +33,7 @@ import {
 	inArray,
 	isNull,
 	notLike,
+	or,
 	type SQL,
 	sql,
 } from "drizzle-orm";
@@ -222,6 +225,40 @@ function movesSharedContentSql(
 	)`;
 }
 
+/**
+ * Bài thay thế đã nằm ở một phần khác của chính bộ đề tự do đang chứa bản nháp,
+ * hoặc của chính lần giao bộ đề đó: chuyển sang nó thì một đề nằm ở hai phần. Bộ theo kỹ năng không gặp, vì mỗi
+ * phần chỉ nhận đề đúng phần đó.
+ */
+function duplicatesInTestSql(
+	orgId: string,
+	promptId: string,
+	replacementId: string,
+): SQL {
+	return sql`(EXISTS (
+		SELECT 1 FROM ${assignmentTestPart} tp_old
+		JOIN ${assignmentTestPart} tp_new
+			ON tp_new.test_id = tp_old.test_id AND tp_new.prompt_id = ${replacementId}
+		JOIN ${assignmentTest} t_d ON t_d.id = tp_old.test_id
+		WHERE tp_old.prompt_id = ${promptId}
+			AND t_d.org_id = ${orgId}
+			AND t_d.skill = ${ASSIGNMENT_TEST_OTHER_SKILL}
+			AND NOT EXISTS (
+				SELECT 1 FROM ${quizAttempt} qa_d
+				WHERE qa_d.org_id = ${orgId} AND qa_d.test_id = t_d.id
+			)
+	) OR EXISTS (
+		SELECT 1 FROM ${classAssignment} ca
+		JOIN ${classAssignment} ca_new
+			ON ca_new.class_id = ca.class_id
+			AND ca_new.test_delivery_key = ca.test_delivery_key
+			AND ca_new.prompt_id = ${replacementId}
+		WHERE ca.prompt_id = ${promptId}
+			AND ca.org_id = ${orgId}
+			AND NOT ${assignmentSubmittedSql}
+	))`;
+}
+
 function usageTotal(usage: AssignmentPromptUsage): number {
 	return (
 		usage.classAssignments.length + usage.tests.length + usage.studyPacks.length
@@ -294,9 +331,17 @@ async function checkReplaceable(
 		);
 	}
 
+	// Bộ đề tự do nhận mọi đề; bộ theo kỹ năng chỉ nhận đề đúng phần, không kèm
+	// Writing.
+	const presetTests = openTests.filter(
+		(row) => !ASSIGNMENT_TEST_OTHER_SLOTS.includes(row.part),
+	);
+	const [duplicate] = await db.all<{ found: number }>(
+		sql`SELECT ${duplicatesInTestSql(orgId, promptId, input.replacementId)} AS found`,
+	);
 	const plain = replacement?.writingPart === null;
 	const needsPlain =
-		openTests.length > 0 ||
+		presetTests.length > 0 ||
 		usage.studyPacks.length > 0 ||
 		openAssignments.some((row) => row.studyPackTitle !== null);
 	if (
@@ -304,8 +349,9 @@ async function checkReplaceable(
 		replacement.id === promptId ||
 		replacement.status !== "ready" ||
 		replacement.skill !== prompt.skill ||
-		openTests.some((row) => row.part !== replacement.part) ||
-		(needsPlain && !plain)
+		presetTests.some((row) => row.part !== replacement.part) ||
+		(needsPlain && !plain) ||
+		Number(duplicate?.found) === 1
 	) {
 		return {
 			ok: false,
@@ -397,6 +443,7 @@ export async function replaceAssignmentPrompt(
 				AND qa_c.status <> 'submitted'
 				AND qa_c.student_id NOT LIKE 'demo-student:%'
 		) <= ${input.confirmedInProgressCount}
+		AND NOT ${duplicatesInTestSql(orgId, promptId, replacement.id)}
 		AND NOT (
 			${hasPrivatePromptSql(orgId, [replacement.id])}
 			AND ${movesSharedContentSql(orgId, promptId, replacement.id)}
@@ -444,8 +491,13 @@ export async function replaceAssignmentPrompt(
 			.where(
 				and(
 					eq(assignmentTestPart.promptId, promptId),
-					eq(assignmentTestPart.part, replacement.part),
-					sql`${replacement.plain ? 1 : 0} = 1`,
+					or(
+						inArray(assignmentTestPart.part, [...ASSIGNMENT_TEST_OTHER_SLOTS]),
+						and(
+							eq(assignmentTestPart.part, replacement.part),
+							sql`${replacement.plain ? 1 : 0} = 1`,
+						),
+					),
 					sql`${assignmentTestPart.testId} IN (
 						SELECT t.id FROM ${assignmentTest} t
 						WHERE t.org_id = ${orgId}

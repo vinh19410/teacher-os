@@ -36,6 +36,7 @@ import { ClassInfoCard } from "@/components/class/class-info-card";
 import { ClassLessonList } from "@/components/class/class-lesson-list";
 import { ClassMaterialsTab } from "@/components/class/class-materials-tab";
 import { RingStat } from "@/components/class/ring-stat";
+import { AssignmentLink } from "@/components/overview/assignment-link";
 import { Badge } from "@/components/ui/badge";
 import { Tabs } from "@/components/ui/tabs";
 import {
@@ -43,6 +44,7 @@ import {
 	deriveAssignmentStatus,
 } from "@/lib/assignment-status";
 import { cn } from "@/lib/cn";
+import { collapseTestDeliveries } from "@/lib/test-delivery";
 
 function BackHomeLink({ children }: { children: string }) {
 	return (
@@ -98,7 +100,8 @@ function computeRingStats(detail: StudentClassDetail): ClassRingStats {
 	const teachingSessions = detail.lessons.filter(
 		(l) => l.status !== "holiday" && !isExcusedShift(l),
 	);
-	const submitted = detail.assignments.filter(
+	const entries = collapseTestDeliveries(detail.assignments);
+	const submitted = entries.filter(
 		(a) =>
 			a.submittedAt != null ||
 			a.gradedAt != null ||
@@ -129,7 +132,7 @@ function computeRingStats(detail: StudentClassDetail): ClassRingStats {
 		totalSessions: teachingSessions.length,
 		attended,
 		assignmentsDone: submitted.length,
-		assignmentsTotal: detail.assignments.length,
+		assignmentsTotal: entries.length,
 		averageBand,
 		gradedCount: gradedBands.length,
 		averageCommunicationScore,
@@ -185,7 +188,7 @@ function TodoBanner({
 	todayISO: string;
 	nowMs: number;
 }) {
-	const todo = assignments
+	const todo = collapseTestDeliveries(assignments)
 		.filter(
 			(a) =>
 				a.source === "class_assignment" &&
@@ -218,14 +221,14 @@ function TodoBanner({
 					Giáo viên đang chờ bài của bạn. Cùng hoàn thành nhé.
 				</div>
 			</div>
-			<Link
-				to="/learn/quizzes/$assignmentId"
-				params={{ assignmentId: first.id }}
+			<AssignmentLink
+				entry={first}
+				plain
 				className="inline-flex h-9 items-center gap-2 rounded-md bg-primary-foreground px-4 font-medium text-primary text-sm shadow-xs outline-none transition-opacity hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-ring/50 [&_svg]:size-4"
 			>
 				Làm ngay
 				<ArrowRight aria-hidden="true" />
-			</Link>
+			</AssignmentLink>
 		</section>
 	);
 }

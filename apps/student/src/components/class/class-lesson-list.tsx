@@ -52,6 +52,10 @@ import {
 import { JourneyNextStopHero } from "@/components/class/journey-next-stop-hero";
 import { RecordingPassword } from "@/components/class/recording-password";
 import { ZoomJoinButton } from "@/components/class/zoom-join-button";
+import {
+	AssignmentLink,
+	testActionLabel,
+} from "@/components/overview/assignment-link";
 import { OverviewEmptyState } from "@/components/overview/empty-state";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { deriveAssignmentStatus } from "@/lib/assignment-status";
@@ -62,6 +66,11 @@ import {
 	studentSessionRecordingVideoUrl,
 } from "@/lib/repos/student";
 import { subscribeActiveStudentOrg } from "@/lib/student-org-storage";
+import {
+	type AssignmentEntry,
+	collapseTestDeliveries,
+	testProgressLabel,
+} from "@/lib/test-delivery";
 import {
 	formatShortDayMonth,
 	formatVietnamDateFromISO,
@@ -556,7 +565,7 @@ function LessonDetailPanel({
 	showExpiredRecording: boolean;
 	showPendingRecording: boolean;
 	showSessionMaterialsBlock: boolean;
-	matchedAssignments: StudentAssignment[];
+	matchedAssignments: AssignmentEntry[];
 	todayISO: string;
 	nowMs: number;
 	zoomNowMs?: number;
@@ -737,11 +746,13 @@ function LessonDetailPanel({
 									const isSubmitted = Boolean(
 										item.submittedAt || item.gradedAt || item.scores,
 									);
-									const actionLabel = !isSubmitted
-										? "Làm bài"
-										: derived.status === "graded"
-											? "Nhận xét"
-											: "Xem lại";
+									const actionLabel =
+										testActionLabel(item) ??
+										(!isSubmitted
+											? "Làm bài"
+											: derived.status === "graded"
+												? "Nhận xét"
+												: "Xem lại");
 									return (
 										<div
 											key={item.id}
@@ -756,6 +767,11 @@ function LessonDetailPanel({
 													<span className="block break-words font-medium text-foreground text-sm">
 														{item.title}
 													</span>
+													{item.test && (
+														<span className="block text-muted-foreground text-xs">
+															{testProgressLabel(item.test)}
+														</span>
+													)}
 													{derived.dueText && (
 														<span className="block text-muted-foreground text-xs tabular-nums">
 															{derived.dueText}
@@ -774,17 +790,15 @@ function LessonDetailPanel({
 													{derived.statusLabel}
 												</Badge>
 												{item.source === "class_assignment" && (
-													<Link
-														to="/learn/quizzes/$assignmentId"
-														params={{ assignmentId: item.id }}
-														aria-label={`${isSubmitted ? "Xem lại kết quả" : "Làm bài"}: ${item.title}`}
+													<AssignmentLink
+														entry={item}
 														className={buttonVariants({
 															variant: isSubmitted ? "outline" : "default",
 															size: "sm",
 														})}
 													>
 														{actionLabel}
-													</Link>
+													</AssignmentLink>
 												)}
 											</div>
 										</div>
@@ -835,7 +849,7 @@ function LessonRow({
 	zoomNowMs?: number;
 	open: boolean;
 	isFlashed: boolean;
-	matchedAssignments: StudentAssignment[];
+	matchedAssignments: AssignmentEntry[];
 	onToggle: (lessonId: string) => void;
 	onOpenRecording: (recording: ActiveRecording) => void;
 	registerButtonRef: (lessonId: string, el: HTMLButtonElement | null) => void;
@@ -1280,8 +1294,8 @@ export function ClassLessonList({
 
 	// Gom bài tập gắn buổi theo ngày (chặn legacy `sessionDate == null`).
 	const assignmentsByDate = useMemo(() => {
-		const map = new Map<string, StudentAssignment[]>();
-		for (const item of assignments) {
+		const map = new Map<string, AssignmentEntry[]>();
+		for (const item of collapseTestDeliveries(assignments)) {
 			if (!item.sessionDate) continue;
 			const bucket = map.get(item.sessionDate);
 			if (bucket) {

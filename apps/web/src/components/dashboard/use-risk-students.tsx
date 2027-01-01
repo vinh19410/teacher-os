@@ -13,6 +13,7 @@ import {
 } from "@/lib/dashboard-from-kernel";
 import { useData } from "@/lib/data-store";
 import { classesByStudent } from "@/lib/repos/enrollments";
+import { groupDeliveries } from "@/lib/test-delivery";
 
 /** Học viên cần kiểm tra và ngăn chi tiết của họ, dùng chung cho hai giao diện
  * trang đầu. */
@@ -30,12 +31,14 @@ export function useRiskStudents(now: Date): {
 	const triggerRef = useRef<HTMLButtonElement | null>(null);
 	const headingRef = useRef<HTMLHeadingElement | null>(null);
 
+	// Bộ đề quá hạn là một việc còn thiếu, không phải mỗi phần một việc.
+	const assigned = groupDeliveries(data.classAssignments ?? []);
 	const rows = atRiskRows(
 		data.students,
 		data.lessons,
 		now,
 		data.classes,
-		data.classAssignments,
+		assigned,
 		data.assignments,
 	);
 	const selectedRow = selectedStudentId
@@ -56,7 +59,7 @@ export function useRiskStudents(now: Date): {
 				data.lessons,
 				now,
 				data.classes,
-				data.classAssignments,
+				assigned,
 				data.assignments,
 			)
 		: [];

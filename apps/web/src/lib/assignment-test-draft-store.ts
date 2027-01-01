@@ -1,3 +1,4 @@
+import { ASSIGNMENT_TEST_OTHER_SLOTS } from "@teacher-os/api/contracts";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { emptyItem } from "@/components/assignments/assignment-presets";
 import type { ComposerValue } from "@/components/assignments/prompt-composer";
@@ -35,6 +36,14 @@ export interface StoredAssignmentTestDraft {
 	};
 	/** Composer draft theo slot (part → giá trị composer nhúng; null = trống). */
 	slotDrafts: Record<string, ComposerValue | null>;
+	/** Các phần của bộ đề tự do, theo thứ tự trên màn hình. */
+	otherSlots?: string[];
+	/** Đề ngân hàng đã chọn cho từng phần. */
+	assigned?: Record<string, string>;
+	/** Bộ đề đã tạo trên máy chủ nhưng chưa gắn được phần nào. */
+	createdTestId?: string;
+	/** Tiêu đề của lần tạo chưa rõ kết quả: bộ đề có thể đã nằm trên máy chủ. */
+	unconfirmedTitle?: string;
 }
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -148,6 +157,28 @@ function testDraftShape(value: unknown): value is StoredAssignmentTestDraft {
 		return false;
 	if (!testMetaShape(v.test)) return false;
 	if (!v.slotDrafts || typeof v.slotDrafts !== "object") return false;
+	if (
+		v.otherSlots !== undefined &&
+		(!Array.isArray(v.otherSlots) ||
+			v.otherSlots.length === 0 ||
+			new Set(v.otherSlots).size < v.otherSlots.length ||
+			!v.otherSlots.every((slot) => ASSIGNMENT_TEST_OTHER_SLOTS.includes(slot)))
+	)
+		return false;
+	if (
+		v.assigned !== undefined &&
+		(!v.assigned ||
+			typeof v.assigned !== "object" ||
+			!Object.values(v.assigned).every((id) => typeof id === "string"))
+	)
+		return false;
+	if (v.createdTestId !== undefined && typeof v.createdTestId !== "string")
+		return false;
+	if (
+		v.unconfirmedTitle !== undefined &&
+		typeof v.unconfirmedTitle !== "string"
+	)
+		return false;
 	return Object.values(v.slotDrafts).every(
 		(entry) => entry === null || composerValueShape(entry),
 	);
@@ -240,8 +271,10 @@ export function clearAssignmentTestDraft(
 export function testDraftHasContent(
 	test: StoredAssignmentTestDraft["test"],
 	slotDrafts: StoredAssignmentTestDraft["slotDrafts"],
+	assigned: StoredAssignmentTestDraft["assigned"] = {},
 ): boolean {
 	if (
+		Object.keys(assigned).length > 0 ||
 		test.title.trim() ||
 		!isEmptyRichText(test.description) ||
 		test.collection.trim() ||

@@ -36,6 +36,7 @@ import type {
 	ClassAssignment,
 	ClassGroup,
 } from "@/lib/mock-data";
+import { hasAnySubmission, wholeDelivery } from "@/lib/test-delivery";
 import {
 	buildHistoryItemView,
 	fmtBandDisplay,
@@ -224,15 +225,16 @@ export function PromptPreviewPanel({
 
 	const historyItems = useMemo(() => {
 		const todayVN = vietnamTodayISO(new Date(snapshotNowMs));
-		return promptAssignments.map((ca) =>
-			buildHistoryItemView(
+		return promptAssignments.map((ca) => ({
+			...buildHistoryItemView(
 				ca,
 				classNameById.get(ca.classId) ?? "Lớp học",
 				todayVN,
 				snapshotNowMs,
 			),
-		);
-	}, [promptAssignments, classNameById, snapshotNowMs]);
+			canRecall: !hasAnySubmission(wholeDelivery(classAssignments, ca)),
+		}));
+	}, [promptAssignments, classAssignments, classNameById, snapshotNowMs]);
 
 	if (!prompt) return null;
 	if (!isWide && !drawerOpen) return null;
@@ -413,6 +415,11 @@ export function PromptPreviewPanel({
 										label={item.badgeLabel}
 									/>
 								</div>
+								{item.assignment.testDelivery && (
+									<p className="break-words text-muted-foreground text-xs">
+										{`Phần ${item.assignment.testDelivery.position + 1} của bộ đề “${item.assignment.testDelivery.title}”`}
+									</p>
+								)}
 								<div
 									role="img"
 									aria-label={`Đã nộp ${item.submittedCount} trên ${item.totalCount}`}
@@ -434,8 +441,7 @@ export function PromptPreviewPanel({
 								{(item.assignment.sessionDate ||
 									(canManage &&
 										(Boolean(onEditDeadline) ||
-											(item.submittedCount === 0 &&
-												Boolean(onRecallAssignment))))) && (
+											(item.canRecall && Boolean(onRecallAssignment))))) && (
 									<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
 										<span className="text-muted-foreground text-xs">
 											{item.assignment.sessionDate
@@ -444,7 +450,7 @@ export function PromptPreviewPanel({
 										</span>
 										{canManage &&
 											(onEditDeadline ||
-												(item.submittedCount === 0 && onRecallAssignment)) && (
+												(item.canRecall && onRecallAssignment)) && (
 												<div className="ml-auto flex flex-wrap items-center justify-end gap-1">
 													{onEditDeadline && (
 														<Button
@@ -483,7 +489,7 @@ export function PromptPreviewPanel({
 															<span>Đổi hạn</span>
 														</Button>
 													)}
-													{item.submittedCount === 0 && onRecallAssignment && (
+													{item.canRecall && onRecallAssignment && (
 														<Button
 															type="button"
 															variant="ghost"

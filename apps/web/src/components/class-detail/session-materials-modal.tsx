@@ -66,7 +66,6 @@ import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
 import { examLockText } from "@/lib/exam-lock";
 import { isHttpError } from "@/lib/kernel-load-state";
-import type { ClassAssignment } from "@/lib/mock-data";
 import { reauth } from "@/lib/reauth";
 import {
 	attachSessionMaterial,
@@ -86,6 +85,7 @@ import {
 	formatMaterialSliceBadge,
 	partitionSessionMaterials,
 } from "@/lib/session-materials-display";
+import { type AssignedWork, hasAnySubmission } from "@/lib/test-delivery";
 
 function noopClose() {
 	// Khóa đóng hộp thoại trong khi hàng đợi tải file đang chạy.
@@ -117,7 +117,7 @@ export function SessionMaterialsModal({
 	sessionLabel: string;
 	sliceSessions?: readonly SliceSessionOption[];
 	allowSlice?: boolean;
-	sessionAssignments?: readonly ClassAssignment[];
+	sessionAssignments?: readonly AssignedWork[];
 	onOpenAssignPrompt?: () => void;
 	onClose: () => void;
 }) {
@@ -125,11 +125,11 @@ export function SessionMaterialsModal({
 	const [view, setView] = useState<"list" | "pick" | "link">("list");
 	const [sliceOpen, setSliceOpen] = useState(false);
 	const [editingAssignment, setEditingAssignment] =
-		useState<ClassAssignment | null>(null);
+		useState<AssignedWork | null>(null);
 	const [releasingAssignment, setReleasingAssignment] =
-		useState<ClassAssignment | null>(null);
+		useState<AssignedWork | null>(null);
 	const [recallingAssignment, setRecallingAssignment] =
-		useState<ClassAssignment | null>(null);
+		useState<AssignedWork | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const closeBtnRef = useRef<HTMLButtonElement>(null);
 	const sessionEditBtnRefs = useRef<Map<string, HTMLButtonElement | null>>(
@@ -951,7 +951,7 @@ export function SessionMaterialsModal({
 											).length;
 											const lockText = examLockText(ca);
 											const canRecallItem =
-												canManageAssignments && doneCount === 0;
+												canManageAssignments && !hasAnySubmission(ca);
 											return (
 												<li
 													key={ca.id}
@@ -962,6 +962,8 @@ export function SessionMaterialsModal({
 															{ca.title}
 														</p>
 														<p className="text-muted-foreground text-xs tabular-nums">
+															{ca.test &&
+																`Bộ đề · ${ca.test.parts.length} phần · `}
 															{lockText && `Chưa mở · ${lockText} · `}
 															Hạn {fmtDueDisplay(ca.due, ca.dueAt)} ·{" "}
 															{doneCount}/{ca.targets.length} đã nộp
@@ -1031,7 +1033,11 @@ export function SessionMaterialsModal({
 																		disabled={busy}
 																		data-testid={`session-recall-btn-${ca.id}`}
 																		aria-label={`Thu hồi ${ca.title}`}
-																		title="Thu hồi bài tập"
+																		title={
+																			ca.test
+																				? "Thu hồi bộ đề"
+																				: "Thu hồi bài tập"
+																		}
 																		className="relative h-7 gap-1 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
 																		onClick={() => setRecallingAssignment(ca)}
 																	>

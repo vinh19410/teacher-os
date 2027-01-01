@@ -35,6 +35,10 @@ import {
 	type DerivedAssignmentStatus,
 	deriveAssignmentStatus,
 } from "@/lib/assignment-status";
+import {
+	type AssignmentEntry,
+	collapseTestDeliveries,
+} from "@/lib/test-delivery";
 import { VI_DAY_NAMES } from "@/lib/vietnam-display-date";
 
 export { type ParsedIeltsBand, parseIeltsBand };
@@ -155,7 +159,7 @@ export interface NextTaskRemaining {
 }
 
 export interface NextTaskItem {
-	assignment: StudentAssignment;
+	assignment: AssignmentEntry;
 	derived: DerivedAssignmentStatus;
 	skillLabel: string | null;
 	dueLabel: string;
@@ -185,7 +189,7 @@ export function selectNextTaskHero(
 		effectiveDueMs: number;
 	}> = [];
 
-	for (const a of assignments) {
+	for (const a of collapseTestDeliveries(assignments)) {
 		const derived = deriveAssignmentStatus(a, todayISO, nowMs);
 		if (derived.status === "overdue") overdueCount += 1;
 		else if (derived.status === "due-soon") dueSoonCount += 1;

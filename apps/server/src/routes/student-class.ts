@@ -20,6 +20,7 @@ import {
 } from "@teacher-os/api/contracts";
 import { formatSchedule } from "@teacher-os/api/format-schedule";
 import { communicationOverallScore } from "@teacher-os/api/lib/ielts-band";
+import { normalizeObjectiveScore } from "@teacher-os/api/lib/objective-score";
 import { isSafeMaterialUrl } from "@teacher-os/api/material-contracts";
 import {
 	addDaysISO,
@@ -51,6 +52,7 @@ import {
 	overviewAssignmentFilter,
 	visibleAssignmentFilter,
 } from "../lib/assignment-visibility";
+import { testDeliveryOf } from "../lib/assignments/test-delivery";
 import {
 	computeStudyPackSchedule,
 	extractPackItemIdFromAssignmentId,
@@ -286,7 +288,7 @@ export async function loadClassAssignmentItems(
 	studentId: string,
 	classId?: string,
 	now: Date = new Date(),
-	options?: { mode?: ClassAssignmentLoadMode },
+	options?: { mode?: ClassAssignmentLoadMode; testDeliveryKey?: string },
 ): Promise<StudentAssignment[]> {
 	const mode: ClassAssignmentLoadMode = options?.mode ?? "overview";
 	const visibilityPredicate =
@@ -312,6 +314,9 @@ export async function loadClassAssignmentItems(
 			studyPackStatus: classStudyPack.status,
 			studyPackStartDate: classStudyPack.startDate,
 			sessionDate: classAssignment.sessionDate,
+			testDeliveryKey: classAssignment.testDeliveryKey,
+			testTitle: classAssignment.testTitle,
+			testPosition: classAssignment.testPosition,
 			submittedAt: classAssignmentTarget.submittedAt,
 			// TOS-30 #478: skill của đề — cổng học viên phân biệt nhãn chờ
 			// chấm giáo viên (Writing/Speaking) với bài tự chấm.
@@ -325,6 +330,8 @@ export async function loadClassAssignmentItems(
 			gradedAt: quizAttempt.gradedAt,
 			attemptStatus: quizAttempt.status,
 			attemptSubmittedAt: quizAttempt.submittedAt,
+			correctCount: quizAttempt.correctCount,
+			totalQuestions: quizAttempt.totalQuestions,
 		})
 		.from(classAssignmentTarget)
 		.innerJoin(
@@ -378,6 +385,9 @@ export async function loadClassAssignmentItems(
 				classId === undefined
 					? undefined
 					: eq(classAssignment.classId, classId),
+				options?.testDeliveryKey === undefined
+					? undefined
+					: eq(classAssignment.testDeliveryKey, options.testDeliveryKey),
 			),
 		)
 		.orderBy(desc(classAssignment.createdAt));
@@ -538,6 +548,13 @@ export async function loadClassAssignmentItems(
 				? communicationOverallScore(Object.values(row.gradeScores))
 				: null;
 
+		// Các danh sách khác không hiện điểm tự chấm nên không mang theo.
+		const objectiveScore =
+			options?.testDeliveryKey !== undefined &&
+			row.attemptStatus === "submitted"
+				? normalizeObjectiveScore(row.correctCount, row.totalQuestions)
+				: null;
+
 		return {
 			id: row.id,
 			title: sanitizeStudentDisplayTitle(row.title, resolvedClassType),
@@ -565,6 +582,13 @@ export async function loadClassAssignmentItems(
 					}
 				: {}),
 			...(row.writingPart !== null ? { hasWriting: true } : {}),
+			...(objectiveScore ? { objectiveScore } : {}),
+			...testDeliveryOf({
+				...row,
+				testTitle:
+					row.testTitle &&
+					sanitizeStudentDisplayTitle(row.testTitle, resolvedClassType),
+			}),
 			...(row.sessionDate != null ? { sessionDate: row.sessionDate } : {}),
 			...(row.classStudyPackId != null
 				? {
@@ -589,6 +613,13 @@ export async function loadClassAssignmentItems(
 				: {}),
 		};
 	});
+}
+
+/** Số bài học viên phải làm: các phần của một bộ đề tính là một. */
+export function countAssignedWork(
+	items: readonly Pick<StudentAssignment, "id" | "testDelivery">[],
+): number {
+	return new Set(items.map((item) => item.testDelivery?.key ?? item.id)).size;
 }
 
 /** Hạng trạng thái trong một slot legacy: buổi đã diễn ra trước, rồi buổi

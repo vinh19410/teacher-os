@@ -127,6 +127,7 @@ export const ACTIVE_KEY_BY_PREFIX: Record<string, string> = {
 	"/classes": "classes",
 	"/schedule": "schedule",
 	"/assignments": "assignments",
+	"/learn/tests": "assignments",
 	"/practice": "practice",
 	"/history": "history",
 	"/tuition": "tuition",
