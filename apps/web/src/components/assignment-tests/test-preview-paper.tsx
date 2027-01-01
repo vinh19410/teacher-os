@@ -24,9 +24,8 @@ import { computeTestRanges } from "@/lib/test-ranges";
 
 /**
  * Full-test preview paper (phase-04 Task 4.2): render trọn bộ đề như học viên
- * nhận — 3 passage + questions đánh số liên tục. Render mirror
- * `student-preview-paper.tsx` (bank list, ClozeStemText, opts chữ) — không
- * renderer câu riêng cho full test.
+ * nhận — 3 passage + questions đánh số liên tục, không renderer câu riêng cho
+ * full test.
  *
  * Số câu CHỈ đến từ `computeTestRanges` (nguồn số duy nhất) — không bao giờ
  * `index + 1` từng part. `answer` chỉ lọt vào ClozeStemText để tính宽 input

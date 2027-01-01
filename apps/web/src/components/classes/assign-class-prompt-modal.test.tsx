@@ -790,7 +790,7 @@ describe("AssignClassPromptModal", () => {
 		expect(screen.getByText(/cam18-test1-part1\.mp3/)).toBeTruthy();
 		expect(screen.queryByText(/Phần 1 ·/)).toBeNull();
 		expect(screen.queryByText(/trắc nghiệm/)).toBeNull();
-		expect(screen.getByText(/1 câu hỏi/)).toBeTruthy();
+		expect(screen.getByLabelText("Điền đáp án câu 1")).toBeTruthy();
 
 		// 3. Vocabulary đơn + passage ngữ cảnh (#286)
 		fireEvent.click(
@@ -821,7 +821,6 @@ describe("AssignClassPromptModal", () => {
 		fireEvent.click(
 			screen.getByRole("button", { name: /Xem trước phía học viên/ }),
 		);
-		expect(screen.getByText(/Phần 1 · 1 câu hỏi/)).toBeTruthy();
 		expect(screen.getByText("Phần 2 · Writing (Task 2)")).toBeTruthy();
 		expect(screen.getByText("Discuss technology impact.")).toBeTruthy();
 	}, 15_000);
@@ -1375,7 +1374,6 @@ describe("AssignClassPromptModal", () => {
 			const text = previewCard?.textContent ?? "";
 			expect(text).toContain("1. Can you introduce yourself?");
 			expect(text).toContain("Send audio to teacher.");
-			expect(text).not.toContain("Speaking");
 			expect(text).not.toContain("Part 1 · Phỏng vấn");
 			expect(text).not.toContain("Hometown");
 			expect(text).not.toContain(
@@ -1395,7 +1393,7 @@ describe("AssignClassPromptModal", () => {
 			fireEvent.click(hybridPreviewTrigger);
 			const hybridCardText =
 				hybridPreviewTrigger.parentElement?.textContent ?? "";
-			expect(hybridCardText).toContain("Phần 1 · 1 câu hỏi");
+			expect(hybridCardText).toContain("to school every day.");
 			expect(hybridCardText).toContain("Phần 2 · Writing (Task 2)");
 			expect(hybridCardText).not.toContain("Chấm tự động");
 			expect(hybridCardText).not.toContain("+ Writing");

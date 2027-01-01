@@ -26,6 +26,8 @@ export interface QuizSeedQuestion {
 	explanation?: string;
 	/** Nghĩa tiếng Việt từng câu cho dạng shadowing. */
 	translation?: string;
+	/** Ghim nhãn trên ảnh đề, tính theo phần trăm khung ảnh. */
+	pin?: { x: number; y: number } | null;
 }
 
 /** Mirror of `StudentQuizGroup` in contracts for multi-group prompts. */
@@ -69,8 +71,12 @@ export interface QuizSeedPrompt {
 	audioName?: string;
 	/** Object key R2 sau khi upload MP3 qua `PUT /api/assignments/audio`. */
 	audioKey?: string | null;
+	/** Ảnh đề — mặc định không có. */
+	imageUrl?: string;
 	/** Ngày buổi học gắn bài tập (YYYY-MM-DD) — mặc định null. */
 	sessionDate?: string;
+	/** Phần 2 · Writing của đề gộp — mặc định không có. */
+	writing?: { part: string; type: string; prompt: string };
 	questions: QuizSeedQuestion[];
 }
 
@@ -104,6 +110,10 @@ export interface QuizFixture {
 	assignmentIds: string[];
 	/** Parallel to `studyPack.items`: class_assignment ids when studyPack is seeded. */
 	studyPackAssignmentIds?: string[];
+	/** Parallel to `prompts`: assignment_prompt ids. */
+	promptIds: string[];
+	/** Set when `studyPack` is seeded. */
+	studyPackId?: string;
 	/** Set when `invitedClassName` was passed. */
 	invitedClassId: string | null;
 }
@@ -254,6 +264,7 @@ export async function seedQuizFixture(opts: {
 		}
 
 		const assignmentIds: string[] = [];
+		const promptIds: string[] = [];
 		for (const prompt of opts.prompts) {
 			const promptId = crypto.randomUUID();
 			const assignmentId = crypto.randomUUID();
@@ -284,7 +295,7 @@ export async function seedQuizFixture(opts: {
 					prompt.cuePoints ?? "",
 					prompt.audioName ?? "",
 					prompt.audioKey ?? null,
-					"",
+					prompt.imageUrl ?? "",
 					JSON.stringify(prompt.questions),
 					JSON.stringify(prompt.optionBank ?? []),
 					JSON.stringify(prompt.groups ?? []),
@@ -311,10 +322,23 @@ export async function seedQuizFixture(opts: {
 					VALUES (?,?,?,?, NULL)`,
 				args: [crypto.randomUUID(), orgId, assignmentId, studentId],
 			});
+			if (prompt.writing) {
+				await db.execute({
+					sql: "UPDATE assignment_prompt SET writing_part = ?, writing_type = ?, writing_prompt = ? WHERE id = ?",
+					args: [
+						prompt.writing.part,
+						prompt.writing.type,
+						prompt.writing.prompt,
+						promptId,
+					],
+				});
+			}
 			assignmentIds.push(assignmentId);
+			promptIds.push(promptId);
 		}
 
 		let studyPackAssignmentIds: string[] | undefined;
+		let studyPackId: string | undefined;
 		if (opts.studyPack) {
 			const sp = opts.studyPack;
 			const startDate = sp.startDate ?? vietnamTodayISO();
@@ -322,6 +346,7 @@ export async function seedQuizFixture(opts: {
 			const dueTime = sp.dueTime ?? "17:00";
 			const packId = crypto.randomUUID();
 			const classPackId = crypto.randomUUID();
+			studyPackId = packId;
 
 			await db.execute({
 				sql: `INSERT INTO study_pack (id, org_id, title, description, level, status, created_at)
@@ -425,6 +450,8 @@ export async function seedQuizFixture(opts: {
 			classId,
 			studentId,
 			assignmentIds,
+			promptIds,
+			...(studyPackId ? { studyPackId } : {}),
 			...(studyPackAssignmentIds ? { studyPackAssignmentIds } : {}),
 			invitedClassId,
 		};

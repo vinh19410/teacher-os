@@ -17,6 +17,9 @@ export const routerState = {
 	search: {} as Record<string, unknown>,
 	navigate: vi.fn(),
 	routeContext: {} as Record<string, unknown>,
+	/** History state của trang hiện tại (`useLocation().state`). */
+	locationState: {} as Record<string, unknown>,
+	back: vi.fn(),
 };
 
 export function resetRouterState() {
@@ -24,6 +27,8 @@ export function resetRouterState() {
 	routerState.search = {};
 	routerState.navigate = vi.fn();
 	routerState.routeContext = {};
+	routerState.locationState = {};
+	routerState.back = vi.fn();
 }
 
 function hrefFor(
@@ -81,7 +86,16 @@ export function routerMock() {
 		useParams: () => routerState.params,
 		useSearch: () => routerState.search,
 		useRouteContext: () => routerState.routeContext,
-		useRouter: () => ({ invalidate: vi.fn(), navigate: routerState.navigate }),
+		useRouter: () => ({
+			invalidate: vi.fn(),
+			navigate: routerState.navigate,
+			history: { back: routerState.back },
+		}),
+		useLocation: ({
+			select,
+		}: {
+			select: (location: { state: Record<string, unknown> }) => unknown;
+		}) => select({ state: routerState.locationState }),
 		useBlocker: vi.fn(),
 		notFound: () => new Error("not-found"),
 		redirect: (opts: unknown) => opts,

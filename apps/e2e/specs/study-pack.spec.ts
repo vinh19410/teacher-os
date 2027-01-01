@@ -4,6 +4,7 @@ import {
 	fillRichEditor,
 	seedStudent,
 	signUpViaApi,
+	submitStudentPreview,
 	verifyStudentEmailFromMailLog,
 	vietnamTodayISO,
 	vnWeekdayMon0,
@@ -880,9 +881,10 @@ test("built-in Course Foun/GT1 IELTS Foundation study pack: filter, detail page 
 	await page
 		.locator('[data-question="0"] label', { hasText: "Success and failure" })
 		.click();
-	await page.getByRole("button", { name: /^Nộp bài/ }).click();
+	await submitStudentPreview(page);
 	await expect(page.getByRole("button", { name: "Làm lại" })).toBeVisible();
-	await page.getByRole("tab", { name: "Đề & Đáp án" }).click();
+	await page.getByRole("button", { name: "Đóng", exact: true }).click();
+	await expect(page).not.toHaveURL(/tab=sim/);
 
 	// Test skill filter chip URL sync & reset
 	await page

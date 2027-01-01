@@ -7,6 +7,8 @@ export interface PreviewDraft {
 	genre: string;
 	title: string;
 	band: string;
+	/** Cấp độ của đề đang sửa; đề mới chưa có. */
+	level?: string;
 	source: string;
 	prompt: string;
 	note: string;
@@ -49,6 +51,7 @@ function isPreviewDraft(value: unknown): value is PreviewDraft {
 				typeof (v.writing as Record<string, unknown>).part === "string" &&
 				typeof (v.writing as Record<string, unknown>).type === "string" &&
 				typeof (v.writing as Record<string, unknown>).prompt === "string")) &&
+		(v.level === undefined || typeof v.level === "string") &&
 		(v.promptId === undefined || typeof v.promptId === "string") &&
 		(v.classId === undefined || typeof v.classId === "string") &&
 		(v.audioFileId === undefined ||

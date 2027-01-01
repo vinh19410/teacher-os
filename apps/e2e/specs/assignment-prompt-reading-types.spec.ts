@@ -147,7 +147,11 @@ test("create a ready diagram prompt with an https image URL", async ({
 	// Student preview renders the pinned image + intro, never the key.
 	await page.getByRole("button", { name: "Xem trước" }).click();
 	await expect(page).toHaveURL(/\/assignments\/preview$/);
-	await expect(page.getByLabel("Điền đáp án câu 1")).toBeVisible();
+	// Như học viên: một ô trên hình và một ô trong danh sách câu hỏi.
+	const diagramFields = page.getByLabel("Điền đáp án câu 1");
+	await expect(diagramFields).toHaveCount(2);
+	await expect(diagramFields.first()).toBeVisible();
+	await expect(diagramFields.last()).toBeVisible();
 	await expect(page.getByText("ONE WORD ONLY").first()).toBeVisible();
 	const previewBody = await page.locator("body").innerText();
 	expect(previewBody).not.toContain("piston");
@@ -211,7 +215,7 @@ test("create a ready diagram prompt with an https image URL", async ({
 	await page.goto("/teacher/assignments");
 	await page.getByRole("button", { name: "Reading", exact: true }).click();
 	await page.getByRole("button", { name: /QC-269 Diagram/ }).click();
-	await expect(page.getByLabel("Điền đáp án câu 1")).toBeVisible();
+	await expect(page.getByLabel("Điền đáp án câu 1").first()).toBeVisible();
 });
 
 test("create a ready features prompt with a 5-item bank and round-trip it through the bank page", async ({
