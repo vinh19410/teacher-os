@@ -14,7 +14,7 @@ Quy ước khi cập nhật:
 ## 2027-01-01
 
 ### Added
-- **Bài của buổi thi chỉ hiện khi tới giờ (`apps/web`, `apps/student`, `apps/server`):** bài giao cho buổi thi giữa kỳ hoặc cuối kỳ được giữ kín tới giờ bắt đầu buổi, sau đó tự hiện và học viên mới nhận thông báo. Khi cả lớp thống nhất làm vào giờ khác, giáo viên bấm «Mở sớm» để mở ngay cho cả lớp. Buổi thi bị hủy hoặc dời thì bài chờ giáo viên mở. Hạn nộp phải sau giờ thi. Bài đã giao trước đây không đổi. (#1418)
+- **Bài của buổi thi chỉ hiện khi tới giờ (`apps/web`, `apps/student`, `apps/server`):** bài giao cho buổi thi giữa kỳ hoặc cuối kỳ được giữ kín tới giờ bắt đầu buổi, sau đó tự hiện và học viên mới nhận thông báo. Khi cả lớp thống nhất làm vào giờ khác, giáo viên bấm «Mở sớm» để mở ngay cho cả lớp. Buổi thi bị hủy hoặc dời thì bài chờ giáo viên mở; trang Hôm nay và Tổng quan có mục nhắc dẫn thẳng tới lớp. Hạn nộp phải sau giờ thi. Bài đã giao trước đây không đổi. (#1418)
 
 ## 2026-12-31
 

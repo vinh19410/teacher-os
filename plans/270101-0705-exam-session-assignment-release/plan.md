@@ -34,29 +34,29 @@ Giáo viên giao bài cho buổi có loại «Thi giữa kỳ» hoặc «Thi cu�
 2. **Giờ mở được tính từ lịch hiện tại, không lưu sẵn.** `openDueExamAssignments` xét bài khóa có buổi hôm qua hoặc hôm nay; buổi vẫn là buổi thi, lớp đang hoạt động và đã tới giờ thì ghi `available_at` = giờ bắt đầu (CAS theo mốc khóa và ngày buổi). Hàm chạy ở route học viên đọc bài và ở cron 10 phút.
 3. **Không tính được giờ thì vẫn khóa.** Buổi bị hủy, xóa, dời vì học viên vắng, trượt khỏi vị trí buổi thi do lịch nghỉ, hoặc lớp tạm dừng: bài không tự mở, giáo viên thấy «Chờ bạn mở» và bấm mở. Không đường dời lịch nào phải sửa.
 4. **Mở sớm** ghi `available_at = now` cho các bài được chọn của lớp; bài đã mở không bị khóa lại.
-5. **Hạn nộp:** lúc giao và lúc sửa hạn, hạn phải sau giờ mở nếu biết giờ mở. Lịch đổi không tự sửa hạn. Lúc mở, hạn đã qua thì thành 23:59 ngày mở (cả `due` và `due_at`).
-6. **Thông báo:** không gửi khi bài còn khóa. Lượt nào đổi được mốc khóa thì lượt đó gửi, dùng lại sự kiện `assignment_published`, gộp theo học viên. Bảo trì đang bật thì cron chưa mở bài.
+5. **Hạn nộp:** lúc giao và lúc sửa hạn, hạn phải sau giờ mở nếu biết giờ mở. Lịch đổi không tự sửa hạn. Lúc mở, hạn đã qua thì thành 23:59 của ngày mở thật (cả `due` và `due_at`).
+6. **Thông báo:** không gửi khi bài còn khóa. Lượt nào đổi được mốc khóa thì lượt đó gửi, dùng lại sự kiện `assignment_published`, gộp theo học viên. Bảo trì đang bật thì không lượt nào mở bài.
 
 ## Phases
 | Phase | Name | Status |
 |---|---|---|
-| 1 | [Server: khóa, mở, thông báo](./phase-01-server-release.md) | Pending |
-| 2 | [Giao diện giáo viên và học viên](./phase-02-web-student-ui.md) | Pending |
+| 1 | [Server: khóa, mở, thông báo](./phase-01-server-release.md) | Completed |
+| 2 | [Giao diện giáo viên và học viên](./phase-02-web-student-ui.md) | Completed |
 | 3 | [Tài liệu, E2E, phát hành staging](./phase-03-docs-e2e-ship.md) | Pending |
 
 ## Acceptance criteria
-- [ ] AC1: giao bài (một, nhiều đề, MCP) cho buổi thi chưa bắt đầu → học viên không thấy ở trang chủ, lớp, buổi, và mở thẳng đường dẫn bị 404; không có thông báo nào được tạo.
-- [ ] AC2: tới giờ bắt đầu → học viên thấy và làm được; cron gửi đúng một thông báo mỗi học viên.
-- [ ] AC3: «Mở sớm» → cả lớp thấy ngay, được báo một lần, cron không gửi lại.
-- [ ] AC4: dời ngày hoặc đổi giờ buổi thi → bài mở theo giờ mới, không mở ở giờ cũ; hủy, dời vì vắng, tạm dừng lớp, hoặc lịch nghỉ làm ngày đó không còn là buổi thi → bài không tự mở.
-- [ ] AC5: buổi học thường, bài không gắn buổi, bài đã giao trước đây và Self Study Plan không đổi hành vi.
-- [ ] AC6: giáo viên thấy bài nào chưa mở và mở lúc nào; hộp thoại giao bài báo trước.
+- [x] AC1: giao bài (một, nhiều đề, MCP) cho buổi thi chưa bắt đầu → học viên không thấy ở trang chủ, lớp, buổi, và mở thẳng đường dẫn bị 404; không có thông báo nào được tạo.
+- [x] AC2: tới giờ bắt đầu → học viên thấy và làm được; cron gửi đúng một thông báo mỗi học viên.
+- [x] AC3: «Mở sớm» → cả lớp thấy ngay, được báo một lần, cron không gửi lại.
+- [x] AC4: dời ngày hoặc đổi giờ buổi thi → bài mở theo giờ mới, không mở ở giờ cũ; hủy, dời vì vắng, tạm dừng lớp, hoặc lịch nghỉ làm ngày đó không còn là buổi thi → bài không tự mở.
+- [x] AC5: buổi học thường, bài không gắn buổi, bài đã giao trước đây và Self Study Plan không đổi hành vi.
+- [x] AC6: giáo viên thấy bài nào chưa mở và mở lúc nào; hộp thoại giao bài báo trước.
 
 ## Non-goals
 - Mở riêng từng học viên; ẩn lại bài đã mở; hẹn giờ mở cho buổi thường; ẩn tài liệu (không phải bài tập) của buổi thi; khóa nộp sau hạn.
 
 ## Rollback
-Không migration. Sau khi lùi code, bài còn khóa sẽ ẩn mãi; mở bằng `UPDATE class_assignment SET available_at = NULL WHERE class_study_pack_id IS NULL AND available_at = 253402214400000`.
+Không migration. Lùi code thì làm theo mục "Held test papers" trong `docs/production-release-runbook.md`: bản cũ không tự mở bài đang khóa và cũng không có nút mở.
 
 ## Giới hạn đã biết
 - Bài bám ngày của buổi, không bám bài học trong giáo trình (muốn bám bài học phải thêm cột). Khi lịch nghỉ làm buổi thi trượt sang ngày khác, giáo viên phải tự bấm mở.
@@ -93,8 +93,8 @@ Bậc Standard. Hai quyết định nghiệp vụ đã có câu trả lời củ
 ## Progress snapshot (AgentKit)
 
 Written by an AgentKit hook; edits inside this block are replaced.
-Updated: 2027-01-01T10:21:01.880Z (Stop)
-Branch: vinh19410/exam-session-assignment-reveal at 96b431b6
+Updated: 2027-01-01T11:05:18.157Z (Stop)
+Branch: vinh19410/exam-session-assignment-reveal at 5e054c10
 
 Plan phases (from the plan checkboxes): 0 of 4 complete
 - phase-01-server-release.md: pending
@@ -110,7 +110,7 @@ Open steps in plan.md:
 - open: AC5: buổi học thường, bài không gắn buổi, bài đã giao trước đây và Self Study Plan không đổi hành vi.
 - more open steps: 1
 
-Uncommitted files: 30
+Uncommitted files: 36
 - plans/reports/1418-assign-exam-1440-dark.png
 - plans/reports/1418-assign-exam-1440-light.png
 - plans/reports/1418-assign-exam-375-dark.png
