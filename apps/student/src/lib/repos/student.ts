@@ -55,6 +55,7 @@ import { mondayOfISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { env } from "@teacher-os/env/web";
 import { isPreviewableContentType } from "@teacher-os/ui/components/document-preview/inline-document-preview";
 import { useSyncExternalStore } from "react";
+import { examPaperRefetchDelay } from "@/lib/exam-session";
 import {
 	HttpError,
 	isHttpError,
@@ -522,6 +523,8 @@ export function useStudentSessionDetail(classId: string, date: string) {
 		queryKey: ["student", "class", classId, "session", date],
 		queryFn: () => fetchStudentSessionDetail(classId, date),
 		staleTime: 60_000,
+		refetchInterval: (query) =>
+			examPaperRefetchDelay(query.state.data, Date.now()),
 	});
 }
 

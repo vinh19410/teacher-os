@@ -71,6 +71,7 @@ import {
 } from "@/lib/assignment-due-presets";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
+import { fmtExamOpening } from "@/lib/exam-lock";
 import type { AssignmentPrompt, ClassGroup, Student } from "@/lib/mock-data";
 import { assignmentPromptAudioUrl } from "@/lib/repos/assignment-audio";
 import { useKernelFormSubmit } from "@/lib/use-kernel-form-submit";
@@ -92,6 +93,8 @@ export interface AssignedPromptResult {
 export interface AssignClassSessionOption {
 	dateISO: string;
 	label: string;
+	/** Giờ bắt đầu khi là buổi thi: giao trước giờ này thì đề bị ẩn tới lúc đó. */
+	examStartMs?: number | null;
 }
 
 export interface AssignClassPromptModalProps {
@@ -202,6 +205,15 @@ export function AssignClassPromptModal({
 		sessions.some((s) => s.dateISO === selectedSessionDate)
 			? selectedSessionDate
 			: "";
+	const sessionExamStartMs = effectiveSessionDate
+		? (sessions.find((s) => s.dateISO === effectiveSessionDate)?.examStartMs ??
+			null)
+		: null;
+	/** Khác null: đề giao lúc này sẽ ẩn với học viên tới mốc đó. */
+	const examOpensAt =
+		sessionExamStartMs !== null && sessionExamStartMs > effectiveNowMs
+			? new Date(sessionExamStartMs).toISOString()
+			: null;
 	const [note, setNote] = useState("");
 	const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>(() =>
 		enrolledStudents.map((s) => s.id).slice(0, MAX_STUDENTS_PER_ASSIGN),
@@ -395,8 +407,16 @@ export function AssignClassPromptModal({
 		(due > todayVN ||
 			dueTime === "23:59" ||
 			(Number.isFinite(dueAtMs) && dueAtMs > effectiveNowMs));
+	const dueAfterOpening =
+		examOpensAt === null ||
+		!Number.isFinite(dueAtMs) ||
+		dueAtMs > Date.parse(examOpensAt);
 	const dueOk =
-		dueValidDate && dueTimeValid && dueDateNotPast && dueTimeNotPast;
+		dueValidDate &&
+		dueTimeValid &&
+		dueDateNotPast &&
+		dueTimeNotPast &&
+		dueAfterOpening;
 	const dueDateMissing = dueTouched && !due;
 	const dueTimeMissing = dueTimeTouched && !dueTime;
 	const dueErrorMsg =
@@ -408,7 +428,9 @@ export function AssignClassPromptModal({
 					? "Chọn hạn nộp từ hôm nay trở đi."
 					: dueDateNotPast && dueTimeValid && !dueTimeNotPast
 						? "Giờ hạn nộp hôm nay phải sau thời điểm hiện tại."
-						: null;
+						: examOpensAt !== null && dueTimeNotPast && !dueAfterOpening
+							? `Hạn nộp phải sau giờ bắt đầu buổi thi (${fmtExamOpening(examOpensAt)}).`
+							: null;
 	const visibleSelectedStudentIds = useMemo(
 		() =>
 			selectedStudentIds
@@ -476,6 +498,12 @@ export function AssignClassPromptModal({
 					sub: "Chọn giờ sau thời điểm hiện tại hoặc chuyển sang ngày khác.",
 				};
 			}
+			if (!dueAfterOpening) {
+				return {
+					title: "Hạn nộp trước giờ thi",
+					sub: "Học viên chỉ thấy đề khi buổi thi bắt đầu. Chọn hạn sau giờ đó.",
+				};
+			}
 			return {
 				title: "Thiếu hoặc sai hạn nộp",
 				sub: `Hạn phải từ hôm nay (${fmtDue(todayVN)}) trở đi.`,
@@ -500,6 +528,7 @@ export function AssignClassPromptModal({
 		dueDateNotPast,
 		dueTimeValid,
 		dueTimeNotPast,
+		dueAfterOpening,
 		todayVN,
 		visibleSelectedStudentIds.length,
 		selectedPrompts.length,
@@ -638,10 +667,14 @@ export function AssignClassPromptModal({
 
 	function finishAssignSuccess(info: AssignedPromptResult) {
 		const count = info.promptCount ?? 1;
-		toast.success(
+		const assigned =
 			count > 1
 				? `Đã giao ${count} bài tập cho ${info.studentCount} học viên.`
-				: `Đã giao “${info.promptTitle}” cho ${info.studentCount} học viên.`,
+				: `Đã giao “${info.promptTitle}” cho ${info.studentCount} học viên.`;
+		toast.success(
+			examOpensAt
+				? `${assigned} Học viên sẽ thấy đề lúc ${fmtExamOpening(examOpensAt)}.`
+				: assigned,
 		);
 		onAssigned?.(info);
 		onClose();
@@ -663,6 +696,7 @@ export function AssignClassPromptModal({
 			exceedsClassLimit ||
 			!studentsOk ||
 			!clickTimeOk ||
+			!dueAfterOpening ||
 			selectedPrompts.length === 0
 		) {
 			return;
@@ -1233,6 +1267,9 @@ export function AssignClassPromptModal({
 								id="assignment-session-select"
 								value={effectiveSessionDate}
 								onChange={(e) => handleSessionChange(e.target.value)}
+								aria-describedby={
+									examOpensAt ? "assignment-exam-lock-note" : undefined
+								}
 								className={cn(inputCls, "bg-background")}
 							>
 								<option value="">
@@ -1244,6 +1281,15 @@ export function AssignClassPromptModal({
 									</option>
 								))}
 							</select>
+							{examOpensAt && (
+								<p
+									id="assignment-exam-lock-note"
+									data-testid="assign-exam-lock-note"
+									className="rounded-md border border-border bg-muted/40 px-3 py-2.5 text-foreground text-xs leading-relaxed"
+								>
+									{`Đây là buổi thi. Đề được giữ kín và tự mở lúc ${fmtExamOpening(examOpensAt)}; học viên cũng nhận thông báo lúc đó. Giao xong bạn vẫn có thể bấm “Mở sớm”.`}
+								</p>
+							)}
 						</div>
 					)}
 

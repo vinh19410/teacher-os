@@ -138,6 +138,12 @@ export type KernelAction =
 			assignmentId: string;
 	  }
 	| {
+			/** Mở sớm bài của buổi thi cho cả lớp. */
+			type: "release-class-assignments";
+			classId: string;
+			assignmentIds: string[];
+	  }
+	| {
 			/** Điều chỉnh hạn nộp (ngày/giờ VN) cho lượt giao bài tập thường. */
 			type: "update-class-assignment-deadline";
 			classId: string;

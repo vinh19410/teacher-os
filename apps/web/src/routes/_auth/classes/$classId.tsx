@@ -14,6 +14,7 @@ import {
 	CLASS_ERROR_CODES,
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
+import { vietnamDateTimeMs } from "@teacher-os/api/vietnam-date";
 import {
 	canManageClassSessions,
 	canManageClassStatus,
@@ -77,6 +78,7 @@ import { EditClassFeeModal } from "@/components/modals/edit-class-fee-modal";
 import { EditClassModal } from "@/components/modals/edit-class-modal";
 import { EnrollStudentModal } from "@/components/modals/enroll-student-modal";
 import { ImportSyllabusModal } from "@/components/modals/import-syllabus-modal";
+import { isTestSessionKind } from "@/components/syllabus/lesson-kind";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, StatCard } from "@/components/ui/card";
@@ -618,8 +620,13 @@ function ClassDetailRoute() {
 			.map((s) => {
 				const info = sessionLessonInfo(s, sy);
 				const dateText = formatSessionDate(s.dateISO);
+				const startMs =
+					info.kind && isTestSessionKind(info.kind)
+						? vietnamDateTimeMs(s.dateISO, s.time)
+						: Number.NaN;
 				return {
 					dateISO: s.dateISO,
+					examStartMs: Number.isFinite(startMs) ? startMs : null,
 					label: info.title
 						? `Buổi ${s.index} · ${dateText} — ${info.title}`
 						: `Buổi ${s.index} · ${dateText}`,

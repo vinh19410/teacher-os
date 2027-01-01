@@ -71,6 +71,7 @@ import {
 } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
 import type { KernelAction } from "@/lib/data-actions";
+import { shareableSessionAssignments } from "@/lib/exam-lock";
 import { lessonDayLabel } from "@/lib/format-schedule";
 import { isHttpError } from "@/lib/kernel-load-state";
 import type {
@@ -855,13 +856,11 @@ export function ClassSessionsSection({
 						targetSession.rows[0]?.zoom ||
 						targetMeeting?.joinUrl ||
 						"";
-					const targetAssignments = classAssignments
-						.filter(
-							(ca) =>
-								ca.classId === cls.id &&
-								ca.sessionDate === targetSession.dateISO,
-						)
-						.map((ca) => ({ title: ca.title, due: ca.due }));
+					const targetAssignments = shareableSessionAssignments(
+						classAssignments,
+						cls.id,
+						targetSession.dateISO,
+					);
 					const targetStudents = sessionStudents(targetSession)
 						.map((sid) => studentById(sid))
 						.filter((st): st is Student => Boolean(st))

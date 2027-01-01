@@ -1,0 +1,42 @@
+import type { StudentSessionDetailResponse } from "@teacher-os/api/contracts";
+import { vietnamDateTimeMs } from "@teacher-os/api/vietnam-date";
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+/** Còn hỏi lại trong khoảng này sau giờ bắt đầu, phòng đồng hồ máy chạy nhanh. */
+const RETRY_AFTER_START_MS = 10 * MINUTE_MS;
+
+type ExamSessionSource = Pick<
+	StudentSessionDetailResponse,
+	"session" | "curriculum"
+>;
+
+/** Giờ bắt đầu của buổi thi còn `upcoming`; null với buổi khác. */
+export function upcomingExamStartMs(detail: ExamSessionSource): number | null {
+	const kind = detail.curriculum?.kind;
+	if (kind !== "midterm" && kind !== "final") return null;
+	if (detail.session.status !== "upcoming" || !detail.session.date) return null;
+	const startMs = vietnamDateTimeMs(detail.session.date, detail.session.time);
+	return Number.isFinite(startMs) ? startMs : null;
+}
+
+/**
+ * Học viên mở sẵn trang chờ tới giờ thi: tải lại đúng lúc bắt đầu để đề hiện mà
+ * không phải bấm gì. `false` là không hẹn giờ tải lại.
+ */
+export function examPaperRefetchDelay(
+	detail:
+		| (ExamSessionSource & Pick<StudentSessionDetailResponse, "assignments">)
+		| undefined,
+	nowMs: number,
+): number | false {
+	if (!detail || detail.assignments.length > 0) return false;
+	const startMs = upcomingExamStartMs(detail);
+	if (startMs === null) return false;
+	const untilStart = startMs - nowMs;
+	// Trình duyệt không hẹn giờ quá xa; mở lại tab hôm sau thì trang tự tải lại.
+	if (untilStart > 24 * HOUR_MS || untilStart <= -RETRY_AFTER_START_MS) {
+		return false;
+	}
+	return untilStart > 0 ? untilStart + 1000 : MINUTE_MS;
+}

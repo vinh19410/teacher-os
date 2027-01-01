@@ -91,6 +91,8 @@ export function kernelFailureMessage(error: unknown): string {
 			return "Chọn hạn nộp từ hôm nay trở đi.";
 		case CLASS_ASSIGNMENT_ERROR_CODES.PAST_TIME:
 			return "Giờ hạn nộp hôm nay phải sau thời điểm hiện tại.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.DUE_BEFORE_RELEASE:
+			return "Hạn nộp phải sau giờ bắt đầu buổi thi, vì tới lúc đó học viên mới thấy bài. Dữ liệu đã được tải lại.";
 		default:
 			return (
 				privatePromptsMessage(error) ??
@@ -177,7 +179,8 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 						httpErr?.code ===
 							CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_OPTION_BANK_INVALID ||
 						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_FOUND ||
-						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.INVALID_SESSION
+						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.INVALID_SESSION ||
+						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.DUE_BEFORE_RELEASE
 					) {
 						void refresh();
 					}

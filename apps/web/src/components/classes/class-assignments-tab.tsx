@@ -20,6 +20,7 @@ import {
 	CalendarClock,
 	ChevronDown,
 	Headphones,
+	LockOpen,
 	Mic,
 	MoreHorizontal,
 	PenLine,
@@ -35,6 +36,7 @@ import {
 } from "@/components/assignments/assignment-status";
 import { EditAssignmentDeadlineModal } from "@/components/assignments/edit-assignment-deadline-modal";
 import { RecallClassAssignmentModal } from "@/components/assignments/recall-class-assignment-modal";
+import { ReleaseAssignmentsModal } from "@/components/assignments/release-assignments-modal";
 import { StatusTag } from "@/components/assignments/status-tag";
 import { Avatar } from "@/components/ui/avatar";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -51,6 +53,7 @@ import {
 import { formatSessionDate } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
+import { examLockText } from "@/lib/exam-lock";
 import type { ClassAssignment, ClassGroup } from "@/lib/mock-data";
 import type { DirectKernelAction } from "@/lib/use-direct-kernel-action";
 
@@ -171,6 +174,8 @@ export function ClassAssignmentsTab({
 		useState<ClassAssignment | null>(null);
 	const [recallingAssignment, setRecallingAssignment] =
 		useState<ClassAssignment | null>(null);
+	const [releasingAssignment, setReleasingAssignment] =
+		useState<ClassAssignment | null>(null);
 	const assignedListRef = useRef<HTMLDivElement>(null);
 	const emptyAssignBtnRef = useRef<HTMLButtonElement>(null);
 	const headerAssignBtnRef = useRef<HTMLButtonElement>(null);
@@ -237,6 +242,7 @@ export function ClassAssignmentsTab({
 		const open = expandedIds.has(ca.id);
 		const visibleTargets = !collapsible || open ? ca.targets : awaitingGrade;
 		const dueText = fmtDueDisplay(ca.due, ca.dueAt);
+		const lockText = examLockText(ca);
 		const targetIds = new Set(ca.targets.map((t) => t.studentId));
 		const activeStudentIds = classGroup.studentIds;
 		const missingActiveStudentIds = activeStudentIds.filter(
@@ -284,11 +290,13 @@ export function ClassAssignmentsTab({
 							className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs leading-relaxed"
 						>
 							<span>
-								{rollup.label === "Quá hạn"
-									? `Đã hết hạn ${dueText}`
-									: rollup.label === "Đang mở"
-										? `Đang mở · Hạn ${dueText}`
-										: `Hạn ${dueText}`}
+								{lockText
+									? `Chưa mở · ${lockText} · Hạn ${dueText}`
+									: rollup.label === "Quá hạn"
+										? `Đã hết hạn ${dueText}`
+										: rollup.label === "Đang mở"
+											? `Đang mở · Hạn ${dueText}`
+											: `Hạn ${dueText}`}
 							</span>
 							<span aria-hidden="true">·</span>
 							<span
@@ -309,6 +317,21 @@ export function ClassAssignmentsTab({
 							)}
 						</p>
 						{promptRow?.writing != null && <Tag>+ Writing</Tag>}
+						{lockText && canManageAssignments && (
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								className="mt-1"
+								disabled={busy}
+								data-testid={`release-assignment-btn-${ca.id}`}
+								aria-label={`Mở sớm bài ${ca.title}`}
+								onClick={() => setReleasingAssignment(ca)}
+							>
+								<LockOpen aria-hidden="true" />
+								Mở sớm
+							</Button>
+						)}
 					</div>
 					{canManageAssignments && (
 						<DropdownMenu>
@@ -697,6 +720,23 @@ export function ClassAssignmentsTab({
 								} else {
 									focusFirstAssignmentOrTrigger();
 								}
+							});
+						}}
+					/>
+				)}
+				{releasingAssignment && (
+					<ReleaseAssignmentsModal
+						key={releasingAssignment.id}
+						assignment={releasingAssignment}
+						className={classGroup.name}
+						onClose={() => {
+							const triggerId = releasingAssignment.id;
+							setReleasingAssignment(null);
+							requestAnimationFrame(() => {
+								// Mở xong thì nút "Mở sớm" biến mất, nên trả focus về menu của bài.
+								const menuBtn = menuBtnRefs.current.get(triggerId);
+								if (menuBtn?.isConnected) menuBtn.focus();
+								else focusFirstAssignmentOrTrigger();
 							});
 						}}
 					/>

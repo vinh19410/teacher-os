@@ -7,12 +7,13 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "@teacher-os/ui/components/dropdown-menu";
-import { CalendarClock, MoreHorizontal, Undo2 } from "lucide-react";
+import { CalendarClock, LockOpen, MoreHorizontal, Undo2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { buildHistoryItemView } from "@/components/assignments/assignment-bank-helpers";
 import { EditAssignmentDeadlineModal } from "@/components/assignments/edit-assignment-deadline-modal";
 import { PromptStatusBadge } from "@/components/assignments/prompt-status-badge";
 import { RecallClassAssignmentModal } from "@/components/assignments/recall-class-assignment-modal";
+import { ReleaseAssignmentsModal } from "@/components/assignments/release-assignments-modal";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
@@ -24,6 +25,7 @@ import {
 } from "@/lib/class-assignment-work";
 import { formatSessionDate } from "@/lib/class-sessions";
 import { useData } from "@/lib/data-store";
+import { examLockText } from "@/lib/exam-lock";
 import type { ClassAssignment } from "@/lib/mock-data";
 import { HubClassFilter } from "./hub-class-filter";
 
@@ -41,6 +43,7 @@ export function AssignedView({
 	const { data } = useData();
 	const [editing, setEditing] = useState<ClassAssignment | null>(null);
 	const [recalling, setRecalling] = useState<ClassAssignment | null>(null);
+	const [releasing, setReleasing] = useState<ClassAssignment | null>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 	const menuRefs = useRef(new Map<string, HTMLButtonElement>());
 
@@ -182,6 +185,7 @@ export function AssignedView({
 								ca,
 								data.assignmentPrompts,
 							).length;
+							const lockText = examLockText(ca);
 							const describedBy = `hub-assignment-meta-${ca.id}`;
 							return (
 								<li
@@ -207,6 +211,11 @@ export function AssignedView({
 											</Link>
 											{ca.sessionDate && (
 												<span>Buổi {formatSessionDate(ca.sessionDate)}</span>
+											)}
+											{lockText && (
+												<span className="whitespace-nowrap tabular-nums">
+													{lockText}
+												</span>
 											)}
 											<span className="whitespace-nowrap tabular-nums">
 												Hạn {item.dueDisplay}
@@ -246,6 +255,19 @@ export function AssignedView({
 											>
 												{awaiting > 0 ? `Chấm ${awaiting} bài` : "Xem bài nộp"}
 											</Link>
+										)}
+										{lockText && canManage && (
+											<Button
+												type="button"
+												variant="outline"
+												size="sm"
+												aria-describedby={describedBy}
+												aria-label={`Mở sớm bài ${ca.title}`}
+												onClick={() => setReleasing(ca)}
+											>
+												<LockOpen aria-hidden="true" />
+												Mở sớm
+											</Button>
 										)}
 										{canManage && (
 											<DropdownMenu>
@@ -309,6 +331,17 @@ export function AssignedView({
 					onClose={() => {
 						setEditing(null);
 						focusAfterModal(editing.id);
+					}}
+				/>
+			)}
+			{releasing && (
+				<ReleaseAssignmentsModal
+					key={releasing.id}
+					assignment={releasing}
+					className={classNameOf(releasing.classId)}
+					onClose={() => {
+						setReleasing(null);
+						focusAfterModal(releasing.id);
 					}}
 				/>
 			)}

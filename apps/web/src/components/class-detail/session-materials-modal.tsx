@@ -18,6 +18,7 @@ import {
 	FileText,
 	Library,
 	Link2,
+	LockOpen,
 	Plus,
 	Scissors,
 	Undo2,
@@ -36,6 +37,7 @@ import { toast } from "sonner";
 import { fmtDueDisplay } from "@/components/assignments/assignment-status";
 import { EditAssignmentDeadlineModal } from "@/components/assignments/edit-assignment-deadline-modal";
 import { RecallClassAssignmentModal } from "@/components/assignments/recall-class-assignment-modal";
+import { ReleaseAssignmentsModal } from "@/components/assignments/release-assignments-modal";
 import {
 	SliceBookModal,
 	type SliceSessionOption,
@@ -62,6 +64,7 @@ import { Modal } from "@/components/ui/modal";
 import { isSubmissionTargetSubmitted } from "@/lib/class-card-stats";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
+import { examLockText } from "@/lib/exam-lock";
 import { isHttpError } from "@/lib/kernel-load-state";
 import type { ClassAssignment } from "@/lib/mock-data";
 import { reauth } from "@/lib/reauth";
@@ -122,6 +125,8 @@ export function SessionMaterialsModal({
 	const [view, setView] = useState<"list" | "pick" | "link">("list");
 	const [sliceOpen, setSliceOpen] = useState(false);
 	const [editingAssignment, setEditingAssignment] =
+		useState<ClassAssignment | null>(null);
+	const [releasingAssignment, setReleasingAssignment] =
 		useState<ClassAssignment | null>(null);
 	const [recallingAssignment, setRecallingAssignment] =
 		useState<ClassAssignment | null>(null);
@@ -944,6 +949,7 @@ export function SessionMaterialsModal({
 											const doneCount = ca.targets.filter((t) =>
 												isSubmissionTargetSubmitted(t),
 											).length;
+											const lockText = examLockText(ca);
 											const canRecallItem =
 												canManageAssignments && doneCount === 0;
 											return (
@@ -956,6 +962,7 @@ export function SessionMaterialsModal({
 															{ca.title}
 														</p>
 														<p className="text-muted-foreground text-xs tabular-nums">
+															{lockText && `Chưa mở · ${lockText} · `}
 															Hạn {fmtDueDisplay(ca.due, ca.dueAt)} ·{" "}
 															{doneCount}/{ca.targets.length} đã nộp
 														</p>
@@ -964,6 +971,24 @@ export function SessionMaterialsModal({
 														<Badge variant="secondary">Làm trên hệ thống</Badge>
 														{(canManageAssignments || canRecallItem) && (
 															<div className="flex flex-wrap items-center gap-1">
+																{lockText && canManageAssignments && (
+																	<Button
+																		type="button"
+																		variant="outline"
+																		size="sm"
+																		disabled={busy}
+																		data-testid={`session-release-btn-${ca.id}`}
+																		aria-label={`Mở sớm ${ca.title}`}
+																		className="h-8 gap-1 px-2 sm:h-7"
+																		onClick={() => setReleasingAssignment(ca)}
+																	>
+																		<LockOpen
+																			aria-hidden="true"
+																			className="size-3.5 shrink-0"
+																		/>
+																		<span>Mở sớm</span>
+																	</Button>
+																)}
 																{canManageAssignments && (
 																	<Button
 																		ref={(el) => {
@@ -1060,6 +1085,22 @@ export function SessionMaterialsModal({
 							} else {
 								closeBtnRef.current?.focus();
 							}
+						});
+					}}
+				/>
+			)}
+			{releasingAssignment && (
+				<ReleaseAssignmentsModal
+					key={releasingAssignment.id}
+					assignment={releasingAssignment}
+					className={className ?? currentClass?.name}
+					onClose={() => {
+						const triggerId = releasingAssignment.id;
+						setReleasingAssignment(null);
+						requestAnimationFrame(() => {
+							(
+								sessionEditBtnRefs.current.get(triggerId) ?? closeBtnRef.current
+							)?.focus();
 						});
 					}}
 				/>

@@ -303,6 +303,11 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 				method: "DELETE",
 				body: undefined,
 			};
+		case "release-class-assignments":
+			return {
+				path: `/api/classes/${encodeURIComponent(action.classId)}/assignments/release`,
+				body: { assignmentIds: action.assignmentIds },
+			};
 		case "update-class-assignment-deadline":
 			return {
 				path: `/api/classes/${encodeURIComponent(action.classId)}/assignments/${encodeURIComponent(action.assignmentId)}`,
@@ -606,6 +611,7 @@ export interface KernelCommandPayload {
 	added?: number;
 	deleted?: number;
 	deletedDraftCount?: number;
+	releasedIds?: string[];
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
 	makeupDate?: string | null;
@@ -664,6 +670,7 @@ export interface KernelWriteEnvelope {
 	added?: number;
 	deleted?: number;
 	deletedDraftCount?: number;
+	releasedIds?: string[];
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
 	makeupDate?: string | null;
@@ -911,6 +918,12 @@ function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
 	if (typeof record.deleted === "number") envelope.deleted = record.deleted;
 	if (typeof record.deletedDraftCount === "number") {
 		envelope.deletedDraftCount = record.deletedDraftCount;
+	}
+	if (
+		Array.isArray(record.releasedIds) &&
+		record.releasedIds.every((item): item is string => isNonEmptyString(item))
+	) {
+		envelope.releasedIds = record.releasedIds;
 	}
 	if (
 		Array.isArray(record.duplicates) &&
@@ -1631,6 +1644,7 @@ export function createKernelCommandBus(
 			added,
 			deleted,
 			deletedDraftCount,
+			releasedIds,
 			duplicates,
 			inviteEmailSent,
 			makeupDate,
@@ -1649,6 +1663,7 @@ export function createKernelCommandBus(
 			...(added !== undefined ? { added } : {}),
 			...(deleted !== undefined ? { deleted } : {}),
 			...(deletedDraftCount !== undefined ? { deletedDraftCount } : {}),
+			...(releasedIds !== undefined ? { releasedIds } : {}),
 			duplicates,
 			...(inviteEmailSent !== undefined ? { inviteEmailSent } : {}),
 			...(makeupDate !== undefined ? { makeupDate } : {}),
