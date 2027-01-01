@@ -580,18 +580,6 @@ export function StudentFeedbackModal({
 								</div>
 							)}
 
-							{(missingCount > 0 || emptySubmit) && (
-								<div
-									role="alert"
-									data-testid="student-feedback-validation-summary"
-									className="rounded-md border border-destructive/40 bg-destructive-soft px-3 py-2 text-foreground text-xs"
-								>
-									{missingCount > 0
-										? `Vui lòng hoàn thành ${missingCount} câu hỏi bắt buộc còn thiếu.`
-										: "Vui lòng trả lời ít nhất một câu hỏi trước khi gửi."}
-								</div>
-							)}
-
 							{(item.form.description || hasRequired) && (
 								<div className="space-y-1.5">
 									{item.form.description && (
@@ -646,7 +634,7 @@ export function StudentFeedbackModal({
 															key={opt.id}
 															data-testid={`student-feedback-option-${q.id}-${optIdx}`}
 															className={cn(
-																"flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-sm transition-colors duration-150 has-[:focus-visible]:shadow-[var(--focus-ring)]",
+																"relative flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-sm transition-colors duration-150 has-[:focus-visible]:shadow-[var(--focus-ring)]",
 																checked
 																	? "border-primary bg-muted text-foreground ring-1 ring-primary"
 																	: "border-input bg-background text-foreground hover:bg-accent dark:bg-input/30",
@@ -744,7 +732,7 @@ export function StudentFeedbackModal({
 															key={opt.id}
 															data-testid={`student-feedback-option-${q.id}-${optIdx}`}
 															className={cn(
-																"flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-sm transition-colors duration-150 has-[:focus-visible]:shadow-[var(--focus-ring)]",
+																"relative flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-sm transition-colors duration-150 has-[:focus-visible]:shadow-[var(--focus-ring)]",
 																checked
 																	? "border-primary bg-muted text-foreground ring-1 ring-primary"
 																	: "border-input bg-background text-foreground hover:bg-accent dark:bg-input/30",
@@ -1024,6 +1012,18 @@ export function StudentFeedbackModal({
 						</section>
 
 						<div className="shrink-0 space-y-2.5 border-t px-5 py-3.5 sm:px-6">
+							{(missingCount > 0 || emptySubmit) && (
+								<div
+									role="alert"
+									data-testid="student-feedback-validation-summary"
+									className="rounded-md border border-destructive/40 bg-destructive-soft px-3 py-2 text-foreground text-xs"
+								>
+									{missingCount > 0
+										? `Vui lòng hoàn thành ${missingCount} câu hỏi bắt buộc còn thiếu.`
+										: "Vui lòng trả lời ít nhất một câu hỏi trước khi gửi."}
+								</div>
+							)}
+
 							{submitError && (
 								<div
 									role="alert"

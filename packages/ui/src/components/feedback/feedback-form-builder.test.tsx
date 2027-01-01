@@ -310,7 +310,6 @@ describe("FeedbackFormBuilder + Live Preview", () => {
 					<FeedbackLivePreview
 						title="Khảo sát cuối khóa"
 						description="Mô tả rất dài"
-						allowSkip
 						questions={[]}
 					/>
 				</FeedbackTestClient>,

@@ -1100,6 +1100,12 @@ describe("StudentFeedbackPopupHost & StudentFeedbackModal", () => {
 		expect(
 			screen.getByTestId("student-feedback-validation-summary").textContent,
 		).toContain("ít nhất một câu");
+		// Mô tả dài đẩy đầu vùng cuộn khỏi tầm nhìn, nên lý do phải nằm ở phần cố định.
+		expect(
+			screen
+				.getByTestId("student-feedback-scroll-area")
+				.contains(screen.getByTestId("student-feedback-validation-summary")),
+		).toBe(false);
 		expect(spy.mock.calls.some(([u]) => String(u).includes("/submit"))).toBe(
 			false,
 		);
