@@ -257,6 +257,7 @@ export interface CreateClassAssignmentsBulkInput {
 export interface CreateClassAssignmentsBulkResult {
 	ids: string[];
 	count: number;
+	examLock: ExamLock | null;
 	classId: string;
 	className: string;
 	sessionDate: string | null;
@@ -2705,6 +2706,7 @@ export async function createClassAssignmentsBulk(
 		data: {
 			ids: assignmentIds,
 			count: assignmentIds.length,
+			examLock: lock,
 			classId: cls.id,
 			className: cls.name,
 			sessionDate: validSessionDate,

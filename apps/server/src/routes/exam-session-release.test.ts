@@ -598,6 +598,40 @@ describe("assignments given for a test session", () => {
 		expect((sentAt[1] ?? 0) - (sentAt[0] ?? 0)).toBeGreaterThan(400);
 	});
 
+	test("the response says whether the paper is held", async () => {
+		const h = await createHarness();
+		const body = (sessionDate: string) => ({
+			due: "2026-12-01",
+			studentIds: ["stu-1", "stu-2"],
+			sessionDate,
+		});
+		const give = async (path: string, payload: Record<string, unknown>) =>
+			(await (
+				await h.send("t-1", `/api/classes/cl-1/${path}`, "POST", payload)
+			).json()) as { examLock?: unknown };
+		const held = { opensAt: EXAM_START.toISOString() };
+		expect(
+			(await give("assignments", { promptId: "prompt-1", ...body(EXAM_DATE) }))
+				.examLock,
+		).toEqual(held);
+		expect(
+			(
+				await give("assignments", {
+					promptId: "prompt-1",
+					...body(LESSON_DATE),
+				})
+			).examLock,
+		).toBeNull();
+		expect(
+			(
+				await give("assignments/bulk", {
+					promptIds: ["prompt-1", "prompt-2"],
+					...body(EXAM_DATE),
+				})
+			).examLock,
+		).toEqual(held);
+	});
+
 	describe("when a student joins after the class schedule changed", () => {
 		async function join(h: Awaited<ReturnType<typeof createHarness>>) {
 			await h.db.insert(schema.student).values({

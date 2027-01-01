@@ -3,6 +3,7 @@ import type {
 	BillingTimelineEvent,
 	BillingTimelineResponse,
 	ClassAssignmentBulkCreatedResponse,
+	ClassAssignmentCreatedResponse,
 	ClassAssignmentDeadlineUpdateResponse,
 	ClassAssignmentReleaseResponse,
 	ClassConfirmOpeningResponse,
@@ -2404,7 +2405,13 @@ export function kernelRoutes(deps: {
 				result.status,
 			);
 		}
-		return c.json({ id: result.data.id } satisfies CreatedResponse, 201);
+		return c.json(
+			{
+				id: result.data.id,
+				examLock: result.data.examLock,
+			} satisfies ClassAssignmentCreatedResponse,
+			201,
+		);
 	});
 
 	kernel.post("/classes/:id/assignments/bulk", async (c) => {
@@ -2452,6 +2459,7 @@ export function kernelRoutes(deps: {
 			{
 				ids: result.data.ids,
 				count: result.data.count,
+				examLock: result.data.examLock,
 			} satisfies ClassAssignmentBulkCreatedResponse,
 			201,
 		);

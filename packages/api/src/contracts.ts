@@ -2620,11 +2620,18 @@ export const classAssignmentBulkCreatedResponseSchema = z
 	.object({
 		ids: z.array(z.string().min(1)).min(1),
 		count: z.number().int().min(1),
+		examLock: z.object({ opensAt: z.string().nullable() }).nullable(),
 	})
 	.strict();
 export type ClassAssignmentBulkCreatedResponse = z.infer<
 	typeof classAssignmentBulkCreatedResponseSchema
 >;
+
+/** `examLock` null: học viên thấy đề ngay; khác null: đề đang được giữ. */
+export interface ClassAssignmentCreatedResponse {
+	id: string;
+	examLock: ClassAssignmentExamLock | null;
+}
 
 /** Bổ sung học viên đang học vào một lượt giao đề thường đã tồn tại (tối đa 100 HV/lần). */
 export const classAssignmentAddTargetsSchema = z

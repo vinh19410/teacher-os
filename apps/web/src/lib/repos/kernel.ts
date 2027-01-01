@@ -8,6 +8,7 @@ import { queryOptions } from "@tanstack/react-query";
 import {
 	ACCOUNT_ERROR_CODES,
 	CLASS_SCOPE_FORBIDDEN_CODE,
+	type ClassAssignmentExamLock,
 	type KernelAssignmentPromptRow,
 	type KernelSnapshot,
 	type KernelWritePatch,
@@ -612,6 +613,8 @@ export interface KernelCommandPayload {
 	deleted?: number;
 	deletedDraftCount?: number;
 	releasedIds?: string[];
+	/** Giao bài: null là học viên thấy đề ngay; vắng mặt là server không báo. */
+	examLock?: ClassAssignmentExamLock | null;
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
 	makeupDate?: string | null;
@@ -671,6 +674,8 @@ export interface KernelWriteEnvelope {
 	deleted?: number;
 	deletedDraftCount?: number;
 	releasedIds?: string[];
+	/** Giao bài: null là học viên thấy đề ngay; vắng mặt là server không báo. */
+	examLock?: ClassAssignmentExamLock | null;
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
 	makeupDate?: string | null;
@@ -924,6 +929,14 @@ function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
 		record.releasedIds.every((item): item is string => isNonEmptyString(item))
 	) {
 		envelope.releasedIds = record.releasedIds;
+	}
+	if (
+		record.examLock === null ||
+		(isPlainRecord(record.examLock) &&
+			(record.examLock.opensAt === null ||
+				typeof record.examLock.opensAt === "string"))
+	) {
+		envelope.examLock = record.examLock as ClassAssignmentExamLock | null;
 	}
 	if (
 		Array.isArray(record.duplicates) &&
@@ -1645,6 +1658,7 @@ export function createKernelCommandBus(
 			deleted,
 			deletedDraftCount,
 			releasedIds,
+			examLock,
 			duplicates,
 			inviteEmailSent,
 			makeupDate,
@@ -1664,6 +1678,7 @@ export function createKernelCommandBus(
 			...(deleted !== undefined ? { deleted } : {}),
 			...(deletedDraftCount !== undefined ? { deletedDraftCount } : {}),
 			...(releasedIds !== undefined ? { releasedIds } : {}),
+			...(examLock !== undefined ? { examLock } : {}),
 			duplicates,
 			...(inviteEmailSent !== undefined ? { inviteEmailSent } : {}),
 			...(makeupDate !== undefined ? { makeupDate } : {}),

@@ -97,6 +97,7 @@ describe("classAssignmentBulk contracts", () => {
 			classAssignmentBulkCreatedResponseSchema.safeParse({
 				ids: ["ca-1", "ca-2"],
 				count: 2,
+				examLock: null,
 			}).success,
 		).toBe(true);
 
@@ -104,6 +105,7 @@ describe("classAssignmentBulk contracts", () => {
 			classAssignmentBulkCreatedResponseSchema.safeParse({
 				ids: [],
 				count: 0,
+				examLock: null,
 			}).success,
 		).toBe(false);
 
@@ -111,6 +113,7 @@ describe("classAssignmentBulk contracts", () => {
 			classAssignmentBulkCreatedResponseSchema.safeParse({
 				ids: ["ca-1"],
 				count: 1,
+				examLock: null,
 				unexpected: 123,
 			}).success,
 		).toBe(false);

@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import {
 	CLASS_ASSIGNMENT_BULK_MAX_PROMPTS,
+	type ClassAssignmentExamLock,
 	classTypeUsesBand,
 } from "@teacher-os/api/contracts";
 import { parseSchedule } from "@teacher-os/api/format-schedule";
@@ -63,6 +64,8 @@ export interface AssignedPromptResult {
 	assignedId?: string;
 	assignedIds?: string[];
 	baselineIds: ReadonlySet<string>;
+	/** Quyết định của server; xem `KernelCommandResult`. */
+	examLock?: ClassAssignmentExamLock | null;
 }
 
 export interface AssignClassSessionOption {
@@ -646,11 +649,20 @@ export function AssignClassPromptModal({
 			count > 1
 				? `Đã giao ${count} bài tập cho ${info.studentCount} học viên.`
 				: `Đã giao “${info.promptTitle}” cho ${info.studentCount} học viên.`;
-		toast.success(
-			examOpensAt
-				? `${assigned} Học viên sẽ thấy đề lúc ${fmtExamOpening(examOpensAt)}.`
-				: assigned,
-		);
+		// Lời báo theo quyết định của server, không theo lịch trên trình duyệt.
+		if (info.examLock === null && examOpensAt) {
+			toast.warning(
+				`${assigned} Đề không được giữ kín: học viên đã thấy đề. Nếu chưa muốn mở, bạn thu hồi bài này.`,
+			);
+		} else if (info.examLock) {
+			toast.success(
+				info.examLock.opensAt
+					? `${assigned} Học viên sẽ thấy đề lúc ${fmtExamOpening(info.examLock.opensAt)}.`
+					: `${assigned} Đề đang được giữ kín, chờ bạn mở.`,
+			);
+		} else {
+			toast.success(assigned);
+		}
 		onAssigned?.(info);
 		onClose();
 	}
@@ -737,12 +749,14 @@ export function AssignClassPromptModal({
 				...assignMeta,
 				assignedId,
 				assignedIds,
+				examLock: result.examLock,
 			});
 		} else if (result?.kind === "committed") {
 			committedAssignRef.current = {
 				...assignMeta,
 				assignedId,
 				assignedIds,
+				examLock: result.examLock,
 			};
 		}
 	}
