@@ -14,7 +14,6 @@ import { cn } from "@/lib/cn";
 export interface FeedbackLivePreviewProps {
 	title: string;
 	description: string;
-	allowSkip: boolean;
 	questions: FeedbackQuestionView[];
 	mode?: "inline" | "modal";
 	open?: boolean;
@@ -24,7 +23,6 @@ export interface FeedbackLivePreviewProps {
 export function FeedbackLivePreview({
 	title,
 	description,
-	allowSkip,
 	questions,
 	mode = "inline",
 	open = true,
@@ -204,27 +202,13 @@ export function FeedbackLivePreview({
 					</div>
 
 					<div className="shrink-0 border-t px-4 py-3">
-						<div className="flex flex-wrap items-center justify-between gap-2">
-							{allowSkip ? (
-								<Button
-									type="button"
-									variant="ghost"
-									size="sm"
-									className="text-muted-foreground"
-								>
-									Bỏ qua
-								</Button>
-							) : (
-								<span />
-							)}
-							<div className="flex flex-wrap items-center gap-2">
-								<Button type="button" variant="outline" size="sm">
-									Để sau
-								</Button>
-								<Button type="button" size="sm" onClick={handleSimulateSubmit}>
-									Gửi phản hồi
-								</Button>
-							</div>
+						<div className="flex flex-wrap items-center justify-end gap-2">
+							<Button type="button" variant="outline" size="sm">
+								Để sau
+							</Button>
+							<Button type="button" size="sm" onClick={handleSimulateSubmit}>
+								Gửi phản hồi
+							</Button>
 						</div>
 					</div>
 				</div>

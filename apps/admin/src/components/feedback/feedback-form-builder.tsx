@@ -40,7 +40,6 @@ import {
 	QUESTION_TYPE_LABELS,
 	useMediaQuery,
 } from "@/components/feedback/feedback-ui-utils";
-import { cn } from "@/lib/cn";
 
 export interface FeedbackDraftQuestion {
 	id: string;
@@ -59,6 +58,7 @@ export interface FeedbackDraftState {
 	orgId: string | null;
 	title: string;
 	description: string;
+	/** Khảo sát luôn bắt buộc; chỉ giữ giá trị đã lưu của form cũ khi sửa. */
 	allowSkip: boolean;
 	questions: FeedbackDraftQuestion[];
 }
@@ -111,7 +111,7 @@ export function createEmptyDraft(
 		orgId,
 		title: "",
 		description: "",
-		allowSkip: true,
+		allowSkip: false,
 		questions: [],
 	};
 }
@@ -260,7 +260,6 @@ export function areDraftsEqual(
 		a.orgId !== b.orgId ||
 		a.title !== b.title ||
 		a.description !== b.description ||
-		a.allowSkip !== b.allowSkip ||
 		a.questions.length !== b.questions.length
 	) {
 		return false;
@@ -702,46 +701,6 @@ export function FeedbackFormBuilder({
 							</Select>
 						</Field>
 					)}
-
-					<div className="flex items-start justify-between gap-4 rounded-lg border bg-muted/30 p-3.5">
-						<div className="min-w-0 flex-1 space-y-1">
-							<label
-								htmlFor="feedback-allow-skip-switch"
-								className="block font-medium text-foreground text-sm"
-							>
-								Cho phép học viên bỏ qua hoàn toàn
-							</label>
-							<p className="text-muted-foreground text-xs leading-relaxed">
-								Khi bật: ngoài nút “Để sau” (nhắc lại vào lần đăng nhập kế
-								tiếp), popup sẽ có thêm nút “Bỏ qua” để học viên đóng hẳn đợt
-								khảo sát này.
-							</p>
-						</div>
-						<button
-							id="feedback-allow-skip-switch"
-							type="button"
-							role="switch"
-							aria-checked={draft.allowSkip}
-							data-testid="feedback-allow-skip-switch"
-							onClick={() =>
-								onChange({ ...draft, allowSkip: !draft.allowSkip })
-							}
-							className={cn(
-								"relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-150 focus-visible:shadow-[var(--focus-ring)]",
-								draft.allowSkip
-									? "border-primary bg-primary"
-									: "border-input bg-muted",
-							)}
-						>
-							<span
-								aria-hidden="true"
-								className={cn(
-									"inline-block size-4 rounded-full bg-background shadow-xs transition-transform duration-150",
-									draft.allowSkip ? "translate-x-5" : "translate-x-1",
-								)}
-							/>
-						</button>
-					</div>
 				</Card>
 
 				<section aria-label="Danh sách câu hỏi" className="flex flex-col gap-4">
@@ -1215,7 +1174,6 @@ export function FeedbackFormBuilder({
 					<FeedbackLivePreview
 						title={draft.title}
 						description={draft.description}
-						allowSkip={draft.allowSkip}
 						questions={previewQuestions}
 						mode="inline"
 					/>
@@ -1224,7 +1182,6 @@ export function FeedbackFormBuilder({
 				<FeedbackLivePreview
 					title={draft.title}
 					description={draft.description}
-					allowSkip={draft.allowSkip}
 					questions={previewQuestions}
 					mode="modal"
 					open={mobilePreviewOpen}

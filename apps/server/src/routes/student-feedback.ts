@@ -24,7 +24,7 @@ import {
 	feedbackResponseAnswer,
 	organization,
 } from "@teacher-os/db/schema/index";
-import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -111,7 +111,7 @@ function parseTriggerContext(
  * Router Student Feedback (`/api/student/feedback/*`):
  * - Bảo vệ bởi session role `student` + `emailVerified` + `createStudentGuard` (cô lập `x-student-org-id`).
  * - CSRF Origin (`corsOrigin`) + `Content-Type: application/json` + `64 KB` bodyLimit cho mọi `POST`.
- * - Tuân thủ Quyết định 5 (`impl-plan.md`): `scope = "session"` ("Để sau") LUÔN được phép kể cả khi `allowSkip = false`.
+ * - Khảo sát là bắt buộc: `scope = "session"` ("Để sau") luôn được phép, `scope = "permanent"` ("Bỏ qua") luôn bị từ chối.
  */
 export function studentFeedbackRoutes(deps: StudentFeedbackRouteDeps) {
 	const router = new Hono<StudentEnv>();
@@ -206,13 +206,14 @@ export function studentFeedbackRoutes(deps: StudentFeedbackRouteDeps) {
 			.limit(1);
 		const orgName = orgRow?.name ?? "";
 
-		const snoozeFilter =
-			currentSessionId !== null
-				? or(
-						isNull(feedbackDispatch.snoozedSessionId),
-						ne(feedbackDispatch.snoozedSessionId, currentSessionId),
-					)
-				: isNull(feedbackDispatch.snoozedSessionId);
+		// Không biết phiên hiện tại thì mọi khảo sát từng bị đóng đều coi là đã hoãn.
+		const isDeferred = (snoozedSessionId: string | null) =>
+			snoozedSessionId !== null &&
+			(currentSessionId === null || snoozedSessionId === currentSessionId);
+		const deferredLast =
+			currentSessionId === null
+				? sql`CASE WHEN ${feedbackDispatch.snoozedSessionId} IS NULL THEN 0 ELSE 1 END ASC`
+				: sql`CASE WHEN ${feedbackDispatch.snoozedSessionId} = ${currentSessionId} THEN 1 ELSE 0 END ASC`;
 
 		const rows = await db
 			.select({
@@ -229,10 +230,11 @@ export function studentFeedbackRoutes(deps: StudentFeedbackRouteDeps) {
 					eq(feedbackDispatch.studentId, ctx.student.id),
 					eq(feedbackDispatch.status, "pending"),
 					eq(feedbackForm.status, "active"),
-					snoozeFilter,
 				),
 			)
 			.orderBy(
+				// Khảo sát đã hoãn xếp sau cùng để không chiếm hết chỗ của khảo sát mới.
+				deferredLast,
 				sql`CASE WHEN ${feedbackDispatch.source} = 'manual' THEN 0 ELSE 1 END ASC`,
 				asc(feedbackDispatch.createdAt),
 				asc(feedbackDispatch.id),
@@ -258,7 +260,9 @@ export function studentFeedbackRoutes(deps: StudentFeedbackRouteDeps) {
 			}
 		}
 
-		const items: StudentFeedbackPendingItem[] = rows.map((r) => ({
+		const toPendingItem = (
+			r: (typeof rows)[number],
+		): StudentFeedbackPendingItem => ({
 			dispatchId: r.dispatch.id,
 			source: r.dispatch.source,
 			orgId: ctx.orgId,
@@ -276,16 +280,21 @@ export function studentFeedbackRoutes(deps: StudentFeedbackRouteDeps) {
 				version: r.form.version,
 				title: r.form.title,
 				description: r.form.description,
-				allowSkip: Boolean(r.form.allowSkip),
+				allowSkip: false,
 				questions: questionsByForm.get(r.form.id) ?? [],
 			},
-		}));
+		});
 
 		const body: StudentFeedbackPendingResponse = {
 			orgId: ctx.orgId,
 			orgName,
 			sessionKey: currentSessionId,
-			items,
+			items: rows
+				.filter((r) => !isDeferred(r.dispatch.snoozedSessionId))
+				.map(toPendingItem),
+			deferredItems: rows
+				.filter((r) => isDeferred(r.dispatch.snoozedSessionId))
+				.map(toPendingItem),
 		};
 		return c.json(body);
 	});
@@ -448,6 +457,17 @@ export function studentFeedbackRoutes(deps: StudentFeedbackRouteDeps) {
 			}
 		}
 
+		// Form toàn câu tuỳ chọn vẫn phải được trả lời; gửi trống là một cách bỏ qua.
+		if (answersByQuestionId.size === 0) {
+			return c.json(
+				{
+					error: "Vui lòng trả lời ít nhất một câu hỏi trước khi gửi.",
+					code: FEEDBACK_ERROR_CODES.INVALID_ANSWERS,
+				},
+				422,
+			);
+		}
+
 		const orderedAnswers: StudentFeedbackAnswerInput[] = [];
 		for (const q of questionViews) {
 			const ans = answersByQuestionId.get(q.id);
@@ -459,7 +479,7 @@ export function studentFeedbackRoutes(deps: StudentFeedbackRouteDeps) {
 			version: row.form.version,
 			title: row.form.title,
 			description: row.form.description,
-			allowSkip: Boolean(row.form.allowSkip),
+			allowSkip: false,
 			questions: questionViews,
 		};
 		const now = getNow();
@@ -634,10 +654,8 @@ export function studentFeedbackRoutes(deps: StudentFeedbackRouteDeps) {
 		const [row] = await db
 			.select({
 				dispatch: feedbackDispatch,
-				allowSkip: feedbackForm.allowSkip,
 			})
 			.from(feedbackDispatch)
-			.innerJoin(feedbackForm, eq(feedbackDispatch.formId, feedbackForm.id))
 			.where(
 				and(
 					eq(feedbackDispatch.id, dispatchId),
@@ -669,53 +687,18 @@ export function studentFeedbackRoutes(deps: StudentFeedbackRouteDeps) {
 		const now = getNow();
 
 		if (parsed.data.scope === "permanent") {
-			// Chỉ nhánh `permanent` ("Bỏ qua") mới kiểm `allowSkip === true`.
-			if (row.allowSkip !== true) {
-				return c.json(
-					{
-						error: "Khảo sát này không cho phép bỏ qua vĩnh viễn.",
-						code: FEEDBACK_ERROR_CODES.SKIP_NOT_ALLOWED,
-					},
-					403,
-				);
-			}
-			const updated = await db
-				.update(feedbackDispatch)
-				.set({
-					status: "dismissed",
-					dismissedAt: now,
-					snoozedSessionId: null,
-					snoozedAt: null,
-				})
-				.where(
-					and(
-						eq(feedbackDispatch.id, row.dispatch.id),
-						eq(feedbackDispatch.orgId, ctx.orgId),
-						eq(feedbackDispatch.studentId, ctx.student.id),
-						eq(feedbackDispatch.status, "pending"),
-					),
-				)
-				.returning({ id: feedbackDispatch.id });
-			if (updated.length === 0) {
-				return c.json(
-					{
-						error: "Khảo sát này đã được xử lý trước đó.",
-						code: FEEDBACK_ERROR_CODES.DISPATCH_ALREADY_RESOLVED,
-					},
-					409,
-				);
-			}
-
-			const body: StudentFeedbackDismissResponse = {
-				ok: true,
-				dispatchId: row.dispatch.id,
-				scope: "permanent",
-				status: "dismissed",
-			};
-			return c.json(body);
+			// Khảo sát là bắt buộc, kể cả form cũ còn lưu `allow_skip = true`. Giữ
+			// nhánh này để bản web cũ còn nút «Bỏ qua» nhận đúng mã lỗi.
+			return c.json(
+				{
+					error: "Khảo sát này là bắt buộc, bạn không thể bỏ qua.",
+					code: FEEDBACK_ERROR_CODES.SKIP_NOT_ALLOWED,
+				},
+				403,
+			);
 		}
 
-		// Nhánh `scope === "session"` ("Để sau") LUÔN được phép kể cả khi `allowSkip === false`,
+		// Nhánh `scope === "session"` ("Để sau") LUÔN được phép,
 		// và snooze toàn bộ hàng đợi `pending` của `(ctx.orgId, ctx.student.id)` trong phiên hiện tại.
 		const currentSessionId = ctx.sessionUser.sessionId ?? null;
 		const updatedRows = await db
