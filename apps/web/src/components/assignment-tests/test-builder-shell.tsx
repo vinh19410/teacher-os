@@ -123,6 +123,16 @@ interface OpenComposer {
 	status: "draft" | "ready";
 }
 
+const headerOf = (test: KernelAssignmentTestRow): TestHeaderFormValue => ({
+	title: test.title,
+	description: test.description ?? "",
+	skill: test.skill,
+	timeLimit:
+		test.timeLimitSeconds != null ? formatTimeLimit(test.timeLimitSeconds) : "",
+	collection: test.collection ?? "",
+	testGroup: test.testGroup ?? "",
+});
+
 const promptIdsOf = (test: KernelAssignmentTestRow): Record<string, string> =>
 	Object.fromEntries(test.parts.map((part) => [part.part, part.promptId]));
 
@@ -139,9 +149,12 @@ const COPIED_ON_CREATE =
 export function TestBuilderShell({
 	mode,
 	test,
+	onAssign,
 }: {
 	mode: "create" | "edit";
 	test?: KernelAssignmentTestRow;
+	/** Mở hộp thoại giao bộ đề đã lưu; vắng mặt khi người xem không được giao. */
+	onAssign?: () => void;
 }) {
 	const navigate = useNavigate();
 	const submit = useKernelFormSubmit();
@@ -183,18 +196,7 @@ export function TestBuilderShell({
 				collection: bannerDraft.test.collection,
 				testGroup: bannerDraft.test.testGroup,
 			};
-		if (mode === "edit" && test)
-			return {
-				title: test.title,
-				description: test.description ?? "",
-				skill: test.skill,
-				timeLimit:
-					test.timeLimitSeconds != null
-						? formatTimeLimit(test.timeLimitSeconds)
-						: "",
-				collection: test.collection ?? "",
-				testGroup: test.testGroup ?? "",
-			};
+		if (mode === "edit" && test) return headerOf(test);
 		return emptyTestHeader();
 	});
 	const isOther = header.skill === ASSIGNMENT_TEST_OTHER_SKILL;
@@ -343,6 +345,11 @@ export function TestBuilderShell({
 	);
 
 	const built = buildTestPayload(header);
+	/** Giao là giao bản đã lưu, nên còn thay đổi chưa lưu thì phải lưu trước. */
+	const hasUnsavedChanges =
+		composer !== null ||
+		(test !== undefined &&
+			canonicalJson(built) !== canonicalJson(buildTestPayload(headerOf(test))));
 
 	const saveDraft = useCallback(() => {
 		if (mode !== "create") return;
@@ -387,6 +394,7 @@ export function TestBuilderShell({
 	}, [saveDraft]);
 
 	const slotIdPrefix = useId();
+	const assignNoteId = useId();
 	const slotDomId = (part: string) => `${slotIdPrefix}-${part}`;
 	/** Phần cần nhận focus sau khi thêm hoặc bỏ phần. */
 	const [focusSlot, setFocusSlot] = useState<string | null>(null);
@@ -1218,6 +1226,11 @@ export function TestBuilderShell({
 									? "Các part đã chọn được lưu cùng bộ đề."
 									: "Tạo bộ đề rồi gán part ở bước sau."
 								: "Thay đổi part lưu ngay vào bộ đề."}
+							{onAssign && hasUnsavedChanges && (
+								<span id={assignNoteId} className="block">
+									Lưu thay đổi trước khi giao cho lớp.
+								</span>
+							)}
 						</span>
 						<div className="flex flex-wrap gap-2">
 							<Button
@@ -1230,6 +1243,24 @@ export function TestBuilderShell({
 							<Button type="button" variant="secondary" onClick={handlePreview}>
 								Xem trước
 							</Button>
+							{onAssign && (
+								<Button
+									type="button"
+									variant="secondary"
+									disabled={
+										hasUnsavedChanges ||
+										submit.saving ||
+										blocked ||
+										assignedCount === 0
+									}
+									aria-describedby={
+										hasUnsavedChanges ? assignNoteId : undefined
+									}
+									onClick={onAssign}
+								>
+									Giao cho lớp
+								</Button>
+							)}
 							<Button
 								type="submit"
 								disabled={!built.ok || submit.saving || blocked}

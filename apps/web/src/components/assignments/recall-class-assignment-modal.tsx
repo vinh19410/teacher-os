@@ -10,7 +10,7 @@ import { isSubmissionTargetSubmitted } from "@/lib/class-card-stats";
 import { formatSessionDate } from "@/lib/class-sessions";
 import { useData } from "@/lib/data-store";
 import { isHttpError } from "@/lib/kernel-load-state";
-import type { ClassAssignment } from "@/lib/mock-data";
+import { type AssignedWork, wholeDelivery } from "@/lib/test-delivery";
 import { useKernelFormSubmit } from "@/lib/use-kernel-form-submit";
 
 function noopClose() {
@@ -19,7 +19,8 @@ function noopClose() {
 
 export interface RecallClassAssignmentModalProps {
 	open: boolean;
-	assignment: ClassAssignment | null;
+	/** Một bài, hoặc một phần bất kỳ của bộ đề: bộ đề luôn được thu hồi trọn bộ. */
+	assignment: AssignedWork | null;
 	className?: string;
 	onClose: () => void;
 	onRecalled?: (assignmentId: string) => void;
@@ -27,12 +28,16 @@ export interface RecallClassAssignmentModalProps {
 
 export function RecallClassAssignmentModal({
 	open,
-	assignment,
+	assignment: target,
 	className,
 	onClose,
 	onRecalled,
 }: RecallClassAssignmentModalProps) {
-	const { refresh } = useData();
+	const { data, refresh } = useData();
+	const assignment =
+		target && wholeDelivery(data.classAssignments ?? [], target);
+	const test = assignment?.test;
+	const noun = test ? "bộ đề" : "bài tập";
 	const submit = useKernelFormSubmit();
 	const resetSubmitRef = useRef(submit.reset);
 	resetSubmitRef.current = submit.reset;
@@ -57,22 +62,23 @@ export function RecallClassAssignmentModal({
 	}
 
 	async function handleConfirm() {
-		if (!assignment) return;
+		if (!target || !assignment) return;
 		const res = await submit.run({
 			type: "recall-class-assignment",
 			classId: assignment.classId,
 			assignmentId: assignment.id,
+			...(test ? { deliveryKey: test.key } : {}),
 		});
 		if (!res) return;
 		if (res.kind === "refreshed") {
 			const deletedDrafts = res.deletedDraftCount ?? 0;
 			toast.success(
 				deletedDrafts > 0
-					? `Đã thu hồi bài tập và xoá ${deletedDrafts} bản làm dở.`
-					: "Đã thu hồi bài tập.",
+					? `Đã thu hồi ${noun} và xoá ${deletedDrafts} bản làm dở.`
+					: `Đã thu hồi ${noun}.`,
 			);
 			submit.reset();
-			onRecalled?.(assignment.id);
+			onRecalled?.(target.id);
 			onClose();
 			return;
 		}
@@ -87,12 +93,12 @@ export function RecallClassAssignmentModal({
 	}
 
 	async function handleReconcile() {
-		if (!assignment) return;
+		if (!target) return;
 		const ok = await submit.reconcile();
 		if (ok) {
 			toast.success("Đã đồng bộ danh sách bài đã giao.");
 			submit.reset();
-			onRecalled?.(assignment.id);
+			onRecalled?.(target.id);
 			onClose();
 		}
 	}
@@ -111,6 +117,7 @@ export function RecallClassAssignmentModal({
 		failureStatus === 403 ||
 		failureStatus === 404 ||
 		failureCode === CLASS_ASSIGNMENT_ERROR_CODES.NOT_FOUND ||
+		failureCode === CLASS_ASSIGNMENT_ERROR_CODES.ASSIGNMENT_IN_TEST ||
 		failureCode === CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS;
 
 	const errorMessage =
@@ -124,8 +131,12 @@ export function RecallClassAssignmentModal({
 		<Modal
 			open={open}
 			onClose={submit.saving ? noopClose : handleRequestClose}
-			title="Thu hồi bài tập đã giao?"
-			description="Lượt giao bài này sẽ bị gỡ khỏi lớp học và danh sách bài của học viên."
+			title={`Thu hồi ${noun} đã giao?`}
+			description={
+				test
+					? `Cả ${test.parts.length} phần của bộ đề sẽ bị gỡ khỏi lớp học và danh sách bài của học viên.`
+					: "Lượt giao bài này sẽ bị gỡ khỏi lớp học và danh sách bài của học viên."
+			}
 			footer={
 				<div className="flex w-full items-center justify-end gap-2">
 					<Button
@@ -143,7 +154,7 @@ export function RecallClassAssignmentModal({
 							onClick={() => void handleConfirm()}
 							disabled={submit.saving || submit.submitBlocked}
 						>
-							{submit.saving ? "Đang thu hồi…" : "Thu hồi bài tập"}
+							{submit.saving ? "Đang thu hồi…" : `Thu hồi ${noun}`}
 						</Button>
 					)}
 				</div>
@@ -179,7 +190,7 @@ export function RecallClassAssignmentModal({
 						className="mt-0.5 size-4 shrink-0 text-warn"
 					/>
 					<p>
-						{`Hiện có ${inProgressCount} học viên đang làm dở bài này. Nếu thu hồi, các bản nháp (bài viết hoặc file ghi âm đang làm dở) sẽ bị xoá vĩnh viễn.`}
+						{`Hiện có ${inProgressCount} học viên đang làm dở ${test ? "bộ đề" : "bài"} này. Nếu thu hồi, các bản nháp (bài viết hoặc file ghi âm đang làm dở) sẽ bị xoá vĩnh viễn.`}
 					</p>
 				</div>
 			)}

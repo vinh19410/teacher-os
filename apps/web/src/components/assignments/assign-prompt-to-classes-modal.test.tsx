@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import {
 	CLASS_SCOPE_FORBIDDEN_CODE,
+	type KernelAssignmentTestRow,
 	UNREADABLE_TEST_PARTS_CODE,
 } from "@teacher-os/api/contracts";
+import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import {
 	cleanup,
 	fireEvent,
@@ -10,7 +12,8 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { AssignSessionOption } from "@/lib/assign-sessions";
 import { HttpError } from "@/lib/kernel-load-state";
 import type {
 	AssignmentPrompt,
@@ -18,11 +21,18 @@ import type {
 	ClassGroup,
 } from "@/lib/mock-data";
 
+const mockData = {
+	assignmentPrompts: [] as AssignmentPrompt[],
+	lessons: [],
+	syllabi: [],
+};
+const mockSessions: AssignSessionOption[] = [];
 const mockDispatch = vi.fn();
 const mockRefresh = vi.fn();
 
 vi.mock("@/lib/data-store", () => ({
 	useData: () => ({
+		data: mockData,
 		dispatch: mockDispatch,
 		refresh: mockRefresh,
 	}),
@@ -34,6 +44,12 @@ vi.mock("sonner", () => ({
 		info: vi.fn(),
 		error: vi.fn(),
 	},
+}));
+
+vi.mock("@/lib/assign-sessions", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/assign-sessions")>()),
+	useAssignableSessions: (cls: ClassGroup | null) =>
+		cls?.id === "c1" ? mockSessions : [],
 }));
 
 import { AssignPromptToClassesModal } from "./assign-prompt-to-classes-modal";
@@ -428,5 +444,206 @@ describe("AssignPromptToClassesModal", () => {
 
 		fireEvent.click(screen.getByRole("button", { name: "Hôm nay" }));
 		expect(readTime()).toBe("23:59");
+	});
+});
+
+describe("giving a whole test", () => {
+	const second: AssignmentPrompt = {
+		...promptFixture,
+		id: "ap-2",
+		title: "Grammar check",
+		skill: "grammar",
+	};
+	const testRow: KernelAssignmentTestRow = {
+		id: "t-1",
+		title: "Đề giữa kỳ",
+		description: null,
+		skill: "other",
+		timeLimitSeconds: 3600,
+		collection: null,
+		testGroup: null,
+		status: "ready",
+		parts: ["ap-1", "ap-2"].map((promptId, position) => ({
+			testId: "t-1",
+			promptId,
+			part: `o${position + 1}`,
+			position,
+			qStartOverride: null,
+		})),
+	};
+	const given = (
+		classId: string,
+		position: number,
+		key: string | null,
+	): ClassAssignment => ({
+		id: `${classId}-${position}`,
+		classId,
+		promptId: `ap-${position + 1}`,
+		title: "",
+		due: "2026-12-20",
+		note: "",
+		createdAt: "2026-12-01T00:00:00.000Z",
+		targets: [],
+		...(key ? { testDelivery: { key, title: "Đề giữa kỳ", position } } : {}),
+	});
+
+	function open({
+		test = testRow,
+		classAssignments = [] as ClassAssignment[],
+	} = {}) {
+		const onAssigned = vi.fn();
+		render(
+			<AssignPromptToClassesModal
+				open
+				test={test}
+				classes={classesFixture}
+				classAssignments={classAssignments}
+				onClose={vi.fn()}
+				onAssigned={onAssigned}
+			/>,
+		);
+		return { onAssigned };
+	}
+	const pick = (name: RegExp) =>
+		fireEvent.click(screen.getByRole("checkbox", { name }));
+	const submit = () =>
+		fireEvent.click(screen.getByRole("button", { name: "Giao bộ đề" }));
+	const sent = () => mockDispatch.mock.calls.map(([action]) => action.payload);
+
+	beforeEach(() => {
+		mockData.assignmentPrompts = [promptFixture, second];
+		mockSessions.length = 0;
+		mockRefresh.mockResolvedValue(true);
+	});
+
+	test("lists the parts and says the time limit does not apply yet", () => {
+		open();
+		const parts = screen.getByRole("region", { name: "Các phần sẽ giao" });
+		expect(parts.textContent).toContain("Part 1: Remote work in big cities");
+		expect(parts.textContent).toContain("Part 2: Grammar check");
+		expect(parts.textContent).toContain("Thời gian 60:00");
+		expect(parts.textContent).toContain("chưa được áp dụng");
+		expect(parts.textContent).not.toContain("đánh số câu lại từ 1");
+	});
+
+	test("warns that the fixed presets renumber questions in every part", () => {
+		open({ test: { ...testRow, skill: "reading", timeLimitSeconds: null } });
+		const parts = screen.getByRole("region", { name: "Các phần sẽ giao" });
+		expect(parts.textContent).toContain("đánh số câu lại từ 1");
+		expect(parts.textContent).not.toContain("chưa được áp dụng");
+	});
+
+	test("names the draft parts and does not let the test be given", () => {
+		mockData.assignmentPrompts = [
+			promptFixture,
+			{ ...second, status: "draft" },
+		];
+		open();
+		expect(screen.getByRole("alert").textContent).toContain("Part 2");
+		expect(
+			(screen.getByRole("button", { name: "Giao bộ đề" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+	});
+
+	test("gives each class its own delivery key and keeps it when a class is tried again", async () => {
+		mockDispatch.mockImplementation(async ({ payload }) =>
+			payload.classId === "c2" && mockDispatch.mock.calls.length < 3
+				? {
+						kind: "definite-failure",
+						status: 500,
+						error: new HttpError(500, "boom"),
+					}
+				: { kind: "committed", ids: ["x", "y"], count: 2 },
+		);
+		const { onAssigned } = open();
+		pick(/K12/);
+		pick(/K08/);
+		submit();
+		await waitFor(() =>
+			expect(screen.getByText(/Có 1 lớp chưa giao được/)).toBeTruthy(),
+		);
+		submit();
+		await waitFor(() => expect(onAssigned).toHaveBeenCalled());
+		const [first, failed, retried] = sent();
+		expect(mockDispatch.mock.calls[0]?.[0].type).toBe("assign-class-test");
+		expect(first).toMatchObject({ classId: "c1", testId: "t-1" });
+		expect(first.deliveryKey).not.toBe(failed.deliveryKey);
+		expect(retried).toMatchObject({
+			classId: "c2",
+			deliveryKey: failed.deliveryKey,
+		});
+	});
+
+	test("locks a class that already has this test until giving it again is chosen", async () => {
+		mockDispatch.mockResolvedValue({ kind: "committed" });
+		open({ classAssignments: [given("c1", 0, "k"), given("c1", 1, "k")] });
+		const box = screen.getByRole("checkbox", {
+			name: /K12/,
+		}) as HTMLInputElement;
+		expect(box.disabled).toBe(true);
+		fireEvent.click(
+			screen.getByRole("button", { name: "Giao lại cho IELTS 6.5 · K12" }),
+		);
+		expect(box.disabled).toBe(false);
+		expect(box.checked).toBe(true);
+		expect(box.closest("label")?.textContent).toContain(
+			"Giao lại sẽ thêm một lượt mới",
+		);
+		submit();
+		await waitFor(() => expect(sent()).toHaveLength(1));
+		expect(sent()[0].deliveryKey).not.toBe("k");
+	});
+
+	test("warns about a part the class already got alone, and still allows it", () => {
+		open({ classAssignments: [given("c1", 0, null)] });
+		const box = screen.getByRole("checkbox", {
+			name: /K12/,
+		}) as HTMLInputElement;
+		expect(box.disabled).toBe(false);
+		expect(box.closest("label")?.textContent).toContain(
+			"Đã giao riêng cho lớp: Remote work in big cities",
+		);
+	});
+
+	test("ties the test to an exam session of one class, due after it starts", async () => {
+		const startMs = Date.now() + 3 * 86_400_000;
+		const dateISO = vietnamTodayISO(new Date(startMs));
+		mockSessions.push({
+			dateISO,
+			label: "Buổi 8 — Thi giữa kỳ",
+			examStartMs: startMs,
+		});
+		mockDispatch.mockResolvedValue({ kind: "committed" });
+		open();
+		expect(screen.queryByLabelText(/Gắn với buổi học/)).toBeNull();
+		pick(/K12/);
+		fireEvent.change(screen.getByLabelText(/Gắn với buổi học/), {
+			target: { value: dateISO },
+		});
+		expect(screen.getByTestId("assign-exam-lock-note")).toBeTruthy();
+		// Hạn sớm hơn giờ thi: chưa giao được.
+		fireEvent.click(screen.getByRole("button", { name: "Ngày mai" }));
+		submit();
+		await screen.findByText(/phải sau giờ bắt đầu buổi thi/);
+		expect(mockDispatch).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "Một tuần" }));
+		submit();
+		await waitFor(() =>
+			expect(sent()[0]).toMatchObject({ classId: "c1", sessionDate: dateISO }),
+		);
+	});
+
+	test("says several classes see the test at once and sends no session", async () => {
+		mockSessions.push({ dateISO: "2099-01-01", label: "Buổi 1" });
+		mockDispatch.mockResolvedValue({ kind: "committed" });
+		open();
+		pick(/K12/);
+		pick(/K08/);
+		expect(screen.queryByLabelText(/Gắn với buổi học/)).toBeNull();
+		expect(screen.getByText(/học viên thấy bộ đề ngay/)).toBeTruthy();
+		submit();
+		await waitFor(() => expect(sent()).toHaveLength(2));
+		expect(sent()[0]).not.toHaveProperty("sessionDate");
 	});
 });

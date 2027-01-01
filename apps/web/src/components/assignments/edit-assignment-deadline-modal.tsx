@@ -38,6 +38,11 @@ import { examLockText, fmtExamOpening, isExamLocked } from "@/lib/exam-lock";
 import { isHttpError } from "@/lib/kernel-load-state";
 import type { ClassAssignment } from "@/lib/mock-data";
 import { notificationLogsAllQueryKey } from "@/lib/repos/notifications";
+import {
+	type AssignedWork,
+	partsOfWork,
+	wholeDelivery,
+} from "@/lib/test-delivery";
 import { useKernelFormSubmit } from "@/lib/use-kernel-form-submit";
 
 function noopClose() {
@@ -67,7 +72,8 @@ function initialDeadlineOf(assignment: ClassAssignment | null): {
 
 export interface EditAssignmentDeadlineModalProps {
 	open: boolean;
-	assignment: ClassAssignment | null;
+	/** Một bài, hoặc một phần bất kỳ của bộ đề: cả bộ dùng chung một hạn nộp. */
+	assignment: AssignedWork | null;
 	className?: string;
 	/** Raw JSON/legacy schedule string của lớp để bật chip "Cuối buổi" nếu có buổi tương lai. */
 	classSchedule?: string;
@@ -85,14 +91,16 @@ export interface EditAssignmentDeadlineModalProps {
 
 export function EditAssignmentDeadlineModal({
 	open,
-	assignment,
+	assignment: target,
 	className,
 	classSchedule,
 	activeStudentIds,
 	onClose,
 	onUpdated,
 }: EditAssignmentDeadlineModalProps) {
-	const { refresh } = useData();
+	const { data, refresh } = useData();
+	const assignment =
+		target && wholeDelivery(data.classAssignments ?? [], target);
 	const queryClient = useContext(QueryClientContext);
 	const submit = useKernelFormSubmit();
 	const resetSubmitRef = useRef(submit.reset);
@@ -220,11 +228,16 @@ export function EditAssignmentDeadlineModal({
 
 	const newlyLateCount =
 		dueOk && Number.isFinite(dueAtMs)
-			? assignment.targets.filter((t) => {
-					if (t.submittedAt === null) return false;
-					const submittedMs = Date.parse(t.submittedAt);
-					return Number.isFinite(submittedMs) && submittedMs > dueAtMs;
-				}).length
+			? new Set(
+					partsOfWork(assignment)
+						.flatMap((part) => part.targets)
+						.filter((t) => {
+							if (t.submittedAt === null) return false;
+							const submittedMs = Date.parse(t.submittedAt);
+							return Number.isFinite(submittedMs) && submittedMs > dueAtMs;
+						})
+						.map((t) => t.studentId),
+				).size
 			: 0;
 
 	const currentRollup = rollupStatus(assignment, todayVN, effectiveNowMs);
@@ -391,8 +404,12 @@ export function EditAssignmentDeadlineModal({
 			size="md"
 			scrollableBody
 			onClose={submit.saving ? noopClose : handleRequestClose}
-			title="Đổi hạn nộp bài tập"
-			description="Thay đổi ngày giờ hạn nộp mà không ảnh hưởng đến bài làm hay điểm đã chấm của học viên."
+			title={assignment.test ? "Đổi hạn nộp bộ đề" : "Đổi hạn nộp bài tập"}
+			description={
+				assignment.test
+					? `Hạn mới áp dụng cho cả ${assignment.test.parts.length} phần của bộ đề, không ảnh hưởng đến bài làm hay điểm đã chấm của học viên.`
+					: "Thay đổi ngày giờ hạn nộp mà không ảnh hưởng đến bài làm hay điểm đã chấm của học viên."
+			}
 			footer={
 				<div className="flex w-full items-center justify-end gap-2">
 					<Button

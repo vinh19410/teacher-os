@@ -1,6 +1,7 @@
 import { canPublishGrade } from "@teacher-os/auth/role";
 import { fmtDueDisplay } from "@/components/assignments/assignment-status";
 import type { ClassAssignment, ClassGroup } from "@/lib/mock-data";
+import { groupDeliveries } from "@/lib/test-delivery";
 
 type ExamLockSource = Pick<ClassAssignment, "examLock">;
 
@@ -34,10 +35,7 @@ export interface WaitingExam {
  * cần mở; trợ giảng không mở được bài nên không nhắc.
  */
 export function examsWaitingForViewer(data: {
-	classAssignments?: readonly Pick<
-		ClassAssignment,
-		"id" | "title" | "classId" | "examLock"
-	>[];
+	classAssignments?: readonly ClassAssignment[];
 	classes: readonly Pick<ClassGroup, "id" | "name" | "status">[];
 	viewer?: { role?: string } | null;
 }): WaitingExam[] {
@@ -46,21 +44,24 @@ export function examsWaitingForViewer(data: {
 	const activeNames = new Map(
 		classes.filter((c) => c.status !== "paused").map((c) => [c.id, c.name]),
 	);
-	return classAssignments.flatMap(({ id, title, classId, examLock }) => {
-		const className = activeNames.get(classId);
-		return examLock?.opensAt === null && className !== undefined
-			? [{ id, title, classId, className }]
-			: [];
-	});
+	return groupDeliveries(classAssignments).flatMap(
+		({ id, title, classId, examLock }) => {
+			const className = activeNames.get(classId);
+			return examLock?.opensAt === null && className !== undefined
+				? [{ id, title, classId, className }]
+				: [];
+		},
+	);
 }
 
-/** Bài của một buổi được phép nêu tên trong tin nhắn gửi học viên. */
+/** Bài của một buổi được phép nêu tên trong tin nhắn gửi học viên. Bộ đề được
+ * nêu một lần bằng tên của bộ. */
 export function shareableSessionAssignments(
 	classAssignments: readonly ClassAssignment[],
 	classId: string,
 	sessionDateISO: string,
 ): { title: string; due: string }[] {
-	return classAssignments
+	return groupDeliveries(classAssignments)
 		.filter(
 			(ca) =>
 				ca.classId === classId &&

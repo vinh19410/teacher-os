@@ -10,10 +10,10 @@ import {
 } from "@/lib/class-assignment-work";
 import type { ClassGroup } from "@/lib/mock-data";
 
-/** Khung nhìn của khu Bài tập & chấm bài. "grading" nằm ở `/grading`, hai khung
+/** Khung nhìn của khu Bài tập & chấm bài. "grading" nằm ở `/grading`, các khung
  * còn lại ở `/assignments`: hàng chờ chấm và kho đề đều dùng `q`, `skill`,
  * `status` với bộ giá trị khác nhau nên không thể chung một route. */
-export type HomeworkHubView = "grading" | "assigned" | "bank";
+export type HomeworkHubView = "grading" | "assigned" | "bank" | "tests";
 export type AssignmentsHubView = Exclude<HomeworkHubView, "grading">;
 
 export interface AssignmentsHubSearch extends AssignmentsSearchParams {
@@ -32,8 +32,9 @@ export function parseHubClassId(value: unknown): string | undefined {
 export function validateAssignmentsHubSearch(
 	input: Record<string, unknown>,
 ): AssignmentsHubSearch {
-	const view =
-		input.view === "assigned" || input.view === "bank" ? input.view : undefined;
+	const view = (["assigned", "bank", "tests"] as const).find(
+		(id) => id === input.view,
+	);
 	const classId = parseHubClassId(input.classId);
 	const work = ASSIGNMENT_FILTERS.map((f) => f.id)
 		.filter((id) => id !== "all")
@@ -63,6 +64,9 @@ export function resolveAssignmentsHubView(
 /** Link về kho đề. `/assignments` trần để khu tự chọn khung nhìn nên trang con
  * của kho đề phải nói rõ; giao diện đầy đủ bỏ qua tham số này. */
 export const BANK_SEARCH = { view: "bank" } as const;
+
+/** Link tới danh sách bộ đề; có ở cả hai kiểu giao diện. */
+export const TESTS_SEARCH = { view: "tests" } as const;
 
 export function isAutoGradedItem(
 	item: Pick<GradingQueueItemV2, "skill">,

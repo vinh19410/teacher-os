@@ -1,13 +1,19 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
+import { canPublishGrade } from "@teacher-os/auth/role";
 import {
 	BackButtonIcon,
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { TestBuilderShell } from "@/components/assignment-tests/test-builder-shell";
+import { AssignPromptToClassesModal } from "@/components/assignments/assign-prompt-to-classes-modal";
 import { PrivatePartsNotice } from "@/components/content/private-parts-notice";
 import { ShareToBankButton } from "@/components/content/share-to-bank-button";
-import { BANK_SEARCH } from "@/components/homework-hub/homework-hub-search";
+import {
+	BANK_SEARCH,
+	TESTS_SEARCH,
+} from "@/components/homework-hub/homework-hub-search";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PageHead } from "@/components/ui/page-head";
 import {
@@ -40,6 +46,9 @@ function EditAssignmentTestRoute() {
 	const { data, refresh } = useData();
 	const canEditContent = useCanEditContent();
 	const noteId = useId();
+	const [assignOpen, setAssignOpen] = useState(false);
+	const canAssign =
+		data.viewer?.role === undefined || canPublishGrade(data.viewer.role);
 	const test = data.assignmentTests.find((row) => row.id === id);
 	if (!test) throw notFound();
 	const canEdit = canEditContent(test);
@@ -60,6 +69,14 @@ function EditAssignmentTestRoute() {
 					Bài tập
 				</Link>
 				<span aria-hidden="true">›</span>
+				<Link
+					to="/assignments"
+					search={TESTS_SEARCH}
+					className="rounded-xs underline-offset-3 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				>
+					Bộ đề
+				</Link>
+				<span aria-hidden="true">›</span>
 				<span>{test.title}</span>
 			</nav>
 			<PageHead
@@ -70,12 +87,19 @@ function EditAssignmentTestRoute() {
 						: contentReadOnlyReason(test.ownership)
 				}
 				action={
-					<ShareToBankButton
-						kind="test"
-						item={test}
-						blockedNoteId={privatePrompts.length > 0 ? noteId : undefined}
-						onShared={refresh}
-					/>
+					<>
+						<ShareToBankButton
+							kind="test"
+							item={test}
+							blockedNoteId={privatePrompts.length > 0 ? noteId : undefined}
+							onShared={refresh}
+						/>
+						{canAssign && !canEdit && (
+							<Button type="button" onClick={() => setAssignOpen(true)}>
+								Giao cho lớp
+							</Button>
+						)}
+					</>
 				}
 			/>
 			{ownershipLabel && (
@@ -93,7 +117,12 @@ function EditAssignmentTestRoute() {
 				onShared={refresh}
 			/>
 			{canEdit ? (
-				<TestBuilderShell key={test.id} mode="edit" test={test} />
+				<TestBuilderShell
+					key={test.id}
+					mode="edit"
+					test={test}
+					onAssign={canAssign ? () => setAssignOpen(true) : undefined}
+				/>
 			) : (
 				<Card variant="white" className="max-w-2xl">
 					<h2 className="font-semibold text-base">Các phần trong bộ đề</h2>
@@ -107,6 +136,14 @@ function EditAssignmentTestRoute() {
 					</ol>
 				</Card>
 			)}
+			<AssignPromptToClassesModal
+				open={assignOpen}
+				test={test}
+				classes={data.classes ?? []}
+				classAssignments={data.classAssignments ?? []}
+				onClose={() => setAssignOpen(false)}
+				onAssigned={() => setAssignOpen(false)}
+			/>
 		</div>
 	);
 }

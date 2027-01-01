@@ -49,7 +49,12 @@ vi.mock("@tanstack/react-router", () => ({
 
 vi.mock("@/lib/data-store", () => ({
 	useData: () => ({
-		data: routeBridge.data,
+		data: {
+			assignmentTests: [],
+			syllabi: [],
+			lessons: [],
+			...routeBridge.data,
+		},
 		dispatch: routeBridge.dispatch,
 		refresh: routeBridge.refresh,
 	}),

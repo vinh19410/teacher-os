@@ -12,8 +12,13 @@ import { Modal } from "@/components/ui/modal";
 import { formatSessionDate } from "@/lib/class-sessions";
 import { useData } from "@/lib/data-store";
 import { examLockText, isExamLocked } from "@/lib/exam-lock";
-import type { ClassAssignment } from "@/lib/mock-data";
 import { notificationLogsAllQueryKey } from "@/lib/repos/notifications";
+import {
+	type AssignedWork,
+	groupDeliveries,
+	partsOfWork,
+	wholeDelivery,
+} from "@/lib/test-delivery";
 import { useKernelFormSubmit } from "@/lib/use-kernel-form-submit";
 
 function noopClose() {
@@ -22,13 +27,13 @@ function noopClose() {
 
 export interface ReleaseAssignmentsModalProps {
 	/** Bài giáo viên vừa bấm "Mở sớm"; đổi bài thì đặt `key` mới. */
-	assignment: ClassAssignment;
+	assignment: AssignedWork;
 	className?: string;
 	onClose: () => void;
 }
 
 /** Mở sớm bài của buổi thi cho cả lớp. Một buổi thi thường có nhiều đề nên các
- * đề còn khóa của cùng buổi được chọn sẵn. */
+ * đề còn khóa của cùng buổi được chọn sẵn. Bộ đề mở trọn bộ nên là một dòng. */
 export function ReleaseAssignmentsModal({
 	assignment,
 	className,
@@ -38,17 +43,21 @@ export function ReleaseAssignmentsModal({
 	const queryClient = useContext(QueryClientContext);
 	const submit = useKernelFormSubmit();
 	// Chụp lúc mở: dữ liệu tải lại giữa chừng không được làm danh sách nhảy.
-	const [papers] = useState<ClassAssignment[]>(() => [
-		assignment,
-		...(data.classAssignments ?? []).filter(
-			(ca) =>
-				ca.id !== assignment.id &&
-				ca.classId === assignment.classId &&
-				assignment.sessionDate != null &&
-				ca.sessionDate === assignment.sessionDate &&
-				isExamLocked(ca),
-		),
-	]);
+	const [papers] = useState<AssignedWork[]>(() => {
+		const all = data.classAssignments ?? [];
+		const opened = wholeDelivery(all, assignment);
+		return [
+			opened,
+			...groupDeliveries(all).filter(
+				(ca) =>
+					ca.id !== opened.id &&
+					ca.classId === assignment.classId &&
+					assignment.sessionDate != null &&
+					ca.sessionDate === assignment.sessionDate &&
+					isExamLocked(ca),
+			),
+		];
+	});
 	const [selectedIds, setSelectedIds] = useState<string[]>(() =>
 		papers.slice(0, CLASS_ASSIGNMENT_BULK_MAX_PROMPTS).map((ca) => ca.id),
 	);
@@ -91,7 +100,13 @@ export function ReleaseAssignmentsModal({
 			assignmentIds: selected.map((ca) => ca.id),
 		});
 		if (res?.kind !== "refreshed") return;
-		const opened = res.releasedIds?.length ?? selected.length;
+		// Máy chủ trả mã của từng phần; với giáo viên cả bộ đề là một bài.
+		const { releasedIds } = res;
+		const opened = releasedIds
+			? selected.filter((ca) =>
+					partsOfWork(ca).some((part) => releasedIds.includes(part.id)),
+				).length
+			: selected.length;
 		const notified = res.notifiedStudentCount ?? 0;
 		if (notified > 0) {
 			void queryClient?.invalidateQueries({
@@ -171,7 +186,7 @@ export function ReleaseAssignmentsModal({
 			>
 				{papers.map((ca) => {
 					const checked = selectedIds.includes(ca.id);
-					const meta = `${examLockText(ca) ?? "Đã mở"} · Hạn ${fmtDueDisplay(ca.due, ca.dueAt)} · ${ca.targets.length} học viên`;
+					const meta = `${examLockText(ca) ?? "Đã mở"} · Hạn ${fmtDueDisplay(ca.due, ca.dueAt)} · ${ca.targets.length} học viên${ca.test ? ` · Cả ${ca.test.parts.length} phần cùng mở` : ""}`;
 					const body = (
 						<span className="min-w-0 flex-1">
 							<span className="block break-words font-medium text-foreground text-sm">

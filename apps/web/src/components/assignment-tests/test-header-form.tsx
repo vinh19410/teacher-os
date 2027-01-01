@@ -121,7 +121,7 @@ export function buildTestPayload(value: TestHeaderFormValue): BuiltTestPayload {
 	return { ok: true, payload: parsed.data };
 }
 
-const PRESET_LABELS: Record<string, string> = {
+export const PRESET_LABELS: Record<string, string> = {
 	reading: "Academic IELTS Reading",
 	listening: "Academic IELTS Listening",
 	writing: "Academic IELTS Writing",
