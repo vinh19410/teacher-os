@@ -35,6 +35,8 @@ import {
 	assignmentPrompt,
 	assignmentTest,
 	assignmentTestPart,
+	classAssignment,
+	classAssignmentTarget,
 	quizAttempt,
 } from "@teacher-os/db/schema/index";
 import { and, asc, count, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
@@ -43,6 +45,7 @@ import { type Context, Hono } from "hono";
 import type { Db } from "../app";
 import { isSharedTestSql } from "../lib/access/class-scope";
 import { isConstraintError } from "../lib/assignments/class-assignment-service";
+import { EXAM_LOCKED_UNTIL } from "../lib/assignments/exam-release";
 import {
 	type AttemptMediaRow,
 	loadAttemptMediaList,
@@ -210,11 +213,26 @@ function buildPracticeFacets(
 	};
 }
 
-/** Bộ đề học viên được tự luyện: đã soạn xong và thuộc kho chung của trung tâm. */
-function openPracticeTestConditions(orgId: string): SQL[] {
+/**
+ * Bộ đề học viên được tự luyện: đã soạn xong, thuộc kho chung của trung tâm và
+ * không chứa đề thi đang giữ kín với chính học viên này.
+ */
+function openPracticeTestConditions(orgId: string, studentId: string): SQL[] {
 	return [
 		eq(assignmentTest.status, "ready"),
 		isSharedTestSql(orgId, assignmentTest.id),
+		sql`not exists (
+			select 1 from ${classAssignmentTarget}
+			inner join ${classAssignment}
+				on ${classAssignment.id} = ${classAssignmentTarget.assignmentId}
+				and ${classAssignment.orgId} = ${orgId}
+				and ${classAssignment.availableAt} = ${EXAM_LOCKED_UNTIL.getTime()}
+			inner join ${assignmentTestPart}
+				on ${assignmentTestPart.promptId} = ${classAssignment.promptId}
+			where ${classAssignmentTarget.orgId} = ${orgId}
+				and ${classAssignmentTarget.studentId} = ${studentId}
+				and ${assignmentTestPart.testId} = ${assignmentTest.id}
+		)`,
 	];
 }
 
@@ -222,14 +240,16 @@ async function loadPracticeTestWithParts(
 	db: Db,
 	orgId: string,
 	testId: string,
-	options?: { forReview?: boolean },
+	options: { studentId: string } | { forReview: true },
 ): Promise<PracticeTestWithParts | null> {
 	const testConditions: SQL[] = [
 		eq(assignmentTest.id, testId),
 		eq(assignmentTest.orgId, orgId),
 	];
-	if (!options?.forReview) {
-		testConditions.push(...openPracticeTestConditions(orgId));
+	if ("studentId" in options) {
+		testConditions.push(
+			...openPracticeTestConditions(orgId, options.studentId),
+		);
 	}
 	const [test] = await db
 		.select()
@@ -272,7 +292,9 @@ async function loadPracticeTestForRead(
 	studentId: string,
 	testId: string,
 ): Promise<(PracticeTestWithParts & { openForPractice: boolean }) | null> {
-	const open = await loadPracticeTestWithParts(db, orgId, testId);
+	const open = await loadPracticeTestWithParts(db, orgId, testId, {
+		studentId,
+	});
 	if (open) return { ...open, openForPractice: true };
 
 	const [submitted] = await db
@@ -578,7 +600,7 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 
 		const testHeaderFilters: SQL[] = [
 			eq(assignmentTest.orgId, orgId),
-			...openPracticeTestConditions(orgId),
+			...openPracticeTestConditions(orgId, s.id),
 			eq(assignmentTest.skill, skill),
 		];
 		const validPartExists = sql`exists (
@@ -908,7 +930,9 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 			return c.json({ error: "invalid body" }, 400);
 		}
 
-		const loaded = await loadPracticeTestWithParts(db, orgId, testId);
+		const loaded = await loadPracticeTestWithParts(db, orgId, testId, {
+			studentId: s.id,
+		});
 		if (!loaded || loaded.parts.length === 0) {
 			return c.json({ error: "test not found" }, 404);
 		}

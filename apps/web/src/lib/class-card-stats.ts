@@ -30,9 +30,15 @@ export function classSubmissionStat(input: {
 	submitted: number;
 	totalSlots: number;
 	assignmentCount: number;
+	/** Bài thi đã giao nhưng chưa mở; không tính vào tỉ lệ nộp. */
+	lockedCount?: number;
 }): { num: string; label: string; sub: string } {
 	if (input.assignmentCount === 0 || input.totalSlots === 0) {
-		return { num: "—", label: "đã nộp", sub: "Chưa giao bài" };
+		return {
+			num: "—",
+			label: "đã nộp",
+			sub: input.lockedCount ? "Chưa mở bài nào" : "Chưa giao bài",
+		};
 	}
 	const remaining = Math.max(0, input.totalSlots - input.submitted);
 	return {

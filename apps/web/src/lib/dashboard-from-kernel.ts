@@ -1,6 +1,7 @@
 import { hasGradableTask } from "@teacher-os/api/lib/ielts-band";
 import { hasValidGradedBand } from "@teacher-os/api/lib/objective-score";
 import { evaluateAssignmentDeadline } from "@teacher-os/api/vietnam-date";
+import { isExamLocked } from "@/lib/exam-lock";
 import type {
 	Assignment,
 	AssignmentPrompt,
@@ -204,7 +205,7 @@ export function atRiskRows(
 	classes?: readonly DashboardRiskClassInput[],
 	classAssignments: readonly Pick<
 		ClassAssignment,
-		"classId" | "due" | "dueAt" | "targets"
+		"classId" | "due" | "dueAt" | "targets" | "examLock"
 	>[] = [],
 	assignments: readonly Pick<Assignment, "sid" | "status">[] = [],
 ): DashboardRiskRow[] {
@@ -233,7 +234,7 @@ export function atRiskRows(
 	}
 
 	for (const ca of classAssignments) {
-		if (pausedIds?.has(ca.classId)) continue;
+		if (pausedIds?.has(ca.classId) || isExamLocked(ca)) continue;
 		const deadline = evaluateAssignmentDeadline({
 			due: ca.due,
 			dueAt: ca.dueAt,
@@ -290,7 +291,7 @@ export function overdueUnsubmittedSummary(
 	classes?: readonly DashboardRiskClassInput[],
 	classAssignments: readonly Pick<
 		ClassAssignment,
-		"classId" | "due" | "dueAt" | "targets"
+		"classId" | "due" | "dueAt" | "targets" | "examLock"
 	>[] = [],
 	assignments: readonly Pick<Assignment, "sid" | "status">[] = [],
 ): OverdueUnsubmittedSummary {
@@ -306,7 +307,7 @@ export function overdueUnsubmittedSummary(
 	const affectedStudents = new Set<string>();
 
 	for (const ca of classAssignments) {
-		if (pausedIds?.has(ca.classId)) continue;
+		if (pausedIds?.has(ca.classId) || isExamLocked(ca)) continue;
 		const deadline = evaluateAssignmentDeadline({
 			due: ca.due,
 			dueAt: ca.dueAt,
@@ -644,7 +645,7 @@ export function classesWithoutOpenHomework(
 	lessons: readonly Pick<Lesson, "classId" | "date" | "status">[],
 	classAssignments: readonly Pick<
 		ClassAssignment,
-		"classId" | "due" | "dueAt"
+		"classId" | "due" | "dueAt" | "examLock"
 	>[],
 	studyPackClassIds: readonly string[],
 	now = new Date(),
@@ -664,6 +665,7 @@ export function classesWithoutOpenHomework(
 	}
 	const classesWithOpenHomework = new Set<string>(studyPackClassIds);
 	for (const ca of classAssignments) {
+		if (isExamLocked(ca)) continue;
 		const { isOverdue } = evaluateAssignmentDeadline({
 			due: ca.due,
 			dueAt: ca.dueAt,
@@ -810,7 +812,7 @@ export function studentRiskDetails(
 	classes?: readonly DashboardRiskDetailClassInput[],
 	classAssignments: readonly Pick<
 		ClassAssignment,
-		"classId" | "title" | "due" | "dueAt" | "targets"
+		"classId" | "title" | "due" | "dueAt" | "targets" | "examLock"
 	>[] = [],
 	assignments: readonly Pick<
 		Assignment,
@@ -852,7 +854,7 @@ export function studentRiskDetails(
 	}
 
 	for (const ca of classAssignments) {
-		if (pausedIds?.has(ca.classId)) continue;
+		if (pausedIds?.has(ca.classId) || isExamLocked(ca)) continue;
 		const deadline = evaluateAssignmentDeadline({
 			due: ca.due,
 			dueAt: ca.dueAt,

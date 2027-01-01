@@ -3,6 +3,7 @@ import type {
 	AssignmentSkill,
 	AssignmentWritingSection,
 	AttendanceStatus,
+	ClassAssignmentExamLock,
 	ClassAssignmentTargetScope,
 	ClassStatus,
 	ClassType,
@@ -138,6 +139,8 @@ export interface ClassAssignment {
 	targetScope?: ClassAssignmentTargetScope;
 	hasGradableTask?: boolean;
 	inProgressCount?: number;
+	/** Có mặt khi bài của buổi thi chưa mở cho học viên. */
+	examLock?: ClassAssignmentExamLock | null;
 	note: string;
 	createdAt: string;
 	targets: Array<{

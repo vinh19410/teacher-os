@@ -36,6 +36,7 @@ export const ASSIGNMENT_FILTERS = [
 	{ id: "to-grade", label: "Cần chấm" },
 	{ id: "missing", label: "Còn thiếu bài nộp" },
 	{ id: "open", label: "Đang mở" },
+	{ id: "locked", label: "Chưa mở" },
 ] as const;
 export type AssignmentFilter = (typeof ASSIGNMENT_FILTERS)[number]["id"];
 
@@ -53,5 +54,6 @@ export function matchesAssignmentFilter(
 		return targetsAwaitingGrade(ca, ctx.prompts).length > 0;
 	}
 	const { label } = rollupStatus(ca, ctx.todayISO, ctx.nowMs);
+	if (filter === "locked") return label === "Chưa mở";
 	return filter === "missing" ? label === "Quá hạn" : label === "Đang mở";
 }

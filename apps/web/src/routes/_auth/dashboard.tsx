@@ -13,6 +13,7 @@ import { TodayScheduleSection } from "@/components/dashboard/today-schedule-sect
 import { useDashboardReminders } from "@/components/dashboard/use-dashboard-reminders";
 import { useRiskStudents } from "@/components/dashboard/use-risk-students";
 import { TodayPage } from "@/components/today/today-page";
+import { ExamsToOpenTask } from "@/components/today/today-tasks";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
@@ -29,6 +30,7 @@ import {
 	vietnamNowMinutes,
 } from "@/lib/dashboard-from-kernel";
 import { useData } from "@/lib/data-store";
+import { examsWaitingForViewer } from "@/lib/exam-lock";
 import { getAppQueryClient } from "@/lib/query-client";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
 import { dashboardRemindersQueryOptions } from "@/lib/repos/dashboard-reminders";
@@ -92,8 +94,10 @@ function ClassicDashboard() {
 		canAccessFinance && reminders.isSuccess
 			? reminders.data.tuition?.students
 			: undefined;
+	const examsToOpen = examsWaitingForViewer(data);
 	const openTasks = reminders.isSuccess
 		? [
+				examsToOpen.length > 0,
 				reminders.data.attendance.pending > 0,
 				reminders.data.overdueGrading.count > 0,
 				canAccessFinance && (reminders.data.tuition?.students ?? 0) > 0,
@@ -210,6 +214,11 @@ function ClassicDashboard() {
 						{reminders.isFetching ? "Đang tải…" : "Làm mới"}
 					</Button>
 				</div>
+				{examsToOpen.length > 0 && (
+					<div className="mb-4">
+						<ExamsToOpenTask exams={examsToOpen} />
+					</div>
+				)}
 				{reminders.isPending ? (
 					<div
 						aria-hidden="true"

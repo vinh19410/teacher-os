@@ -464,6 +464,37 @@ describe("dashboard", () => {
 		expect(drawer3.textContent).not.toContain("hạn nộp /");
 	});
 
+	it("names test papers that will not open by themselves instead of saying all is done", async () => {
+		startRemindersServer(
+			snapshotFixture({
+				classes: [classRow({ id: "cl-1", name: "IELTS Writing tối" })],
+				viewer: { role: "teacher", canAccessFinance: false },
+				classAssignments: [
+					{
+						id: "ca-1",
+						classId: "cl-1",
+						title: "Đề giữa kỳ",
+						due: "2099-01-01",
+						examLock: { opensAt: null },
+						targets: [],
+					},
+				] as never,
+			}),
+			{
+				date: "2026-10-07",
+				attendance: { pending: 0, items: [] },
+				overdueGrading: { count: 0, writing: 0, speaking: 0 },
+			},
+		);
+		renderWithKernel(<Dashboard />);
+		const task = await screen.findByTestId("today-task-exams");
+		expect(task.textContent).toContain("1 bài thi chờ bạn mở");
+		await screen.findByTestId("reminder-card-attendance");
+		const hero = screen.getByTestId("dashboard-hero-summary");
+		expect(hero.textContent).toContain("1 việc");
+		expect(hero.textContent).not.toContain("Mọi việc hôm nay đã xong.");
+	});
+
 	it("hides financial KPI, tuition reminder card, and excludes tuition from Hero openTasks when viewer lacks finance access", async () => {
 		startRemindersServer(
 			snapshotFixture({

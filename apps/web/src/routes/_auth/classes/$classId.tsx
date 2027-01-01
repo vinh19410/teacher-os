@@ -14,6 +14,7 @@ import {
 	CLASS_ERROR_CODES,
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
+import { vietnamDateTimeMs } from "@teacher-os/api/vietnam-date";
 import {
 	canManageClassSessions,
 	canManageClassStatus,
@@ -76,6 +77,7 @@ import { EditClassFeeModal } from "@/components/modals/edit-class-fee-modal";
 import { EditClassModal } from "@/components/modals/edit-class-modal";
 import { EnrollStudentModal } from "@/components/modals/enroll-student-modal";
 import { ImportSyllabusModal } from "@/components/modals/import-syllabus-modal";
+import { isTestSessionKind } from "@/components/syllabus/lesson-kind";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, StatCard } from "@/components/ui/card";
@@ -104,6 +106,7 @@ import {
 } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
+import { isExamLocked } from "@/lib/exam-lock";
 import { formatSchedule } from "@/lib/format-schedule";
 import { isHttpError } from "@/lib/kernel-load-state";
 import { occurrenceSummary } from "@/lib/kernel-outcome";
@@ -616,8 +619,13 @@ function ClassDetailRoute() {
 			.map((s) => {
 				const info = sessionLessonInfo(s, sy);
 				const dateText = formatSessionDate(s.dateISO);
+				const startMs =
+					info.kind && isTestSessionKind(info.kind)
+						? vietnamDateTimeMs(s.dateISO, s.time)
+						: Number.NaN;
 				return {
 					dateISO: s.dateISO,
+					examStartMs: Number.isFinite(startMs) ? startMs : null,
 					label: info.title
 						? `Buổi ${s.index} · ${dateText} — ${info.title}`
 						: `Buổi ${s.index} · ${dateText}`,
@@ -636,20 +644,25 @@ function ClassDetailRoute() {
 			),
 		[classId, data.enrollments, data.invoices],
 	);
+	const openedAssignments = useMemo(
+		() => classAssignments.filter((ca) => !isExamLocked(ca)),
+		[classAssignments],
+	);
 	const totalTargetsCount = useMemo(() => {
-		return classAssignments.reduce((acc, ca) => acc + ca.targets.length, 0);
-	}, [classAssignments]);
+		return openedAssignments.reduce((acc, ca) => acc + ca.targets.length, 0);
+	}, [openedAssignments]);
 	const doneTargetsCount = useMemo(() => {
-		return classAssignments.reduce(
+		return openedAssignments.reduce(
 			(acc, ca) =>
 				acc + ca.targets.filter((t) => isSubmissionTargetSubmitted(t)).length,
 			0,
 		);
-	}, [classAssignments]);
+	}, [openedAssignments]);
 	const submissionStat = classSubmissionStat({
 		submitted: doneTargetsCount,
 		totalSlots: totalTargetsCount,
-		assignmentCount: classAssignments.length,
+		assignmentCount: openedAssignments.length,
+		lockedCount: classAssignments.length - openedAssignments.length,
 	});
 	const nowMs = Date.now();
 	const todayISO = todayISOVietnam();

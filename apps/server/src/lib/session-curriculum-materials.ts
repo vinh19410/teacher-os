@@ -2,6 +2,7 @@ import {
 	isMaterialKind,
 	type SyllabusBankMaterialRef,
 } from "@teacher-os/api/material-contracts";
+import { classSession } from "@teacher-os/db/schema/class-session";
 import { lesson } from "@teacher-os/db/schema/lesson";
 import {
 	material,
@@ -18,8 +19,25 @@ import { findClassCurriculum } from "./syllabus-curriculum";
  * resolve bài học theo vị trí buổi N ↔ bài N rồi lấy links của bài đó.
  */
 
+/** Ngày của các buổi thêm tay. Buổi thêm khi lớp chưa có học viên thì chưa có dòng
+ * `lesson` nào, nhưng web và MCP vẫn đánh số nó. */
+async function loadManualSessionDates(
+	db: Db,
+	orgId: string,
+	classId: string,
+): Promise<string[]> {
+	const rows = await db
+		.select({ date: classSession.date })
+		.from(classSession)
+		.where(
+			and(eq(classSession.orgId, orgId), eq(classSession.classId, classId)),
+		);
+	return rows.map((row) => row.date);
+}
+
 /**
- * Đếm chỉ số buổi học (1-based) cho từng ngày có dòng `lesson` của lớp:
+ * Đếm chỉ số buổi học (1-based) cho từng ngày có buổi của lớp (dòng `lesson`
+ * hoặc buổi thêm tay trong `manualDates`):
  * nhóm `holiday` toàn phần không chiếm số (TOS-11 I4); các nhóm còn lại
  * (kể cả `cancelled`) vẫn chiếm số theo thứ tự ngày tăng dần.
  */
@@ -29,6 +47,7 @@ function buildTeachingDateIndexMap(
 		status: string;
 		attendance: string | null;
 	}>,
+	manualDates: readonly string[],
 ): Map<string, number> {
 	const byDate = new Map<
 		string,
@@ -39,6 +58,9 @@ function buildTeachingDateIndexMap(
 		const bucket = byDate.get(row.date);
 		if (bucket) bucket.push(row);
 		else byDate.set(row.date, [row]);
+	}
+	for (const date of manualDates) {
+		if (!byDate.has(date)) byDate.set(date, []);
 	}
 	const indexByDate = new Map<string, number>();
 	let teachingIndex = 0;
@@ -93,7 +115,7 @@ export async function loadClassCurriculumSummary(
 	const copy = await findClassCurriculum(db, classId, orgId);
 	if (!copy) return { syllabus: null, byDate: new Map() };
 
-	const [modules, datedLessons] = await Promise.all([
+	const [modules, datedLessons, manualDates] = await Promise.all([
 		db
 			.select({
 				id: syllabusModule.id,
@@ -122,6 +144,7 @@ export async function loadClassCurriculumSummary(
 					isNotNull(lesson.date),
 				),
 			),
+		loadManualSessionDates(db, orgId, classId),
 	]);
 
 	const summarySyllabus = {
@@ -198,7 +221,7 @@ export async function loadClassCurriculumSummary(
 		}
 	}
 
-	const indexByDate = buildTeachingDateIndexMap(datedLessons);
+	const indexByDate = buildTeachingDateIndexMap(datedLessons, manualDates);
 	const byDate = new Map<string, ClassCurriculumSessionEntry>();
 	for (const [date, teachingIndex] of indexByDate) {
 		const matched = flat[teachingIndex - 1];
@@ -253,7 +276,10 @@ async function findCurriculumLessonForDate(
 				isNotNull(lesson.date),
 			),
 		);
-	const indexByDate = buildTeachingDateIndexMap(rows);
+	const indexByDate = buildTeachingDateIndexMap(
+		rows,
+		await loadManualSessionDates(db, orgId, classId),
+	);
 	const teachingIndex = indexByDate.get(dateISO);
 	if (teachingIndex === undefined) return null;
 

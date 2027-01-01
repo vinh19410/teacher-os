@@ -446,6 +446,33 @@ Worker. Confirm `COUNT(*)` stable twice. The in-app maintenance switch
 (`/admin/maintenance`) does not replace this step: it leaves some writers
 running, and a restore can switch it off. See "In-app maintenance page" below.
 
+**Held test papers (#1418): part of any rollback to a build without them.** An older
+build keeps these papers hidden but has no label, no button and no cron to open them,
+so teachers would believe students can see the work. Right after the rollback:
+
+1. Take a D1 Time Travel bookmark, then list what is held:
+
+   ```sql
+   SELECT id, class_id, session_date, title FROM class_assignment
+   WHERE available_at = 253402214400000 AND class_study_pack_id IS NULL
+   ORDER BY session_date;
+   ```
+
+2. Open only the papers whose session has started. Opening all of them would show
+   papers for tests that have not happened yet:
+
+   ```sql
+   UPDATE class_assignment SET available_at = NULL
+   WHERE available_at = 253402214400000 AND class_study_pack_id IS NULL
+     AND id IN ('<ids chosen from step 1>');
+   ```
+
+3. Tell the teachers which papers are open and which are still held; repeat step 2 when
+   each test starts. Opening by SQL sends no notification and does not move a deadline
+   that has passed.
+
+Rolling forward again needs nothing: papers still held open on their own schedule.
+
 **In-app maintenance page (`/admin/maintenance`, migration `0146`).** Turning it
 on shows the notice to teachers and students at once, and the API
 answers `503 MAINTENANCE` on `/api/*` and `/mcp`. The from/to hours are only shown
@@ -461,6 +488,9 @@ to users; nothing opens or closes at those times.
   bookmark after turning it on, or turn it on again right after the restore.
 - The clock of a timed quiz counts from its start time, so it keeps running. Nothing
   is submitted automatically when it reaches zero.
+- Test-session papers do not open by the cron while maintenance is on. The first run
+  after it is turned off opens them and tells students, unless the session started
+  more than 24 hours earlier; those wait for the teacher to open them.
 - If the console cannot be reached, turn it off with
   `UPDATE maintenance_setting SET enabled = 0 WHERE id = 'global';`. No deploy is
   needed; it takes effect within 5 seconds.

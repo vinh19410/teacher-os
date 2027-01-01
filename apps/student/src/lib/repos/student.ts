@@ -48,6 +48,7 @@ import type {
 import { env } from "@teacher-os/env/web";
 import { isPreviewableContentType } from "@teacher-os/ui/components/document-preview/inline-document-preview";
 import { useSyncExternalStore } from "react";
+import { examPaperRefetchDelay, isExamDetail } from "@/lib/exam-session";
 import {
 	HttpError,
 	isHttpError,
@@ -486,6 +487,12 @@ export function useStudentSessionDetail(classId: string, date: string) {
 		queryKey: ["student", "class", classId, "session", date],
 		queryFn: () => fetchStudentSessionDetail(classId, date),
 		staleTime: 60_000,
+		refetchInterval: (query) =>
+			examPaperRefetchDelay(query.state.data, Date.now()),
+		// Học viên thường để trang này chạy nền và ngồi ở Zoom khi tới giờ thi.
+		refetchIntervalInBackground: true,
+		refetchOnWindowFocus: (query) =>
+			isExamDetail(query.state.data) ? "always" : false,
 	});
 }
 

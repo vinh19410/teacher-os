@@ -212,6 +212,9 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteScopeRule>> = {
 		promptIds: "prompt-read",
 		studentIds: "student",
 	}),
+	"POST /api/classes/:id/assignments/release": inClass(CLASS_BY_ID, {
+		assignmentIds: "class-assignment",
+	}),
 	"PATCH /api/classes/:id/assignments/:assignmentId": inClass({
 		id: "class",
 		assignmentId: "class-assignment",

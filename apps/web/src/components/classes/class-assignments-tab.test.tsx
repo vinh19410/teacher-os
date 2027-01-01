@@ -1533,4 +1533,44 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 		);
 		expect(container.querySelectorAll(".sub-row")).toHaveLength(5);
 	});
+
+	it("says when a test paper opens and lets the teacher open it early", () => {
+		const locked: ClassAssignment = {
+			...(testAssignments[2] as ClassAssignment),
+			id: "ca-locked",
+			sessionDate: "2029-12-30",
+			examLock: { opensAt: "2029-12-30T12:00:00.000Z" },
+		};
+		currentDataFixture = {
+			...currentDataFixture,
+			classAssignments: [testAssignments[2] as ClassAssignment, locked],
+		};
+		const view = render(
+			<ClassAssignmentsTab
+				classGroup={testClass}
+				onOpenAssignModal={vi.fn()}
+			/>,
+		);
+		expect(screen.getByTestId("assign-meta-ca-locked").textContent).toContain(
+			"Chưa mở · Tự mở lúc 19:00 30/12/2029",
+		);
+		expect(screen.queryByTestId("release-assignment-btn-ca-open")).toBeNull();
+		fireEvent.click(screen.getByTestId("release-assignment-btn-ca-locked"));
+		expect(
+			screen.getByRole("dialog", { name: "Mở bài thi sớm?" }),
+		).toBeTruthy();
+		view.unmount();
+
+		currentDataFixture = {
+			...currentDataFixture,
+			viewer: { role: "ta", canAccessFinance: false },
+		};
+		render(
+			<ClassAssignmentsTab
+				classGroup={testClass}
+				onOpenAssignModal={vi.fn()}
+			/>,
+		);
+		expect(screen.queryByTestId("release-assignment-btn-ca-locked")).toBeNull();
+	});
 });

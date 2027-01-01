@@ -34,6 +34,7 @@ import { isSubmissionTargetSubmitted } from "@/lib/class-card-stats";
 import { formatSessionDate } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
+import { examLockText, fmtExamOpening, isExamLocked } from "@/lib/exam-lock";
 import { isHttpError } from "@/lib/kernel-load-state";
 import type { ClassAssignment } from "@/lib/mock-data";
 import { notificationLogsAllQueryKey } from "@/lib/repos/notifications";
@@ -170,8 +171,19 @@ export function EditAssignmentDeadlineModal({
 		(due > todayVN ||
 			normalizedDueTime === "23:59" ||
 			(Number.isFinite(dueAtMs) && dueAtMs > effectiveNowMs));
+	// Bài của buổi thi chưa mở: hạn phải còn sau lúc học viên thấy bài.
+	const examLocked = isExamLocked(assignment);
+	const opensAt = assignment.examLock?.opensAt ?? null;
+	const dueAfterOpening =
+		opensAt === null ||
+		!Number.isFinite(dueAtMs) ||
+		dueAtMs > Date.parse(opensAt);
 	const dueOk =
-		dueValidDate && dueTimeValid && dueDateNotPast && dueTimeNotPast;
+		dueValidDate &&
+		dueTimeValid &&
+		dueDateNotPast &&
+		dueTimeNotPast &&
+		dueAfterOpening;
 	const dueDateMissing = dueTouched && !due;
 	const dueTimeMissing = dueTimeTouched && !dueTime;
 
@@ -184,7 +196,9 @@ export function EditAssignmentDeadlineModal({
 					? "Chọn hạn nộp từ hôm nay trở đi."
 					: dueDateNotPast && dueTimeValid && !dueTimeNotPast
 						? "Giờ hạn nộp hôm nay phải sau thời điểm hiện tại."
-						: null;
+						: opensAt !== null && dueTimeNotPast && !dueAfterOpening
+							? `Hạn nộp phải sau lúc bài tự mở (${fmtExamOpening(opensAt)}).`
+							: null;
 
 	const isUnchanged =
 		initial.hasValidDueAt &&
@@ -293,7 +307,9 @@ export function EditAssignmentDeadlineModal({
 			(due > clickTodayVN ||
 				normalizedDueTime === "23:59" ||
 				(Number.isFinite(dueAtMs) && dueAtMs > clickNowMs));
-		if (inputDisabled || !clickTimeOk || isUnchanged) return;
+		if (inputDisabled || !clickTimeOk || !dueAfterOpening || isUnchanged) {
+			return;
+		}
 
 		const res = await submit.run({
 			type: "update-class-assignment-deadline",
@@ -301,7 +317,8 @@ export function EditAssignmentDeadlineModal({
 			assignmentId: assignment.id,
 			due,
 			dueTime: normalizedDueTime,
-			notifyStudents: activeUnsubmittedCount > 0 ? notifyStudents : false,
+			notifyStudents:
+				activeUnsubmittedCount > 0 && !examLocked ? notifyStudents : false,
 		});
 		if (!res) return;
 
@@ -528,7 +545,8 @@ export function EditAssignmentDeadlineModal({
 								aria-invalid={
 									dueTimeInvalid ||
 									dueTimeMissing ||
-									(dueDateNotPast && dueTimeValid && !dueTimeNotPast)
+									(dueDateNotPast && dueTimeValid && !dueTimeNotPast) ||
+									!dueAfterOpening
 								}
 								aria-describedby={timeDescribedBy}
 							/>
@@ -582,7 +600,14 @@ export function EditAssignmentDeadlineModal({
 				)}
 
 				{/* 4. Tuỳ chọn thông báo học viên */}
-				{activeUnsubmittedCount > 0 ? (
+				{examLocked ? (
+					<p
+						data-testid="edit-deadline-locked-note"
+						className="text-muted-foreground text-xs leading-relaxed"
+					>
+						{`Học viên chưa thấy bài này (${examLockText(assignment)}) nên không gửi thông báo đổi hạn.`}
+					</p>
+				) : activeUnsubmittedCount > 0 ? (
 					<label
 						htmlFor={notifyInputId}
 						className={cn(

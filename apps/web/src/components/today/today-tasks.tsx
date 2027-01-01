@@ -8,6 +8,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
 import type { DashboardRiskRow } from "@/lib/dashboard-from-kernel";
+import type { WaitingExam } from "@/lib/exam-lock";
 import { formatDayMonth } from "@/lib/week-grid";
 
 const PREVIEW_LIMIT = 3;
@@ -27,6 +28,7 @@ export function TodayTasks({
 	grading,
 	gradingStatus,
 	classesWithoutHomework,
+	examsToOpen,
 	riskRows,
 	onSelectRisk,
 	onRetry,
@@ -40,6 +42,8 @@ export function TodayTasks({
 	gradingStatus: LoadStatus;
 	/** Rỗng khi chưa đủ dữ liệu để khẳng định lớp nào chưa có bài. */
 	classesWithoutHomework: readonly { id: string; name: string }[];
+	/** Bài của buổi thi đã hủy hoặc dời: không tự mở, học viên chưa thấy. */
+	examsToOpen: readonly WaitingExam[];
 	riskRows: readonly DashboardRiskRow[];
 	onSelectRisk: (row: DashboardRiskRow, trigger: HTMLButtonElement) => void;
 	onRetry: () => void;
@@ -57,6 +61,7 @@ export function TodayTasks({
 		attendance?.pending === 0 &&
 		grading.waiting === 0 &&
 		classesWithoutHomework.length === 0 &&
+		examsToOpen.length === 0 &&
 		riskRows.length === 0;
 
 	return (
@@ -165,6 +170,7 @@ export function TodayTasks({
 						}
 					/>
 				)}
+				<ExamsToOpenTask exams={examsToOpen} />
 				{classesWithoutHomework.length > 0 && (
 					<Task
 						testId="today-task-homework"
@@ -216,6 +222,35 @@ export function TodayTasks({
 				)}
 			</div>
 		</section>
+	);
+}
+
+/** Bài thi không tự mở được; dùng chung cho mọi trang mở đầu của giáo viên. Dẫn
+ * tới trang lớp vì nút mở có ở đó trong cả hai kiểu giao diện. */
+export function ExamsToOpenTask({ exams }: { exams: readonly WaitingExam[] }) {
+	if (exams.length === 0) return null;
+	return (
+		<Task
+			testId="today-task-exams"
+			title={`${exams.length} bài thi chờ bạn mở`}
+			note="Buổi thi đã hủy, dời hoặc qua lâu nên bài không tự mở. Học viên chưa thấy."
+			items={exams.map((exam) => ({
+				key: exam.id,
+				node: (
+					<Link
+						to="/classes/$classId"
+						params={{ classId: exam.classId }}
+						search={{ tab: "assignments" }}
+						className={cn(ITEM_CLASS, "flex-wrap justify-between gap-y-0")}
+					>
+						<span className="min-w-0 truncate font-medium">{exam.title}</span>{" "}
+						<span className="min-w-0 truncate text-muted-foreground text-xs">
+							{exam.className}
+						</span>
+					</Link>
+				),
+			}))}
+		/>
 	);
 }
 

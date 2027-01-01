@@ -172,7 +172,9 @@ function assignmentRowCells(
 		const effectiveStatus =
 			row.submitted && row.submittedAt === null
 				? { label: "Đã nộp" as const, tone: "ok" as const }
-				: status;
+				: row.examLocked
+					? { label: "Chưa mở" as const, tone: "neutral" as const }
+					: status;
 		const scoreCell =
 			showScore && objective !== null ? (
 				<span className="font-semibold text-primary tabular-nums">

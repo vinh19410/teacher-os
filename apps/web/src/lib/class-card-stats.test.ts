@@ -54,5 +54,13 @@ describe("class card stats (#973)", () => {
 				assignmentCount: 0,
 			}),
 		).toEqual({ num: "—", label: "đã nộp", sub: "Chưa giao bài" });
+		expect(
+			classSubmissionStat({
+				submitted: 0,
+				totalSlots: 0,
+				assignmentCount: 0,
+				lockedCount: 2,
+			}).sub,
+		).toBe("Chưa mở bài nào");
 	});
 });

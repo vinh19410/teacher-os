@@ -26,9 +26,10 @@ import {
 } from "@teacher-os/db/schema/organization-holiday";
 import { sessionPackage } from "@teacher-os/db/schema/session-package";
 import { syllabus } from "@teacher-os/db/schema/syllabus";
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../app";
+import { EXAM_LOCKED_UNTIL } from "../lib/assignments/exam-release";
 import { isManualClass } from "../lib/class-mode";
 import { backfillStudyPackTargetsForStudent } from "../lib/study-pack-assign";
 import { findClassCurriculum } from "../lib/syllabus-curriculum";
@@ -396,43 +397,76 @@ export async function materializeScheduleForEnrollment(
 		const parsedSchedule = parseStoredSchedule(cls.schedule);
 		let scheduleShifted = false;
 
-		const [shifts, cancels, existingClassLessons, priorDateRows] =
-			await Promise.all([
-				loadClassShifts(db, orgId, cls.id),
-				loadClassCancels(db, orgId, cls.id),
-				db
-					.select({ id: lesson.id })
-					.from(lesson)
-					.innerJoin(
-						enrollment,
-						and(
-							eq(lesson.enrollmentId, enrollment.id),
-							eq(enrollment.status, "active"),
-						),
-					)
-					.where(and(eq(lesson.orgId, orgId), eq(lesson.classId, cls.id)))
-					.limit(1),
-				db
-					.selectDistinct({ date: lesson.date })
-					.from(lesson)
-					.innerJoin(
-						enrollment,
-						and(
-							eq(lesson.enrollmentId, enrollment.id),
-							eq(enrollment.orgId, orgId),
-							eq(enrollment.classId, cls.id),
-							eq(enrollment.studentId, studentId),
-							eq(enrollment.status, "removed"),
-						),
-					)
-					.where(
-						and(
-							eq(lesson.orgId, orgId),
-							eq(lesson.classId, cls.id),
-							isNotNull(lesson.date),
-						),
+		const [
+			shifts,
+			cancels,
+			existingClassLessons,
+			priorDateRows,
+			classDateRows,
+		] = await Promise.all([
+			loadClassShifts(db, orgId, cls.id),
+			loadClassCancels(db, orgId, cls.id),
+			db
+				.select({ id: lesson.id })
+				.from(lesson)
+				.innerJoin(
+					enrollment,
+					and(
+						eq(lesson.enrollmentId, enrollment.id),
+						eq(enrollment.status, "active"),
 					),
-			]);
+				)
+				.where(and(eq(lesson.orgId, orgId), eq(lesson.classId, cls.id)))
+				.limit(1),
+			db
+				.selectDistinct({ date: lesson.date })
+				.from(lesson)
+				.innerJoin(
+					enrollment,
+					and(
+						eq(lesson.enrollmentId, enrollment.id),
+						eq(enrollment.orgId, orgId),
+						eq(enrollment.classId, cls.id),
+						eq(enrollment.studentId, studentId),
+						eq(enrollment.status, "removed"),
+					),
+				)
+				.where(
+					and(
+						eq(lesson.orgId, orgId),
+						eq(lesson.classId, cls.id),
+						isNotNull(lesson.date),
+					),
+				),
+			// Giáo viên hủy buổi hay đổi giờ cho cả lớp thì chỉ dòng của từng học viên
+			// được ghi. Học viên đã dời buổi riêng không nói lên lịch của lớp.
+			db
+				.select({
+					date: lesson.date,
+					cancelled: sql<number>`min(${lesson.status} = 'cancelled')`,
+					time: sql<string>`min(${lesson.time})`,
+					dur: sql<number>`min(${lesson.dur})`,
+					sameSlot: sql<number>`min(${lesson.time}) = max(${lesson.time}) AND min(${lesson.dur}) = max(${lesson.dur})`,
+				})
+				.from(lesson)
+				.innerJoin(
+					enrollment,
+					and(
+						eq(lesson.enrollmentId, enrollment.id),
+						eq(enrollment.status, "active"),
+					),
+				)
+				.where(
+					and(
+						eq(lesson.orgId, orgId),
+						eq(lesson.classId, cls.id),
+						isNotNull(lesson.date),
+						ne(lesson.status, "holiday"),
+						sql`${lesson.attendance} IS NOT 'excused_shift'`,
+					),
+				)
+				.groupBy(lesson.date),
+		]);
 		let rows: GeneratorRow[] = generated.map((row) => ({ ...row }));
 		const newShifts: Array<{
 			holidayId: string;
@@ -549,6 +583,17 @@ export async function materializeScheduleForEnrollment(
 			}
 		} else if (priorDates.size > 0) {
 			rows = rows.filter((row) => !row.date || !priorDates.has(row.date));
+		}
+
+		const classSlots = new Map(classDateRows.map((r) => [r.date, r]));
+		for (const row of rows) {
+			const slot = classSlots.get(row.date ?? null);
+			if (row.status !== "upcoming" || !slot) continue;
+			if (slot.cancelled) row.status = "cancelled";
+			if (slot.sameSlot) {
+				row.time = slot.time;
+				row.dur = slot.dur;
+			}
 		}
 
 		if (priorDates.size > 0) {
@@ -793,7 +838,8 @@ export async function materializeScheduleForEnrollment(
  * Backfill `class_assignment_target` rows for a student who activates their
  * enrollment into an active class after regular class-wide assignments
  * (`class_study_pack_id IS NULL`, `target_scope = 'class'`) were already
- * published. Only open assignments (not past deadline relative to `now`) are
+ * published. Papers still locked for a test, and open assignments not past
+ * their deadline relative to `now`, are
  * assigned so late joiners never receive retroactively overdue homework.
  */
 export async function backfillClassAssignmentTargetsForStudent(
@@ -827,6 +873,7 @@ export async function backfillClassAssignmentTargetsForStudent(
 				AND ${classAssignment.targetScope} = 'class'
 				AND (
 					(${classAssignment.dueAt} IS NOT NULL AND ${classAssignment.dueAt} > ${nowMs})
+					OR ${classAssignment.availableAt} = ${EXAM_LOCKED_UNTIL.getTime()}
 					OR (
 						${classAssignment.dueAt} IS NULL
 						AND ${classAssignment.due} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
