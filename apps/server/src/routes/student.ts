@@ -4,7 +4,6 @@ import {
 	CLASS_ERROR_CODES,
 	type ClassType,
 	CURRENT_LEVEL_OPTIONS,
-	classTypeUsesBand,
 	DAILY_STUDY_HOUR_OPTIONS,
 	ENROLLMENT_ERROR_CODES,
 	type EssayAnnotation,
@@ -23,7 +22,6 @@ import {
 	quizAttemptActionSchema,
 	quizEssayPatchSchema,
 	RECORDING_ERROR_CODES,
-	resolveStudentQuizLevel,
 	SPEAKING_AUDIO_MAX_BYTES,
 	SPEAKING_MEDIA_MAX_FILES,
 	STORED_EXAM_INTERESTS,
@@ -73,6 +71,7 @@ import {
 } from "@teacher-os/api/lib/quiz-media";
 import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
 import { stripSpeakingAnswerKeyLines } from "@teacher-os/api/lib/speaking-word-bank";
+import { buildStudentQuizContent } from "@teacher-os/api/lib/student-quiz-content";
 import {
 	isLessonMaterialCategory,
 	isMaterialKind,
@@ -2796,7 +2795,6 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			attempt?.id ?? row.promptId,
 		);
 
-		const effectiveTypes = inferQuestionTypes(questions, prompt.type);
 		const liveGroups = parseStudentQuizGroups(prompt.groups);
 		const liveOptionBank = parseQuizOptionBank(prompt.optionBank);
 		const resolvedBanks = attempt
@@ -2812,9 +2810,6 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			prompt.skill === "speaking"
 				? parseWordBank(prompt.wordBank, prompt.id)
 				: [];
-
-		const usesBand = classTypeUsesBand(row.classType);
-		const effectiveLevel = resolveStudentQuizLevel(prompt.level, row.classType);
 
 		const speakingMediaRows =
 			attempt && prompt.skill === "speaking"
@@ -2835,52 +2830,35 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				row.dueAt instanceof Date && Number.isFinite(row.dueAt.getTime())
 					? row.dueAt.toISOString()
 					: null,
-			skill: prompt.skill,
-			part: prompt.part,
-			type: prompt.type,
-			band: usesBand ? prompt.band : "",
-			...(effectiveLevel ? { level: effectiveLevel } : {}),
-			intro:
-				prompt.skill === "speaking"
-					? stripSpeakingAnswerKeyLines(prompt.intro)
-					: prompt.intro,
-			prompt: prompt.prompt,
-			passage: prompt.passage,
-			cueTopic: prompt.cueTopic,
-			cuePoints: prompt.cuePoints,
-			audioName: prompt.audioName,
-			...(prompt.audioUrl || prompt.audioKey ? { hasAudio: true } : {}),
-			imageUrl: prompt.imageUrl,
-			optionBank: resolvedBanks.optionBank,
-			...(wordBank.length > 0 ? { wordBank } : {}),
-			// Speaking (#305) không có đáp án — "Hướng dẫn thêm" là hướng dẫn
-			// cho học viên. Skill khác giữ kín note tới sau khi nộp (RT#6).
-			...(prompt.skill === "speaking"
-				? { note: stripSpeakingAnswerKeyLines(prompt.note) }
-				: {}),
-			questions: questions.map((question, index) => ({
-				stem: question.stem,
-				opts: question.opts,
-				// Type hiệu dụng của câu: type riêng (đề trộn dạng) ?? type
-				// prompt — payload student luôn có type cụ thể để client phân
-				// cụm; snapshot cũ parse `type: null` cũng fallback về đây. Câu
-				// không khai type trong đề điền chữ mà đáp án là T/F/NG (hoặc
-				// Y/N/NG) được suy ra tfng/ynng để học viên có lựa chọn.
-				type: effectiveTypes[index] ?? prompt.type,
-				pin: question.pin ?? null,
-				...(question.answerSet ? { answerSet: question.answerSet } : {}),
-				...(question.translation ? { translation: question.translation } : {}),
-			})),
-			...(promptGroups.length > 0 ? { groups: promptGroups } : {}),
-			...(prompt.writingPart !== null
-				? {
-						writing: {
-							part: prompt.writingPart,
-							type: prompt.writingType ?? "",
-							prompt: prompt.writingPrompt,
-						},
-					}
-				: {}),
+			...buildStudentQuizContent({
+				skill: prompt.skill,
+				part: prompt.part,
+				type: prompt.type,
+				band: prompt.band,
+				level: prompt.level,
+				intro: prompt.intro,
+				prompt: prompt.prompt,
+				passage: prompt.passage,
+				cueTopic: prompt.cueTopic,
+				cuePoints: prompt.cuePoints,
+				audioName: prompt.audioName,
+				hasAudio: Boolean(prompt.audioUrl || prompt.audioKey),
+				imageUrl: prompt.imageUrl,
+				optionBank: resolvedBanks.optionBank,
+				wordBank,
+				note: prompt.note,
+				questions,
+				groups: promptGroups,
+				writing:
+					prompt.writingPart !== null
+						? {
+								part: prompt.writingPart,
+								type: prompt.writingType ?? "",
+								prompt: prompt.writingPrompt,
+							}
+						: null,
+				classType: row.classType,
+			}),
 			attempt: attempt
 				? {
 						id: attempt.id,
