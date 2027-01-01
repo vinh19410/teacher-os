@@ -42,11 +42,11 @@ Người dùng không nêu con số. Chọn 2000, bằng trần `TEXTAREA_HARD_M
 
 ## Acceptance criteria
 
-- [ ] AC1: API nhận mô tả đúng 2000 ký tự và từ chối 2001 ký tự, khi tạo lẫn khi sửa.
-- [ ] AC2: Trình soạn hiện bộ đếm `/2000` và cho nhập tới 2000 ký tự.
-- [ ] AC3: Với mô tả 2000 ký tự, ở 1440×900, 768×1024 và 375×812, popup học viên giữ tiêu đề, nút đóng và nút «Gửi phản
+- [x] AC1: API nhận mô tả đúng 2000 ký tự và từ chối 2001 ký tự, khi tạo lẫn khi sửa.
+- [x] AC2: Trình soạn hiện bộ đếm `/2000` và cho nhập tới 2000 ký tự.
+- [x] AC3: Với mô tả 2000 ký tự, ở 1440×900, 768×1024 và 375×812, popup học viên giữ tiêu đề, nút đóng và nút «Gửi phản
   hồi» trong màn hình; cuộn tới được mọi câu hỏi. Bản xem trước cũng vậy.
-- [ ] AC4: Form có mô tả ngắn hoặc không có mô tả vẫn dùng được như trước.
+- [x] AC4: Form có mô tả ngắn hoặc không có mô tả vẫn dùng được như trước.
 
 ## Non-goals
 
@@ -57,6 +57,9 @@ Người dùng không nêu con số. Chọn 2000, bằng trần `TEXTAREA_HARD_M
 Phản biện một lượt bằng `kongming` (giả định, rủi ro và bảo mật): CONDITIONAL. Đã nhận: vùng cuộn phải cuộn được bằng bàn
 phím; thử thêm ca mô tả nhiều dòng trống; ghi rõ trong issue và PR rằng 2000 là con số do agent chọn. Chấp nhận: trình đọc
 màn hình đọc liền cả mô tả khi mở popup; bundle học viên cũ còn bố cục cũ tới khi tải lại trang.
+
+Review diff độc lập tìm thêm ba điểm, đã sửa: test còn truyền prop đã bị #1428 gỡ; đáp án chọn một/nhiều không tự cuộn vào
+tầm nhìn khi focus; thông báo thiếu câu trả lời nằm trong vùng cuộn nên có thể bị khuất.
 
 ## Rollback
 
