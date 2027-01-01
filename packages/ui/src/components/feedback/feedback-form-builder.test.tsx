@@ -24,6 +24,7 @@ import {
 	FeedbackFormBuilder,
 	validateFeedbackDraft,
 } from "./feedback-form-builder";
+import { FeedbackLivePreview } from "./feedback-live-preview";
 import { FeedbackTestClient } from "./feedback-test-client";
 
 const ORGS: AdminFeedbackTargetOrgItem[] = [
@@ -281,6 +282,47 @@ describe("FeedbackFormBuilder + Live Preview", () => {
 			'[data-testid="feedback-question-type-0"]',
 		) as HTMLSelectElement;
 		expect(typeSelect.disabled).toBe(true);
+	});
+
+	it("cho nhập mô tả mở đầu tới 2000 ký tự và báo lỗi khi vượt", () => {
+		const draft = createEmptyDraft();
+		draft.title = "Khảo sát";
+		draft.description = "ả".repeat(2000);
+		renderControlled(draft);
+
+		const input = container.querySelector<HTMLTextAreaElement>(
+			'[data-testid="feedback-description-input"]',
+		);
+		expect(input?.maxLength).toBe(2000);
+		expect(container.textContent).toContain("2000/2000 ký tự");
+		expect(validateFeedbackDraft(draft, false).ok).toBe(true);
+
+		draft.description += "ả";
+		expect(validateFeedbackDraft(draft, false).errors.description).toContain(
+			"2000",
+		);
+	});
+
+	it("bản xem trước cho mô tả cuộn cùng câu hỏi, giữ tiêu đề và nút gửi cố định", () => {
+		act(() => {
+			root.render(
+				<FeedbackTestClient>
+					<FeedbackLivePreview
+						title="Khảo sát cuối khóa"
+						description="Mô tả rất dài"
+						allowSkip
+						questions={[]}
+					/>
+				</FeedbackTestClient>,
+			);
+		});
+
+		const scrollArea = container.querySelector(
+			'[data-testid="feedback-preview-scroll-area"]',
+		);
+		expect(scrollArea?.textContent).toContain("Mô tả rất dài");
+		expect(scrollArea?.textContent).not.toContain("Khảo sát cuối khóa");
+		expect(scrollArea?.textContent).not.toContain("Gửi phản hồi");
 	});
 
 	it("validateFeedbackDraft cho phép nháp 0 câu nhưng chặn kích hoạt khi 0 câu", () => {

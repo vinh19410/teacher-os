@@ -98,6 +98,30 @@ describe("feedback-contracts", () => {
 		}
 	});
 
+	test("accepts a form description of 2000 characters and rejects 2001 on create and update", () => {
+		const create = (length: number) =>
+			adminFeedbackFormCreateSchema.safeParse({
+				title: "Khảo sát",
+				description: "ả".repeat(length),
+				status: "draft",
+				questions: [],
+			}).success;
+		const update = (length: number) =>
+			adminFeedbackFormUpdateSchema.safeParse({
+				expectedVersion: 1,
+				orgId: null,
+				title: "Khảo sát",
+				description: "ả".repeat(length),
+				allowSkip: true,
+				questions: [],
+			}).success;
+
+		expect(create(2000)).toBe(true);
+		expect(create(2001)).toBe(false);
+		expect(update(2000)).toBe(true);
+		expect(update(2001)).toBe(false);
+	});
+
 	test("enforces FEEDBACK_LIMITS boundaries and .strict() across form schemas", () => {
 		expect(
 			adminFeedbackFormCreateSchema.safeParse({

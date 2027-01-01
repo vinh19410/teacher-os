@@ -489,6 +489,33 @@ describe("StudentFeedbackPopupHost & StudentFeedbackModal", () => {
 		});
 	});
 
+	it("mô tả mở đầu cuộn cùng câu hỏi, tiêu đề và nút gửi luôn cố định", async () => {
+		const longIntro = "Lời nhắn dài của trung tâm. ".repeat(70).trim();
+		setupDefaultFetch(() => ({
+			orgId: "org-1",
+			orgName: "Cô Mỹ IELTS",
+			sessionKey: "sess-1",
+			items: [
+				makeItem({ form: { ...makeItem().form, description: longIntro } }),
+			],
+		}));
+
+		renderHost();
+		const modal = await screen.findByTestId("student-feedback-modal");
+		const scrollArea = screen.getByTestId("student-feedback-scroll-area");
+		const intro = screen.getByText(longIntro);
+
+		expect(scrollArea.contains(intro)).toBe(true);
+		expect(scrollArea.tabIndex).toBe(0);
+		expect(modal.getAttribute("aria-describedby")).toBe(intro.id);
+		expect(scrollArea.contains(screen.getByText("Khảo sát sau buổi 3"))).toBe(
+			false,
+		);
+		expect(
+			scrollArea.contains(screen.getByTestId("student-feedback-submit-btn")),
+		).toBe(false);
+	});
+
 	it("giữ nguyên dữ liệu khi 409 FORM_VERSION_CHANGED / lỗi mạng", async () => {
 		let pendingVersion = 1;
 		let submitAttempt = 0;

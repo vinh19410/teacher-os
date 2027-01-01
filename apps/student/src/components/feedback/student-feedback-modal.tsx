@@ -556,26 +556,21 @@ export function StudentFeedbackModal({
 							>
 								{item.form.title}
 							</h2>
-							{item.form.description ? (
-								<p
-									id={descId}
-									className="mt-1 whitespace-pre-wrap break-words text-muted-foreground text-sm leading-relaxed"
-								>
-									{item.form.description}
-								</p>
-							) : (
+							{!item.form.description && (
 								<p id={descId} className="sr-only">
 									Biểu mẫu khảo sát ý kiến học viên
 								</p>
 							)}
-							{hasRequired && (
-								<p className="mt-1.5 text-muted-foreground text-xs">
-									<span className="text-destructive">*</span> Câu hỏi bắt buộc
-								</p>
-							)}
 						</div>
 
-						<div className="flex-1 space-y-5 overflow-y-auto px-5 py-4 sm:px-6">
+						{/* Mô tả dài tới 2000 ký tự nên cuộn cùng câu hỏi; `tabIndex` để bàn phím cuộn đọc được. */}
+						<section
+							aria-label="Nội dung khảo sát"
+							// biome-ignore lint/a11y/noNoninteractiveTabindex: vùng cuộn phải nhận focus để cuộn bằng bàn phím
+							tabIndex={0}
+							data-testid="student-feedback-scroll-area"
+							className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none sm:px-6"
+						>
 							{versionUpdatedNotice && (
 								<div
 									role="status"
@@ -594,6 +589,25 @@ export function StudentFeedbackModal({
 									{missingCount > 0
 										? `Vui lòng hoàn thành ${missingCount} câu hỏi bắt buộc còn thiếu.`
 										: "Vui lòng trả lời ít nhất một câu hỏi trước khi gửi."}
+								</div>
+							)}
+
+							{(item.form.description || hasRequired) && (
+								<div className="space-y-1.5">
+									{item.form.description && (
+										<p
+											id={descId}
+											className="whitespace-pre-wrap break-words text-muted-foreground text-sm leading-relaxed"
+										>
+											{item.form.description}
+										</p>
+									)}
+									{hasRequired && (
+										<p className="text-muted-foreground text-xs">
+											<span className="text-destructive">*</span> Câu hỏi bắt
+											buộc
+										</p>
+									)}
 								</div>
 							)}
 
@@ -1007,7 +1021,7 @@ export function StudentFeedbackModal({
 									</div>
 								);
 							})}
-						</div>
+						</section>
 
 						<div className="shrink-0 space-y-2.5 border-t px-5 py-3.5 sm:px-6">
 							{submitError && (
