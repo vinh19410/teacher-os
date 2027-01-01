@@ -20,6 +20,7 @@ Quy ước khi cập nhật:
 ### Changed
 - **Khảo sát học viên là bắt buộc (`apps/student`, `apps/server`, `packages/ui`):** không còn nút «Bỏ qua», kể cả với biểu mẫu tạo trước đây, và phải trả lời ít nhất một câu mới gửi được. Học viên vẫn đóng khảo sát để làm sau được. Công tắc «Cho phép học viên bỏ qua hoàn toàn» đã gỡ khỏi màn soạn. (#1427)
 - **Xem trước bài tập giống hệt màn làm bài của học viên (`apps/web`, `apps/student`, `packages/ui`, `packages/api`):** nút «Xem trước» ở trang soạn và ngân hàng bài tập mở đúng màn hình học viên thấy khi làm bài, cho mọi kỹ năng và mọi cỡ màn hình. Hai tab «Đề bài» và «Làm thử & Soi bài» gộp thành một màn; nộp thử đề tự chấm vẫn xem được điểm, đáp án và giải thích. Tab «Làm thử» của Self Study Plan mở cùng màn này. Panel ở ngân hàng và hộp giao bài hiện đề đúng như học viên thấy. Quay lại ngân hàng giữ nguyên bộ lọc. Bản xem trước không lưu bài làm, không tra từ điển và không mở micro. (#1419)
+- **Mô tả mở đầu của form khảo sát dài tới 2000 ký tự (`apps/web`, `apps/admin`, `apps/student`, `packages/api`, `packages/ui`):** trước đây tối đa 500 ký tự. Trong khảo sát của học viên và bản xem trước, mô tả giờ cuộn cùng câu hỏi, nên tiêu đề và nút «Gửi phản hồi» luôn trên màn hình dù mô tả dài. (#1426)
 
 ### Fixed
 - **Học viên vào lớp sau nhận đúng lịch của lớp (`apps/server`):** buổi giáo viên đã hủy hoặc đã đổi giờ cho cả lớp giờ cũng hủy hoặc đổi giờ với học viên mới vào. Trước đây học viên mới nhận lại lịch gốc. (#1418)

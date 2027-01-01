@@ -159,25 +159,32 @@ export function FeedbackLivePreview({
 						>
 							{deferredTitle.trim() || "Tiêu đề khảo sát sẽ hiển thị tại đây"}
 						</h3>
-						{deferredDescription.trim() && (
-							<p className="mt-1 whitespace-pre-wrap break-words text-muted-foreground text-xs leading-relaxed">
-								{deferredDescription.trim()}
-							</p>
-						)}
-						{hasRequired && (
-							<p className="mt-1.5 text-muted-foreground text-xs">
-								<span className="text-destructive">*</span> Câu hỏi bắt buộc
-							</p>
-						)}
 					</div>
 
-					<div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+					<div
+						data-testid="feedback-preview-scroll-area"
+						className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4"
+					>
 						{summaryAlert && (
 							<div
 								role="alert"
 								className="rounded-md border border-destructive/40 bg-destructive-soft px-3 py-2 text-foreground text-xs"
 							>
 								{summaryAlert}
+							</div>
+						)}
+						{(deferredDescription.trim() || hasRequired) && (
+							<div className="space-y-1.5">
+								{deferredDescription.trim() && (
+									<p className="whitespace-pre-wrap break-words text-muted-foreground text-xs leading-relaxed">
+										{deferredDescription.trim()}
+									</p>
+								)}
+								{hasRequired && (
+									<p className="text-muted-foreground text-xs">
+										<span className="text-destructive">*</span> Câu hỏi bắt buộc
+									</p>
+								)}
 							</div>
 						)}
 						<FeedbackFormFields
