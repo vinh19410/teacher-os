@@ -29,6 +29,7 @@ import { Route as AuthTuitionInvoiceIdRouteImport } from './routes/_auth/tuition
 import { Route as AuthVocabIndexRouteImport } from './routes/_auth/vocab/index'
 import { Route as AuthVocabSplatRouteImport } from './routes/_auth/vocab/$'
 import { Route as AuthLearnQuizzesAssignmentIdRouteImport } from './routes/_auth/learn/quizzes/$assignmentId'
+import { Route as AuthLearnTestsDeliveryKeyRouteImport } from './routes/_auth/learn/tests/$deliveryKey'
 import { Route as AuthPracticeVocabularyIndexRouteImport } from './routes/_auth/practice/vocabulary/index'
 import { Route as AuthPracticeVocabularyDeckIdRouteImport } from './routes/_auth/practice/vocabulary/$deckId'
 import { Route as AuthClassesClassIdMaterialsMaterialIdRouteImport } from './routes/_auth/classes/$classId_.materials.$materialId'
@@ -141,6 +142,12 @@ const AuthLearnQuizzesAssignmentIdRoute =
     path: '/learn/quizzes/$assignmentId',
     getParentRoute: () => AuthRouteRoute,
   } as any)
+const AuthLearnTestsDeliveryKeyRoute =
+  AuthLearnTestsDeliveryKeyRouteImport.update({
+    id: '/learn/tests/$deliveryKey',
+    path: '/learn/tests/$deliveryKey',
+    getParentRoute: () => AuthRouteRoute,
+  } as any)
 const AuthPracticeVocabularyIndexRoute =
   AuthPracticeVocabularyIndexRouteImport.update({
     id: '/practice/vocabulary/',
@@ -228,6 +235,7 @@ export interface FileRoutesByFullPath {
   '/tuition/': typeof AuthTuitionIndexRoute
   '/vocab/': typeof AuthVocabIndexRoute
   '/learn/quizzes/$assignmentId': typeof AuthLearnQuizzesAssignmentIdRoute
+  '/learn/tests/$deliveryKey': typeof AuthLearnTestsDeliveryKeyRoute
   '/practice/vocabulary/$deckId': typeof AuthPracticeVocabularyDeckIdRouteWithChildren
   '/practice/vocabulary/': typeof AuthPracticeVocabularyIndexRoute
   '/classes/$classId/materials/$materialId': typeof AuthClassesClassIdMaterialsMaterialIdRoute
@@ -260,6 +268,7 @@ export interface FileRoutesByTo {
   '/tuition': typeof AuthTuitionIndexRoute
   '/vocab': typeof AuthVocabIndexRoute
   '/learn/quizzes/$assignmentId': typeof AuthLearnQuizzesAssignmentIdRoute
+  '/learn/tests/$deliveryKey': typeof AuthLearnTestsDeliveryKeyRoute
   '/practice/vocabulary/$deckId': typeof AuthPracticeVocabularyDeckIdRouteWithChildren
   '/practice/vocabulary': typeof AuthPracticeVocabularyIndexRoute
   '/classes/$classId/materials/$materialId': typeof AuthClassesClassIdMaterialsMaterialIdRoute
@@ -294,6 +303,7 @@ export interface FileRoutesById {
   '/_auth/tuition/': typeof AuthTuitionIndexRoute
   '/_auth/vocab/': typeof AuthVocabIndexRoute
   '/_auth/learn/quizzes/$assignmentId': typeof AuthLearnQuizzesAssignmentIdRoute
+  '/_auth/learn/tests/$deliveryKey': typeof AuthLearnTestsDeliveryKeyRoute
   '/_auth/practice/vocabulary/$deckId': typeof AuthPracticeVocabularyDeckIdRouteWithChildren
   '/_auth/practice/vocabulary/': typeof AuthPracticeVocabularyIndexRoute
   '/_auth/classes/$classId_/materials/$materialId': typeof AuthClassesClassIdMaterialsMaterialIdRoute
@@ -328,6 +338,7 @@ export interface FileRouteTypes {
     | '/tuition/'
     | '/vocab/'
     | '/learn/quizzes/$assignmentId'
+    | '/learn/tests/$deliveryKey'
     | '/practice/vocabulary/$deckId'
     | '/practice/vocabulary/'
     | '/classes/$classId/materials/$materialId'
@@ -360,6 +371,7 @@ export interface FileRouteTypes {
     | '/tuition'
     | '/vocab'
     | '/learn/quizzes/$assignmentId'
+    | '/learn/tests/$deliveryKey'
     | '/practice/vocabulary/$deckId'
     | '/practice/vocabulary'
     | '/classes/$classId/materials/$materialId'
@@ -393,6 +405,7 @@ export interface FileRouteTypes {
     | '/_auth/tuition/'
     | '/_auth/vocab/'
     | '/_auth/learn/quizzes/$assignmentId'
+    | '/_auth/learn/tests/$deliveryKey'
     | '/_auth/practice/vocabulary/$deckId'
     | '/_auth/practice/vocabulary/'
     | '/_auth/classes/$classId_/materials/$materialId'
@@ -556,6 +569,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthLearnQuizzesAssignmentIdRouteImport
       parentRoute: typeof AuthRouteRoute
     }
+    '/_auth/learn/tests/$deliveryKey': {
+      id: '/_auth/learn/tests/$deliveryKey'
+      path: '/learn/tests/$deliveryKey'
+      fullPath: '/learn/tests/$deliveryKey'
+      preLoaderRoute: typeof AuthLearnTestsDeliveryKeyRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
     '/_auth/practice/vocabulary/': {
       id: '/_auth/practice/vocabulary/'
       path: '/practice/vocabulary'
@@ -682,6 +702,7 @@ interface AuthRouteRouteChildren {
   AuthTuitionIndexRoute: typeof AuthTuitionIndexRoute
   AuthVocabIndexRoute: typeof AuthVocabIndexRoute
   AuthLearnQuizzesAssignmentIdRoute: typeof AuthLearnQuizzesAssignmentIdRoute
+  AuthLearnTestsDeliveryKeyRoute: typeof AuthLearnTestsDeliveryKeyRoute
   AuthPracticeVocabularyDeckIdRoute: typeof AuthPracticeVocabularyDeckIdRouteWithChildren
   AuthPracticeVocabularyIndexRoute: typeof AuthPracticeVocabularyIndexRoute
   AuthClassesClassIdMaterialsMaterialIdRoute: typeof AuthClassesClassIdMaterialsMaterialIdRoute
@@ -709,6 +730,7 @@ const AuthRouteRouteChildren: AuthRouteRouteChildren = {
   AuthTuitionIndexRoute: AuthTuitionIndexRoute,
   AuthVocabIndexRoute: AuthVocabIndexRoute,
   AuthLearnQuizzesAssignmentIdRoute: AuthLearnQuizzesAssignmentIdRoute,
+  AuthLearnTestsDeliveryKeyRoute: AuthLearnTestsDeliveryKeyRoute,
   AuthPracticeVocabularyDeckIdRoute:
     AuthPracticeVocabularyDeckIdRouteWithChildren,
   AuthPracticeVocabularyIndexRoute: AuthPracticeVocabularyIndexRoute,

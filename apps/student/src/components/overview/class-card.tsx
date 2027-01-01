@@ -9,8 +9,10 @@ import { formatSchedule } from "@teacher-os/api/format-schedule";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { TeacherAvatar } from "@/components/class/teacher-avatar";
 import { ZoomJoinButton } from "@/components/class/zoom-join-button";
+import { AssignmentLink } from "@/components/overview/assignment-link";
 import { deriveAssignmentStatus } from "@/lib/assignment-status";
 import { cn } from "@/lib/cn";
+import { collapseTestDeliveries, testProgressLabel } from "@/lib/test-delivery";
 import { formatVietnamDateFromISO } from "@/lib/vietnam-display-date";
 
 export interface ClassCardProps {
@@ -180,7 +182,7 @@ function ClassCardAssignments({
 				Bài tập
 			</h4>
 			<div className="mt-2 overflow-hidden rounded-lg border border-border bg-card">
-				{assignments.map((assignment) => {
+				{collapseTestDeliveries(assignments).map((assignment) => {
 					const derived = deriveAssignmentStatus(
 						assignment,
 						effectiveTodayISO,
@@ -198,6 +200,11 @@ function ClassCardAssignments({
 						>
 							<span className="min-w-0 flex-1 truncate font-medium text-[13px] text-foreground">
 								{assignment.title}
+								{assignment.test && (
+									<span className="block truncate font-normal text-[11px] text-muted-foreground">
+										{testProgressLabel(assignment.test)}
+									</span>
+								)}
 							</span>
 							<span className="flex-none font-mono text-[11px] text-muted-foreground tabular-nums">
 								{derived.dueText}
@@ -211,19 +218,13 @@ function ClassCardAssignments({
 					);
 					if (assignment.source !== "class_assignment") return row;
 					return (
-						<Link
+						<AssignmentLink
 							key={assignment.id}
-							to="/learn/quizzes/$assignmentId"
-							params={{ assignmentId: assignment.id }}
-							aria-label={
-								assignment.submittedAt
-									? `Xem lại kết quả: ${assignment.title}`
-									: `Làm bài: ${assignment.title}`
-							}
+							entry={assignment}
 							className="block transition-colors hover:bg-muted/50 hover:text-primary"
 						>
 							{row}
-						</Link>
+						</AssignmentLink>
 					);
 				})}
 			</div>

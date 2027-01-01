@@ -40,6 +40,7 @@ import {
 	studentSessionRecordingVideoUrl,
 } from "@/lib/repos/student";
 import { subscribeActiveStudentOrg } from "@/lib/student-org-storage";
+import { collapseTestDeliveries } from "@/lib/test-delivery";
 import { formatVietnamDateFromISO } from "@/lib/vietnam-display-date";
 
 export function SessionDetailView({
@@ -399,7 +400,7 @@ export function SessionDetailView({
 							aria-hidden="true"
 							className="tabular-nums"
 						>
-							{assignments.length}
+							{collapseTestDeliveries(assignments).length}
 						</Badge>
 					</div>
 				</div>

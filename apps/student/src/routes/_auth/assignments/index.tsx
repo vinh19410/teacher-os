@@ -10,6 +10,7 @@ import {
 import { StudentErrorView } from "@/components/overview/student-error-view";
 import { isHttpError } from "@/lib/query-client";
 import { useStudentOverview } from "@/lib/repos/student";
+import { collapseTestDeliveries } from "@/lib/test-delivery";
 
 function isFilterTab(value: unknown): value is FilterTab {
 	return (
@@ -70,7 +71,8 @@ export function StudentAssignmentsPage() {
 					<div data-testid="student-assignments-page" className="space-y-6">
 						<header>
 							<p className="font-mono text-[11px] text-primary uppercase tracking-[0.2em]">
-								Bài tập · {overview.assignments.length} bài
+								Bài tập · {collapseTestDeliveries(overview.assignments).length}{" "}
+								bài
 							</p>
 							<h1 className="mt-2 font-extrabold text-3xl text-foreground leading-[0.95] tracking-[-0.045em]">
 								Bài tập của tôi

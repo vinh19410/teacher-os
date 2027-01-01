@@ -758,6 +758,42 @@ describe("what the student reads", () => {
 		);
 	});
 
+	test("a part that scores itself carries its own result once handed in", async () => {
+		const h = await createHarness();
+		const ids = await h.deliver();
+		const attempt = (
+			index: number,
+			over: Partial<typeof schema.quizAttempt.$inferInsert>,
+		) => ({
+			id: `att-${index}`,
+			orgId: "org-1",
+			assignmentId: ids[index] ?? "",
+			studentId: "stu-1",
+			questionsSnapshot: "[]",
+			startedAt: new Date("2026-11-20T00:00:00Z"),
+			...over,
+		});
+		const submitted = {
+			status: "submitted" as const,
+			submittedAt: new Date("2026-11-20T01:00:00Z"),
+		};
+		await h.db.insert(schema.quizAttempt).values([
+			attempt(0, { ...submitted, correctCount: 8, totalQuestions: 10 }),
+			// Đang làm dở: chưa được lộ kết quả.
+			attempt(1, { status: "in_progress", correctCount: 3, totalQuestions: 5 }),
+			attempt(2, { ...submitted, correctCount: 0, totalQuestions: 0 }),
+		]);
+		const body = studentTestDeliveryResponseSchema.parse(
+			await (await h.studentTest()).json(),
+		);
+		expect(body.assignments.map((a) => a.objectiveScore ?? null)).toEqual([
+			{ correctCount: 8, totalQuestions: 10 },
+			null,
+			null,
+			null,
+		]);
+	});
+
 	test("only a student who still studies in the class and received the test can open it", async () => {
 		const h = await createHarness();
 		await h.deliver({ studentIds: ["stu-1"], targetScope: "selected" });

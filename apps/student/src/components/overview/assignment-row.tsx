@@ -1,11 +1,14 @@
-import { Link } from "@tanstack/react-router";
-import type { StudentAssignment } from "@teacher-os/api/contracts";
+import {
+	AssignmentLink,
+	testActionLabel,
+} from "@/components/overview/assignment-link";
 import {
 	type DerivedAssignmentStatus,
 	deriveAssignmentStatus,
 } from "@/lib/assignment-status";
 import { cn } from "@/lib/cn";
 import { formatAssignmentSkillLabel } from "@/lib/student-overview-selectors";
+import { type AssignmentEntry, testProgressLabel } from "@/lib/test-delivery";
 
 function statusToneClass(derived: DerivedAssignmentStatus): string {
 	switch (derived.status) {
@@ -29,7 +32,7 @@ export function AssignmentRow({
 	nowMs,
 	showClassName = true,
 }: {
-	assignment: StudentAssignment;
+	assignment: AssignmentEntry;
 	derived?: DerivedAssignmentStatus;
 	todayISO?: string;
 	nowMs?: number;
@@ -44,7 +47,9 @@ export function AssignmentRow({
 	if (showClassName && assignment.className) {
 		metaParts.push(assignment.className);
 	}
-	if (skillLabel) {
+	if (assignment.test) {
+		metaParts.push(testProgressLabel(assignment.test));
+	} else if (skillLabel) {
 		metaParts.push(skillLabel);
 	}
 
@@ -87,7 +92,8 @@ export function AssignmentRow({
 						aria-hidden="true"
 						className="inline-flex h-8 shrink-0 items-center rounded-md border border-border bg-card px-3 font-medium text-foreground text-xs shadow-xs"
 					>
-						{assignment.submittedAt ? "Xem kết quả" : "Làm bài"}
+						{testActionLabel(assignment) ??
+							(assignment.submittedAt ? "Xem kết quả" : "Làm bài")}
 					</span>
 				) : null}
 			</div>
@@ -95,23 +101,16 @@ export function AssignmentRow({
 	);
 
 	// Link CHỈ row class_assignment — row từ nguồn chấm giữ render tĩnh
-	// (không href, tránh 404 take). Chưa nộp → take screen; đã nộp → take
-	// screen tự redirect sang summary của attempt.
+	// (không href, tránh 404 take).
 	if (!isInteractive) {
 		return rowContent;
 	}
 	return (
-		<Link
-			to="/learn/quizzes/$assignmentId"
-			params={{ assignmentId: assignment.id }}
-			aria-label={
-				assignment.submittedAt
-					? `Xem lại kết quả: ${assignment.title}`
-					: `Làm bài: ${assignment.title}`
-			}
+		<AssignmentLink
+			entry={assignment}
 			className="block transition-colors hover:bg-muted/50 focus-visible:relative focus-visible:z-10 focus-visible:rounded-xl focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 		>
 			{rowContent}
-		</Link>
+		</AssignmentLink>
 	);
 }

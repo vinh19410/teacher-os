@@ -20,6 +20,7 @@ import {
 } from "@teacher-os/api/contracts";
 import { formatSchedule } from "@teacher-os/api/format-schedule";
 import { communicationOverallScore } from "@teacher-os/api/lib/ielts-band";
+import { normalizeObjectiveScore } from "@teacher-os/api/lib/objective-score";
 import { isSafeMaterialUrl } from "@teacher-os/api/material-contracts";
 import {
 	addDaysISO,
@@ -329,6 +330,8 @@ export async function loadClassAssignmentItems(
 			gradedAt: quizAttempt.gradedAt,
 			attemptStatus: quizAttempt.status,
 			attemptSubmittedAt: quizAttempt.submittedAt,
+			correctCount: quizAttempt.correctCount,
+			totalQuestions: quizAttempt.totalQuestions,
 		})
 		.from(classAssignmentTarget)
 		.innerJoin(
@@ -545,6 +548,13 @@ export async function loadClassAssignmentItems(
 				? communicationOverallScore(Object.values(row.gradeScores))
 				: null;
 
+		// Các danh sách khác không hiện điểm tự chấm nên không mang theo.
+		const objectiveScore =
+			options?.testDeliveryKey !== undefined &&
+			row.attemptStatus === "submitted"
+				? normalizeObjectiveScore(row.correctCount, row.totalQuestions)
+				: null;
+
 		return {
 			id: row.id,
 			title: sanitizeStudentDisplayTitle(row.title, resolvedClassType),
@@ -572,6 +582,7 @@ export async function loadClassAssignmentItems(
 					}
 				: {}),
 			...(row.writingPart !== null ? { hasWriting: true } : {}),
+			...(objectiveScore ? { objectiveScore } : {}),
 			...testDeliveryOf({
 				...row,
 				testTitle:

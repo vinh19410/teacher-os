@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import {
 	type ClassType,
 	classTypeUsesBand,
@@ -6,9 +5,14 @@ import {
 } from "@teacher-os/api/contracts";
 import { buttonVariants } from "@teacher-os/ui/components/button";
 import { useMemo } from "react";
+import {
+	AssignmentLink,
+	testActionLabel,
+} from "@/components/overview/assignment-link";
 import { OverviewEmptyState } from "@/components/overview/empty-state";
 import { Badge } from "@/components/ui/badge";
 import { deriveAssignmentStatus } from "@/lib/assignment-status";
+import { collapseTestDeliveries, testProgressLabel } from "@/lib/test-delivery";
 
 /**
  * Bảng bài tập của lớp theo design v2 (`StudentClass.tsx` → `Table`):
@@ -26,7 +30,7 @@ export function ClassAssignmentTable({
 	nowMs?: number;
 }) {
 	const rows = useMemo(() => {
-		const list = assignments.map((assignment) => ({
+		const list = collapseTestDeliveries(assignments).map((assignment) => ({
 			assignment,
 			derived: deriveAssignmentStatus(assignment, todayISO, nowMs, {
 				hideBandScore: !classTypeUsesBand(assignment.classType ?? classType),
@@ -69,16 +73,23 @@ export function ClassAssignmentTable({
 					{rows.map(({ assignment, derived }) => {
 						const dueCell = derived.dueText.replace(/^Hạn:\s*/, "") || "—";
 						const isSubmitted = Boolean(assignment.submittedAt);
-						const actionLabel = isSubmitted
-							? derived.status === "graded"
-								? "Nhận xét"
-								: "Xem lại"
-							: "Làm ngay";
+						const actionLabel =
+							testActionLabel(assignment) ??
+							(isSubmitted
+								? derived.status === "graded"
+									? "Nhận xét"
+									: "Xem lại"
+								: "Làm ngay");
 
 						return (
 							<tr key={assignment.id}>
 								<td className="font-medium text-foreground">
 									{assignment.title}
+									{assignment.test && (
+										<span className="block font-normal text-muted-foreground text-xs">
+											{testProgressLabel(assignment.test)}
+										</span>
+									)}
 								</td>
 								<td className="whitespace-nowrap text-muted-foreground tabular-nums">
 									{dueCell}
@@ -105,21 +116,15 @@ export function ClassAssignmentTable({
 								</td>
 								<td className="whitespace-nowrap text-right">
 									{assignment.source === "class_assignment" && (
-										<Link
-											to="/learn/quizzes/$assignmentId"
-											params={{ assignmentId: assignment.id }}
-											aria-label={
-												isSubmitted
-													? `Xem lại kết quả: ${assignment.title}`
-													: `Làm bài: ${assignment.title}`
-											}
+										<AssignmentLink
+											entry={assignment}
 											className={buttonVariants({
 												variant: isSubmitted ? "outline" : "default",
 												size: "sm",
 											})}
 										>
 											{actionLabel}
-										</Link>
+										</AssignmentLink>
 									)}
 								</td>
 							</tr>

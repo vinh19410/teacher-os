@@ -4109,6 +4109,13 @@ export const studentAssignmentSchema = z.object({
 	gradeCriteria: z.record(z.string(), z.number()).nullable().optional(),
 	/** Có mặt khi bài là một phần của bộ đề đã giao. */
 	testDelivery: testDeliverySchema.optional(),
+	/** Số câu đúng của phần tự chấm đã nộp; chỉ trang bộ đề trả về. */
+	objectiveScore: z
+		.object({
+			correctCount: z.number().int().min(0),
+			totalQuestions: z.number().int().positive(),
+		})
+		.optional(),
 });
 export type StudentAssignment = z.infer<typeof studentAssignmentSchema>;
 
