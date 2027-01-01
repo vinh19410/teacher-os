@@ -1,8 +1,13 @@
 import { Link } from "@tanstack/react-router";
 import { buttonVariants } from "@teacher-os/ui/components/button";
 import { ArrowRight, Check, Layers, School } from "lucide-react";
+import {
+	AssignmentLink,
+	testActionLabel,
+} from "@/components/overview/assignment-link";
 import { cn } from "@/lib/cn";
 import type { NextTaskHeroData } from "@/lib/student-overview-selectors";
+import { testProgressLabel } from "@/lib/test-delivery";
 
 export interface NextTaskHeroProps {
 	data: NextTaskHeroData;
@@ -64,6 +69,9 @@ export function NextTaskHero({ data, vocabDueCount }: NextTaskHeroProps) {
 		);
 	}
 
+	const detailLabel = primary.assignment.test
+		? testProgressLabel(primary.assignment.test)
+		: primary.skillLabel;
 	const statusFlag =
 		primary.derived.status === "overdue"
 			? { label: "Quá hạn", toneClass: "text-destructive" }
@@ -117,7 +125,7 @@ export function NextTaskHero({ data, vocabDueCount }: NextTaskHeroProps) {
 						{primary.assignment.title}
 					</p>
 
-					{(primary.assignment.className || primary.skillLabel) && (
+					{(primary.assignment.className || detailLabel) && (
 						<div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground text-sm">
 							{primary.assignment.className ? (
 								<span className="inline-flex min-w-0 items-center gap-1.5">
@@ -127,10 +135,10 @@ export function NextTaskHero({ data, vocabDueCount }: NextTaskHeroProps) {
 									</span>
 								</span>
 							) : null}
-							{primary.skillLabel ? (
+							{detailLabel ? (
 								<span className="inline-flex items-center gap-1.5">
 									<Layers aria-hidden="true" className="size-4 shrink-0" />
-									<span>{primary.skillLabel}</span>
+									<span>{detailLabel}</span>
 								</span>
 							) : null}
 						</div>
@@ -149,17 +157,17 @@ export function NextTaskHero({ data, vocabDueCount }: NextTaskHeroProps) {
 				</div>
 
 				<div className="flex flex-wrap items-center gap-3">
-					<Link
-						to="/learn/quizzes/$assignmentId"
-						params={{ assignmentId: primary.assignment.id }}
+					<AssignmentLink
+						entry={primary.assignment}
+						plain
 						className={cn(
 							buttonVariants({ variant: "default", size: "lg" }),
 							"min-h-11 w-full text-base focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 sm:w-auto",
 						)}
 					>
-						<span>Làm bài</span>
+						<span>{testActionLabel(primary.assignment) ?? "Làm bài"}</span>
 						<ArrowRight aria-hidden="true" className="size-4" />
-					</Link>
+					</AssignmentLink>
 					<a
 						href="#assignments"
 						className="inline-flex min-h-9 items-center rounded-md px-1 font-medium text-foreground text-sm underline-offset-4 hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"

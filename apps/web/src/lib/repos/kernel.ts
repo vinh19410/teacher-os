@@ -290,6 +290,20 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 						: {}),
 				},
 			};
+		case "assign-class-test": {
+			const { classId, dueTime, sessionDate, note, targetScope, ...rest } =
+				action.payload;
+			return {
+				path: `/api/classes/${encodeURIComponent(classId)}/assignments/test`,
+				body: {
+					...rest,
+					note: note ?? "",
+					...(dueTime ? { dueTime } : {}),
+					...(sessionDate ? { sessionDate } : {}),
+					...(targetScope ? { targetScope } : {}),
+				},
+			};
+		}
 		case "add-class-assignment-targets":
 			return {
 				path: `/api/classes/${encodeURIComponent(action.classId)}/assignments/${encodeURIComponent(action.assignmentId)}/targets`,
@@ -297,7 +311,7 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 			};
 		case "recall-class-assignment":
 			return {
-				path: `/api/classes/${encodeURIComponent(action.classId)}/assignments/${encodeURIComponent(action.assignmentId)}`,
+				path: `/api/classes/${encodeURIComponent(action.classId)}/assignments/${encodeURIComponent(action.assignmentId)}${action.deliveryKey ? `?delivery=${encodeURIComponent(action.deliveryKey)}` : ""}`,
 				method: "DELETE",
 				body: undefined,
 			};
@@ -966,6 +980,11 @@ export async function parseErrorOptions(
 			if (typeof record.portalLinked === "boolean") {
 				options.portalLinked = record.portalLinked;
 			}
+			if (Array.isArray(record.parts)) {
+				options.parts = record.parts.filter(
+					(label): label is string => typeof label === "string",
+				);
+			}
 			if (Array.isArray(record.conflictingDates)) {
 				options.conflictingDates = record.conflictingDates.filter(
 					(item): item is string => typeof item === "string",
@@ -1468,6 +1487,11 @@ export interface KernelCommandBusDeps {
 		patch: KernelWritePatch,
 	): boolean | Promise<boolean>;
 	/**
+	 * `true` once a write may have landed that the cached snapshot does not show,
+	 * `false` again when a full reload succeeded. A patch is no full reload.
+	 */
+	onSnapshotOutdated?(outdated: boolean): void;
+	/**
 	 * A typed `401` reached the bus — the session died mid-flight. Retrying
 	 * cannot help; the host must re-authenticate (sign out + login redirect).
 	 */
@@ -1543,7 +1567,23 @@ export function createKernelCommandBus(
 		return result;
 	}
 
+	async function reload(action?: KernelAction): Promise<void> {
+		await deps.refetch(action);
+		deps.onSnapshotOutdated?.(false);
+	}
+
 	async function runOne(
+		action: KernelAction,
+		options?: KernelCommandRunOptions,
+	): Promise<KernelCommandResult> {
+		const result = await writeAndReload(action, options);
+		if (result.kind === "committed" || result.kind === "outcome-unknown") {
+			deps.onSnapshotOutdated?.(true);
+		}
+		return result;
+	}
+
+	async function writeAndReload(
 		action: KernelAction,
 		options?: KernelCommandRunOptions,
 	): Promise<KernelCommandResult> {
@@ -1624,7 +1664,7 @@ export function createKernelCommandBus(
 		}
 		for (let attempt = 1; attempt <= REFRESH_ATTEMPTS; attempt++) {
 			try {
-				await deps.refetch(action);
+				await reload(action);
 				return { kind: "refreshed", ...payload };
 			} catch (error) {
 				if (isHttpError(error) && error.status === 401) {
@@ -1655,7 +1695,7 @@ export function createKernelCommandBus(
 		refresh() {
 			return enqueue(async () => {
 				try {
-					await deps.refetch();
+					await reload();
 					return true;
 				} catch (error) {
 					// A dead session cannot reconcile either — route it to

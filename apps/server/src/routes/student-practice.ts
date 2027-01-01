@@ -1,4 +1,5 @@
 import {
+	ASSIGNMENT_SKILLS,
 	type AssignmentQuestion,
 	PRACTICE_CATALOG_PAGE_SIZE,
 	PRACTICE_FILTER_MAX_LENGTH,
@@ -214,12 +215,13 @@ function buildPracticeFacets(
 }
 
 /**
- * Bộ đề học viên được tự luyện: đã soạn xong, thuộc kho chung của trung tâm và
- * không chứa đề thi đang giữ kín với chính học viên này.
+ * Bộ đề học viên được tự luyện: đã soạn xong, cùng một kỹ năng, thuộc kho chung
+ * của trung tâm và không chứa đề thi đang giữ kín với chính học viên này.
  */
 function openPracticeTestConditions(orgId: string, studentId: string): SQL[] {
 	return [
 		eq(assignmentTest.status, "ready"),
+		inArray(assignmentTest.skill, ASSIGNMENT_SKILLS),
 		isSharedTestSql(orgId, assignmentTest.id),
 		sql`not exists (
 			select 1 from ${classAssignmentTarget}

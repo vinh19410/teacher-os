@@ -59,6 +59,8 @@ import {
 	assignmentDeadlineUpdatedEvents,
 	assignmentPublishedEvents,
 	assignmentsBulkPublishedEvents,
+	testDeadlineUpdatedEvents,
+	testPublishedEvents,
 } from "../notifications/templates";
 import { findClassCurriculum } from "../syllabus-curriculum";
 import {
@@ -69,6 +71,7 @@ import {
 	isExamKind,
 	isExamLocked,
 } from "./exam-release";
+import { wholeDeliveryIdsSql } from "./test-delivery";
 
 export const CLASS_ASSIGNMENT_LIMIT_PER_CLASS = 200;
 export const CLASS_ASSIGNMENT_MAX_STUDENTS = 100;
@@ -100,6 +103,10 @@ export const CLASS_ASSIGNMENT_SERVICE_CODES = {
 	ASSIGNMENT_NOT_FOUND: CLASS_ASSIGNMENT_ERROR_CODES.NOT_FOUND,
 	ASSIGNMENT_HAS_SUBMISSIONS: CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS,
 	DUE_BEFORE_RELEASE: CLASS_ASSIGNMENT_ERROR_CODES.DUE_BEFORE_RELEASE,
+	TEST_NOT_FOUND: CLASS_ASSIGNMENT_ERROR_CODES.TEST_NOT_FOUND,
+	TEST_EMPTY: CLASS_ASSIGNMENT_ERROR_CODES.TEST_EMPTY,
+	TEST_DELIVERY_CONFLICT: CLASS_ASSIGNMENT_ERROR_CODES.TEST_DELIVERY_CONFLICT,
+	ASSIGNMENT_IN_TEST: CLASS_ASSIGNMENT_ERROR_CODES.ASSIGNMENT_IN_TEST,
 } as const;
 
 export type ClassAssignmentAssignabilityStatus =
@@ -252,6 +259,8 @@ export interface CreateClassAssignmentsBulkInput {
 	sessionDate: string | null;
 	studentIds: string[];
 	targetScope?: ClassAssignmentTargetScope;
+	/** Các đề là các phần, đúng thứ tự, của một bộ đề. */
+	delivery?: { key: string; title: string };
 }
 
 export interface CreateClassAssignmentsBulkResult {
@@ -1201,6 +1210,57 @@ function buildTargetInsertStatements(
 	return statements;
 }
 
+/**
+ * Giao mọi bài trong `assignmentIds` cho các học viên đã cho, bằng một câu lệnh.
+ * Học viên đang học đã có một phần của bộ đề cũng nhận nốt phần còn thiếu, nên các
+ * phần không lệch người nhận. Trả về học viên của các dòng vừa thêm.
+ */
+export function addWholeDeliveryTargets(
+	db: Db,
+	orgId: string,
+	assignmentIds: SQL,
+	studentIds: readonly string[],
+) {
+	return db
+		.insert(classAssignmentTarget)
+		.select(
+			sql`SELECT 'cat_ca_' || ca_n.id || '_' || people.student_id, ${orgId}, ca_n.id, people.student_id, NULL
+				FROM ${classAssignment} ca_n
+				JOIN (
+					SELECT value AS student_id FROM json_each(${JSON.stringify(studentIds)})
+					UNION
+					SELECT cat_n.student_id FROM ${classAssignmentTarget} cat_n
+					JOIN ${classAssignment} ca_h ON ca_h.id = cat_n.assignment_id
+					JOIN ${enrollment} e_n ON e_n.org_id = ca_h.org_id
+						AND e_n.class_id = ca_h.class_id
+						AND e_n.student_id = cat_n.student_id
+						AND e_n.status = 'active'
+					WHERE cat_n.assignment_id IN ${assignmentIds}
+				) people
+				WHERE ca_n.id IN ${assignmentIds}`,
+		)
+		.onConflictDoNothing()
+		.returning({ studentId: classAssignmentTarget.studentId });
+}
+
+async function isDeliveryKeyUsed(
+	db: Db,
+	orgId: string,
+	deliveryKey: string,
+): Promise<boolean> {
+	const [row] = await db
+		.select({ id: classAssignment.id })
+		.from(classAssignment)
+		.where(
+			and(
+				eq(classAssignment.orgId, orgId),
+				eq(classAssignment.testDeliveryKey, deliveryKey),
+			),
+		)
+		.limit(1);
+	return row !== undefined;
+}
+
 export interface ValidatedAssignmentDeadline {
 	todayVN: string;
 	effectiveDueTime: string;
@@ -1855,6 +1915,10 @@ export async function createClassAssignment(
  * có học viên nào nộp bài. Chạy toàn bộ xoá bản nháp/target/thông báo/lượt giao
  * trong 1 `db.batch` gắn `canRecallGuard` để chống TOCTOU nếu học viên vừa nộp
  * song song; dọn Speaking media trên R2 qua `runInBackground` nếu có.
+ *
+ * Bài là một phần của bộ đề thì cả bộ được thu hồi hoặc không phần nào. Người gọi
+ * phải gửi đúng khóa giao: màn hình cũ chưa biết bộ đề mà thu hồi một phần sẽ
+ * nhận lỗi thay vì xóa luôn các phần khác.
  */
 export async function recallClassAssignment(
 	db: Db,
@@ -1864,8 +1928,46 @@ export async function recallClassAssignment(
 	deps?: {
 		getMediaStore?: () => MediaStore | undefined;
 		runInBackground?: (promise: Promise<unknown>) => void;
+		deliveryKey?: string;
 	},
 ): Promise<ClassAssignmentServiceResult<ClassAssignmentRecallResponse>> {
+	const [known] = await db
+		.select({ testDeliveryKey: classAssignment.testDeliveryKey })
+		.from(classAssignment)
+		.where(
+			and(
+				eq(classAssignment.id, assignmentId),
+				eq(classAssignment.classId, classId),
+				eq(classAssignment.orgId, orgId),
+				isNull(classAssignment.classStudyPackId),
+			),
+		)
+		.limit(1);
+	if (known && known.testDeliveryKey !== (deps?.deliveryKey ?? null)) {
+		return {
+			ok: false,
+			status: 409,
+			error: "assignment is part of a test",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.ASSIGNMENT_IN_TEST,
+		};
+	}
+	const recalledIds = wholeDeliveryIdsSql(orgId, classId, [assignmentId]);
+	const aboutRecalled = known?.testDeliveryKey
+		? or(
+				and(
+					eq(notificationRecord.refType, "class_assignment"),
+					sql`${notificationRecord.refId} IN ${recalledIds}`,
+				),
+				and(
+					eq(notificationRecord.refType, "class_test_delivery"),
+					eq(notificationRecord.refId, known.testDeliveryKey),
+				),
+			)
+		: and(
+				eq(notificationRecord.refType, "class_assignment"),
+				eq(notificationRecord.refId, assignmentId),
+			);
+
 	const canRecallGuard = sql`(
 		EXISTS (
 			SELECT 1 FROM ${classAssignment} ca_g
@@ -1877,14 +1979,14 @@ export async function recallClassAssignment(
 		AND NOT EXISTS (
 			SELECT 1 FROM ${classAssignmentTarget} cat_g
 			WHERE cat_g.org_id = ${orgId}
-				AND cat_g.assignment_id = ${assignmentId}
+				AND cat_g.assignment_id IN ${recalledIds}
 				AND cat_g.submitted_at IS NOT NULL
 				AND cat_g.student_id NOT LIKE 'demo-student:%'
 		)
 		AND NOT EXISTS (
 			SELECT 1 FROM ${quizAttempt} qa_g
 			WHERE qa_g.org_id = ${orgId}
-				AND qa_g.assignment_id = ${assignmentId}
+				AND qa_g.assignment_id IN ${recalledIds}
 				AND qa_g.mode = 'assignment'
 				AND qa_g.status = 'submitted'
 				AND qa_g.student_id NOT LIKE 'demo-student:%'
@@ -1897,7 +1999,7 @@ export async function recallClassAssignment(
 		.where(
 			and(
 				eq(quizAttempt.orgId, orgId),
-				eq(quizAttempt.assignmentId, assignmentId),
+				sql`${quizAttempt.assignmentId} IN ${recalledIds}`,
 				eq(quizAttempt.mode, "assignment"),
 			),
 		);
@@ -1946,7 +2048,7 @@ export async function recallClassAssignment(
 			.where(
 				and(
 					eq(quizAttempt.orgId, orgId),
-					eq(quizAttempt.assignmentId, assignmentId),
+					sql`${quizAttempt.assignmentId} IN ${recalledIds}`,
 					eq(quizAttempt.mode, "assignment"),
 					canRecallGuard,
 				),
@@ -1962,7 +2064,7 @@ export async function recallClassAssignment(
 			.where(
 				and(
 					eq(classAssignmentTarget.orgId, orgId),
-					eq(classAssignmentTarget.assignmentId, assignmentId),
+					sql`${classAssignmentTarget.assignmentId} IN ${recalledIds}`,
 					canRecallGuard,
 				),
 			),
@@ -1975,8 +2077,7 @@ export async function recallClassAssignment(
 						"assignment_published",
 						"assignment_deadline_updated",
 					]),
-					eq(notificationRecord.refType, "class_assignment"),
-					eq(notificationRecord.refId, assignmentId),
+					aboutRecalled,
 					or(
 						inArray(notificationRecord.status, ["queued", "failed"]),
 						sql`instr(',' || ${notificationRecord.channels} || ',', ',email,') = 0`,
@@ -1994,8 +2095,7 @@ export async function recallClassAssignment(
 						"assignment_published",
 						"assignment_deadline_updated",
 					]),
-					eq(notificationRecord.refType, "class_assignment"),
-					eq(notificationRecord.refId, assignmentId),
+					aboutRecalled,
 					inArray(notificationRecord.status, ["sent", "read"]),
 					sql`instr(',' || ${notificationRecord.channels} || ',', ',in_app,') > 0`,
 					sql`instr(',' || ${notificationRecord.channels} || ',', ',email,') > 0`,
@@ -2004,15 +2104,7 @@ export async function recallClassAssignment(
 			),
 		db
 			.delete(classAssignment)
-			.where(
-				and(
-					eq(classAssignment.id, assignmentId),
-					eq(classAssignment.classId, classId),
-					eq(classAssignment.orgId, orgId),
-					isNull(classAssignment.classStudyPackId),
-					canRecallGuard,
-				),
-			)
+			.where(and(sql`${classAssignment.id} IN ${recalledIds}`, canRecallGuard))
 			.returning({ id: classAssignment.id }),
 	]);
 
@@ -2132,6 +2224,8 @@ export interface UpdateClassAssignmentDeadlineDeps {
  * Điều chỉnh hạn nộp (`due` & `dueAt`) cho lượt giao bài tập thường (`class_study_pack_id IS NULL`).
  * Chỉ cập nhật đúng 2 cột `due` & `due_at` trên `class_assignment`, bảo toàn 100%
  * target, attempt (kể cả `in_progress` / đã chấm), annotation, draft và file R2.
+ * Bài là một phần của bộ đề thì mọi phần cùng nhận hạn mới và học viên còn ít nhất
+ * một phần chưa nộp nhận một thông báo cho cả bộ.
  */
 export async function updateClassAssignmentDeadline(
 	db: Db,
@@ -2152,9 +2246,11 @@ export async function updateClassAssignmentDeadline(
 
 	const { dueAtMs, dueAtDate } = validated.data;
 
+	const groupIds = wholeDeliveryIdsSql(orgId, classId, [assignmentId]);
+
 	// 1. Pre-read có lọc orgId + classId + classStudyPackId IS NULL.
 	//    KHÔNG lọc classTable.status = 'active' để cho phép gia hạn ở cả lớp active & paused (BR-04).
-	const [existing] = await db
+	const group = await db
 		.select({
 			id: classAssignment.id,
 			classId: classAssignment.classId,
@@ -2163,17 +2259,12 @@ export async function updateClassAssignmentDeadline(
 			dueAt: classAssignment.dueAt,
 			sessionDate: classAssignment.sessionDate,
 			availableAt: classAssignment.availableAt,
+			testDeliveryKey: classAssignment.testDeliveryKey,
+			testTitle: classAssignment.testTitle,
 		})
 		.from(classAssignment)
-		.where(
-			and(
-				eq(classAssignment.id, assignmentId),
-				eq(classAssignment.classId, classId),
-				eq(classAssignment.orgId, orgId),
-				isNull(classAssignment.classStudyPackId),
-			),
-		)
-		.limit(1);
+		.where(sql`${classAssignment.id} IN ${groupIds}`);
+	const existing = group.find((row) => row.id === assignmentId);
 
 	if (!existing) {
 		return {
@@ -2189,22 +2280,22 @@ export async function updateClassAssignmentDeadline(
 	)?.opensAt;
 	if (opensAt && dueAtMs <= Date.parse(opensAt)) return dueBeforeRelease();
 
-	const previousDue = existing.due;
-	const previousDueAt = existing.dueAt ? existing.dueAt.toISOString() : null;
+	const needsMove = (row: (typeof group)[number]) =>
+		row.due !== input.due || row.dueAt?.getTime() !== dueAtMs;
+	// Các phần đã lệch hạn nhau thì hạn cũ là của phần thật sự đổi.
+	const moved = needsMove(existing) ? existing : group.find(needsMove);
+	const previousDue = (moved ?? existing).due;
+	const previousDueAt = (moved ?? existing).dueAt?.toISOString() ?? null;
 
 	// 2. Idempotent No-op (chỉ tính no-op khi bản ghi đã có dueAt khác null).
-	if (
-		existing.due === input.due &&
-		existing.dueAt !== null &&
-		existing.dueAt.getTime() === dueAtMs
-	) {
+	if (!moved) {
 		return {
 			ok: true,
 			data: {
 				id: existing.id,
 				classId: existing.classId,
 				due: existing.due,
-				dueAt: existing.dueAt.toISOString(),
+				dueAt: dueAtDate.toISOString(),
 				previousDue,
 				previousDueAt,
 				changed: false,
@@ -2214,20 +2305,13 @@ export async function updateClassAssignmentDeadline(
 	}
 
 	// 3. Atomic single-statement UPDATE (chỉ chạm 2 cột due & due_at, giữ nguyên 100% targets/attempts/media).
-	const [updated] = await db
+	const updatedRows = await db
 		.update(classAssignment)
 		.set({
 			due: input.due,
 			dueAt: dueAtDate,
 		})
-		.where(
-			and(
-				eq(classAssignment.id, assignmentId),
-				eq(classAssignment.classId, classId),
-				eq(classAssignment.orgId, orgId),
-				isNull(classAssignment.classStudyPackId),
-			),
-		)
+		.where(sql`${classAssignment.id} IN ${groupIds}`)
 		.returning({
 			id: classAssignment.id,
 			classId: classAssignment.classId,
@@ -2236,6 +2320,7 @@ export async function updateClassAssignmentDeadline(
 			dueAt: classAssignment.dueAt,
 			availableAt: classAssignment.availableAt,
 		});
+	const updated = updatedRows.find((row) => row.id === assignmentId);
 
 	// Phòng thủ race condition nếu bài vừa bị recallClassAssignment xóa giữa Pre-read và UPDATE.
 	if (!updated) {
@@ -2272,13 +2357,13 @@ export async function updateClassAssignmentDeadline(
 				.where(
 					and(
 						eq(classAssignmentTarget.orgId, orgId),
-						eq(classAssignmentTarget.assignmentId, assignmentId),
+						sql`${classAssignmentTarget.assignmentId} IN ${groupIds}`,
 						isNull(classAssignmentTarget.submittedAt),
 						notLike(classAssignmentTarget.studentId, "demo-student:%"),
 						sql`NOT EXISTS (
 							SELECT 1 FROM ${quizAttempt}
 							WHERE ${quizAttempt.orgId} = ${orgId}
-								AND ${quizAttempt.assignmentId} = ${assignmentId}
+								AND ${quizAttempt.assignmentId} = ${classAssignmentTarget.assignmentId}
 								AND ${quizAttempt.studentId} = ${classAssignmentTarget.studentId}
 								AND ${quizAttempt.mode} = 'assignment'
 								AND ${quizAttempt.status} = 'submitted'
@@ -2290,19 +2375,28 @@ export async function updateClassAssignmentDeadline(
 				...new Set(unsubmittedRows.map((r) => r.studentId)),
 			];
 			if (recipientIds.length > 0) {
+				const change = {
+					previousDue,
+					previousDueAt,
+					due: updated.due,
+					dueAt: newDueAtIso,
+					editedAtMs: now.getTime(),
+					studentIds: recipientIds,
+				};
 				const enqueued = await emitNotifications(
 					deps.getNotificationDeps(),
 					orgId,
-					assignmentDeadlineUpdatedEvents({
-						classAssignmentId: updated.id,
-						title: updated.title,
-						previousDue,
-						previousDueAt,
-						due: updated.due,
-						dueAt: newDueAtIso,
-						editedAtMs: now.getTime(),
-						studentIds: recipientIds,
-					}),
+					existing.testDeliveryKey === null
+						? assignmentDeadlineUpdatedEvents({
+								...change,
+								classAssignmentId: updated.id,
+								title: updated.title,
+							})
+						: testDeadlineUpdatedEvents({
+								...change,
+								deliveryKey: existing.testDeliveryKey,
+								title: existing.testTitle ?? "",
+							}),
 				);
 				notifiedStudentCount = enqueued.createdIds.length;
 			}
@@ -2334,6 +2428,9 @@ export async function updateClassAssignmentDeadline(
  * Kiểm tra điều kiện all-or-nothing trước khi ghi, đóng gói toàn bộ `K` lệnh
  * `class_assignment` trong Batch #1 an toàn D1 (`<= 50` stmts/batch, `<= 100`
  * binds/stmt), chạy dọn bù khi Batch #2+ lỗi, và phát 1 thông báo gộp/học viên.
+ *
+ * Có `delivery` thì các đề là các phần của một bộ đề: mọi câu ghi nằm trong đúng
+ * một batch, và khóa giao đã dùng thì không ghi gì.
  */
 export async function createClassAssignmentsBulk(
 	db: Db,
@@ -2365,6 +2462,7 @@ export async function createClassAssignmentsBulk(
 		};
 	}
 
+	const { delivery } = input;
 	const now = deps.now ? deps.now() : new Date();
 	const contextResult = await validateAssignmentTargetContext(
 		db,
@@ -2490,6 +2588,11 @@ export async function createClassAssignmentsBulk(
 					buildSessionAssignableSqlGuard(orgId, classId, validSessionDate),
 				);
 			}
+			if (index === 0 && delivery) {
+				guards.push(
+					sql`NOT EXISTS (SELECT 1 FROM ${classAssignment} ca_sent WHERE ca_sent.org_id = ${orgId} AND ca_sent.test_delivery_key = ${delivery.key})`,
+				);
+			}
 			// Sequential SQL guard within Batch #1: at statement `index`, `index`
 			// rows have been inserted, so remaining headroom must cover `K - index`.
 			guards.push(
@@ -2512,22 +2615,37 @@ export async function createClassAssignmentsBulk(
 				sessionDate: validSessionDate,
 				targetScope: resolvedTargetScope,
 				availableAt: lock ? EXAM_LOCKED_UNTIL : null,
+				...(delivery
+					? {
+							testDeliveryKey: delivery.key,
+							testTitle: delivery.title,
+							testPosition: index,
+						}
+					: {}),
 				createdAt: new Date(baseMs - index),
 			});
 		},
 	);
 
-	const targetPairs: Array<{ assignmentId: string; studentId: string }> = [];
-	for (const assignmentId of assignmentIds) {
-		for (const studentId of effectiveStudentIds) {
-			targetPairs.push({ assignmentId, studentId });
-		}
-	}
-	const targetInsertStatements = buildTargetInsertStatements(
-		db,
-		orgId,
-		targetPairs,
-	);
+	const targetInsertStatements = delivery
+		? [
+				addWholeDeliveryTargets(
+					db,
+					orgId,
+					wholeDeliveryIdsSql(orgId, classId, assignmentIds),
+					effectiveStudentIds,
+				),
+			]
+		: buildTargetInsertStatements(
+				db,
+				orgId,
+				assignmentIds.flatMap((assignmentId) =>
+					effectiveStudentIds.map((studentId) => ({
+						assignmentId,
+						studentId,
+					})),
+				),
+			);
 	const allStatements: BatchItem<"sqlite">[] = [
 		...assignmentInsertStatements,
 		...targetInsertStatements,
@@ -2543,6 +2661,14 @@ export async function createClassAssignmentsBulk(
 			}
 		} catch (err) {
 			if (isConstraintError(err)) {
+				if (delivery && (await isDeliveryKeyUsed(db, orgId, delivery.key))) {
+					return {
+						ok: false,
+						status: 409,
+						error: "delivery key already used",
+						code: CLASS_ASSIGNMENT_SERVICE_CODES.TEST_DELIVERY_CONFLICT,
+					};
+				}
 				const [capRowAfter] = await db
 					.select({ count: sql<number>`count(*)` })
 					.from(classAssignment)
@@ -2664,12 +2790,21 @@ export async function createClassAssignmentsBulk(
 
 	let catchUpStudentIds: string[] = [];
 	if (resolvedTargetScope === "class") {
-		const catchUpRows = await db.all<{ student_id: string }>(
-			sql`INSERT OR IGNORE INTO ${classAssignmentTarget} (id, org_id, assignment_id, student_id, submitted_at) SELECT 'cat_ca_' || ${classAssignment.id} || '_' || ${enrollment.studentId}, ${orgId}, ${classAssignment.id}, ${enrollment.studentId}, NULL FROM ${classAssignment} INNER JOIN ${enrollment} ON ${enrollment.orgId} = ${classAssignment.orgId} AND ${enrollment.classId} = ${classAssignment.classId} WHERE ${classAssignment.orgId} = ${orgId} AND ${inArray(classAssignment.id, assignmentIds)} AND ${enrollment.status} = 'active' AND ${enrollment.studentId} NOT LIKE 'demo-student:%' RETURNING student_id`,
-		);
-		catchUpStudentIds = catchUpRows
-			.map((row) => row.student_id)
-			.filter((id): id is string => typeof id === "string");
+		// Bài đã ghi xong: lỗi ở bước bù này không được làm mất thông báo, và báo
+		// lỗi thì giáo viên sẽ giao lại lần nữa.
+		try {
+			const catchUpRows = await db.all<{ student_id: string }>(
+				sql`INSERT OR IGNORE INTO ${classAssignmentTarget} (id, org_id, assignment_id, student_id, submitted_at) SELECT 'cat_ca_' || ${classAssignment.id} || '_' || ${enrollment.studentId}, ${orgId}, ${classAssignment.id}, ${enrollment.studentId}, NULL FROM ${classAssignment} INNER JOIN ${enrollment} ON ${enrollment.orgId} = ${classAssignment.orgId} AND ${enrollment.classId} = ${classAssignment.classId} WHERE ${classAssignment.orgId} = ${orgId} AND ${inArray(classAssignment.id, assignmentIds)} AND ${enrollment.status} = 'active' AND ${enrollment.studentId} NOT LIKE 'demo-student:%' RETURNING student_id`,
+			);
+			catchUpStudentIds = catchUpRows
+				.map((row) => row.student_id)
+				.filter((id): id is string => typeof id === "string");
+		} catch (error) {
+			console.error(
+				"[createClassAssignmentsBulk] catch-up for new students failed",
+				error,
+			);
+		}
 	}
 
 	const notifiedStudentIds = [
@@ -2681,20 +2816,29 @@ export async function createClassAssignmentsBulk(
 		(await emitNotifications(
 			notifDeps,
 			orgId,
-			assignmentsBulkPublishedEvents({
-				batchId: crypto.randomUUID(),
-				classId: cls.id,
-				className: cls.name,
-				sessionDate: validSessionDate,
-				items: orderedPrompts.map((prompt, index) => ({
-					id: assignmentIds[index] as string,
-					title: prompt.title,
-				})),
-				due: input.due,
-				dueAt: dueAtDate.toISOString(),
-				studentIds: notifiedStudentIds,
-				studentOrigin: notifDeps.studentOrigin,
-			}),
+			delivery
+				? testPublishedEvents({
+						deliveryKey: delivery.key,
+						title: delivery.title,
+						partCount: promptCount,
+						due: input.due,
+						dueAt: dueAtDate.toISOString(),
+						studentIds: notifiedStudentIds,
+					})
+				: assignmentsBulkPublishedEvents({
+						batchId: crypto.randomUUID(),
+						classId: cls.id,
+						className: cls.name,
+						sessionDate: validSessionDate,
+						items: orderedPrompts.map((prompt, index) => ({
+							id: assignmentIds[index] as string,
+							title: prompt.title,
+						})),
+						due: input.due,
+						dueAt: dueAtDate.toISOString(),
+						studentIds: notifiedStudentIds,
+						studentOrigin: notifDeps.studentOrigin,
+					}),
 		));
 
 	return {

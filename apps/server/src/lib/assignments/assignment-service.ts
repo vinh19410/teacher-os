@@ -4,6 +4,8 @@ import {
 	ASSIGNMENT_PART_TYPES,
 	ASSIGNMENT_PROMPT_ERROR_CODES,
 	ASSIGNMENT_TEST_ERROR_CODES,
+	ASSIGNMENT_TEST_OTHER_SKILL,
+	ASSIGNMENT_TEST_OTHER_SLOTS,
 	ASSIGNMENT_TEST_PRESETS,
 	type AssignmentPromptCreate,
 	type AssignmentPromptUpdate,
@@ -1802,6 +1804,12 @@ export async function getAssignmentPromptDetail(
 	};
 }
 
+const duplicatePrompt: AssignmentServiceFailure = {
+	ok: false,
+	status: 400,
+	error: "duplicate prompt in test",
+};
+
 async function validateTestPartsForSkill(
 	db: Db,
 	orgId: string,
@@ -1809,19 +1817,24 @@ async function validateTestPartsForSkill(
 	parts: AssignmentTestPartsSet,
 ): Promise<
 	AssignmentServiceResult<{
-		preset: { slots: { part: string; label: string }[] };
+		/** Vị trí của một phần; bộ tự do xếp theo thứ tự đã gửi. */
+		positionOf: (part: string, index: number) => number;
 	}>
 > {
-	const preset = ASSIGNMENT_TEST_PRESETS[skill as AssignmentSkill];
-	if (!preset) {
+	const free = skill === ASSIGNMENT_TEST_OTHER_SKILL;
+	const slots = free
+		? ASSIGNMENT_TEST_OTHER_SLOTS
+		: ASSIGNMENT_TEST_PRESETS[skill as AssignmentSkill]?.slots.map(
+				(slot) => slot.part,
+			);
+	if (!slots) {
 		return { ok: false, status: 400, error: "invalid test skill" };
 	}
-	for (const item of parts) {
-		if (!preset.slots.some((slot) => slot.part === item.part)) {
-			return { ok: false, status: 400, error: "invalid part slot for skill" };
-		}
+	if (parts.some((item) => !slots.includes(item.part))) {
+		return { ok: false, status: 400, error: "invalid part slot for skill" };
 	}
 	const promptIds = [...new Set(parts.map((item) => item.promptId))];
+	if (promptIds.length < parts.length) return duplicatePrompt;
 	const promptRows = promptIds.length
 		? await db
 				.select({
@@ -1842,6 +1855,7 @@ async function validateTestPartsForSkill(
 	for (const item of parts) {
 		const prompt = promptsById.get(item.promptId);
 		if (!prompt) return { ok: false, status: 400, error: "prompt not found" };
+		if (free) continue;
 		if (prompt.skill !== skill) {
 			return { ok: false, status: 400, error: "prompt skill mismatch" };
 		}
@@ -1856,7 +1870,12 @@ async function validateTestPartsForSkill(
 			};
 		}
 	}
-	return { ok: true, data: { preset } };
+	return {
+		ok: true,
+		data: {
+			positionOf: (part, index) => (free ? index : slots.indexOf(part)),
+		},
+	};
 }
 
 export async function createAssignmentTest(
@@ -1886,7 +1905,7 @@ export async function createAssignmentTest(
 				return privatePromptsFailure(privatePrompts);
 			}
 		}
-		const { preset } = check.data;
+		const { positionOf } = check.data;
 		const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
 			db.insert(assignmentTest).values({
 				id: testId,
@@ -1899,13 +1918,13 @@ export async function createAssignmentTest(
 				testGroup: data.testGroup ?? null,
 				status: "draft",
 			}),
-			...initialParts.map((item) =>
+			...initialParts.map((item, index) =>
 				db.insert(assignmentTestPart).values({
 					id: crypto.randomUUID(),
 					testId,
 					promptId: item.promptId,
 					part: item.part,
-					position: preset.slots.findIndex((slot) => slot.part === item.part),
+					position: positionOf(item.part, index),
 					qStartOverride: item.qStartOverride ?? null,
 				}),
 			),
@@ -1952,14 +1971,24 @@ export async function updateAssignmentTest(
 	if (data.skill !== undefined && data.skill !== row.skill) {
 		return { ok: false, status: 400, error: "skill is immutable" };
 	}
+	// `ready` mở bộ đề cho học viên tự luyện, nơi cả bộ phải cùng một kỹ năng.
+	if (row.skill === ASSIGNMENT_TEST_OTHER_SKILL && data.status === "ready") {
+		return {
+			ok: false,
+			status: 400,
+			error: "mixed-skill tests cannot be opened for practice",
+		};
+	}
 
 	const updates: Partial<typeof assignmentTest.$inferInsert> = {};
 	if (data.title !== undefined) updates.title = data.title;
-	if (data.description !== undefined) updates.description = data.description;
+	if (data.description !== undefined)
+		updates.description = data.description || null;
 	if (data.timeLimitSeconds !== undefined)
 		updates.timeLimitSeconds = data.timeLimitSeconds;
-	if (data.collection !== undefined) updates.collection = data.collection;
-	if (data.testGroup !== undefined) updates.testGroup = data.testGroup;
+	if (data.collection !== undefined)
+		updates.collection = data.collection || null;
+	if (data.testGroup !== undefined) updates.testGroup = data.testGroup || null;
 	if (data.status !== undefined) updates.status = data.status;
 
 	if (Object.keys(updates).length === 0) {
@@ -2019,7 +2048,7 @@ export async function setAssignmentTestParts(
 
 	const check = await validateTestPartsForSkill(db, orgId, test.skill, parts);
 	if (!check.ok) return check;
-	const { preset } = check.data;
+	const { positionOf } = check.data;
 
 	const existingParts = await db
 		.select({
@@ -2028,7 +2057,8 @@ export async function setAssignmentTestParts(
 			qStartOverride: assignmentTestPart.qStartOverride,
 		})
 		.from(assignmentTestPart)
-		.where(eq(assignmentTestPart.testId, testId));
+		.where(eq(assignmentTestPart.testId, testId))
+		.orderBy(asc(assignmentTestPart.position));
 
 	const existingMap = new Map(
 		existingParts.map((p) => [
@@ -2043,7 +2073,10 @@ export async function setAssignmentTestParts(
 		]),
 	);
 
-	let partsChanged = existingMap.size !== incomingMap.size;
+	let partsChanged =
+		existingMap.size !== incomingMap.size ||
+		(test.skill === ASSIGNMENT_TEST_OTHER_SKILL &&
+			existingParts.some(({ part }, index) => parts[index]?.part !== part));
 	if (!partsChanged) {
 		for (const [part, incoming] of incomingMap) {
 			const existing = existingMap.get(part);
@@ -2099,11 +2132,11 @@ export async function setAssignmentTestParts(
 					json_extract(item.value, '$.position'),
 					json_extract(item.value, '$.qStartOverride')
 				FROM json_each(${JSON.stringify(
-					parts.map((item) => ({
+					parts.map((item, index) => ({
 						id: crypto.randomUUID(),
 						promptId: item.promptId,
 						part: item.part,
-						position: preset.slots.findIndex((slot) => slot.part === item.part),
+						position: positionOf(item.part, index),
 						qStartOverride: item.qStartOverride ?? null,
 					})),
 				)}) item
@@ -2209,7 +2242,10 @@ export async function listAssignmentTests(
 			testGroup: row.testGroup ?? null,
 			status: row.status,
 			partCount: slotsFilled.length,
-			slotsTotal: preset?.slots.length ?? 0,
+			slotsTotal:
+				row.skill === ASSIGNMENT_TEST_OTHER_SKILL
+					? slotsFilled.length
+					: (preset?.slots.length ?? 0),
 			slotsFilled,
 		};
 	});

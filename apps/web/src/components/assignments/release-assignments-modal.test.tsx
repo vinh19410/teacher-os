@@ -172,4 +172,32 @@ describe("ReleaseAssignmentsModal", () => {
 		expect(screen.queryByTestId("release-confirm-btn")).toBeNull();
 		expect(onClose).not.toHaveBeenCalled();
 	});
+
+	it("offers a test as one paper and opens all of its parts", async () => {
+		const part = (position: number) =>
+			paper(`k${position}`, {
+				testDelivery: { key: "k", title: "Đề tổng hợp", position },
+			});
+		mocks.dispatch.mockResolvedValue({
+			kind: "refreshed",
+			releasedIds: ["k0", "k1", "a"],
+			notifiedStudentCount: 1,
+		});
+		open(part(1), [part(0), paper("a")]);
+		expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+		expect(screen.getByRole("dialog").textContent).toContain(
+			"Cả 2 phần cùng mở",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Mở 2 bài" }));
+		await waitFor(() =>
+			expect(mocks.toastSuccess).toHaveBeenCalledWith(
+				"Đã mở 2 bài và gửi thông báo cho 1 học viên.",
+			),
+		);
+		expect(mocks.dispatch).toHaveBeenCalledWith({
+			type: "release-class-assignments",
+			classId: "cl-1",
+			assignmentIds: ["k0", "a"],
+		});
+	});
 });

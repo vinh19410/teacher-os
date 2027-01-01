@@ -25,6 +25,8 @@ export interface HttpErrorOptions {
 	existingStudentName?: string;
 	portalLinked?: boolean;
 	conflictingDates?: string[];
+	/** Nhãn các phần của bộ đề khiến máy chủ từ chối giao. */
+	parts?: string[];
 	otherManualDates?: string[];
 	manualSessionCount?: number;
 	overwriteHash?: string;
@@ -46,6 +48,7 @@ export class HttpError extends Error {
 	readonly existingStudentName?: string;
 	readonly portalLinked?: boolean;
 	readonly conflictingDates?: string[];
+	readonly parts?: string[];
 	readonly otherManualDates?: string[];
 	readonly manualSessionCount?: number;
 	readonly overwriteHash?: string;
@@ -68,6 +71,7 @@ export class HttpError extends Error {
 		this.existingStudentName = options?.existingStudentName;
 		this.portalLinked = options?.portalLinked;
 		this.conflictingDates = options?.conflictingDates;
+		this.parts = options?.parts;
 		this.otherManualDates = options?.otherManualDates;
 		this.manualSessionCount = options?.manualSessionCount;
 		this.overwriteHash = options?.overwriteHash;

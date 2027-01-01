@@ -1,8 +1,10 @@
 import type { AssignmentPromptCreate } from "@teacher-os/api/contracts";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+import { HttpError } from "../kernel-load-state";
 import {
 	createKernelCommandBus,
+	type KernelWriteEnvelope,
 	kernelCommand,
 	postKernelCommand,
 } from "./kernel";
@@ -290,6 +292,59 @@ describe("kernelCommand assign-class-prompt & add-class-assignment-targets", () 
 		});
 	});
 
+	test("maps assign-class-test to one request carrying the delivery key", () => {
+		const payload = {
+			testId: "t-1",
+			deliveryKey: "0f0a6c1e-8f5b-4b43-9d8a-6a7a2b6f1c11",
+			due: "2026-12-20",
+			dueTime: "21:30",
+			sessionDate: "2026-12-18",
+			note: "",
+			studentIds: ["st-1"],
+			targetScope: "class" as const,
+		};
+		expect(
+			kernelCommand({
+				type: "assign-class-test",
+				payload: { classId: "cl-1/a", ...payload },
+			}),
+		).toEqual({
+			path: "/api/classes/cl-1%2Fa/assignments/test",
+			body: payload,
+		});
+		const minimal = kernelCommand({
+			type: "assign-class-test",
+			payload: {
+				classId: "cl-1",
+				testId: "t-1",
+				deliveryKey: payload.deliveryKey,
+				due: "2026-12-20",
+				studentIds: ["st-1"],
+			},
+		});
+		expect(minimal.body).toEqual({
+			testId: "t-1",
+			deliveryKey: payload.deliveryKey,
+			due: "2026-12-20",
+			note: "",
+			studentIds: ["st-1"],
+		});
+	});
+
+	test("recalls a whole test only when its delivery key is sent along", () => {
+		const base = {
+			type: "recall-class-assignment" as const,
+			classId: "cl-1",
+			assignmentId: "ca-1",
+		};
+		expect(kernelCommand(base).path).toBe("/api/classes/cl-1/assignments/ca-1");
+		expect(kernelCommand({ ...base, deliveryKey: "key/1" })).toEqual({
+			path: "/api/classes/cl-1/assignments/ca-1?delivery=key%2F1",
+			method: "DELETE",
+			body: undefined,
+		});
+	});
+
 	test("maps update-class-assignment-deadline to encoded PATCH and preserves deadline fields", async () => {
 		const fullReq = kernelCommand({
 			type: "update-class-assignment-deadline",
@@ -363,6 +418,52 @@ describe("kernelCommand assign-class-prompt & add-class-assignment-targets", () 
 			changed: true,
 			notifiedStudentCount: 3,
 		});
+	});
+});
+
+describe("knowing that the cached snapshot is out of date", () => {
+	const action = {
+		type: "update-class-notes",
+		classId: "cl-1",
+		notes: "",
+	} as const;
+	const setup = () => {
+		const seen: boolean[] = [];
+		const deps = {
+			postCommand: vi.fn(async () => ({ id: "cl-1" }) as KernelWriteEnvelope),
+			refetch: vi.fn(async () => {}),
+			applyPatch: vi.fn(() => true),
+			onAuthLost: () => {},
+			onSnapshotOutdated: (outdated: boolean) => seen.push(outdated),
+		};
+		return { bus: createKernelCommandBus(deps), deps, seen };
+	};
+
+	test("a write without a reload marks it, only a full reload clears it", async () => {
+		const { bus, deps, seen } = setup();
+		deps.refetch.mockRejectedValue(new Error("offline"));
+		expect((await bus.run(action)).kind).toBe("committed");
+		expect(seen).toEqual([true]);
+		expect(await bus.refresh()).toBe(false);
+		deps.postCommand.mockResolvedValueOnce({
+			patch: {},
+		} as KernelWriteEnvelope);
+		expect((await bus.run(action)).kind).toBe("refreshed");
+		expect(deps.applyPatch).toHaveBeenCalled();
+		expect(seen).toEqual([true]);
+		deps.refetch.mockResolvedValue(undefined);
+		expect(await bus.refresh()).toBe(true);
+		expect(seen).toEqual([true, false]);
+	});
+
+	test("a lost answer marks it, a refusal does not", async () => {
+		const { bus, deps, seen } = setup();
+		deps.postCommand.mockRejectedValueOnce(new TypeError("lost"));
+		expect((await bus.run(action)).kind).toBe("outcome-unknown");
+		expect(seen).toEqual([true]);
+		deps.postCommand.mockRejectedValueOnce(new HttpError(409, "refused"));
+		expect((await bus.run(action)).kind).toBe("definite-failure");
+		expect(seen).toEqual([true]);
 	});
 });
 

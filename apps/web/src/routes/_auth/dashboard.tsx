@@ -34,6 +34,7 @@ import { examsWaitingForViewer } from "@/lib/exam-lock";
 import { getAppQueryClient } from "@/lib/query-client";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
 import { dashboardRemindersQueryOptions } from "@/lib/repos/dashboard-reminders";
+import { groupDeliveries } from "@/lib/test-delivery";
 import { tuitionTotals } from "@/lib/tuition-from-kernel";
 import { useTeacherUiMode } from "@/lib/use-teacher-ui-mode";
 
@@ -62,7 +63,7 @@ function ClassicDashboard() {
 		data.lessons,
 		now,
 		data.classes,
-		data.classAssignments,
+		groupDeliveries(data.classAssignments ?? []),
 		data.assignments,
 	);
 

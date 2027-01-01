@@ -28,6 +28,7 @@ import {
 	type StudentOverview,
 	type StudentScheduleResponse,
 	type StudentSessionDetailResponse,
+	type StudentTestDeliveryResponse,
 	type StudentZoomJoinError,
 	type StudentZoomJoinResponse,
 	studentClassDetailSchema,
@@ -36,6 +37,7 @@ import {
 	studentOverviewSchema,
 	studentScheduleResponseSchema,
 	studentSessionDetailResponseSchema,
+	studentTestDeliveryResponseSchema,
 	studentZoomJoinErrorSchema,
 	studentZoomJoinResponseSchema,
 } from "@teacher-os/api/contracts";
@@ -248,6 +250,21 @@ export async function fetchStudentSessionDetail(
 
 	const data = (await res.json()) as unknown;
 	return studentSessionDetailResponseSchema.parse(data);
+}
+
+export async function fetchStudentTestDelivery(
+	deliveryKey: string,
+): Promise<StudentTestDeliveryResponse> {
+	const headers = getStudentHeaders();
+	const sentOrgId = headers["x-student-org-id"];
+	const res = await fetch(
+		`${getApiBaseUrl()}/api/student/test-deliveries/${encodeURIComponent(deliveryKey)}`,
+		{ method: "GET", headers, credentials: "include" },
+	);
+	if (!res.ok) {
+		await throwStudentHttpError(res, sentOrgId);
+	}
+	return studentTestDeliveryResponseSchema.parse(await res.json());
 }
 
 export type StudentZoomJoinResult =
@@ -493,6 +510,18 @@ export function useStudentSessionDetail(classId: string, date: string) {
 		refetchIntervalInBackground: true,
 		refetchOnWindowFocus: (query) =>
 			isExamDetail(query.state.data) ? "always" : false,
+	});
+}
+
+/** Một bộ đề đã giao; `null` là không thuộc bộ đề nào, không tải gì. */
+export function useStudentTestDelivery(deliveryKey: string | null) {
+	return useQuery({
+		queryKey: ["student", "test-delivery", deliveryKey],
+		queryFn: () => fetchStudentTestDelivery(deliveryKey ?? ""),
+		enabled: deliveryKey !== null,
+		// Vừa nộp một phần là số phần đã đổi.
+		refetchOnMount: "always",
+		refetchOnWindowFocus: "always",
 	});
 }
 

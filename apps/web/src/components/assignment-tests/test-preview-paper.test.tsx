@@ -328,3 +328,52 @@ describe("TestPreviewPaper (phase-04 Task 4.2)", () => {
 		expect(html).not.toContain("Ngân hàng lựa chọn");
 	});
 });
+
+describe("TestPreviewPaper với bộ đề Other", () => {
+	const draft = (): TestPreviewDraft => {
+		const base = paperDraft([
+			{ part: "o4", type: "gap", count: 3 },
+			{ part: "o1", type: "person", count: 0 },
+			{ part: "o2", type: "tfng", count: 2 },
+		]);
+		const [grammar, speaking, reading] = base.parts;
+		return {
+			...base,
+			test: { ...base.test, skill: "other", timeLimitSeconds: null },
+			parts: [
+				{ ...grammar, label: "Part 1", skill: "grammar", promptPart: "g1" },
+				{
+					...speaking,
+					label: "Part 2",
+					skill: "speaking",
+					promptPart: "part2",
+					cueTopic: "a teacher you admire",
+					cuePoints: "who\nwhy",
+				},
+				{
+					...reading,
+					label: "Part 3",
+					skill: "reading",
+					promptPart: "p1",
+					writing: { part: "task2", prompt: "<p>Discuss both views.</p>" },
+				},
+			] as TestPreviewPartDraft[],
+		};
+	};
+
+	it("dựng từng phần theo kỹ năng của đề, kèm phần Writing đi cùng", () => {
+		const html = renderToStaticMarkup(<TestPreviewPaper draft={draft()} />);
+		expect(html).toContain("Describe a teacher you admire.");
+		expect(html).toContain("Writing Task 2");
+		expect(html).toContain("Discuss both views.");
+		expect(html.indexOf("PART 1")).toBeLessThan(html.indexOf("PART 2"));
+	});
+
+	it("mỗi phần đánh số từ 1 như học viên thấy", () => {
+		const html = renderToStaticMarkup(<TestPreviewPaper draft={draft()} />);
+		expect(html).toContain("5 questions");
+		expect(html).toContain("Questions 1–3");
+		expect(html).toContain("Questions 1–2");
+		expect(html).not.toContain("Questions 4");
+	});
+});

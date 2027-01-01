@@ -1,7 +1,9 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
+	ASSIGNMENT_TEST_OTHER_SKILL,
 	ASSIGNMENT_TEST_PRESETS,
 	type AssignmentSkill,
+	assignmentTestPartLabel,
 } from "@teacher-os/api/contracts";
 import {
 	BackButtonIcon,
@@ -14,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PageHead } from "@/components/ui/page-head";
 import {
+	freePartPreview,
 	isTestPreviewRef,
 	loadTestPreviewDraft,
 	type TestPreviewDraft,
@@ -21,6 +24,7 @@ import {
 } from "@/lib/assignment-test-preview-draft";
 import { useData } from "@/lib/data-store";
 import type { KernelHydratedData } from "@/lib/mock-data";
+import { otherSlotsOf } from "@/lib/repos/assignment-tests";
 
 export const Route = createFileRoute("/_auth/assignments/tests/preview")({
 	component: PreviewAssignmentTestRoute,
@@ -39,7 +43,15 @@ function resolveRefDraft(
 		? (data.assignmentTests.find((row) => row.id === ref.testId) ?? null)
 		: null;
 	const skill = testRow?.skill ?? ref.test.skill;
-	const slots = ASSIGNMENT_TEST_PRESETS[skill as AssignmentSkill]?.slots ?? [];
+	const free = skill === ASSIGNMENT_TEST_OTHER_SKILL;
+	const slots = free
+		? (testRow ? otherSlotsOf(testRow.parts) : (ref.order ?? [])).map(
+				(part, index) => ({
+					part,
+					label: assignmentTestPartLabel(skill, part, index),
+				}),
+			)
+		: (ASSIGNMENT_TEST_PRESETS[skill as AssignmentSkill]?.slots ?? []);
 	if (slots.length === 0) return null;
 	const promptById = new Map(data.assignmentPrompts.map((p) => [p.id, p]));
 	const assignedByPart: Record<string, string> = { ...ref.assignedByPart };
@@ -81,6 +93,7 @@ function resolveRefDraft(
 				cueTopic: prompt?.cueTopic ?? "",
 				cuePoints: prompt?.cuePoints ?? "",
 				items: prompt?.questions ?? [],
+				...(free ? freePartPreview(prompt) : {}),
 			};
 		}),
 	};
@@ -144,7 +157,11 @@ function PreviewAssignmentTestRoute() {
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<PageHead
 					title="Xem trước bộ đề"
-					lead="Đúng format đề thi — số câu chạy liên tục theo từng part. Không hiển thị đáp án."
+					lead={
+						draft.test.skill === ASSIGNMENT_TEST_OTHER_SKILL
+							? "Học viên làm từng part riêng nên part nào cũng đánh số từ câu 1. Không hiển thị đáp án."
+							: "Đúng format đề thi — số câu chạy liên tục theo từng part. Không hiển thị đáp án."
+					}
 				/>
 				<Button variant="secondary" onClick={() => window.history.back()}>
 					Quay lại soạn

@@ -453,10 +453,15 @@ so teachers would believe students can see the work. Right after the rollback:
 1. Take a D1 Time Travel bookmark, then list what is held:
 
    ```sql
-   SELECT id, class_id, session_date, title FROM class_assignment
+   SELECT id, class_id, session_date, title, test_delivery_key, test_title
+   FROM class_assignment
    WHERE available_at = 253402214400000 AND class_study_pack_id IS NULL
-   ORDER BY session_date;
+   ORDER BY session_date, test_delivery_key, test_position;
    ```
+
+   Rows with the same `test_delivery_key` are the parts of one test. Always open all
+   of them together. A database without migration `0147` has neither column; leave
+   them out there.
 
 2. Open only the papers whose session has started. Opening all of them would show
    papers for tests that have not happened yet:
@@ -472,6 +477,32 @@ so teachers would believe students can see the work. Right after the rollback:
    that has passed.
 
 Rolling forward again needs nothing: papers still held open on their own schedule.
+
+**Given tests (#1425, migration `0147`).** A test given to a class is one
+`class_assignment` row per part, tied by `test_delivery_key`. The columns are additive,
+so an older build runs on the migrated database and no work or score is lost, but:
+
+- Teachers and students see each part as a separate assignment, without the test's name.
+- Changing a deadline, recalling, opening early or adding students then acts on that one
+  part only. Ask teachers not to do any of these on such parts until the newer build is
+  back, or the parts of a test end up with different deadlines, different students or
+  missing. Adding students or opening early again on the newer build covers every part.
+- `/learn/tests/<key>` links in notifications already sent do not open. Students reach
+  the same work from their assignment list.
+- Saved tests with the preset "Other" stay in the database, but the older builder does
+  not know that preset. Do not edit them there.
+
+To list the tests that are given:
+
+```sql
+SELECT class_id, test_delivery_key, test_title, COUNT(*) AS parts,
+       COUNT(DISTINCT due_at) AS deadlines
+FROM class_assignment WHERE test_delivery_key IS NOT NULL
+GROUP BY class_id, test_delivery_key, test_title;
+```
+
+More than one value in `deadlines` after rolling forward means a part was changed on the
+older build; set the deadline again from the class page, which applies to every part.
 
 **In-app maintenance page (`/admin/maintenance`, migration `0146`).** Turning it
 on shows the notice to teachers and students at once, and the API

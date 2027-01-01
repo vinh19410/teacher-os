@@ -212,6 +212,11 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteScopeRule>> = {
 		promptIds: "prompt-read",
 		studentIds: "student",
 	}),
+	"POST /api/classes/:id/assignments/test": inClass(CLASS_BY_ID, {
+		testId: "handler",
+		deliveryKey: "opaque",
+		studentIds: "student",
+	}),
 	"POST /api/classes/:id/assignments/release": inClass(CLASS_BY_ID, {
 		assignmentIds: "class-assignment",
 	}),
@@ -219,10 +224,10 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteScopeRule>> = {
 		id: "class",
 		assignmentId: "class-assignment",
 	}),
-	"DELETE /api/classes/:id/assignments/:assignmentId": inClass({
-		id: "class",
-		assignmentId: "class-assignment",
-	}),
+	"DELETE /api/classes/:id/assignments/:assignmentId": inClass(
+		{ id: "class", assignmentId: "class-assignment" },
+		{ delivery: "opaque" },
+	),
 	"POST /api/classes/:id/assignments/:assignmentId/targets": inClass(
 		{ id: "class", assignmentId: "class-assignment" },
 		{ studentIds: "student" },

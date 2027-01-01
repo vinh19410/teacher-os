@@ -31,8 +31,12 @@ import {
 	type NotificationDeps,
 } from "../notifications/emit";
 import type { NotificationEvent } from "../notifications/templates";
-import { assignmentsBulkPublishedEvents } from "../notifications/templates";
+import {
+	assignmentsBulkPublishedEvents,
+	testPublishedEvents,
+} from "../notifications/templates";
 import { loadClassCurriculumSummary } from "../session-curriculum-materials";
+import { wholeDeliveryIdsSql } from "./test-delivery";
 
 /**
  * Mốc `available_at` của bài giao cho buổi thi chưa mở. Giờ mở thật KHÔNG lưu ở
@@ -213,6 +217,8 @@ interface OpenedAssignment {
 	due: string;
 	dueAt: Date | null;
 	sessionDate: string | null;
+	testDeliveryKey: string | null;
+	testTitle: string | null;
 }
 
 /**
@@ -251,10 +257,15 @@ async function openLocked(
 			due: classAssignment.due,
 			dueAt: classAssignment.dueAt,
 			sessionDate: classAssignment.sessionDate,
+			testDeliveryKey: classAssignment.testDeliveryKey,
+			testTitle: classAssignment.testTitle,
 		});
 }
 
-/** Một thông báo cho mỗi học viên, chỉ gồm các bài được giao cho chính họ. */
+/**
+ * Một thông báo cho mỗi học viên, chỉ gồm các bài được giao cho chính họ. Mỗi bộ
+ * đề có thông báo riêng mang tên bộ đề.
+ */
 async function buildOpenedEvents(
 	db: Db,
 	orgId: string,
@@ -306,18 +317,40 @@ async function buildOpenedEvents(
 		ids.add(target.assignmentId);
 		idsByStudent.set(target.studentId, ids);
 	}
+	const partsByTest = new Map<string, OpenedAssignment[]>();
+	for (const part of opened) {
+		if (part.testDeliveryKey === null) continue;
+		const parts = partsByTest.get(part.testDeliveryKey) ?? [];
+		parts.push(part);
+		partsByTest.set(part.testDeliveryKey, parts);
+	}
+	const testEvents = [...partsByTest].flatMap(([deliveryKey, parts]) =>
+		testPublishedEvents({
+			deliveryKey,
+			title: parts[0]?.testTitle ?? "",
+			partCount: parts.length,
+			due: parts[0]?.due ?? "",
+			dueAt: parts[0]?.dueAt?.toISOString(),
+			studentIds: [...idsByStudent]
+				.filter(([, ids]) => parts.some((part) => ids.has(part.id)))
+				.map(([studentId]) => studentId),
+		}),
+	);
 	const groups = new Map<
 		string,
 		{ items: OpenedAssignment[]; studentIds: string[] }
 	>();
 	for (const [studentId, ids] of idsByStudent) {
-		const items = opened.filter((a) => ids.has(a.id));
+		const items = opened.filter(
+			(a) => a.testDeliveryKey === null && ids.has(a.id),
+		);
+		if (items.length === 0) continue;
 		const key = items.map((a) => a.id).join("|");
 		const group = groups.get(key) ?? { items, studentIds: [] };
 		group.studentIds.push(studentId);
 		groups.set(key, group);
 	}
-	return [...groups.values()].flatMap(({ items, studentIds }) => {
+	const singleEvents = [...groups.values()].flatMap(({ items, studentIds }) => {
 		// Thông báo gộp chỉ có một dòng hạn: lấy hạn sớm nhất để không ai bị trễ.
 		const soonest = items.reduce((a, b) =>
 			(b.dueAt?.getTime() ?? Number.POSITIVE_INFINITY) <
@@ -339,6 +372,7 @@ async function buildOpenedEvents(
 			studentOrigin,
 		});
 	});
+	return [...testEvents, ...singleEvents];
 }
 
 /** Lỗi thông báo không được làm hỏng việc mở bài đã ghi xong. */
@@ -502,7 +536,10 @@ export type ReleaseExamAssignmentsResult =
 	| { ok: true; releasedIds: string[]; notifiedStudentCount: number }
 	| { ok: false };
 
-/** Giáo viên mở sớm cho cả lớp. Có id không thuộc lớp thì không mở bài nào. */
+/**
+ * Giáo viên mở sớm cho cả lớp. Có id không thuộc lớp thì không mở bài nào. Một id
+ * là phần của bộ đề thì mở cả bộ, nên `releasedIds` có thể nhiều hơn số đã gửi.
+ */
 export async function releaseExamAssignments(
 	db: Db,
 	orgId: string,
@@ -522,7 +559,12 @@ export async function releaseExamAssignments(
 		.from(classAssignment)
 		.where(and(inThisClass, isNull(classAssignment.classStudyPackId)));
 	if (known.length !== ids.length) return { ok: false };
-	const opened = await openLocked(db, now, now, inThisClass);
+	const opened = await openLocked(
+		db,
+		now,
+		now,
+		sql`${classAssignment.id} IN ${wholeDeliveryIdsSql(orgId, classId, ids)}`,
+	);
 	return {
 		ok: true,
 		releasedIds: opened.map((a) => a.id),

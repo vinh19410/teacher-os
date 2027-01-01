@@ -1574,3 +1574,87 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 		expect(screen.queryByTestId("release-assignment-btn-ca-locked")).toBeNull();
 	});
 });
+
+describe("a test given to the class", () => {
+	const part = (
+		position: number,
+		promptId: string,
+		targets: ClassAssignment["targets"],
+	): ClassAssignment => ({
+		id: `k-${position}`,
+		classId: "cl-1",
+		promptId,
+		title: testPrompts.find((p) => p.id === promptId)?.title ?? "",
+		due: "2030-01-05",
+		note: "",
+		createdAt: "2026-09-20T10:00:00.000Z",
+		testDelivery: { key: "k", title: "Đề tổng hợp", position },
+		targets,
+	});
+	const done = (studentId: string, attemptId: string) => ({
+		studentId,
+		submittedAt: "2026-09-21T10:00:00.000Z",
+		attemptId,
+	});
+	const open = (studentId: string) => ({ studentId, submittedAt: null });
+	const show = (assignments: ClassAssignment[], run = vi.fn()) => {
+		currentDataFixture = {
+			classAssignments: assignments,
+			assignmentPrompts: testPrompts,
+			students: testStudents,
+		};
+		render(
+			<ClassAssignmentsTab
+				classGroup={testClass}
+				onOpenAssignModal={vi.fn()}
+				run={run}
+			/>,
+		);
+		return run;
+	};
+
+	it("is one block with one menu, and each part keeps its own grading", async () => {
+		show([
+			part(0, "p-reading", [done("st-1", "r1"), open("st-2")]),
+			part(1, "p-writing", [done("st-1", "w1"), open("st-2")]),
+		]);
+		expect(screen.getAllByTestId(/^assign-menu-/)).toHaveLength(1);
+		expect(screen.getByTestId("assign-title-k-0").textContent).toBe(
+			"Đề tổng hợp",
+		);
+		expect(screen.getByTestId("assign-meta-k-0").textContent).toContain(
+			"Bộ đề · 2 phần",
+		);
+		// Học viên đã xong cả hai phần được tính là một lượt nộp.
+		expect(screen.getByTestId("assign-meta-k-0").textContent).toContain(
+			"1/2 đã nộp",
+		);
+		const second = screen.getByTestId("assign-part-k-1");
+		expect(second.textContent).toContain("Phần 2: Writing Task 2 — Grade");
+		expect(
+			screen
+				.getByRole("link", { name: "Chấm bài của Nguyễn Văn A" })
+				.getAttribute("href"),
+		).toContain("/grading/w1");
+		fireEvent.click(screen.getByTestId("assign-menu-k-0"));
+		expect(await screen.findByTestId("edit-deadline-btn-k-0")).toBeTruthy();
+		expect(screen.queryByTestId("recall-assignment-btn-k-0")).toBeNull();
+	});
+
+	it("offers to add the students who lack any part", () => {
+		const run = show([
+			part(0, "p-reading", [open("st-1"), open("st-2")]),
+			part(1, "p-writing", [open("st-1")]),
+		]);
+		expect(
+			screen.getByTestId("assign-missing-students-k-0").textContent,
+		).toContain("Còn 1 học viên chưa được giao: Trần Thị B");
+		fireEvent.click(screen.getByRole("button", { name: "Giao bổ sung" }));
+		expect(run.mock.calls[0]?.[1]).toEqual({
+			type: "add-class-assignment-targets",
+			classId: "cl-1",
+			assignmentId: "k-0",
+			studentIds: ["st-2"],
+		});
+	});
+});

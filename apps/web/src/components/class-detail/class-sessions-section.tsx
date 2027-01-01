@@ -75,7 +75,6 @@ import { shareableSessionAssignments } from "@/lib/exam-lock";
 import { lessonDayLabel } from "@/lib/format-schedule";
 import { isHttpError } from "@/lib/kernel-load-state";
 import type {
-	ClassAssignment,
 	ClassGroup,
 	ClassSessionItem,
 	Lesson,
@@ -90,6 +89,7 @@ import {
 	sessionRecordingVideoUrl,
 } from "@/lib/repos/zoom-meeting";
 import { buildStudentClassSessionUrl } from "@/lib/student-portal-url";
+import type { AssignedWork } from "@/lib/test-delivery";
 import { formatDayMonth, todayISOVietnam } from "@/lib/week-grid";
 import { isActiveWeeklySession } from "@/lib/weekly-template-context";
 
@@ -171,7 +171,7 @@ export function ClassSessionsSection({
 	onDeleteOccurrence?: (dateISO: string) => Promise<OccurrenceActionResult>;
 	sessionMeetings?: KernelSessionMeetingRow[];
 	canResetZoom?: boolean;
-	classAssignments?: readonly ClassAssignment[];
+	classAssignments?: readonly AssignedWork[];
 	onOpenAssignForSession?: (dateISO: string) => void;
 	/** Danh sách bài giao gắn với một buổi, đặt trong khung chi tiết buổi đó. */
 	renderSessionAssignments?: (dateISO: string) => ReactNode;

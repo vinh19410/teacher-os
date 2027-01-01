@@ -116,7 +116,9 @@ export function studentAssignmentRows(
 				key: `ca:${ca.id}`,
 				kind: "class",
 				id: ca.id,
-				title: ca.title,
+				title: ca.testDelivery
+					? `${ca.testDelivery.title} · Phần ${ca.testDelivery.position + 1}: ${ca.title}`
+					: ca.title,
 				typeLabel,
 				className,
 				classType,

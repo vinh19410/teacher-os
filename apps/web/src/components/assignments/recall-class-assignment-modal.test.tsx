@@ -13,6 +13,7 @@ import { HttpError } from "@/lib/kernel-load-state";
 import type { ClassAssignment } from "@/lib/mock-data";
 
 const mocks = vi.hoisted(() => ({
+	classAssignments: [] as ClassAssignment[],
 	dispatch: vi.fn(),
 	refresh: vi.fn(),
 	toastSuccess: vi.fn(),
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/data-store", () => ({
 	useData: () => ({
+		data: { classAssignments: mocks.classAssignments },
 		dispatch: mocks.dispatch,
 		refresh: mocks.refresh,
 	}),
@@ -53,6 +55,7 @@ const baseAssignment: ClassAssignment = {
 };
 
 beforeEach(() => {
+	mocks.classAssignments = [];
 	mocks.dispatch.mockReset();
 	mocks.refresh.mockReset();
 	mocks.toastSuccess.mockReset();
@@ -283,5 +286,39 @@ describe("RecallClassAssignmentModal", () => {
 			screen.queryByRole("button", { name: "Thu hồi bài tập" }),
 		).toBeNull();
 		expect(screen.getAllByRole("button", { name: "Đóng" })).toHaveLength(2);
+	});
+
+	it("recalls the whole test from any one of its parts", async () => {
+		const part = (position: number): ClassAssignment => ({
+			...baseAssignment,
+			id: `k-${position}`,
+			testDelivery: { key: "k", title: "Đề giữa kỳ", position },
+		});
+		mocks.classAssignments = [part(0), part(1)];
+		mocks.dispatch.mockResolvedValue({ kind: "refreshed", deleted: 2 });
+		const onRecalled = vi.fn();
+		render(
+			<RecallClassAssignmentModal
+				open
+				assignment={part(1)}
+				onClose={vi.fn()}
+				onRecalled={onRecalled}
+			/>,
+		);
+		const dialog = screen.getByRole("dialog", {
+			name: "Thu hồi bộ đề đã giao?",
+		});
+		expect(dialog.textContent).toContain("Cả 2 phần của bộ đề");
+		expect(dialog.textContent).toContain("Đề giữa kỳ");
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "Thu hồi bộ đề" }),
+		);
+		await waitFor(() => expect(onRecalled).toHaveBeenCalledWith("k-1"));
+		expect(mocks.dispatch).toHaveBeenCalledWith({
+			type: "recall-class-assignment",
+			classId: "cl-1",
+			assignmentId: "k-0",
+			deliveryKey: "k",
+		});
 	});
 });
