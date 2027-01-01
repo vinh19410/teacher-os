@@ -98,13 +98,17 @@ export function ReleaseAssignmentsModal({
 				queryKey: notificationLogsAllQueryKey,
 			});
 		}
-		toast.success(
-			opened === 0
-				? "Bài đã được mở trước đó."
-				: notified > 0
-					? `Đã mở ${opened} bài và gửi thông báo cho ${notified} học viên.`
-					: `Đã mở ${opened} bài cho lớp.`,
-		);
+		if (opened > 0 && notified === 0) {
+			toast.warning(
+				`Đã mở ${opened} bài nhưng chưa học viên nào nhận thông báo. Bạn nhắn lớp giúp nhé.`,
+			);
+		} else {
+			toast.success(
+				opened === 0
+					? "Bài đã được mở trước đó."
+					: `Đã mở ${opened} bài và gửi thông báo cho ${notified} học viên.`,
+			);
+		}
 		onClose();
 	}
 

@@ -598,44 +598,111 @@ describe("assignments given for a test session", () => {
 		expect((sentAt[1] ?? 0) - (sentAt[0] ?? 0)).toBeGreaterThan(400);
 	});
 
-	test("a cancelled test stays held after a new student joins the class", async () => {
+	describe("when a student joins after the class schedule changed", () => {
+		async function join(h: Awaited<ReturnType<typeof createHarness>>) {
+			await h.db.insert(schema.student).values({
+				id: "stu-new",
+				orgId: "org-1",
+				name: "Student new",
+				email: "s-new@test.local",
+			});
+			await h.db.insert(schema.enrollment).values({
+				id: "enr-new",
+				orgId: "org-1",
+				classId: "cl-1",
+				studentId: "stu-new",
+				status: "invited",
+			});
+			const joined = await h.send(
+				"t-1",
+				"/api/enrollments/enr-new/accept",
+				"POST",
+				{},
+			);
+			expect(joined.status).toBe(200);
+			const rows = await h.db
+				.select()
+				.from(schema.lesson)
+				.where(eq(schema.lesson.enrollmentId, "enr-new"));
+			return rows.map((r) => `${r.date} ${r.time} ${r.status}`).sort();
+		}
+
+		test("a cancelled test stays held, even if one student had postponed it", async () => {
+			const h = await createHarness();
+			const id = await h.assign();
+			await h.db
+				.update(schema.lesson)
+				.set({ status: "absent", attendance: "excused_shift" })
+				.where(eq(schema.lesson.id, `l-${EXAM_DATE}-2`));
+			const cancel = await h.send(
+				"t-1",
+				`/api/classes/cl-1/sessions/${EXAM_DATE}/cancel`,
+				"POST",
+				{},
+			);
+			expect(cancel.status).toBe(200);
+			expect(await join(h)).toEqual([
+				"2026-11-16 19:00 upcoming",
+				`${LESSON_DATE} 19:00 upcoming`,
+				`${EXAM_DATE} 19:00 cancelled`,
+				"2026-12-07 19:00 upcoming",
+			]);
+			h.clock.now = minutesAfterStart(5);
+			await h.cron();
+			expect((await h.row(id)).availableAt).toEqual(EXAM_LOCKED_UNTIL);
+		});
+
+		test("the paper opens at the hour the test was moved to", async () => {
+			const h = await createHarness();
+			const id = await h.assign();
+			await h.setExamRows({ time: "20:00" });
+			expect(await join(h)).toContain(`${EXAM_DATE} 20:00 upcoming`);
+			h.clock.now = minutesAfterStart(30);
+			await h.cron();
+			expect((await h.row(id)).availableAt).toEqual(EXAM_LOCKED_UNTIL);
+			h.clock.now = minutesAfterStart(61);
+			await h.cron();
+			expect((await h.row(id)).availableAt).toEqual(minutesAfterStart(60));
+		});
+	});
+
+	test("a class that cannot be checked does not keep others from being told", async () => {
+		const h = await createHarness();
+		await h.assign();
+		await h.db.insert(schema.classAssignment).values({
+			id: "ca-broken",
+			orgId: "org-1",
+			classId: "cl-other",
+			promptId: "prompt-2",
+			title: "Broken",
+			due: "2026-12-01",
+			sessionDate: EXAM_DATE,
+			availableAt: EXAM_LOCKED_UNTIL,
+		});
+		h.clock.now = minutesAfterStart(1);
+		const select = h.db.selectDistinct.bind(h.db);
+		let calls = 0;
+		vi.spyOn(h.db, "selectDistinct").mockImplementation(((
+			...args: Parameters<typeof select>
+		) => {
+			calls += 1;
+			// Lượt 1 tìm bài đang chờ; lượt 3 là lớp thứ hai.
+			if (calls === 3) throw new Error("database is busy");
+			return select(...args);
+		}) as never);
+		await expect(h.cron()).rejects.toThrow("database is busy");
+		vi.restoreAllMocks();
+		expect(await h.notices()).toHaveLength(2);
+	});
+
+	test("a paper still held well after the start is shown as waiting for the teacher", async () => {
 		const h = await createHarness();
 		const id = await h.assign();
-		await h.setExamRows({ status: "cancelled" });
-		await h.db.insert(schema.student).values({
-			id: "stu-new",
-			orgId: "org-1",
-			name: "Student new",
-			email: "s-new@test.local",
-		});
-		await h.db.insert(schema.enrollment).values({
-			id: "enr-new",
-			orgId: "org-1",
-			classId: "cl-1",
-			studentId: "stu-new",
-			status: "invited",
-		});
-		const joined = await h.send(
-			"t-1",
-			"/api/enrollments/enr-new/accept",
-			"POST",
-			{},
-		);
-		expect(joined.status).toBe(200);
-		const rows = await h.db
-			.select({ date: schema.lesson.date, status: schema.lesson.status })
-			.from(schema.lesson)
-			.where(eq(schema.lesson.enrollmentId, "enr-new"));
-		expect(rows.map((r) => `${r.date} ${r.status}`).sort()).toEqual([
-			"2026-11-16 upcoming",
-			`${LESSON_DATE} upcoming`,
-			`${EXAM_DATE} cancelled`,
-			"2026-12-07 upcoming",
-		]);
-
-		h.clock.now = minutesAfterStart(5);
-		await h.cron();
-		expect((await h.row(id)).availableAt).toEqual(EXAM_LOCKED_UNTIL);
+		h.clock.now = minutesAfterStart(10);
+		const snapshotAt = () => h.lockShownToTeacher(id);
+		expect(await snapshotAt()).toEqual({ opensAt: EXAM_START.toISOString() });
+		h.clock.now = minutesAfterStart(21);
+		expect(await snapshotAt()).toEqual({ opensAt: null });
 	});
 
 	test("two openings at the same time tell each student once", async () => {

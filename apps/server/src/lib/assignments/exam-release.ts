@@ -42,6 +42,8 @@ export const EXAM_LOCKED_UNTIL = new Date("9999-12-31T00:00:00.000Z");
 
 /** Buổi thi đã bắt đầu lâu hơn khoảng này thì không tự mở nữa, giáo viên quyết định. */
 const AUTO_OPEN_WINDOW_MS = 24 * 60 * 60_000;
+/** Quá giờ chừng này (hai lượt cron) mà bài vẫn khóa thì báo giáo viên tự mở. */
+const OVERDUE_OPENING_MS = 20 * 60_000;
 const ID_CHUNK = 50;
 
 export type ExamLock = ClassAssignmentExamLock;
@@ -183,7 +185,7 @@ export async function describeExamLocks(
 					? undefined
 					: startsByClass.get(row.classId)?.get(row.sessionDate);
 			const canOpenItself =
-				startMs !== undefined && startMs > now.getTime() - AUTO_OPEN_WINDOW_MS;
+				startMs !== undefined && startMs > now.getTime() - OVERDUE_OPENING_MS;
 			return [
 				row.id,
 				{ opensAt: canOpenItself ? new Date(startMs).toISOString() : null },
@@ -438,35 +440,41 @@ export async function openDueExamAssignments(
 		openAt: Date;
 		opened: OpenedAssignment[];
 	}> = [];
+	const failures: unknown[] = [];
 	for (const { orgId, classId, sessionDate } of waiting) {
 		if (sessionDate === null) continue;
-		if (!(await hasStartedSession(db, orgId, classId, sessionDate, now))) {
-			continue;
+		try {
+			if (!(await hasStartedSession(db, orgId, classId, sessionDate, now))) {
+				continue;
+			}
+			const starts =
+				startsByClass.get(classId) ??
+				(await loadExamSessionStarts(db, orgId, classId));
+			startsByClass.set(classId, starts);
+			const startMs = starts.get(sessionDate);
+			if (
+				startMs === undefined ||
+				startMs > now.getTime() ||
+				startMs <= now.getTime() - AUTO_OPEN_WINDOW_MS
+			) {
+				continue;
+			}
+			const openAt = new Date(startMs);
+			const opened = await openLocked(
+				db,
+				openAt,
+				now,
+				and(
+					eq(classAssignment.orgId, orgId),
+					eq(classAssignment.classId, classId),
+					eq(classAssignment.sessionDate, sessionDate),
+				),
+			);
+			announcements.push({ orgId, openAt, opened });
+		} catch (error) {
+			// Lớp này để lượt sau; các lớp đã mở vẫn phải được báo.
+			failures.push(error);
 		}
-		const starts =
-			startsByClass.get(classId) ??
-			(await loadExamSessionStarts(db, orgId, classId));
-		startsByClass.set(classId, starts);
-		const startMs = starts.get(sessionDate);
-		if (
-			startMs === undefined ||
-			startMs > now.getTime() ||
-			startMs <= now.getTime() - AUTO_OPEN_WINDOW_MS
-		) {
-			continue;
-		}
-		const openAt = new Date(startMs);
-		const opened = await openLocked(
-			db,
-			openAt,
-			now,
-			and(
-				eq(classAssignment.orgId, orgId),
-				eq(classAssignment.classId, classId),
-				eq(classAssignment.sessionDate, sessionDate),
-			),
-		);
-		announcements.push({ orgId, openAt, opened });
 	}
 	// Mở hết rồi mới báo: email gửi giãn cách nên lớp sau không phải chờ lớp trước.
 	let openedCount = 0;
@@ -474,6 +482,7 @@ export async function openDueExamAssignments(
 		openedCount += opened.length;
 		await announceOpened(db, orgId, opened, openAt, getNotificationDeps);
 	}
+	if (failures.length > 0) throw failures[0];
 	return openedCount;
 }
 

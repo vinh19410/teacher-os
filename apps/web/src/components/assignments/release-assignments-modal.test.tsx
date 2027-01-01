@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 	dispatch: vi.fn(),
 	refresh: vi.fn(),
 	toastSuccess: vi.fn(),
+	toastWarning: vi.fn(),
 	classAssignments: [] as unknown[],
 }));
 
@@ -26,7 +27,12 @@ vi.mock("@/lib/data-store", () => ({
 }));
 
 vi.mock("sonner", () => ({
-	toast: { success: mocks.toastSuccess, error: vi.fn(), info: vi.fn() },
+	toast: {
+		success: mocks.toastSuccess,
+		warning: mocks.toastWarning,
+		error: vi.fn(),
+		info: vi.fn(),
+	},
 }));
 
 import { ReleaseAssignmentsModal } from "./release-assignments-modal";
@@ -118,6 +124,22 @@ describe("ReleaseAssignmentsModal", () => {
 				"Bài đã được mở trước đó.",
 			),
 		);
+	});
+
+	it("tells the teacher when nobody was notified", async () => {
+		mocks.dispatch.mockResolvedValue({
+			kind: "refreshed",
+			releasedIds: ["a"],
+			notifiedStudentCount: 0,
+		});
+		open(paper("a"));
+		fireEvent.click(screen.getByRole("button", { name: "Mở bài ngay" }));
+		await waitFor(() =>
+			expect(mocks.toastWarning).toHaveBeenCalledWith(
+				"Đã mở 1 bài nhưng chưa học viên nào nhận thông báo. Bạn nhắn lớp giúp nhé.",
+			),
+		);
+		expect(mocks.toastSuccess).not.toHaveBeenCalled();
 	});
 
 	it("warns that an overdue deadline moves to the end of today", () => {

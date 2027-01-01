@@ -26,7 +26,7 @@ import {
 } from "@teacher-os/db/schema/organization-holiday";
 import { sessionPackage } from "@teacher-os/db/schema/session-package";
 import { syllabus } from "@teacher-os/db/schema/syllabus";
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../app";
 import { EXAM_LOCKED_UNTIL } from "../lib/assignments/exam-release";
@@ -403,7 +403,7 @@ export async function materializeScheduleForEnrollment(
 			cancels,
 			existingClassLessons,
 			priorDateRows,
-			cancelledDateRows,
+			classDateRows,
 		] = await Promise.all([
 			loadClassShifts(db, orgId, cls.id),
 			loadClassCancels(db, orgId, cls.id),
@@ -439,9 +439,16 @@ export async function materializeScheduleForEnrollment(
 						isNotNull(lesson.date),
 					),
 				),
-			// Buổi giáo viên đã hủy cho cả lớp chỉ ghi trên dòng của từng học viên.
+			// Giáo viên hủy buổi hay đổi giờ cho cả lớp thì chỉ dòng của từng học viên
+			// được ghi. Học viên đã dời buổi riêng không nói lên lịch của lớp.
 			db
-				.select({ date: lesson.date })
+				.select({
+					date: lesson.date,
+					cancelled: sql<number>`min(${lesson.status} = 'cancelled')`,
+					time: sql<string>`min(${lesson.time})`,
+					dur: sql<number>`min(${lesson.dur})`,
+					sameSlot: sql<number>`min(${lesson.time}) = max(${lesson.time}) AND min(${lesson.dur}) = max(${lesson.dur})`,
+				})
 				.from(lesson)
 				.innerJoin(
 					enrollment,
@@ -455,10 +462,11 @@ export async function materializeScheduleForEnrollment(
 						eq(lesson.orgId, orgId),
 						eq(lesson.classId, cls.id),
 						isNotNull(lesson.date),
+						ne(lesson.status, "holiday"),
+						sql`${lesson.attendance} IS NOT 'excused_shift'`,
 					),
 				)
-				.groupBy(lesson.date)
-				.having(sql`sum(${lesson.status} != 'cancelled') = 0`),
+				.groupBy(lesson.date),
 		]);
 		let rows: GeneratorRow[] = generated.map((row) => ({ ...row }));
 		const newShifts: Array<{
@@ -578,10 +586,14 @@ export async function materializeScheduleForEnrollment(
 			rows = rows.filter((row) => !row.date || !priorDates.has(row.date));
 		}
 
-		const cancelledDates = new Set(cancelledDateRows.map((r) => r.date));
+		const classSlots = new Map(classDateRows.map((r) => [r.date, r]));
 		for (const row of rows) {
-			if (row.status === "upcoming" && cancelledDates.has(row.date ?? null)) {
-				row.status = "cancelled";
+			const slot = classSlots.get(row.date ?? null);
+			if (row.status !== "upcoming" || !slot) continue;
+			if (slot.cancelled) row.status = "cancelled";
+			if (slot.sameSlot) {
+				row.time = slot.time;
+				row.dur = slot.dur;
 			}
 		}
 
