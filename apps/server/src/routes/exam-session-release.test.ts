@@ -598,6 +598,72 @@ describe("assignments given for a test session", () => {
 		expect((sentAt[1] ?? 0) - (sentAt[0] ?? 0)).toBeGreaterThan(400);
 	});
 
+	test("a paper given to a test without a usable start time waits for the teacher", async () => {
+		const h = await createHarness();
+		await h.db
+			.update(schema.lesson)
+			.set({ status: "absent", attendance: "excused_shift" })
+			.where(eq(schema.lesson.id, `l-${EXAM_DATE}-2`));
+		await h.send(
+			"t-1",
+			`/api/classes/cl-1/sessions/${EXAM_DATE}/cancel`,
+			"POST",
+			{},
+		);
+		const cancelNotices = await h.notices();
+		const id = await h.assign();
+		expect((await h.row(id)).availableAt).toEqual(EXAM_LOCKED_UNTIL);
+		expect(await h.lockShownToTeacher(id)).toEqual({ opensAt: null });
+		expect(await h.notices()).toEqual(cancelNotices);
+		expect(await h.quizStatus(id)).toBe(404);
+	});
+
+	test("a held paper cannot be reached through self-practice", async () => {
+		const h = await createHarness();
+		await h.db
+			.update(schema.assignmentPrompt)
+			.set({ skill: "reading", part: "passage1" })
+			.where(eq(schema.assignmentPrompt.id, "prompt-1"));
+		await h.db.insert(schema.assignmentTest).values({
+			id: "test-1",
+			orgId: "org-1",
+			title: "Reading Test",
+			skill: "reading",
+			status: "ready",
+		});
+		await h.db.insert(schema.assignmentTestPart).values({
+			id: "part-1",
+			testId: "test-1",
+			promptId: "prompt-1",
+			part: "passage1",
+			position: 0,
+		});
+		const practice = async (user: string) => {
+			const list = await h.send(user, "/api/student/practice?skill=reading");
+			const quiz = await h.send(user, "/api/student/practice/test-1/quiz");
+			const start = await h.send(
+				user,
+				"/api/student/practice/test-1/attempts",
+				"POST",
+				{},
+			);
+			return {
+				listed: (await list.text()).includes("Reading Test"),
+				quiz: quiz.status,
+				start: start.status,
+			};
+		};
+		const id = await h.assign({ studentIds: ["stu-1"] });
+		expect(await practice("s-1")).toEqual({
+			listed: false,
+			quiz: 404,
+			start: 404,
+		});
+		expect(await practice("s-2")).toMatchObject({ listed: true, quiz: 200 });
+		expect((await h.release([id])).status).toBe(200);
+		expect(await practice("s-1")).toMatchObject({ listed: true, quiz: 200 });
+	});
+
 	test("the response says whether the paper is held", async () => {
 		const h = await createHarness();
 		const body = (sessionDate: string) => ({

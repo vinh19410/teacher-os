@@ -63,11 +63,11 @@ export function isExamKind(kind: string): boolean {
  * lớp không được cập nhật khi đổi giờ hay hủy buổi. Ngày chưa có dòng nào của
  * học viên đang học thì lấy giờ của buổi thêm tay.
  */
-export async function loadExamSessionStarts(
+async function loadExamSchedule(
 	db: Db,
 	orgId: string,
 	classId: string,
-): Promise<Map<string, number>> {
+): Promise<{ examDates: ReadonlySet<string>; starts: Map<string, number> }> {
 	const { byDate } = await loadClassCurriculumSummary(db, orgId, classId);
 	const examDates = [...byDate]
 		.filter(([, entry]) => isExamKind(entry.kind))
@@ -125,21 +125,33 @@ export async function loadExamSessionStarts(
 			starts.set(date, startMs);
 		}
 	}
-	return starts;
+	return { examDates: new Set(examDates), starts };
 }
 
-/** Giờ mở nếu bài giao cho `sessionDate` phải chờ buổi thi; null = mở ngay. */
-export async function findUpcomingExamStart(
+async function loadExamSessionStarts(
+	db: Db,
+	orgId: string,
+	classId: string,
+): Promise<Map<string, number>> {
+	return (await loadExamSchedule(db, orgId, classId)).starts;
+}
+
+/**
+ * Bài giao cho `sessionDate` có phải giữ kín không. `null` = mở ngay;
+ * `startMs: null` = là buổi thi nhưng không suy ra được giờ, chờ giáo viên mở.
+ */
+export async function findUpcomingExam(
 	db: Db,
 	orgId: string,
 	classId: string,
 	sessionDate: string | null,
 	now: Date,
-): Promise<number | null> {
+): Promise<{ startMs: number | null } | null> {
 	if (sessionDate === null || sessionDate < vietnamTodayISO(now)) return null;
-	const starts = await loadExamSessionStarts(db, orgId, classId);
-	const startMs = starts.get(sessionDate);
-	return startMs !== undefined && startMs > now.getTime() ? startMs : null;
+	const { examDates, starts } = await loadExamSchedule(db, orgId, classId);
+	if (!examDates.has(sessionDate)) return null;
+	const startMs = starts.get(sessionDate) ?? null;
+	return startMs !== null && startMs <= now.getTime() ? null : { startMs };
 }
 
 /** Trạng thái khóa để giáo viên xem, theo id; bài không khóa thì không có mặt. */

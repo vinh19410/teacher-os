@@ -65,7 +65,7 @@ import {
 	describeExamLocks,
 	EXAM_LOCKED_UNTIL,
 	type ExamLock,
-	findUpcomingExamStart,
+	findUpcomingExam,
 	isExamKind,
 	isExamLocked,
 } from "./exam-release";
@@ -1156,7 +1156,7 @@ function dueBeforeRelease(): ClassAssignmentServiceFailure {
 	};
 }
 
-/** Bài giao cho buổi thi chưa bắt đầu thì khóa; giao sau giờ bắt đầu thì mở ngay. */
+/** Bài giao cho buổi thi chưa bắt đầu hoặc không rõ giờ thì khóa; đã bắt đầu thì mở ngay. */
 async function resolveExamLockForNewAssignment(
 	db: Db,
 	orgId: string,
@@ -1165,14 +1165,10 @@ async function resolveExamLockForNewAssignment(
 	dueAt: Date,
 	now: Date,
 ): Promise<ClassAssignmentServiceResult<{ lock: ExamLock | null }>> {
-	const startMs = await findUpcomingExamStart(
-		db,
-		orgId,
-		classId,
-		sessionDate,
-		now,
-	);
-	if (startMs === null) return { ok: true, data: { lock: null } };
+	const exam = await findUpcomingExam(db, orgId, classId, sessionDate, now);
+	if (exam === null) return { ok: true, data: { lock: null } };
+	const { startMs } = exam;
+	if (startMs === null) return { ok: true, data: { lock: { opensAt: null } } };
 	if (dueAt.getTime() <= startMs) return dueBeforeRelease();
 	return {
 		ok: true,
