@@ -1,7 +1,7 @@
 ---
 title: "Bài của buổi thi chỉ hiện khi tới giờ, giáo viên mở sớm được"
 description: "Bài giao cho buổi thi giữa kỳ/cuối kỳ bị ẩn với học viên tới giờ bắt đầu buổi; giáo viên có nút mở sớm cho cả lớp."
-status: pending
+status: in-progress
 priority: P1
 issue: 1418
 branch: "vinh19410/exam-session-assignment-reveal"

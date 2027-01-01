@@ -2566,6 +2566,8 @@ export const CLASS_ASSIGNMENT_ERROR_CODES = {
 	HAS_SUBMISSIONS: "ASSIGNMENT_HAS_SUBMISSIONS",
 	/** Lượt giao không tồn tại hoặc không thuộc lớp/tổ chức. */
 	NOT_FOUND: "ASSIGNMENT_NOT_FOUND",
+	/** Hạn nộp không sau giờ bắt đầu buổi thi, tức là hết hạn trước khi bài mở. */
+	DUE_BEFORE_RELEASE: "DUE_BEFORE_RELEASE",
 } as const;
 export type ClassAssignmentErrorCode =
 	(typeof CLASS_ASSIGNMENT_ERROR_CODES)[keyof typeof CLASS_ASSIGNMENT_ERROR_CODES];
@@ -2633,6 +2635,33 @@ export const classAssignmentAddTargetsSchema = z
 export type ClassAssignmentAddTargets = z.infer<
 	typeof classAssignmentAddTargetsSchema
 >;
+
+/** Giáo viên mở sớm bài của buổi thi cho cả lớp. */
+export const classAssignmentReleaseSchema = z
+	.object({
+		assignmentIds: z
+			.array(z.string().trim().min(1).max(100))
+			.min(1)
+			.max(CLASS_ASSIGNMENT_BULK_MAX_PROMPTS),
+	})
+	.strict();
+export type ClassAssignmentRelease = z.infer<
+	typeof classAssignmentReleaseSchema
+>;
+
+export interface ClassAssignmentReleaseResponse {
+	/** Các bài lượt này vừa mở; bài đã mở từ trước không có mặt. */
+	releasedIds: string[];
+	notifiedStudentCount: number;
+}
+
+/**
+ * Bài của buổi thi học viên chưa thấy. `opensAt` là giờ tự mở theo lịch hiện
+ * tại; null khi buổi đã hủy, dời hoặc không còn là buổi thi: chỉ giáo viên mở được.
+ */
+export interface ClassAssignmentExamLock {
+	opensAt: string | null;
+}
 
 export interface ClassAssignmentRecallResponse {
 	id: string;
@@ -3412,6 +3441,8 @@ export interface KernelClassAssignmentRow {
 	note: string;
 	/** Ngày buổi học (yyyy-mm-dd) gắn với lượt giao bài; null nếu giao chung cho lớp. */
 	sessionDate?: string | null;
+	/** Có mặt khi bài của buổi thi chưa mở cho học viên. */
+	examLock?: ClassAssignmentExamLock | null;
 	/** Số học viên đang làm dở (quiz_attempt status='in_progress', loại trừ demo-student) để cảnh báo trước khi thu hồi. */
 	inProgressCount?: number;
 	createdAt: string;

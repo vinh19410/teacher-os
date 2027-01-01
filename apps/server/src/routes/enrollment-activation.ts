@@ -29,6 +29,7 @@ import { syllabus } from "@teacher-os/db/schema/syllabus";
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../app";
+import { EXAM_LOCKED_UNTIL } from "../lib/assignments/exam-release";
 import { isManualClass } from "../lib/class-mode";
 import { isHistoryStudent } from "../lib/students/listed-students";
 import { backfillStudyPackTargetsForStudent } from "../lib/study-pack-assign";
@@ -794,7 +795,8 @@ export async function materializeScheduleForEnrollment(
  * Backfill `class_assignment_target` rows for a student who activates their
  * enrollment into an active class after regular class-wide assignments
  * (`class_study_pack_id IS NULL`, `target_scope = 'class'`) were already
- * published. Only open assignments (not past deadline relative to `now`) are
+ * published. Papers still locked for a test, and open assignments not past
+ * their deadline relative to `now`, are
  * assigned so late joiners never receive retroactively overdue homework.
  */
 export async function backfillClassAssignmentTargetsForStudent(
@@ -828,6 +830,7 @@ export async function backfillClassAssignmentTargetsForStudent(
 				AND ${classAssignment.targetScope} = 'class'
 				AND (
 					(${classAssignment.dueAt} IS NOT NULL AND ${classAssignment.dueAt} > ${nowMs})
+					OR ${classAssignment.availableAt} = ${EXAM_LOCKED_UNTIL.getTime()}
 					OR (
 						${classAssignment.dueAt} IS NULL
 						AND ${classAssignment.due} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'

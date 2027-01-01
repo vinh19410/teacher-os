@@ -4,6 +4,7 @@ import type {
 	BillingTimelineResponse,
 	ClassAssignmentBulkCreatedResponse,
 	ClassAssignmentDeadlineUpdateResponse,
+	ClassAssignmentReleaseResponse,
 	ClassConfirmOpeningResponse,
 	ClassStatusResponse,
 	CreatedResponse,
@@ -16,11 +17,13 @@ import type {
 } from "@teacher-os/api/contracts";
 import {
 	addManualSessionSchema,
+	CLASS_ASSIGNMENT_ERROR_CODES,
 	CLASS_ERROR_CODES,
 	classAssignmentAddTargetsSchema,
 	classAssignmentBulkCreateSchema,
 	classAssignmentCreateSchema,
 	classAssignmentDeadlineUpdateSchema,
+	classAssignmentReleaseSchema,
 	classConfirmOpeningSchema,
 	classCreateSchema,
 	classNotesSchema,
@@ -123,6 +126,10 @@ import {
 	recallClassAssignment,
 	updateClassAssignmentDeadline,
 } from "../lib/assignments/class-assignment-service";
+import {
+	isExamLocked,
+	releaseExamAssignments,
+} from "../lib/assignments/exam-release";
 import { applyAttendanceChanges } from "../lib/attendance-service";
 import { formatSenderName } from "../lib/brand";
 import { isManualClass } from "../lib/class-mode";
@@ -2477,6 +2484,7 @@ export function kernelRoutes(deps: {
 				title: classAssignment.title,
 				due: classAssignment.due,
 				dueAt: classAssignment.dueAt,
+				availableAt: classAssignment.availableAt,
 			})
 			.from(classAssignment)
 			.where(
@@ -2593,7 +2601,7 @@ export function kernelRoutes(deps: {
 			}
 		}
 
-		if (actuallyAddedIds.length > 0) {
+		if (actuallyAddedIds.length > 0 && !isExamLocked(ca.availableAt)) {
 			await notify(
 				ctx.orgId,
 				assignmentPublishedEvents({
@@ -2607,6 +2615,37 @@ export function kernelRoutes(deps: {
 		}
 
 		return c.json({ id: assignmentId, added: actuallyAddedIds.length });
+	});
+
+	kernel.post("/classes/:id/assignments/release", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const body = await readBody(c, classAssignmentReleaseSchema);
+		if (!body.ok) return body.response;
+		const result = await releaseExamAssignments(
+			deps.getDb(),
+			ctx.orgId,
+			c.req.param("id"),
+			body.data.assignmentIds,
+			deps.now ? deps.now() : new Date(),
+			() => notificationDepsFrom(deps),
+		);
+		if (!result.ok) {
+			return c.json(
+				{
+					error: "assignment not found",
+					code: CLASS_ASSIGNMENT_ERROR_CODES.NOT_FOUND,
+				},
+				404,
+			);
+		}
+		return c.json({
+			releasedIds: result.releasedIds,
+			notifiedStudentCount: result.notifiedStudentCount,
+		} satisfies ClassAssignmentReleaseResponse);
 	});
 
 	kernel.delete("/classes/:id/assignments/:assignmentId", async (c) => {

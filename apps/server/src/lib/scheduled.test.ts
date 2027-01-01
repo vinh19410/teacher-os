@@ -17,6 +17,7 @@ import type { runWeeklyStudentReportCron } from "./weekly-student-report/cron";
 import type { runRecordingSyncCron } from "./zoom/session-zoom-service";
 
 const fakeDb = {} as Db;
+const runExamRelease = async () => 0;
 const fakeZoom = { accountId: "acc", clientId: "cid", clientSecret: "sec" };
 const emptySyncResult = {
 	checked: 0,
@@ -82,6 +83,7 @@ describe("dispatchScheduledCron", () => {
 			{ cron: DAILY_DEADLINE_REMINDER_CRON, scheduledTime },
 			{
 				db: fakeDb,
+				runExamRelease,
 				zoom: fakeZoom,
 				getMailer,
 				studentOrigin: "https://lms.msmy.io.vn/student",
@@ -126,6 +128,7 @@ describe("dispatchScheduledCron", () => {
 				{ cron: DAILY_DEADLINE_REMINDER_CRON },
 				{
 					db: fakeDb,
+					runExamRelease,
 					zoom: fakeZoom,
 					getMailer,
 					runDailyReminder,
@@ -182,6 +185,7 @@ describe("dispatchScheduledCron", () => {
 			{ cron: ZOOM_RECORDING_SYNC_CRON },
 			{
 				db: fakeDb,
+				runExamRelease,
 				zoom: fakeZoom,
 				getRecordingStore: () => fakeRecordingStore,
 				getMailer,
@@ -248,6 +252,7 @@ describe("dispatchScheduledCron", () => {
 					{ cron: "0 0 * * *" },
 					{
 						db: fakeDb,
+						runExamRelease,
 						zoom: fakeZoom,
 						getMailer,
 						runZoomSync,
@@ -300,6 +305,7 @@ describe("dispatchScheduledCron", () => {
 			{ cron: ZOOM_RECORDING_SYNC_CRON, scheduledTime: atSixAmVn },
 			{
 				db: fakeDb,
+				runExamRelease,
 				zoom: fakeZoom,
 				getMailer,
 				studentOrigin: "https://lms.msmy.io.vn/student",
@@ -333,6 +339,7 @@ describe("dispatchScheduledCron", () => {
 			},
 			{
 				db: fakeDb,
+				runExamRelease,
 				zoom: fakeZoom,
 				getMailer,
 				runZoomSync,
@@ -381,6 +388,7 @@ describe("dispatchScheduledCron", () => {
 					},
 					{
 						db: fakeDb,
+						runExamRelease,
 						zoom: fakeZoom,
 						getMailer,
 						runZoomSync,
@@ -435,6 +443,7 @@ describe("dispatchScheduledCron", () => {
 					},
 					{
 						db: fakeDb,
+						runExamRelease,
 						zoom: fakeZoom,
 						getMailer: () => ({ send: vi.fn(async () => {}) }),
 						runZoomSync,
@@ -485,6 +494,7 @@ describe("dispatchScheduledCron", () => {
 					},
 					{
 						db: fakeDb,
+						runExamRelease,
 						zoom: fakeZoom,
 						getMailer: () => undefined,
 						runZoomSync,
@@ -530,6 +540,7 @@ describe("dispatchScheduledCron", () => {
 					},
 					{
 						db: fakeDb,
+						runExamRelease,
 						zoom: fakeZoom,
 						getMailer: () => undefined,
 						runZoomSync,
@@ -583,6 +594,7 @@ describe("dispatchScheduledCron", () => {
 			},
 			{
 				db: fakeDb,
+				runExamRelease,
 				zoom: fakeZoom,
 				getMailer: () => undefined,
 				appOrigin: "https://lms.example.com/teacher",
@@ -613,6 +625,7 @@ describe("dispatchScheduledCron", () => {
 			},
 			{
 				db: fakeDb,
+				runExamRelease,
 				zoom: fakeZoom,
 				getMailer: () => undefined,
 				runZoomSync,
@@ -659,6 +672,7 @@ describe("dispatchScheduledCron", () => {
 					},
 					{
 						db: fakeDb,
+						runExamRelease,
 						zoom: fakeZoom,
 						getMailer: () => undefined,
 						runZoomSync,
@@ -683,5 +697,42 @@ describe("dispatchScheduledCron", () => {
 			"stuck-recovery",
 			"zoom",
 		]);
+	});
+
+	test("opens due test papers first, and a failure there does not stop the other tasks", async () => {
+		const order: string[] = [];
+		const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			await expect(
+				dispatchScheduledCron(
+					{ cron: ZOOM_RECORDING_SYNC_CRON },
+					{
+						db: fakeDb,
+						zoom: fakeZoom,
+						getMailer: () => undefined,
+						now: () => new Date("2026-05-15T10:00:00.000Z"),
+						runExamRelease: async () => {
+							order.push("exam");
+							throw new Error("D1 down");
+						},
+						runSessionLinkReminder: vi.fn(async () => {
+							order.push("link");
+							return {} as never;
+						}),
+						runStuckNotificationRecovery: vi.fn(async () => {
+							order.push("recovery");
+							return {} as never;
+						}),
+						runZoomSync: vi.fn(async () => {
+							order.push("zoom");
+							return {} as never;
+						}),
+					},
+				),
+			).rejects.toThrow("D1 down");
+		} finally {
+			errSpy.mockRestore();
+		}
+		expect(order).toEqual(["exam", "link", "recovery", "zoom"]);
 	});
 });

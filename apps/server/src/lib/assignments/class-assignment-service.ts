@@ -61,6 +61,14 @@ import {
 	assignmentsBulkPublishedEvents,
 } from "../notifications/templates";
 import { findClassCurriculum } from "../syllabus-curriculum";
+import {
+	describeExamLocks,
+	EXAM_LOCKED_UNTIL,
+	type ExamLock,
+	findUpcomingExamStart,
+	isExamKind,
+	isExamLocked,
+} from "./exam-release";
 
 export const CLASS_ASSIGNMENT_LIMIT_PER_CLASS = 200;
 export const CLASS_ASSIGNMENT_MAX_STUDENTS = 100;
@@ -91,6 +99,7 @@ export const CLASS_ASSIGNMENT_SERVICE_CODES = {
 	DUPLICATE_SESSION_ASSIGNMENT: "DUPLICATE_SESSION_ASSIGNMENT",
 	ASSIGNMENT_NOT_FOUND: CLASS_ASSIGNMENT_ERROR_CODES.NOT_FOUND,
 	ASSIGNMENT_HAS_SUBMISSIONS: CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS,
+	DUE_BEFORE_RELEASE: CLASS_ASSIGNMENT_ERROR_CODES.DUE_BEFORE_RELEASE,
 } as const;
 
 export type ClassAssignmentAssignabilityStatus =
@@ -135,6 +144,8 @@ export interface ClassSessionAssignmentView {
 	topic: string;
 	curriculumTitle: string | null;
 	moduleTitle: string | null;
+	/** Buổi thi giữa kỳ hoặc cuối kỳ: bài giao trước giờ thi sẽ bị khóa tới lúc đó. */
+	isExam: boolean;
 	assignedCount: number;
 }
 
@@ -164,6 +175,8 @@ export interface ClassAssignmentSummaryView {
 	targetScope: string;
 	assignedStudentCount: number;
 	submittedCount: number;
+	/** Khác null khi bài của buổi thi chưa mở cho học viên. */
+	examLock: ExamLock | null;
 	createdAt: string;
 }
 
@@ -226,6 +239,8 @@ export interface CreateClassAssignmentResult {
 	targetScope: ClassAssignmentTargetScope;
 	assignedStudentCount: number;
 	notifiedStudentCount: number;
+	/** Khác null khi bài chưa mở cho học viên và chưa gửi thông báo. */
+	examLock: ExamLock | null;
 	warnings: string[];
 }
 
@@ -544,7 +559,7 @@ async function loadCurriculumLessonEntries(
 	db: Db,
 	orgId: string,
 	classId: string,
-): Promise<Array<{ title: string; moduleTitle: string }>> {
+): Promise<Array<{ title: string; moduleTitle: string; isExam: boolean }>> {
 	const copy = await findClassCurriculum(db, classId, orgId);
 	if (!copy) return [];
 
@@ -568,6 +583,7 @@ async function loadCurriculumLessonEntries(
 		id: string;
 		moduleId: string;
 		title: string;
+		kind: string;
 		position: number;
 		createdAt: Date;
 	}> = [];
@@ -580,6 +596,7 @@ async function loadCurriculumLessonEntries(
 				id: syllabusLesson.id,
 				moduleId: syllabusLesson.moduleId,
 				title: syllabusLesson.title,
+				kind: syllabusLesson.kind,
 				position: syllabusLesson.position,
 				createdAt: syllabusLesson.createdAt,
 			})
@@ -600,7 +617,8 @@ async function loadCurriculumLessonEntries(
 		byModule.set(row.moduleId, list);
 	}
 
-	const flat: Array<{ title: string; moduleTitle: string }> = [];
+	const flat: Array<{ title: string; moduleTitle: string; isExam: boolean }> =
+		[];
 	for (const mod of modules) {
 		const modLessons = (byModule.get(mod.id) ?? []).sort((a, b) => {
 			if (a.position !== b.position) return a.position - b.position;
@@ -609,7 +627,11 @@ async function loadCurriculumLessonEntries(
 			return a.id.localeCompare(b.id);
 		});
 		for (const row of modLessons) {
-			flat.push({ title: row.title, moduleTitle: mod.title });
+			flat.push({
+				title: row.title,
+				moduleTitle: mod.title,
+				isExam: isExamKind(row.kind),
+			});
 		}
 	}
 	return flat;
@@ -856,6 +878,7 @@ export async function listClassSessionsForAssignment(
 			topic,
 			curriculumTitle: curr?.title ?? null,
 			moduleTitle: curr?.moduleTitle ?? null,
+			isExam: curr?.isExam ?? false,
 			assignedCount: assignedCountByDate.get(date) ?? 0,
 		};
 	});
@@ -897,6 +920,7 @@ export async function listClassAssignments(
 		sessionDate?: string;
 		limit?: number;
 		offset?: number;
+		now?: Date;
 	} = {},
 ): Promise<ClassAssignmentServiceResult<ListClassAssignmentsResult>> {
 	const [cls] = await db
@@ -949,6 +973,8 @@ export async function listClassAssignments(
 			dueAt: classAssignment.dueAt,
 			note: classAssignment.note,
 			targetScope: classAssignment.targetScope,
+			classId: classAssignment.classId,
+			availableAt: classAssignment.availableAt,
 			createdAt: classAssignment.createdAt,
 		})
 		.from(classAssignment)
@@ -1034,6 +1060,12 @@ export async function listClassAssignments(
 		}
 	}
 
+	const examLocks = await describeExamLocks(
+		db,
+		orgId,
+		page,
+		opts.now ?? new Date(),
+	);
 	const assignments: ClassAssignmentSummaryView[] = page.map((row) => ({
 		id: row.id,
 		promptId: row.promptId,
@@ -1047,6 +1079,7 @@ export async function listClassAssignments(
 		targetScope: row.targetScope,
 		assignedStudentCount: assignedCountById.get(row.id) ?? 0,
 		submittedCount: submittedCountById.get(row.id) ?? 0,
+		examLock: examLocks.get(row.id) ?? null,
 		createdAt: row.createdAt.toISOString(),
 	}));
 
@@ -1109,6 +1142,41 @@ function buildSessionAssignableSqlGuard(
 				)
 			)
 		)`;
+}
+
+/** Hạn phải còn sau lúc bài mở, nếu không học viên vừa thấy bài đã bị tính trễ. */
+function dueBeforeRelease(): ClassAssignmentServiceFailure {
+	return {
+		ok: false,
+		status: 400,
+		error: "due must be after the test session starts",
+		code: CLASS_ASSIGNMENT_SERVICE_CODES.DUE_BEFORE_RELEASE,
+		reason: "due-before-release",
+	};
+}
+
+/** Bài giao cho buổi thi chưa bắt đầu thì khóa; giao sau giờ bắt đầu thì mở ngay. */
+async function resolveExamLockForNewAssignment(
+	db: Db,
+	orgId: string,
+	classId: string,
+	sessionDate: string | null,
+	dueAt: Date,
+	now: Date,
+): Promise<ClassAssignmentServiceResult<{ lock: ExamLock | null }>> {
+	const startMs = await findUpcomingExamStart(
+		db,
+		orgId,
+		classId,
+		sessionDate,
+		now,
+	);
+	if (startMs === null) return { ok: true, data: { lock: null } };
+	if (dueAt.getTime() <= startMs) return dueBeforeRelease();
+	return {
+		ok: true,
+		data: { lock: { opensAt: new Date(startMs).toISOString() } },
+	};
 }
 
 function buildTargetInsertStatements(
@@ -1442,6 +1510,17 @@ export async function createClassAssignment(
 		effectiveStudentIds,
 	} = contextResult.data;
 
+	const examLock = await resolveExamLockForNewAssignment(
+		db,
+		orgId,
+		classId,
+		validSessionDate,
+		dueAtDate,
+		now,
+	);
+	if (!examLock.ok) return examLock;
+	const { lock } = examLock.data;
+
 	const [prompt] = await db
 		.select({
 			id: assignmentPrompt.id,
@@ -1602,6 +1681,7 @@ export async function createClassAssignment(
 			note: normalizedNote,
 			sessionDate: validSessionDate,
 			targetScope: resolvedTargetScope,
+			availableAt: lock ? EXAM_LOCKED_UNTIL : null,
 		}),
 		...targetInsertStatements,
 	];
@@ -1738,17 +1818,20 @@ export async function createClassAssignment(
 	const notifiedStudentIds = [
 		...new Set([...effectiveStudentIds, ...catchUpStudentIds]),
 	];
-	const enqueued = await emitNotifications(
-		deps.getNotificationDeps(),
-		orgId,
-		assignmentPublishedEvents({
-			classAssignmentId: assignmentId,
-			title: prompt.title,
-			due: input.due,
-			dueAt: dueAtDate.toISOString(),
-			studentIds: notifiedStudentIds,
-		}),
-	);
+	// Thông báo có tên đề nên chỉ gửi khi học viên đã được thấy bài.
+	const enqueued = lock
+		? null
+		: await emitNotifications(
+				deps.getNotificationDeps(),
+				orgId,
+				assignmentPublishedEvents({
+					classAssignmentId: assignmentId,
+					title: prompt.title,
+					due: input.due,
+					dueAt: dueAtDate.toISOString(),
+					studentIds: notifiedStudentIds,
+				}),
+			);
 
 	return {
 		ok: true,
@@ -1763,7 +1846,8 @@ export async function createClassAssignment(
 			dueAt: dueAtDate.toISOString(),
 			targetScope: resolvedTargetScope,
 			assignedStudentCount: notifiedStudentIds.length,
-			notifiedStudentCount: enqueued.createdIds.length,
+			notifiedStudentCount: enqueued?.createdIds.length ?? 0,
+			examLock: lock,
 			warnings,
 		},
 	};
@@ -2080,6 +2164,8 @@ export async function updateClassAssignmentDeadline(
 			title: classAssignment.title,
 			due: classAssignment.due,
 			dueAt: classAssignment.dueAt,
+			sessionDate: classAssignment.sessionDate,
+			availableAt: classAssignment.availableAt,
 		})
 		.from(classAssignment)
 		.where(
@@ -2100,6 +2186,11 @@ export async function updateClassAssignmentDeadline(
 			code: CLASS_ASSIGNMENT_SERVICE_CODES.ASSIGNMENT_NOT_FOUND,
 		};
 	}
+
+	const opensAt = (await describeExamLocks(db, orgId, [existing], now)).get(
+		existing.id,
+	)?.opensAt;
+	if (opensAt && dueAtMs <= Date.parse(opensAt)) return dueBeforeRelease();
 
 	const previousDue = existing.due;
 	const previousDueAt = existing.dueAt ? existing.dueAt.toISOString() : null;
@@ -2146,6 +2237,7 @@ export async function updateClassAssignmentDeadline(
 			title: classAssignment.title,
 			due: classAssignment.due,
 			dueAt: classAssignment.dueAt,
+			availableAt: classAssignment.availableAt,
 		});
 
 	// Phòng thủ race condition nếu bài vừa bị recallClassAssignment xóa giữa Pre-read và UPDATE.
@@ -2162,7 +2254,11 @@ export async function updateClassAssignmentDeadline(
 
 	// 4. Phát thông báo cho học viên active chưa nộp (fail-open tuyệt đối).
 	let notifiedStudentCount = 0;
-	if (input.notifyStudents !== false && deps?.getNotificationDeps) {
+	if (
+		input.notifyStudents !== false &&
+		deps?.getNotificationDeps &&
+		!isExamLocked(updated.availableAt)
+	) {
 		try {
 			const unsubmittedRows = await db
 				.select({ studentId: classAssignmentTarget.studentId })
@@ -2300,6 +2396,17 @@ export async function createClassAssignmentsBulk(
 		effectiveStudentIds,
 	} = contextResult.data;
 
+	const examLock = await resolveExamLockForNewAssignment(
+		db,
+		orgId,
+		classId,
+		validSessionDate,
+		dueAtDate,
+		now,
+	);
+	if (!examLock.ok) return examLock;
+	const { lock } = examLock.data;
+
 	const promptRows = await db
 		.select({
 			id: assignmentPrompt.id,
@@ -2407,6 +2514,7 @@ export async function createClassAssignmentsBulk(
 				note: normalizedNote,
 				sessionDate: validSessionDate,
 				targetScope: resolvedTargetScope,
+				availableAt: lock ? EXAM_LOCKED_UNTIL : null,
 				createdAt: new Date(baseMs - index),
 			});
 		},
@@ -2567,28 +2675,30 @@ export async function createClassAssignmentsBulk(
 			.filter((id): id is string => typeof id === "string");
 	}
 
-	const notifDeps = deps.getNotificationDeps();
 	const notifiedStudentIds = [
 		...new Set([...effectiveStudentIds, ...catchUpStudentIds]),
 	];
-	const enqueued = await emitNotifications(
-		notifDeps,
-		orgId,
-		assignmentsBulkPublishedEvents({
-			batchId: crypto.randomUUID(),
-			classId: cls.id,
-			className: cls.name,
-			sessionDate: validSessionDate,
-			items: orderedPrompts.map((prompt, index) => ({
-				id: assignmentIds[index] as string,
-				title: prompt.title,
-			})),
-			due: input.due,
-			dueAt: dueAtDate.toISOString(),
-			studentIds: notifiedStudentIds,
-			studentOrigin: notifDeps.studentOrigin,
-		}),
-	);
+	const notifDeps = lock ? null : deps.getNotificationDeps();
+	const enqueued =
+		notifDeps &&
+		(await emitNotifications(
+			notifDeps,
+			orgId,
+			assignmentsBulkPublishedEvents({
+				batchId: crypto.randomUUID(),
+				classId: cls.id,
+				className: cls.name,
+				sessionDate: validSessionDate,
+				items: orderedPrompts.map((prompt, index) => ({
+					id: assignmentIds[index] as string,
+					title: prompt.title,
+				})),
+				due: input.due,
+				dueAt: dueAtDate.toISOString(),
+				studentIds: notifiedStudentIds,
+				studentOrigin: notifDeps.studentOrigin,
+			}),
+		));
 
 	return {
 		ok: true,
@@ -2602,7 +2712,7 @@ export async function createClassAssignmentsBulk(
 			dueAt: dueAtDate.toISOString(),
 			targetScope: resolvedTargetScope,
 			assignedStudentCount: notifiedStudentIds.length,
-			notifiedStudentCount: enqueued.createdIds.length,
+			notifiedStudentCount: enqueued?.createdIds.length ?? 0,
 		},
 	};
 }

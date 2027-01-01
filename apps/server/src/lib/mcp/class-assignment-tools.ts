@@ -24,6 +24,11 @@ const ISO_DATE_SCHEMA = z
 	.trim()
 	.regex(/^\d{4}-\d{2}-\d{2}$/, "Expected ISO date yyyy-mm-dd");
 
+/** Khác null: học viên chưa thấy bài; opensAt null = chỉ giáo viên mở được trên web. */
+const examLockOutputSchema = z
+	.object({ opensAt: z.string().nullable() })
+	.nullable();
+
 const classSummaryOutputSchema = z.object({
 	id: z.string(),
 	name: z.string(),
@@ -51,6 +56,7 @@ const classSessionOutputSchema = z.object({
 	topic: z.string(),
 	curriculumTitle: z.string().nullable(),
 	moduleTitle: z.string().nullable(),
+	isExam: z.boolean(),
 	assignedCount: z.number().int(),
 });
 
@@ -67,6 +73,7 @@ const classAssignmentSummaryOutputSchema = z.object({
 	targetScope: z.string(),
 	assignedStudentCount: z.number().int(),
 	submittedCount: z.number().int(),
+	examLock: examLockOutputSchema,
 	createdAt: z.string(),
 });
 
@@ -94,6 +101,8 @@ function formatClassAssignmentServiceError(
 			return `${failure.error}. Please assign directly on web: ${urls.classDetail(context.classId ?? "")}`;
 		case CLASS_ASSIGNMENT_SERVICE_CODES.DUPLICATE_SESSION_ASSIGNMENT:
 			return `Prompt '${context.promptId ?? ""}' is already assigned to session '${context.sessionDate ?? ""}' in this class. Call list_class_assignments to inspect existing assignments, or pass allow_duplicate=true only if the teacher explicitly asks to re-assign it.`;
+		case CLASS_ASSIGNMENT_SERVICE_CODES.DUE_BEFORE_RELEASE:
+			return `Session '${context.sessionDate ?? ""}' is a midterm/final test, so the paper stays hidden until the session starts. The due date/time must be later than the session start time. Call list_class_sessions to see it, then confirm a later due with the teacher.`;
 		default:
 			return `Error: ${failure.error}.`;
 	}
@@ -144,7 +153,7 @@ export function registerClassAssignmentMcpSurface(
 							"2. Gọi list_class_sessions để lấy danh sách buổi học hợp lệ (assignable=true) kèm curriculumTitle và số bài đã giao.\n" +
 							"3. Gọi list_class_assignments(class_id, session_date) để kiểm tra các bài đã giao của buổi đó, tránh giao trùng.\n" +
 							"4. Gọi list_assignment_prompts(status='ready') / get_assignment_prompt để chọn đề sẵn sàng (nếu giáo viên yêu cầu tạo đề mới, hãy soạn và chỉ đánh dấu ready khi đầy đủ nội dung/media).\n" +
-							"5. Nếu lớp, buổi học hoặc hạn nộp (due, due_time theo giờ VN) chưa rõ, hãy hỏi xác nhận giáo viên trước (lưu ý: giao bài qua MCP sẽ áp dụng cho toàn bộ học viên đang học của lớp, gửi thông báo in-app + email ngay lập tức và không thể hoàn tác qua MCP), rồi mới gọi assign_prompt_to_class_session.",
+							"5. Nếu lớp, buổi học hoặc hạn nộp (due, due_time theo giờ VN) chưa rõ, hãy hỏi xác nhận giáo viên trước (lưu ý: giao bài qua MCP sẽ áp dụng cho toàn bộ học viên đang học của lớp, gửi thông báo in-app + email ngay lập tức và không thể hoàn tác qua MCP; riêng buổi thi isExam=true chưa bắt đầu thì đề được giữ kín, tới giờ buổi thi mới hiện và mới gửi thông báo, giáo viên có thể mở sớm trên web), rồi mới gọi assign_prompt_to_class_session.",
 					},
 				},
 			],
@@ -222,7 +231,7 @@ export function registerClassAssignmentMcpSurface(
 		{
 			title: "List class sessions for assignment",
 			description:
-				"List chronological dated/manual sessions of a class with sessionIndex, curriculum lesson title, assignability status, and assigned exercise counts.",
+				"List chronological dated/manual sessions of a class with sessionIndex, curriculum lesson title, assignability status, whether it is a midterm/final test (isExam), and assigned exercise counts.",
 			inputSchema: z
 				.object({
 					class_id: z.string().trim().min(1),
@@ -323,7 +332,7 @@ export function registerClassAssignmentMcpSurface(
 		{
 			title: "List class assignments",
 			description:
-				"List normal bank assignments (excludes study packs) already assigned to a class, optionally filtered by session_date, with aggregate assigned/submitted counts and zero student PII.",
+				"List normal bank assignments (excludes study packs) already assigned to a class, optionally filtered by session_date, with aggregate assigned/submitted counts and zero student PII. A non-null examLock means students cannot see the paper yet: it opens at opensAt, or only when the teacher opens it on web if opensAt is null.",
 			inputSchema: z
 				.object({
 					class_id: z.string().trim().min(1),
@@ -355,7 +364,7 @@ export function registerClassAssignmentMcpSurface(
 				deps.getDb(),
 				principal.orgId,
 				class_id,
-				{ sessionDate: session_date, limit, offset },
+				{ sessionDate: session_date, limit, offset, now: currentNow() },
 			);
 			if (!res.ok) {
 				return toolError(
@@ -387,7 +396,7 @@ export function registerClassAssignmentMcpSurface(
 		{
 			title: "Assign ready prompt to class session",
 			description:
-				"Assign a ready bank prompt to a specific session of an active class for ALL active enrolled students (targetScope='class', 1-100 students). Immediately sends in-app and email notifications to students and cannot be undone via MCP. Confirm class, session_date, and due date/time with the teacher when ambiguous.",
+				"Assign a ready bank prompt to a specific session of an active class for ALL active enrolled students (targetScope='class', 1-100 students). Immediately sends in-app and email notifications to students and cannot be undone via MCP. Exception: for a midterm/final test session (isExam) that has not started, the paper stays hidden and no notification is sent until the session starts (examLock.opensAt) or the teacher opens it early on web. Confirm class, session_date, and due date/time with the teacher when ambiguous.",
 			inputSchema: z
 				.object({
 					class_id: z.string().trim().min(1),
@@ -430,6 +439,7 @@ export function registerClassAssignmentMcpSurface(
 				targetScope: z.literal("class"),
 				assignedStudentCount: z.number().int(),
 				notifiedStudentCount: z.number().int(),
+				examLock: examLockOutputSchema,
 				warnings: z.array(z.string()),
 				classUrl: z.string(),
 			}),
@@ -491,6 +501,7 @@ export function registerClassAssignmentMcpSurface(
 				targetScope: "class" as const,
 				assignedStudentCount: created.assignedStudentCount,
 				notifiedStudentCount: created.notifiedStudentCount,
+				examLock: created.examLock,
 				warnings: created.warnings,
 				classUrl: urls.classAssignments(created.classId),
 			});
