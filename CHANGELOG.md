@@ -15,6 +15,7 @@ Quy ước khi cập nhật:
 
 ### Added
 - **Thẻ nhắc khảo sát chưa hoàn thành ở trang tổng quan (`apps/student`, `apps/server`):** học viên lỡ tắt khảo sát thì bấm thẻ đỏ ở trang tổng quan để làm tiếp, câu trả lời đang nhập dở vẫn còn nếu chưa tải lại trang. Thẻ hiện cho tới khi gửi xong. (#1427)
+- **Bộ đề tự do «Other» và giao cả bộ đề cho lớp (`apps/web`, `apps/student`, `apps/server`):** trang tạo bộ đề có thêm preset «Other»: tự chọn số phần (1 đến 10), mỗi phần là một đề bất kỳ trong ngân hàng, kỹ năng nào cũng được. Mục Bài tập có danh sách «Bộ đề» để mở lại, tìm và giao cả bộ cho một hoặc nhiều lớp, với mọi preset. Học viên thấy một dòng cho cả bộ kèm số phần đã nộp, làm và nộp từng phần, nộp xong có nút sang phần tiếp theo; mỗi phần có điểm riêng, chưa có điểm tổng. Đổi hạn, thu hồi và mở sớm áp dụng cho cả bộ. Thời gian làm bài của bộ đề chưa được áp dụng cho học viên. Mỗi phần tính là một bài trong giới hạn 200 bài của lớp. (#1425)
 - **Bài của buổi thi chỉ hiện khi tới giờ (`apps/web`, `apps/student`, `apps/server`):** bài giao cho buổi thi giữa kỳ hoặc cuối kỳ được giữ kín tới giờ bắt đầu buổi, sau đó tự hiện và học viên mới nhận thông báo. Khi cả lớp thống nhất làm vào giờ khác, giáo viên bấm «Mở sớm» để mở ngay cho cả lớp. Buổi thi bị hủy hoặc dời thì bài chờ giáo viên mở; trang Hôm nay và Tổng quan có mục nhắc dẫn thẳng tới lớp. Hạn nộp phải sau giờ thi. Bộ đề tự luyện có chứa đề đang giữ cũng ẩn với học viên được giao đề đó. Bài đã giao trước đây không đổi. (#1418)
 
 ### Changed
