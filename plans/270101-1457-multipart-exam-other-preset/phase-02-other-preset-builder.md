@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Trình soạn preset Other"
-status: todo
+status: done
 ---
 
 # Phase 2: Trình soạn preset Other

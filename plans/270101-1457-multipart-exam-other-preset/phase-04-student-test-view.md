@@ -1,6 +1,6 @@
 ---
 title: "Phase 4: Màn học viên"
-status: todo
+status: done
 ---
 
 # Phase 4: Màn học viên

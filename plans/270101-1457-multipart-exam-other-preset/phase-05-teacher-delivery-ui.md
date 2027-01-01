@@ -1,6 +1,6 @@
 ---
 title: "Phase 5: Màn giáo viên"
-status: todo
+status: done
 ---
 
 # Phase 5: Màn giáo viên

@@ -1,6 +1,6 @@
 ---
 title: "Phase 6: E2E, tài liệu và cổng cuối"
-status: todo
+status: done
 ---
 
 # Phase 6: E2E, tài liệu và cổng cuối

@@ -1,6 +1,6 @@
 ---
 title: "Phase 3: Máy chủ giao bộ đề"
-status: todo
+status: done
 ---
 
 # Phase 3: Máy chủ giao bộ đề

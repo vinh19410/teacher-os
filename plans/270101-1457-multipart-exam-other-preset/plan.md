@@ -1,7 +1,7 @@
 ---
 title: "Preset Other cho bộ đề nhiều phần và giao cả bộ cho lớp"
 description: "Bộ đề có số phần động, mỗi phần là một đề bất kỳ trong ngân hàng; giao cả bộ cho lớp thành một bài gồm nhiều phần"
-status: pending
+status: completed
 priority: P1
 effort: "6 phases"
 branch: "vinh19410/feat-multi-part-exam"
@@ -51,15 +51,15 @@ từng phần.
 
 ## Success Criteria
 
-- [ ] AC1: Chọn preset Other, thêm và bớt phần (1 đến 10), chọn đề của nhiều kỹ năng, lưu, tải lại trang vẫn đúng thứ tự.
-- [ ] AC2: Máy chủ từ chối: mã phần của preset khác, hơn 10 phần, đề ngoài trung tâm, một đề dùng hai lần. Đề kèm phần Writing dùng được trong Other, preset cũ vẫn từ chối.
-- [ ] AC3: Bộ đề trộn kỹ năng không mở được trong khu tự luyện.
-- [ ] AC4: Có danh sách bộ đề ở cả hai kiểu giao diện để mở lại và giao; gửi lại sau khi mất mạng không giao trùng; giao một bộ cho một hoặc nhiều lớp, kèm hạn và buổi học.
-- [ ] AC5: Học viên thấy một dòng cho cả bộ kèm số phần đã nộp, mở được từng phần theo thứ tự, nộp xong có lối sang phần tiếp theo.
-- [ ] AC6: Đổi hạn, thu hồi, mở sớm, thêm học viên tác động cả bộ; không thu hồi được khi có phần đã nộp.
-- [ ] AC7: Bài của buổi thi ẩn cả bộ tới giờ thi, kể cả tên bộ đề.
-- [ ] AC8: Hộp thoại giao ghi rõ giới hạn thời gian chưa áp dụng khi bộ đề có đặt.
-- [ ] AC9: Thêm, bớt, đổi thứ tự phần hoặc xóa bộ đề sau khi giao không đổi bài đã giao. Sửa nội dung của chính đề thì vẫn theo quy tắc khóa nội dung hiện có.
+- [x] AC1: Chọn preset Other, thêm và bớt phần (1 đến 10), chọn đề của nhiều kỹ năng, lưu, tải lại trang vẫn đúng thứ tự.
+- [x] AC2: Máy chủ từ chối: mã phần của preset khác, hơn 10 phần, đề ngoài trung tâm, một đề dùng hai lần. Đề kèm phần Writing dùng được trong Other, preset cũ vẫn từ chối.
+- [x] AC3: Bộ đề trộn kỹ năng không mở được trong khu tự luyện.
+- [x] AC4: Có danh sách bộ đề ở cả hai kiểu giao diện để mở lại và giao; gửi lại sau khi mất mạng không giao trùng; giao một bộ cho một hoặc nhiều lớp, kèm hạn và buổi học.
+- [x] AC5: Học viên thấy một dòng cho cả bộ kèm số phần đã nộp, mở được từng phần theo thứ tự, nộp xong có lối sang phần tiếp theo.
+- [x] AC6: Đổi hạn, thu hồi, mở sớm, thêm học viên tác động cả bộ; không thu hồi được khi có phần đã nộp.
+- [x] AC7: Bài của buổi thi ẩn cả bộ tới giờ thi, kể cả tên bộ đề.
+- [x] AC8: Hộp thoại giao ghi rõ giới hạn thời gian chưa áp dụng khi bộ đề có đặt.
+- [x] AC9: Thêm, bớt, đổi thứ tự phần hoặc xóa bộ đề sau khi giao không đổi bài đã giao. Sửa nội dung của chính đề thì vẫn theo quy tắc khóa nội dung hiện có.
 
 ## Non-goals
 

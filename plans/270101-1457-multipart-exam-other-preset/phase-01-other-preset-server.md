@@ -1,6 +1,6 @@
 ---
 title: "Phase 1: Hợp đồng và máy chủ cho preset Other"
-status: todo
+status: done
 ---
 
 # Phase 1: Hợp đồng và máy chủ cho preset Other
