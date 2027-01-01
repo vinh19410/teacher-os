@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: "Kiểm chứng và phát hành"
-status: in-progress
+status: completed
 priority: P1
 effort: "1h"
 dependencies: [1]

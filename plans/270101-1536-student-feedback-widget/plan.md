@@ -1,7 +1,7 @@
 ---
 title: "Khảo sát bắt buộc: thẻ nhắc đỏ ở trang tổng quan học viên, bỏ nút «Bỏ qua»"
 description: "Học viên mở lại được khảo sát đã đóng từ một thẻ đỏ ở trang tổng quan; không còn cách nào bỏ hẳn khảo sát ngoài việc hoàn thành."
-status: in-progress
+status: completed
 priority: P1
 effort: "4h"
 issue: 1427
@@ -50,18 +50,18 @@ created: 2027-01-01
 | # | Phase | Status |
 |---|-------|--------|
 | 1 | [API, popup và thẻ nhắc](./phase-01-api-popup-and-widget.md) | Completed |
-| 2 | [Kiểm chứng và phát hành](./phase-02-verify-and-release.md) | In Progress |
+| 2 | [Kiểm chứng và phát hành](./phase-02-verify-and-release.md) | Completed |
 
 ## Acceptance criteria
 
-- [ ] AC1: Đóng popup rồi, trang tổng quan hiện thẻ đỏ có biểu tượng cảnh báo, số khảo sát và nút mở lại; tải lại trang vẫn còn.
-- [ ] AC2: Bấm nút trên thẻ mở lại đúng khảo sát, câu trả lời nhập dở trong lần mở trang đó còn nguyên.
-- [ ] AC3: Popup không còn nút «Bỏ qua», kể cả biểu mẫu cũ có `allow_skip = true`; gọi API bỏ qua trực tiếp nhận 403.
-- [ ] AC3b: Gửi khảo sát mà không trả lời câu nào bị chặn ở popup và ở API.
-- [ ] AC4: Nộp xong khảo sát cuối thì thẻ biến mất; còn khảo sát khác thì thẻ còn với số đúng.
-- [ ] AC5: Popup không tự bật lại trong cùng phiên sau khi đóng (giữ hành vi cũ); đăng nhập lại thì tự bật.
-- [ ] AC6: Màn soạn biểu mẫu và bản xem trước không còn công tắc hay nút «Bỏ qua».
-- [ ] AC7: Không tràn ngang ở 1440, 768, 375 px, sáng và tối; dùng được bằng bàn phím.
+- [x] AC1: Đóng popup rồi, trang tổng quan hiện thẻ đỏ có biểu tượng cảnh báo, số khảo sát và nút mở lại; tải lại trang vẫn còn.
+- [x] AC2: Bấm nút trên thẻ mở lại đúng khảo sát, câu trả lời nhập dở trong lần mở trang đó còn nguyên.
+- [x] AC3: Popup không còn nút «Bỏ qua», kể cả biểu mẫu cũ có `allow_skip = true`; gọi API bỏ qua trực tiếp nhận 403.
+- [x] AC3b: Gửi khảo sát mà không trả lời câu nào bị chặn ở popup và ở API.
+- [x] AC4: Nộp xong khảo sát cuối thì thẻ biến mất; còn khảo sát khác thì thẻ còn với số đúng.
+- [x] AC5: Popup không tự bật lại trong cùng phiên sau khi đóng (giữ hành vi cũ); đăng nhập lại thì tự bật.
+- [x] AC6: Màn soạn biểu mẫu và bản xem trước không còn công tắc hay nút «Bỏ qua».
+- [x] AC7: Không tràn ngang ở 1440, 768, 375 px, sáng và tối; dùng được bằng bàn phím.
 
 <!-- agentkit:progress:start -->
 ## Progress snapshot (AgentKit)
