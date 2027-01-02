@@ -1047,6 +1047,22 @@ describe("assignments given for a test session", () => {
 				);
 			});
 
+			test("get the hour the class uses on the new date", async () => {
+				const h = await affectedClass();
+				await h.db
+					.update(schema.lesson)
+					.set({ time: "20:30", dur: 120 })
+					.where(eq(schema.lesson.date, "2026-11-25"));
+				await repair(h, "2026-11-25");
+				const rows = await h.db
+					.select({ time: schema.lesson.time, dur: schema.lesson.dur })
+					.from(schema.lesson)
+					.where(eq(schema.lesson.date, "2026-11-25"));
+				expect(rows.length).toBeGreaterThan(1);
+				for (const row of rows)
+					expect(row).toEqual({ time: "20:30", dur: 120 });
+			});
+
 			test("stay listed when the affected student is only removed and invited again", async () => {
 				const h = await affectedClass();
 				await attend(h, "enr-new", [LESSON_DATE]);
