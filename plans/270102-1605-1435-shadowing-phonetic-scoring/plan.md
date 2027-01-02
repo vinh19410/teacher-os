@@ -42,13 +42,13 @@ Học viên thấy từng từ là đúng, gần đúng hay chưa đúng theo ph
 
 ### Nhận diện dự phòng
 - **Ranh giới:** `packages/ui` chỉ biết giao diện `ShadowingRecognizer`. Whisper nằm ở `apps/student`, truyền vào qua prop. Ứng dụng giáo viên không đóng gói Whisper.
-- **Khi nào dùng:** không có `SpeechRecognition`, hoặc có nhưng báo lỗi khác `no-speech` và `aborted`. Khi có recognizer, lỗi nhận diện không cắt bản ghi: học viên vẫn nói hết câu. `not-allowed` (khi micro vẫn mở), `service-not-allowed`, `language-not-supported` và trường hợp nhận diện không bao giờ kết thúc làm các lượt sau dùng thẳng Whisper. `network` chỉ áp dụng cho lượt đó và luôn hỏi trước khi tải. `audio-capture` không dùng Whisper.
+- **Khi nào dùng:** không có `SpeechRecognition`, hoặc có nhưng báo lỗi khác `no-speech` và `aborted`. Khi có recognizer, lỗi nhận diện không cắt bản ghi: học viên vẫn nói hết câu. `not-allowed` (khi micro vẫn mở), `service-not-allowed` và `language-not-supported` làm các lượt sau dùng thẳng Whisper. `network`, nhận diện không khởi động được và nhận diện không kết thúc trong 1,5 giây chỉ áp dụng cho lượt đó và luôn hỏi trước khi tải: một lần chậm không được tắt nhận diện của Chrome cả phiên. Nhận diện kết thúc mà chưa từng báo `start` sau ít nhất 1 giây ghi thì coi như không dùng được và xử lý như bị chặn, nhưng chỉ khi `SpeechRecognition.available()` cũng trả `unavailable`; thiếu xác nhận đó thì chỉ mời tải. `audio-capture` không dùng Whisper.
 - **Mô hình:** `base.en` trên máy tính, `tiny.en` trên thiết bị cảm ứng. Cả hai q8.
 - **Tải:** máy tính tải ngay khi có bản ghi đầu tiên; thiết bị cảm ứng hoặc đang bật tiết kiệm dữ liệu thì hỏi trước kèm dung lượng. Có tiến trình và nút hủy. Hủy là `worker.terminate()`. Trọng số nằm trong Cache API. Kết quả về muộn vẫn lưu vào đúng câu đã ghi; chỉ làm lại từ đầu, hủy hoặc rời trang mới bỏ. Trong lúc chấm, nút nộp bài bị khóa kèm lý do.
 - **Lọc im lặng:** bản ghi quá ngắn hoặc quá nhỏ trả chuỗi rỗng, vì Whisper hay bịa chữ từ im lặng.
 - **Máy yếu:** suy luận (không tính thời gian tải) quá 60 giây thì dừng và quay về tự đánh giá. Tab bị sập khi đang chạy mô hình thì phiên đó không thử lại (cờ trong `sessionStorage`, xóa khi xong, khi hủy và ở `pagehide`).
 - **Nơi đặt:** trọng số ở bucket R2 `LIBRARY_AUDIO`, tiền tố `speech-models/`, phục vụ qua `GET /public/speech-models/*` theo danh sách đường dẫn cố định, CORS chỉ cho origin của ứng dụng. WASM đi cùng bản build học viên.
-- **Đưa lên R2:** một script kiểm sha256. Staging chạy trong `deploy-staging.yml`, sau mọi smoke check, bỏ qua khi đã có. Production chạy tay bằng workflow. Ứng dụng thử một tệp nhỏ trước khi mời tải; chưa có thì giữ luồng tự đánh giá hiện tại, nên bản production không hỏng khi chưa đưa mô hình lên, và xóa tệp đó là cách tắt tính năng.
+- **Đưa lên R2:** một script kiểm sha256. Staging chạy trong `deploy-staging.yml`, sau mọi smoke check, bỏ qua khi đã có. Production chạy tay bằng workflow. Ứng dụng thử một tệp nhỏ trước khi mời tải; chưa có thì giữ luồng tự đánh giá hiện tại, nên bản production không hỏng khi chưa đưa mô hình lên, và xóa tệp đó chặn mọi lượt tải mới. Máy đã tải mô hình vẫn dùng bản trong cache; muốn tắt hẳn thì lùi Worker.
 - **CSP:** thêm `'wasm-unsafe-eval'` cho `/student`. Không thêm `blob:`. CSP không chặn được tải từ tên miền ngoài vì `connect-src` đã mở `https:`, nên worker bọc `env.fetch` và từ chối mọi URL ngoài hai nơi trên.
 
 ## Decisions taken without asking
@@ -92,7 +92,7 @@ Ngữ điệu, trọng âm câu, độ trôi chảy; dịch vụ trả phí; ch�
 
 Ba lượt phản biện ngày 2027-01-02: giả định và lỗi vận hành (8 phát hiện), bảo mật và hạ tầng (7), cố vấn plan (CONDITIONAL). Tất cả được chấp nhận và đã đưa vào các mục trên. Đáng kể nhất: lỗi nhận diện cắt mất bản ghi mà Whisper cần; kết quả về muộn bị bỏ khi đổi câu hay nộp bài; ghép theo chữ cho điểm đủ nhầm; tệp decoder 51,2 MiB vượt trần 50 MiB của hàm tải R2; đường dẫn `onnx/` của thư viện không khớp route hai đoạn; bước đưa mô hình đặt trước smoke check.
 
-Đề xuất thêm cờ build-time để tắt nhánh dự phòng không áp dụng: việc có hay không có tệp mô hình đã làm được vai trò đó.
+Đề xuất thêm cờ build-time để tắt nhánh dự phòng không áp dụng: việc có hay không có tệp mô hình đã quyết định ai tải được, còn tắt hẳn thì lùi Worker.
 
 ## Validation Log
 
@@ -100,5 +100,43 @@ Kiểm trong trình duyệt thật, dưới đúng chuỗi CSP của `/student`:
 - Thiếu `'wasm-unsafe-eval'`: Firefox 153 chặn WASM, không khởi tạo được.
 - Alias sang `onnxruntime-web/wasm`: bản build chỉ còn một tệp `.wasm` 14,8 MB. Không alias thì có thêm tệp 28,7 MB.
 - Chromium, `tiny.en`, máy đang tải nặng: khởi tạo 3,5 giây, 4,0–4,4 giây cho câu 3 giây. Mọi yêu cầu cùng gốc.
+- Firefox desktop từ bản 160 có `SpeechRecognition` chạy trên máy (ghi chú phát hành trên MDN). `start()` không tự tải gói ngôn ngữ, chỉ `install()` mới tải. Đo trên 162.0.2 khi chưa có gói: `start()` không phát sự kiện nào, chỉ có `end` sau `stop()`. Vì vậy không được suy ra «Firefox không có API».
 - Firefox chính thức 162, máy đang quá tải khoảng 2,5 lần: `tiny.en` 4,2–6,1 giây, `base.en` 9,2–13,2 giây cho câu 3 giây. Trên máy rảnh ước còn khoảng một nửa, nên giữ `base.en` cho máy tính.
 - Bản Firefox đi kèm Playwright không có trình biên dịch WASM tối ưu nên mất 43–51 giây cho cùng câu đó. Bằng chứng AC4 phải lấy từ Firefox chính thức.
+
+<!-- agentkit:progress:start -->
+## Progress snapshot (AgentKit)
+
+Written by an AgentKit hook; edits inside this block are replaced.
+Updated: 2027-01-02T17:11:46.420Z (Stop)
+Branch: vinh19410/feat-shadowing-cham-phat-am-theo-phien-am-voi-mu at c0e66649
+
+Plan phases (from the plan checkboxes): 0 of 5 complete
+- phase-01-scoring-core.md: pending
+- phase-02-display.md: pending
+- phase-03-speech-fallback.md: pending
+- phase-04-proof-and-ship.md: pending
+- plan.md: not started (0/7)
+
+Open steps in plan.md:
+- open: AC1: Bộ test cố định gồm đúng hoàn toàn, đồng âm, sai một nguyên âm, sai một phụ âm, thiếu từ, thừa từ, viết tắt, không có phiên âm; mỗi trường hợp ghi điểm ...
+- open: AC2: 10 từ với 8 đúng và 2 gần đúng cho 90%; 7 đúng, 1 gần đúng, 2 thiếu cho 75% và chưa đạt.
+- open: AC3: Bài nộp cũ giữ điểm, trạng thái và màu ở cả hai phía; câu cũ đạt 75–79% không thành câu yếu.
+- open: AC4: Trên Firefox, học viên ghi âm và nhận điểm tự động, dưới đúng CSP của production.
+- open: AC5: Trình duyệt có nhận diện hoạt động thì không có yêu cầu nào tới /public/speech-models/ .
+- more open steps: 2
+
+Uncommitted files: 50
+- .github/workflows/deploy-staging.yml
+- AGENTS.md
+- CHANGELOG.md
+- DESIGN.md
+- apps/e2e/specs/shadowing-lesson.spec.ts
+- apps/lms/scripts/assemble-dist.mjs
+- apps/lms/scripts/assemble-dist.test.ts
+- apps/lms/src/security-headers.ts
+- apps/lms/src/worker.test.ts
+- apps/server/src/app.ts
+- apps/student/package.json
+- apps/student/src/components/quiz/quiz-take-view.tsx
+<!-- agentkit:progress:end -->

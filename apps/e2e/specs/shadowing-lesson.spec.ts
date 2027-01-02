@@ -6,7 +6,12 @@ import {
 	verifyStudentEmailFromMailLog,
 } from "./helpers";
 import { type QuizFixture, seedQuizFixture } from "./helpers-quiz";
-import { LMS_ORIGIN, STUDENT_BASE_URL, WEB_ORIGIN } from "./origins";
+import {
+	LMS_ORIGIN,
+	STUDENT_BASE_URL,
+	TEACHER_BASE_URL,
+	WEB_ORIGIN,
+} from "./origins";
 
 const PASSWORD = "password-8chars";
 const runToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -1008,6 +1013,139 @@ test.describe("Shadowing practice UI (#1091)", () => {
 			await expect(lookup("don't")).toContainText("/doʊnt/");
 			await expect(lookup("don't")).toContainText("(do not) không, đừng");
 		} finally {
+			await studentContext.close();
+		}
+	});
+
+	test("colours near-miss words for the student and the teacher, and never downloads a recogniser the browser does not need", async ({
+		browser,
+	}) => {
+		test.setTimeout(120_000);
+		const studentEmail = `shadow.near.${runToken}@test.local`;
+		const title = `E2E Shadowing near miss ${runToken}`;
+		const teacherContext = await browser.newContext({ baseURL: WEB_ORIGIN });
+		const studentContext = await browser.newContext({ baseURL: LMS_ORIGIN });
+
+		try {
+			const teacherPage = await teacherContext.newPage();
+			const teacherEmail = await signUpViaApi(teacherPage, {
+				name: "Cô Shadowing Gần Đúng",
+			});
+			await seedQuizFixture({
+				orgId: await orgIdForTeacherEmail(teacherEmail),
+				orgName: "unused",
+				className: `Lớp Shadowing gần đúng ${runToken}`,
+				studentName: "Học Viên Shadowing",
+				studentEmail,
+				prompts: [
+					{
+						title,
+						skill: "listening",
+						part: "s1",
+						type: "shadowing",
+						note: "",
+						passage: "",
+						questions: [
+							{
+								stem: "We had a ship in the big village.",
+								opts: null,
+								answer: "PASS",
+								alts: "",
+								type: "shadowing",
+								translation: "Chúng tôi có một con tàu ở ngôi làng lớn.",
+							},
+						],
+					},
+				],
+			});
+
+			const page = await studentContext.newPage();
+			page.on("dialog", (d) => void d.accept());
+			const modelRequests: string[] = [];
+			page.on("request", (request) => {
+				if (/speech-models|whisper-worker|ort-wasm/.test(request.url())) {
+					modelRequests.push(request.url());
+				}
+			});
+			// Trình duyệt tự nhận diện được: micro im lặng, chữ nghe được cho sẵn.
+			await page.addInitScript(() => {
+				navigator.mediaDevices.getUserMedia = async () =>
+					new AudioContext().createMediaStreamDestination().stream;
+				class HeardSpeech {
+					onresult: ((event: unknown) => void) | null = null;
+					onend: (() => void) | null = null;
+					start() {}
+					abort() {}
+					stop() {
+						const transcript = "we had a sheep in the big now";
+						this.onresult?.({
+							results: [{ isFinal: true, length: 1, 0: { transcript } }],
+						});
+						this.onend?.();
+					}
+				}
+				Object.assign(window, {
+					SpeechRecognition: HeardSpeech,
+					webkitSpeechRecognition: HeardSpeech,
+				});
+			});
+			await openStudentPortal(page, studentEmail);
+			await page.getByRole("link", { name: `Làm bài: ${title}` }).click();
+			await page
+				.getByRole("alertdialog", { name: "Bắt đầu làm bài" })
+				.getByRole("button", { name: "Bắt đầu" })
+				.click();
+
+			await page.getByRole("button", { name: "Bắt đầu ghi âm" }).click();
+			await page.getByRole("button", { name: "Dừng ghi âm" }).click();
+			await expect(page.getByTestId("shadowing-score")).toHaveText("81%");
+			const notes = page.locator('[data-slot="shadowing-verdict-notes"]');
+			await expect(notes).toContainText("ship: cần /ʃɪp/");
+			await expect(notes).toContainText("lệch nguyên âm");
+			await expect(notes).toContainText("Từ cần chú ý: village");
+			await expect(notes).toContainText("now");
+			const themeSwitch = page.getByRole("switch", { name: "Giao diện tối" });
+			for (const theme of ["light", "dark"]) {
+				for (const [width, height] of [
+					[1440, 900],
+					[768, 1024],
+					[375, 812],
+				] as const) {
+					await assertNoOverflow(page, width, height);
+					await notes.scrollIntoViewIfNeeded();
+					await capturePot(page, `1435-student-${width}-${theme}.png`);
+				}
+				await page.setViewportSize({ width: 1440, height: 900 });
+				await themeSwitch.click();
+			}
+			expect(modelRequests).toEqual([]);
+
+			await page.getByRole("button", { name: "Nộp bài" }).click();
+			await page
+				.getByRole("alertdialog")
+				.getByRole("button", { name: "Nộp bài" })
+				.click();
+			await expect(page).toHaveURL(/\/learn\/quizzes\/attempt\/[^/]+$/);
+			const attemptId = new URL(page.url()).pathname.split("/").at(-1);
+
+			await teacherPage.setViewportSize({ width: 1440, height: 900 });
+			await teacherPage.goto(`${TEACHER_BASE_URL}/grading/${attemptId}`);
+			const teacherNotes = teacherPage.locator(
+				'[data-slot="shadowing-verdict-notes"]',
+			);
+			await expect(teacherNotes).toContainText("ship: cần /ʃɪp/");
+			await expect(teacherNotes).toContainText("Từ cần chú ý: village");
+			for (const [width, height] of [
+				[1440, 900],
+				[768, 1024],
+				[375, 812],
+			] as const) {
+				await assertNoOverflow(teacherPage, width, height);
+				await teacherNotes.scrollIntoViewIfNeeded();
+				await capturePot(teacherPage, `1435-teacher-${width}-light.png`);
+			}
+		} finally {
+			await teacherContext.close();
 			await studentContext.close();
 		}
 	});
