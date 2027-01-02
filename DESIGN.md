@@ -236,6 +236,7 @@ có chủ đích theo token hệ có sẵn, không phải sót quét:
 - **Phiên âm là phần phụ:** chữ nhỏ `text-muted-foreground`, `aria-hidden`, không bôi chọn được. Trình đọc màn hình chỉ đọc câu.
 - **Từ là nút, không đổi kiểu chữ:** không gạch chân, chỉ có nền khi rê chuột và viền focus. Rộng tối thiểu 24px để bấm được từ `I`, `a`.
 - **Focus khi đóng từ điển:** đóng bằng Esc hoặc nút X thì về nút từ nếu mở bằng bàn phím, về khung bài nếu mở bằng chuột (để `Space` vẫn là «Nghe mẫu»). Bấm ra ngoài thì focus thuộc về chỗ vừa bấm.
+- **Hai công tắc «IPA»:** một cho câu đang luyện (mặc định bật), một cho danh sách câu (mặc định tắt), cùng kiểu với nút «Bản dịch» (`shadowingToggleClassName`). Bật hay tắt ở danh sách giữ nguyên vị trí câu đang luyện (`useSentenceListScroll`).
 - **Bản «Làm thử»:** popover vẫn mở và có phiên âm, phần nghĩa báo «Bản xem trước không tra từ.».
 
 ## Lệch có chủ đích so với design mẫu — trang ngân hàng bài tập (/teacher/assignments) (#1043)
