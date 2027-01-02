@@ -1754,7 +1754,8 @@ describe("Student Portal Placement Test (#748)", () => {
 		expect(speakingTab.className).toContain("text-foreground");
 		expect(speakingTab.className).toContain("shadow-sm");
 		expect(speakingTab.className).toContain("dark:border-input");
-		expect(speakingTab.className).toContain("dark:bg-input/30");
+		expect(speakingTab.className).toContain("dark:bg-input-surface");
+		expect(speakingTab.className).not.toContain("dark:bg-input/30");
 		expect(speakingTab.className).toContain("shrink-0");
 		expect(speakingTab.className).toContain("transition-shadow");
 		expect(speakingTab.className).not.toContain(

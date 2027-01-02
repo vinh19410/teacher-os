@@ -52,7 +52,7 @@ export function AuthTabs({ mode, onChange, disabled }: AuthTabsProps) {
 					className={cn(
 						"inline-flex h-9 items-center justify-center whitespace-nowrap rounded-md border border-transparent px-3 text-sm outline-none transition-[color,box-shadow] focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
 						mode === tab.id
-							? "bg-background font-medium text-foreground shadow-sm dark:border-input dark:bg-input/30"
+							? "bg-background font-medium text-foreground shadow-sm dark:border-input dark:bg-input-surface"
 							: "hover:text-foreground",
 					)}
 				>

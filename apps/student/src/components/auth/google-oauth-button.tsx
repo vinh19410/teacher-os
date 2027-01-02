@@ -64,7 +64,7 @@ export function GoogleOAuthButton({
 			type="button"
 			disabled={isRedirecting}
 			onClick={handleGoogleSignIn}
-			className="inline-flex h-9 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border bg-background font-medium text-sm shadow-xs outline-none transition-all hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 dark:border-input dark:bg-input/30"
+			className="inline-flex h-9 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border bg-background font-medium text-sm shadow-xs outline-none transition-all hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 dark:border-input dark:bg-input-surface"
 		>
 			<GoogleIcon />
 			{isRedirecting ? "Đang chuyển hướng…" : "Tiếp tục với Google"}

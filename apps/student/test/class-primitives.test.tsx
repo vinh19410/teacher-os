@@ -335,7 +335,8 @@ describe("Tabs (student v2 primitive)", () => {
 		expect(activeTab.className).toContain("text-foreground");
 		expect(activeTab.className).toContain("shadow-sm");
 		expect(activeTab.className).toContain("dark:border-input");
-		expect(activeTab.className).toContain("dark:bg-input/30");
+		expect(activeTab.className).toContain("dark:bg-input-surface");
+		expect(activeTab.className).not.toContain("dark:bg-input/30");
 		expect(activeTab.className).toContain("shrink-0");
 		expect(activeTab.className).toContain("transition-shadow");
 		expect(activeTab.className).not.toContain("transition-[color,box-shadow]");

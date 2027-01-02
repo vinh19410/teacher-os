@@ -88,7 +88,7 @@ export function PracticeSelect({
 			<select
 				value={value}
 				onChange={(event) => onChange(event.target.value)}
-				className="select-chevron h-9 min-w-0 max-w-full truncate rounded-md border border-input bg-background pr-9 pl-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
+				className="select-chevron h-9 min-w-0 max-w-full truncate rounded-md border border-input bg-background pr-9 pl-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input-surface"
 			>
 				<option value="">{label}</option>
 				{options.map((option) => {

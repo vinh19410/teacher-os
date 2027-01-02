@@ -706,7 +706,7 @@ export function SubmissionView({
 															"inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 font-medium text-xs transition-colors focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
 															isActive
 																? "border-primary bg-primary text-primary-foreground shadow-xs"
-																: "border-input bg-background text-foreground hover:bg-accent dark:bg-input/30 dark:hover:bg-input/50",
+																: "border-input bg-background text-foreground hover:bg-accent dark:bg-input-surface dark:hover:bg-input-surface-hover",
 														)}
 													>
 														<span className="tabular-nums">File {idx + 1}</span>

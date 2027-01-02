@@ -5,7 +5,7 @@ import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
 export type BackButtonSize = "default" | "compact";
 
 const BASE_CLASSES =
-	"group/back inline-flex w-fit max-w-full shrink-0 select-none items-center justify-center whitespace-nowrap rounded-md border border-input bg-background font-medium text-foreground text-sm shadow-xs outline-none transition-[color,background-color,border-color,box-shadow] duration-150 ease-[var(--ease-standard)] hover:bg-accent hover:text-accent-foreground active:bg-accent/80 focus-visible:shadow-[var(--focus-ring)] disabled:pointer-events-none disabled:opacity-50 dark:bg-input/30 dark:hover:bg-input/50";
+	"group/back inline-flex w-fit max-w-full shrink-0 select-none items-center justify-center whitespace-nowrap rounded-md border border-input bg-background font-medium text-foreground text-sm shadow-xs outline-none transition-[color,background-color,border-color,box-shadow] duration-150 ease-[var(--ease-standard)] hover:bg-accent hover:text-accent-foreground active:bg-accent/80 focus-visible:shadow-[var(--focus-ring)] disabled:pointer-events-none disabled:opacity-50 dark:bg-input-surface dark:hover:bg-input-surface-hover";
 
 const SIZE_CLASSES: Record<BackButtonSize, string> = {
 	default: "min-h-11 px-4 py-2 gap-2 sm:min-h-10",

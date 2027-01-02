@@ -32,7 +32,7 @@ const variantClasses: Record<Variant, string> = {
 	destructive: "bg-destructive text-white shadow-xs hover:bg-destructive/90",
 	danger: "bg-destructive text-white shadow-xs hover:bg-destructive/90",
 	outline:
-		"border bg-background shadow-xs hover:bg-accent hover:text-accent-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
+		"border bg-background shadow-xs hover:bg-accent hover:text-accent-foreground dark:border-input dark:bg-input-surface dark:hover:bg-input-surface-hover",
 	secondary:
 		"bg-secondary text-secondary-foreground shadow-xs hover:bg-secondary/80",
 	ghost: "hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50",

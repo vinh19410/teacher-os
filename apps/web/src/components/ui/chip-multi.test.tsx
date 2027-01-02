@@ -60,14 +60,19 @@ describe("ChipMulti view-only", () => {
 		expect(writing.classList.contains("bg-secondary")).toBe(false);
 		expect(writing.classList.contains("bg-background")).toBe(false);
 		expect(writing.classList.contains("dark:bg-input/30")).toBe(false);
+		expect(writing.classList.contains("dark:bg-input-surface")).toBe(false);
 
 		expect(speaking.getAttribute("aria-pressed")).toBe("false");
 		expect(speaking.classList.contains("border-input")).toBe(true);
 		expect(speaking.classList.contains("bg-background")).toBe(true);
 		expect(speaking.classList.contains("text-foreground")).toBe(true);
 		expect(speaking.classList.contains("hover:bg-accent")).toBe(true);
-		expect(speaking.classList.contains("dark:bg-input/30")).toBe(true);
-		expect(speaking.classList.contains("dark:hover:bg-input/50")).toBe(true);
+		expect(speaking.classList.contains("dark:bg-input-surface")).toBe(true);
+		expect(
+			speaking.classList.contains("dark:hover:bg-input-surface-hover"),
+		).toBe(true);
+		expect(speaking.classList.contains("dark:bg-input/30")).toBe(false);
+		expect(speaking.classList.contains("dark:hover:bg-input/50")).toBe(false);
 		expect(speaking.classList.contains("border-transparent")).toBe(false);
 		expect(speaking.classList.contains("bg-primary")).toBe(false);
 	});

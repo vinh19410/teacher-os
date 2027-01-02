@@ -534,7 +534,7 @@ export function TimeInput24h({
 									focusRingBtnCls,
 									isSelected
 										? "border-primary bg-primary font-medium text-primary-foreground"
-										: "border-input bg-background text-foreground hover:bg-accent dark:bg-input/30",
+										: "border-input bg-background text-foreground hover:bg-accent dark:bg-input-surface",
 								)}
 							>
 								{preset}

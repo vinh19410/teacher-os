@@ -582,7 +582,7 @@ export function AutoTriggerRuleDialog({
 									"rounded-lg border p-3.5 transition-colors duration-150",
 									triggerType === "session_milestone"
 										? "border-primary bg-muted/60 ring-1 ring-primary"
-										: "border-input bg-background dark:bg-input/30",
+										: "border-input bg-background dark:bg-input-surface",
 								)}
 							>
 								<label className="flex cursor-pointer items-start gap-2.5">
@@ -723,7 +723,7 @@ export function AutoTriggerRuleDialog({
 									"flex cursor-pointer items-start gap-2.5 rounded-lg border p-3.5 transition-colors duration-150",
 									triggerType === "course_end"
 										? "border-primary bg-muted/60 ring-1 ring-primary"
-										: "border-input bg-background hover:bg-accent/40 dark:bg-input/30",
+										: "border-input bg-background hover:bg-accent/40 dark:bg-input-surface",
 								)}
 							>
 								<input
@@ -780,7 +780,7 @@ export function AutoTriggerRuleDialog({
 											"flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm transition-colors duration-150",
 											active
 												? "border-primary bg-muted text-foreground ring-1 ring-primary"
-												: "border-input bg-background text-foreground hover:bg-accent dark:bg-input/30",
+												: "border-input bg-background text-foreground hover:bg-accent dark:bg-input-surface",
 										)}
 									>
 										<span className="flex items-center gap-2">

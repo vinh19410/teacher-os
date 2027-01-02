@@ -165,7 +165,7 @@ export function CommunicationScoreInput({
 								"inline-flex min-h-8 min-w-10 cursor-pointer items-center justify-center rounded-md border px-2.5 font-mono text-xs tabular-nums outline-none transition-colors duration-150 focus-visible:shadow-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-50",
 								active
 									? "border-primary bg-primary font-semibold text-primary-foreground"
-									: "border-input bg-background text-foreground hover:bg-accent dark:bg-input/30 dark:hover:bg-input/50",
+									: "border-input bg-background text-foreground hover:bg-accent dark:bg-input-surface dark:hover:bg-input-surface-hover",
 							)}
 						>
 							{milestone}

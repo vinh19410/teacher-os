@@ -862,7 +862,7 @@ function AssignmentBank({
 									filtersOpen ? "grid grid-cols-1" : "hidden",
 								)}
 							>
-								<div className="flex items-center gap-2 rounded-md border border-input bg-background pl-3 shadow-xs focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 dark:bg-input/30">
+								<div className="flex items-center gap-2 rounded-md border border-input bg-background pl-3 shadow-xs focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 dark:bg-input-surface">
 									<label
 										htmlFor="assignment-part-select"
 										className="shrink-0 whitespace-nowrap text-muted-foreground text-sm"
@@ -904,7 +904,7 @@ function AssignmentBank({
 									</select>
 								</div>
 
-								<div className="flex items-center gap-2 rounded-md border border-input bg-background pl-3 shadow-xs focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 dark:bg-input/30">
+								<div className="flex items-center gap-2 rounded-md border border-input bg-background pl-3 shadow-xs focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 dark:bg-input-surface">
 									<label
 										htmlFor="assignment-status-select"
 										className="shrink-0 whitespace-nowrap text-muted-foreground text-sm"
@@ -932,7 +932,7 @@ function AssignmentBank({
 									</select>
 								</div>
 
-								<div className="flex items-center gap-2 rounded-md border border-input bg-background pl-3 shadow-xs focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 dark:bg-input/30">
+								<div className="flex items-center gap-2 rounded-md border border-input bg-background pl-3 shadow-xs focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 dark:bg-input-surface">
 									<label
 										htmlFor="assignment-sort-select"
 										className="shrink-0 whitespace-nowrap text-muted-foreground text-sm"
