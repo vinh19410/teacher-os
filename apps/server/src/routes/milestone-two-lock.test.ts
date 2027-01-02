@@ -289,6 +289,7 @@ async function createHarness(
 
 	return {
 		db,
+		client,
 		clock,
 		send,
 		json,
@@ -903,5 +904,121 @@ describe("installment invoices", () => {
 		expect((await create(h, { amount: 1_000_000 })).status).toBe(201);
 		const [row] = await h.db.select().from(schema.invoice);
 		expect(row?.type).toBe("");
+	});
+});
+
+describe("invoice emails", () => {
+	const create = async (h: Harness, body: Record<string, unknown>) => {
+		const res = await h.send("owner", "/api/invoices", "POST", {
+			enrollmentId: "enr-1",
+			due: LAST,
+			...body,
+		});
+		expect(res.status).toBe(201);
+	};
+	const remind = async (h: Harness) => {
+		const res = await h.send("owner", "/api/debt-reminders", "POST", {
+			studentIds: ["stu-1"],
+		});
+		expect(res.status).toBe(200);
+	};
+	const emails = async (h: Harness, eventType = "invoice_issued") =>
+		(await h.db.select().from(schema.notificationRecord))
+			.filter((row) => row.eventType === eventType)
+			.map((row) => ({ html: row.htmlBody ?? "", text: row.textBody ?? "" }));
+
+	test("say the first installment pays for the sessions up to the midterm, when issued and when reminded", async () => {
+		const h = await createHarness();
+		await create(h, { installment: 1, amount: HALF });
+		await remind(h);
+		const sent = [
+			...(await emails(h)),
+			...(await emails(h, "tuition_reminder")),
+		];
+		expect(sent).toHaveLength(2);
+		for (const mail of sent) {
+			for (const body of [mail.html, mail.text]) {
+				expect(body).toContain("Học phí lần 1");
+				expect(body).toContain("Buổi 1 đến buổi 3 (thi giữa kỳ)");
+				expect(body).toContain("16/11/2026 – 30/11/2026");
+			}
+		}
+	});
+
+	test("say the second installment pays for every session that is locked until then", async () => {
+		const h = await createHarness();
+		await create(h, { installment: 2, amount: HALF });
+		const [mail] = await emails(h);
+		expect(mail?.text).toContain("- Buổi học: Buổi 4 đến hết khóa");
+		expect(mail?.text).toContain("- Lịch học dự kiến: Từ 07/12/2026");
+		expect((await h.lockedDates())[0]).toBe(AFTER);
+	});
+
+	test("number the sessions like the class does when one is a holiday", async () => {
+		const h = await createHarness({
+			kinds: ["lesson", "midterm", "lesson", "lesson"],
+		});
+		await h.db
+			.update(schema.lesson)
+			.set({ status: "holiday" })
+			.where(eq(schema.lesson.date, "2026-11-23"));
+		await create(h, { installment: 1, amount: HALF });
+		const [mail] = await emails(h);
+		expect(mail?.text).toContain("Buổi 1 đến buổi 2 (thi giữa kỳ)");
+		expect(mail?.text).toContain("16/11/2026 – 30/11/2026");
+	});
+
+	test("still count a cancelled session, like the class schedule does", async () => {
+		const h = await createHarness();
+		await h.db
+			.update(schema.lesson)
+			.set({ status: "cancelled" })
+			.where(eq(schema.lesson.date, "2026-11-23"));
+		await create(h, { installment: 1, amount: HALF });
+		const [mail] = await emails(h);
+		expect(mail?.text).toContain("Buổi 1 đến buổi 3 (thi giữa kỳ)");
+	});
+
+	test("leave the sessions of the second installment out when the syllabus ends at the midterm", async () => {
+		const h = await createHarness({ kinds: ["lesson", "lesson", "midterm"] });
+		await create(h, { installment: 2, amount: HALF });
+		const [mail] = await emails(h);
+		expect(mail?.text).toContain("- Nội dung thu: Học phí lần 2");
+		expect(mail?.text).not.toContain("Buổi học");
+	});
+
+	test("name only the installment when the class has no midterm", async () => {
+		const h = await createHarness({ kinds: ["lesson", "lesson", "lesson"] });
+		await create(h, { installment: 1, amount: HALF });
+		const [mail] = await emails(h);
+		expect(mail?.text).toContain("- Nội dung thu: Học phí lần 1");
+		expect(mail?.text).not.toContain("Buổi học");
+	});
+
+	test("do not guess what a free amount pays for", async () => {
+		const h = await createHarness();
+		await create(h, { amount: HALF });
+		await remind(h);
+		const sent = [
+			...(await emails(h)),
+			...(await emails(h, "tuition_reminder")),
+		];
+		expect(sent).toHaveLength(2);
+		for (const mail of sent) {
+			expect(mail.text).not.toContain("Nội dung thu");
+			expect(mail.text).not.toContain("Buổi học");
+		}
+	});
+
+	test("still go out when the class syllabus cannot be read", async () => {
+		const h = await createHarness();
+		await h.client.execute("ALTER TABLE syllabus_module RENAME TO hidden");
+		await create(h, { installment: 1, amount: HALF });
+		await remind(h);
+		for (const type of ["invoice_issued", "tuition_reminder"]) {
+			const [mail] = await emails(h, type);
+			expect(mail?.text).toContain("- Nội dung thu: Học phí lần 1");
+			expect(mail?.text).not.toContain("Buổi học");
+		}
 	});
 });

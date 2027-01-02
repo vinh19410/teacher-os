@@ -1,7 +1,7 @@
 ---
 title: "Email hóa đơn ghi rõ lần đóng và các buổi được học"
 description: "Email hóa đơn và email nhắc học phí của hóa đơn lập theo lần ghi rõ học phí lần mấy, dành cho buổi nào đến buổi nào và khoảng ngày theo lịch lớp."
-status: pending
+status: completed
 priority: P2
 effort: "3h"
 branch: feat/invoice-email-tuition-coverage
@@ -36,15 +36,15 @@ Ví dụ hóa đơn lần 1: «Buổi 1 đến buổi 12 (thi giữa kỳ)», «
 
 ## Acceptance criteria
 
-- [ ] AC1: Email tạo hóa đơn lần 1 có lần đóng, «Buổi 1 đến buổi M (thi giữa kỳ)» và khoảng ngày, ở cả HTML và bản chữ.
-- [ ] AC2: Email lần 2 có «Buổi M+1 đến hết khóa» và ngày bắt đầu.
-- [ ] AC3: Email nhắc học phí của hóa đơn lần 1/2 có cùng thông tin.
-- [ ] AC4: Lớp không có giữa kỳ: có lần đóng, không có dòng buổi học.
-- [ ] AC5: Hóa đơn tự nhập số tiền: email không đổi.
-- [ ] AC6: Đọc giáo trình lỗi: hóa đơn vẫn tạo (201), email vẫn gửi.
+- [x] AC1: Email tạo hóa đơn lần 1 có lần đóng, «Buổi 1 đến buổi M (thi giữa kỳ)» và khoảng ngày, ở cả HTML và bản chữ.
+- [x] AC2: Email lần 2 có «Buổi M+1 đến hết khóa» và ngày bắt đầu.
+- [x] AC3: Email nhắc học phí của hóa đơn lần 1/2 có cùng thông tin.
+- [x] AC4: Lớp không có giữa kỳ: có lần đóng, không có dòng buổi học.
+- [x] AC5: Hóa đơn tự nhập số tiền: email không đổi.
+- [x] AC6: Đọc giáo trình lỗi: hóa đơn vẫn tạo (201), email vẫn gửi.
 
 ## Phases
 
 | Phase | Name | Status |
 |-------|------|--------|
-| 1 | [Nội dung email và dữ liệu buổi học](./phase-01-email-coverage.md) | Pending |
+| 1 | [Nội dung email và dữ liệu buổi học](./phase-01-email-coverage.md) | Completed |

@@ -72,6 +72,7 @@ import {
 } from "@teacher-os/api/skeleton";
 import {
 	installmentInvoiceType,
+	installmentOfInvoiceType,
 	splitTuitionFee,
 } from "@teacher-os/api/tuition-milestone";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
@@ -161,6 +162,7 @@ import { suggestPlacementCommentResponse } from "../lib/comment-suggestion/servi
 import type { CommentSuggester } from "../lib/comment-suggestion/suggester";
 import { runFeedbackAutoTriggerHook } from "../lib/feedback/trigger-engine";
 import type { MediaStore } from "../lib/media-store";
+import { createInstallmentCoverageLoader } from "../lib/milestone-lock";
 import {
 	buildDeliveryIdempotencyKey,
 	deliverNotifications,
@@ -5934,6 +5936,7 @@ export function kernelRoutes(deps: {
 		const [enrollmentRow] = await db
 			.select({
 				studentId: enrollment.studentId,
+				classId: enrollment.classId,
 				status: enrollment.status,
 				className: classTable.name,
 				tuitionFee: classTable.tuitionFee,
@@ -6051,6 +6054,12 @@ export function kernelRoutes(deps: {
 				error instanceof Error ? error.message : String(error),
 			);
 		}
+		const coverage = input.installment
+			? await createInstallmentCoverageLoader(db, ctx.orgId)(
+					enrollmentRow.classId,
+					input.installment,
+				)
+			: null;
 		await notify(ctx.orgId, [
 			invoiceIssuedEvent({
 				id: invoiceId,
@@ -6059,6 +6068,8 @@ export function kernelRoutes(deps: {
 				due,
 				studentName: enrolledStudent.name,
 				className: enrollmentRow.className ?? undefined,
+				installment: input.installment,
+				coverage,
 				note: input.note,
 				orgName,
 				payToken,
@@ -6639,7 +6650,9 @@ export function kernelRoutes(deps: {
 			note: string;
 			paymentCode: string | null;
 			payToken: string | null;
+			type: string;
 			studentName: string;
+			classId: string | null;
 			className: string | null;
 		}> = [];
 
@@ -6660,7 +6673,9 @@ export function kernelRoutes(deps: {
 				note: invoice.note,
 				paymentCode: invoice.paymentCode,
 				payToken: invoice.payToken,
+				type: invoice.type,
 				studentName: student.name,
+				classId: enrollment.classId,
 				className: classTable.name,
 			};
 			const rows = classId
@@ -6719,7 +6734,16 @@ export function kernelRoutes(deps: {
 		}
 
 		const vnToday = vietnamTodayISO(deps.now?.());
-		const events = openInvoices.map((inv) => {
+		const loadCoverage = createInstallmentCoverageLoader(db, ctx.orgId);
+		const coverages = await Promise.all(
+			openInvoices.map((inv) => {
+				const installment = installmentOfInvoiceType(inv.type);
+				return installment && inv.classId
+					? loadCoverage(inv.classId, installment)
+					: null;
+			}),
+		);
+		const events = openInvoices.map((inv, index) => {
 			const amountDue = inv.amount - Math.min(inv.paidAmount, inv.amount);
 			const payment = buildEmailPaymentInfo(
 				{
@@ -6740,6 +6764,8 @@ export function kernelRoutes(deps: {
 					due: inv.due,
 					studentName: inv.studentName,
 					className: inv.className ?? undefined,
+					installment: installmentOfInvoiceType(inv.type),
+					coverage: coverages[index],
 					note: inv.note,
 					orgName,
 					payToken: inv.payToken,

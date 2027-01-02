@@ -8,8 +8,10 @@ import { hasControlChars } from "@teacher-os/api/email-html";
 import {
 	type InvoiceEmailPaymentInfo,
 	renderInvoiceEmail,
+	type TuitionCoverage,
 } from "@teacher-os/api/invoice-email";
 import { renderSessionLinkEmail } from "@teacher-os/api/session-link-email";
+import type { TuitionInstallment } from "@teacher-os/api/tuition-milestone";
 import {
 	formatViDateDisplay,
 	formatVietnamTimeHHMM,
@@ -58,6 +60,8 @@ export interface InvoiceNotificationInput {
 	paidAmount?: number;
 	studentName?: string;
 	className?: string;
+	installment?: TuitionInstallment | null;
+	coverage?: TuitionCoverage | null;
 	note?: string;
 	orgName?: string;
 	payToken?: string | null;
@@ -170,6 +174,8 @@ export function tuitionReminderEvent(
 		vnToday: vnDate,
 		studentName: invoice.studentName,
 		className: invoice.className,
+		installment: invoice.installment,
+		coverage: invoice.coverage,
 		note: invoice.note,
 		orgName: invoice.orgName,
 		brandName: BRAND_NAME,
@@ -550,6 +556,8 @@ export function invoiceIssuedEvent(
 		due: invoice.due,
 		studentName: invoice.studentName,
 		className: invoice.className,
+		installment: invoice.installment,
+		coverage: invoice.coverage,
 		note: invoice.note,
 		orgName: invoice.orgName,
 		brandName: BRAND_NAME,

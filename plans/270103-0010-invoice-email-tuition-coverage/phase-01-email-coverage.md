@@ -1,7 +1,7 @@
 ---
 phase: 1
 title: "Nội dung email và dữ liệu buổi học"
-status: pending
+status: completed
 effort: "3h"
 ---
 
@@ -41,7 +41,7 @@ failure evidence to the user. Never continue by self-reasoning.
 - Target files: `apps/server/src/lib/milestone-lock.ts` (hàm mới `findInstallmentCoverage`, `loadInstallmentCoverage`).
 - Steps: sắp các ngày trong `curriculum.byDate`, tìm vị trí `findFirstMidtermDate`; lần 1 từ vị trí 0 tới đó, lần 2 từ vị trí kế tiếp. `loadInstallmentCoverage` bắt lỗi, ghi log và trả null.
 - Success criteria: null khi không có giữa kỳ hoặc không còn buổi nào sau giữa kỳ (lần 2).
-- Verify: no verification needed (Task 1.4 kiểm qua route).
+- Verify: các test "invoice emails" ở Task 1.4 gồm nghỉ lễ, buổi hủy, không có giữa kỳ, giáo trình kết thúc ở giữa kỳ.
 
 ### Task 1.4: Nối vào hai nơi gửi email
 - Goal: email tạo hóa đơn và email nhắc đều có thông tin.
