@@ -204,7 +204,7 @@ function TodoBanner({
 			>
 				<Pin className="size-5" />
 			</span>
-			<div className="min-w-0 flex-1">
+			<div className="wrap-anywhere min-w-0 flex-1">
 				<div className="font-semibold">
 					Bạn còn {todo.length} bài chưa làm trong {className}
 				</div>
@@ -215,7 +215,7 @@ function TodoBanner({
 			<AssignmentLink
 				entry={first}
 				plain
-				className="inline-flex h-9 items-center gap-2 rounded-md bg-primary-foreground px-4 font-medium text-primary text-sm shadow-xs outline-none transition-opacity hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-ring/50 [&_svg]:size-4"
+				className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-md bg-primary-foreground px-4 font-medium text-primary text-sm shadow-xs outline-none transition-opacity hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:h-9 sm:w-auto [&_svg]:size-4"
 			>
 				Làm ngay
 				<ArrowRight aria-hidden="true" />

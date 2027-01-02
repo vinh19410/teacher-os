@@ -502,6 +502,111 @@ test.describe("Student class card & class detail page", () => {
 		);
 	});
 
+	test("to-do banner gives its text the full row and puts the button below on phones (#1456)", async ({
+		page,
+	}) => {
+		await signIn(page);
+		const classUrl = `${STUDENT_BASE_URL}/classes/${fixture.classId}`;
+		const banner = page.getByRole("region", { name: "Việc cần làm" });
+
+		const measure = () =>
+			banner.evaluate((section) => {
+				const icon = section.querySelector("span");
+				const text = section.querySelector("div");
+				const button = section.querySelector("a");
+				if (!icon || !text || !button) {
+					throw new Error("to-do banner is incomplete");
+				}
+				const style = getComputedStyle(section);
+				const box = section.getBoundingClientRect();
+				const iconBox = icon.getBoundingClientRect();
+				const textBox = text.getBoundingClientRect();
+				const buttonBox = button.getBoundingClientRect();
+				return {
+					insideViewport:
+						box.left >= 0 && box.right <= document.documentElement.clientWidth,
+					innerLeft: box.left + Number.parseFloat(style.paddingLeft),
+					innerRight: box.right - Number.parseFloat(style.paddingRight),
+					iconRight: iconBox.right,
+					iconTop: iconBox.top,
+					iconBottom: iconBox.bottom,
+					textLeft: textBox.left,
+					textTop: textBox.top,
+					textRight: textBox.right,
+					textBottom: textBox.bottom,
+					textClipped: text.scrollWidth > text.clientWidth,
+					buttonLeft: buttonBox.left,
+					buttonRight: buttonBox.right,
+					buttonTop: buttonBox.top,
+					buttonHeight: buttonBox.height,
+				};
+			});
+
+		const expectStacked = () =>
+			expect(async () => {
+				const m = await measure();
+				expect(m.insideViewport).toBe(true);
+				expect(m.textLeft).toBeGreaterThanOrEqual(m.iconRight);
+				expect(m.textTop).toBeLessThan(m.iconBottom);
+				expect(m.textBottom).toBeGreaterThan(m.iconTop);
+				expect(m.buttonTop).toBeGreaterThanOrEqual(m.textBottom);
+				expect(Math.abs(m.textRight - m.innerRight)).toBeLessThanOrEqual(1);
+				expect(Math.abs(m.buttonLeft - m.innerLeft)).toBeLessThanOrEqual(1);
+				expect(Math.abs(m.buttonRight - m.innerRight)).toBeLessThanOrEqual(1);
+				expect(m.buttonHeight).toBeGreaterThanOrEqual(44);
+				expect(m.textClipped).toBe(false);
+			}).toPass({ timeout: 5_000 });
+
+		const expectSingleRow = () =>
+			expect(async () => {
+				const m = await measure();
+				expect(m.buttonTop).toBeLessThan(m.textBottom);
+				expect(m.buttonLeft).toBeGreaterThanOrEqual(m.textRight);
+				expect(m.textClipped).toBe(false);
+			}).toPass({ timeout: 5_000 });
+
+		await page.goto(classUrl);
+		await expect(banner).toContainText(className);
+		for (const width of [320, 375]) {
+			await page.setViewportSize({ width, height: 812 });
+			await expectStacked();
+			await expect
+				.poll(() =>
+					page.evaluate(
+						() =>
+							document.documentElement.scrollWidth >
+							document.documentElement.clientWidth,
+					),
+				)
+				.toBe(false);
+		}
+
+		// Từ `sm` chữ và nút nằm cùng một hàng.
+		await page.setViewportSize({ width: 640, height: 900 });
+		await expectSingleRow();
+
+		// Tên lớp dài, có đoạn liền không khoảng trắng. Chỉ xét dải nhắc việc:
+		// tiêu đề trang chưa ngắt được chuỗi liền như vậy.
+		const longName = `Lớp luyện thi IELTS cấp tốc ${"K27".repeat(20)}`;
+		await page.route(
+			`**/api/student/classes/${fixture.classId}`,
+			async (route) => {
+				const response = await route.fetch();
+				const body = await response.json();
+				body.class.name = longName;
+				await route.fulfill({ response, json: body });
+			},
+		);
+		await page.reload();
+		await expect(banner).toContainText(longName);
+		for (const width of [320, 375]) {
+			await page.setViewportSize({ width, height: 812 });
+			await expectStacked();
+		}
+		await page.setViewportSize({ width: 640, height: 900 });
+		await expectSingleRow();
+	});
+
 	test("class detail of an invited class shows not found", async ({ page }) => {
 		await signIn(page);
 		await page.goto(`${STUDENT_BASE_URL}/classes/${fixture.invitedClassId}`);
