@@ -52,6 +52,9 @@ type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 const MAX_RECORDING_MS = 20_000;
 const STOP_SETTLE_TIMEOUT_MS = 1_500;
 const LOOP_GAP_MS = 450;
+const VOICE_STOPPED = {
+	message: "Giọng máy đã dừng. Bấm «Nghe mẫu» để nghe lại.",
+};
 const UNREADABLE = { message: "Trình duyệt chưa đọc được câu này." };
 /** Giọng máy đọc hơi chậm hơn con số trên màn hình để dễ nghe. */
 const SPEECH_RATE_SCALE = 0.95;
@@ -548,7 +551,9 @@ export function useShadowingSpeech({
 						setSpeaking(false);
 						if (outcome === "spoken") onEnd?.();
 						// Có trình duyệt đọc xong mà không báo kết thúc: đừng nói là chưa đọc.
-						if (outcome === "stuck" && !heard) setMicNotice(UNREADABLE);
+						if (outcome === "stuck") {
+							setMicNotice(heard ? VOICE_STOPPED : UNREADABLE);
+						}
 					}
 				};
 
@@ -566,6 +571,9 @@ export function useShadowingSpeech({
 				};
 				utterance.onstart = () => {
 					heard = true;
+					setMicNotice((notice) =>
+						notice === UNREADABLE || notice === VOICE_STOPPED ? null : notice,
+					);
 				};
 				utterance.onend = () => finishLoop("spoken");
 				utterance.onerror = (event) => {

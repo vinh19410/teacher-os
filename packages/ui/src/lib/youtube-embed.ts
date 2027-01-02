@@ -165,6 +165,7 @@ export function createYoutubeEmbed({
 }: YoutubeEmbedOptions): YoutubeEmbedController {
 	let destroyed = false;
 	let ready = false;
+	let wantedRate: number | null = null;
 	let failed = false;
 	let playerState = -1;
 	let rate = 1;
@@ -512,6 +513,7 @@ export function createYoutubeEmbed({
 		if (!message) return;
 		if (!ready) {
 			ready = true;
+			if (wantedRate !== null) command("setPlaybackRate", wantedRate);
 			clearInterval(handshakeTimer);
 			clearTimeout(handshakeLimit);
 			for (const name of WATCHED_EVENTS) command("addEventListener", name);
@@ -581,6 +583,7 @@ export function createYoutubeEmbed({
 			setStatus("idle");
 		},
 		setRate: (next) => {
+			wantedRate = next;
 			if (segment) segment.rate = next;
 			if (ready && !failed) command("setPlaybackRate", next);
 		},

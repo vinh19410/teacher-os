@@ -40,6 +40,8 @@ export interface UseShadowingSegmentOptions {
 	hasSpeech: boolean;
 	/** `false` khi đang ghi âm hoặc đang chờ quyền micro. */
 	canPlay: () => boolean;
+	/** Tốc độ đang chọn, cho cả khi người học bấm nút phát của chính YouTube. */
+	rate: number;
 	speak: (text: string, rate: number, loops: number, onEnd: () => void) => void;
 	/**
 	 * Hỏi khi phát hết một câu: chuyển bài sang câu kế tiếp mà `playable` cho phép
@@ -67,6 +69,7 @@ export function useShadowingSegment({
 	audioSrc,
 	hasSpeech,
 	canPlay,
+	rate: chosenRate,
 	speak,
 	next,
 	workspaceRef,
@@ -243,6 +246,8 @@ export function useShadowingSegment({
 	startRef.current = start;
 	const takeNextRef = useRef(takeNext);
 	takeNextRef.current = takeNext;
+	const chosenRateRef = useRef(chosenRate);
+	chosenRateRef.current = chosenRate;
 	const nextRef = useRef(next);
 	nextRef.current = next;
 	const claimRef = useRef(claim);
@@ -308,6 +313,7 @@ export function useShadowingSegment({
 			},
 		});
 		controllerRef.current = controller;
+		controller.setRate(chosenRateRef.current);
 
 		let lastTabAt = 0;
 		const onKeyDown = (event: KeyboardEvent) => {

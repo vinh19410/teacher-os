@@ -440,6 +440,37 @@ describe("speed", () => {
 		expect(autoStop()?.getAttribute("aria-pressed")).toBe("true");
 	});
 
+	it("sets the remembered speed on the video before anyone presses play", () => {
+		window.localStorage.setItem(
+			"teacher-os:shadowing-settings",
+			JSON.stringify({ rate: 0.5 }),
+		);
+		renderLesson();
+		const target = frame().contentWindow as Window;
+		const post = vi.spyOn(target, "postMessage").mockImplementation(() => {});
+		fireEvent.load(frame());
+		fromPlayer("onReady");
+		const rates = post.mock.calls
+			.map(([raw]) => JSON.parse(raw as string))
+			.filter((message) => message.func === "setPlaybackRate");
+		expect(rates.map((message) => message.args)).toEqual([[0.5]]);
+	});
+
+	it("gives the keyboard back after a visit to the summary, and on Esc anywhere in the lesson", () => {
+		renderLesson();
+		const lesson = screen.getByRole("group", { name: /Luyện shadowing/ });
+		fireEvent.click(screen.getByRole("tab", { name: /Tổng kết/ }));
+		const tab = screen.getByRole("tab", { name: /Luyện từng câu/ });
+		tab.focus();
+		fireEvent.click(tab, { detail: 1 });
+		expect(document.activeElement).toBe(lesson);
+		tab.focus();
+		fireEvent.keyDown(tab, { key: "Escape" });
+		expect(document.activeElement).toBe(lesson);
+		// Đã ở khung bài thì Esc là của lớp bên ngoài.
+		expect(fireEvent.keyDown(lesson, { key: "Escape" })).toBe(true);
+	});
+
 	it("gives the keyboard back to the lesson after a mouse click, and on Esc after a key press", () => {
 		renderLesson();
 		const toggle = autoStop() as HTMLElement;
@@ -723,13 +754,14 @@ describe("auto-stop", () => {
 		expect(notice()).toBeTruthy();
 
 		// Đọc được mà thiếu sự kiện kết thúc thì không phải là hỏng.
-		cleanup();
-		renderLesson({ sentences: [UNMARKED, SECOND] });
 		fireEvent.click(listenButton());
+		expect(notice()).toBeTruthy();
 		act(() => speak.mock.calls[1]?.[0].onstart());
+		expect(notice()).toBeNull();
 		act(() => vi.advanceTimersByTime(10_000));
 		expect(listenButton().textContent).toContain("Nghe mẫu");
 		expect(notice()).toBeNull();
+		expect(screen.getByText(/Giọng máy đã dừng/)).toBeTruthy();
 	});
 
 	it("forgives a broken MP3 once a later sentence has played well", async () => {

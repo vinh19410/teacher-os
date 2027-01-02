@@ -470,6 +470,7 @@ export function ShadowingLessonWorkspace({
 		audioSrc: hasTimings ? (audioSrc ?? null) : null,
 		hasSpeech: hasTTS,
 		canPlay: canPlayModel,
+		rate,
 		speak: speakSentence,
 		next: (playable) => {
 			if (
@@ -793,6 +794,16 @@ export function ShadowingLessonWorkspace({
 			tabIndex={-1}
 			role="group"
 			aria-label={`Luyện shadowing: ${title}`}
+			onKeyDown={(event) => {
+				// Đang đứng trên một nút hay ô gõ: Esc đưa về khung bài để phím tắt chạy.
+				// Đang ở khung bài thì để yên cho lớp «Làm thử» đóng lại.
+				if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+				if (view !== "practice" || confirmResetOpen) return;
+				if (event.target === event.currentTarget) return;
+				event.preventDefault();
+				event.stopPropagation();
+				focusWorkspace();
+			}}
 			className={cn(
 				"@container/workspace mx-auto w-full max-w-6xl space-y-5 outline-none focus-visible:shadow-none",
 				className,
@@ -846,7 +857,10 @@ export function ShadowingLessonWorkspace({
 							role="tab"
 							aria-selected={view === "practice"}
 							aria-controls="shadowing-panel-practice"
-							onClick={() => setView("practice")}
+							onClick={(event) => {
+								setView("practice");
+								if (event.detail > 0) focusWorkspace();
+							}}
 							className={cn(
 								"inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium text-xs transition-colors",
 								view === "practice"
@@ -1029,6 +1043,7 @@ export function ShadowingLessonWorkspace({
 					/>
 				</div>
 			) : (
+				// biome-ignore lint/a11y/useKeyWithClickEvents: chỉ trả focus sau cú bấm chuột; bàn phím có Esc ở khung bài
 				<div
 					id="shadowing-panel-practice"
 					role="tabpanel"
@@ -1043,12 +1058,6 @@ export function ShadowingLessonWorkspace({
 						if (button && !button.matches("[aria-expanded], [aria-haspopup]")) {
 							focusWorkspace();
 						}
-					}}
-					onKeyDown={(event) => {
-						if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
-						event.preventDefault();
-						event.stopPropagation();
-						focusWorkspace();
 					}}
 					className="grid @[760px]/workspace:grid-cols-[minmax(0,1fr)_290px] @[960px]/workspace:grid-cols-[minmax(0,1fr)_360px] grid-cols-1 items-start gap-5"
 				>
