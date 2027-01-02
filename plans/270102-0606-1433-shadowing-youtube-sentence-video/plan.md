@@ -41,20 +41,20 @@ Bài không có mốc thời gian giữ nguyên cách chạy hiện nay.
 
 | # | Phase | Depends | Status |
 |---|-------|---------|--------|
-| 1 | [Dữ liệu và API](./phase-01-data-path.md) | - | Pending |
-| 2 | [Trình phát và CSP](./phase-02-player.md) | 1 | Pending |
-| 3 | [Soạn bài ở admin](./phase-03-admin-editor.md) | 1, 2 | Pending |
-| 4 | [Nội dung, E2E, tài liệu](./phase-04-content-docs.md) | 1, 2 | Pending |
+| 1 | [Dữ liệu và API](./phase-01-data-path.md) | - | Completed |
+| 2 | [Trình phát và CSP](./phase-02-player.md) | 1 | Completed |
+| 3 | [Soạn bài ở admin](./phase-03-admin-editor.md) | 1, 2 | Completed |
+| 4 | [Nội dung, E2E, tài liệu](./phase-04-content-docs.md) | 1, 2 | Completed |
 
 ## Success Criteria
 
-- [ ] AC1: Bài Kiki phát được video; bấm câu nào trong 12 câu thì phát đúng câu đó.
-- [ ] AC2: Ở 1×, video dừng trong 300 ms quanh `endMs` (đo trên trình nhúng thật).
-- [ ] AC3: 13 bài cũ có mốc cho mọi câu và phát giọng gốc theo câu.
-- [ ] AC4: Bài không có mốc không đổi; bài đã giao và đã nộp không đổi.
-- [ ] AC5: Video lỗi thì chuyển nguồn và vẫn nộp được bài.
+- [x] AC1: Bài Kiki phát được video; bấm câu nào trong 12 câu thì phát đúng câu đó.
+- [x] AC2: Ở 1×, video dừng trong 300 ms quanh `endMs` (đo trên trình nhúng thật).
+- [ ] AC3: 13 bài cũ có mốc cho mọi câu và phát giọng gốc theo câu. Mốc có đủ 240 câu và các câu kết thúc trước giây 58 đạt trên trình nhúng thật; câu muộn hơn chờ người thử trên staging vì YouTube ngừng gửi dữ liệu cho trình duyệt tự động sau khoảng 60 giây.
+- [x] AC4: Bài không có mốc không đổi; bài đã giao và đã nộp không đổi.
+- [x] AC5: Video lỗi thì chuyển nguồn và vẫn nộp được bài.
 - [ ] AC6: Chạy trên Chrome, 3 viewport. Safari iOS cần người dùng thử trên máy thật.
-- [ ] AC7: Có test cho schema, bản sao, CSP và chọn nguồn; runbook được cập nhật.
+- [x] AC7: Có test cho schema, bản sao, CSP và chọn nguồn; runbook được cập nhật.
 
 ## Risks
 
@@ -68,8 +68,8 @@ Bài không có mốc thời gian giữ nguyên cách chạy hiện nay.
 ## Progress snapshot (AgentKit)
 
 Written by an AgentKit hook; edits inside this block are replaced.
-Updated: 2027-01-02T06:09:57.070Z (Stop)
-Branch: vinh19410/feat-shadowing-phat-video-youtube-va-giong-goc-t at e1375e28
+Updated: 2027-01-02T07:10:04.253Z (PreCompact)
+Branch: vinh19410/feat-shadowing-phat-video-youtube-va-giong-goc-t at 7726f458
 
 Plan phases (from the plan checkboxes): 0 of 5 complete
 - phase-01-data-path.md: pending
@@ -86,11 +86,19 @@ Open steps in plan.md:
 - open: AC5: Video lỗi thì chuyển nguồn và vẫn nộp được bài.
 - more open steps: 2
 
-Uncommitted files: 4
-- plans/270102-0606-1433-shadowing-youtube-sentence-video/phase-01-data-path.md
-- plans/270102-0606-1433-shadowing-youtube-sentence-video/phase-02-player.md
-- plans/270102-0606-1433-shadowing-youtube-sentence-video/phase-03-admin-editor.md
-- plans/270102-0606-1433-shadowing-youtube-sentence-video/phase-04-content-docs.md
+Uncommitted files: 66
+- AGENTS.md
+- apps/admin/src/components/library/library-exercise-editor.test.tsx
+- apps/admin/src/components/library/library-exercise-editor.tsx
+- apps/admin/src/components/library/shadowing-questions-editor.test.tsx
+- apps/admin/src/components/library/shadowing-questions-editor.tsx
+- apps/admin/src/routes/_auth/library/packs/$packId.test.tsx
+- apps/admin/src/routes/_auth/library/packs/index.test.tsx
+- apps/e2e/specs/helpers-quiz.ts
+- apps/e2e/specs/shadowing-lesson.spec.ts
+- apps/lms/src/security-headers.ts
+- apps/lms/src/worker.test.ts
+- apps/server/src/lib/assignments/assignment-service.ts
 <!-- agentkit:progress:end -->
 
 ## Red Team Review

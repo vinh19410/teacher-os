@@ -1,7 +1,7 @@
 ---
 phase: 1
 title: "Dữ liệu và API"
-status: pending
+status: completed
 priority: P1
 dependencies: []
 ---

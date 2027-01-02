@@ -3,6 +3,7 @@
 Tài liệu vận hành cho pipeline seed Self Study Plan hệ thống:
 - `packages/db/seed-data/study-packs/foun-gt1-discipline.json` (**Course Foun/GT1** — 69 bài, audio external allowlist `listenaminute.com` / `lingua.com`)
 - `packages/db/seed-data/study-packs/first-step-gt2.json` (**First Step/GT2** — 73 bài: 48 Reading từ `practicewithnews.com` + 25 Listening từ `parroto.app` gồm 13 bài luyện **Shadowing** `type: "shadowing"` và 12 bài nghe hiểu, dùng 14 file MP3 `parroto-<slug>.mp3` lưu trên R2 `library-audio`)
+- `packages/db/seed-data/study-packs/shadowing-samples.json` (**Shadowing theo video — Bài mẫu** — 1 bài từ trailer *Kiki's Delivery Service*, chỉ phát qua trình nhúng YouTube, không có file trên R2)
 
 ---
 
@@ -72,7 +73,18 @@ CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... \
 ## 3. Dạng bài Shadowing trong First Step/GT2 (#1091)
 
 13 bài luyện nói đuổi (`sysex-first-step-gt2-b02`, `b04`, `b06`, `b09`, `b20`, `b22`, `b24`, `b26`, `b28`, `b39`, `b41`, `b43`, `b46`) dùng `skill: "listening"`, `part: "s1"`, `type: "shadowing"`:
-- **Dữ liệu câu:** Mỗi câu lưu `{ stem, translation?, type: "shadowing", opts: null, answer: "PASS" }` (`<= 40` câu/bài).
+- **Dữ liệu câu:** Mỗi câu lưu `{ stem, translation?, startMs?, endMs?, type: "shadowing", opts: null, answer: "PASS" }` (`<= 40` câu/bài).
 - **Lưu tiến độ (`quiz_attempt.answers`):** Chuỗi JSON v1 nén gọn `<= 500` UTF-16 code units (`{ v: 1, s: "pass"|"retry", b: bestScore|null, n: attempts, l: { m: "speech"|"typed"|"self", p: boolean, sc?: number, t?: string } }`), giữ nguyên đường `PATCH /api/student/attempts/:attemptId/answer`; chuỗi `""` xóa tiến độ câu. Ghi âm giọng nói của học viên chỉ phát qua `Blob` URL cục bộ trên trình duyệt (không upload lên R2).
 - **Ranh giới bảo mật:** `/teacher/*` dùng `Permissions-Policy: microphone=(self)` để phục vụ ghi âm nhận xét chấm bài (`/teacher/grading/$attemptId`), còn tab `"Làm thử"` trong `StudyPackItemViewer` mở `StudentTakePreview`, component này hiện nút ghi âm như học viên nhưng truyền `onRecordAttempt` nên không bao giờ mở micro; giáo viên dùng TTS + audio R2 toàn bài + kiểm tra gõ câu/tự đánh giá. Màn xem lại học viên và `/grading/$attemptId` nhận diện dạng bài theo `isShadowingQuiz(questions, promptType)` (ưu tiên snapshot câu hỏi).
 - **Giới hạn phạm vi hiện tại:** shadowing mới dùng cho study pack (chưa thêm vào `ASSIGNMENT_PART_TYPES` hay form `/assignments/new`). Khi giáo viên giao lại bộ đề `first-step-gt2`, `materializePrompts` (#1084/#1089) tự động làm mới hoặc tách phiên bản `@superseded:` cho các `assignment_prompt` cũ, còn các bài đã giao và bài làm lịch sử giữ nguyên snapshot cũ.
+
+### 3.1 Video gốc theo từng câu (#1433)
+
+- **Dữ liệu:** mã video 11 ký tự nằm ở cột `youtube_video` của `study_pack_exercise` và `assignment_prompt` (trong code là `youtubeId`). Mốc của câu là `startMs`/`endMs`, số nguyên mili giây, có cả hai hoặc không có. Hai câu được phép chồng mốc. Một bài chỉ phát video khi có ít nhất một câu có mốc.
+- **Thứ tự nguồn của một câu:** video có mốc, rồi MP3 của bài với cùng mốc, rồi giọng máy. Video bị gỡ, bị chặn nhúng hoặc mất mạng thì trang báo ngắn và tự chuyển nguồn; học viên vẫn nộp được bài.
+- **Mốc dùng chung cho MP3:** manifest ghi mỗi MP3 cùng mã video với bài, và `yt-dlp` trích nguyên video. Chưa ai đo file thật trên R2, nên trước khi promote lên production hãy so thời lượng MP3 với video của 13 bài (trên staging, xem `duration` của thẻ `<audio>`), rồi tắt video và nghe câu cuối của bài dài nhất. Lệch quá 300 ms thì upload lại MP3 từ video bằng `sync-study-pack-audio.ts --force`. MP3 ngắn hơn mốc của câu thì trang tự bỏ qua và dùng giọng máy.
+- **Câu sau phút đầu tiên phải thử bằng tay:** trên máy chủ và trình duyệt tự động, YouTube ngừng gửi dữ liệu video sau khoảng 60 giây đầu, kể cả với trình nhúng trần. Vì vậy số đo tự động trên trình nhúng chỉ phủ các câu kết thúc trước giây 58. Trước khi promote, mở staging bằng Chrome thường và Safari trên iPhone, với mỗi bài thử một câu sau phút đầu tiên và câu cuối của bài dài nhất (b06). Nếu học viên báo «Không phát được video» dồn vào các câu sau phút đầu, trình duyệt của họ gặp đúng giới hạn này và bài đã chuyển sang MP3.
+- **Sửa mốc:** trong Admin, mở bài ở `/platform/library/packs`, dán link YouTube, bấm «Lấy mốc hiện tại» khi video tới đúng chỗ, rồi «Nghe thử đoạn». Với bài có sẵn (`sysex-*` trong các file JSON ở trên), phải sửa cả trong JSON: lần deploy staging kế tiếp ghi đè mốc sửa tay.
+- **Bài đã giao:** lưu bài trong Admin thì mốc mới tới cả bài đã giao. Lượt làm đang dở dùng mốc mới nếu lúc bắt đầu câu đó đã có mốc và chữ không đổi; bài bắt đầu khi chưa có mốc thì giữ nguyên như cũ.
+- **CSP:** chỉ `/student`, `/teacher` và `/platform` được nhúng `https://www.youtube-nocookie.com` (`apps/lms/src/security-headers.ts`). Khu `/admin` của chủ trung tâm không nhúng, xem thử ở đó dùng MP3 hoặc giọng máy. Chạy ở máy local không có CSP, nên thay đổi header phải thử lại trên staging.
+- **Lần đầu lên production:** chạy migration và deploy trước, rồi mới promote bộ đề. Trước khi production có cột `youtube_video`, các công cụ chạy từ `develop` vào production (`promote-study-packs-prod`, `seed-study-packs --d1`, `repair-missing-option-banks`, `audit-1084-study-pack-prompts`) sẽ dừng vì thiếu cột. Cách xử lý là deploy trước, không phải bỏ bước kiểm cột.

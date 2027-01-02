@@ -1032,6 +1032,43 @@ GROUP BY class_id, test_delivery_key, test_title;
 More than one value in `deadlines` after rolling forward means a part was changed on the
 older build; set the deadline again from the class page, which applies to every part.
 
+**Shadowing videos (#1433, migration `0148`).** The `youtube_video` columns are additive.
+The sentence marks are not: they sit inside the `questions` JSON, and older builds reject
+question fields they do not know: a marked lesson would be given to a class with no
+sentences at all. Before rolling the Worker back to a build without #1433, export D1 and
+also save the marked rows of both tables, because promoting the packs again brings back
+only the library rows:
+
+```sql
+SELECT id, questions FROM study_pack_exercise WHERE questions LIKE '%"startMs"%';
+SELECT id, questions FROM assignment_prompt WHERE questions LIKE '%"startMs"%';
+```
+
+Then remove the marks. Use `--command`, not `--file`, and make no edits in the admin
+console between this step and the rollback:
+
+```sql
+UPDATE study_pack_exercise SET questions = (
+  SELECT json_group_array(json_remove(value, '$.startMs', '$.endMs'))
+  FROM json_each(study_pack_exercise.questions))
+WHERE questions LIKE '%"startMs"%';
+UPDATE assignment_prompt SET questions = (
+  SELECT json_group_array(json_remove(value, '$.startMs', '$.endMs'))
+  FROM json_each(assignment_prompt.questions))
+WHERE questions LIKE '%"startMs"%';
+```
+
+Check that no row still matches `questions LIKE '%"startMs"%'`. For a few of the saved
+rows, compare `json_array_length(questions)`, the first and the last `stem` with the
+saved copy. Then roll back. Submitted work keeps its own copy in `quiz_attempt`; older
+builds ignore the marks there. The Kiki sample pack stays in the library and the older
+build reads it with the machine voice only.
+
+After rolling forward again, promote the study packs to restore the library rows, and
+write the saved `questions` back to `assignment_prompt`. On the first release, deploy
+first and promote the packs afterwards: students with the old page still open cannot
+read marked lessons until they reload.
+
 **Classes left with an extra date (#1423).** In an automatically scheduled class, a
 student who joined after a session was moved used to get that session on its old date.
 The class then has one date too many, later sessions are numbered one too high, and a
