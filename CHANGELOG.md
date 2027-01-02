@@ -19,6 +19,7 @@ Quy ước khi cập nhật:
 - **Phiên âm và tra từ ngay trong bài Shadowing (`apps/student`, `apps/web`, `apps/server`, `packages/ui`):** dưới mỗi từ của câu đang luyện có phiên âm IPA giọng Mỹ, và bấm vào một từ là hiện nghĩa tiếng Việt cùng nút nghe mà không rời bài. Nút «IPA» bật hoặc tắt phiên âm, riêng cho câu đang luyện và cho danh sách câu, và được nhớ cho lần sau. Từ không có dữ liệu thì để trống. Bài tính giờ vẫn khóa từ điển. Giọng máy và nhận diện giọng nói của bài Shadowing chuyển sang giọng Mỹ cho khớp phiên âm. Ô tra từ ở bài Reading và Listening cũng có nghĩa cho dạng viết tắt (`I'm`, `don't`) và dạng thêm `s` (`problems`). (#1434)
 
 ### Changed
+- **Nhắc học phí lần 2 đúng lúc (`apps/student`):** ở «Hành trình học», dòng «Hoàn thành học phí lần 2 để mở khóa» chỉ hiện sau khi buổi ngay trước buổi giữa kỳ kết thúc, không còn hiện từ đầu khóa. Các buổi sau giữa kỳ vẫn có ổ khóa như trước. (#1487)
 - **Danh sách câu Shadowing hiện trọn câu kèm bản dịch (`packages/ui`, `apps/student`, `apps/web`):** đọc được mọi câu và nghĩa tiếng Việt ngay trong danh sách, không phải bấm vào từng câu. Nút «Bản dịch» ở đầu danh sách ẩn hoặc hiện nghĩa cho cả bài, thay cho nút «Nghĩa tiếng Việt» của từng câu; lựa chọn được nhớ trên trình duyệt. Đổi câu thì danh sách tự cuộn tới câu đang luyện. Màn xem lại và tab «Làm thử» của giáo viên cũng vậy. (#1436)
 
 ### Fixed
