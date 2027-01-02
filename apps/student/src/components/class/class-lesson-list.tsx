@@ -66,7 +66,7 @@ import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { deriveAssignmentStatus } from "@/lib/assignment-status";
 import { cn } from "@/lib/cn";
 import { resolveStudentAttendanceBadge } from "@/lib/lesson-attendance-badge";
-import { isLockedSession } from "@/lib/locked-session";
+import { isLockedSession, isMilestoneNoticeDue } from "@/lib/locked-session";
 import {
 	getActiveStudentOrgId,
 	studentSessionRecordingVideoUrl,
@@ -1448,7 +1448,9 @@ export function ClassLessonList({
 				onLocate={handleLocate}
 			/>
 
-			{lessons.some(isLockedSession) && <MilestoneLockedNotice />}
+			{isMilestoneNoticeDue(lessons, now, isPaused) && (
+				<MilestoneLockedNotice />
+			)}
 
 			<div className="flex flex-wrap items-center justify-between gap-3 pt-1">
 				<p className="font-semibold text-foreground text-lg tracking-tight">
