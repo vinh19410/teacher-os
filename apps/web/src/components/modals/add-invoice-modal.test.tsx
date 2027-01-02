@@ -14,6 +14,7 @@ import { itFollowsTheKernelFormContract } from "@/test/kernel-form-contract";
 import {
 	classRow,
 	enrollmentRow,
+	invoiceRow,
 	renderWithKernel,
 	snapshotFixture,
 	startKernelServer,
@@ -30,8 +31,13 @@ const enrolled = () =>
 		],
 	});
 
+function chooseFreeAmount(dialog: HTMLElement) {
+	fireEvent.click(within(dialog).getByRole("radio", { name: /Nhập số tiền/ }));
+}
+
 function typeAmount(dialog: HTMLElement, value: string) {
-	fireEvent.change(within(dialog).getByLabelText(/Số tiền/), {
+	chooseFreeAmount(dialog);
+	fireEvent.change(within(dialog).getByLabelText(/Số tiền \(VND\)/), {
 		target: { value },
 	});
 }
@@ -63,6 +69,7 @@ describe("AddInvoiceModal", () => {
 		startKernelServer(enrolled());
 		renderWithKernel(<AddInvoiceModal open onClose={() => {}} />);
 		const dialog = await screen.findByRole("dialog");
+		chooseFreeAmount(dialog);
 		expect(
 			within(dialog).getByRole("option", {
 				name: "Học viên Một · IELTS Writing",
@@ -74,6 +81,7 @@ describe("AddInvoiceModal", () => {
 		const server = startKernelServer(enrolled());
 		renderWithKernel(<AddInvoiceModal open onClose={() => {}} />);
 		const dialog = await screen.findByRole("dialog");
+		chooseFreeAmount(dialog);
 		fireEvent.click(
 			within(dialog).getByRole("button", { name: "Tạo hóa đơn" }),
 		);
@@ -108,8 +116,10 @@ describe("AddInvoiceModal", () => {
 		expect(
 			(within(dialog).getByLabelText("Ghi chú") as HTMLTextAreaElement).value,
 		).toBe("");
+		chooseFreeAmount(dialog);
 		expect(
-			(within(dialog).getByLabelText(/Số tiền/) as HTMLInputElement).value,
+			(within(dialog).getByLabelText(/Số tiền \(VND\)/) as HTMLInputElement)
+				.value,
 		).toBe("");
 		expect(
 			within(dialog).queryByRole("button", { name: "Tải lại" }),
@@ -123,6 +133,110 @@ describe("AddInvoiceModal", () => {
 				).disabled,
 			).toBe(false),
 		);
+	});
+});
+
+describe("AddInvoiceModal for a tuition installment", () => {
+	const twoClasses = (invoices: ReturnType<typeof invoiceRow>[] = []) =>
+		snapshotFixture({
+			classes: [
+				classRow({ id: "cl-1", name: "IELTS Writing", tuitionFee: 9_999_999 }),
+				classRow({ id: "cl-2", name: "IELTS Speaking", tuitionFee: null }),
+				classRow({ id: "cl-3", name: "TOEIC", tuitionFee: 4_000_000 }),
+			],
+			students: [
+				studentRow({ id: "st-1", name: "Học viên Một" }),
+				studentRow({ id: "st-2", name: "Học viên Hai" }),
+			],
+			enrollments: [
+				enrollmentRow({ id: "en-1", classId: "cl-1", studentId: "st-1" }),
+				enrollmentRow({ id: "en-2", classId: "cl-2", studentId: "st-1" }),
+				enrollmentRow({ id: "en-3", classId: "cl-3", studentId: "st-2" }),
+			],
+			invoices,
+		});
+	const openDialog = async (snapshot = twoClasses()) => {
+		const server = startKernelServer(snapshot);
+		renderWithKernel(<AddInvoiceModal open onClose={() => {}} />);
+		return { server, dialog: await screen.findByRole("dialog") };
+	};
+	const select = (dialog: HTMLElement, label: string, value: string) =>
+		fireEvent.change(within(dialog).getByLabelText(label), {
+			target: { value },
+		});
+	const amountOf = (dialog: HTMLElement) =>
+		(within(dialog).getByLabelText(/Số tiền \(VND\)/) as HTMLInputElement)
+			.value;
+	const submit = (dialog: HTMLElement) =>
+		within(dialog).getByRole("button", {
+			name: "Tạo hóa đơn",
+		}) as HTMLButtonElement;
+
+	it("works out the amount of each installment and sends which one it is", async () => {
+		const { server, dialog } = await openDialog();
+		expect(amountOf(dialog)).toBe("4.999.999đ");
+		select(dialog, "Lần đóng *", "2");
+		expect(amountOf(dialog)).toBe("5.000.000đ");
+		fireEvent.click(submit(dialog));
+		await waitFor(() => expect(server.writes).toHaveLength(1));
+		expect(server.writes[0]?.body).toMatchObject({
+			enrollmentId: "en-1",
+			amount: 5_000_000,
+			installment: 2,
+		});
+	});
+
+	it("lists only the classes of the chosen student", async () => {
+		const { dialog } = await openDialog();
+		const classNames = () =>
+			within(within(dialog).getByLabelText("Khóa học *"))
+				.getAllByRole("option")
+				.map((option) => option.textContent);
+		expect(classNames()).toEqual(["IELTS Writing", "IELTS Speaking"]);
+		select(dialog, "Học viên *", "st-2");
+		expect(classNames()).toEqual(["TOEIC"]);
+		expect(amountOf(dialog)).toBe("2.000.000đ");
+	});
+
+	it("explains a class without a fee and refuses to submit", async () => {
+		const { dialog } = await openDialog();
+		select(dialog, "Khóa học *", "en-2");
+		expect(within(dialog).getByText(/chưa đặt học phí/)).toBeTruthy();
+		expect(submit(dialog).disabled).toBe(true);
+	});
+
+	it("moves on to the second installment and warns before repeating the first", async () => {
+		const { dialog } = await openDialog(
+			twoClasses([invoiceRow({ enrollmentId: "en-1", type: "Học phí lần 1" })]),
+		);
+		expect(amountOf(dialog)).toBe("5.000.000đ");
+		expect(within(dialog).queryByText(/đã có hóa đơn/)).toBeNull();
+		select(dialog, "Lần đóng *", "1");
+		expect(
+			within(dialog).getByText(/đã có hóa đơn Học phí lần 1/),
+		).toBeTruthy();
+		expect(submit(dialog).disabled).toBe(false);
+	});
+
+	it("mentions money already collected through a free-amount invoice", async () => {
+		const { dialog } = await openDialog(
+			twoClasses([
+				invoiceRow({
+					enrollmentId: "en-1",
+					type: "",
+					amount: 3_000_000,
+					paidAmount: 3_000_000,
+					status: "paid",
+				}),
+			]),
+		);
+		expect(
+			within(dialog).getByText(
+				/đã có hóa đơn khác cho lớp, đã thu 3\.000\.000đ/,
+			),
+		).toBeTruthy();
+		select(dialog, "Khóa học *", "en-2");
+		expect(within(dialog).queryByText(/đã có hóa đơn khác/)).toBeNull();
 	});
 });
 

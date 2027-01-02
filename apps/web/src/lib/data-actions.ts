@@ -18,6 +18,7 @@ import type {
 	VocabParaphrasePair,
 	VocabWordImportItem,
 } from "@teacher-os/api/contracts";
+import type { TuitionInstallment } from "@teacher-os/api/tuition-milestone";
 import type { Scores, SyllabusLesson } from "./mock-data";
 
 /**
@@ -202,6 +203,8 @@ export type KernelAction =
 				amount: number;
 				due: string;
 				note?: string;
+				/** Học phí lần 1/2 (#1442): máy chủ đối chiếu `amount` với học phí lớp. */
+				installment?: TuitionInstallment;
 			};
 	  }
 	| {
@@ -384,6 +387,13 @@ export type KernelAction =
 	  }
 	| { type: "activate-enrollment"; enrollmentId: string }
 	| { type: "delete-enrollment"; enrollmentId: string }
+	| {
+			/** Mở hoặc khóa lại chặng 2 cho một học viên (#1442). */
+			type: "set-milestone-two";
+			classId: string;
+			studentId: string;
+			unlocked: boolean;
+	  }
 	| {
 			/** Full-test builder (phase-2): tạo full test mới (luôn draft) —
 			 * parts ghép sau qua set-assignment-test-parts (replace-all). */

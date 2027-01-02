@@ -1,5 +1,6 @@
 import type { StudentOverview } from "@teacher-os/api/contracts";
 import { CalendarClock } from "lucide-react";
+import { LockedSessionBadge } from "@/components/class/milestone-lock";
 import { ZoomJoinButton } from "@/components/class/zoom-join-button";
 import { formatVietnamDateFromISO } from "@/lib/vietnam-display-date";
 
@@ -63,6 +64,7 @@ export function UpcomingSessions({
 									)}
 								</span>
 							</div>
+							{session.locked && <LockedSessionBadge className="shrink-0" />}
 							{cls.status !== "paused" &&
 								cls.enrollmentStatus === "active" &&
 								Boolean(session.hasZoom ?? session.joinUrl) && (

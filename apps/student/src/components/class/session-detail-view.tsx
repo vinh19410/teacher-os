@@ -30,11 +30,16 @@ import {
 	LESSON_STATUS,
 } from "@/components/class/class-lesson-list";
 import { LessonMaterialItemRow } from "@/components/class/lesson-materials";
+import {
+	LockedSessionBadge,
+	MilestoneLockedNotice,
+} from "@/components/class/milestone-lock";
 import { RecordingPassword } from "@/components/class/recording-password";
 import { ZoomJoinButton } from "@/components/class/zoom-join-button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
 import { examStartMs } from "@/lib/exam-session";
+import { isLockedSession } from "@/lib/locked-session";
 import {
 	getActiveStudentOrgId,
 	studentSessionRecordingVideoUrl,
@@ -70,6 +75,7 @@ export function SessionDetailView({
 		assignments,
 	} = detail;
 	const isPaused = cls.status === "paused";
+	const isLocked = isLockedSession(session);
 	const sessionDate = session.date ?? "";
 	// Không cho biết đã có đề hay chưa: học viên thấy cùng một câu ở cả hai trường hợp.
 	const startMs = examStartMs(detail);
@@ -147,7 +153,9 @@ export function SessionDetailView({
 				</Link>
 			</div>
 
-			{isPaused && (
+			{isLocked && <MilestoneLockedNotice />}
+
+			{isPaused && !isLocked && (
 				<div
 					data-testid="session-paused-banner"
 					className="rounded-xl border bg-muted/50 px-5 py-3.5 text-foreground text-sm"
@@ -188,6 +196,7 @@ export function SessionDetailView({
 					<Badge variant={statusInfo.variant} className={statusInfo.badgeClass}>
 						{statusInfo.label}
 					</Badge>
+					{isLocked && <LockedSessionBadge />}
 				</div>
 
 				<h1 className="mt-2 font-semibold text-2xl text-foreground tracking-tight">
@@ -277,152 +286,158 @@ export function SessionDetailView({
 				)}
 			</header>
 
-			{/* Khối 1: Bài giảng */}
-			<section
-				aria-labelledby="session-lectures-heading"
-				data-testid="session-lectures-section"
-				className="rounded-xl border bg-card p-5 text-card-foreground shadow-sm sm:p-6"
-			>
-				<div className="mb-4 flex items-center justify-between gap-2">
-					<div className="flex items-center gap-2">
-						<BookOpen
-							aria-hidden="true"
-							className="size-4 text-muted-foreground"
-						/>
-						<h2
-							id="session-lectures-heading"
-							className="font-semibold text-base tracking-tight"
-						>
-							Bài giảng
-						</h2>
-						<Badge
-							variant="secondary"
-							aria-hidden="true"
-							className="tabular-nums"
-						>
-							{lectures.length}
-						</Badge>
-					</div>
-				</div>
-
-				{lectures.length === 0 ? (
-					<div
-						data-testid="session-lectures-empty"
-						className="rounded-lg border border-dashed p-5 text-center text-muted-foreground text-sm"
+			{!isLocked && (
+				<>
+					{/* Khối 1: Bài giảng */}
+					<section
+						aria-labelledby="session-lectures-heading"
+						data-testid="session-lectures-section"
+						className="rounded-xl border bg-card p-5 text-card-foreground shadow-sm sm:p-6"
 					>
-						Chưa có bài giảng nào được đăng cho buổi học này.
-					</div>
-				) : (
-					<ul className="divide-y" aria-label="Danh sách bài giảng">
-						{lectures.map((item) => (
-							<LessonMaterialItemRow
-								key={item.id}
-								material={item}
-								classId={cls.id}
-								date={sessionDate}
-								testId="session-lecture-item"
+						<div className="mb-4 flex items-center justify-between gap-2">
+							<div className="flex items-center gap-2">
+								<BookOpen
+									aria-hidden="true"
+									className="size-4 text-muted-foreground"
+								/>
+								<h2
+									id="session-lectures-heading"
+									className="font-semibold text-base tracking-tight"
+								>
+									Bài giảng
+								</h2>
+								<Badge
+									variant="secondary"
+									aria-hidden="true"
+									className="tabular-nums"
+								>
+									{lectures.length}
+								</Badge>
+							</div>
+						</div>
+
+						{lectures.length === 0 ? (
+							<div
+								data-testid="session-lectures-empty"
+								className="rounded-lg border border-dashed p-5 text-center text-muted-foreground text-sm"
+							>
+								Chưa có bài giảng nào được đăng cho buổi học này.
+							</div>
+						) : (
+							<ul className="divide-y" aria-label="Danh sách bài giảng">
+								{lectures.map((item) => (
+									<LessonMaterialItemRow
+										key={item.id}
+										material={item}
+										classId={cls.id}
+										date={sessionDate}
+										testId="session-lecture-item"
+									/>
+								))}
+							</ul>
+						)}
+					</section>
+
+					{/* Khối 2: Tài liệu mở rộng */}
+					<section
+						aria-labelledby="session-extended-materials-heading"
+						data-testid="session-extended-materials-section"
+						className="rounded-xl border bg-card p-5 text-card-foreground shadow-sm sm:p-6"
+					>
+						<div className="mb-4 flex items-center justify-between gap-2">
+							<div className="flex items-center gap-2">
+								<FileText
+									aria-hidden="true"
+									className="size-4 text-muted-foreground"
+								/>
+								<h2
+									id="session-extended-materials-heading"
+									className="font-semibold text-base tracking-tight"
+								>
+									Tài liệu mở rộng
+								</h2>
+								<Badge
+									variant="secondary"
+									aria-hidden="true"
+									className="tabular-nums"
+								>
+									{homeworkMaterials.length}
+								</Badge>
+							</div>
+						</div>
+
+						{homeworkMaterials.length === 0 ? (
+							<div
+								data-testid="session-extended-materials-empty"
+								className="rounded-lg border border-dashed p-5 text-center text-muted-foreground text-sm"
+							>
+								Chưa có tài liệu mở rộng nào cho buổi học này.
+							</div>
+						) : (
+							<ul className="divide-y" aria-label="Danh sách tài liệu mở rộng">
+								{homeworkMaterials.map((item) => (
+									<LessonMaterialItemRow
+										key={item.id}
+										material={item}
+										classId={cls.id}
+										date={sessionDate}
+										testId="session-extended-material-item"
+									/>
+								))}
+							</ul>
+						)}
+					</section>
+				</>
+			)}
+
+			{/* Khối 3: Bài tập được giao. Buổi đang khóa chỉ còn bài đã nộp để xem lại. */}
+			{(!isLocked || assignments.length > 0) && (
+				<section
+					aria-labelledby="session-assignments-heading"
+					data-testid="session-assignments-section"
+					className="rounded-xl border bg-card p-5 text-card-foreground shadow-sm sm:p-6"
+				>
+					<div className="mb-4 flex items-center justify-between gap-2">
+						<div className="flex items-center gap-2">
+							<ClipboardList
+								aria-hidden="true"
+								className="size-4 text-muted-foreground"
 							/>
-						))}
-					</ul>
-				)}
-			</section>
+							<h2
+								id="session-assignments-heading"
+								className="font-semibold text-base tracking-tight"
+							>
+								Bài tập được giao
+							</h2>
+							<Badge
+								variant="secondary"
+								aria-hidden="true"
+								className="tabular-nums"
+							>
+								{collapseTestDeliveries(assignments).length}
+							</Badge>
+						</div>
+					</div>
 
-			{/* Khối 2: Tài liệu mở rộng */}
-			<section
-				aria-labelledby="session-extended-materials-heading"
-				data-testid="session-extended-materials-section"
-				className="rounded-xl border bg-card p-5 text-card-foreground shadow-sm sm:p-6"
-			>
-				<div className="mb-4 flex items-center justify-between gap-2">
-					<div className="flex items-center gap-2">
-						<FileText
-							aria-hidden="true"
-							className="size-4 text-muted-foreground"
+					{assignments.length === 0 ? (
+						<div
+							data-testid="session-assignments-empty"
+							className="rounded-lg border border-dashed p-5 text-center text-muted-foreground text-sm"
+						>
+							{examNotStarted
+								? "Bài thi sẽ hiện ở đây khi tới giờ bắt đầu buổi."
+								: "Chưa có bài tập nào được giao cho buổi học này. Giáo viên có thể giao bài trước hoặc sau buổi học."}
+						</div>
+					) : (
+						<ClassAssignmentTable
+							assignments={assignments}
+							classType={cls.type}
+							todayISO={todayISO}
+							nowMs={now.getTime()}
 						/>
-						<h2
-							id="session-extended-materials-heading"
-							className="font-semibold text-base tracking-tight"
-						>
-							Tài liệu mở rộng
-						</h2>
-						<Badge
-							variant="secondary"
-							aria-hidden="true"
-							className="tabular-nums"
-						>
-							{homeworkMaterials.length}
-						</Badge>
-					</div>
-				</div>
-
-				{homeworkMaterials.length === 0 ? (
-					<div
-						data-testid="session-extended-materials-empty"
-						className="rounded-lg border border-dashed p-5 text-center text-muted-foreground text-sm"
-					>
-						Chưa có tài liệu mở rộng nào cho buổi học này.
-					</div>
-				) : (
-					<ul className="divide-y" aria-label="Danh sách tài liệu mở rộng">
-						{homeworkMaterials.map((item) => (
-							<LessonMaterialItemRow
-								key={item.id}
-								material={item}
-								classId={cls.id}
-								date={sessionDate}
-								testId="session-extended-material-item"
-							/>
-						))}
-					</ul>
-				)}
-			</section>
-
-			{/* Khối 3: Bài tập được giao */}
-			<section
-				aria-labelledby="session-assignments-heading"
-				data-testid="session-assignments-section"
-				className="rounded-xl border bg-card p-5 text-card-foreground shadow-sm sm:p-6"
-			>
-				<div className="mb-4 flex items-center justify-between gap-2">
-					<div className="flex items-center gap-2">
-						<ClipboardList
-							aria-hidden="true"
-							className="size-4 text-muted-foreground"
-						/>
-						<h2
-							id="session-assignments-heading"
-							className="font-semibold text-base tracking-tight"
-						>
-							Bài tập được giao
-						</h2>
-						<Badge
-							variant="secondary"
-							aria-hidden="true"
-							className="tabular-nums"
-						>
-							{collapseTestDeliveries(assignments).length}
-						</Badge>
-					</div>
-				</div>
-
-				{assignments.length === 0 ? (
-					<div
-						data-testid="session-assignments-empty"
-						className="rounded-lg border border-dashed p-5 text-center text-muted-foreground text-sm"
-					>
-						{examNotStarted
-							? "Bài thi sẽ hiện ở đây khi tới giờ bắt đầu buổi."
-							: "Chưa có bài tập nào được giao cho buổi học này. Giáo viên có thể giao bài trước hoặc sau buổi học."}
-					</div>
-				) : (
-					<ClassAssignmentTable
-						assignments={assignments}
-						classType={cls.type}
-						todayISO={todayISO}
-						nowMs={now.getTime()}
-					/>
-				)}
-			</section>
+					)}
+				</section>
+			)}
 
 			{/* Điều hướng Buổi trước / Buổi tiếp theo */}
 			{(detail.prevSessionDate || detail.nextSessionDate) && (

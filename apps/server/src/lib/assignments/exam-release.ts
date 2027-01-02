@@ -25,6 +25,7 @@ import {
 } from "drizzle-orm";
 import type { Db } from "../../app";
 import { loadMaintenanceRow } from "../maintenance";
+import { createMilestoneLockChecker } from "../milestone-lock";
 import {
 	DEFAULT_EMIT_SEND_INTERVAL_MS,
 	emitNotifications,
@@ -311,12 +312,34 @@ async function buildOpenedEvents(
 				)),
 		);
 	}
+	// Học viên đang bị khóa buổi đó thì chưa mở được đề, báo là vô nghĩa.
+	const isLocked = createMilestoneLockChecker(db);
+	const dateById = new Map(opened.map((a) => [a.id, a.sessionDate]));
+	const openable = await Promise.all(
+		targets.map(async (target) => {
+			try {
+				return !(await isLocked({
+					orgId,
+					studentId: target.studentId,
+					classId: first.classId,
+					date: dateById.get(target.assignmentId) ?? null,
+				}));
+			} catch (error) {
+				// Đề đã mở và chỉ báo một lần: không tra được khóa thì vẫn báo.
+				console.error("[exam-release] lock lookup failed:", {
+					error: error instanceof Error ? error.name : "unknown",
+				});
+				return true;
+			}
+		}),
+	);
 	const idsByStudent = new Map<string, Set<string>>();
-	for (const target of targets) {
+	targets.forEach((target, index) => {
+		if (!openable[index]) return;
 		const ids = idsByStudent.get(target.studentId) ?? new Set<string>();
 		ids.add(target.assignmentId);
 		idsByStudent.set(target.studentId, ids);
-	}
+	});
 	const partsByTest = new Map<string, OpenedAssignment[]>();
 	for (const part of opened) {
 		if (part.testDeliveryKey === null) continue;

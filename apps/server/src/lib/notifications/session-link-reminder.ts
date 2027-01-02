@@ -13,6 +13,7 @@ import {
 } from "@teacher-os/db/schema/index";
 import { and, eq, inArray, notLike, sql } from "drizzle-orm";
 import type { Db } from "../../app";
+import { createMilestoneLockChecker } from "../milestone-lock";
 import { deliverNotifications, sanitizeDeliveryError } from "./deliver";
 import { enqueueNotifications } from "./enqueue";
 import { type NotificationEvent, sessionLinkReminderEvent } from "./templates";
@@ -79,6 +80,8 @@ function resolveSessionJoinUrl(
  *   dời ngày hoặc đổi giờ học tạo slot mới sẽ tự động gửi lại.
  * - Buổi chưa có link Zoom hợp lệ được bỏ qua không tạo `notification_record` để
  *   lượt cron 10 phút kế tiếp có thể gửi ngay khi giáo viên bổ sung link.
+ * - Buổi thuộc chặng 2 đang khóa vì học phí cũng được bỏ qua theo cách đó, nên
+ *   học viên được mở khóa trước giờ học vẫn nhận được link.
  * - Lỗi ở từng org được cô lập để các org còn lại vẫn xử lý, nhưng lỗi đầu tiên
  *   sẽ được ném lại sau cùng để Cloudflare Cron telemetry ghi nhận trạng thái fail.
  */
@@ -156,6 +159,8 @@ export async function runSessionLinkReminderCron(
 			),
 		);
 
+	const isLocked = createMilestoneLockChecker(deps.db);
+	let firstError: unknown;
 	const entriesByOrg = new Map<string, QueuedSessionLinkEntry[]>();
 	const seenKeys = new Set<string>();
 	let candidatesMatched = 0;
@@ -181,6 +186,13 @@ export async function runSessionLinkReminderCron(
 		const joinUrl = resolveSessionJoinUrl(row.lessonZoom, row.meetingJoinUrl);
 		if (!joinUrl) {
 			skippedNoLink += 1;
+			continue;
+		}
+		try {
+			if (await isLocked(row)) continue;
+		} catch (error) {
+			// Chưa biết có khóa không thì chưa gửi link; lượt cron sau thử lại.
+			firstError ??= error;
 			continue;
 		}
 
@@ -225,7 +237,6 @@ export async function runSessionLinkReminderCron(
 	let recordsCreated = 0;
 	let emailsQueued = 0;
 	let orgsProcessed = 0;
-	let firstError: unknown;
 	const sendIntervalMs = deps.sendIntervalMs ?? DEFAULT_SEND_INTERVAL_MS;
 	const queuedByOrg: Array<{ orgId: string; queuedEmailIds: string[] }> = [];
 

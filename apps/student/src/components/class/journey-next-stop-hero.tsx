@@ -6,8 +6,10 @@ import {
 	formatZoomOpenAtLabel,
 } from "@/components/class/class-detail-helpers";
 import { lessonDayLabel } from "@/components/class/class-lesson-list";
+import { LockedSessionBadge } from "@/components/class/milestone-lock";
 import { ZoomJoinButton } from "@/components/class/zoom-join-button";
 import { cn } from "@/lib/cn";
+import { isLockedSession } from "@/lib/locked-session";
 
 export interface JourneyNextStopHeroProps {
 	classId: string;
@@ -51,6 +53,7 @@ export function JourneyNextStopHero({
 		);
 	}
 
+	const isLocked = isLockedSession(nextLesson);
 	const displayNowMs = zoomNowMs ?? now.getTime();
 	const nextTitle =
 		nextLesson.topic?.trim() ||
@@ -90,8 +93,9 @@ export function JourneyNextStopHero({
 					{lessonDayLabel(nextLesson)} · {nextLesson.time} · {nextLesson.dur}{" "}
 					phút
 				</p>
+				{isLocked && <LockedSessionBadge className="mt-2" />}
 				{countdown && (
-					<p className="mt-2 inline-flex items-center gap-1.5 font-medium text-foreground text-sm tabular-nums">
+					<p className="mt-2 flex items-center gap-1.5 font-medium text-foreground text-sm tabular-nums">
 						<Clock
 							aria-hidden="true"
 							className="size-4 shrink-0 text-muted-foreground"
@@ -110,7 +114,7 @@ export function JourneyNextStopHero({
 						"cursor-pointer",
 					)}
 				>
-					Chuẩn bị bài
+					{isLocked ? "Xem buổi học" : "Chuẩn bị bài"}
 				</button>
 				{showZoomLink && (
 					<div className="flex flex-col items-start gap-1 sm:items-end">

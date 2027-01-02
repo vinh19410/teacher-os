@@ -1,5 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { isoInDaysFromTodayVN, seedStudent, signUpViaApi } from "./helpers";
+import {
+	chooseFreeInvoiceAmount,
+	isoInDaysFromTodayVN,
+	seedStudent,
+	signUpViaApi,
+} from "./helpers";
 
 const STUDENT_NAME = "HV Rời Lớp E2E";
 const CLASS_NAME = "E2E Lớp Xóa Học Viên";
@@ -55,6 +60,7 @@ test("giáo viên xóa học viên active còn nợ học phí khỏi lớp, gi�
 	await expect(
 		invoiceDialog.getByRole("heading", { name: "Tạo hóa đơn" }),
 	).toBeVisible();
+	await chooseFreeInvoiceAmount(invoiceDialog);
 	await expect(invoiceDialog.getByLabel("Học viên *")).toContainText(
 		STUDENT_NAME,
 	);

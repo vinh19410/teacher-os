@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ACCOUNT_ERROR_CODES } from "@teacher-os/api/contracts";
+import { MILESTONE_LOCKED_CODE } from "@teacher-os/api/tuition-milestone";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
+import { MilestoneLockedNotice } from "@/components/class/milestone-lock";
 import { StudentPageGate } from "@/components/layout/student-page-gate";
 import Loader from "@/components/loader";
 import { StudentErrorView } from "@/components/overview/student-error-view";
@@ -32,6 +34,7 @@ function StudentTestPage() {
 					if (code === ACCOUNT_ERROR_CODES.TEACHER_ON_STUDENT_PORTAL) {
 						return <Loader />;
 					}
+					if (code === MILESTONE_LOCKED_CODE) return <MilestoneLockedNotice />;
 					return (
 						<StudentErrorView
 							code={code}

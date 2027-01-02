@@ -1023,6 +1023,13 @@
       "when": 1798819264755,
       "tag": "0147_ancient_mongoose",
       "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "6",
+      "when": 1798869950611,
+      "tag": "0148_enrollment_milestone_two_unlock",
+      "breakpoints": true
     }
   ]
 }

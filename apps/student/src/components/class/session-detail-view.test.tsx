@@ -442,3 +442,45 @@ describe("SessionDetailView", () => {
 		expect(screen.queryByRole("link", { name: "Xem recording" })).toBeNull();
 	});
 });
+
+describe("SessionDetailView of a locked session", () => {
+	const locked = (overrides: Partial<StudentSessionDetailResponse> = {}) => {
+		const base = makeSessionDetail();
+		return makeSessionDetail({
+			session: {
+				...base.session,
+				recordingUrl: null,
+				recordingStatus: undefined,
+				locked: true,
+			},
+			lectures: [],
+			homeworkMaterials: [],
+			assignments: [],
+			...overrides,
+		});
+	};
+	const renderView = (detail: StudentSessionDetailResponse) =>
+		render(<SessionDetailView detail={detail} todayISO={TODAY} now={NOW} />);
+
+	it("keeps the title and date, and explains the lock instead of empty sections", () => {
+		renderView(locked());
+		expect(
+			screen.getByRole("heading", { level: 1, name: "Mở bài Task 2" }),
+		).toBeTruthy();
+		expect(screen.getByTestId("milestone-locked-notice")).toBeTruthy();
+		for (const id of [
+			"session-lectures-section",
+			"session-extended-materials-section",
+			"session-assignments-section",
+		]) {
+			expect(screen.queryByTestId(id)).toBeNull();
+		}
+	});
+
+	it("still lists work that was already handed in", () => {
+		const [submitted] = makeSessionDetail().assignments;
+		if (!submitted) throw new Error("expected an assignment in the fixture");
+		renderView(locked({ assignments: [submitted] }));
+		expect(screen.getByTestId("session-assignments-section")).toBeTruthy();
+	});
+});

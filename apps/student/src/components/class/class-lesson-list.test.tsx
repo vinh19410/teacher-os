@@ -1491,3 +1491,67 @@ describe("ClassLessonList — redesign Hành trình học", () => {
 		).toBeTruthy();
 	});
 });
+
+describe("ClassLessonList with the second stage locked", () => {
+	const lessons = [
+		lesson({ id: "l-mid", date: "2026-11-20", lessonKind: "midterm" }),
+		lesson({
+			id: "l-after",
+			date: "2026-11-27",
+			topic: "Writing Task 1",
+			locked: true,
+		}),
+		lesson({
+			id: "l-cancelled",
+			date: "2026-12-04",
+			status: "cancelled",
+			locked: true,
+		}),
+	];
+	const renderList = (items: StudentClassLesson[]) =>
+		render(
+			<ClassLessonList
+				classId="c1"
+				lessons={items}
+				todayISO={TODAY}
+				now={NOW}
+			/>,
+		);
+
+	test("marks only the sessions held back and explains how to open them", () => {
+		renderList(lessons);
+		const badges = screen.getAllByText("Đang khóa");
+		expect(badges).toHaveLength(1);
+		const row = badges[0]?.closest("li");
+		expect(row?.textContent).toContain("Writing Task 1");
+		expect(row?.textContent).not.toContain("Sắp tới");
+		const notice = screen.getByTestId("milestone-locked-notice");
+		expect(
+			within(notice)
+				.getByRole("link", { name: "Xem học phí" })
+				.getAttribute("href"),
+		).toBe("/tuition");
+	});
+
+	test("says why the opened session is empty instead of promising materials", () => {
+		renderList(lessons);
+		fireEvent.click(screen.getByRole("button", { name: /Writing Task 1/ }));
+		expect(screen.getByText(/thuộc chặng 2 đang khóa/)).toBeTruthy();
+		expect(screen.queryByText(/Giáo viên sẽ đăng tài liệu/)).toBeNull();
+	});
+
+	test("the next-session card shows the lock when that session is held back", () => {
+		renderList(lessons.slice(1));
+		const hero = screen.getByTestId("journey-next-hero");
+		expect(within(hero).getByText("Đang khóa")).toBeTruthy();
+		expect(
+			within(hero).getByRole("button", { name: "Xem buổi học" }),
+		).toBeTruthy();
+	});
+
+	test("shows nothing about locks when no session is locked", () => {
+		renderList(lessons.slice(0, 1));
+		expect(screen.queryByTestId("milestone-locked-notice")).toBeNull();
+		expect(screen.queryByText("Đang khóa")).toBeNull();
+	});
+});

@@ -27,6 +27,7 @@ import {
 	Crosshair,
 	FileText,
 	Flag,
+	Lock,
 	Mountain,
 	Pause,
 	PlayCircle,
@@ -47,6 +48,10 @@ import {
 	scrollElementToCenterAndFocus,
 } from "@/components/class/class-detail-helpers";
 import { JourneyNextStopHero } from "@/components/class/journey-next-stop-hero";
+import {
+	LockedSessionBadge,
+	MilestoneLockedNotice,
+} from "@/components/class/milestone-lock";
 import { RecordingPassword } from "@/components/class/recording-password";
 import { ZoomJoinButton } from "@/components/class/zoom-join-button";
 import {
@@ -58,6 +63,7 @@ import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { deriveAssignmentStatus } from "@/lib/assignment-status";
 import { cn } from "@/lib/cn";
 import { resolveStudentAttendanceBadge } from "@/lib/lesson-attendance-badge";
+import { isLockedSession } from "@/lib/locked-session";
 import {
 	getActiveStudentOrgId,
 	studentSessionRecordingVideoUrl,
@@ -494,11 +500,13 @@ function renderStopNode({
 		);
 	}
 
-	const { tone, content } = circleNodeSpec(
-		displayStatus,
-		teachingIndex,
-		isNext,
-	);
+	const { tone, content } =
+		isLockedSession(lesson) && displayStatus === "upcoming"
+			? {
+					tone: cn(MUTED_CIRCLE_CLASS, isNext && NEXT_RING_CLASS),
+					content: <Lock className="size-3.5" />,
+				}
+			: circleNodeSpec(displayStatus, teachingIndex, isNext);
 	return (
 		<span
 			aria-hidden="true"
@@ -572,7 +580,9 @@ function LessonDetailPanel({
 		safeRecordingUrl !== null ||
 		showExpiredRecording ||
 		showPendingRecording;
+	const isLocked = isLockedSession(lesson);
 	const hasDetailContent =
+		isLocked ||
 		displayStatus === "absent" ||
 		showZoomLink ||
 		hasRecordingBlock ||
@@ -587,7 +597,20 @@ function LessonDetailPanel({
 		>
 			{open ? (
 				<>
-					{displayStatus === "absent" && (
+					{isLocked && (
+						<p className="flex items-start gap-2 text-sm">
+							<Lock
+								aria-hidden="true"
+								className="mt-0.5 size-4 shrink-0 text-warn"
+							/>
+							<span>
+								Buổi này thuộc chặng 2 đang khóa. Phòng học, recording, tài liệu
+								và bài tập sẽ hiện ở đây khi được mở.
+							</span>
+						</p>
+					)}
+
+					{displayStatus === "absent" && !isLocked && (
 						<p className="flex items-start gap-2 rounded-md border border-warn/30 bg-warn-soft px-3 py-2.5 text-sm text-warn">
 							<AlertCircle
 								aria-hidden="true"
@@ -920,7 +943,9 @@ function LessonRow({
 		lesson.status !== "holiday" ? (lesson.assignmentCount ?? 0) : 0;
 	const detailId = `lesson-detail-${lesson.id}`;
 
+	const isLocked = isLockedSession(lesson);
 	const showSessionMaterialsBlock =
+		!isLocked &&
 		isClickable &&
 		lesson.date != null &&
 		(lectureCount > 0 ||
@@ -1086,12 +1111,15 @@ function LessonRow({
 								</span>
 
 								<span className="flex shrink-0 items-center gap-1.5">
+									{isLocked && <LockedSessionBadge />}
 									{isNext ? (
 										<Badge variant="default">Buổi tới</Badge>
 									) : (
-										<Badge variant={badgeVariant} className={badgeClass}>
-											{resolvedBadge.label}
-										</Badge>
+										!(isLocked && displayStatus === "upcoming") && (
+											<Badge variant={badgeVariant} className={badgeClass}>
+												{resolvedBadge.label}
+											</Badge>
+										)
 									)}
 									<ChevronDown
 										aria-hidden="true"
@@ -1415,6 +1443,8 @@ export function ClassLessonList({
 				zoomNowMs={zoomNowMs}
 				onLocate={handleLocate}
 			/>
+
+			{lessons.some(isLockedSession) && <MilestoneLockedNotice />}
 
 			<div className="flex flex-wrap items-center justify-between gap-3 pt-1">
 				<p className="font-semibold text-foreground text-lg tracking-tight">

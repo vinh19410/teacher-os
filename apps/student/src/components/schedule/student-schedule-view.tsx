@@ -26,12 +26,14 @@ import {
 	X,
 } from "lucide-react";
 import { useMemo, useState, useSyncExternalStore } from "react";
+import { LockedSessionBadge } from "@/components/class/milestone-lock";
 import { RecordingPassword } from "@/components/class/recording-password";
 import { ZoomJoinButton } from "@/components/class/zoom-join-button";
 import { OverviewEmptyState } from "@/components/overview/empty-state";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
 import { resolveStudentAttendanceBadge } from "@/lib/lesson-attendance-badge";
+import { isLockedSession } from "@/lib/locked-session";
 import {
 	getActiveStudentOrgId,
 	studentSessionRecordingVideoUrl,
@@ -377,6 +379,9 @@ export function StudentScheduleView({
 													Chưa có lịch buổi tới
 												</span>
 											)}
+											{cls.status !== "paused" && cls.nextSession?.locked && (
+												<LockedSessionBadge />
+											)}
 											{cls.status !== "paused" &&
 												cls.nextSession &&
 												Boolean(
@@ -701,13 +706,21 @@ export function StudentScheduleView({
 															</span>
 														</div>
 
-														<div className="flex-none">
-															<Badge
-																variant={statusConfig.variant}
-																className={statusConfig.badgeClass}
-															>
-																{statusConfig.label}
-															</Badge>
+														<div className="flex flex-none flex-wrap items-center gap-1.5">
+															{isLockedSession(lesson) && (
+																<LockedSessionBadge />
+															)}
+															{!(
+																isLockedSession(lesson) &&
+																displayStatus === "upcoming"
+															) && (
+																<Badge
+																	variant={statusConfig.variant}
+																	className={statusConfig.badgeClass}
+																>
+																	{statusConfig.label}
+																</Badge>
+															)}
 														</div>
 													</div>
 

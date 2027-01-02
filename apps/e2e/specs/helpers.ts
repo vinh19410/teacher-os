@@ -704,3 +704,8 @@ export async function submitStudentPreview(page: Page): Promise<void> {
 		.getByRole("button", { name: "Nộp bài" })
 		.click();
 }
+
+/** Form «Tạo hóa đơn» mở ở học phí lần 1/2; chuyển sang tự nhập số tiền. */
+export async function chooseFreeInvoiceAmount(dialog: Locator): Promise<void> {
+	await dialog.getByRole("radio", { name: /Nhập số tiền/ }).check();
+}
