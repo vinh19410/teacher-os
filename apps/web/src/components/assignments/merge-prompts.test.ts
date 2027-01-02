@@ -419,7 +419,7 @@ describe("buildMergedPromptPayload — wording students rely on", () => {
 	) =>
 		makePrompt({
 			id,
-			part: "p1",
+			part: type === "summary" ? "p2" : "p1",
 			type,
 			intro,
 			questions: questions(2, (index) => ({
@@ -445,6 +445,43 @@ describe("buildMergedPromptPayload — wording students rely on", () => {
 		const second = result.payload.intro.split("Questions 3–4")[1] ?? "";
 		expect(second).toContain("NO MORE THAN THREE WORDS");
 		expect(second).not.toContain("ONE WORD ONLY");
+	});
+
+	it("keeps a summary's own word limit next to a list of headings", () => {
+		const summary = completion(
+			"b",
+			"summary",
+			"<p>Choose NO MORE THAN TWO WORDS from the passage for each answer.</p><p>Questions 1–2</p>",
+			"oak wood",
+		);
+		for (const prompts of [
+			[headings(), summary],
+			[summary, headings()],
+		]) {
+			const result = buildMergedPromptPayload({ prompts, title: "Gộp" });
+			if (!result.ok) throw new Error(result.error);
+			expect(result.payload.intro).not.toContain("ONE WORD ONLY");
+			expect(result.payload.intro).toMatch(
+				/Complete the summary below\. Choose NO MORE THAN TWO WORDS/,
+			);
+		}
+	});
+
+	it("points out question numbers in the opening of the first exercise", () => {
+		const result = buildMergedPromptPayload({
+			prompts: [
+				makePrompt({
+					id: "first",
+					intro:
+						"<p>Answer questions 1–2, which are based on the passage.</p><p>Questions 1–2</p><p>TRUE or FALSE?</p>",
+					questions: questions(2, () => ({ answer: "TRUE" })),
+				}),
+				headings(),
+			],
+			title: "Gộp",
+		});
+		if (!result.ok) throw new Error(result.error);
+		expect(result.notices.join()).toContain("còn nhắc “questions 1–2”");
 	});
 
 	it("points out question numbers in the text that no longer match", () => {
@@ -597,6 +634,18 @@ describe("buildMergedPromptPayload — refusals", () => {
 			errorOf([tfng({ note: long }), headings({ note: `${long}<p>x</p>` })]),
 		).toContain("Ghi chú");
 	});
+	it("refuses a draft whose answers do not fit its type instead of dropping them", () => {
+		const broken = makePrompt({
+			id: "broken",
+			title: "Bài lỗi",
+			status: "draft",
+			part: "p1",
+			type: "summary",
+			questions: questions(2, () => ({ answer: "wood" })),
+		});
+		expect(errorOf([tfng(), broken])).toContain("“Bài lỗi” chưa đủ nội dung");
+	});
+
 	it("names an instruction with too much markup", () => {
 		const table = `<table><tbody>${"<tr><td><p>a</p></td><td><p>b</p></td></tr>".repeat(60)}</tbody></table>`;
 		const result = buildMergedPromptPayload({

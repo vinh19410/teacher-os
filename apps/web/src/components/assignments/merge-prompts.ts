@@ -278,7 +278,6 @@ function toSource(
 function groupsOf(
 	source: Source,
 	offset: number,
-	bank: readonly string[],
 ): { preamble: string; context: string; groups: SourceGroup[] } {
 	const { parts, intro, payload } = source;
 	const split = splitQuizIntro(intro, source.questions.length);
@@ -298,20 +297,11 @@ function groupsOf(
 		const numbers = new Map(
 			part.questions.map((question) => [question.q, offset + question.q + 1]),
 		);
-		let instruction = renumberInlineMarkers(
+		const instruction = renumberInlineMarkers(
 			instructionOf(part),
 			inlineEligibleQuestions(part, payload.type, false),
 			numbers,
 		);
-		// Học viên phải biết câu Summary lấy từ trong bài đọc, không phải từ
-		// danh sách lựa chọn của nhóm khác.
-		if (
-			part.typeId === "summary" &&
-			bank.length > 0 &&
-			isEffectivelyEmptyInstruction(instruction)
-		) {
-			instruction = `<p>${quizTypeDisplay("summary").instruction}</p>`;
-		}
 		return {
 			typeId: part.typeId,
 			count: part.questions.length,
@@ -349,24 +339,25 @@ const standardInstruction = (
 		group.typeId,
 		group.questions,
 		quizTypeDisplay(group.typeId).instruction,
-		{ partBank: bank, isBankScoped: true, contextIntro: context },
+		{
+			// Câu Summary của đề lấy từ trong bài đọc, không từ ngân hàng.
+			partBank: group.typeId === "summary" ? [] : bank,
+			isBankScoped: true,
+			contextIntro: context,
+		},
 	)}</p>`;
 
 const NUMBER_MENTION_RE =
 	/(?:questions?|box(?:es)?|câu|ô)\s+(\d{1,3})(?:\s*(?:[-–—]|to|and|đến|và)\s*(\d{1,3}))?/giu;
 
-/** Số câu nhắc trong lời hướng dẫn mà không còn đúng sau khi đánh số lại. */
+/** Chỗ đầu tiên trong `html` nhắc số câu không còn đúng sau khi đánh số lại. */
 function staleNumberMention(
-	group: SourceGroup,
-	view: { start: number; end: number },
+	html: string,
+	isCurrent: (from: number, to: number) => boolean,
 ): string | null {
-	const shifted = group.sourceStart !== view.start;
-	for (const match of htmlToPlainText(group.instruction).matchAll(
-		NUMBER_MENTION_RE,
-	)) {
+	for (const match of htmlToPlainText(html).matchAll(NUMBER_MENTION_RE)) {
 		const from = Number(match[1]);
-		const to = Number(match[2] ?? match[1]);
-		if (shifted || from < view.start || to > view.end)
+		if (!isCurrent(from, Number(match[2] ?? from)))
 			return collapseWhitespace(match[0]);
 	}
 	return null;
@@ -525,7 +516,14 @@ export function buildMergedPromptPayload({
 		const built = canMergePrompt(prompt)
 			? buildDuplicatePromptPayload(prompt)
 			: null;
-		if (!built?.ok)
+		// Bước sao chép bỏ câu thừa và đáp án không hợp với dạng đề; gộp tiếp sẽ
+		// làm mất đáp án mà giáo viên không biết.
+		const rows = prompt.questions ?? [];
+		const kept = built?.ok ? built.payload.questions : [];
+		const losesAnswers =
+			kept.length !== rows.length ||
+			rows.some((row, index) => row.answer.trim() && !kept[index]?.answer);
+		if (!built?.ok || losesAnswers)
 			return fail(
 				`${nameOf(prompt)} chưa đủ nội dung hợp lệ để gộp. Mở bài đó, sửa và lưu lại trước.`,
 			);
@@ -547,7 +545,7 @@ export function buildMergedPromptPayload({
 	let preamble = "";
 	let offset = 0;
 	for (const [index, source] of sources.entries()) {
-		const own = groupsOf(source, offset, banks.bank);
+		const own = groupsOf(source, offset);
 		const [first] = own.groups;
 		if (index === 0) preamble = own.preamble;
 		else if (own.preamble && own.preamble !== preamble && first) {
@@ -561,7 +559,12 @@ export function buildMergedPromptPayload({
 		for (const group of own.groups) {
 			if (group.instruction) continue;
 			const before = standardInstruction(group, banks.bank, own.context);
-			if (before !== standardInstruction(group, banks.bank, preamble))
+			// Cạnh một danh sách lựa chọn, nhóm Summary phải ghi rõ là lấy từ
+			// trong bài đọc.
+			if (
+				(group.typeId === "summary" && banks.bank.length > 0) ||
+				before !== standardInstruction(group, banks.bank, preamble)
+			)
 				group.instruction = before;
 		}
 		groups.push(
@@ -699,9 +702,25 @@ export function buildMergedPromptPayload({
 		);
 
 	const notices: string[] = [];
+	const openingMention = staleNumberMention(
+		preamble,
+		(from, to) => from === 1 && to === total,
+	);
+	if (openingMention)
+		notices.push(
+			`Phần mở đầu của bài gộp còn nhắc “${openingMention}”. Sửa số câu đó trong bản nháp sau khi gộp.`,
+		);
 	for (const [index, group] of groups.entries()) {
 		const view = views[index];
-		const mention = view && staleNumberMention(group, view);
+		const mention =
+			view &&
+			staleNumberMention(
+				group.instruction,
+				(from, to) =>
+					group.sourceStart === view.start &&
+					from >= view.start &&
+					to <= view.end,
+			);
 		if (mention)
 			notices.push(
 				`Hướng dẫn của nhóm câu ${view.start}–${view.end} còn nhắc “${mention}”. Sửa số câu đó trong bản nháp sau khi gộp.`,
