@@ -74,6 +74,19 @@ async function shots(page: Page, name: string, subject: Locator) {
 	await page.setViewportSize({ width: 1440, height: 900 });
 }
 
+/** Đi tới nút bằng phím Tab, kiểm tra vòng focus rồi nhấn Enter. */
+async function pressWithKeyboard(page: Page, target: Locator) {
+	for (let i = 0; i < 120; i += 1) {
+		await page.keyboard.press("Tab");
+		if (await target.evaluate((el) => el === document.activeElement)) break;
+	}
+	await expect(target).toBeFocused();
+	expect(await target.evaluate((el) => el.matches(":focus-visible"))).toBe(
+		true,
+	);
+	await page.keyboard.press("Enter");
+}
+
 test("sessions after the midterm stay locked until more than half the fee is paid or the teacher opens them", async ({
 	page,
 	context,
@@ -162,9 +175,10 @@ test("sessions after the midterm stay locked until more than half the fee is pai
 		).toHaveValue(`${amount}đ`);
 		await dialog.getByLabel("Ngày đến hạn *").fill(isoInDaysFromTodayVN(30));
 		await shots(page, `invoice-${label.replace("lần ", "lan-")}`, dialog);
-		await dialog
-			.getByRole("button", { name: "Tạo hóa đơn", exact: true })
-			.click();
+		await pressWithKeyboard(
+			page,
+			dialog.getByRole("button", { name: "Tạo hóa đơn", exact: true }),
+		);
 		await expect(dialog).toBeHidden();
 		const row = page
 			.getByTestId("tuition-invoices-section")
@@ -236,7 +250,10 @@ test("sessions after the midterm stay locked until more than half the fee is pai
 			studentPage.getByTestId("session-lectures-section"),
 		).toBeHidden();
 		await shots(studentPage, "session-locked", notice);
-		await notice.getByRole("link", { name: "Xem học phí" }).click();
+		await pressWithKeyboard(
+			studentPage,
+			notice.getByRole("link", { name: "Xem học phí" }),
+		);
 		await expect(studentPage).toHaveURL(/\/tuition$/);
 
 		// Giáo viên mở tay, rồi khóa lại.
@@ -247,7 +264,7 @@ test("sessions after the midterm stay locked until more than half the fee is pai
 		await expect(unlock).toBeVisible();
 		await expectNoHorizontalOverflow(page, "class roster");
 		await shots(page, "roster-locked", unlock);
-		await unlock.click();
+		await pressWithKeyboard(page, unlock);
 		const relock = page.getByRole("button", {
 			name: `Khóa lại cho ${STUDENT_NAME}`,
 		});
@@ -255,7 +272,9 @@ test("sessions after the midterm stay locked until more than half the fee is pai
 		await expectOpen();
 		await shots(studentPage, "journey-open", lockedRow);
 		expect(await joinCode()).not.toBe("MILESTONE_LOCKED");
-		await relock.click();
+		// Bấm xong focus vẫn ở nút đó, không nhảy sang «Xóa khỏi lớp».
+		await expect(relock).toBeFocused();
+		await page.keyboard.press("Enter");
 		await expect(unlock).toBeVisible();
 		await expectLocked();
 
