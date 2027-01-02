@@ -376,3 +376,25 @@ describe("ClassCard — teacher privacy", () => {
 		expect(screen.queryByText("lan@test.local")).toBeNull();
 	});
 });
+
+describe("ClassCard — course progress (#1447)", () => {
+	it("renders Buổi 0/5 with 0% progress bar when no session is held", () => {
+		const { container } = render(
+			<ClassCard cls={makeClass({ sessionsDone: 0, sessionsTotal: 5 })} />,
+		);
+
+		expect(screen.getByText("Buổi 0/5")).toBeTruthy();
+		const bar = container.querySelector('[aria-hidden="true"] > div');
+		expect(bar?.getAttribute("style")).toContain("width: 0%");
+	});
+
+	it("renders Buổi 2/5 with 40% progress bar when 2 sessions are held", () => {
+		const { container } = render(
+			<ClassCard cls={makeClass({ sessionsDone: 2, sessionsTotal: 5 })} />,
+		);
+
+		expect(screen.getByText("Buổi 2/5")).toBeTruthy();
+		const bar = container.querySelector('[aria-hidden="true"] > div');
+		expect(bar?.getAttribute("style")).toContain("width: 40%");
+	});
+});
