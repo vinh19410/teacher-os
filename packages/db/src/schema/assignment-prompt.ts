@@ -40,6 +40,8 @@ export const assignmentPrompt = sqliteTable(
 		audioName: text("audio_name").notNull().default(""),
 		audioUrl: text("audio_url").notNull().default(""),
 		audioKey: text("audio_key"),
+		/** Mã video YouTube của bài shadowing (11 ký tự), không lưu link hay mã nhúng. */
+		youtubeId: text("youtube_video"),
 		imageUrl: text("image_url").notNull().default(""),
 		questions: text("questions").notNull().default("[]"),
 		/**

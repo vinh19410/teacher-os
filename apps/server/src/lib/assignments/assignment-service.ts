@@ -48,6 +48,7 @@ import {
 	isCompleteOptionBank,
 	parseStrictOptionBank,
 } from "@teacher-os/api/lib/option-bank";
+import { readShadowingTiming } from "@teacher-os/api/lib/shadowing";
 import {
 	isLibrarySkill,
 	librarySkillTypes,
@@ -231,6 +232,7 @@ function mapPromptRow(row: {
 	audioName: string;
 	audioUrl: string;
 	audioKey?: string | null;
+	youtubeId?: string | null;
 	imageUrl: string;
 	questions: string;
 	optionBank: string;
@@ -262,6 +264,7 @@ function mapPromptRow(row: {
 		audioName: row.audioName,
 		audioUrl: typeof row.audioUrl === "string" ? row.audioUrl : "",
 		hasAudio: Boolean(row.audioKey?.trim() || row.audioUrl.trim()),
+		...(row.youtubeId ? { youtubeId: row.youtubeId } : {}),
 		imageUrl: typeof row.imageUrl === "string" ? row.imageUrl : "",
 		questions: parseQuestions(row.questions, row.id),
 		optionBank: parseOptionBank(row.optionBank, row.id),
@@ -1029,6 +1032,7 @@ export async function updateAssignmentPrompt(
 						: {}),
 					...(q.answerSet ? { answerSet: q.answerSet } : {}),
 					...(q.translation ? { translation: q.translation } : {}),
+					...(readShadowingTiming(q) ?? {}),
 				})),
 			);
 		};
@@ -1537,6 +1541,7 @@ export async function updateAssignmentPrompt(
 				audioName: assignmentPrompt.audioName,
 				audioUrl: assignmentPrompt.audioUrl,
 				audioKey: assignmentPrompt.audioKey,
+				youtubeId: assignmentPrompt.youtubeId,
 				imageUrl: assignmentPrompt.imageUrl,
 				questions: assignmentPrompt.questions,
 				optionBank: assignmentPrompt.optionBank,

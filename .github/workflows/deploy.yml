@@ -249,6 +249,12 @@ jobs:
             # another address boots a router that never matches its URL.
             mount=$(printf '%s' "${url#"$LMS_ORIGIN"}" | cut -d/ -f2)
             case "$mount" in teacher|admin|student|platform) mount="/$mount" ;; *) mount="" ;; esac
+            # Shadowing lessons frame YouTube in these portals only.
+            case "$mount" in
+              /teacher|/student|/platform)
+                grep -qi '^content-security-policy:.*frame-src[^;]*https://www\.youtube-nocookie\.com' /tmp/lms-shell-headers.txt \
+                  || { echo "GET $url missing CSP frame-src for the YouTube embed"; return 1; } ;;
+            esac
             asset_refs=$( (grep -oE '(src|href)="/([^"]*/)?assets/[^"]+"' /tmp/lms-shell.html || true) | sed -E 's/^(src|href)="([^"]+)"$/\2/')
             [ -n "$asset_refs" ] || { echo "GET $url references no build assets"; return 1; }
             if printf '%s\n' "$asset_refs" | grep -v "^$mount/assets/" >/dev/null; then

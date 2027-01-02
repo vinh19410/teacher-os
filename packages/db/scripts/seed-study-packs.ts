@@ -113,6 +113,11 @@ async function assertLocalSchemaReady(filePath: string): Promise<void> {
 				);
 			}
 		}
+		if (!exColsRes.rows.some((r) => String(r.name) === "youtube_video")) {
+			throw new Error(
+				`Target SQLite file "${filePath}" is missing "study_pack_exercise.youtube_video" (migration 0149 not applied).`,
+			);
+		}
 	} finally {
 		client.close();
 	}

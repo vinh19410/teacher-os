@@ -5,6 +5,7 @@
  * so packages/api, apps/server, packages/ui, and apps/* share one source of truth.
  */
 
+export const SHADOWING_TYPE = "shadowing";
 export const SHADOWING_PASS_SCORE = 75;
 export const SHADOWING_MAX_SERIALIZED_LENGTH = 500;
 export const SHADOWING_PROGRESS_VERSION = 1 as const;
@@ -79,8 +80,138 @@ export function isShadowingQuiz(
 	if (questions.length === 0) return false;
 	const fallback = promptType?.trim() ?? "";
 	return questions.every(
-		(question) => (question.type?.trim() || fallback) === "shadowing",
+		(question) => (question.type?.trim() || fallback) === SHADOWING_TYPE,
 	);
+}
+
+/** Khoảng của một câu trong video và file MP3 của bài, tính bằng mili giây. */
+export interface ShadowingTiming {
+	startMs: number;
+	endMs: number;
+}
+
+/** Đọc mốc của một câu từ dữ liệu chưa kiểm; `null` khi thiếu một mốc hoặc mốc sai. */
+export function readShadowingTiming(
+	value: { startMs?: unknown; endMs?: unknown } | null | undefined,
+): ShadowingTiming | null {
+	const { startMs, endMs } = value ?? {};
+	if (
+		typeof startMs !== "number" ||
+		typeof endMs !== "number" ||
+		!Number.isInteger(startMs) ||
+		!Number.isInteger(endMs) ||
+		startMs < 0 ||
+		startMs >= endMs
+	) {
+		return null;
+	}
+	return { startMs, endMs };
+}
+
+/**
+ * Lượt làm đã bắt đầu giữ câu hỏi trong bản chụp, còn video và MP3 luôn đọc từ
+ * đề hiện hành. Mốc vì vậy cũng lấy từ đề hiện hành, để mốc và media luôn khớp
+ * nhau. Câu đã đổi chữ, hoặc lượt làm bắt đầu khi bài chưa có mốc, thì không có mốc.
+ */
+export function withLiveShadowingTimings<
+	T extends { stem: string; startMs?: number; endMs?: number },
+>(
+	started: readonly T[],
+	live: ReadonlyArray<{ stem: string; startMs?: number; endMs?: number }>,
+): T[] {
+	return started.map((question, index) => {
+		const { startMs: _startMs, endMs: _endMs, ...rest } = question;
+		const current = live[index];
+		const timing =
+			readShadowingTiming(question) && current?.stem === question.stem
+				? readShadowingTiming(current)
+				: null;
+		return { ...rest, ...(timing ?? {}) } as T;
+	});
+}
+
+/**
+ * Mốc và mã video được phép gửi cho học viên. Chỉ bài shadowing mới có: bundle
+ * học viên cũ đọc payload bằng schema `.strict()`, nên bài khác giữ nguyên shape.
+ * Video chỉ đi kèm khi có ít nhất một câu có mốc.
+ */
+export function resolveShadowingMedia(
+	questions: ReadonlyArray<{
+		type?: string | null;
+		startMs?: number;
+		endMs?: number;
+	}>,
+	promptType: string,
+	youtubeId: string | null | undefined,
+): { timings: (ShadowingTiming | null)[]; youtubeId: string | null } {
+	const isShadowing = isShadowingQuiz(questions, promptType);
+	const timings = questions.map((question) =>
+		isShadowing ? readShadowingTiming(question) : null,
+	);
+	return {
+		timings,
+		youtubeId: timings.some((timing) => timing !== null)
+			? (youtubeId ?? null)
+			: null,
+	};
+}
+
+/**
+ * Bài có nghe được bằng video hay không, tức là không cần thêm file audio. Video
+ * mà không câu nào có mốc thì học viên không thấy video, nên chưa tính.
+ */
+export function hasShadowingVideo(exercise: {
+	type: string;
+	youtubeId?: string | null;
+	questions: ReadonlyArray<{ startMs?: unknown; endMs?: unknown }>;
+}): boolean {
+	return (
+		exercise.type === SHADOWING_TYPE &&
+		Boolean(exercise.youtubeId) &&
+		exercise.questions.some(
+			(question) => readShadowingTiming(question) !== null,
+		)
+	);
+}
+
+export const YOUTUBE_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
+
+const YOUTUBE_HOSTS = new Set([
+	"youtube.com",
+	"www.youtube.com",
+	"m.youtube.com",
+	"music.youtube.com",
+	"youtube-nocookie.com",
+	"www.youtube-nocookie.com",
+]);
+
+/** Lấy mã video từ link YouTube hoặc từ chính mã đó; `null` khi không nhận ra. */
+export function parseYoutubeId(raw: string): string | null {
+	const trimmed = raw.trim();
+	if (YOUTUBE_ID_REGEX.test(trimmed)) return trimmed;
+	let url: URL;
+	try {
+		url = new URL(
+			/^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`,
+		);
+	} catch {
+		return null;
+	}
+	if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+	const host = url.hostname.toLowerCase();
+	const segments = url.pathname.split("/").filter(Boolean);
+	let candidate: string | null | undefined = null;
+	if (host === "youtu.be") {
+		candidate = segments[0];
+	} else if (YOUTUBE_HOSTS.has(host)) {
+		candidate =
+			segments[0] === "watch"
+				? url.searchParams.get("v")
+				: ["embed", "shorts", "live", "v"].includes(segments[0] ?? "")
+					? segments[1]
+					: null;
+	}
+	return candidate && YOUTUBE_ID_REGEX.test(candidate) ? candidate : null;
 }
 
 /** Normalize curly apostrophes, hyphens/dashes, case, and non-word punctuation. */

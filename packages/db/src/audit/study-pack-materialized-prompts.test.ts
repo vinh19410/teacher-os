@@ -324,6 +324,14 @@ describe("study-pack-materialized-prompts audit", () => {
 				);
 			const afterImageDrift = await auditMaterializedStudyPackPrompts(runner);
 			expect(afterImageDrift.totals.staleActiveCount).toBe(2);
+
+			// A video set only on the source exercise is flagged the same way
+			await client.batch([
+				"UPDATE study_pack_exercise SET image_url = '' WHERE id = 'sysex-first-step-gt2-b02'",
+				"UPDATE study_pack_exercise SET youtube_video = 't6-fT0hjTvc' WHERE id = 'sysex-first-step-gt2-b02'",
+			]);
+			const afterVideoDrift = await auditMaterializedStudyPackPrompts(runner);
+			expect(afterVideoDrift.totals.staleActiveCount).toBe(2);
 		} finally {
 			client.close();
 		}

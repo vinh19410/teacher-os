@@ -71,7 +71,11 @@ import {
 	quizMediaExtensionMatches,
 	sanitizeMediaFileName,
 } from "@teacher-os/api/lib/quiz-media";
-import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
+import {
+	isShadowingQuiz,
+	readShadowingTiming,
+	withLiveShadowingTimings,
+} from "@teacher-os/api/lib/shadowing";
 import { stripSpeakingAnswerKeyLines } from "@teacher-os/api/lib/speaking-word-bank";
 import { buildStudentQuizContent } from "@teacher-os/api/lib/student-quiz-content";
 import {
@@ -497,6 +501,7 @@ export function parseQuizQuestions(
 						record.translation.trim().length > 0
 							? { translation: record.translation.trim() }
 							: {}),
+						...(readShadowingTiming(record) ?? {}),
 					},
 				];
 			}),
@@ -2934,10 +2939,13 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			return c.json(MILESTONE_LOCKED_ERROR, 403);
 		}
 
-		const questions = parseQuizQuestions(
-			attempt ? attempt.questionsSnapshot : prompt.questions,
-			attempt?.id ?? row.promptId,
-		);
+		const liveQuestions = parseQuizQuestions(prompt.questions, row.promptId);
+		const questions = attempt
+			? withLiveShadowingTimings(
+					parseQuizQuestions(attempt.questionsSnapshot, attempt.id),
+					liveQuestions,
+				)
+			: liveQuestions;
 
 		const liveGroups = parseStudentQuizGroups(prompt.groups);
 		const liveOptionBank = parseQuizOptionBank(prompt.optionBank);
@@ -2987,6 +2995,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				cuePoints: prompt.cuePoints,
 				audioName: prompt.audioName,
 				hasAudio: Boolean(prompt.audioUrl || prompt.audioKey),
+				youtubeId: prompt.youtubeId,
 				imageUrl: prompt.imageUrl,
 				optionBank: resolvedBanks.optionBank,
 				wordBank,

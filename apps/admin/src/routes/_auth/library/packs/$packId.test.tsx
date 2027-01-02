@@ -115,6 +115,7 @@ const sampleReadingEx: LibraryExerciseView = {
 	hasAudio: false,
 	audioName: "",
 	audioSource: "none",
+	youtubeId: null,
 	imageUrl: "/public/library-images/spex-1.png",
 	questions: [
 		{

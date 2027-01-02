@@ -172,6 +172,7 @@ describe("0118 reading passage illustrations backfill migration", () => {
 		try {
 			await applyThrough(client, "0117_vocab_word_image_and_synonyms.sql");
 			await applyFile(client, findMigrationFile("0129_"));
+			await applyFile(client, findMigrationFile("0149_"));
 			await seedStudyPacks(client);
 
 			// Simulate pre-0118 state where only b01 has image_url

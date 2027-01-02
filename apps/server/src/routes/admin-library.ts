@@ -38,6 +38,11 @@ import {
 	sanitizeMediaFileName,
 } from "@teacher-os/api/lib/quiz-media";
 import {
+	hasShadowingVideo,
+	readShadowingTiming,
+	SHADOWING_TYPE,
+} from "@teacher-os/api/lib/shadowing";
+import {
 	matchesVocabImageMagic,
 	normalizeVocabImageMimeType,
 	VOCAB_IMAGE_MAGIC_PEEK_BYTES,
@@ -798,6 +803,7 @@ function toLibraryExerciseView(
 		hasAudio,
 		audioName,
 		audioSource,
+		youtubeId: row.youtubeId,
 		imageUrl: row.imageUrl,
 		transcript: row.transcript,
 		questions: parseQuestions(row.questions),
@@ -1607,6 +1613,7 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 				intro: body.data.intro,
 				passage: body.data.passage,
 				audioUrl: body.data.audioUrl,
+				youtubeId: body.data.youtubeId ?? null,
 				imageUrl: body.data.imageUrl,
 				transcript: body.data.transcript,
 				questions: JSON.stringify(body.data.questions),
@@ -2155,11 +2162,33 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 				: trimmedAudioUrl
 					? null
 					: existing.audioKey?.trim() || null;
+		const isShadowing =
+			body.data.skill === "listening" && body.data.type === SHADOWING_TYPE;
+		// Bản admin cũ không biết video và mốc nên gửi thiếu cả hai. Lưu payload đó
+		// sẽ xóa mốc của thư viện lẫn bài đã giao, vì vậy bắt tải lại trang.
+		if (
+			isShadowing &&
+			body.data.youtubeId === undefined &&
+			(existing.youtubeId !== null ||
+				parseQuestions(existing.questions).some(
+					(question) => readShadowingTiming(question) !== null,
+				))
+		) {
+			return exerciseAudioError(
+				c,
+				409,
+				EXERCISE_AUDIO_ERROR_CODES.EXERCISE_CHANGED,
+			);
+		}
+		const effectiveYoutubeId = isShadowing
+			? (body.data.youtubeId ?? null)
+			: null;
 		if (
 			body.data.skill === "listening" &&
 			body.data.status === "ready" &&
 			!trimmedAudioUrl &&
-			!effectiveAudioKey
+			!effectiveAudioKey &&
+			!hasShadowingVideo({ ...body.data, youtubeId: effectiveYoutubeId })
 		) {
 			return exerciseAudioError(
 				c,
@@ -2224,6 +2253,7 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 			passage: body.data.passage,
 			audioUrl: trimmedAudioUrl,
 			audioKey: effectiveAudioKey,
+			youtubeId: effectiveYoutubeId,
 			...(nextImageUrl !== undefined ? { imageUrl: nextImageUrl } : {}),
 			transcript: body.data.transcript,
 			questions: serializedQuestions,
@@ -2302,6 +2332,7 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 				transcript: body.data.transcript,
 				audioUrl: trimmedAudioUrl,
 				audioKey: effectiveAudioKey,
+				youtubeId: effectiveYoutubeId,
 				audioName: effectiveAudioName,
 				questions: serializedQuestions,
 				optionBank: serializedOptionBank,
@@ -2336,6 +2367,7 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 					AND ${libraryExercise.intro} = ${body.data.intro}
 					AND ${libraryExercise.note} = ${body.data.note}
 					AND ${libraryExercise.audioUrl} = ${trimmedAudioUrl}
+					AND ${libraryExercise.youtubeId} IS ${effectiveYoutubeId}
 			)`;
 
 			const promptWhereSql = sql`${buildExerciseRefCondition(id)}
@@ -2563,7 +2595,11 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 		if (
 			existing.skill === "listening" &&
 			!existing.audioKey?.trim() &&
-			!existing.audioUrl.trim()
+			!existing.audioUrl.trim() &&
+			!hasShadowingVideo({
+				...existing,
+				questions: parseQuestions(existing.questions),
+			})
 		) {
 			return exerciseAudioError(
 				c,
@@ -2582,6 +2618,7 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 			intro: existing.intro,
 			passage: existing.passage,
 			audioUrl: existing.audioUrl,
+			youtubeId: existing.youtubeId,
 			imageUrl: existing.imageUrl,
 			transcript: existing.transcript,
 			questions: parseQuestions(existing.questions),

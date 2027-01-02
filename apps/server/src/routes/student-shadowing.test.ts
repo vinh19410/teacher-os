@@ -420,4 +420,94 @@ describe("student shadowing lifecycle & snapshot isolation (libsql)", () => {
 			isShadowingQuiz(gradingBody.questions, gradingBody.detail.type),
 		).toBe(false);
 	});
+
+	test("sends the video with marks, keeps marks and video from the same live prompt, and leaves attempts started without marks unchanged", async () => {
+		const marked = (offset: number) =>
+			SHADOWING_QUESTIONS.map((question, index) => ({
+				...question,
+				startMs: offset + index * 1000,
+				endMs: offset + index * 1000 + 800,
+			}));
+		const addAssignment = async (key: string, questions: unknown) => {
+			await libsql.insert(schema.assignmentPrompt).values({
+				id: `prompt-${key}`,
+				orgId: "org-1",
+				task: "task2",
+				genre: "",
+				skill: "listening",
+				part: "s1",
+				type: "shadowing",
+				title: key,
+				prompt: "",
+				youtubeId: "t6-fT0hjTvc",
+				questions: JSON.stringify(questions),
+				status: "ready",
+			});
+			await libsql.insert(schema.classAssignment).values({
+				id: `ca-${key}`,
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: `prompt-${key}`,
+				title: key,
+				due: "2026-12-10",
+			});
+			await libsql.insert(schema.classAssignmentTarget).values({
+				id: `target-${key}`,
+				orgId: "org-1",
+				assignmentId: `ca-${key}`,
+				studentId: "student-1",
+			});
+		};
+		const readQuiz = async (key: string) => {
+			const res = await app.request(`/api/student/assignments/ca-${key}/quiz`, {
+				headers: STUDENT_HEADERS,
+			});
+			expect(res.status).toBe(200);
+			return (await res.json()) as StudentQuizDetail;
+		};
+		const start = async (key: string) => {
+			const res = await app.request(
+				`/api/student/assignments/ca-${key}/quiz/start`,
+				{ method: "POST", headers: writeHeaders(), body: "{}" },
+			);
+			expect(res.status).toBe(201);
+		};
+		const setPrompt = (
+			key: string,
+			values: { youtubeId?: string; questions: unknown },
+		) =>
+			libsql
+				.update(schema.assignmentPrompt)
+				.set({ ...values, questions: JSON.stringify(values.questions) })
+				.where(eq(schema.assignmentPrompt.id, `prompt-${key}`));
+
+		await addAssignment("timed", marked(0));
+		const before = await readQuiz("timed");
+		expect(before.youtubeId).toBe("t6-fT0hjTvc");
+		expect(before.questions[1]).toMatchObject({ startMs: 1000, endMs: 1800 });
+
+		// Đổi video giữa chừng: mốc phải đi theo video mới, câu đổi chữ thì mất mốc.
+		await start("timed");
+		const moved = marked(5000).map((question, index) =>
+			index === 0 ? { ...question, stem: "Rewritten." } : question,
+		);
+		await setPrompt("timed", { youtubeId: "rxUm-2x-2dM", questions: moved });
+		const during = await readQuiz("timed");
+		expect(during.youtubeId).toBe("rxUm-2x-2dM");
+		expect(during.questions[0]?.stem).toBe(SHADOWING_QUESTIONS[0]?.stem);
+		expect("startMs" in (during.questions[0] ?? {})).toBe(false);
+		expect(during.questions[1]).toMatchObject({ startMs: 6000, endMs: 6800 });
+
+		// Lượt làm bắt đầu khi bài chưa có mốc thì chạy như trước.
+		await addAssignment("untimed", SHADOWING_QUESTIONS);
+		const plain = await readQuiz("untimed");
+		expect("youtubeId" in plain).toBe(false);
+		await start("untimed");
+		await setPrompt("untimed", { questions: marked(0) });
+		const resumed = await readQuiz("untimed");
+		expect("youtubeId" in resumed).toBe(false);
+		expect(resumed.questions.some((question) => "startMs" in question)).toBe(
+			false,
+		);
+	});
 });

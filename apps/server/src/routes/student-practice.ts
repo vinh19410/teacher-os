@@ -30,7 +30,11 @@ import {
 	sortPracticeParts,
 	sortPracticeTypes,
 } from "@teacher-os/api/lib/practice-type-catalog";
-import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
+import {
+	isShadowingQuiz,
+	resolveShadowingMedia,
+	withLiveShadowingTimings,
+} from "@teacher-os/api/lib/shadowing";
 import { stripSpeakingAnswerKeyLines } from "@teacher-os/api/lib/speaking-word-bank";
 import {
 	assignmentPrompt,
@@ -456,6 +460,20 @@ function toPracticeQuizDetail(
 	const isSpeaking = loaded.test.skill === "speaking";
 	const speakingWordBank =
 		isSpeaking && header ? parseWordBank(header.wordBank, header.id) : [];
+	// Video và MP3 của đề là của phần đầu, nên đề nhiều phần không dùng được mốc.
+	const media =
+		header && loaded.parts.length === 1
+			? resolveShadowingMedia(
+					attempt
+						? withLiveShadowingTimings(
+								questions,
+								parseQuizQuestions(header.questions, header.id),
+							)
+						: questions,
+					effectiveDefaults.type,
+					header.youtubeId,
+				)
+			: null;
 	return {
 		// Tự luyện không có lượt giao — trường giữ shape contract, client điều
 		// hướng qua testId.
@@ -481,6 +499,7 @@ function toPracticeQuizDetail(
 		cuePoints: header?.cuePoints ?? "",
 		audioName: header?.audioName ?? "",
 		...(header?.audioUrl || header?.audioKey ? { hasAudio: true } : {}),
+		...(media?.youtubeId ? { youtubeId: media.youtubeId } : {}),
 		imageUrl: header?.imageUrl ?? "",
 		optionBank: resolvedBanks.optionBank,
 		...(speakingWordBank.length > 0 ? { wordBank: speakingWordBank } : {}),
@@ -489,7 +508,7 @@ function toPracticeQuizDetail(
 		...(isSpeaking
 			? { note: stripSpeakingAnswerKeyLines(header?.note ?? "") }
 			: {}),
-		questions: questions.map((question) => ({
+		questions: questions.map((question, index) => ({
 			stem: question.stem,
 			opts: question.opts,
 			// Type hiệu dụng per-câu đã resolve lúc snapshot; giữ nguyên để
@@ -498,6 +517,7 @@ function toPracticeQuizDetail(
 			pin: question.pin ?? null,
 			...(question.answerSet ? { answerSet: question.answerSet } : {}),
 			...(question.translation ? { translation: question.translation } : {}),
+			...(media?.timings[index] ?? {}),
 		})),
 		...(groups.length > 0 ? { groups } : {}),
 		attempt: attempt

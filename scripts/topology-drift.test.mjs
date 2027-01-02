@@ -323,6 +323,7 @@ test("deploy workflows wire unified LMS origin, legacy 301 redirect smoke, and u
 		assert.match(lmsSmokeStep, /\/\(\[\^"\]\*\/\)\?assets\//);
 		assert.match(lmsSmokeStep, /strict-transport-security:/i);
 		assert.match(lmsSmokeStep, /content-security-policy:.*media-src/i);
+		assert.match(lmsSmokeStep, /content-security-policy:.*frame-src/i);
 		const stubsStep = yaml
 			.split("- name: Smoke check auth stubs")[1]
 			?.split("- name:")[0];

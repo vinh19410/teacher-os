@@ -226,11 +226,14 @@ export function QuizTakeLayout({
 				}}
 				onRecordAttempt={onRecordAttempt}
 				shortcutsDisabled={shortcutsDisabled}
+				youtubeId={detail.youtubeId}
 				hasAudio={Boolean(detail.hasAudio)}
 				audioSrc={audio.src}
 				audioLoading={audio.loading}
 				audioError={audio.error ? "Không tải được audio toàn bài." : null}
 				onRetryAudio={audio.onRetry}
+				onAudioError={audio.onError}
+				audioCrossOrigin={audio.crossOrigin}
 				summaryActions={
 					<Button
 						type="button"

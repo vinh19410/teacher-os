@@ -20,6 +20,7 @@ import {
 	hasGradableTask,
 } from "@teacher-os/api/lib/ielts-band";
 import { normalizeObjectiveScore } from "@teacher-os/api/lib/objective-score";
+import { readShadowingTiming } from "@teacher-os/api/lib/shadowing";
 import {
 	isMaterialKind,
 	type SyllabusBankMaterialRef,
@@ -275,6 +276,7 @@ export function parseQuestions(
 						record.translation.trim().length > 0
 							? { translation: record.translation.trim() }
 							: {}),
+						...(readShadowingTiming(record) ?? {}),
 					},
 				];
 			}),
@@ -1366,6 +1368,7 @@ export async function loadSnapshot(
 				audioName,
 				audioUrl,
 				audioKey,
+				youtubeId,
 				imageUrl,
 				questions,
 				optionBank,
@@ -1399,6 +1402,7 @@ export async function loadSnapshot(
 					audioKey?.trim() ||
 						(typeof audioUrl === "string" ? audioUrl.trim() : ""),
 				),
+				...(youtubeId ? { youtubeId } : {}),
 				// Legacy rows predate image_url; defensive default matches the
 				// parseQuestions style for corrupted/missing values.
 				imageUrl: typeof imageUrl === "string" ? imageUrl : "",

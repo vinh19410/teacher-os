@@ -3764,3 +3764,138 @@ describe("student practice — multi-part option banks & legacy compatibility (#
 		expect(detailGrow.groups).toBeUndefined();
 	});
 });
+
+describe("student practice — shadowing video and marks", () => {
+	test("sends them for a one-part lesson only, because a multi-part test plays the first part's media", async () => {
+		const client = createClient({ url: "file::memory:" });
+		const db = drizzle(client, { schema });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
+		const libsql = db as unknown as Db;
+		await libsql
+			.insert(schema.organization)
+			.values({ id: "org-sv", name: "Video" });
+		await libsql.insert(schema.student).values({
+			id: "s-sv",
+			orgId: "org-sv",
+			name: "Minh",
+			email: "minh.sv@test.local",
+		});
+		const prompt = (id: string, part: string, youtubeId: string) => ({
+			id,
+			orgId: "org-sv",
+			task: "task2",
+			genre: "",
+			skill: "listening",
+			part,
+			type: "shadowing",
+			title: id,
+			prompt: "",
+			youtubeId,
+			questions: JSON.stringify([
+				{
+					stem: `Sentence ${id}`,
+					opts: null,
+					answer: "PASS",
+					alts: "",
+					type: "shadowing",
+					startMs: 100,
+					endMs: 900,
+				},
+			]),
+			status: "ready",
+		});
+		await libsql
+			.insert(schema.assignmentPrompt)
+			.values([
+				prompt("sv-1", "s1", "t6-fT0hjTvc"),
+				prompt("sv-2", "s2", "rxUm-2x-2dM"),
+			]);
+		await libsql.insert(schema.assignmentTest).values(
+			["one", "two"].map((id) => ({
+				id: `test-sv-${id}`,
+				orgId: "org-sv",
+				title: id,
+				skill: "listening",
+				status: "ready",
+			})),
+		);
+		await libsql.insert(schema.assignmentTestPart).values([
+			{
+				id: "sv-a",
+				testId: "test-sv-one",
+				promptId: "sv-1",
+				part: "s1",
+				position: 0,
+			},
+			{
+				id: "sv-b",
+				testId: "test-sv-two",
+				promptId: "sv-1",
+				part: "s1",
+				position: 0,
+			},
+			{
+				id: "sv-c",
+				testId: "test-sv-two",
+				promptId: "sv-2",
+				part: "s2",
+				position: 1,
+			},
+		]);
+		const app = buildApp({
+			getDb: () => libsql,
+			corsOrigin: CORS_ORIGINS,
+			getSessionUser: async (): Promise<SessionUser | null> => ({
+				userId: "u-sv",
+				userName: "Minh",
+				email: "minh.sv@test.local",
+				emailVerified: true,
+				role: "student",
+			}),
+			authHandler: () => new Response("auth OK"),
+		});
+		const quiz = async (id: string) => {
+			const res = await app.request(`/api/student/practice/test-sv-${id}/quiz`);
+			expect(res.status).toBe(200);
+			return studentQuizDetailSchema.parse(await res.json());
+		};
+
+		const single = await quiz("one");
+		expect(single.youtubeId).toBe("t6-fT0hjTvc");
+		expect(single.questions[0]).toMatchObject({ startMs: 100, endMs: 900 });
+
+		const merged = await quiz("two");
+		expect(merged.questions).toHaveLength(2);
+		expect("youtubeId" in merged).toBe(false);
+		expect(merged.questions.some((question) => "startMs" in question)).toBe(
+			false,
+		);
+
+		// Lượt đang làm dở: mốc và video phải cùng lấy từ đề hiện hành.
+		const started = await app.request(
+			"/api/student/practice/test-sv-one/attempts",
+			{
+				method: "POST",
+				headers: {
+					Origin: CORS_ORIGINS[0] as string,
+					"Content-Type": "application/json",
+				},
+				body: "{}",
+			},
+		);
+		expect(started.status).toBeLessThan(300);
+		const live = JSON.parse(prompt("sv-1", "s1", "").questions);
+		live[0].startMs = 5_000;
+		live[0].endMs = 6_000;
+		await libsql
+			.update(schema.assignmentPrompt)
+			.set({ youtubeId: "rxUm-2x-2dM", questions: JSON.stringify(live) })
+			.where(eq(schema.assignmentPrompt.id, "sv-1"));
+		const resumed = await quiz("one");
+		expect(resumed.youtubeId).toBe("rxUm-2x-2dM");
+		expect(resumed.questions[0]).toMatchObject({
+			startMs: 5_000,
+			endMs: 6_000,
+		});
+	});
+});

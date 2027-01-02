@@ -1044,6 +1044,13 @@
       "when": 1798869950611,
       "tag": "0148_enrollment_milestone_two_unlock",
       "breakpoints": true
+    },
+    {
+      "idx": 149,
+      "version": "6",
+      "when": 1798878125113,
+      "tag": "0149_slippery_adam_destine",
+      "breakpoints": true
     }
   ]
 }

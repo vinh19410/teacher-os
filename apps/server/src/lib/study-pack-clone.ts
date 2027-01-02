@@ -31,7 +31,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../app";
 
-/** 31 columns on assignment_prompt × 3 rows = 93 binds <= 100 D1 bind limit (#574, #702, #814). */
+/** 32 bound columns on assignment_prompt × 3 rows = 96 binds <= 100 D1 bind limit (#574, #702, #814). */
 export const D1_PROMPT_CLONE_INSERT_CHUNK = 3;
 /** 7 columns × 10 rows = 70 binds <= 100 D1 bind limit. */
 export const D1_PACK_ITEM_INSERT_CHUNK = 10;
@@ -713,6 +713,7 @@ interface DesiredExercisePrompt {
 	audioName: string;
 	audioUrl: string;
 	audioKey: string | null;
+	youtubeId: string | null;
 	imageUrl: string;
 	questions: string;
 	optionBank: string;
@@ -750,6 +751,7 @@ function buildDesiredExercisePrompt(
 		audioName,
 		audioUrl,
 		audioKey,
+		youtubeId: row.youtubeId,
 		imageUrl: row.imageUrl.trim(),
 		questions: row.questions,
 		optionBank: row.optionBank,
@@ -783,6 +785,7 @@ function toExercisePromptMutableFields(desired: DesiredExercisePrompt) {
 		audioName: desired.audioName,
 		audioUrl: desired.audioUrl,
 		audioKey: desired.audioKey,
+		youtubeId: desired.youtubeId,
 		imageUrl: desired.imageUrl,
 		questions: desired.questions,
 		optionBank: desired.optionBank,
@@ -818,6 +821,7 @@ function isExercisePromptSynced(
 		existing.audioName === desired.audioName &&
 		existing.audioUrl === desired.audioUrl &&
 		(existing.audioKey ?? null) === desired.audioKey &&
+		(existing.youtubeId ?? null) === desired.youtubeId &&
 		existing.imageUrl === desired.imageUrl &&
 		existing.questions === desired.questions &&
 		existing.optionBank === desired.optionBank &&
@@ -1290,6 +1294,7 @@ function buildStudyPackItemDetail(
 		audioName: string;
 		audioUrl: string;
 		audioKey?: string | null;
+		youtubeId?: string | null;
 		imageUrl: string;
 		questions: AssignmentQuestion[];
 		optionBank: string[];
@@ -1314,6 +1319,7 @@ function buildStudyPackItemDetail(
 					extractAudioName(audioUrl || audioKey || "")
 				: "",
 			hasAudio,
+			...(content.youtubeId ? { youtubeId: content.youtubeId } : {}),
 			imageUrl: content.imageUrl,
 			questions: content.questions,
 			optionBank: content.optionBank,
@@ -1376,6 +1382,7 @@ export async function loadStudyPackItemWithAudio(
 				audioName: "",
 				audioUrl: exercise.audioUrl,
 				audioKey: exercise.audioKey,
+				youtubeId: exercise.youtubeId,
 				imageUrl: exercise.imageUrl.trim(),
 				questions: parseQuestions(exercise.questions),
 				optionBank: parseStringArray(exercise.optionBank),
@@ -1418,6 +1425,7 @@ export async function loadStudyPackItemWithAudio(
 				audioName: promptRow.audioName,
 				audioUrl: promptRow.audioUrl,
 				audioKey: promptRow.audioKey,
+				youtubeId: promptRow.youtubeId,
 				imageUrl: promptRow.imageUrl,
 				questions: parseQuestions(promptRow.questions),
 				optionBank: parseStringArray(promptRow.optionBank),

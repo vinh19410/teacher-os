@@ -14,6 +14,7 @@ import { buildQuizPartsFromGroups } from "@teacher-os/api/lib/quiz-parts";
 import {
 	isShadowingQuiz,
 	parseShadowingProgress,
+	readShadowingTiming,
 	type ShadowingSentenceProgress,
 } from "@teacher-os/api/lib/shadowing";
 import { countWords } from "@teacher-os/api/lib/word-count";
@@ -239,6 +240,7 @@ function ShadowingDetailBody({
 	audioSrc,
 	audioLoading,
 	audioError,
+	onAudioError,
 	retryAudio,
 }: {
 	attempt: QuizAttemptDetail;
@@ -248,6 +250,7 @@ function ShadowingDetailBody({
 	audioSrc: string | null;
 	audioLoading: boolean;
 	audioError: boolean;
+	onAudioError: ReturnType<typeof useQuizAudioStream>["onAudioError"];
 	retryAudio: () => void;
 }) {
 	const initialShadowingProgress = useMemo(() => {
@@ -262,10 +265,15 @@ function ShadowingDetailBody({
 		Record<number, ShadowingSentenceProgress | undefined>
 	>(initialShadowingProgress);
 
-	const sentences = attempt.questions.map((q) => ({
-		stem: q.stem,
-		translation: q.translation,
-	}));
+	const sentences = attempt.questions.map((q, index) => {
+		// Mốc đi cùng video của đề; câu đã đổi chữ thì mốc không còn đúng.
+		const live = quizData.questions[index];
+		return {
+			stem: q.stem,
+			translation: q.translation,
+			...(live?.stem === q.stem ? readShadowingTiming(live) : null),
+		};
+	});
 
 	return (
 		<div className="flex min-h-svh flex-col bg-muted/30">
@@ -302,11 +310,14 @@ function ShadowingDetailBody({
 						setRehearsalProgress((prev) => ({ ...prev, [index]: next }))
 					}
 					onResetProgress={() => setRehearsalProgress({})}
+					youtubeId={quizData.youtubeId}
 					hasAudio={Boolean(attempt.hasAudio || quizData.hasAudio)}
 					audioSrc={audioSrc}
 					audioLoading={audioLoading}
 					audioError={audioError ? "Không tải được audio toàn bài." : null}
 					onRetryAudio={retryAudio}
+					onAudioError={onAudioError}
+					audioCrossOrigin="use-credentials"
 					transcript={attempt.transcript}
 				/>
 			</main>
@@ -496,6 +507,7 @@ export function AttemptDetailScreen({
 				audioSrc={audioSrc}
 				audioLoading={audioLoading}
 				audioError={audioError}
+				onAudioError={onAudioError}
 				retryAudio={retryAudio}
 			/>
 		);

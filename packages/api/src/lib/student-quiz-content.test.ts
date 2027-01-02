@@ -116,3 +116,56 @@ describe("buildStudentQuizContent", () => {
 		);
 	});
 });
+
+describe("buildStudentQuizContent — video và mốc của bài shadowing", () => {
+	const sentence = {
+		stem: "Look at this city!",
+		opts: null,
+		answer: "PASS",
+		alts: "",
+		type: "shadowing",
+		startMs: 100,
+		endMs: 900,
+	};
+
+	it("sends the video and marks for a shadowing lesson", () => {
+		const content = buildStudentQuizContent(
+			input({
+				skill: "listening",
+				type: "shadowing",
+				youtubeId: "t6-fT0hjTvc",
+				questions: [sentence],
+			}),
+		);
+		expect(content.youtubeId).toBe("t6-fT0hjTvc");
+		expect(content.questions[0]).toMatchObject({ startMs: 100, endMs: 900 });
+	});
+
+	it("omits the video when no sentence has marks", () => {
+		const { startMs: _s, endMs: _e, ...plain } = sentence;
+		const content = buildStudentQuizContent(
+			input({
+				skill: "listening",
+				type: "shadowing",
+				youtubeId: "t6-fT0hjTvc",
+				questions: [plain],
+			}),
+		);
+		expect("youtubeId" in content).toBe(false);
+		expect("startMs" in (content.questions[0] ?? {})).toBe(false);
+	});
+
+	it("keeps the old payload shape for every other lesson type", () => {
+		const content = buildStudentQuizContent(
+			input({
+				skill: "listening",
+				type: "note",
+				youtubeId: "t6-fT0hjTvc",
+				questions: [{ ...sentence, type: "note" }],
+			}),
+		);
+		expect("youtubeId" in content).toBe(false);
+		expect("startMs" in (content.questions[0] ?? {})).toBe(false);
+		expect("endMs" in (content.questions[0] ?? {})).toBe(false);
+	});
+});

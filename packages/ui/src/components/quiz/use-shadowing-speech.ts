@@ -217,6 +217,8 @@ export function useShadowingSpeech({
 		releaseSpeakClaimRef.current = null;
 		releaseSpeak?.();
 		speakTokenRef.current += 1;
+		// Dừng rồi đọc câu khác ngay trong cùng một lượt bấm thì chưa kịp render lại.
+		speakingRef.current = false;
 		clearSpeakTimers();
 		utteranceRef.current = null;
 		if (hasSpeechSynthesisSupport()) {
@@ -817,6 +819,11 @@ export function useShadowingSpeech({
 		}
 	}, [abortRecording, stopPlaybackAudio, stopSpeaking]);
 
+	const canPlayModel = useCallback(
+		() => !disabledRef.current && recPhaseRef.current === "idle",
+		[],
+	);
+
 	useEffect(() => {
 		if (disabled) {
 			stopSpeaking();
@@ -856,6 +863,7 @@ export function useShadowingSpeech({
 			audioUrls,
 			speakSentence,
 			stopSpeaking,
+			canPlayModel,
 			startRecording,
 			stopRecording,
 			abortRecording,
@@ -875,6 +883,7 @@ export function useShadowingSpeech({
 			audioUrls,
 			speakSentence,
 			stopSpeaking,
+			canPlayModel,
 			startRecording,
 			stopRecording,
 			abortRecording,

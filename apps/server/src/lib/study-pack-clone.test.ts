@@ -476,6 +476,80 @@ describe("study-pack-clone (validateStudyPackItems & materializePrompts)", () =>
 		expect(cloned2?.imageUrl).toBe(nextImg);
 	});
 
+	test("materializePrompts carries the shadowing video and marks, and treats a changed video as stale", async () => {
+		const questions = JSON.stringify([
+			{
+				stem: "Look at this city!",
+				opts: null,
+				answer: "PASS",
+				alts: "",
+				type: "shadowing",
+				startMs: 100,
+				endMs: 900,
+			},
+		]);
+		await db.insert(libraryExercise).values({
+			id: "lex-shadow-video",
+			skill: "listening",
+			part: "s1",
+			type: "shadowing",
+			title: "Trailer",
+			audioKey: null,
+			youtubeId: "t6-fT0hjTvc",
+			questions,
+			status: "ready",
+		});
+		await db.insert(studyPack).values({
+			id: "pack-shadow-video",
+			orgId: null,
+			title: "Shadowing samples",
+			status: "ready",
+		});
+		await db.insert(studyPackItem).values({
+			id: "spi-shadow-video",
+			packId: "pack-shadow-video",
+			dayIndex: 1,
+			sourceKind: "library_exercise",
+			sourceId: "lex-shadow-video",
+		});
+		const source = [
+			{ sourceKind: "library_exercise", sourceId: "lex-shadow-video" },
+		];
+		const clone = async () => {
+			const result = await materializePrompts(db, "org-clone-1", source);
+			if (!result.ok) throw new Error(result.error);
+			const id = result.promptIdBySourceKey.get(
+				"library_exercise:lex-shadow-video",
+			);
+			const [row] = await db
+				.select()
+				.from(assignmentPrompt)
+				.where(eq(assignmentPrompt.id, id ?? ""));
+			return row;
+		};
+
+		const first = await clone();
+		expect(first?.youtubeId).toBe("t6-fT0hjTvc");
+		expect(first?.questions).toBe(questions);
+
+		const { loadStudyPackItemDetail } = await import("./study-pack-clone");
+		const detail = await loadStudyPackItemDetail(
+			db,
+			"pack-shadow-video",
+			"spi-shadow-video",
+		);
+		expect(detail?.youtubeId).toBe("t6-fT0hjTvc");
+		expect(detail?.questions[0]).toMatchObject({ startMs: 100, endMs: 900 });
+
+		await db
+			.update(libraryExercise)
+			.set({ youtubeId: "rxUm-2x-2dM" })
+			.where(eq(libraryExercise.id, "lex-shadow-video"));
+		const second = await clone();
+		expect(second?.id).toBe(first?.id);
+		expect(second?.youtubeId).toBe("rxUm-2x-2dM");
+	});
+
 	test("materializePrompts supports listening library_test_part when allowListeningLibraryParts is enabled", async () => {
 		const res = await materializePrompts(
 			db,

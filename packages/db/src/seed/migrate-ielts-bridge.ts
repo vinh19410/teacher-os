@@ -338,6 +338,8 @@ export async function buildIeltsBridgeMigrationPlan(
 			passage: ex.passage,
 			audioUrl: ex.audioUrl,
 			audioKey: ex.audioKey.trim() || null,
+			// Bộ này không có bài shadowing nên không có video.
+			youtubeId: null,
 			imageUrl: ex.imageUrl.trim(),
 			transcript: ex.transcript,
 			questions: JSON.stringify(ex.questions),
@@ -448,6 +450,8 @@ export async function buildIeltsBridgeMigrationPlan(
 		passage: String(r.passage ?? ""),
 		audioUrl: String(r.audio_url ?? ""),
 		audioKey: toNullableNonEmptyString(r.audio_key),
+		// Công cụ này không đọc và không ghi cột video: giá trị đang lưu giữ nguyên.
+		youtubeId: null,
 		imageUrl: String(r.image_url ?? ""),
 		transcript: String(r.transcript ?? ""),
 		questions: String(r.questions ?? "[]"),
@@ -1007,6 +1011,8 @@ export async function verifyIeltsBridgeMigration(
 			passage: String(r.passage ?? ""),
 			audioUrl: String(r.audio_url ?? ""),
 			audioKey: toNullableNonEmptyString(r.audio_key),
+			// Công cụ này không đọc và không ghi cột video: giá trị đang lưu giữ nguyên.
+			youtubeId: null,
 			imageUrl: String(r.image_url ?? ""),
 			transcript: String(r.transcript ?? ""),
 			questions: String(r.questions ?? "[]"),

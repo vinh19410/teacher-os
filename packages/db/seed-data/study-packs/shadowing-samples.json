@@ -1,0 +1,162 @@
+{
+	"pack": {
+		"id": "syspack-shadowing-samples",
+		"title": "Shadowing theo video — Bài mẫu",
+		"description": "Bài luyện Shadowing phát video gốc trên YouTube theo từng câu: bấm một câu thì video phát đúng đoạn đó rồi tự dừng.",
+		"level": "IELTS First Step",
+		"status": "ready"
+	},
+	"exercises": [
+		{
+			"id": "sysex-shadowing-samples-kiki-trailer",
+			"skill": "listening",
+			"part": "s1",
+			"type": "shadowing",
+			"title": "Kiki's Delivery Service — Official English Trailer",
+			"band": "5.5",
+			"level": "IELTS First Step",
+			"intro": "Listen sentence by sentence and shadow aloud clearly.",
+			"passage": "",
+			"audioUrl": "",
+			"audioKey": "",
+			"youtubeId": "t6-fT0hjTvc",
+			"transcript": "If things don't work out, you can always come home. And come back a failure? Look at this city! My name's Kiki, and I'm a witch. Do you think you can deliver this by tonight? What a cool witch. I think something's wrong with me. I meet a lot of people, and at first, everything seems to be going okay. But then I start feeling like such an outsider. Frankly, I think this is a major insult. We fly with our spirit. That same spirit is what makes me paint and makes your friend bake, but we each need to find our own inspiration, Kiki.",
+			"questions": [
+				{
+					"stem": "If things don't work out, you can always come home.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nếu mọi chuyện không suôn sẻ thì con cứ về nhà lúc nào cũng được.",
+					"startMs": 2452,
+					"endMs": 4800
+				},
+				{
+					"stem": "And come back a failure?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Rồi quay về như một kẻ thất bại ạ?",
+					"startMs": 4800,
+					"endMs": 6604
+				},
+				{
+					"stem": "Look at this city!",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nhìn thành phố này kìa!",
+					"startMs": 10388,
+					"endMs": 11904
+				},
+				{
+					"stem": "My name's Kiki, and I'm a witch.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Mình tên là Kiki, và mình là phù thủy.",
+					"startMs": 11904,
+					"endMs": 13600
+				},
+				{
+					"stem": "Do you think you can deliver this by tonight?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Em giao món này trước tối nay được không?",
+					"startMs": 13600,
+					"endMs": 15884
+				},
+				{
+					"stem": "What a cool witch.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Cô phù thủy ngầu ghê.",
+					"startMs": 16628,
+					"endMs": 17872
+				},
+				{
+					"stem": "I think something's wrong with me.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Hình như mình đang gặp chuyện gì đó không ổn.",
+					"startMs": 20120,
+					"endMs": 21996
+				},
+				{
+					"stem": "I meet a lot of people, and at first, everything seems to be going okay.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Mình gặp rất nhiều người, và lúc đầu mọi thứ có vẻ ổn cả.",
+					"startMs": 22460,
+					"endMs": 26636
+				},
+				{
+					"stem": "But then I start feeling like such an outsider.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nhưng rồi mình bắt đầu thấy mình như người ngoài cuộc.",
+					"startMs": 28220,
+					"endMs": 30924
+				},
+				{
+					"stem": "Frankly, I think this is a major insult.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nói thẳng nhé, tớ thấy thế này là bị xúc phạm nặng đấy.",
+					"startMs": 31952,
+					"endMs": 34636
+				},
+				{
+					"stem": "We fly with our spirit.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Phù thủy bay bằng tinh thần của mình.",
+					"startMs": 34920,
+					"endMs": 36492
+				},
+				{
+					"stem": "That same spirit is what makes me paint and makes your friend bake, but we each need to find our own inspiration, Kiki.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chính tinh thần đó khiến chị muốn vẽ và khiến bạn em muốn làm bánh, nhưng mỗi người đều phải tự tìm nguồn cảm hứng của riêng mình, Kiki ạ.",
+					"startMs": 36564,
+					"endMs": 43760
+				}
+			],
+			"optionBank": [],
+			"sourceUrl": "https://www.youtube.com/watch?v=t6-fT0hjTvc",
+			"note": "Mẹo tự học (Shadowing): nghe từng câu 2–3 lượt, bắt chước ngữ điệu và chỗ nghỉ của nhân vật rồi mới ghi âm. Video phát từ YouTube nên cần có mạng.",
+			"status": "ready"
+		}
+	],
+	"items": [
+		{
+			"id": "syspackitem-shadowing-samples-d01",
+			"packId": "syspack-shadowing-samples",
+			"dayIndex": 1,
+			"sourceKind": "library_exercise",
+			"sourceId": "sysex-shadowing-samples-kiki-trailer",
+			"note": ""
+		}
+	]
+}

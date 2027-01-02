@@ -21,6 +21,7 @@ import {
 	VALID_TEACHER_DYNAMIC_PREFIXES,
 	VALID_TEACHER_EXACT_ROUTES,
 } from "./routes-matcher.ts";
+import { buildContentSecurityPolicy } from "./security-headers.ts";
 import worker, { handleLmsRequest, type WorkerEnv } from "./worker.ts";
 
 const LMS_SHELL = "<!doctype html><title>LMS Gateway</title>";
@@ -327,7 +328,7 @@ describe("apps/lms worker fetch handler", () => {
 		expect(await missingAsset.text()).toBe("Not Found");
 	});
 
-	it("serves valid /teacher routes with teacher shell, no frame-src, and microphone=(self)", async () => {
+	it("serves valid /teacher routes with teacher shell, only the YouTube frame, and microphone=(self)", async () => {
 		const env = createMockEnv();
 		for (const path of [
 			"/teacher",
@@ -354,7 +355,7 @@ describe("apps/lms worker fetch handler", () => {
 				"camera=(), microphone=(self), geolocation=(), browsing-topics=()",
 			);
 			const csp = res.headers.get("content-security-policy") ?? "";
-			expect(csp).not.toContain("frame-src");
+			expect(csp).toContain("frame-src https://www.youtube-nocookie.com;");
 			expect(csp).not.toContain("bankhub.sepay.vn");
 			expect(csp).toContain("frame-ancestors 'none'");
 		}
@@ -418,7 +419,7 @@ describe("apps/lms worker fetch handler", () => {
 			const csp = res.headers.get("content-security-policy") ?? "";
 			expect(csp).toContain("worker-src 'self'");
 			expect(csp).toContain("blob:");
-			expect(csp).not.toContain("frame-src");
+			expect(csp).toContain("frame-src https://www.youtube-nocookie.com;");
 		}
 
 		const traversalRes = await handleLmsRequest(
@@ -472,7 +473,7 @@ describe("apps/lms worker fetch handler", () => {
 			);
 			const csp = res.headers.get("content-security-policy") ?? "";
 			expect(csp).not.toContain("worker-src");
-			expect(csp).not.toContain("frame-src");
+			expect(csp).toContain("frame-src https://www.youtube-nocookie.com;");
 		}
 
 		const nonHtml = await handleLmsRequest(
@@ -483,13 +484,25 @@ describe("apps/lms worker fetch handler", () => {
 		expect(nonHtml.headers.get("content-type")).toContain("text/plain");
 	});
 
+	it("keeps YouTube out of every public page and lets no page load its scripts", () => {
+		for (const path of ["/", "/login", "/staff-invitation", "/studentx"]) {
+			expect(buildContentSecurityPolicy(path), path).not.toContain("youtube");
+		}
+		for (const path of ["/student", "/teacher", "/platform"]) {
+			const scripts = buildContentSecurityPolicy(path)
+				.split("; ")
+				.find((directive) => directive.startsWith("script-src"));
+			expect(scripts, path).not.toContain("youtube");
+		}
+	});
+
 	it("mounts each portal where the shared role map sends its people", () => {
 		expect(PLATFORM_PREFIX).toBe(ROLE_HOME_PATH.admin);
 		expect(TEACHER_PREFIX).toBe(TEACHER_PORTAL_PATH);
 		expect(CENTER_PREFIX).toBe(CENTER_PORTAL_PATH);
 	});
 
-	it("serves the center portal under /admin with the same headers as /teacher", async () => {
+	it("serves the center portal under /admin with the headers of /teacher, minus the YouTube frame", async () => {
 		const env = createMockEnv();
 		for (const subPath of [
 			"",
@@ -509,8 +522,14 @@ describe("apps/lms worker fetch handler", () => {
 			);
 			expect(center?.status, subPath).toBe(200);
 			expect(await center?.text()).toBe(CENTER_SHELL);
+			const centerCsp = center?.headers.get("content-security-policy");
+			expect(centerCsp).not.toContain("youtube");
+			expect(centerCsp).toBe(
+				teacher?.headers
+					.get("content-security-policy")
+					?.replace(" frame-src https://www.youtube-nocookie.com;", ""),
+			);
 			for (const name of [
-				"content-security-policy",
 				"permissions-policy",
 				"strict-transport-security",
 				"cache-control",

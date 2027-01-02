@@ -26,6 +26,8 @@ export interface PreviewDraft {
 	hasSavedAudio?: boolean;
 	savedPromptId?: string;
 	imageUrl?: string;
+	/** Video của bài shadowing. */
+	youtubeId?: string | null;
 	/** Phase-02 FR7 — the bank must survive the preview round trip like
 	 * `transcript` does; dropping it here would silently wipe the panel. */
 	optionBank?: string[];

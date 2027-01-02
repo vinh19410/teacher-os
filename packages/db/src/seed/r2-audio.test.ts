@@ -45,6 +45,7 @@ function sampleSeedData(): ParsedStudyPackSeedData {
 				passage: "",
 				audioUrl: "",
 				audioKey: "study-packs/first-step-gt2/sysex-first-step-gt2-b02.mp3",
+				youtubeId: null,
 				imageUrl: "",
 				transcript: "Sample transcript text",
 				questions: [{ stem: "Q1 ____", answer: "test", alts: "" }],
@@ -616,6 +617,7 @@ describe("study-pack R2 audio sync & prod promote CLI (#814)", () => {
 									results: [
 										{ name: "audio_key" },
 										{ name: "image_url" },
+										{ name: "youtube_video" },
 										{ name: "groups" },
 										{ name: "source_url" },
 										{ name: "source_checksum" },
@@ -700,6 +702,7 @@ describe("study-pack R2 audio sync & prod promote CLI (#814)", () => {
 											audio_url: "",
 											audio_key:
 												"study-packs/first-step-gt2/sysex-first-step-gt2-b02.mp3",
+											youtube_video: null,
 											image_url: "",
 											transcript: "Sample",
 											questions: "[]",

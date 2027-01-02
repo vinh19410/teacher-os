@@ -5,12 +5,15 @@ import {
 	isShadowingQuiz,
 	normalizeShadowingText,
 	parseShadowingProgress,
+	parseYoutubeId,
+	readShadowingTiming,
 	SHADOWING_MAX_SERIALIZED_LENGTH,
 	SHADOWING_PASS_SCORE,
 	scoreShadowingAttempt,
 	serializeShadowingProgress,
 	summarizeShadowingProgress,
 	tokenizeShadowingSentence,
+	withLiveShadowingTimings,
 } from "./shadowing";
 
 describe("isShadowingQuiz — snapshot-first detection", () => {
@@ -256,5 +259,95 @@ describe("summarizeShadowingProgress", () => {
 			retryIndices: [1],
 			weakIndices: [1, 3],
 		});
+	});
+});
+
+describe("readShadowingTiming", () => {
+	test("returns both marks only for a valid integer pair", () => {
+		expect(readShadowingTiming({ startMs: 0, endMs: 1200 })).toEqual({
+			startMs: 0,
+			endMs: 1200,
+		});
+		for (const bad of [
+			{},
+			{ startMs: 10 },
+			{ endMs: 10 },
+			{ startMs: -1, endMs: 10 },
+			{ startMs: 10, endMs: 10 },
+			{ startMs: 20, endMs: 10 },
+			{ startMs: 1.5, endMs: 10 },
+			{ startMs: "1", endMs: 10 },
+			{ startMs: Number.NaN, endMs: 10 },
+		]) {
+			expect(readShadowingTiming(bad)).toBeNull();
+		}
+	});
+});
+
+describe("parseYoutubeId", () => {
+	test.each([
+		["t6-fT0hjTvc"],
+		["https://www.youtube.com/watch?v=t6-fT0hjTvc"],
+		["https://www.youtube.com/watch?list=abc&v=t6-fT0hjTvc&t=10s"],
+		["https://m.youtube.com/watch?v=t6-fT0hjTvc"],
+		["https://youtu.be/t6-fT0hjTvc?si=xyz"],
+		["https://www.youtube.com/embed/t6-fT0hjTvc?rel=0"],
+		["https://www.youtube-nocookie.com/embed/t6-fT0hjTvc"],
+		["https://www.youtube.com/shorts/t6-fT0hjTvc"],
+		["youtube.com/watch?v=t6-fT0hjTvc"],
+		["  https://youtu.be/t6-fT0hjTvc  "],
+	])("reads the video id from %s", (raw) => {
+		expect(parseYoutubeId(raw)).toBe("t6-fT0hjTvc");
+	});
+
+	test.each([
+		[""],
+		["too-short"],
+		["https://evil.example/watch?v=t6-fT0hjTvc"],
+		["https://youtube.com.evil.example/watch?v=t6-fT0hjTvc"],
+		["https://www.youtube.com/watch?v=short"],
+		["https://www.youtube.com/@channel"],
+		["javascript:alert(1)//t6-fT0hjTvc"],
+		['<iframe src="https://www.youtube.com/embed/t6-fT0hjTvc"></iframe>'],
+	])("rejects %s", (raw) => {
+		expect(parseYoutubeId(raw)).toBeNull();
+	});
+});
+
+describe("withLiveShadowingTimings", () => {
+	const live = [
+		{ stem: "One.", startMs: 100, endMs: 900 },
+		{ stem: "Two.", startMs: 1000, endMs: 1900 },
+	];
+
+	test("uses the live marks when the started sentence had marks and its text is unchanged", () => {
+		expect(
+			withLiveShadowingTimings(
+				[
+					{ stem: "One.", startMs: 5, endMs: 6 },
+					{ stem: "Two.", startMs: 7, endMs: 8 },
+				],
+				live,
+			),
+		).toEqual(live);
+	});
+
+	test("drops marks when the text changed or the sentence is gone", () => {
+		expect(
+			withLiveShadowingTimings(
+				[
+					{ stem: "One!", startMs: 5, endMs: 6 },
+					{ stem: "Two.", startMs: 7, endMs: 8 },
+					{ stem: "Three.", startMs: 9, endMs: 10 },
+				],
+				live,
+			),
+		).toEqual([{ stem: "One!" }, live[1], { stem: "Three." }]);
+	});
+
+	test("keeps an attempt that started without marks unchanged", () => {
+		expect(
+			withLiveShadowingTimings([{ stem: "One." }, { stem: "Two." }], live),
+		).toEqual([{ stem: "One." }, { stem: "Two." }]);
 	});
 });
