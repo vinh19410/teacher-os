@@ -203,6 +203,17 @@ test.describe("Shadowing practice UI (#1091)", () => {
 				teacherPage.getByTestId("shadowing-sentence-pos"),
 			).toContainText("Câu 01/");
 			await teacherPage
+				.getByRole("button", { name: "Excuse", exact: true })
+				.click();
+			const previewLookup = teacherPage.getByLabel("Từ điển nhanh: excuse");
+			await expect(previewLookup).toContainText("/ɪkˈskjuːz/");
+			await expect(previewLookup).toContainText("Bản xem trước không tra từ.");
+			await expect(
+				previewLookup.getByRole("button", { name: "Thử lại" }),
+			).toHaveCount(0);
+			await teacherPage.keyboard.press("Escape");
+			await expect(previewLookup).toBeHidden();
+			await teacherPage
 				.getByRole("button", { name: /Bắt đầu ghi âm/i })
 				.click();
 			await expect(
@@ -433,6 +444,184 @@ test.describe("Shadowing practice UI (#1091)", () => {
 				.getByRole("button", { name: "Nộp bài" })
 				.click();
 			await expect(page.getByTestId("shadowing-summary-panel")).toBeVisible();
+		} finally {
+			await studentContext.close();
+		}
+	});
+
+	test("shows IPA under each word and looks words up by mouse and keyboard", async ({
+		browser,
+	}) => {
+		test.setTimeout(120_000);
+		const studentEmail = `shadow.ipa.${runToken}@test.local`;
+		const title = `E2E Shadowing IPA ${runToken}`;
+
+		const teacherContext = await browser.newContext({ baseURL: WEB_ORIGIN });
+		try {
+			const teacherEmail = await signUpViaApi(await teacherContext.newPage(), {
+				name: "Cô Shadowing IPA",
+			});
+			await seedQuizFixture({
+				orgId: await orgIdForTeacherEmail(teacherEmail),
+				orgName: "unused",
+				className: `Lớp Shadowing IPA ${runToken}`,
+				studentName: "Học Viên Shadowing",
+				studentEmail,
+				prompts: [
+					{
+						title,
+						skill: "listening",
+						part: "s1",
+						type: "shadowing",
+						note: "",
+						passage: "",
+						youtubeId: VIDEO_ID,
+						questions: [
+							{
+								stem: "Hi! I'm Kiki, my name's Kiki — I don't read 1900s signs, and there's a wonderful village down that way!",
+								opts: null,
+								answer: "PASS",
+								alts: "",
+								type: "shadowing",
+								startMs: 2_000,
+								endMs: 9_000,
+							},
+							{
+								stem: "We're having the best problems.",
+								opts: null,
+								answer: "PASS",
+								alts: "",
+								type: "shadowing",
+								startMs: 9_000,
+								endMs: 10_200,
+							},
+						],
+					},
+				],
+			});
+		} finally {
+			await teacherContext.close();
+		}
+
+		const studentContext = await browser.newContext({ baseURL: LMS_ORIGIN });
+		const page = await studentContext.newPage();
+		page.on("dialog", (d) => void d.accept());
+		await fakeYoutube(page);
+		const ipaRequests: string[] = [];
+		page.on("request", (request) => {
+			if (request.url().includes("english-ipa"))
+				ipaRequests.push(request.url());
+		});
+		const word = (name: string) =>
+			page.getByRole("button", { name, exact: true });
+		const lookup = (name: string) => page.getByLabel(`Từ điển nhanh: ${name}`);
+		const ipaOf = (name: string) =>
+			word(name).locator('[data-slot="word-ipa"]');
+
+		try {
+			await openStudentPortal(page, studentEmail);
+			await page.getByRole("link", { name: `Làm bài: ${title}` }).click();
+			expect(ipaRequests).toEqual([]);
+			await page
+				.getByRole("alertdialog", { name: "Bắt đầu làm bài" })
+				.getByRole("button", { name: "Bắt đầu" })
+				.click();
+
+			await expect(ipaOf("I'm").first()).toHaveText("aɪm");
+			await expect(ipaOf("my")).toHaveText("maɪ");
+			await expect(ipaOf("name's")).toHaveText("neɪmz");
+			await expect(ipaOf("don't")).toHaveText("doʊnt");
+			await expect(word("1900s")).toHaveCount(0);
+			expect(ipaRequests).toHaveLength(1);
+
+			// Chuột: video đang phát thì dừng, popover có phiên âm, nghĩa và nút nghe.
+			await page.getByRole("button", { name: "Nghe mẫu" }).click();
+			await expect(
+				page.getByRole("button", { name: "Dừng nghe" }),
+			).toBeVisible();
+			await word("don't").click();
+			await expect(
+				page.getByRole("button", { name: "Nghe mẫu" }),
+			).toBeVisible();
+			await expect(lookup("don't")).toContainText("/doʊnt/");
+			await expect(lookup("don't")).toContainText("(do not) không, đừng");
+			await expect(
+				lookup("don't").getByTestId("dictionary-pronounce-btn"),
+			).toBeVisible();
+
+			// Mở từ này rồi bấm từ khác, rồi bấm một nút khác: cú bấm vẫn có tác dụng.
+			await word("I'm").first().click();
+			await expect(lookup("don't")).toBeHidden();
+			await expect(lookup("i'm")).toContainText("tôi là");
+			await page.mouse.wheel(0, 200);
+			await page.getByRole("button", { name: /Gõ câu để kiểm tra/i }).click();
+			await expect(lookup("i'm")).toBeHidden();
+			await expect(page.getByLabel(/Gõ lại câu bạn vừa nói/i)).toBeVisible();
+			await page.getByRole("button", { name: /Gõ câu để kiểm tra/i }).click();
+
+			// Bàn phím: Enter mở, Esc đóng và trả focus về đúng từ.
+			await word("don't").focus();
+			await page.keyboard.press("Enter");
+			await expect(lookup("don't")).toBeVisible();
+			await page.keyboard.press("ArrowRight");
+			await expect(page.getByTestId("shadowing-sentence-pos")).toHaveText(
+				"Câu 01/02",
+			);
+			await page.keyboard.press("Escape");
+			await expect(word("don't")).toBeFocused();
+
+			await page.getByRole("button", { name: "IPA của danh sách câu" }).click();
+			const themeSwitch = page.getByRole("switch", { name: "Giao diện tối" });
+			for (const theme of ["light", "dark"] as const) {
+				for (const [width, height] of [
+					[1440, 900],
+					[768, 1024],
+					[375, 812],
+				] as const) {
+					await assertNoOverflow(page, width, height);
+					await word("don't").scrollIntoViewIfNeeded();
+					await capturePot(page, `1434-ipa-${width}-${theme}.png`);
+					await word("don't").click();
+					await expect(lookup("don't")).toContainText("(do not)");
+					await capturePot(page, `1434-lookup-${width}-${theme}.png`);
+					await page.keyboard.press("Escape");
+				}
+				await page.setViewportSize({ width: 1440, height: 900 });
+				await themeSwitch.click();
+			}
+
+			// Từ gốc: «problems» không có mục riêng thì hiện nghĩa của «problem».
+			await page.getByRole("button", { name: /Câu sau/i }).click();
+			await word("problems.").click();
+			await expect(lookup("problems")).toContainText("Nghĩa của “problem”");
+			await expect(lookup("problems")).toContainText("vấn đề");
+			await page.keyboard.press("Escape");
+
+			// Hai công tắc giữ nguyên sau khi tải lại trang.
+			await page
+				.getByRole("button", { name: "IPA của câu đang luyện" })
+				.click();
+			await expect(page.locator('[data-slot="word-ipa"]')).toHaveCount(0);
+			await page.reload();
+			await expect(
+				page.getByRole("button", { name: "IPA của câu đang luyện" }),
+			).toHaveAttribute("aria-pressed", "false");
+			await expect(
+				page.getByRole("button", { name: "IPA của danh sách câu" }),
+			).toHaveAttribute("aria-pressed", "true");
+
+			// Màn xem lại cũng tra được từ.
+			await page.getByRole("button", { name: "Nộp bài" }).click();
+			await page
+				.getByRole("alertdialog", { name: "Bạn còn câu chưa luyện" })
+				.getByRole("button", { name: "Nộp bài" })
+				.click();
+			await page
+				.getByRole("link", { name: /Xem chi tiết & luyện lại/i })
+				.click();
+			await word("don't").click();
+			await expect(lookup("don't")).toContainText("/doʊnt/");
+			await expect(lookup("don't")).toContainText("(do not) không, đừng");
 		} finally {
 			await studentContext.close();
 		}

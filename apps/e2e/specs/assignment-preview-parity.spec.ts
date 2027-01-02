@@ -589,6 +589,8 @@ test("preview grades an attempt locally, resets it, and keeps the bank filters",
 
 	const writes: string[] = [];
 	page.on("request", (request) => {
+		// Chỉ bài shadowing mới được tải dữ liệu phiên âm.
+		expect(request.url()).not.toContain("english-ipa");
 		if (request.method() !== "GET" && request.url().includes("/api/")) {
 			writes.push(`${request.method()} ${request.url()}`);
 		}
