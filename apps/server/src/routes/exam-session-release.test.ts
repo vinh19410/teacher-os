@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import {
@@ -7,7 +8,7 @@ import {
 } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
 import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { describe, expect, test, vi } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
@@ -29,6 +30,11 @@ const STUDENT_ORIGIN = "http://localhost:8003";
 const MIGRATIONS_DIR = fileURLToPath(
 	new URL("../../../../packages/db/src/migrations", import.meta.url).href,
 );
+const script = (name: string) =>
+	fileURLToPath(
+		new URL(`../../../../packages/db/scripts/${name}.sql`, import.meta.url)
+			.href,
+	);
 
 const EXAM_DATE = "2026-11-30";
 const LESSON_DATE = "2026-11-23";
@@ -699,31 +705,112 @@ describe("assignments given for a test session", () => {
 	});
 
 	describe("when a student joins after the class schedule changed", () => {
-		async function join(h: Awaited<ReturnType<typeof createHarness>>) {
-			await h.db.insert(schema.student).values({
-				id: "stu-new",
-				orgId: "org-1",
-				name: "Student new",
-				email: "s-new@test.local",
-			});
+		type Harness = Awaited<ReturnType<typeof createHarness>>;
+
+		async function invite(h: Harness, studentId: string, enrollmentId: string) {
 			await h.db.insert(schema.enrollment).values({
-				id: "enr-new",
+				id: enrollmentId,
 				orgId: "org-1",
 				classId: "cl-1",
-				studentId: "stu-new",
+				studentId,
 				status: "invited",
 			});
 			const joined = await h.send(
 				"t-1",
-				"/api/enrollments/enr-new/accept",
+				`/api/enrollments/${enrollmentId}/accept`,
 				"POST",
 				{},
 			);
 			expect(joined.status).toBe(200);
+			return scheduleOf(h, enrollmentId);
+		}
+
+		async function join(h: Harness, name = "new") {
+			await h.db.insert(schema.student).values({
+				id: `stu-${name}`,
+				orgId: "org-1",
+				name: `Student ${name}`,
+				email: `s-${name}@test.local`,
+			});
+			return invite(h, `stu-${name}`, `enr-${name}`);
+		}
+
+		async function move(h: Harness, from: string, moveDate: string) {
+			const moved = await h.send(
+				"t-1",
+				`/api/classes/cl-1/sessions/${from}/edit`,
+				"POST",
+				{ moveDate },
+			);
+			expect(moved.status).toBe(200);
+		}
+
+		/** Cả lớp nghỉ lễ ngày `date`, học bù ngày `makeupDate`. */
+		async function pushByHoliday(h: Harness, date: string, makeupDate: string) {
+			await h.db.insert(schema.organizationHoliday).values({
+				id: "hol-1",
+				orgId: "org-1",
+				name: "Nghỉ",
+				fromDate: date,
+				toDate: date,
+				scope: "org",
+				mode: "shift",
+				createdByUserId: "t-1",
+			});
+			await h.db.insert(schema.holidaySessionShift).values({
+				id: "hs-1",
+				orgId: "org-1",
+				classId: "cl-1",
+				holidayId: "hol-1",
+				originalDate: date,
+				makeupDate,
+			});
+			await h.db
+				.update(schema.lesson)
+				.set({ status: "holiday" })
+				.where(eq(schema.lesson.date, date));
+			await h.db.insert(schema.lesson).values(
+				["1", "2"].map((n) => ({
+					id: `l-makeup-${makeupDate}-${n}`,
+					orgId: "org-1",
+					classId: "cl-1",
+					enrollmentId: `enr-${n}`,
+					date: makeupDate,
+					day: 1,
+					time: "19:00",
+					dur: 90,
+					status: "upcoming",
+					topic: "",
+				})),
+			);
+		}
+
+		async function attend(h: Harness, enrollmentId: string, dates: string[]) {
+			await h.db
+				.update(schema.lesson)
+				.set({ status: "completed", attendance: "present" })
+				.where(
+					and(
+						eq(schema.lesson.enrollmentId, enrollmentId),
+						inArray(schema.lesson.date, dates),
+					),
+				);
+		}
+
+		async function leave(h: Harness, enrollmentId: string) {
+			const left = await h.send(
+				"t-1",
+				`/api/enrollments/${enrollmentId}`,
+				"DELETE",
+			);
+			expect(left.status).toBe(200);
+		}
+
+		async function scheduleOf(h: Harness, enrollmentId: string) {
 			const rows = await h.db
 				.select()
 				.from(schema.lesson)
-				.where(eq(schema.lesson.enrollmentId, "enr-new"));
+				.where(eq(schema.lesson.enrollmentId, enrollmentId));
 			return rows.map((r) => `${r.date} ${r.time} ${r.status}`).sort();
 		}
 
@@ -750,6 +837,233 @@ describe("assignments given for a test session", () => {
 			h.clock.now = minutesAfterStart(5);
 			await h.cron();
 			expect((await h.row(id)).availableAt).toEqual(EXAM_LOCKED_UNTIL);
+		});
+
+		test("they get the new date of a moved session, and the next test paper is still held", async () => {
+			const h = await createHarness();
+			await move(h, LESSON_DATE, "2026-11-25");
+			const schedule = [
+				"2026-11-16 19:00 upcoming",
+				"2026-11-25 19:00 upcoming",
+				`${EXAM_DATE} 19:00 upcoming`,
+				"2026-12-07 19:00 upcoming",
+			];
+			expect(await join(h)).toEqual(schedule);
+			expect(await join(h, "later")).toEqual(schedule);
+			const [moved] = await h.db
+				.select({ day: schema.lesson.day })
+				.from(schema.lesson)
+				.where(
+					and(
+						eq(schema.lesson.enrollmentId, "enr-new"),
+						eq(schema.lesson.date, "2026-11-25"),
+					),
+				);
+			expect(moved?.day).toBe(3);
+			expect((await h.row(await h.assign())).availableAt).toEqual(
+				EXAM_LOCKED_UNTIL,
+			);
+		});
+
+		test("a session moved past others, and another moved into its old date, keep their places", async () => {
+			const h = await createHarness();
+			await move(h, LESSON_DATE, "2026-12-09");
+			await move(h, "2026-12-07", LESSON_DATE);
+			expect(await join(h)).toEqual(await scheduleOf(h, "enr-1"));
+		});
+
+		test("a session moved and then pushed by a holiday is not given back on its old date", async () => {
+			const h = await createHarness();
+			await move(h, LESSON_DATE, "2026-11-25");
+			await pushByHoliday(h, "2026-11-25", "2026-12-14");
+			const schedule = await scheduleOf(h, "enr-1");
+			expect(schedule).toContain("2026-11-25 19:00 holiday");
+			expect(await join(h)).toEqual(schedule);
+		});
+
+		test("one student's own make-up session is not a date of the class", async () => {
+			const h = await createHarness();
+			await h.db
+				.update(schema.lesson)
+				.set({ status: "absent", attendance: "excused_shift" })
+				.where(eq(schema.lesson.id, "l-2026-11-16-1"));
+			await h.db.insert(schema.lesson).values({
+				id: "l-makeup",
+				orgId: "org-1",
+				classId: "cl-1",
+				enrollmentId: "enr-1",
+				date: "2026-12-14",
+				day: 1,
+				time: "19:00",
+				dur: 90,
+				status: "upcoming",
+				topic: "",
+			});
+			await h.db.insert(schema.attendanceAbsenceShift).values({
+				id: "shift-1",
+				orgId: "org-1",
+				classId: "cl-1",
+				enrollmentId: "enr-1",
+				sourceLessonId: "l-2026-11-16-1",
+				makeupLessonId: "l-makeup",
+				originalDate: "2026-11-16",
+				makeupDate: "2026-12-14",
+			});
+			await move(h, LESSON_DATE, "2026-11-25");
+			expect(await join(h)).toEqual([
+				"2026-11-16 19:00 upcoming",
+				"2026-11-25 19:00 upcoming",
+				`${EXAM_DATE} 19:00 upcoming`,
+				"2026-12-07 19:00 upcoming",
+			]);
+		});
+
+		test("a student coming back keeps what they attended and gets the moved date once", async () => {
+			const h = await createHarness();
+			await move(h, LESSON_DATE, "2026-11-25");
+			await attend(h, "enr-2", ["2026-11-16", "2026-11-25"]);
+			await leave(h, "enr-2");
+			expect(await invite(h, "stu-2", "enr-back")).toEqual([
+				`${EXAM_DATE} 19:00 upcoming`,
+				"2026-12-07 19:00 upcoming",
+			]);
+		});
+
+		test("a session moved while the student is joining is not missed", async () => {
+			const h = await createHarness();
+			const batch = h.db.batch.bind(h.db);
+			vi.spyOn(h.db, "batch").mockImplementationOnce((async (statements) => {
+				await move(h, LESSON_DATE, "2026-11-25");
+				return batch(statements);
+			}) as typeof batch);
+			expect(await join(h)).toEqual(await scheduleOf(h, "enr-1"));
+		});
+
+		test("the moved date is known even when only students who left had it", async () => {
+			const h = await createHarness();
+			await leave(h, "enr-2");
+			await move(h, LESSON_DATE, "2026-11-25");
+			await attend(h, "enr-1", ["2026-11-16", "2026-11-25"]);
+			await leave(h, "enr-1");
+			expect(await join(h)).toContain("2026-11-25 19:00 upcoming");
+			const id = await h.assign({ studentIds: ["stu-new"] });
+			expect((await h.row(id)).availableAt).toEqual(EXAM_LOCKED_UNTIL);
+		});
+
+		test("a student who left before the move does not keep the old date alive", async () => {
+			const h = await createHarness();
+			await attend(h, "enr-2", [LESSON_DATE]);
+			await leave(h, "enr-2");
+			await move(h, LESSON_DATE, "2026-11-25");
+			expect(await join(h)).toEqual(await scheduleOf(h, "enr-1"));
+		});
+
+		test("a holiday make-up landing on a scheduled date is given once", async () => {
+			const h = await createHarness();
+			await move(h, "2026-12-07", "2026-12-05");
+			await pushByHoliday(h, EXAM_DATE, "2026-12-07");
+			expect(await join(h)).toEqual(await scheduleOf(h, "enr-1"));
+		});
+
+		test("a holiday whose make-up was trimmed away is not a date of the class", async () => {
+			const h = await createHarness();
+			await pushByHoliday(h, LESSON_DATE, "2026-12-14");
+			await h.db.delete(schema.holidaySessionShift);
+			await h.db
+				.delete(schema.lesson)
+				.where(eq(schema.lesson.date, "2026-12-14"));
+			await h.db
+				.update(schema.classTable)
+				.set({ sessionsTotal: 3 })
+				.where(eq(schema.classTable.id, "cl-1"));
+			expect(await join(h)).toEqual([
+				"2026-11-16 19:00 upcoming",
+				`${EXAM_DATE} 19:00 upcoming`,
+				"2026-12-07 19:00 upcoming",
+			]);
+		});
+
+		describe("classes affected before this was fixed", () => {
+			const extraDates = async (h: Harness) =>
+				(
+					await h.db.all<{ class_id: string; date: string }>(
+						sql.raw(
+							readFileSync(script("find-classes-with-extra-dates"), "utf8"),
+						),
+					)
+				).map((row) => `${row.class_id} ${row.date}`);
+
+			async function affectedClass() {
+				const h = await createHarness();
+				await join(h);
+				await move(h, LESSON_DATE, "2026-11-25");
+				expect(await extraDates(h)).toEqual([]);
+				await h.db
+					.update(schema.lesson)
+					.set({ date: LESSON_DATE, day: 1 })
+					.where(
+						and(
+							eq(schema.lesson.enrollmentId, "enr-new"),
+							eq(schema.lesson.date, "2026-11-25"),
+						),
+					);
+				return h;
+			}
+			const repair = (
+				h: Harness,
+				newDate: string,
+				students = 1,
+				oldDate = LESSON_DATE,
+			) =>
+				h.db.run(
+					sql.raw(
+						readFileSync(script("move-extra-class-date"), "utf8")
+							.replace("CLASS_ID", "cl-1")
+							.replace("OLD_DATE", oldDate)
+							.replace("NEW_DATE", newDate)
+							.replace("'STUDENTS'", `'${students}'`),
+					),
+				);
+			const both = [`cl-1 ${LESSON_DATE}`, "cl-1 2026-11-25"];
+
+			test("are listed, and moving the leftover session keeps its attendance", async () => {
+				const h = await affectedClass();
+				await attend(h, "enr-new", [LESSON_DATE]);
+				expect(await extraDates(h)).toEqual(both);
+				await repair(h, "2026-11-25");
+				expect(await extraDates(h)).toEqual([]);
+				const [row] = await h.db
+					.select()
+					.from(schema.lesson)
+					.where(
+						and(
+							eq(schema.lesson.enrollmentId, "enr-new"),
+							eq(schema.lesson.date, "2026-11-25"),
+						),
+					);
+				expect(row).toMatchObject({ day: 3, attendance: "present" });
+				expect((await h.row(await h.assign())).availableAt).toEqual(
+					EXAM_LOCKED_UNTIL,
+				);
+			});
+
+			test("stay listed when the affected student is only removed and invited again", async () => {
+				const h = await affectedClass();
+				await attend(h, "enr-new", [LESSON_DATE]);
+				await leave(h, "enr-new");
+				await invite(h, "stu-new", "enr-again");
+				expect(await extraDates(h)).toContain(`cl-1 ${LESSON_DATE}`);
+				await repair(h, "2026-11-25", 0);
+				expect(await extraDates(h)).toEqual([]);
+			});
+
+			test("are not changed by a repair with a wrong date or with the two dates swapped", async () => {
+				const h = await affectedClass();
+				await repair(h, "2026-11-26");
+				await repair(h, "26/11/2026");
+				await repair(h, LESSON_DATE, 1, "2026-11-25");
+				expect(await extraDates(h)).toEqual(both);
+			});
 		});
 
 		test("the paper opens at the hour the test was moved to", async () => {

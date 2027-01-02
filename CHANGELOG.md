@@ -11,6 +11,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2027-01-02
+
+### Fixed
+- **Học viên vào lớp sau khi một buổi đã dời nhận đúng ngày mới (`apps/server`):** ở lớp xếp lịch tự động, học viên mới giờ theo đúng các ngày lớp đang học. Trước đây họ nhận buổi đó ở ngày cũ, lớp dư một ngày, số thứ tự các buổi sau bị lệch và buổi thi có thể mất nhãn. Cách tìm các lớp đã bị dư ngày nằm trong `docs/production-release-runbook.md`. (#1423)
+
 ## 2027-01-01
 
 ### Added

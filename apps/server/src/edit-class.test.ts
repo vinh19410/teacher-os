@@ -13,7 +13,7 @@ import {
 } from "@teacher-os/db/schema/auth";
 import * as schema from "@teacher-os/db/schema/index";
 import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { describe, expect, test } from "vitest";
 import { type AppDeps, buildApp, type Db, type RecordingStore } from "./app";
@@ -2033,7 +2033,7 @@ describe("PATCH /api/classes/:id (Issue #693)", () => {
 		});
 		expect(pastRes.status).toBe(400);
 
-		// Diverged enrollments after moveDate + activating 2nd student -> 409 CLASS_START_DATE_LOCKED
+		// Students of one class holding different dates -> 409 CLASS_START_DATE_LOCKED
 		const movedDate = addDaysISO(startMonday, 1);
 		const moveRes = await t.call(
 			teacher.token,
@@ -2050,6 +2050,26 @@ describe("PATCH /api/classes/:id (Issue #693)", () => {
 			},
 		});
 		expect(st2Res.status).toBe(201);
+		await t.libsql
+			.update(schema.lesson)
+			.set({ date: startMonday })
+			.where(
+				and(
+					eq(schema.lesson.classId, classId),
+					eq(schema.lesson.date, movedDate),
+					inArray(
+						schema.lesson.enrollmentId,
+						t.libsql
+							.select({ id: schema.enrollment.id })
+							.from(schema.enrollment)
+							.innerJoin(
+								schema.student,
+								eq(schema.student.id, schema.enrollment.studentId),
+							)
+							.where(eq(schema.student.email, "hv-guard-2@test.local")),
+					),
+				),
+			);
 
 		const divergedRes = await t.call(teacher.token, `/api/classes/${classId}`, {
 			method: "PATCH",
