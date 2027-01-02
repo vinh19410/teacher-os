@@ -579,6 +579,11 @@ test.describe("Shadowing practice UI (#1091)", () => {
 					[375, 812],
 				] as const) {
 					await assertNoOverflow(page, width, height);
+					await page.evaluate(() => window.scrollTo(0, 0));
+					const video = await page.locator("iframe").boundingBox();
+					const sentence = await word("Hi!").boundingBox();
+					if (!video || !sentence) throw new Error("video or sentence missing");
+					expect(video.y + video.height).toBeLessThanOrEqual(sentence.y);
 					await word("don't").scrollIntoViewIfNeeded();
 					await capturePot(page, `1434-ipa-${width}-${theme}.png`);
 					await word("don't").click();
