@@ -183,6 +183,7 @@ describe("IPA in the shadowing lesson", () => {
 			fireEvent.click(screen.getByRole("button", { name: "Thử lại" }));
 		});
 		expect(ipaRow()[0]).toBe("maɪ");
+		expect(document.activeElement).toBe(stage());
 	});
 });
 
@@ -267,6 +268,45 @@ describe("looking up a word in the shadowing lesson", () => {
 		await press(word("read"));
 		expect(focus).not.toHaveBeenCalled();
 		expect(popover()?.getAttribute("aria-label")).toBe("Từ điển nhanh: read");
+	});
+
+	it("closes when a keyboard user opens the summary from inside the lookup", async () => {
+		await renderLesson();
+		await pressByKeyboard(word("My"));
+		await pressByKeyboard(screen.getByRole("tab", { name: /Tổng kết/ }));
+		expect(popover()).toBeNull();
+	});
+
+	it("closes when recording starts, and opens nothing until it ends", async () => {
+		vi.stubGlobal("navigator", {
+			...window.navigator,
+			mediaDevices: { getUserMedia: () => new Promise(() => {}) },
+		});
+		vi.stubGlobal("MediaRecorder", class {});
+		await renderLesson();
+		await pressByKeyboard(word("My"));
+		await pressByKeyboard(
+			screen.getByRole("button", { name: "Bắt đầu ghi âm" }),
+		);
+		expect(popover()).toBeNull();
+		expect(word("My").getAttribute("aria-disabled")).toBe("true");
+		await press(word("My"));
+		expect(popover()).toBeNull();
+		expect(lookupWord).toHaveBeenCalledTimes(1);
+	});
+
+	it("reads the word as it stands in the sentence, never with the server's accent", async () => {
+		vi.mocked(loadEnglishIpa).mockResolvedValue(
+			createEnglishIpa("'em\təm\nem\tem"),
+		);
+		lookupWord.mockImplementation(async (asked: string) =>
+			entry({ word: asked, phonetic: "/kɑːd/" }),
+		);
+		await renderLesson({ sentences: [{ stem: "Tell 'em the card!" }] });
+		await press(word("'em"));
+		expect(popover()?.textContent).toContain("/əm/");
+		await press(word("card!"));
+		expect(popover()?.textContent).not.toContain("/kɑːd/");
 	});
 
 	it("closes when the learner moves to another sentence", async () => {

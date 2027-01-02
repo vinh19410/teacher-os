@@ -1,10 +1,11 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { tokenizeShadowingSentence } from "@teacher-os/api/lib/shadowing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEnglishIpa } from "./english-ipa";
 
-const read = (relative: string) =>
-	readFileSync(new URL(relative, import.meta.url), "utf8");
+// Đường dẫn đi qua tham số: Vite đổi `new URL("chuỗi", import.meta.url)` thành URL của asset.
+const locate = (relative: string) => new URL(relative, import.meta.url);
+const read = (relative: string) => readFileSync(locate(relative), "utf8");
 const data = read("../data/english-ipa.txt");
 const lookup = createEnglishIpa(data);
 
@@ -95,8 +96,10 @@ function shadowingLessons(): SeedLesson[] {
 		}
 		Object.values(node).forEach(visit);
 	};
-	for (const file of ["first-step-gt2", "shadowing-samples"]) {
-		visit(JSON.parse(read(`../../../db/seed-data/study-packs/${file}.json`)));
+	const packs = locate("../../../db/seed-data/study-packs/");
+	for (const file of readdirSync(packs)) {
+		if (!file.endsWith(".json") || file.includes("manifest")) continue;
+		visit(JSON.parse(readFileSync(new URL(file, packs), "utf8")));
 	}
 	return found;
 }
@@ -104,8 +107,8 @@ function shadowingLessons(): SeedLesson[] {
 describe("coverage of the shadowing lessons", () => {
 	const lessons = shadowingLessons();
 
-	it("covers all 14 lessons", () => {
-		expect(lessons).toHaveLength(14);
+	it("finds the lessons to check", () => {
+		expect(lessons.length).toBeGreaterThanOrEqual(14);
 	});
 
 	it.each(lessons.map((lesson) => [lesson.id, lesson] as const))(

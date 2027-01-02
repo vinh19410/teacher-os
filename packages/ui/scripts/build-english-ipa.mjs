@@ -87,6 +87,7 @@ const ONSET_CLUSTERS = new Set(
  */
 const PREFERRED = {
 	abstract: "AE1 B S T R AE2 K T",
+	accept: "AH0 K S EH1 P T",
 	address: "AH0 D R EH1 S",
 	africa: "AE1 F R IH0 K AH0",
 	an: "AH0 N",
@@ -110,6 +111,7 @@ const PREFERRED = {
 	impact: "IH1 M P AE0 K T",
 	import: "IH1 M P AO2 R T",
 	incense: "IH1 N S EH2 N S",
+	overcome: "OW2 V ER0 K AH1 M",
 	perfect: "P ER1 F IH2 K T",
 	recall: "R IH0 K AO1 L",
 	refund: "R IY1 F AH2 N D",
@@ -117,6 +119,8 @@ const PREFERRED = {
 	sow: "S OW1",
 	subject: "S AH1 B JH IH0 K T",
 	survey: "S ER1 V EY2",
+	undertake: "AH2 N D ER0 T EY1 K",
+	underwater: "AH2 N D ER0 W AO1 T ER0",
 	upgrade: "AH1 P G R EY1 D",
 	was: "W AH1 Z",
 	wind: "W IH1 N D",
@@ -196,7 +200,15 @@ export function arpabetToIpa(arpabet) {
 			if (!legal) break;
 			start -= 1;
 		}
-		out[start] = (index === primary ? "ˈ" : "ˌ") + out[start];
+		const mark = index === primary ? "ˈ" : "ˌ";
+		// Âm ER mang theo /r/ của chính nó. Khi nguyên âm có trọng âm đứng ngay
+		// sau, /r/ đó mở âm tiết mới: `around` là `əˈraʊnd`, không phải `ərˈaʊnd`.
+		if (start === index && phones[index - 1]?.base === "ER") {
+			out[index - 1] = out[index - 1].slice(0, -1);
+			out[index] = `${mark}r${out[index]}`;
+			return;
+		}
+		out[start] = mark + out[start];
 	});
 	return out.join("");
 }

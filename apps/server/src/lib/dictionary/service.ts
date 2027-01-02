@@ -14,7 +14,12 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../../app";
 import { studentCanLookUpDeckCondition } from "../vocab-provision";
-import { baseWordCandidates, writtenMeaning } from "./english-word-forms";
+import {
+	baseWordCandidates,
+	likelyPartOfSpeech,
+	writtenBaseMeaning,
+	writtenMeaning,
+} from "./english-word-forms";
 import type {
 	DictionaryUpstreamClient,
 	DictionaryUpstreamPayload,
@@ -81,8 +86,10 @@ function parseWiktionaryViPayload(raw: string | null): {
 	}
 }
 
-function writtenMeaningEntry(word: string): DictionaryLookupResponse | null {
-	const translation = writtenMeaning(word);
+function writtenEntry(
+	word: string,
+	translation: string | null,
+): DictionaryLookupResponse | null {
 	if (!translation) return null;
 	return {
 		word,
@@ -95,6 +102,26 @@ function writtenMeaningEntry(word: string): DictionaryLookupResponse | null {
 		],
 		examples: [],
 		audioUrl: null,
+	};
+}
+
+/**
+ * Từ điển Anh–Việt hay xếp một nghĩa hiếm lên đầu (`road`: «đánh hơi theo»,
+ * `say`: «vải chéo»). Đưa các nghĩa đúng từ loại lên trước.
+ */
+function sensesFirst(
+	entry: DictionaryLookupResponse,
+	partOfSpeech: string,
+): DictionaryLookupResponse {
+	const fits = (meaning: DictionaryMeaning) =>
+		meaning.partOfSpeech === partOfSpeech;
+	const fitting = entry.meanings.filter(fits);
+	const first = fitting[0]?.definitions[0]?.definition;
+	if (!first || entry.meanings[0] === fitting[0]) return entry;
+	return {
+		...entry,
+		translation: first,
+		meanings: [...fitting, ...entry.meanings.filter((m) => !fits(m))],
 	};
 }
 
@@ -255,16 +282,24 @@ export async function lookupStudentDictionaryWord(opts: {
 	const nowMs = (opts.now ?? Date.now)();
 
 	const exact =
-		(await lookupVietnameseEntry(opts)) ?? writtenMeaningEntry(word);
+		(await lookupVietnameseEntry(opts)) ??
+		writtenEntry(word, writtenMeaning(word));
 	if (exact) return { ok: true, data: exact };
 
 	for (const base of baseWordCandidates(word)) {
 		const entry =
 			(await lookupVietnameseEntry({ ...opts, word: base })) ??
-			writtenMeaningEntry(base);
+			writtenEntry(base, writtenBaseMeaning(base));
 		if (entry) {
 			// Nghĩa dùng chung được, còn cách đọc của `names` thì khác `name`.
-			return { ok: true, data: { ...entry, phonetic: null, audioUrl: null } };
+			return {
+				ok: true,
+				data: {
+					...sensesFirst(entry, likelyPartOfSpeech(word, base)),
+					phonetic: null,
+					audioUrl: null,
+				},
+			};
 		}
 	}
 

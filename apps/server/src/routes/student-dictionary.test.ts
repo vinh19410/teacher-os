@@ -361,6 +361,26 @@ describe("student dictionary API (GET /api/student/dictionary)", () => {
 				updatedAt: clockMs,
 			},
 		]);
+		await db.insert(schema.dictionaryViEntry).values({
+			word: "road",
+			phonetic: null,
+			translation: "Đánh hơi theo (thú săn).",
+			payloadJson: JSON.stringify({
+				meanings: [
+					{
+						partOfSpeech: "verb",
+						definitions: [{ definition: "Đánh hơi theo (thú săn)." }],
+					},
+					{
+						partOfSpeech: "noun",
+						definitions: [{ definition: "Con đường." }],
+					},
+				],
+				examples: [],
+			}),
+			sourceVersion: "test",
+			updatedAt: clockMs,
+		});
 		// Kết quả «không tìm thấy» đã lưu từ trước không được che nghĩa mới.
 		await db.insert(schema.dictionaryCache).values({
 			word: "i'm",
@@ -394,6 +414,11 @@ describe("student dictionary API (GET /api/student/dictionary)", () => {
 			word: "car",
 			translation: "xe ô tô",
 			phonetic: null,
+		});
+		expect(await lookup("roads")).toMatchObject({
+			word: "road",
+			translation: "Con đường.",
+			meanings: [{ partOfSpeech: "noun" }, { partOfSpeech: "verb" }],
 		});
 		expect(await lookup("sustainables")).toMatchObject({
 			word: "sustainable",

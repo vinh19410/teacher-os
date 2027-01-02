@@ -20,6 +20,9 @@ describe("arpabetToIpa", () => {
 		["M AE2 TH AH0 M AE1 T IH0 K S", "ˌmæθəˈmætɪks"],
 		["D AW1 N T AW1 N", "ˌdaʊnˈtaʊn"],
 		["IH2 N T ER1 N AH0 L", "ɪnˈtɜːrnəl"],
+		["ER0 AW1 N D", "əˈraʊnd"],
+		["K ER0 IH1 R", "kəˈrɪr"],
+		["V ER0 AY1 AH0 T IY0", "vəˈraɪəti"],
 	])("%s -> %s", (arpabet, ipa) => {
 		expect(arpabetToIpa(arpabet)).toBe(ipa);
 	});
@@ -29,24 +32,40 @@ describe("arpabetToIpa", () => {
 	});
 });
 
-/** Bỏ khác biệt về cách ghi, giữ lại khác biệt về âm và vị trí trọng âm. */
+const VOWEL = "aeiouæɑɔəɜɪʊʌ";
+
+/**
+ * Bỏ khác biệt về quy ước ghi: độ dài, `əʊ` với `oʊ`, `ə` trước l/n/m, `ə` với
+ * `ɪ` ở âm không nhấn, trọng âm phụ. Âm của nguyên âm được nhấn thì giữ nguyên.
+ */
 function comparable(ipa) {
 	return ipa
-		.replace(/[()\s/]/g, "")
+		.replace(/[()\s/.]/g, "")
 		.replaceAll("g", "ɡ")
 		.replaceAll("əʊ", "oʊ")
 		.replaceAll(":", "ː")
 		.replaceAll("'", "ˈ")
-		.replace(/ə(?=[lnm](?![aeiouæɑɔəɜɪʊʌ]))/g, "")
-		.replace(/əl|l̩/g, "l")
-		.replace(/[ɪiəʌ]ː?/g, "ə")
-		.replace(/[ˌː]/g, "")
-		.replace(/^ˈ(?=[^aeiouæɑɔəɜɪʊʌ]*[aeiouæɑɔəɜɪʊʌ]+[^aeiouæɑɔəɜɪʊʌ]*$)/, "");
+		.replaceAll("ˌ", "")
+		.replaceAll("iː", "I")
+		.replaceAll("uː", "U")
+		.replaceAll("ː", "")
+		.replaceAll("l̩", "əl")
+		.replace(new RegExp(`(ˈ[^${VOWEL}IU]*)([${VOWEL}IU])`, "g"), "$1<$2>")
+		.replace(/(?<!<)[əɪi](?!>)/g, "ə")
+		.replace(new RegExp(`ə(?=[lnm](?![${VOWEL}<IU]))`, "g"), "");
 }
 
 describe("generated data", () => {
-	it("agrees with the American IPA already in the app's vocabulary library", () => {
-		const lookup = createEnglishIpa(read("../src/data/english-ipa.txt"));
+	const data = read("../src/data/english-ipa.txt");
+
+	it("never splits the r of an unstressed ER from the stressed vowel after it", () => {
+		expect(data.match(new RegExp(`^.*ər[ˈˌ][${VOWEL}].*$`, "gm"))).toBeNull();
+	});
+
+	// Phần lệch còn lại là giọng Anh trong kho, từ có nhiều cách đọc và từ ghép
+	// đánh trọng âm khác nhau. Ngưỡng nằm sát dưới số đo thật để bắt lỗi hệ thống.
+	it("agrees with the IPA already in the app's vocabulary library", () => {
+		const lookup = createEnglishIpa(data);
 		const csv = read("../../db/seed-data/vocab-library/lesson_details.csv");
 		const differing = [];
 		let compared = 0;
@@ -61,10 +80,8 @@ describe("generated data", () => {
 				differing.push(`${word} ${ours.join(", ")} ${ipa}`);
 			}
 		}
+		const agreement = 1 - differing.length / compared;
 		expect(compared).toBeGreaterThan(4_000);
-		expect(
-			1 - differing.length / compared,
-			differing.slice(0, 40).join("\n"),
-		).toBeGreaterThan(0.8);
+		expect(agreement, differing.slice(0, 40).join("\n")).toBeGreaterThan(0.84);
 	});
 });

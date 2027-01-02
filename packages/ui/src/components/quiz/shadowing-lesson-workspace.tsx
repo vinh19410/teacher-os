@@ -462,10 +462,15 @@ export function ShadowingLessonWorkspace({
 	}, []);
 	// Bấm vào video không để lại sự kiện nào trên trang: chỉ biết khi video chạy.
 	const originalPlaying = segment.playing;
+	// Bàn phím tới được mọi nút khi popover còn mở, mà không có cú bấm ra ngoài.
+	const leftWords =
+		view !== "practice" || recPhase !== "idle" || confirmResetOpen;
 	useEffect(() => {
-		if (originalPlaying) setWordRequest(null);
-	}, [originalPlaying]);
-	const wordIpa = wordRequest ? ipa.lookup?.(wordRequest.word) : null;
+		if (originalPlaying || leftWords) setWordRequest(null);
+	}, [originalPlaying, leftWords]);
+	const openedRaw = openedWordRef.current?.raw;
+	const wordIpa =
+		wordRequest && openedRaw ? ipa.lookup?.(openedRaw) : undefined;
 
 	useEffect(() => {
 		if (micNotice?.openTyped) {
@@ -705,7 +710,7 @@ export function ShadowingLessonWorkspace({
 			role="group"
 			aria-label={`Luyện shadowing: ${title}`}
 			className={cn(
-				"@container/workspace mx-auto w-full max-w-6xl space-y-5 outline-none",
+				"@container/workspace mx-auto w-full max-w-6xl space-y-5 outline-none focus-visible:shadow-none",
 				className,
 			)}
 		>
@@ -1011,7 +1016,11 @@ export function ShadowingLessonWorkspace({
 												type="button"
 												variant="outline"
 												size="xs"
-												onClick={ipa.load}
+												onClick={() => {
+													ipa.load();
+													// Nút này biến mất ngay: giữ focus trong bài.
+													workspaceRef.current?.focus({ preventScroll: true });
+												}}
 											>
 												Thử lại
 											</Button>
@@ -1492,7 +1501,9 @@ export function ShadowingLessonWorkspace({
 				<QuickDictionaryPopover
 					request={wordRequest}
 					onClose={closeWord}
-					phonetic={wordIpa?.map((reading) => `/${reading}/`).join(", ")}
+					phonetic={
+						wordIpa?.map((reading) => `/${reading}/`).join(", ") ?? null
+					}
 					autoFocus
 					lookupWord={dictionary.lookupWord}
 					resolveAudioUrl={dictionary.resolveAudioUrl}

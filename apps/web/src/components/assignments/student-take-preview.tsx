@@ -48,7 +48,7 @@ const NOT_RECORDED_NOTICE =
 const LOOKUP_UNAVAILABLE = "Bản xem trước không tra từ.";
 
 async function lookupUnavailable(): Promise<never> {
-	throw new Error(LOOKUP_UNAVAILABLE);
+	throw Object.assign(new Error(LOOKUP_UNAVAILABLE), { unavailable: true });
 }
 
 export interface StudentTakePreviewProps {

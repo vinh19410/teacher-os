@@ -168,7 +168,10 @@ export type QuickDictionaryCloseReason = "dismiss" | "outside";
 export interface QuickDictionaryPopoverProps {
 	request: QuickDictionaryPopoverRequest | null;
 	onClose: (reason: QuickDictionaryCloseReason) => void;
-	/** Phiên âm nơi gọi đã có sẵn; được dùng thay cho phiên âm của kết quả tra. */
+	/**
+	 * Phiên âm do nơi gọi quyết định, thay cho phiên âm của kết quả tra (có thể là
+	 * giọng Anh). `null` là không hiện; bỏ trống thì dùng của kết quả tra.
+	 */
 	phonetic?: string | null;
 	/** Đưa focus vào popover khi mở, cho nơi mở bằng nút bấm. */
 	autoFocus?: boolean;
@@ -229,6 +232,7 @@ export function QuickDictionaryPopover({
 		| { status: "loading"; word: string }
 		| { status: "loaded"; data: DictionaryLookupResponse }
 		| { status: "error"; word: string; message: string; isRateLimit?: boolean }
+		| { status: "unavailable"; message: string }
 	>({ status: "idle" });
 	const [retryNonce, setRetryNonce] = useState(0);
 
@@ -242,6 +246,11 @@ export function QuickDictionaryPopover({
 				})
 				.catch((err: unknown) => {
 					if (signal.aborted) return;
+					// Nơi này không tra từ (bản «Làm thử»): không phải lỗi, thử lại cũng vậy.
+					if (err instanceof Error && "unavailable" in err) {
+						setState({ status: "unavailable", message: err.message });
+						return;
+					}
 					const status =
 						err && typeof err === "object" && "status" in err
 							? Number((err as { status: unknown }).status)
@@ -464,7 +473,11 @@ export function QuickDictionaryPopover({
 
 	const portalRoot = portalContainer ?? document.body;
 	const shownPhonetic =
-		phonetic ?? (state.status === "loaded" ? state.data.phonetic : null);
+		phonetic !== undefined
+			? phonetic
+			: state.status === "loaded"
+				? state.data.phonetic
+				: null;
 	// Server trả nghĩa của từ gốc (`names` → `name`) khi từ đang tra không có mục riêng.
 	const baseWord =
 		state.status === "loaded" &&
@@ -551,6 +564,12 @@ export function QuickDictionaryPopover({
 						<Loader2 aria-hidden="true" className="size-4 animate-spin" />
 						<span>Đang tra từ “{state.word}”…</span>
 					</div>
+				)}
+
+				{state.status === "unavailable" && (
+					<p role="status" className="py-2 text-muted-foreground text-xs">
+						{state.message}
+					</p>
 				)}
 
 				{state.status === "error" && (

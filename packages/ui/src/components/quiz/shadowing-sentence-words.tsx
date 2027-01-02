@@ -24,6 +24,8 @@ export function sentenceIpa(
 
 export interface ShadowingWordLookup {
 	word: string;
+	/** Chữ trong câu, còn cả dấu câu: `'em` và `em` đọc khác nhau. */
+	raw: string;
 	button: HTMLButtonElement;
 	/** Mở bằng Enter hoặc Space, không phải bằng chuột. */
 	byKeyboard: boolean;
@@ -105,6 +107,7 @@ export function ShadowingSentenceWords({
 										if (lookupPaused) return;
 										onLookup({
 											word,
+											raw: token.raw,
 											button: event.currentTarget,
 											byKeyboard: event.detail === 0,
 										});
