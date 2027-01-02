@@ -137,9 +137,13 @@ export function RosterMilestoneTwoCell({
 				<Button
 					size="sm"
 					variant="secondary"
-					disabled={disabled}
+					// Không dùng `disabled`: trình duyệt sẽ bỏ focus khỏi nút khi đang lưu.
+					aria-disabled={disabled}
+					className="aria-disabled:opacity-50"
 					aria-label={`${label} cho ${studentName}`}
-					onClick={() => onChange(!unlocked)}
+					onClick={() => {
+						if (!disabled) onChange(!unlocked);
+					}}
 				>
 					{label}
 				</Button>

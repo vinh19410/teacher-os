@@ -29,6 +29,7 @@ import {
 import { ResendInviteButton } from "../students/pending-invite-callout";
 import {
 	ClassRosterTab,
+	RosterMilestoneTwoCell,
 	RosterTargetBandCell,
 	RosterTuitionCell,
 } from "./class-roster-tab";
@@ -722,6 +723,29 @@ describe("ClassRosterTab stage two lock", () => {
 			screen.getByRole("button", { name: "Khóa lại cho Minh Anh" }),
 		);
 		expect(run.mock.calls[0]?.[1]).toMatchObject({ unlocked: false });
+	});
+
+	it("keeps keyboard focus on the button while saving, and ignores a second press", () => {
+		const onChange = vi.fn();
+		const cell = (disabled: boolean) => (
+			<RosterMilestoneTwoCell
+				state={{ feeLocked: true, unlockedByTeacher: false }}
+				studentName="Minh Anh"
+				onChange={onChange}
+				disabled={disabled}
+			/>
+		);
+		const { rerender } = render(cell(false));
+		const button = screen.getByRole("button", {
+			name: "Mở chặng 2 cho Minh Anh",
+		});
+		button.focus();
+		rerender(cell(true));
+		expect(button.hasAttribute("disabled")).toBe(false);
+		expect(button.getAttribute("aria-disabled")).toBe("true");
+		expect(document.activeElement).toBe(button);
+		fireEvent.click(button);
+		expect(onChange).not.toHaveBeenCalled();
 	});
 
 	it("shows an assistant the state without a button", () => {
