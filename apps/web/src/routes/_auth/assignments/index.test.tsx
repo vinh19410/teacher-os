@@ -375,4 +375,24 @@ describe("AssignmentsRoute — redesign theo open-design/assignments.html", () =
 		expect(html).toContain("Xóa nháp");
 		expect(html).toContain("Xem trước");
 	});
+
+	it("renders row title button with min-h-6 leading-6 and keeps h3 unclipped (#1454)", () => {
+		mockStoreData = {
+			assignmentPrompts: bankFixture,
+			classAssignments: classAssignmentsFixture,
+			classes: classesFixture,
+			viewer: { role: "teacher", canAccessFinance: true },
+		};
+		const html = renderToStaticMarkup(<AssignmentsRoute />);
+		const h3Match = html.match(
+			/<h3[^>]*class="([^"]*)"[^>]*>\s*<button[^>]*id="prompt-title-ap-draft"[^>]*class="([^"]*)"/,
+		);
+		expect(h3Match).not.toBeNull();
+		const h3Class = h3Match?.[1] ?? "";
+		const btnClass = h3Match?.[2] ?? "";
+		expect(h3Class).not.toContain("truncate");
+		expect(btnClass).toContain("min-h-6");
+		expect(btnClass).toContain("leading-6");
+		expect(btnClass).toContain("truncate");
+	});
 });

@@ -538,6 +538,9 @@ describe("Unified /login route", () => {
 		expect(
 			requireElement('a[href^="/forgot-password"]').getAttribute("href"),
 		).toBe("/forgot-password?returnUrl=%2Fstaff-invitation");
+		const forgotLink = requireElement('a[href^="/forgot-password"]');
+		expect(forgotLink.className).toContain("inline-flex");
+		expect(forgotLink.className).toContain("min-h-6");
 
 		fireEvent.click(
 			screen.getByRole("button", { name: /Tiếp tục với Google/i }),

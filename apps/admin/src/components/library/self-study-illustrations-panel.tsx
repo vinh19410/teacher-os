@@ -704,17 +704,24 @@ export function SelfStudyIllustrationsPanel({
 										{selectedEntry.plainPassage.length > 180 && (
 											<button
 												type="button"
+												aria-expanded={passageExpanded}
 												onClick={() => setPassageExpanded((prev) => !prev)}
-												className="mt-1 inline-flex items-center gap-1 rounded-sm font-medium text-primary text-xs outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+												className="mt-1 -ml-1.5 inline-flex min-h-7 items-center gap-1 rounded-sm px-1.5 py-1 font-medium text-primary text-xs outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
 											>
 												{passageExpanded ? (
 													<>
-														<ChevronUp className="size-3.5" />
+														<ChevronUp
+															aria-hidden="true"
+															className="size-3.5"
+														/>
 														Thu gọn đoạn đọc
 													</>
 												) : (
 													<>
-														<ChevronDown className="size-3.5" />
+														<ChevronDown
+															aria-hidden="true"
+															className="size-3.5"
+														/>
 														Xem đoạn đọc
 													</>
 												)}

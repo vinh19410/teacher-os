@@ -106,7 +106,7 @@ export function VocabCourseSwitcherDialog({
 						data-testid="vocab-course-switcher-close"
 						aria-label="Đóng danh sách khóa học"
 						onClick={onClose}
-						className="rounded-md rounded-md border border-input bg-transparent px-2.5 py-1 font-mono text-foreground text-xs transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+						className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-input bg-transparent font-mono text-foreground text-xs transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 					>
 						✕
 					</button>

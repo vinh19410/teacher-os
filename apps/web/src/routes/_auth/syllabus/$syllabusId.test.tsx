@@ -480,4 +480,31 @@ describe("syllabus template → duplicate", () => {
 		land();
 		await waitFor(() => expect(dupBtn.disabled).toBe(false));
 	});
+
+	it("gives module and lesson action buttons 32×32px touch targets and separates Xóa from ↓ (#1454)", async () => {
+		renderWithKernel(<SyllabusDetail />);
+		await screen.findByRole("heading", { level: 1, name: "Template Writing" });
+
+		const editBtns = screen.getAllByRole("button", { name: "Sửa" });
+		expect(editBtns.length).toBeGreaterThanOrEqual(2);
+		for (const btn of editBtns) {
+			expect(btn.className).toContain("min-h-8");
+			expect(btn.className).toContain("min-w-8");
+			expect(btn.className).toContain("focus-visible:ring-[3px]");
+		}
+
+		for (const label of ["Module 1", "Buổi l-1"]) {
+			const upBtn = screen.getByRole("button", { name: `Đưa ${label} lên` });
+			const downBtn = screen.getByRole("button", {
+				name: `Đưa ${label} xuống`,
+			});
+			const delBtn = screen.getByRole("button", { name: `Xóa ${label}` });
+			for (const btn of [upBtn, downBtn, delBtn]) {
+				expect(btn.className).toContain("min-h-8");
+				expect(btn.className).toContain("min-w-8");
+				expect(btn.className).toContain("focus-visible:ring-[3px]");
+			}
+			expect(delBtn.className).toContain("ml-2");
+		}
+	});
 });

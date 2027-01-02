@@ -49,9 +49,12 @@ describe("SignInForm (issue #165)", () => {
 
 	it("links Forgot password? to /forgot-password instead of the pilot notice", () => {
 		const html = renderToStaticMarkup(<SignInForm hidden={false} />);
-		expect(html).toMatch(
+		const match = html.match(
 			/<a href="\/forgot-password"[^>]*>Forgot password\?<\/a>/,
 		);
+		expect(match?.[0]).toBeDefined();
+		expect(match?.[0]).toContain("inline-flex");
+		expect(match?.[0]).toContain("min-h-6");
 		expect(html).not.toContain("isn't enabled");
 	});
 

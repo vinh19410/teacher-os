@@ -33,6 +33,12 @@ describe("Admin Auth Forms Layout Spacing (#568)", () => {
 		expect(html).toMatch(/id="signin-remember-me"[^>]*checked=""/);
 		expect(html).toMatch(/<form[^>]*class="[^"]*\bgrid\b[^"]*"/);
 		expect(html).toMatch(/<form[^>]*class="[^"]*\bgap-4\b[^"]*"/);
+		const forgotMatch = html.match(
+			/<a [^>]*href="\/forgot-password"[^>]*>Quên mật khẩu\?<\/a>/,
+		);
+		expect(forgotMatch?.[0]).toBeDefined();
+		expect(forgotMatch?.[0]).toContain("inline-flex");
+		expect(forgotMatch?.[0]).toContain("min-h-6");
 	});
 
 	it("ForgotPasswordForm renders with grid gap-4 and without redundant mt-[22px]", () => {

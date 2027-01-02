@@ -1242,4 +1242,39 @@ describe("StudentPreviewDialog", () => {
 		await runPreviewCommitTimingCase(true);
 		await runPreviewCommitTimingCase(false);
 	});
+
+	it("renders header close button with 32×32px touch target (#1454)", () => {
+		const container = document.createElement("div");
+		document.body.appendChild(container);
+		const root = createRoot(container);
+		try {
+			flushSync(() => {
+				root.render(
+					<StudentPreviewDialog
+						title="Đề cương.pdf"
+						mimeType="application/pdf"
+						blobUrl="blob:size-test"
+						downloadUrl="/download"
+						onClose={() => {}}
+					/>,
+				);
+			});
+			const closeBtns = document.querySelectorAll(
+				'[role="dialog"] button[aria-label="Đóng"]',
+			);
+			expect(closeBtns).toHaveLength(1);
+			const closeBtn = closeBtns[0] as HTMLButtonElement;
+			expect(closeBtn.className).toContain("size-8");
+			expect(closeBtn.className).toContain("inline-flex");
+			expect(closeBtn.className).toContain("items-center");
+			expect(closeBtn.className).toContain("justify-center");
+			expect(closeBtn.className).toContain("top-3");
+			expect(closeBtn.className).toContain("right-3");
+		} finally {
+			flushSync(() => {
+				root.unmount();
+			});
+			container.remove();
+		}
+	});
 });

@@ -141,7 +141,7 @@ export default function SignInForm({
 						labelRowExtra={
 							<Link
 								to="/forgot-password"
-								className="font-medium text-primary text-xs underline-offset-4 transition-colors hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+								className="-my-1 -mr-1 inline-flex min-h-6 items-center rounded-sm px-1 font-medium text-primary text-xs underline-offset-4 transition-colors hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 							>
 								Forgot password?
 							</Link>

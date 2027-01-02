@@ -26,6 +26,7 @@ import {
 	LessonKindBadge,
 } from "@/components/syllabus/lesson-kind";
 import {
+	SYLLABUS_ACTION_BTN_CLASS,
 	SyllabusMutationButtons,
 	useSyllabusMutations,
 } from "@/components/syllabus/syllabus-mutations";
@@ -382,7 +383,7 @@ function SyllabusDetail({
 											type="button"
 											onClick={() => setEditModuleId(m.id)}
 											disabled={busy}
-											className="rounded-sm px-1.5 py-0.5 text-muted-foreground text-xs transition-colors duration-[150ms] hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+											className={SYLLABUS_ACTION_BTN_CLASS}
 										>
 											Sửa
 										</button>
@@ -442,7 +443,7 @@ function SyllabusDetail({
 														setEditLessonRef({ moduleId: m.id, lessonId: l.id })
 													}
 													disabled={busy}
-													className="rounded-sm px-1.5 py-0.5 text-muted-foreground text-xs transition-colors duration-[150ms] hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+													className={SYLLABUS_ACTION_BTN_CLASS}
 												>
 													Sửa
 												</button>

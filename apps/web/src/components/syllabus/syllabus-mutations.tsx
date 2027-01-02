@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
+import { cn } from "@/lib/cn";
 import type { CurriculumTarget, KernelAction } from "@/lib/data-actions";
 import type { Syllabus, SyllabusModule } from "@/lib/mock-data";
 import { moveItem } from "@/lib/move-item";
@@ -14,8 +15,8 @@ export type KernelRun = (
 	successText: string,
 ) => Promise<KernelCommandResult>;
 
-const textBtnClass =
-	"rounded-sm px-1.5 py-0.5 text-muted-foreground text-xs transition-colors duration-[150ms] hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
+export const SYLLABUS_ACTION_BTN_CLASS =
+	"inline-flex min-h-8 min-w-8 items-center justify-center rounded-md px-2 text-muted-foreground text-xs transition-colors duration-[150ms] hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-40";
 
 type DeleteTarget =
 	| { kind: "module"; module: SyllabusModule }
@@ -45,7 +46,7 @@ export function SyllabusMutationButtons({
 				aria-label={`Đưa ${label} lên`}
 				disabled={busy || upDisabled}
 				onClick={onUp}
-				className={textBtnClass}
+				className={SYLLABUS_ACTION_BTN_CLASS}
 			>
 				↑
 			</button>
@@ -54,7 +55,7 @@ export function SyllabusMutationButtons({
 				aria-label={`Đưa ${label} xuống`}
 				disabled={busy || downDisabled}
 				onClick={onDown}
-				className={textBtnClass}
+				className={SYLLABUS_ACTION_BTN_CLASS}
 			>
 				↓
 			</button>
@@ -63,7 +64,10 @@ export function SyllabusMutationButtons({
 				aria-label={`Xóa ${label}`}
 				disabled={busy}
 				onClick={onDelete}
-				className={textBtnClass}
+				className={cn(
+					SYLLABUS_ACTION_BTN_CLASS,
+					"ml-2 hover:bg-destructive/10 hover:text-destructive",
+				)}
 			>
 				Xóa
 			</button>
