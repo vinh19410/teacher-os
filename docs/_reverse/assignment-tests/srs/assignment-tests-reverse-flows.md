@@ -177,48 +177,27 @@ flowchart TD
 
 Nguồn: `answers-checking-panel.tsx:112-137,139-256`; `apps/web/src/lib/test-answer-key.ts:105-181,206-231`; `apps/web/src/lib/repos/assignment-tests.ts:164-219`; e2e `apps/e2e/specs/assignment-test-create.spec.ts:226-259`.
 
-## F4 — Xem trước bộ đề (giấy thi học viên)
+## F4 — Xem trước bộ đề (màn làm bài của học viên)
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor GV as Giáo viên
     participant SH as TestBuilderShell
-    participant HS as sessionStorage handoff
-    participant PV as Preview route + TestPreviewPaper
+    participant PV as TestTakePreview
+    participant ST as StudentTakePreview
     GV->>SH: Bấm "Xem trước"
-    SH->>HS: saveTestPreviewDraft (test + parts + items)
-    alt JSON ≤ 1MB
-        HS-->>PV: Draft nguyên văn khi route mở
-    else Vượt 1MB
-        SH->>HS: Lưu ref (testId + assignedByPart)
-        PV->>PV: resolveRefDraft dựng lại từ kernel snapshot
-    end
-    PV-->>GV: Paper: tiêu đề, Time x minutes, Questions 1–N, từng part
-    Note over PV: Không bao giờ render answer / alts
-    GV->>PV: "Quay lại soạn" — history.back()
+    SH->>PV: previewParts — đề đã gán, đề đang sửa, phần soạn dở
+    PV->>ST: Phần đang soạn, hoặc phần đầu tiên có đề
+    GV->>PV: Chọn phần khác
+    PV->>ST: Đổi phần, giữ bài làm thử của phần trước
+    Note over ST: Không có đáp án trước khi nộp thử, không gửi request ghi
+    GV->>ST: "Quay lại soạn" — đóng, trang soạn còn nguyên
 ```
 
-```mermaid
-flowchart TD
-    A["Bấm Xem trước — create hoặc edit"] --> B["Lưu handoff vào sessionStorage"]
-    B --> C{"Kích thước JSON?"}
-    C -->|"Dưới 1MB"| D["Nhúng nguyên văn draft"]
-    C -->|"Trên 1MB"| E["Lưu ref — testId và slot map"]
-    D --> F["Điều hướng /assignments/tests/preview"]
-    E --> F
-    F --> G{"Có handoff hợp lệ?"}
-    G -->|"Không"| H["Empty state — trang không mở trực tiếp bằng link"]
-    H --> DONE4["Done"]
-    G -->|"Có"| I{"Loại handoff?"}
-    I -->|"Nguyên văn"| J["Render draft"]
-    I -->|"Ref"| K["resolveRefDraft từ snapshot"]
-    K --> J
-    J --> L["Paper — READING PASSAGE 1 đến 3 — không đáp án"]
-    L --> DONE4
-```
+Chưa phần nào có đề thì báo bằng thông báo nổi và không mở. Phần chưa có đề, hoặc đề đã bị xóa khỏi ngân hàng, hiện nút mờ.
 
-Nguồn: `test-builder-shell.tsx:553-587`; `apps/web/src/lib/assignment-test-preview-draft.ts:135-202`; `preview.tsx:29-146`; `test-preview-paper.tsx:37-61,96-174`.
+Nguồn: `test-builder-shell.tsx` (`previewParts`, `handlePreview`); `test-take-preview.tsx`; `student-take-preview.tsx`; `student-preview.ts`.
 
 ## F5 — Sửa bộ đề (metadata + khóa parts 409)
 
