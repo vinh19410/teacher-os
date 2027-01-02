@@ -17,6 +17,7 @@ Quy ước khi cập nhật:
 - **Email hóa đơn ghi rõ khoản này trả cho những buổi nào (`apps/server`, `packages/api`):** với hóa đơn học phí lần 1 hoặc lần 2, email tạo hóa đơn và email nhắc học phí có thêm lần đóng, các buổi được học và lịch dự kiến. Lần 1 là buổi 1 đến buổi thi giữa kỳ, lần 2 là các buổi sau đó đến hết khóa. Lớp chưa có buổi giữa kỳ trong lịch thì email chỉ ghi lần đóng. Hóa đơn tự nhập số tiền giữ nguyên như cũ. (#1490)
 
 ### Fixed
+- **Hộp Thông báo của học viên nằm trọn trong màn hình điện thoại (`apps/student`):** trên điện thoại, hộp cách đều hai mép màn hình và nằm dưới thanh đầu; trước đây mép trái bị cắt, mất viền và góc bo. Màn hình thấp thì hộp thấp đi theo và vẫn cuộn được tới thông báo cuối. (#1457)
 - **Mở nhiều tab học viên cùng lúc không còn bị nhảy qua trang đăng nhập (`apps/student`, `packages/auth`):** tab đang tải vẫn vào thẳng trang của nó khi tab khác vừa nhận ra cùng học viên; nội dung đang hiện hoặc đang tải cũng không bị xóa. Đăng xuất hoặc đổi tài khoản ở tab khác vẫn được nhận ra như trước. (#1412)
 
 ## 2027-01-02

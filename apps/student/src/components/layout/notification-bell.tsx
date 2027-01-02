@@ -111,7 +111,7 @@ export function NotificationBell() {
 					<div
 						role="dialog"
 						aria-label="Danh sách thông báo"
-						className="absolute top-full right-0 z-50 mt-2 max-h-[420px] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-md border bg-popover text-popover-foreground shadow-md"
+						className="fixed inset-x-4 top-14 z-50 mt-2 max-h-[min(420px,calc(100dvh-5rem))] overflow-y-auto rounded-md border bg-popover text-popover-foreground shadow-md sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:w-80"
 					>
 						<div className="flex items-center justify-between border-b px-4 py-3">
 							<h3 className="font-semibold">Thông báo</h3>
