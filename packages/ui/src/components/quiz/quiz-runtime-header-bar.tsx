@@ -1,3 +1,7 @@
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/button";
 import {
 	Tooltip,
@@ -21,6 +25,35 @@ const SAVE_STATE_CLASSES: Record<QuizSaveState, string> = {
 	saved: "text-primary",
 	error: "text-danger",
 };
+
+/**
+ * Class nút thoát gọn trong thanh đầu màn làm bài (#1449): dưới `sm` co về ô
+ * vuông tối thiểu 40×40 chỉ hiện mũi tên để chừa chỗ cho tiêu đề đề; từ `sm`
+ * (640px) trở lên giữ nguyên kích thước `compact` có chữ (#1123).
+ */
+export function quizRuntimeExitClassName(className?: string): string {
+	return backButtonVariants({
+		size: "compact",
+		className: cn("relative min-w-10 px-0 sm:min-w-0 sm:px-3", className),
+	});
+}
+
+/**
+ * Nội dung nút thoát dùng chung cho màn học viên và bản xem trước giáo viên:
+ * dưới `sm` ẩn chữ bằng `sr-only` để giữ nguyên accessible name đầy đủ; từ `sm`
+ * hiện lại 1 dòng (`sm:whitespace-nowrap` bù `white-space: normal` của
+ * `not-sr-only`).
+ */
+export function QuizRuntimeExitContent({ label }: { label: string }) {
+	return (
+		<>
+			<BackButtonIcon />
+			<span className="sr-only sm:not-sr-only sm:whitespace-nowrap">
+				{label}
+			</span>
+		</>
+	);
+}
 
 /**
  * Thanh header của màn làm bài: nút thoát, tiêu đề đề, trạng thái autosave và
@@ -51,7 +84,7 @@ export function QuizRuntimeHeaderBar({
 	submitDisabled?: boolean;
 	/** Lý do khóa nút Nộp bài để giải thích qua tooltip + aria-describedby. */
 	submitDisabledReason?: string | null;
-	/** Nút hoặc link thoát, dùng class `backButtonVariants({ size: "compact" })`. */
+	/** Nút hoặc link thoát, dùng `quizRuntimeExitClassName()` cùng `<QuizRuntimeExitContent />`. */
 	exitControl: ReactNode;
 	children?: ReactNode;
 }) {
@@ -70,7 +103,7 @@ export function QuizRuntimeHeaderBar({
 					{dueText ? (
 						<span
 							data-testid="quiz-runtime-due"
-							className="shrink-0 whitespace-nowrap font-mono text-[11px] text-muted-foreground tabular-nums"
+							className="shrink-0 truncate whitespace-nowrap font-mono text-[11px] text-muted-foreground tabular-nums"
 						>
 							{dueText}
 						</span>

@@ -1,15 +1,15 @@
 import { gradeQuiz, type QuizGrade } from "@teacher-os/api/lib/grade-quiz";
 import { isAnsweredValue } from "@teacher-os/api/lib/quiz-parts";
-import {
-	BackButton,
-	BackButtonIcon,
-	backButtonVariants,
-} from "@teacher-os/ui/components/back-button";
+import { BackButton } from "@teacher-os/ui/components/back-button";
 import {
 	QuizExitGuardDialog,
 	QuizSubmitGuardDialog,
 } from "@teacher-os/ui/components/quiz/quiz-lifecycle-dialogs";
-import { QuizRuntimeHeaderBar } from "@teacher-os/ui/components/quiz/quiz-runtime-header-bar";
+import {
+	QuizRuntimeExitContent,
+	QuizRuntimeHeaderBar,
+	quizRuntimeExitClassName,
+} from "@teacher-os/ui/components/quiz/quiz-runtime-header-bar";
 import {
 	type QuizTakeAudio,
 	QuizTakeLayout,
@@ -301,10 +301,9 @@ function PreviewSession({
 							type="button"
 							data-testid="quiz-exit-button"
 							onClick={handleExit}
-							className={backButtonVariants({ size: "compact" })}
+							className={quizRuntimeExitClassName()}
 						>
-							<BackButtonIcon />
-							Danh sách bài tập
+							<QuizRuntimeExitContent label="Danh sách bài tập" />
 						</button>
 					}
 				>

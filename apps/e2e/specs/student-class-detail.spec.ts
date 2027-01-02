@@ -179,6 +179,7 @@ test.describe("Student class card & class detail page", () => {
 		await signIn(page);
 
 		const card = page.getByTestId("class-card").filter({ hasText: className });
+		await expect(card).toContainText("Buổi 1/4");
 		await expect(card).toContainText(teacherName);
 		await expect(card).not.toContainText(teacherEmail);
 		await expect(card.locator('a[href^="mailto:"]')).toHaveCount(0);
