@@ -11,6 +11,16 @@ const SOURCE_LABELS: Record<ShadowingSource, string> = {
 	speech: "giọng máy",
 };
 
+/** Video lớn vẫn phải nằm gọn trong màn hình, nên bề rộng có trần theo chiều cao. */
+const SIZES = {
+	normal: "max-w-xl [@media(min-height:600px)]:@max-[760px]/workspace:sticky",
+	// Lớn mà bám theo khi cuộn thì che mất thẻ luyện; điện thoại thì cỡ nào cũng vậy.
+	large:
+		"max-w-[max(36rem,calc(60dvh*16/9))] [@media(min-height:600px)]:@max-[600px]/workspace:sticky",
+	watch:
+		"max-w-[max(36rem,calc((100dvh-19rem)*16/9))] [@media(min-height:600px)]:@max-[760px]/workspace:sticky",
+} as const;
+
 /**
  * Video gốc của bài và dòng báo cạnh nó. Dòng báo không bao giờ đè lên video:
  * người học phải bấm được nút của YouTube.
@@ -21,6 +31,8 @@ export function ShadowingVideoPanel({
 	title,
 	fallback,
 	hidden,
+	size,
+	watching,
 }: {
 	segment: ShadowingSegment;
 	youtubeId: string;
@@ -28,20 +40,25 @@ export function ShadowingVideoPanel({
 	/** Nguồn sẽ dùng nếu bỏ qua video; `undefined` khi không còn nguồn nào. */
 	fallback: ShadowingSource | undefined;
 	hidden: boolean;
+	size: "normal" | "large" | "watch";
+	/** Đang xem liền mạch: chỉ có video, không đổi sang nguồn khác. */
+	watching: boolean;
 }) {
 	const { status, showVideo, videoOff } = segment;
-	const fallbackLabel = fallback ? SOURCE_LABELS[fallback] : null;
+	const fallbackLabel = !watching && fallback ? SOURCE_LABELS[fallback] : null;
 
 	const message = showVideo
 		? status.phase === "blocked"
-			? "Trình duyệt chưa cho tự phát. Chạm vào video hoặc bấm «Nghe mẫu» lần nữa."
+			? `Trình duyệt chưa cho tự phát. Chạm vào video hoặc bấm «${watching ? "Phát video" : "Nghe mẫu"}» lần nữa.`
 			: status.slow
 				? "Video đang tải chậm."
 				: null
 		: `${videoOff === "skipped" ? "Đã tắt video." : "Không phát được video."} ${
-				fallbackLabel
-					? `Đang dùng ${fallbackLabel} để đọc mẫu.`
-					: "Bạn vẫn luyện và nộp bài được."
+				watching
+					? "Bạn vẫn luyện được ở «Luyện từng câu»."
+					: fallbackLabel
+						? `Đang dùng ${fallbackLabel} để đọc mẫu.`
+						: "Bạn vẫn luyện và nộp bài được."
 			}`;
 
 	return (
@@ -50,7 +67,7 @@ export function ShadowingVideoPanel({
 			className={cn(
 				showVideo &&
 					// Màn hẹp thì danh sách câu nằm xa phía dưới, nên video bám theo khi cuộn.
-					"top-14 z-20 mx-auto w-full max-w-xl [@media(min-height:600px)]:@max-[760px]/workspace:sticky",
+					cn("top-14 z-20 mx-auto w-full", SIZES[size]),
 				hidden && "hidden",
 			)}
 		>

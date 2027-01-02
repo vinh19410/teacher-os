@@ -230,6 +230,65 @@ describe("youtube embed controller", () => {
 		expectStopNear(player.stoppedAt[0], 4_000);
 	});
 
+	test("plays on past every sentence once started from a position, at the player's own speed", async () => {
+		player.rate = 1.5;
+		embed.playFrom(20_000);
+		expect(phase()).toBe("waiting");
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(phase()).toBe("playing");
+		expect(player.stoppedAt).toHaveLength(0);
+		expect(player.rate).toBe(1.5);
+		expect(Math.abs((embed.currentMs() ?? 0) - player.positionMs)).toBeLessThan(
+			50,
+		);
+		player.setState(2);
+		expect(phase()).toBe("idle");
+	});
+
+	test("resumes where it was paused, even right after the pause", async () => {
+		embed.playFrom(5_000);
+		await vi.advanceTimersByTimeAsync(2_000);
+		embed.stop();
+		const paused = player.positionMs;
+		await vi.advanceTimersByTimeAsync(150);
+		embed.resume();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(player.state).toBe(1);
+		expect(phase()).toBe("playing");
+		expect(player.positionMs - paused).toBeGreaterThan(700);
+		expect(player.positionMs - paused).toBeLessThan(1_000);
+	});
+
+	test("starts over when resumed after the end", async () => {
+		embed.playFrom(60_000);
+		await vi.advanceTimersByTimeAsync(1_000);
+		player.setState(0);
+		expect(phase()).toBe("idle");
+		embed.resume();
+		await vi.advanceTimersByTimeAsync(600);
+		expect(phase()).toBe("playing");
+		expect(player.positionMs).toBeLessThan(1_000);
+	});
+
+	test("keeps a start asked for before YouTube answers, and reports a blocked one", async () => {
+		embed.destroy();
+		player = new FakePlayer();
+		player.autoplayAllowed = false;
+		embed = createYoutubeEmbed({
+			frame: frameOf(player),
+			onStatus: (status) => statuses.push(status),
+		});
+		embed.playFrom(3_000);
+		embed.connect();
+		await vi.advanceTimersByTimeAsync(10);
+		expect(phase()).toBe("blocked");
+		// Chạm vào video bị chặn vẫn phát từ đúng chỗ đã chọn.
+		player.nativePlay();
+		await vi.advanceTimersByTimeAsync(600);
+		expect(phase()).toBe("playing");
+		expect(player.positionMs).toBeGreaterThanOrEqual(3_000);
+	});
+
 	test("waits through buffering instead of counting it as played time", async () => {
 		embed.playSegment({ startMs: 0, endMs: 2_000 });
 		await vi.advanceTimersByTimeAsync(600);

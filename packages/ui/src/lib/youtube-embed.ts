@@ -35,6 +35,7 @@ const WATCHED_EVENTS = [
 	"onError",
 	"onPlaybackRateChange",
 	"onAutoplayBlocked",
+	"onApiChange",
 ] as const;
 
 export type YoutubeEmbedPhase =
@@ -76,8 +77,17 @@ export interface YoutubeEmbedController {
 	/** Gọi khi iframe tải xong. */
 	connect: () => void;
 	playSegment: (segment: YoutubeSegment) => void;
+	/** Phát từ vị trí này rồi cứ chạy tiếp, giữ tốc độ trình phát đang dùng. */
+	playFrom: (startMs: number) => void;
+	/** Phát tiếp từ chỗ đang dừng; video đã hết thì phát lại từ đầu. */
+	resume: () => void;
 	stop: () => void;
 	setRate: (rate: number) => void;
+	/**
+	 * Giữ phụ đề của chính YouTube ở trạng thái tắt: YouTube có thể tự bật nó,
+	 * ví dụ khi trình duyệt dùng tiếng Anh.
+	 */
+	setCaptionsOff: (off: boolean) => void;
 	/** Người học vừa chạm vào video: lần phát kế tiếp là ý của họ. */
 	allowNativePlay: () => void;
 	currentMs: () => number | null;
@@ -86,8 +96,9 @@ export interface YoutubeEmbedController {
 
 interface ActiveSegment {
 	startMs: number;
+	/** `Infinity`: tới điểm bắt đầu thì thả cho video chạy tự do. */
 	endMs: number;
-	rate: number;
+	rate?: number;
 	passesLeft: number;
 	step: "seeking" | "playing" | "gap";
 	previousMs: number | null;
@@ -139,6 +150,7 @@ export function createYoutubeEmbed({
 	let destroyed = false;
 	let ready = false;
 	let failed = false;
+	let captionsOff = false;
 	let playerState = -1;
 	let rate = 1;
 	let sampleMs: number | null = null;
@@ -169,6 +181,12 @@ export function createYoutubeEmbed({
 	};
 	const command = (func: string, ...args: unknown[]) =>
 		post({ event: "command", func, args });
+
+	const hideCaptions = () => {
+		if (captionsOff && ready && !failed) {
+			command("setOption", "captions", "track", {});
+		}
+	};
 
 	const clearWait = () => {
 		clearTimeout(slowTimer);
@@ -247,7 +265,7 @@ export function createYoutubeEmbed({
 		segment.sawTransition = false;
 		segment.requestedAt = Date.now();
 		segment.seekedAt = segment.requestedAt;
-		command("setPlaybackRate", segment.rate);
+		if (segment.rate !== undefined) command("setPlaybackRate", segment.rate);
 		command("seekTo", segment.startMs / 1000, true);
 		command("playVideo");
 		startWait();
@@ -329,6 +347,10 @@ export function createYoutubeEmbed({
 			segment.step = "playing";
 			clearWait();
 			setStatus("playing");
+			if (segment.endMs === Number.POSITIVE_INFINITY) {
+				segment = null;
+				return;
+			}
 		} else if (
 			expected !== null &&
 			Math.abs(ms - expected) > SCRUB_MS * Math.max(1, rate) &&
@@ -453,6 +475,10 @@ export function createYoutubeEmbed({
 					beginPass();
 				}
 				break;
+			case "onApiChange":
+				// Phần phụ đề vừa nạp xong; lệnh gửi trước lúc này không có tác dụng.
+				hideCaptions();
+				break;
 			case "onError":
 				fail();
 				break;
@@ -472,6 +498,32 @@ export function createYoutubeEmbed({
 		}
 	};
 
+	const begin = (wanted: {
+		startMs: number;
+		endMs: number;
+		rate?: number;
+		loops: number;
+	}) => {
+		if (failed || destroyed) return;
+		clearPlaybackTimers();
+		segment = {
+			startMs: wanted.startMs,
+			endMs: wanted.endMs,
+			rate: wanted.rate,
+			passesLeft: Math.max(1, wanted.loops),
+			step: "seeking",
+			previousMs: null,
+			sawTransition: false,
+			requestedAt: Date.now(),
+			seekedAt: Date.now(),
+		};
+		setStatus("waiting");
+		if (ready) beginPass();
+		else startWait();
+	};
+	const playFrom = (startMs: number) =>
+		begin({ startMs, endMs: Number.POSITIVE_INFINITY, loops: 1 });
+
 	const handshakeLimit = setTimeout(() => {
 		if (!ready) fail();
 	}, HANDSHAKE_LIMIT_MS);
@@ -487,24 +539,11 @@ export function createYoutubeEmbed({
 				HANDSHAKE_RETRY_MS,
 			);
 		},
-		playSegment: ({ startMs, endMs, rate: wanted = 1, loops = 1 }) => {
-			if (failed || destroyed) return;
-			clearPlaybackTimers();
-			segment = {
-				startMs,
-				endMs,
-				rate: wanted,
-				passesLeft: Math.max(1, loops),
-				step: "seeking",
-				previousMs: null,
-				sawTransition: false,
-				requestedAt: Date.now(),
-				seekedAt: Date.now(),
-			};
-			setStatus("waiting");
-			if (ready) beginPass();
-			else startWait();
-		},
+		playSegment: ({ startMs, endMs, rate: wanted = 1, loops = 1 }) =>
+			begin({ startMs, endMs, rate: wanted, loops }),
+		playFrom,
+		resume: () =>
+			playFrom(playerState === STATE_ENDED ? 0 : (estimateMs() ?? 0)),
 		stop: () => {
 			clearPlaybackTimers();
 			if (failed || destroyed) return;
@@ -520,8 +559,12 @@ export function createYoutubeEmbed({
 			setStatus("idle");
 		},
 		setRate: (next) => {
-			if (segment) segment.rate = next;
+			if (segment?.rate !== undefined) segment.rate = next;
 			if (ready && !failed) command("setPlaybackRate", next);
+		},
+		setCaptionsOff: (off) => {
+			captionsOff = off;
+			hideCaptions();
 		},
 		allowNativePlay: () => {
 			settling = false;

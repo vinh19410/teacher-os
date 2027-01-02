@@ -1,12 +1,10 @@
 import type { ShadowingSentenceProgress } from "@teacher-os/api/lib/shadowing";
-import { Button } from "@teacher-os/ui/components/button";
 import {
 	ShadowingIpaToggle,
-	shadowingToggleClassName,
+	ShadowingTranslationToggle,
 } from "@teacher-os/ui/components/quiz/shadowing-ipa-toggle";
 import { useSentenceListScroll } from "@teacher-os/ui/components/quiz/use-sentence-list-scroll";
 import { cn } from "@teacher-os/ui/lib/utils";
-import { Languages } from "lucide-react";
 import { useRef } from "react";
 
 export interface ShadowingSentenceListProps {
@@ -15,14 +13,18 @@ export interface ShadowingSentenceListProps {
 		Record<number, ShadowingSentenceProgress | undefined>
 	>;
 	practicedCount: number;
+	/** `-1` khi không có câu nào đang được nói. */
 	activeIndex: number;
-	onSelect: (index: number) => void;
+	onSelect: (index: number, byPointer: boolean) => void;
+	/** Câu không chọn được thì bị khóa; bỏ trống là chọn được hết. */
+	canSelect?: (index: number) => boolean;
 	translationShown: boolean;
 	onTranslationShownChange: (next: boolean) => void;
 	ipaShown: boolean;
 	onIpaShownChange: (next: boolean) => void;
 	/** Phiên âm từng câu; `null` khi đang tắt hoặc chưa tải xong. */
 	ipaLines: readonly string[] | null;
+	className?: string;
 }
 
 function progressBadge(progress?: ShadowingSentenceProgress): string | null {
@@ -39,11 +41,13 @@ export function ShadowingSentenceList({
 	practicedCount,
 	activeIndex,
 	onSelect,
+	canSelect,
 	translationShown,
 	onTranslationShownChange,
 	ipaShown,
 	onIpaShownChange,
 	ipaLines,
+	className,
 }: ShadowingSentenceListProps) {
 	const listRef = useRef<HTMLOListElement>(null);
 	const { beforeToggle } = useSentenceListScroll(
@@ -56,7 +60,10 @@ export function ShadowingSentenceList({
 	return (
 		<aside
 			aria-label="Danh sách câu shadowing"
-			className="rounded-xl border border-border bg-card p-4 shadow-xs lg:sticky lg:top-20"
+			className={cn(
+				"rounded-xl border border-border bg-card p-4 shadow-xs lg:sticky lg:top-20",
+				className,
+			)}
 		>
 			<div className="mb-3 flex min-h-7 flex-wrap items-center justify-between gap-2">
 				<div className="flex items-baseline gap-2">
@@ -77,20 +84,13 @@ export function ShadowingSentenceList({
 						}}
 					/>
 					{hasTranslation ? (
-						<Button
-							type="button"
-							variant="outline"
-							size="xs"
-							aria-pressed={translationShown}
-							onClick={(event) => {
-								beforeToggle(event.currentTarget);
-								onTranslationShownChange(!translationShown);
+						<ShadowingTranslationToggle
+							pressed={translationShown}
+							onChange={(next, button) => {
+								beforeToggle(button);
+								onTranslationShownChange(next);
 							}}
-							className={shadowingToggleClassName(translationShown)}
-						>
-							<Languages aria-hidden="true" />
-							Bản dịch
-						</Button>
+						/>
 					) : null}
 				</div>
 			</div>
@@ -108,10 +108,11 @@ export function ShadowingSentenceList({
 						<li key={`${idx}-${item.stem.slice(0, 20)}`}>
 							<button
 								type="button"
-								onClick={() => onSelect(idx)}
+								disabled={canSelect ? !canSelect(idx) : undefined}
+								onClick={(event) => onSelect(idx, event.detail > 0)}
 								aria-current={active ? "step" : undefined}
 								className={cn(
-									"flex w-full items-start gap-2.5 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors",
+									"flex w-full items-start gap-2.5 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60",
 									active
 										? "border-primary bg-primary/5 font-medium text-foreground"
 										: "border-transparent text-foreground/90 hover:border-border hover:bg-muted/50",

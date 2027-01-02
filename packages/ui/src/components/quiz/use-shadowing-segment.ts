@@ -40,6 +40,8 @@ export interface UseShadowingSegmentOptions {
 	/** `false` khi đang ghi âm hoặc đang chờ quyền micro. */
 	canPlay: () => boolean;
 	speak: (text: string, rate: number, loops: number) => void;
+	/** Tắt phụ đề của YouTube để nó không đọc hộ lời thoại đang ẩn. */
+	captionsOff: boolean;
 	/** Nơi nhận lại focus sau khi người học bấm chuột vào video. */
 	workspaceRef: RefObject<HTMLElement | null>;
 }
@@ -54,6 +56,7 @@ export function useShadowingSegment({
 	hasSpeech,
 	canPlay,
 	speak,
+	captionsOff,
 	workspaceRef,
 }: UseShadowingSegmentOptions) {
 	const [status, setStatus] = useState<YoutubeEmbedStatus>(IDLE);
@@ -183,6 +186,8 @@ export function useShadowingSegment({
 	startRef.current = start;
 	const claimRef = useRef(claim);
 	claimRef.current = claim;
+	const scrollVideoIntoViewRef = useRef(scrollVideoIntoView);
+	scrollVideoIntoViewRef.current = scrollVideoIntoView;
 	const canPlayRef = useRef(canPlay);
 	canPlayRef.current = canPlay;
 
@@ -192,6 +197,27 @@ export function useShadowingSegment({
 			if (canPlayRef.current()) startRef.current(request);
 		},
 		[stop],
+	);
+
+	/**
+	 * Xem liền mạch: chỉ dùng video, không chuyển sang MP3 hay giọng máy khi hỏng.
+	 * `null` là phát tiếp từ chỗ đang dừng.
+	 */
+	const watchFrom = useCallback(
+		(startMs: number | null) => {
+			stop();
+			const controller = controllerRef.current;
+			if (!controller || !canPlayRef.current()) return;
+			claimRef.current(null);
+			scrollVideoIntoViewRef.current();
+			if (startMs === null) controller.resume();
+			else controller.playFrom(startMs);
+		},
+		[stop],
+	);
+	const currentMs = useCallback(
+		() => controllerRef.current?.currentMs() ?? null,
+		[],
 	);
 
 	const turnVideoOff = (reason: ShadowingVideoOff) => {
@@ -269,6 +295,11 @@ export function useShadowingSegment({
 		};
 	}, [cancelAudio, release, showVideo, videoKey, workspaceRef, youtubeId]);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: trình phát mới cũng phải nhận lại lựa chọn này.
+	useEffect(() => {
+		controllerRef.current?.setCaptionsOff(captionsOff);
+	}, [captionsOff, showVideo, youtubeId, videoKey]);
+
 	const allowAudio = useCallback(() => {
 		audioFailsRef.current = 0;
 		setAudioOff(false);
@@ -300,6 +331,8 @@ export function useShadowingSegment({
 			audioPlaying || status.phase === "waiting" || status.phase === "playing",
 		sourcesFor,
 		play,
+		watchFrom,
+		currentMs,
 		stop,
 		setRate: (rate: number) => {
 			controllerRef.current?.setRate(rate);

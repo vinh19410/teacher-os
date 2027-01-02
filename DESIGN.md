@@ -245,6 +245,16 @@ có chủ đích theo token hệ có sẵn, không phải sót quét:
 - **Hai công tắc «IPA»:** một cho câu đang luyện (mặc định bật), một cho danh sách câu (mặc định tắt), cùng kiểu với nút «Bản dịch» (`shadowingToggleClassName`). Bật hay tắt ở danh sách giữ nguyên vị trí câu đang luyện (`useSentenceListScroll`).
 - **Bản «Làm thử»:** popover vẫn mở và có phiên âm, phần nghĩa báo «Bản xem trước không tra từ.».
 
+## Chế độ xem video và ẩn transcript ở bài shadowing (#1438)
+
+- **Một trình phát cho cả ba tab:** `ShadowingVideoPanel` giữ nguyên chỗ trong cây React, bố cục chỉ đổi bằng class. Dời nó sang nhánh khác là iframe tải lại.
+- **Khung bọc video là `flex`, không phải `grid`, ở màn hẹp:** video bám dính cần khung cha cao hơn nó, còn ô lưới chỉ cao bằng video. Từ 760px ở tab «Xem» mới thành lưới hai cột.
+- **Tab «Xem» đi theo video:** câu hiện tại tính từ vị trí đang phát (`useShadowingWatch`) và chỉ đổi khi video thật sự phát. Khoảng lặng giữ câu vừa nói. Câu không có mốc bị khóa ở tab này.
+- **Bấm tab thì phát, lướt qua bằng mũi tên thì không.** Bấm chuột vào tab hay câu thì focus về khung bài, để `Space` là phát/dừng. Luôn có nút «Phát video» cho người chỉ dùng bàn phím.
+- **Phụ đề không có `aria-live`:** trình đọc màn hình sẽ nói đè lên tiếng của video.
+- **Ẩn transcript là gỡ khỏi trang**, không giấu bằng CSS, ở mọi chỗ có lời thoại: danh sách, phụ đề, khung toàn bài, «Câu cần luyện thêm». Thêm chỗ nào hiện lời thoại thì phải theo công tắc này. Phụ đề của chính YouTube cũng bị tắt theo (`setCaptionsOff`), vì YouTube có thể tự bật nó; người học vẫn bật lại được bằng nút CC.
+- **Bề rộng video lớn có trần theo chiều cao màn hình:** 60dvh ở «Luyện» để còn thấy thẻ luyện, `100dvh - 19rem` ở «Xem» để còn thấy nút phát.
+
 ## Lệch có chủ đích so với design mẫu — trang ngân hàng bài tập (/teacher/assignments) (#1043)
 
 Nguồn đối chiếu: [open-design/assignments.html](open-design/assignments.html). Các điểm dưới đây là quyết định có chủ đích theo dữ liệu thật và hợp đồng giao diện của hệ thống:
