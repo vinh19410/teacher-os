@@ -1761,7 +1761,7 @@ export function parseLibrarySyncBackup(raw: string): LibrarySyncBackupFile {
 	return parsed.data;
 }
 
-/** Ghi kế hoạch đồng bộ thư viện rồi đọc lại kiểm chứng đầy đủ 16 cột. */
+/** Ghi kế hoạch đồng bộ thư viện rồi đọc lại kiểm chứng đầy đủ 17 cột. */
 export async function applyLibrarySyncPlan(
 	runner: OptionBankSqlRunner,
 	items: readonly LibrarySyncPlanItem[],

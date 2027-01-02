@@ -3870,5 +3870,32 @@ describe("student practice — shadowing video and marks", () => {
 		expect(merged.questions.some((question) => "startMs" in question)).toBe(
 			false,
 		);
+
+		// Lượt đang làm dở: mốc và video phải cùng lấy từ đề hiện hành.
+		const started = await app.request(
+			"/api/student/practice/test-sv-one/attempts",
+			{
+				method: "POST",
+				headers: {
+					Origin: CORS_ORIGINS[0] as string,
+					"Content-Type": "application/json",
+				},
+				body: "{}",
+			},
+		);
+		expect(started.status).toBeLessThan(300);
+		const live = JSON.parse(prompt("sv-1", "s1", "").questions);
+		live[0].startMs = 5_000;
+		live[0].endMs = 6_000;
+		await libsql
+			.update(schema.assignmentPrompt)
+			.set({ youtubeId: "rxUm-2x-2dM", questions: JSON.stringify(live) })
+			.where(eq(schema.assignmentPrompt.id, "sv-1"));
+		const resumed = await quiz("one");
+		expect(resumed.youtubeId).toBe("rxUm-2x-2dM");
+		expect(resumed.questions[0]).toMatchObject({
+			startMs: 5_000,
+			endMs: 6_000,
+		});
 	});
 });

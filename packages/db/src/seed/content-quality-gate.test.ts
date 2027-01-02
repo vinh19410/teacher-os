@@ -332,7 +332,7 @@ describe("Content Quality Gate (CQG-01..05) — Golden Tests (LMS-FB-23, 25, 27)
 		expect(report.referenceDocsChecked).toBeGreaterThanOrEqual(7);
 	});
 
-	it("Golden #9 [CLI FAIL-CLOSED]: CLI succeeds on real 3 packs and exits/throws non-zero on dirty directory", async () => {
+	it("Golden #9 [CLI FAIL-CLOSED]: CLI succeeds on real packs and exits/throws non-zero on dirty directory", async () => {
 		let okStdout = "";
 		const passRes = await runValidateStudyPackContentCli([], {
 			writeStdout: (c) => {
