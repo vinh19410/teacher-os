@@ -1,7 +1,7 @@
 ---
 phase: 1
 title: "Logic gộp"
-status: pending
+status: completed
 priority: P1
 dependencies: []
 ---

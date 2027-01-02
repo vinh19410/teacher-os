@@ -1,7 +1,7 @@
 ---
 title: "Gộp các bài Reading cùng bài đọc thành một bài"
 description: "Từ ngân hàng bài tập, giáo viên gộp các bài Reading dùng chung bài đọc thành một bản nháp mới nhiều nhóm câu hỏi; bài gốc giữ nguyên"
-status: pending
+status: completed
 priority: P1
 effort: "3 phases"
 branch: "vinh19410/merge-same-passage-exercises"
@@ -44,47 +44,22 @@ Bị chặn kèm lý do: hai ngân hàng lựa chọn khác nhau, cùng ngân h�
 
 | # | Phase | Depends | Status |
 |---|-------|---------|--------|
-| 1 | [Logic gộp](./phase-01-merge-logic.md) | - | Pending |
-| 2 | [Trình soạn và màn làm bài](./phase-02-composer-and-paper.md) | - | Pending |
-| 3 | [Hộp thoại, E2E và tài liệu](./phase-03-merge-dialog.md) | 1, 2 | Pending |
+| 1 | [Logic gộp](./phase-01-merge-logic.md) | - | Completed |
+| 2 | [Trình soạn và màn làm bài](./phase-02-composer-and-paper.md) | - | Completed |
+| 3 | [Hộp thoại, E2E và tài liệu](./phase-03-merge-dialog.md) | 1, 2 | Completed |
 
 ## Success Criteria
 
-- [ ] AC1: Từ bài «Matching Headings», bấm «Gộp bài», thấy bài «True/False/Not Given» cùng bài đọc, gộp được thành một bản nháp; bài gốc và lượt đã giao không đổi.
-- [ ] AC2: Màn học viên hiện một bài đọc và hai nhóm câu hỏi đánh số nối tiếp, mỗi nhóm có hướng dẫn riêng; danh sách tiêu đề ở nhóm Matching Headings. Trường hợp danh sách phải nằm ở đầu phần câu hỏi thì hộp thoại báo trước.
-- [ ] AC3: Bài gộp chuyển «Sẵn sàng», giao được và chấm đúng đáp án của từng nhóm, kể cả nhóm có chỗ trống nằm trong hướng dẫn.
-- [ ] AC4: Cặp không gộp được hiện lý do cụ thể bằng tiếng Việt và không gọi máy chủ.
-- [ ] AC5: Giáo viên đổi được thứ tự nhóm và tên bài trước khi tạo; mở bài gộp trong trình soạn sửa được mọi câu, và được cảnh báo khi số câu không còn khớp các khối «Questions X–Y».
-- [ ] AC6: Dùng được bằng bàn phím và ở 375, 768, 1440 px.
+- [x] AC1: Từ bài «Matching Headings», bấm «Gộp bài», thấy bài «True/False/Not Given» cùng bài đọc, gộp được thành một bản nháp; bài gốc và lượt đã giao không đổi.
+- [x] AC2: Màn học viên hiện một bài đọc và hai nhóm câu hỏi đánh số nối tiếp, mỗi nhóm có hướng dẫn riêng; danh sách tiêu đề ở nhóm Matching Headings. Trường hợp danh sách phải nằm ở đầu phần câu hỏi thì hộp thoại báo trước.
+- [x] AC3: Bài gộp chuyển «Sẵn sàng», giao được và chấm đúng đáp án của từng nhóm, kể cả nhóm có chỗ trống nằm trong hướng dẫn.
+- [x] AC4: Cặp không gộp được hiện lý do cụ thể bằng tiếng Việt và không gọi máy chủ.
+- [x] AC5: Giáo viên đổi được thứ tự nhóm và tên bài trước khi tạo; mở bài gộp trong trình soạn sửa được mọi câu, và được cảnh báo khi số câu không còn khớp các khối «Questions X–Y».
+- [x] AC6: Dùng được bằng bàn phím và ở 375, 768, 1440 px.
 
 ## Non-goals
 
 Tự chuyển lượt đã giao sang bài gộp, xóa bài gốc, hai ngân hàng lựa chọn trong một bài, gộp Listening/Writing/Speaking/Grammar/Vocabulary, tách bài đã gộp, công cụ MCP.
-
-<!-- agentkit:progress:start -->
-## Progress snapshot (AgentKit)
-
-Written by an AgentKit hook; edits inside this block are replaced.
-Updated: 2027-01-02T09:31:04.606Z (Stop)
-Branch: vinh19410/merge-same-passage-exercises at 7e7c343e
-
-Plan phases (from the plan checkboxes): 0 of 3 complete
-- phase-01-merge-logic.md: pending
-- phase-02-merge-dialog.md: pending
-- plan.md: not started (0/6)
-
-Open steps in plan.md:
-- open: AC1: Từ bài «Matching Headings», bấm «Gộp bài», thấy bài «True/False/Not Given» cùng bài đọc, gộp được thành một bản nháp; bài gốc và lượt đã giao không đổi.
-- open: AC2: Màn học viên hiện một bài đọc và hai nhóm câu hỏi đánh số nối tiếp, mỗi nhóm có hướng dẫn riêng; danh sách tiêu đề ở nhóm Matching Headings. Trường hợp danh sách phải nằm ở đầu phần câu hỏi thì hộp thoại báo trước.
-- open: AC3: Bài gộp chuyển «Sẵn sàng», giao được và chấm đúng đáp án của từng nhóm, kể cả nhóm có chỗ trống nằm trong hướng dẫn.
-- open: AC4: Cặp không gộp được hiện lý do cụ thể bằng tiếng Việt và không gọi máy chủ.
-- open: AC5: Giáo viên đổi được thứ tự nhóm và tên bài trước khi tạo; mở bài gộp trong trình soạn sửa được mọi câu, và được cảnh báo khi số câu không còn khớp các khối «Questions X–Y».
-- more open steps: 1
-
-Uncommitted files: 2
-- plans/270102-0928-merge-same-passage-exercises/phase-01-merge-logic.md
-- plans/270102-0928-merge-same-passage-exercises/phase-02-merge-dialog.md
-<!-- agentkit:progress:end -->
 
 ## Red Team Review
 
@@ -118,3 +93,13 @@ Thiết kế dựng bài ở client là đúng. Bốn điều kiện và cách x
 - Hai quyết định sản phẩm đã có ở mục User decisions; không còn câu hỏi mở nào cần người dùng chọn.
 - Đã kiểm trong mã nguồn: bài trộn dạng và phần «Khác» tạo, sửa, chuyển sẵn sàng, giao, chấm và thống kê được; bài thư viện không có trong ngân hàng nên không bị gộp nhầm.
 - Whole-plan sweep: đã đồng bộ tên phase, task, lệnh Verify và AC sau khi thêm phase 2.
+
+## Review — 2027-01-02
+
+Review độc lập: 0 Critical, 3 Important, 4 Minor. Kongming sau triển khai: CONDITIONAL. Tất cả đã sửa, có test:
+
+- Mất phản hồi lúc lưu rồi sửa form có thể tạo bản trùng: khóa form và đối chiếu theo đúng bài đã gửi.
+- Giới hạn số từ của bài đứng đầu lan sang nhóm khác: nhóm bị ảnh hưởng ghi rõ câu lệnh cũ.
+- Cảnh báo lệch nhóm biến mất khi các dòng chồng nhau hoặc bỏ sót câu: nay báo cả hai.
+- Câu Summary trong nhóm của kho hệ thống (Admin) vẫn chọn từ ngân hàng của nhóm như trước.
+- Nhắc số câu cũ còn trong hướng dẫn, cho chọn bài đọc khi chỉ khác thứ tự đoạn, nói rõ khi quá nhiều định dạng, thêm test cho hai lần tự kiểm.

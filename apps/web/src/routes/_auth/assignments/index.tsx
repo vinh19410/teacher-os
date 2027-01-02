@@ -49,6 +49,7 @@ import {
 import { CreateAssignmentMenu } from "@/components/assignments/create-assignment-menu";
 import { DeleteDraftPromptModal } from "@/components/assignments/delete-draft-prompt-modal";
 import { EditAssignmentDeadlineModal } from "@/components/assignments/edit-assignment-deadline-modal";
+import { MergePromptsModal } from "@/components/assignments/merge-prompts-modal";
 import { missingRequirementsForPrompt } from "@/components/assignments/new-assignment-helpers";
 import {
 	type PreviewTabKey,
@@ -270,6 +271,8 @@ function AssignmentBank({
 			filters.sort !== "new",
 	);
 	const [assignModalPrompt, setAssignModalPrompt] =
+		useState<AssignmentPrompt | null>(null);
+	const [mergeModalPrompt, setMergeModalPrompt] =
 		useState<AssignmentPrompt | null>(null);
 	const [deleteModalPrompt, setDeleteModalPrompt] =
 		useState<AssignmentPrompt | null>(null);
@@ -539,6 +542,17 @@ function AssignmentBank({
 			skill: nextSkill as SkillId,
 			part: nextPart,
 		});
+	}
+
+	/** Mở bài gộp vừa tạo trong panel. Bài gộp có thể sang phần thi khác và là
+	 * bản nháp, nên bộ lọc đang bật có thể đang giấu nó. */
+	function showMergedPrompt(promptId: string) {
+		setSelectedId(promptId);
+		setPreviewTab("prompt");
+		if (query || filters.part !== "all" || filters.status !== "all") {
+			setQuery("");
+			updateUrlFilters({ ...filters, q: "", part: "all", status: "all" });
+		}
 	}
 
 	async function handleDuplicate(prompt: AssignmentPrompt) {
@@ -1364,6 +1378,7 @@ function AssignmentBank({
 								})
 							}
 							onDuplicate={(p) => void handleDuplicate(p)}
+							onMerge={(p) => setMergeModalPrompt(p)}
 							onDeleteDraft={(p) => setDeleteModalPrompt(p)}
 							onEditDeadline={(assignment, className) => {
 								const cls = classes.find((c) => c.id === assignment.classId);
@@ -1408,6 +1423,24 @@ function AssignmentBank({
 					setPreviewTab("history");
 				}}
 			/>
+
+			{mergeModalPrompt && (
+				<MergePromptsModal
+					key={mergeModalPrompt.id}
+					prompt={mergeModalPrompt}
+					prompts={data.assignmentPrompts}
+					classes={classes}
+					classCountOf={(promptId) =>
+						usedClassesByPromptId.get(promptId)?.size ?? 0
+					}
+					currentClassId={hubClassId}
+					onClose={() => setMergeModalPrompt(null)}
+					onMerged={(mergedId) => {
+						setMergeModalPrompt(null);
+						if (mergedId) showMergedPrompt(mergedId);
+					}}
+				/>
+			)}
 
 			{deleteModalPrompt && (
 				<DeleteDraftPromptModal

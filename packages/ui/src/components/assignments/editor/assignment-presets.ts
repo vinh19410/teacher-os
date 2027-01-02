@@ -479,6 +479,33 @@ export function defaultTypeIdOf(skillId: string, partId: string): string {
 export function kindOf(typeId: string): AnswerKind {
 	return KIND[typeId] ?? "text";
 }
+/** Dạng chỉ dùng ngân hàng khi đó là danh sách từ (Word Bank) của chính nó. */
+function isWordBankType(typeId: string): boolean {
+	return typeId === "summary" || typeId === "flow";
+}
+/**
+ * Câu dạng `rowType` có chọn đáp án từ ngân hàng của đề hay không. Ngân hàng
+ * nằm ở cấp đề: khi đề còn có dạng nối (headings, features…) thì ngân hàng là
+ * của dạng đó, và câu Summary trong cùng đề trả lời bằng chữ. Ở kho hệ thống
+ * (`libraryMode`) mỗi nhóm có ngân hàng riêng và câu Summary trong nhóm đó vẫn
+ * chọn từ ngân hàng, dù nhóm có thêm dạng nối.
+ */
+export function rowUsesOptionBank(
+	rowType: string,
+	items: readonly { type?: string | null }[],
+	typeId: string,
+	libraryMode = false,
+): boolean {
+	const isMatching = (type: string) => {
+		const kind = kindOf(type);
+		return kind === "letter" || kind === "roman";
+	};
+	if (isMatching(rowType)) return true;
+	return (
+		isWordBankType(rowType) &&
+		(libraryMode || !items.some((item) => isMatching(item.type ?? typeId)))
+	);
+}
 export function qStartOf(skillId: string, partId: string): number {
 	return partOf(skillId, partId).qStart ?? 1;
 }

@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: "Trình soạn và màn làm bài"
-status: pending
+status: completed
 priority: P1
 dependencies: []
 ---

@@ -179,18 +179,50 @@ export function splitIntroBlocks(text: string): string[] {
 		.filter(Boolean);
 }
 
+/** Ký tự không hiển thị, không bị `trimStart` bỏ như khoảng trắng. */
+const MARKER_GUARD = "\u200B";
+
+/**
+ * Chuẩn bị hướng dẫn HTML để đặt dưới một dòng "Questions X–Y" mới: bỏ khối chỉ
+ * có marker cũ, còn câu văn mở đầu giống marker ("Câu 3 và 4 chọn…") giữ nguyên
+ * chữ và được đánh dấu để `splitQuizIntro` không mở thêm nhóm.
+ */
+export function guardIntroMarkers(html: string): string {
+	const blocks = splitHtmlBlocks(html).flatMap(splitParagraphBlocks);
+	if (!blocks.some((block) => markerAt(block) !== null)) return html;
+	return blocks
+		.filter(
+			(block) =>
+				markerAt(block) === null || leadingText(stripMarker(block)) !== "",
+		)
+		.map((block) =>
+			markerAt(block) === null
+				? block
+				: block.replace(/^(?:\s*<[^>]+>)*/, `$&${MARKER_GUARD}`),
+		)
+		.join("");
+}
+
+/** Plain legacy (không tag) tách theo dòng; HTML tách theo block top-level. */
+function introBlocks(intro: string): string[] {
+	return TAG_RE.test(intro)
+		? splitHtmlBlocks(intro).flatMap(splitParagraphBlocks)
+		: intro.split("\n");
+}
+
+/** Số dòng "Questions X–Y" trong hướng dẫn, kể cả khi chúng không tách được. */
+export function countIntroMarkers(intro: string): number {
+	return introBlocks(intro).filter((block) => markerAt(block) !== null).length;
+}
+
 export function splitQuizIntro(
 	intro: string,
 	questionCount: number,
 ): QuizIntroSplit | null {
 	if (questionCount <= 0 || intro.trim() === "") return null;
 
-	// Plain legacy (không tag) tách theo dòng; HTML tách theo block top-level.
-	const isHtml = TAG_RE.test(intro);
-	const joiner = isHtml ? "" : "\n";
-	const blocks = isHtml
-		? splitHtmlBlocks(intro).flatMap(splitParagraphBlocks)
-		: intro.split("\n");
+	const joiner = TAG_RE.test(intro) ? "" : "\n";
+	const blocks = introBlocks(intro);
 
 	// Gom block: trước marker đầu tiên là preamble, marker mở section mới.
 	const preambleBlocks: string[] = [];

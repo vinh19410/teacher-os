@@ -3270,3 +3270,45 @@ describe("quiz-instruction helper suite", () => {
 		});
 	});
 });
+
+describe("scopeFlattenedOptionBank với câu lệnh Summary tiếng Việt", () => {
+	const headings = ["Một", "Hai", "Ba", "Bốn"];
+	const scope = (summaryInstruction: string) =>
+		scopeFlattenedOptionBank(
+			[
+				{
+					id: "p1",
+					label: "Questions 1–3",
+					qStart: 1,
+					typeId: "headings",
+					questions: [],
+				},
+				{
+					id: "p2",
+					label: "Questions 4–6",
+					qStart: 4,
+					typeId: "summary",
+					questions: [],
+				},
+			],
+			headings,
+			new Map([
+				["p1", "Choose the correct heading."],
+				["p2", summaryInstruction],
+			]),
+			{ skill: "reading", introPreamble: "" },
+		);
+
+	it("giữ danh sách tiêu đề trong nhóm headings khi Summary lấy từ trong bài đọc", () => {
+		const result = scope(
+			"<p>Hoàn thành tóm tắt. KHÔNG QUÁ BA TỪ · lấy từ bài đọc</p>",
+		);
+		expect(result.isBankScoped).toBe(true);
+		expect(result.partitioned?.get("p1")).toEqual(headings);
+		expect(result.partitioned?.get("p2")).toEqual([]);
+	});
+
+	it("vẫn giữ danh sách ở đầu bài khi Summary không nói rõ nguồn từ", () => {
+		expect(scope("<p>Hoàn thành tóm tắt.</p>").partitioned).toBeNull();
+	});
+});

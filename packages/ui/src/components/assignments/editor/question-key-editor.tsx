@@ -15,6 +15,7 @@ import {
 	parseTableStem,
 	TABLECOMP_TYPE,
 } from "@teacher-os/ui/lib/cloze";
+import { introRangeIssue } from "@teacher-os/ui/lib/intro-range-issue";
 import { resolveAssignmentImageSrc } from "@teacher-os/ui/lib/study-pack-images";
 import { cn } from "@teacher-os/ui/lib/utils";
 import { useEffect, useRef, useState } from "react";
@@ -256,6 +257,7 @@ export function QuestionKeyEditor({
 			items,
 			optionBank,
 			maxBank,
+			libraryMode: isLibraryMode,
 		});
 		onItemsChange(outcome.items);
 		if (outcome.errors.length > 0) {
@@ -273,6 +275,7 @@ export function QuestionKeyEditor({
 		setPasteOpen(false);
 		setPasteOutcome(null);
 	};
+	const rangeIssue = introRangeIssue(intro, items, typeId);
 	const requirePin = isImage && status === "ready" && !isLibraryMode;
 	return (
 		<div className="flex flex-col gap-4 rounded-md rounded-md bg-muted p-4">
@@ -379,6 +382,15 @@ export function QuestionKeyEditor({
 								onApply={onItemsChange}
 							/>
 						)}
+						{rangeIssue && (
+							<p
+								role="status"
+								data-intro-range-issue
+								className="text-warn text-xs"
+							>
+								{rangeIssue}
+							</p>
+						)}
 						{showErrors && questionsError && (
 							<p role="alert" className="text-destructive text-xs">
 								{questionsError}
@@ -397,6 +409,7 @@ export function QuestionKeyEditor({
 										? "Ngân hàng từ (Word Bank)"
 										: undefined
 								}
+								libraryMode={isLibraryMode}
 								onBankChange={onBankChange}
 								onItemsChange={onItemsChange}
 							/>

@@ -257,3 +257,37 @@ describe("OptionBankEditor render", () => {
 		expect(removed.items.map((item) => item.answer)).toEqual(["A", "", ""]);
 	});
 });
+
+describe("removeBankRow — prompts that mix question types", () => {
+	it("keeps the answers of rows that do not read from the bank", () => {
+		const mixed: QuestionItem[] = [
+			{ stem: "P1", answer: "C", opts: null, alts: "", type: "features" },
+			{
+				stem: "M1",
+				answer: "C",
+				opts: ["a", "b", "c", "d"],
+				alts: "",
+				type: "mcq",
+			},
+			{ stem: "S ____", answer: "C", opts: null, alts: "", type: "summary" },
+		];
+		const result = removeBankRow(["Một", "Hai", "Ba"], mixed, "features", 1);
+		expect(result.items.map((item) => item.answer)).toEqual(["", "C", "C"]);
+		// Nhóm ở kho hệ thống: câu Summary chọn từ chính ngân hàng này.
+		expect(
+			removeBankRow(["Một", "Hai", "Ba"], mixed, "features", 1, true).items.map(
+				(item) => item.answer,
+			),
+		).toEqual(["", "C", ""]);
+	});
+
+	it("still resets summary rows when the bank is their word bank", () => {
+		const result = removeBankRow(
+			["wood", "stone"],
+			[{ stem: "S ____", answer: "B", opts: null, alts: "", type: "summary" }],
+			"summary",
+			0,
+		);
+		expect(result.items[0]?.answer).toBe("");
+	});
+});

@@ -1,7 +1,7 @@
 ---
 phase: 3
 title: "Hộp thoại, E2E và tài liệu"
-status: pending
+status: completed
 priority: P1
 dependencies: [1, 2]
 ---

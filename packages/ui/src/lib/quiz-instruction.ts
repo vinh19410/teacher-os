@@ -1960,13 +1960,17 @@ function hasWordBankDirective(
 	effInstr: string,
 ): boolean {
 	if (!plain) return false;
-	if (/\bfrom\s+the\s+passage\b/i.test(plain)) return false;
+	if (FROM_PASSAGE_RE.test(plain)) return false;
 	return (
 		WORD_BANK_DIRECTIVE_RE.test(plain) ||
 		CASE_SENSITIVE_LETTER_BANK_RANGE_RE.test(plain) ||
 		extractExpectedBankCount(typeId, effInstr) !== null
 	);
 }
+
+/** Câu lệnh chuẩn của ứng dụng cho dạng điền từ: "… lấy từ bài đọc". */
+const FROM_PASSAGE_RE =
+	/\bfrom\s+the\s+passage\b|từ\s+(?:trong\s+)?bài\s+đọc/iu;
 
 function preambleHasUnconsumedBankSignal(
 	introPreamble: string | undefined,
@@ -2130,7 +2134,7 @@ export function scopeFlattenedOptionBank(
 			const isProvenPassageOnly =
 				!isWordBank &&
 				(extractWordLimit(opt.effInstr) !== null ||
-					/\bfrom\s+the\s+passage\b/i.test(opt.plain));
+					FROM_PASSAGE_RE.test(opt.plain));
 			if (!isProvenPassageOnly) {
 				return { partitioned: null, isBankScoped: false };
 			}

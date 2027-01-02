@@ -30,6 +30,7 @@ import {
 	partOf,
 	type QuestionItem,
 	qStartOf,
+	rowUsesOptionBank,
 } from "./assignment-presets";
 import { CardControls } from "./card-controls";
 import { questionSummary } from "./question-summary";
@@ -280,14 +281,13 @@ export function AnswerKeyGrid({
 	const rowTypeOf = (item: QuestionItem) => item.type ?? typeId;
 	const effectiveKind = (item: QuestionItem): AnswerKind => {
 		const rowType = rowTypeOf(item);
-		if (
-			(rowType === "summary" || rowType === "flow") &&
+		const kind = kindOf(rowType);
+		return kind === "text" &&
 			optionBank &&
-			optionBank.length > 0
-		) {
-			return "letter";
-		}
-		return kindOf(rowType);
+			optionBank.length > 0 &&
+			rowUsesOptionBank(rowType, items, typeId, isLibraryMode)
+			? "letter"
+			: kind;
 	};
 	const rowChoicesOf = (item: QuestionItem): readonly string[] | null => {
 		const rowType = rowTypeOf(item);
@@ -299,10 +299,7 @@ export function AnswerKeyGrid({
 		const bankChips =
 			optionBank &&
 			optionBank.length > 0 &&
-			(kind === "letter" ||
-				kind === "roman" ||
-				rowType === "summary" ||
-				rowType === "flow")
+			rowUsesOptionBank(rowType, items, typeId, isLibraryMode)
 				? extendedAnswerChoices(kind === "roman" ? "roman" : "letter").slice(
 						0,
 						Math.min(optionBank.length, effectiveCap),
@@ -586,7 +583,14 @@ export function AnswerKeyGrid({
 				const forceOpen = collapsible && errorEntries.length > 0;
 				const isOpen = !collapsible || forceOpen || openRow === index;
 				const summary = collapsible
-					? questionSummary(item, typeId, optionBank, maxBank)
+					? questionSummary(
+							item,
+							typeId,
+							rowUsesOptionBank(rowTypeOf(item), items, typeId, isLibraryMode)
+								? optionBank
+								: undefined,
+							maxBank,
+						)
 					: null;
 				const toggleRow = collapsible
 					? () => {

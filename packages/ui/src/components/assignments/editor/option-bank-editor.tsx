@@ -7,6 +7,7 @@ import {
 	kindOf,
 	OPTION_BANK_MAX,
 	type QuestionItem,
+	rowUsesOptionBank,
 } from "./assignment-presets";
 
 /**
@@ -47,13 +48,15 @@ const labelAlphabet = (typeId: string): readonly string[] => {
  * Remove bank row `index` and reset every answer whose label position is at
  * or after the deleted row — positional labels must never silently re-bind
  * to the shifted options (phase-02 FR3, red-team #4). Answers outside the
- * label alphabet (text kinds, corrupted values) are left untouched.
+ * label alphabet (text kinds, corrupted values) are left untouched, and so are
+ * rows whose own type does not read from the bank (an MCQ "C" is not a label).
  */
 export function removeBankRow(
 	bank: string[],
 	items: QuestionItem[],
 	typeId: string,
 	index: number,
+	libraryMode = false,
 ): { bank: string[]; items: QuestionItem[] } {
 	const labels = labelAlphabet(typeId);
 	return {
@@ -61,6 +64,12 @@ export function removeBankRow(
 		items: items.map((item) => {
 			// Trim before matching: a whitespace-padded label (e.g. a restored
 			// corrupted draft "C ") must still reset instead of lingering.
+			if (
+				item.type &&
+				!rowUsesOptionBank(item.type, items, typeId, libraryMode)
+			) {
+				return item;
+			}
 			const labelIndex = labels.indexOf(item.answer.trim() as never);
 			return labelIndex >= index ? { ...item, answer: "" } : item;
 		}),
@@ -75,6 +84,7 @@ export function OptionBankEditor({
 	error,
 	maxBank = OPTION_BANK_MAX,
 	title = "Ngân hàng lựa chọn",
+	libraryMode = false,
 	onBankChange,
 	onItemsChange,
 }: {
@@ -86,6 +96,7 @@ export function OptionBankEditor({
 	error?: string;
 	maxBank?: number;
 	title?: string;
+	libraryMode?: boolean;
 	onBankChange: (bank: string[]) => void;
 	onItemsChange: (items: QuestionItem[]) => void;
 }) {
@@ -133,7 +144,13 @@ export function OptionBankEditor({
 								variant="ghost"
 								aria-label={`Xóa mục ${label}`}
 								onClick={() => {
-									const next = removeBankRow(bank, items, typeId, index);
+									const next = removeBankRow(
+										bank,
+										items,
+										typeId,
+										index,
+										libraryMode,
+									);
 									onBankChange(next.bank);
 									onItemsChange(next.items);
 								}}
