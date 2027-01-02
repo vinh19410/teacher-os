@@ -6653,6 +6653,7 @@ export function kernelRoutes(deps: {
 			type: string;
 			studentName: string;
 			classId: string | null;
+			enrollmentStatus: string | null;
 			className: string | null;
 		}> = [];
 
@@ -6676,6 +6677,7 @@ export function kernelRoutes(deps: {
 				type: invoice.type,
 				studentName: student.name,
 				classId: enrollment.classId,
+				enrollmentStatus: enrollment.status,
 				className: classTable.name,
 			};
 			const rows = classId
@@ -6738,7 +6740,8 @@ export function kernelRoutes(deps: {
 		const coverages = await Promise.all(
 			openInvoices.map((inv) => {
 				const installment = installmentOfInvoiceType(inv.type);
-				return installment && inv.classId
+				// Học viên đã rời lớp vẫn còn nợ nhưng không còn được học các buổi đó.
+				return installment && inv.classId && inv.enrollmentStatus === "active"
 					? loadCoverage(inv.classId, installment)
 					: null;
 			}),

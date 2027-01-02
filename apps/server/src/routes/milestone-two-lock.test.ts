@@ -995,6 +995,19 @@ describe("invoice emails", () => {
 		expect(mail?.text).not.toContain("Buổi học");
 	});
 
+	test("do not promise sessions to a student who left the class", async () => {
+		const h = await createHarness();
+		await create(h, { installment: 2, amount: HALF });
+		await h.db
+			.update(schema.enrollment)
+			.set({ status: "removed" })
+			.where(eq(schema.enrollment.id, "enr-1"));
+		await remind(h);
+		const [mail] = await emails(h, "tuition_reminder");
+		expect(mail?.text).toContain("- Nội dung thu: Học phí lần 2");
+		expect(mail?.text).not.toContain("Buổi học");
+	});
+
 	test("do not guess what a free amount pays for", async () => {
 		const h = await createHarness();
 		await create(h, { amount: HALF });
@@ -1005,8 +1018,11 @@ describe("invoice emails", () => {
 		];
 		expect(sent).toHaveLength(2);
 		for (const mail of sent) {
-			expect(mail.text).not.toContain("Nội dung thu");
-			expect(mail.text).not.toContain("Buổi học");
+			for (const body of [mail.html, mail.text]) {
+				expect(body).toMatch(/hóa đơn học phí INV-/i);
+				expect(body).not.toContain("Nội dung thu");
+				expect(body).not.toContain("Buổi học");
+			}
 		}
 	});
 
