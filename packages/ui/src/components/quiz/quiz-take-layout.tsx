@@ -226,6 +226,16 @@ export function QuizTakeLayout({
 				}}
 				onRecordAttempt={onRecordAttempt}
 				shortcutsDisabled={shortcutsDisabled}
+				dictionary={
+					dictionaryEnabled
+						? { lookupWord, resolveAudioUrl: resolveDictionaryAudioUrl }
+						: undefined
+				}
+				headerActions={
+					dictionaryEnabled ? null : (
+						<QuickDictionaryStatusControl policy={dictionaryPolicy} />
+					)
+				}
 				youtubeId={detail.youtubeId}
 				hasAudio={Boolean(detail.hasAudio)}
 				audioSrc={audio.src}

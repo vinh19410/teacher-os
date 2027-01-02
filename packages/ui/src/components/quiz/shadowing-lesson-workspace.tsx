@@ -12,11 +12,28 @@ import {
 import { BackButton } from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/button";
 import { Input } from "@teacher-os/ui/components/input";
+import {
+	type QuickDictionaryCloseReason,
+	type QuickDictionaryLookupFn,
+	QuickDictionaryPopover,
+	type QuickDictionaryPopoverRequest,
+} from "@teacher-os/ui/components/quiz/quick-dictionary-popover";
+import { ShadowingIpaToggle } from "@teacher-os/ui/components/quiz/shadowing-ipa-toggle";
+import { ShadowingSentenceList } from "@teacher-os/ui/components/quiz/shadowing-sentence-list";
+import {
+	ShadowingSentenceWords,
+	type ShadowingWordLookup,
+	sentenceIpa,
+} from "@teacher-os/ui/components/quiz/shadowing-sentence-words";
 import { ShadowingSummaryPanel } from "@teacher-os/ui/components/quiz/shadowing-summary-panel";
 import { ShadowingVideoPanel } from "@teacher-os/ui/components/quiz/shadowing-video-panel";
 import { TranscriptBody } from "@teacher-os/ui/components/quiz/transcript-body";
 import { useShadowingSegment } from "@teacher-os/ui/components/quiz/use-shadowing-segment";
 import { useShadowingSpeech } from "@teacher-os/ui/components/quiz/use-shadowing-speech";
+import { useShadowingTranslation } from "@teacher-os/ui/components/quiz/use-shadowing-translation";
+import { useEnglishIpa } from "@teacher-os/ui/hooks/use-english-ipa";
+import { useStoredFlag } from "@teacher-os/ui/hooks/use-stored-flag";
+import { stopAllAppAudio } from "@teacher-os/ui/lib/audio-playback-coordinator";
 import { cn } from "@teacher-os/ui/lib/utils";
 import {
 	AlertTriangle,
@@ -65,6 +82,11 @@ export interface ShadowingLessonWorkspaceProps {
 	/** Bản xem trước: nút ghi âm vẫn hiện như học viên, bấm vào gọi hàm này thay vì mở micro. */
 	onRecordAttempt?: () => void;
 	shortcutsDisabled?: boolean;
+	/** Cho phép bấm vào từ để tra nghĩa; bỏ trống khi từ điển bị khóa. */
+	dictionary?: {
+		lookupWord: QuickDictionaryLookupFn;
+		resolveAudioUrl?: (audioPath: string) => string;
+	};
 	/** Video YouTube gốc của bài; chỉ dùng cho câu có mốc. */
 	youtubeId?: string | null;
 	hasAudio?: boolean;
@@ -273,6 +295,7 @@ export function ShadowingLessonWorkspace({
 	initialView = "practice",
 	onRecordAttempt,
 	shortcutsDisabled = false,
+	dictionary,
 	youtubeId = null,
 	hasAudio = false,
 	audioSrc,
@@ -294,11 +317,24 @@ export function ShadowingLessonWorkspace({
 	const [view, setView] = useState<ShadowingWorkspaceView>(initialView);
 	const [rate, setRate] = useState<number>(1);
 	const [loops, setLoops] = useState<number>(1);
-	const [showTranslation, setShowTranslation] = useState(false);
+	const [translationShown, setTranslationShown] = useShadowingTranslation();
 	const [showTyped, setShowTyped] = useState(false);
 	const [typedInput, setTypedInput] = useState("");
 	const [showLessonAudio, setShowLessonAudio] = useState(false);
 	const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+
+	const [showIpa, setShowIpa] = useStoredFlag("shadowing-ipa-sentence", true);
+	const [showListIpa, setShowListIpa] = useStoredFlag(
+		"shadowing-ipa-list",
+		false,
+	);
+	const ipa = useEnglishIpa(
+		view === "practice" && sentences.length > 0 && (showIpa || showListIpa),
+	);
+	const [wordRequest, setWordRequest] =
+		useState<QuickDictionaryPopoverRequest | null>(null);
+	const [wordPortal, setWordPortal] = useState<HTMLElement | null>(null);
+	const openedWordRef = useRef<ShadowingWordLookup | null>(null);
 
 	const workspaceRef = useRef<HTMLDivElement>(null);
 	const fullAudioRef = useRef<HTMLAudioElement>(null);
@@ -375,6 +411,47 @@ export function ShadowingLessonWorkspace({
 		if (confirmResetOpen || view === "summary") stopSegment();
 	}, [confirmResetOpen, stopSegment, view]);
 
+	const openWord = (lookup: ShadowingWordLookup) => {
+		stopSegment();
+		stopSpeaking();
+		stopAllAppAudio();
+		if (!ipa.lookup) ipa.load();
+		openedWordRef.current = lookup;
+		setWordPortal(
+			workspaceRef.current?.closest<HTMLElement>(
+				'[role="dialog"][aria-modal="true"]',
+			) ?? null,
+		);
+		setWordRequest((prev) => ({
+			word: lookup.word,
+			anchorRect: lookup.button.getBoundingClientRect(),
+			seq: (prev?.seq ?? 0) + 1,
+		}));
+	};
+	const closeWord = useCallback((reason: QuickDictionaryCloseReason) => {
+		setWordRequest(null);
+		if (reason === "outside") return;
+		// Mở bằng chuột thì trả focus về khung bài, để Space vẫn là «Nghe mẫu»
+		// chứ không mở lại từ vừa đóng.
+		const opened = openedWordRef.current;
+		const target =
+			opened?.byKeyboard && opened.button.isConnected
+				? opened.button
+				: workspaceRef.current;
+		target?.focus({ preventScroll: true });
+	}, []);
+	// Bấm vào video không để lại sự kiện nào trên trang: chỉ biết khi video chạy.
+	const originalPlaying = segment.playing;
+	// Bàn phím tới được mọi nút khi popover còn mở, mà không có cú bấm ra ngoài.
+	const leftWords =
+		view !== "practice" || recPhase !== "idle" || confirmResetOpen;
+	useEffect(() => {
+		if (originalPlaying || leftWords) setWordRequest(null);
+	}, [originalPlaying, leftWords]);
+	const openedRaw = openedWordRef.current?.raw;
+	const wordIpa =
+		wordRequest && openedRaw ? ipa.lookup?.(openedRaw) : undefined;
+
 	useEffect(() => {
 		if (micNotice?.openTyped) {
 			setShowTyped(true);
@@ -382,9 +459,9 @@ export function ShadowingLessonWorkspace({
 	}, [micNotice]);
 
 	const resetSentenceUi = useCallback(() => {
+		setWordRequest(null);
 		stopSegment();
 		resetSentenceTransient();
-		setShowTranslation(false);
 		setShowTyped(false);
 		setTypedInput("");
 	}, [resetSentenceTransient, stopSegment]);
@@ -417,6 +494,14 @@ export function ShadowingLessonWorkspace({
 		[currentSentence],
 	);
 
+	const listIpa = useMemo(() => {
+		const lookup = showListIpa ? ipa.lookup : null;
+		if (!lookup) return null;
+		return sentences.map((item) =>
+			sentenceIpa(tokenizeShadowingSentence(item.stem), lookup),
+		);
+	}, [ipa.lookup, sentences, showListIpa]);
+
 	const alignment = useMemo(() => {
 		if (!currentSentence || !currentProgress?.last?.text) return null;
 		const scored = scoreShadowingAttempt(
@@ -435,7 +520,9 @@ export function ShadowingLessonWorkspace({
 		};
 	}, [currentSentence, currentProgress?.last?.text, tokens]);
 
-	const hasTranslation = Boolean(currentSentence?.translation?.trim());
+	const currentTranslation = translationShown
+		? currentSentence?.translation?.trim()
+		: "";
 	const isLastSentence = currentIdx >= sentences.length - 1;
 	const recordingUrl = audioUrls[currentIdx];
 	const completionPercent =
@@ -530,7 +617,7 @@ export function ShadowingLessonWorkspace({
 	};
 
 	useEffect(() => {
-		if (shortcutsDisabled || confirmResetOpen) return;
+		if (shortcutsDisabled || confirmResetOpen || wordRequest) return;
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.metaKey || event.ctrlKey || event.altKey) return;
 			// Bài có thể nằm trong lớp phủ xem trước (cũng là aria-modal): chỉ
@@ -580,6 +667,7 @@ export function ShadowingLessonWorkspace({
 		sentences.length,
 		shortcutsDisabled,
 		view,
+		wordRequest,
 	]);
 
 	if (sentences.length === 0 || !currentSentence) {
@@ -596,17 +684,14 @@ export function ShadowingLessonWorkspace({
 	const hasLessonMedia = Boolean(hasAudio || transcript?.trim());
 
 	return (
+		// biome-ignore lint/a11y/useSemanticElements: khung nhận focus của cả màn luyện, không phải nhóm ô nhập
 		<div
 			ref={workspaceRef}
-			{...(hasTimings
-				? {
-						tabIndex: -1,
-						role: "group",
-						"aria-label": `Luyện shadowing: ${title}`,
-					}
-				: {})}
+			tabIndex={-1}
+			role="group"
+			aria-label={`Luyện shadowing: ${title}`}
 			className={cn(
-				"@container/workspace mx-auto w-full max-w-6xl space-y-5 outline-none",
+				"@container/workspace mx-auto w-full max-w-6xl space-y-5 outline-none focus-visible:shadow-none",
 				className,
 			)}
 		>
@@ -845,7 +930,7 @@ export function ShadowingLessonWorkspace({
 					id="shadowing-panel-practice"
 					role="tabpanel"
 					aria-labelledby="shadowing-tab-practice"
-					className="grid @[760px]/workspace:grid-cols-[minmax(0,1fr)_290px] grid-cols-1 items-start gap-5"
+					className="grid @[760px]/workspace:grid-cols-[minmax(0,1fr)_290px] @[960px]/workspace:grid-cols-[minmax(0,1fr)_360px] grid-cols-1 items-start gap-5"
 				>
 					{/* Practice Stage */}
 					<section className="space-y-5 rounded-xl border border-border bg-card p-5 shadow-sm sm:p-6">
@@ -863,17 +948,11 @@ export function ShadowingLessonWorkspace({
 							</div>
 
 							<div className="flex flex-wrap items-center gap-2">
-								{hasTranslation ? (
-									<Button
-										type="button"
-										variant="outline"
-										size="xs"
-										aria-expanded={showTranslation}
-										onClick={() => setShowTranslation((prev) => !prev)}
-									>
-										Nghĩa tiếng Việt
-									</Button>
-								) : null}
+								<ShadowingIpaToggle
+									label="IPA của câu đang luyện"
+									pressed={showIpa}
+									onChange={setShowIpa}
+								/>
 								<Button
 									type="button"
 									variant="ghost"
@@ -888,45 +967,45 @@ export function ShadowingLessonWorkspace({
 
 						{/* Target Sentence Tokens */}
 						<div className="space-y-2.5">
-							<p
-								lang="en"
-								className="font-medium text-foreground text-xl leading-relaxed tracking-tight sm:text-2xl"
-							>
-								{tokens.map((tok, i) => {
-									const isActiveSpeak =
-										speaking && activeWordIndex === tok.index;
-									const isMatched =
-										!tok.isPunctuationOnly &&
-										alignment?.matchedSet.has(tok.index);
-									const isMissed =
-										!tok.isPunctuationOnly &&
-										alignment !== null &&
-										!alignment.matchedSet.has(tok.index);
-
-									return (
-										<span key={`${currentIdx}-${tok.index}-${tok.raw}`}>
-											{i > 0 ? " " : ""}
-											<span
-												className={cn(
-													"inline-block rounded px-1 py-0.5 transition-colors",
-													tok.isPunctuationOnly && "text-muted-foreground",
-													isMatched &&
-														"bg-verdict-correct-soft text-verdict-correct",
-													isMissed &&
-														"bg-verdict-wrong-soft text-verdict-wrong underline decoration-verdict-wrong/40 underline-offset-4",
-													isActiveSpeak &&
-														"bg-primary/10 text-foreground ring-2 ring-primary/50",
-												)}
+							<ShadowingSentenceWords
+								key={currentIdx}
+								tokens={tokens}
+								activeIndex={speaking ? activeWordIndex : null}
+								matched={alignment?.matchedSet ?? null}
+								showIpa={showIpa}
+								lookupIpa={ipa.lookup}
+								onLookup={dictionary ? openWord : undefined}
+								lookupPaused={recPhase !== "idle"}
+							/>
+							{showIpa || (showListIpa && ipa.failed) ? (
+								<p className="text-muted-foreground text-xs">
+									{ipa.failed ? (
+										<>
+											Chưa tải được phiên âm.{" "}
+											<Button
+												type="button"
+												variant="outline"
+												size="xs"
+												onClick={() => {
+													ipa.load();
+													// Nút này biến mất ngay: giữ focus trong bài.
+													workspaceRef.current?.focus({ preventScroll: true });
+												}}
 											>
-												{tok.raw}
-											</span>
-										</span>
-									);
-								})}
-							</p>
-							{hasTranslation && showTranslation ? (
-								<p className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-muted-foreground text-sm">
-									{currentSentence.translation}
+												Thử lại
+											</Button>
+										</>
+									) : (
+										"Phiên âm giọng Mỹ (CMUdict)"
+									)}
+								</p>
+							) : null}
+							{currentTranslation ? (
+								<p
+									lang="vi"
+									className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-muted-foreground text-sm"
+								>
+									{currentTranslation}
 								</p>
 							) : null}
 						</div>
@@ -1308,73 +1387,34 @@ export function ShadowingLessonWorkspace({
 						</div>
 					</section>
 
-					{/* Right Sticky Sentence List */}
-					<aside
-						aria-label="Danh sách câu shadowing"
-						className="rounded-xl border border-border bg-card p-4 shadow-xs lg:sticky lg:top-20"
-					>
-						<div className="mb-3 flex items-center justify-between gap-2">
-							<h2 className="font-semibold text-foreground text-sm">
-								Danh sách câu
-							</h2>
-							<span className="font-mono text-muted-foreground text-xs tabular-nums">
-								{summary.practicedCount}/{sentences.length}
-							</span>
-						</div>
-						<ol className="max-h-[460px] space-y-1.5 overflow-y-auto pr-1">
-							{sentences.map((item, idx) => {
-								const prog = progressByIndex[idx];
-								const active = idx === currentIdx;
-								const badge =
-									prog?.best !== null && prog?.best !== undefined
-										? `${prog.best}%`
-										: prog?.status === "pass"
-											? "Đạt"
-											: prog?.status === "retry"
-												? "Luyện"
-												: null;
-
-								return (
-									<li key={`${idx}-${item.stem.slice(0, 20)}`}>
-										<button
-											type="button"
-											onClick={() => selectSentence(idx)}
-											aria-current={active ? "step" : undefined}
-											className={cn(
-												"flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
-												active
-													? "border-primary bg-primary/5 font-medium text-foreground"
-													: "border-transparent text-foreground/90 hover:border-border hover:bg-muted/50",
-											)}
-										>
-											<span
-												className={cn(
-													"inline-flex size-5 shrink-0 items-center justify-center rounded font-mono text-[11px] tabular-nums",
-													prog?.status === "pass"
-														? "bg-verdict-correct-soft text-verdict-correct"
-														: prog?.status === "retry"
-															? "bg-warn-soft text-foreground"
-															: "bg-muted text-muted-foreground",
-												)}
-											>
-												{String(idx + 1).padStart(2, "0")}
-											</span>
-											<span lang="en" className="min-w-0 flex-1 truncate">
-												{item.stem}
-											</span>
-											{badge ? (
-												<span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-													{badge}
-												</span>
-											) : null}
-										</button>
-									</li>
-								);
-							})}
-						</ol>
-					</aside>
+					<ShadowingSentenceList
+						sentences={sentences}
+						progressByIndex={progressByIndex}
+						practicedCount={summary.practicedCount}
+						activeIndex={currentIdx}
+						onSelect={selectSentence}
+						translationShown={translationShown}
+						onTranslationShownChange={setTranslationShown}
+						ipaShown={showListIpa}
+						onIpaShownChange={setShowListIpa}
+						ipaLines={listIpa}
+					/>
 				</div>
 			)}
+
+			{dictionary ? (
+				<QuickDictionaryPopover
+					request={wordRequest}
+					onClose={closeWord}
+					phonetic={
+						wordIpa?.map((reading) => `/${reading}/`).join(", ") ?? null
+					}
+					autoFocus
+					lookupWord={dictionary.lookupWord}
+					resolveAudioUrl={dictionary.resolveAudioUrl}
+					portalContainer={wordPortal}
+				/>
+			) : null}
 
 			<ResetConfirmDialog
 				open={confirmResetOpen}

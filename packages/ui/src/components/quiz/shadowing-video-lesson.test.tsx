@@ -136,6 +136,30 @@ describe("shadowing lesson with the original video", () => {
 		expect(sent("pauseVideo")).toHaveLength(1);
 	});
 
+	it("pauses the video for a word lookup, and closes the lookup when the video plays again", async () => {
+		renderLesson({
+			dictionary: { lookupWord: () => new Promise(() => {}) },
+		});
+		connectPlayer();
+		fireEvent.click(sentenceInList("What a cool witch."));
+		fromPlayer("onStateChange", 1);
+		const word = screen.getByRole("button", { name: "cool" });
+		fireEvent.click(word, { detail: 1 });
+		expect(sent("pauseVideo")).toHaveLength(1);
+		expect(screen.getByTestId("quick-dictionary-popover")).toBeTruthy();
+		fromPlayer("onStateChange", 2);
+		expect(screen.getByTestId("quick-dictionary-popover")).toBeTruthy();
+
+		// Người học bấm nút phát của YouTube: trang chỉ biết qua trạng thái video.
+		await act(async () => {
+			frame().focus();
+			window.dispatchEvent(new Event("blur"));
+			vi.advanceTimersByTime(10);
+		});
+		fromPlayer("onStateChange", 1);
+		expect(screen.queryByTestId("quick-dictionary-popover")).toBeNull();
+	});
+
 	it("reads a sentence without marks with the machine voice, and only when asked", () => {
 		renderLesson();
 		connectPlayer();

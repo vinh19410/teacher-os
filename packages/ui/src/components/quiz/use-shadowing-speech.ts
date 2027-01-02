@@ -73,7 +73,7 @@ function hasSpeechSynthesisSupport(): boolean {
 function pickEnglishVoice(): SpeechSynthesisVoice | null {
 	if (!hasSpeechSynthesisSupport()) return null;
 	const voices = window.speechSynthesis.getVoices?.() ?? [];
-	return selectBestSpeechVoice(voices, "en-GB");
+	return selectBestSpeechVoice(voices, "en-US");
 }
 
 function wordIndexAtCharOffset(
@@ -489,7 +489,7 @@ export function useShadowingSpeech({
 				utteranceRef.current = utterance;
 				const latestVoice = voiceRef.current ?? pickEnglishVoice();
 				voiceRef.current = latestVoice;
-				utterance.lang = latestVoice?.lang || "en-GB";
+				utterance.lang = latestVoice?.lang || "en-US";
 				if (latestVoice) utterance.voice = latestVoice;
 				utterance.rate = safeRate;
 
@@ -677,7 +677,7 @@ export function useShadowingSpeech({
 			if (SR) {
 				try {
 					const recog = new SR();
-					recog.lang = "en-GB";
+					recog.lang = "en-US";
 					recog.interimResults = true;
 					recog.continuous = false;
 					recog.maxAlternatives = 3;

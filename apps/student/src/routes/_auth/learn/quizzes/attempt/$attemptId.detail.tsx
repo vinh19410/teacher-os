@@ -310,6 +310,10 @@ function ShadowingDetailBody({
 						setRehearsalProgress((prev) => ({ ...prev, [index]: next }))
 					}
 					onResetProgress={() => setRehearsalProgress({})}
+					dictionary={{
+						lookupWord: lookupStudentDictionary,
+						resolveAudioUrl: resolveStudentDictionaryAudioUrl,
+					}}
 					youtubeId={quizData.youtubeId}
 					hasAudio={Boolean(attempt.hasAudio || quizData.hasAudio)}
 					audioSrc={audioSrc}

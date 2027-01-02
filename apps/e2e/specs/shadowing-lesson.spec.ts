@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import {
 	orgIdForTeacherEmail,
@@ -40,6 +40,35 @@ const SHADOWING_QUESTIONS = [
 		translation: "Nếu bạn đi xuống lối kia — có một ngôi làng đó!",
 	},
 ];
+
+/** Bài dài nhất đang dùng thật (hiện là 40 câu, câu dài tới 111 ký tự). */
+const LONG_LESSON = (() => {
+	let longest: Record<string, unknown>[] = [];
+	const visit = (node: unknown): void => {
+		if (typeof node !== "object" || node === null) return;
+		const { questions } = node as Record<string, unknown>;
+		if (
+			Array.isArray(questions) &&
+			questions[0]?.type === "shadowing" &&
+			questions.length > longest.length
+		) {
+			longest = questions;
+		}
+		for (const child of Object.values(node)) visit(child);
+	};
+	visit(
+		JSON.parse(
+			readFileSync(
+				new URL(
+					"../../../packages/db/seed-data/study-packs/first-step-gt2.json",
+					import.meta.url,
+				),
+				"utf8",
+			),
+		),
+	);
+	return longest;
+})();
 
 /** Đăng ký và xác minh học viên qua luồng thật, rồi đứng ở trang chủ học viên. */
 async function openStudentPortal(
@@ -133,6 +162,76 @@ async function assertNoOverflow(
 	expect(overflow, `horizontal overflow at ${width}x${height}`).toBe(false);
 }
 
+/** Vị trí câu đang luyện, danh sách và thẻ luyện trên màn hình. */
+async function listGeometry(page: Page) {
+	return page.evaluate(() => {
+		const list = document.querySelector(
+			"aside[aria-label='Danh sách câu shadowing'] ol",
+		) as HTMLElement;
+		const row = list.querySelector("[aria-current='step']") as HTMLElement;
+		const panel = document.querySelector(
+			"#shadowing-panel-practice",
+		) as HTMLElement;
+		const box = list.getBoundingClientRect();
+		const current = row.getBoundingClientRect();
+		return {
+			panelTop: panel.getBoundingClientRect().top,
+			panelHeight: panel.getBoundingClientRect().height,
+			listTop: box.top,
+			listScroll: list.scrollTop,
+			inList: current.top >= box.top - 1 && current.bottom <= box.bottom + 1,
+			onScreen: current.top >= -1 && current.bottom <= window.innerHeight + 1,
+			uncovered: row.contains(
+				document.elementFromPoint(
+					current.left + current.width / 2,
+					current.top + 4,
+				),
+			),
+			startsAtListTop: Math.abs(current.top - box.top) <= 1,
+		};
+	});
+}
+
+/** Chờ trang và danh sách đứng yên, để đo chỗ dừng chứ không đo giữa chừng. */
+async function settled(page: Page): Promise<void> {
+	await page.evaluate(
+		() =>
+			new Promise<void>((done) => {
+				const list = document.querySelector(
+					"aside[aria-label='Danh sách câu shadowing'] ol",
+				) as HTMLElement;
+				let last = "";
+				let still = 0;
+				const tick = () => {
+					const now = `${window.scrollY} ${list.scrollTop} ${list.getBoundingClientRect().top}`;
+					still = now === last ? still + 1 : 0;
+					last = now;
+					if (still >= 12) done();
+					else requestAnimationFrame(tick);
+				};
+				tick();
+			}),
+	);
+}
+
+/** Khoảng trắng giữa câu cuối và mép dưới danh sách, khi đã cuộn tới câu cuối. */
+async function blankUnderLastSentence(page: Page): Promise<number> {
+	return page.evaluate(() => {
+		const list = document.querySelector(
+			"aside[aria-label='Danh sách câu shadowing'] ol",
+		) as HTMLElement;
+		const last = list.lastElementChild as HTMLElement;
+		return (
+			list.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom
+		);
+	});
+}
+
+const translationToggle = (page: Page) =>
+	page.getByRole("button", { name: "Bản dịch", exact: true });
+const sentenceList = (page: Page) =>
+	page.getByRole("complementary", { name: "Danh sách câu shadowing" });
+
 async function capturePot(page: Page, filename: string): Promise<void> {
 	if (!CAPTURE_POT_DIR) return;
 	mkdirSync(CAPTURE_POT_DIR, { recursive: true });
@@ -202,6 +301,28 @@ test.describe("Shadowing practice UI (#1091)", () => {
 			await expect(
 				teacherPage.getByTestId("shadowing-sentence-pos"),
 			).toContainText("Câu 01/");
+			await expect(
+				sentenceList(teacherPage).getByText(
+					"Xin lỗi, làm phiền chút. Bạn có nói tiếng Anh không?",
+				),
+			).toBeVisible();
+			await expect(translationToggle(teacherPage)).toHaveAttribute(
+				"aria-pressed",
+				"true",
+			);
+			await teacherPage.setViewportSize({ width: 1440, height: 900 });
+			await capturePot(teacherPage, "1436-teacher-preview-1440.png");
+			await teacherPage
+				.getByRole("button", { name: "Excuse", exact: true })
+				.click();
+			const previewLookup = teacherPage.getByLabel("Từ điển nhanh: excuse");
+			await expect(previewLookup).toContainText("/ɪkˈskjuːz/");
+			await expect(previewLookup).toContainText("Bản xem trước không tra từ.");
+			await expect(
+				previewLookup.getByRole("button", { name: "Thử lại" }),
+			).toHaveCount(0);
+			await teacherPage.keyboard.press("Escape");
+			await expect(previewLookup).toBeHidden();
 			await teacherPage
 				.getByRole("button", { name: /Bắt đầu ghi âm/i })
 				.click();
@@ -249,11 +370,15 @@ test.describe("Shadowing practice UI (#1091)", () => {
 			);
 			await expect(page.getByText("Nhấn để nói theo câu mẫu")).toBeVisible();
 
-			// Toggle translation & check sentence 1 via typed fallback
-			await page.getByRole("button", { name: /Nghĩa tiếng Việt/i }).click();
-			await expect(
-				page.getByText("Xin lỗi, làm phiền chút. Bạn có nói tiếng Anh không?"),
-			).toBeVisible();
+			// Every translation is there without opening a sentence; one press hides all
+			for (const { stem, translation } of SHADOWING_QUESTIONS) {
+				await expect(sentenceList(page).getByText(stem)).toBeVisible();
+				await expect(sentenceList(page).getByText(translation)).toBeVisible();
+			}
+			await translationToggle(page).click();
+			for (const { translation } of SHADOWING_QUESTIONS) {
+				await expect(page.getByText(translation)).toHaveCount(0);
+			}
 
 			await page.getByRole("button", { name: /Gõ câu để kiểm tra/i }).click();
 			await page
@@ -303,6 +428,16 @@ test.describe("Shadowing practice UI (#1091)", () => {
 			await expect(page.getByTestId("shadowing-score")).toHaveText("100%");
 			await expect(page.getByText(/2\/3 câu đã luyện/i)).toBeVisible();
 
+			// The hidden translations stay hidden after the reload
+			await expect(translationToggle(page)).toHaveAttribute(
+				"aria-pressed",
+				"false",
+			);
+			await expect(
+				page.getByText("Xin lỗi, làm phiền chút. Bạn có nói tiếng Anh không?"),
+			).toHaveCount(0);
+			await translationToggle(page).click();
+
 			// Submit with 1 remaining todo sentence -> guard copy for shadowing
 			await page.getByRole("button", { name: "Nộp bài" }).click();
 			const guard = page.getByRole("alertdialog", {
@@ -329,6 +464,11 @@ test.describe("Shadowing practice UI (#1091)", () => {
 			);
 			await expect(page.getByText("Nhấn để nói theo câu mẫu")).toBeVisible();
 			await expect(page.getByTestId("shadowing-score")).toHaveText("100%");
+			for (const { stem, translation } of SHADOWING_QUESTIONS) {
+				await expect(sentenceList(page).getByText(stem)).toBeVisible();
+				await expect(sentenceList(page).getByText(translation)).toBeVisible();
+			}
+			await capturePot(page, "1436-review-1440.png");
 			expect(fixture.assignmentIds.length).toBe(1);
 		} finally {
 			await studentContext.close();
@@ -433,6 +573,440 @@ test.describe("Shadowing practice UI (#1091)", () => {
 				.getByRole("button", { name: "Nộp bài" })
 				.click();
 			await expect(page.getByTestId("shadowing-summary-panel")).toBeVisible();
+		} finally {
+			await studentContext.close();
+		}
+	});
+
+	test("keeps the current sentence of the longest lesson in sight without moving the page", async ({
+		browser,
+	}) => {
+		test.setTimeout(180_000);
+		const total = LONG_LESSON.length;
+		expect(total).toBeGreaterThanOrEqual(30);
+		const studentEmail = `shadow.long.${runToken}@test.local`;
+		const videoTitle = `E2E Shadowing dài có video ${runToken}`;
+		const plainTitle = `E2E Shadowing dài không video ${runToken}`;
+
+		const teacherContext = await browser.newContext({ baseURL: WEB_ORIGIN });
+		try {
+			const teacherEmail = await signUpViaApi(await teacherContext.newPage(), {
+				name: "Cô Shadowing Dài",
+			});
+			const prompt = {
+				skill: "listening",
+				part: "s1",
+				type: "shadowing",
+				note: "",
+				passage: "",
+			};
+			await seedQuizFixture({
+				orgId: await orgIdForTeacherEmail(teacherEmail),
+				orgName: "unused",
+				className: `Lớp Shadowing dài ${runToken}`,
+				studentName: "Học Viên Shadowing",
+				studentEmail,
+				prompts: [
+					{
+						...prompt,
+						title: videoTitle,
+						youtubeId: VIDEO_ID,
+						questions: LONG_LESSON as never,
+					},
+					{
+						...prompt,
+						title: plainTitle,
+						questions: LONG_LESSON.map(
+							({ startMs: _start, endMs: _end, ...question }) => question,
+						) as never,
+					},
+				],
+			});
+		} finally {
+			await teacherContext.close();
+		}
+
+		const studentContext = await browser.newContext({ baseURL: LMS_ORIGIN });
+		const page = await studentContext.newPage();
+		page.on("dialog", (d) => void d.accept());
+		await fakeYoutube(page);
+		const openLesson = async (title: string) => {
+			await page.getByRole("link", { name: `Làm bài: ${title}` }).click();
+			await page
+				.getByRole("alertdialog", { name: "Bắt đầu làm bài" })
+				.getByRole("button", { name: "Bắt đầu" })
+				.click();
+			await expect(page.getByTestId("shadowing-sentence-pos")).toHaveText(
+				`Câu 01/${total}`,
+			);
+		};
+
+		try {
+			await openStudentPortal(page, studentEmail);
+			await page.setViewportSize({ width: 1440, height: 900 });
+			await openLesson(videoTitle);
+
+			// The video sits above the list, so "inside the list" is not enough
+			for (let index = 2; index <= total; index += 1) {
+				await page.keyboard.press("ArrowRight");
+				await expect(page.getByTestId("shadowing-sentence-pos")).toHaveText(
+					`Câu ${String(index).padStart(2, "0")}/${total}`,
+				);
+				await expect
+					.poll(() => listGeometry(page), { message: `sentence ${index}` })
+					.toMatchObject({ inList: true, onScreen: true });
+			}
+
+			// On a short laptop screen less than one long sentence of the list may
+			// show; the current one then starts where the list starts.
+			await page.setViewportSize({ width: 1280, height: 720 });
+			for (let index = total - 1; index >= total - 14; index -= 1) {
+				await page.keyboard.press("ArrowLeft");
+				await expect(page.getByTestId("shadowing-sentence-pos")).toHaveText(
+					`Câu ${index}/${total}`,
+				);
+				await expect
+					.poll(
+						async () => {
+							const at = await listGeometry(page);
+							return at.onScreen || at.startsAtListTop;
+						},
+						{ message: `sentence ${index} at 1280x720` },
+					)
+					.toBe(true);
+			}
+
+			// In one column the video stays pinned while the page scrolls. In half a
+			// laptop screen (720x800) it covers the start of the list.
+			for (const [width, height] of [
+				[720, 800],
+				[768, 1024],
+				[375, 667],
+			] as const) {
+				await page.setViewportSize({ width, height });
+				await page.evaluate(() =>
+					window.scrollTo(0, document.documentElement.scrollHeight),
+				);
+				for (let step = 0; step < 6; step += 1) {
+					await page.keyboard.press("ArrowLeft");
+					await expect
+						.poll(() => listGeometry(page), {
+							message: `step ${step} at ${width}x${height}`,
+						})
+						.toMatchObject({ inList: true, onScreen: true, uncovered: true });
+				}
+			}
+
+			// With the practice card partly scrolled off, a longer or shorter sentence
+			// resizes the card above the list and the browser shifts the page. The
+			// part of the list on screen varies, so sentences also land on its edge.
+			await page.setViewportSize({ width: 375, height: 812 });
+			const position = page.getByTestId("shadowing-sentence-pos");
+			const hidden: string[] = [];
+			const cardHeights = new Set<number>();
+			for (
+				let strip = 180;
+				(await position.textContent()) !== `Câu ${total}/${total}`;
+				strip = strip > 280 ? 180 : strip + 17
+			) {
+				await page.evaluate((height) => {
+					const list = document.querySelector(
+						"aside[aria-label='Danh sách câu shadowing'] ol",
+					) as HTMLElement;
+					window.scrollBy(
+						0,
+						list.getBoundingClientRect().top - (window.innerHeight - height),
+					);
+				}, strip);
+				await settled(page);
+				await page.keyboard.press("ArrowRight");
+				await settled(page);
+				const at = await listGeometry(page);
+				cardHeights.add(Math.round(at.panelHeight));
+				if (!at.inList || !at.onScreen || !at.uncovered) {
+					hidden.push(`${await position.textContent()} ${JSON.stringify(at)}`);
+				}
+			}
+			expect(hidden).toEqual([]);
+			expect(cardHeights.size).toBeGreaterThan(1);
+
+			// The room that lifted the last sentence goes once the list is in full view
+			await page.evaluate(() =>
+				window.scrollTo(0, document.documentElement.scrollHeight),
+			);
+			await settled(page);
+			expect(await blankUnderLastSentence(page)).toBeLessThanOrEqual(2);
+
+			const themeSwitch = page.getByRole("switch", { name: "Giao diện tối" });
+			for (const theme of ["light", "dark"]) {
+				if (theme === "dark") await themeSwitch.click();
+				for (const [width, height] of [
+					[1440, 900],
+					[768, 1024],
+					[375, 812],
+					[812, 375],
+				] as const) {
+					await assertNoOverflow(page, width, height);
+					if (width < 1000) {
+						await sentenceList(page).evaluate((node) =>
+							node.scrollIntoView({ block: "end" }),
+						);
+					}
+					await expect
+						.poll(async () => (await listGeometry(page)).inList)
+						.toBe(true);
+					await capturePot(page, `1436-student-${width}-${theme}.png`);
+				}
+			}
+			await themeSwitch.click();
+
+			await page.goto(`${STUDENT_BASE_URL}/`);
+			await page.setViewportSize({ width: 375, height: 812 });
+			await openLesson(plainTitle);
+
+			// On a phone the list is below the practice card: following a sentence
+			// there must not drag the page away from the card.
+			await page
+				.locator("#shadowing-panel-practice")
+				.evaluate((node) => node.scrollIntoView({ block: "start" }));
+			await page.evaluate(() => window.scrollBy(0, -80));
+			const before = await listGeometry(page);
+			expect(before.listTop).toBeGreaterThan(600);
+			for (let index = 0; index < 12; index += 1) {
+				await page.keyboard.press("ArrowRight");
+				await expect
+					.poll(async () => (await listGeometry(page)).inList)
+					.toBe(true);
+			}
+			const after = await listGeometry(page);
+			expect(after.listScroll).toBeGreaterThan(200);
+			expect(Math.abs(after.panelTop - before.panelTop)).toBeLessThanOrEqual(1);
+
+			// The button must stay under the finger, also in browsers that do not
+			// anchor the page themselves.
+			for (const anchor of ["auto", "none"]) {
+				await page.evaluate((value) => {
+					document.documentElement.style.setProperty("overflow-anchor", value);
+				}, anchor);
+				await translationToggle(page).evaluate((node) =>
+					node.scrollIntoView({ block: "center" }),
+				);
+				for (const pressed of ["false", "true"]) {
+					const top = (await translationToggle(page).boundingBox())?.y ?? 0;
+					await translationToggle(page).click();
+					await expect(translationToggle(page)).toHaveAttribute(
+						"aria-pressed",
+						pressed,
+					);
+					await expect
+						.poll(
+							async () =>
+								Math.abs(
+									((await translationToggle(page).boundingBox())?.y ?? 0) - top,
+								),
+							{ message: `overflow-anchor ${anchor}, pressed ${pressed}` },
+						)
+						.toBeLessThanOrEqual(1);
+					expect((await listGeometry(page)).inList).toBe(true);
+				}
+			}
+
+			// On a desktop the whole list shows without scrolling the page
+			await page.setViewportSize({ width: 1440, height: 900 });
+			const rows = sentenceList(page).getByRole("listitem");
+			await rows.first().getByRole("button").click();
+			await page.evaluate(() => window.scrollTo(0, 0));
+			await rows
+				.last()
+				.getByRole("button")
+				.evaluate((node: HTMLElement) => node.click());
+			await settled(page);
+			expect(await listGeometry(page)).toMatchObject({
+				inList: true,
+				onScreen: true,
+			});
+			expect(await blankUnderLastSentence(page)).toBeLessThanOrEqual(2);
+		} finally {
+			await studentContext.close();
+		}
+	});
+
+	test("shows IPA under each word and looks words up by mouse and keyboard", async ({
+		browser,
+	}) => {
+		test.setTimeout(120_000);
+		const studentEmail = `shadow.ipa.${runToken}@test.local`;
+		const title = `E2E Shadowing IPA ${runToken}`;
+
+		const teacherContext = await browser.newContext({ baseURL: WEB_ORIGIN });
+		try {
+			const teacherEmail = await signUpViaApi(await teacherContext.newPage(), {
+				name: "Cô Shadowing IPA",
+			});
+			await seedQuizFixture({
+				orgId: await orgIdForTeacherEmail(teacherEmail),
+				orgName: "unused",
+				className: `Lớp Shadowing IPA ${runToken}`,
+				studentName: "Học Viên Shadowing",
+				studentEmail,
+				prompts: [
+					{
+						title,
+						skill: "listening",
+						part: "s1",
+						type: "shadowing",
+						note: "",
+						passage: "",
+						youtubeId: VIDEO_ID,
+						questions: [
+							{
+								stem: "Hi! I'm Kiki, my name's Kiki — I don't read 1900s signs, and there's a wonderful village down that way!",
+								opts: null,
+								answer: "PASS",
+								alts: "",
+								type: "shadowing",
+								startMs: 2_000,
+								endMs: 9_000,
+								translation:
+									"Chào bạn! Mình là Kiki, mình không đọc biển báo cổ, và dưới kia có một ngôi làng tuyệt vời!",
+							},
+							{
+								stem: "We're having the best problems.",
+								opts: null,
+								answer: "PASS",
+								alts: "",
+								type: "shadowing",
+								startMs: 9_000,
+								endMs: 10_200,
+								translation: "Chúng ta đang có những vấn đề hay nhất.",
+							},
+						],
+					},
+				],
+			});
+		} finally {
+			await teacherContext.close();
+		}
+
+		const studentContext = await browser.newContext({ baseURL: LMS_ORIGIN });
+		const page = await studentContext.newPage();
+		page.on("dialog", (d) => void d.accept());
+		await fakeYoutube(page);
+		const ipaRequests: string[] = [];
+		page.on("request", (request) => {
+			if (request.url().includes("english-ipa"))
+				ipaRequests.push(request.url());
+		});
+		const word = (name: string) =>
+			page.getByRole("button", { name, exact: true });
+		const lookup = (name: string) => page.getByLabel(`Từ điển nhanh: ${name}`);
+		const ipaOf = (name: string) =>
+			word(name).locator('[data-slot="word-ipa"]');
+
+		try {
+			await openStudentPortal(page, studentEmail);
+			await page.getByRole("link", { name: `Làm bài: ${title}` }).click();
+			expect(ipaRequests).toEqual([]);
+			await page
+				.getByRole("alertdialog", { name: "Bắt đầu làm bài" })
+				.getByRole("button", { name: "Bắt đầu" })
+				.click();
+
+			await expect(ipaOf("I'm").first()).toHaveText("aɪm");
+			await expect(ipaOf("my")).toHaveText("maɪ");
+			await expect(ipaOf("name's")).toHaveText("neɪmz");
+			await expect(ipaOf("don't")).toHaveText("doʊnt");
+			await expect(word("1900s")).toHaveCount(0);
+			expect(ipaRequests).toHaveLength(1);
+
+			// Chuột: video đang phát thì dừng, popover có phiên âm, nghĩa và nút nghe.
+			await page.getByRole("button", { name: "Nghe mẫu" }).click();
+			await expect(
+				page.getByRole("button", { name: "Dừng nghe" }),
+			).toBeVisible();
+			await word("don't").click();
+			await expect(
+				page.getByRole("button", { name: "Nghe mẫu" }),
+			).toBeVisible();
+			await expect(lookup("don't")).toContainText("/doʊnt/");
+			await expect(lookup("don't")).toContainText("(do not) không, đừng");
+			await expect(
+				lookup("don't").getByTestId("dictionary-pronounce-btn"),
+			).toBeVisible();
+
+			// Mở từ này rồi bấm từ khác, rồi bấm một nút khác: cú bấm vẫn có tác dụng.
+			await word("I'm").first().click();
+			await expect(lookup("don't")).toBeHidden();
+			await expect(lookup("i'm")).toContainText("tôi là");
+			await page.mouse.wheel(0, 200);
+			await page.getByRole("button", { name: /Gõ câu để kiểm tra/i }).click();
+			await expect(lookup("i'm")).toBeHidden();
+			await expect(page.getByLabel(/Gõ lại câu bạn vừa nói/i)).toBeVisible();
+			await page.getByRole("button", { name: /Gõ câu để kiểm tra/i }).click();
+
+			// Bàn phím: Enter mở, Esc đóng và trả focus về đúng từ.
+			await word("don't").focus();
+			await page.keyboard.press("Enter");
+			await expect(lookup("don't")).toBeVisible();
+			await page.keyboard.press("ArrowRight");
+			await expect(page.getByTestId("shadowing-sentence-pos")).toHaveText(
+				"Câu 01/02",
+			);
+			await page.keyboard.press("Escape");
+			await expect(word("don't")).toBeFocused();
+
+			await page.getByRole("button", { name: "IPA của danh sách câu" }).click();
+			const themeSwitch = page.getByRole("switch", { name: "Giao diện tối" });
+			for (const theme of ["light", "dark"] as const) {
+				for (const [width, height] of [
+					[1440, 900],
+					[768, 1024],
+					[375, 812],
+				] as const) {
+					await assertNoOverflow(page, width, height);
+					await word("don't").scrollIntoViewIfNeeded();
+					await capturePot(page, `1434-ipa-${width}-${theme}.png`);
+					await word("don't").click();
+					await expect(lookup("don't")).toContainText("(do not)");
+					await capturePot(page, `1434-lookup-${width}-${theme}.png`);
+					await page.keyboard.press("Escape");
+				}
+				await page.setViewportSize({ width: 1440, height: 900 });
+				await themeSwitch.click();
+			}
+
+			// Từ gốc: «problems» không có mục riêng thì hiện nghĩa của «problem».
+			await page.getByRole("button", { name: /Câu sau/i }).click();
+			await word("problems.").click();
+			await expect(lookup("problems")).toContainText("Nghĩa của “problem”");
+			await expect(lookup("problems")).toContainText("vấn đề");
+			await page.keyboard.press("Escape");
+
+			// Hai công tắc giữ nguyên sau khi tải lại trang.
+			await page
+				.getByRole("button", { name: "IPA của câu đang luyện" })
+				.click();
+			await expect(page.locator('[data-slot="word-ipa"]')).toHaveCount(0);
+			await page.reload();
+			await expect(
+				page.getByRole("button", { name: "IPA của câu đang luyện" }),
+			).toHaveAttribute("aria-pressed", "false");
+			await expect(
+				page.getByRole("button", { name: "IPA của danh sách câu" }),
+			).toHaveAttribute("aria-pressed", "true");
+
+			// Màn xem lại cũng tra được từ.
+			await page.getByRole("button", { name: "Nộp bài" }).click();
+			await page
+				.getByRole("alertdialog", { name: "Bạn còn câu chưa luyện" })
+				.getByRole("button", { name: "Nộp bài" })
+				.click();
+			await page
+				.getByRole("link", { name: /Xem chi tiết & luyện lại/i })
+				.click();
+			await word("don't").click();
+			await expect(lookup("don't")).toContainText("/doʊnt/");
+			await expect(lookup("don't")).toContainText("(do not) không, đừng");
 		} finally {
 			await studentContext.close();
 		}

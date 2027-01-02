@@ -917,6 +917,8 @@ describe("apps/lms worker fetch handler", () => {
 				pathname === "/teacher/assets/index-BaWKVRMy.js" ||
 				pathname === "/student/assets/app-AbCd1234.css" ||
 				pathname === "/assets/font-12345678.woff2" ||
+				pathname === "/student/assets/english-ipa-AbCd1234.txt" ||
+				pathname === "/robots.txt" ||
 				pathname === "/teacher/assets/main.js" ||
 				pathname === "/teacher/assets/pdf-worker.mjs" ||
 				pathname === "/theme-init.js"
@@ -996,6 +998,7 @@ describe("apps/lms worker fetch handler", () => {
 			// 4. Unhashed assets (including names with >=8 chars after '-') MUST NOT become immutable or enter edge cache
 			for (const unhashedPath of [
 				"/theme-init.js",
+				"/robots.txt",
 				"/teacher/assets/main.js",
 				"/teacher/assets/pdf-worker.mjs",
 			]) {
@@ -1022,6 +1025,18 @@ describe("apps/lms worker fetch handler", () => {
 			expect(missing.status).toBe(404);
 			expect(missing.headers.get("cache-control")).not.toContain("immutable");
 			expect(mockCache.put).toHaveBeenCalledTimes(1);
+
+			// 6. Hashed data files are as immutable as hashed scripts
+			const dataFile = await handleLmsRequest(
+				new Request(
+					"https://lms.msmy.io.vn/student/assets/english-ipa-AbCd1234.txt",
+				),
+				env,
+				ctx,
+			);
+			expect(dataFile.headers.get("cache-control")).toBe(
+				"public, max-age=31536000, immutable",
+			);
 		} finally {
 			vi.unstubAllGlobals();
 		}

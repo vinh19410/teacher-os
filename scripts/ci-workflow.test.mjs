@@ -624,8 +624,9 @@ test("reusable quality workflow defines the 4-job parallel quality gate without 
 			".env*",
 			"../../docs/listening_ielts/**",
 			"../../packages/db/seed-data/study-packs/**",
+			"../../packages/db/seed-data/vocab-library/**",
 		],
-		"packages/ui/turbo.json must preserve $TURBO_DEFAULT$, .env*, and Listening/Study-pack test input globs",
+		"packages/ui/turbo.json must preserve $TURBO_DEFAULT$, .env*, and Listening/Study-pack/Vocabulary test input globs",
 	);
 
 	for (const app of ["web", "student", "admin"]) {
