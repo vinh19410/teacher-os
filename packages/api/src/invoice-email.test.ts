@@ -270,3 +270,75 @@ describe("renderInvoiceEmail", () => {
 		expect(rendered.html).toContain("&lt;svg onload=alert(1)&gt;");
 	});
 });
+
+describe("renderInvoiceEmail for a tuition installment", () => {
+	const base = {
+		invoiceId: "inv-lan",
+		amountDue: 5_000_000,
+		due: "2026-11-20",
+		className: "IELTS 6.5A",
+	};
+	const first = {
+		fromSession: 1,
+		fromDate: "2026-11-16",
+		midterm: { session: 12, date: "2026-12-24" },
+	};
+	const second = { fromSession: 13, fromDate: "2026-12-28", midterm: null };
+
+	test("names the installment and its sessions up to the midterm", () => {
+		for (const variant of ["issued", "reminder"] as const) {
+			const rendered = renderInvoiceEmail({
+				...base,
+				variant,
+				installment: 1,
+				coverage: first,
+			});
+			for (const body of [rendered.html, rendered.text]) {
+				expect(body).toContain("học phí lần 1 INV-");
+				expect(body).toContain("Học phí lần 1");
+				expect(body).toContain("Buổi 1 đến buổi 12 (thi giữa kỳ)");
+				expect(body).toContain("16/11/2026 – 24/12/2026");
+			}
+		}
+	});
+
+	test("runs the second installment to the end of the course without a last session number", () => {
+		const { html, text } = renderInvoiceEmail({
+			...base,
+			variant: "issued",
+			installment: 2,
+			coverage: second,
+		});
+		for (const body of [html, text]) {
+			expect(body).toContain("Học phí lần 2");
+			expect(body).toContain("Buổi 13 đến hết khóa");
+			expect(body).toContain("Từ 28/12/2026");
+			expect(body).not.toContain("thi giữa kỳ");
+		}
+	});
+
+	test("leaves the sessions out when the class has none to name", () => {
+		const { text } = renderInvoiceEmail({
+			...base,
+			variant: "issued",
+			installment: 1,
+			coverage: null,
+		});
+		expect(text).toContain("- Nội dung thu: Học phí lần 1");
+		expect(text).not.toContain("Buổi học");
+		expect(text).not.toContain("Lịch học");
+	});
+
+	test("keeps the subject and the in-app text as they are", () => {
+		const plain = renderInvoiceEmail({ ...base, variant: "issued" });
+		const lan1 = renderInvoiceEmail({
+			...base,
+			variant: "issued",
+			installment: 1,
+			coverage: first,
+		});
+		expect(lan1.subject).toBe(plain.subject);
+		expect(lan1.inboxBody).toBe(plain.inboxBody);
+		expect(plain.text).not.toContain("Nội dung thu");
+	});
+});

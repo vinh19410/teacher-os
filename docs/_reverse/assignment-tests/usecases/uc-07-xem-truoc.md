@@ -1,25 +1,24 @@
 # UC-07 — Xem trước bộ đề
 
-a) **Actor & mục tiêu:** Giáo viên xem bộ đề đúng như học viên đọc (giấy thi), kiểm tra số câu và nội dung trước khi dùng.
+a) **Actor & mục tiêu:** Giáo viên xem bộ đề đúng như học viên làm, kiểm tra nội dung và làm thử trước khi giao.
 
-b) **Tiền điều kiện:** Đang ở builder có dữ liệu (create: state; edit: state + test id).
+b) **Tiền điều kiện:** Đang ở trang soạn bộ đề (tạo hoặc sửa), có ít nhất một phần có đề.
 
-c) **Trigger:** Bấm "Xem trước" (có ở cả create và edit). `test-builder-shell.test.tsx:195-203` (test), `821-823`
+c) **Trigger:** Bấm "Xem trước".
 
 d) **Kịch bản chính:**
-1. Lưu handoff sessionStorage: nguyên văn khi ≤1MB, else ref (testId + assignedByPart). `assignment-test-preview-draft.ts:135-168`
-2. Route preview đọc handoff (non-destructive — reload vẫn chạy); ref → dựng lại từ snapshot ưu tiên test row. `preview.tsx:83-89,29-78`
-3. Render: tiêu đề, "Time: x minutes" (round từ timeLimitSeconds), collection · group, "Questions 1–N", từng part heading (READING PASSAGE 1…), passage/audio placeholder/prompt, option bank, câu đánh số liên tục. `test-preview-paper.tsx:45-174`
-4. Đáp án không bao giờ render. `test-preview-paper.tsx:21-24`; e2e `assignment-test-create.spec.ts:295-298`
+1. Trang soạn dựng nội dung từng phần từ đề đã gán, đề đang sửa chưa lưu, hoặc phần soạn dở. `test-builder-shell.tsx` (`previewParts`)
+2. Mở `StudentTakePreview` phủ toàn màn hình ở phần đang soạn, hoặc phần đầu tiên có đề. `test-take-preview.tsx`
+3. Giáo viên chuyển phần bằng dải nút trên thanh xem trước; mỗi phần đánh số từ câu 1, vì học viên làm và nộp riêng từng phần.
+4. Làm thử và nộp thử được từng phần tự chấm; bài làm thử còn nguyên khi chuyển phần.
 
 e) **Nhánh mở rộng:**
-- 2a. Không có handoff → empty state "Chưa có bộ đề nào để xem trước." + nút mở trang soạn. `preview.tsx:91-117`
-- 1a. QuotaExceeded → nuốt im lặng, preview không chặn flow. `assignment-test-preview-draft.ts:147-167`
-- 3a. Bộ đề trống part → "Chưa có part nào…". `test-preview-paper.tsx:90-94`
-- Slot trống bị bỏ khỏi render nhưng không dịch mốc số. `test-preview-paper.test.tsx:173-202`
+- 1a. Chưa phần nào có đề → thông báo nổi, không mở.
+- 2a. Phần chưa có đề, hoặc đề đã bị xóa → nút mờ "(chưa có đề)".
+- 4a. Thoát bằng "Về bộ đề" hoặc Esc khi còn phần làm dở → hỏi lại.
 
-f) **Nghiệp vụ/quy tắc:** FR-013, FR-005; BR-009.
+f) **Nghiệp vụ/quy tắc:** FR-013; NFR-005.
 
-g) **Hậu điều kiện:** Không thay đổi dữ liệu; quay lại builder bằng "Quay lại soạn" (history.back). `preview.tsx:138-141`
+g) **Hậu điều kiện:** Không thay đổi dữ liệu; đóng thì trang soạn còn nguyên nội dung chưa lưu.
 
-h) **Nguồn & nhãn:** S3 preview files; test `test-preview-paper.test.tsx`; e2e `assignment-test-create.spec.ts:274-298`. Nhãn ✅.
+h) **Nguồn & nhãn:** `test-take-preview.test.tsx`, `test-builder-other.test.tsx`; e2e `assignment-preview-parity.spec.ts`, `assignment-test-create.spec.ts`. Nhãn ✅.

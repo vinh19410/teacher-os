@@ -43,15 +43,13 @@ import { formatFileSize } from "@/components/class/lesson-materials";
 import { formatStudentMaterialError } from "@/components/class/student-material-preview";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
+import { isStudentChangedInOtherTab } from "@/lib/query-client";
 import {
 	classMaterialFileUrl,
 	fetchClassMaterialBlobUrl,
 	getActiveStudentOrgId,
 } from "@/lib/repos/student";
-import {
-	ACTIVE_STUDENT_USER_KEY,
-	subscribeActiveStudentOrg,
-} from "@/lib/student-org-storage";
+import { subscribeActiveStudentOrg } from "@/lib/student-org-storage";
 
 const BlobDocumentView = lazy(() =>
 	import("@teacher-os/ui/components/document-preview/blob-document-view").then(
@@ -220,7 +218,7 @@ export function useClassMaterialBlobPreview({
 			return;
 		}
 		const onStorage = (event: StorageEvent) => {
-			if (event.key === null || event.key === ACTIVE_STUDENT_USER_KEY) {
+			if (isStudentChangedInOtherTab(event)) {
 				resetToIdle();
 			}
 		};
@@ -455,7 +453,7 @@ export function StudentSharedMaterialView({
 			return;
 		}
 		const onStorage = (event: StorageEvent) => {
-			if (event.key === null || event.key === ACTIVE_STUDENT_USER_KEY) {
+			if (isStudentChangedInOtherTab(event)) {
 				setSessionEpoch((n) => n + 1);
 			}
 		};

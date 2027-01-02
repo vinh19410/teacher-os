@@ -514,6 +514,85 @@ describe("createSessionCache", () => {
 		expect(vi.getTimerCount()).toBe(0);
 	});
 
+	it("lets a running check finish and caches its answer when forgetSession() runs mid-fetch", async () => {
+		let resolveCheck!: (val: TestSessionResult) => void;
+		let receivedSignal!: AbortSignal;
+		const fetchSession = vi
+			.fn<(signal: AbortSignal) => Promise<TestSessionResult>>()
+			.mockImplementationOnce(
+				(signal) =>
+					new Promise<TestSessionResult>((r) => {
+						receivedSignal = signal;
+						resolveCheck = r;
+					}),
+			);
+		const cache = createSessionCache(fetchSession);
+
+		const checking = cache.getCachedSession();
+		cache.forgetSession();
+		expect(receivedSignal.aborted).toBe(false);
+		resolveCheck(SAMPLE_SESSION);
+
+		expect(await checking).toEqual(SAMPLE_SESSION);
+		expect(await cache.getCachedSession()).toEqual(SAMPLE_SESSION);
+		expect(fetchSession).toHaveBeenCalledTimes(1);
+	});
+
+	it("never serves the forgotten session as stale data, transient fallback or revalidation result", async () => {
+		const fetchSession = vi
+			.fn<(signal: AbortSignal) => Promise<TestSessionResult>>()
+			.mockResolvedValueOnce(SAMPLE_SESSION)
+			.mockResolvedValueOnce({ data: null, error: { status: 503 } })
+			.mockResolvedValueOnce({ data: null, error: null });
+		const onFallback = vi.fn();
+		const cache = createSessionCache(fetchSession, {
+			maxRetryJitterMs: 0,
+			sleep: async () => {},
+			onFallback,
+		});
+		await cache.getCachedSession();
+
+		cache.forgetSession();
+		expect(cache.peekSession()).toBeNull();
+		expect(await cache.getCachedSession({ allowStale: true })).toEqual({
+			data: null,
+			error: null,
+		});
+		expect(onFallback).not.toHaveBeenCalled();
+		expect(fetchSession).toHaveBeenCalledTimes(3);
+
+		let time = 0;
+		const onRevalidated = vi.fn();
+		const swrCache = createSessionCache(async () => SAMPLE_SESSION, {
+			now: () => time,
+		});
+		await swrCache.getCachedSession();
+		time = SESSION_CACHE_TTL_MS + 1;
+		const revalidated = new Promise<void>((resolve) => {
+			void swrCache.getCachedSession({
+				staleWhileRevalidate: true,
+				onRevalidated,
+				onRevalidateEnd: resolve,
+			});
+		});
+		swrCache.forgetSession();
+		await revalidated;
+		expect(onRevalidated).not.toHaveBeenCalled();
+	});
+
+	it("peeks at the last verified session past its TTL until it is cleared", async () => {
+		let time = 0;
+		const cache = createSessionCache(async () => SAMPLE_SESSION, {
+			now: () => time,
+		});
+		expect(cache.peekSession()).toBeNull();
+		await cache.getCachedSession();
+		time = MAX_FALLBACK_AGE_MS * 2;
+		expect(cache.peekSession()).toEqual(SAMPLE_SESSION);
+		cache.clearSessionCache();
+		expect(cache.peekSession()).toBeNull();
+	});
+
 	it("prevents earlier in-flight request from clobbering a concurrent force: true request", async () => {
 		let resolveSlow!: (val: TestSessionResult) => void;
 		let resolveFast!: (val: TestSessionResult) => void;

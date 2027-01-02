@@ -33,16 +33,13 @@ const REPORTS_DIR = fileURLToPath(
 );
 const JSON_HEADERS = { Origin: WEB_ORIGIN, "Content-Type": "application/json" };
 
-async function setTuitionFee(classId: string, fee: number) {
+async function runSql(sql: string, args: (string | number)[]) {
 	const db = createClient({
 		url: `file:${new URL("../local.db", import.meta.url).pathname}`,
 	});
 	try {
 		await db.execute("PRAGMA busy_timeout = 5000;");
-		await db.execute({
-			sql: "UPDATE class SET tuition_fee = ? WHERE id = ?",
-			args: [fee, classId],
-		});
+		await db.execute({ sql, args });
 	} finally {
 		db.close();
 	}
@@ -93,7 +90,8 @@ test("sessions after the midterm stay locked until more than half the fee is pai
 }) => {
 	test.setTimeout(240_000);
 	const stamp = Date.now();
-	const midtermDate = addDaysISO(vietnamTodayISO(), 1);
+	const beforeDate = addDaysISO(vietnamTodayISO(), 1);
+	const midtermDate = addDaysISO(beforeDate, 7);
 	const afterDate = addDaysISO(midtermDate, 7);
 	const className = `IELTS Chặng 2 ${stamp}`;
 	const studentEmail = `student.1442.${stamp}@test.local`;
@@ -108,12 +106,18 @@ test("sessions after the midterm stay locked until more than half the fee is pai
 				level: "Band 6.5",
 				skills: ["Writing"],
 				description: "",
-				totalLessons: 2,
+				totalLessons: 3,
 				modules: [
 					{
 						title: "Module 1",
 						description: "",
 						lessons: [
+							{
+								title: "Đọc biểu đồ đường",
+								objectives: "",
+								materials: "",
+								kind: "lesson",
+							},
 							{
 								title: "Mid-term test",
 								objectives: "",
@@ -137,15 +141,18 @@ test("sessions after the midterm stay locked until more than half the fee is pai
 	const classId = await seedDatedClass(page, {
 		name: className,
 		templateId: ((await template.json()) as { id: string }).id,
-		startDate: midtermDate,
+		startDate: beforeDate,
 		schedule: {
-			days: [vnWeekdayMon0(midtermDate)],
+			days: [vnWeekdayMon0(beforeDate)],
 			start: "19:00",
 			end: "20:30",
 		},
-		sessionsTotal: 2,
+		sessionsTotal: 3,
 	});
-	await setTuitionFee(classId, 10_000_001);
+	await runSql("UPDATE class SET tuition_fee = ? WHERE id = ?", [
+		10_000_001,
+		classId,
+	]);
 	const student = await seedStudent({
 		teacherEmail,
 		name: STUDENT_NAME,
@@ -235,12 +242,29 @@ test("sessions after the midterm stay locked until more than half the fee is pai
 			return ((await res.json()) as { code?: string }).code;
 		};
 
+		// Buổi ngay trước giữa kỳ chưa học: buổi sau khóa nhưng chưa nhắc học phí.
+		await studentPage.goto(classUrl);
+		await expect(lockedRow).toContainText("Đang khóa");
+		await expect(notice).toBeHidden();
+		await shots(
+			studentPage,
+			"journey-before-notice",
+			studentPage.getByText("Lộ trình chinh phục"),
+		);
+		// Học xong buổi đó thì nhắc.
+		await runSql("UPDATE lesson SET date = ? WHERE class_id = ? AND date = ?", [
+			addDaysISO(vietnamTodayISO(), -1),
+			classId,
+			beforeDate,
+		]);
+
 		// Mới đóng lần 1: buổi giữa kỳ vẫn mở, buổi sau đó khóa.
 		await expectLocked();
 		await expect(
 			studentPage.getByRole("listitem").filter({ hasText: "Mid-term test" }),
 		).not.toContainText("Đang khóa");
 		await expectNoHorizontalOverflow(studentPage, "student journey");
+		await shots(studentPage, "journey-notice", notice);
 		await shots(studentPage, "journey-locked", lockedRow);
 		expect(await joinCode()).toBe("MILESTONE_LOCKED");
 

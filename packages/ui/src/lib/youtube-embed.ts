@@ -7,6 +7,28 @@ export const YOUTUBE_EMBED_ORIGIN = "https://www.youtube-nocookie.com";
 /** Nghỉ giữa hai lượt lặp, bằng với giọng máy. */
 export const SEGMENT_LOOP_GAP_MS = 450;
 
+/** Hai mốc chồng nhau không quá mức này thì vẫn coi là liền nhau. */
+const ROLL_OVERLAP_MS = 100;
+/** Khoảng trống nghe lâu hơn mức này thì tua, không bắt người học chờ. */
+const ROLL_GAP_MS = 2_000;
+
+/**
+ * Hết một câu thì có được để âm thanh chạy thẳng sang câu sau không. So hai mốc
+ * với nhau chứ không so với vị trí hiện tại: giờ hẹn bị trễ ở tốc độ cao trông y
+ * như hai câu chồng nhau, và tua lại thì người học nghe lặp.
+ */
+export function rollsIntoNext(
+	endedAtMs: number,
+	next: { startMs: number; endMs: number },
+	nowMs: number,
+	rate: number,
+): boolean {
+	const gap = next.startMs - endedAtMs;
+	return (
+		gap >= -ROLL_OVERLAP_MS && gap / rate <= ROLL_GAP_MS && nowMs < next.endMs
+	);
+}
+
 const HANDSHAKE_RETRY_MS = 300;
 /** Trang nhúng không trả lời: mạng chặn YouTube hoặc mất mạng. */
 const HANDSHAKE_LIMIT_MS = 10_000;
@@ -57,6 +79,8 @@ export interface YoutubeSegment {
 	endMs: number;
 	rate?: number;
 	loops?: number;
+	/** Hỏi khi phát hết câu: trả câu kế tiếp để phát liền, `null` để dừng. */
+	next?: () => YoutubeSegment | null;
 }
 
 export interface YoutubeEmbedOptions {
@@ -88,6 +112,9 @@ interface ActiveSegment {
 	startMs: number;
 	endMs: number;
 	rate: number;
+	next: YoutubeSegment["next"];
+	/** Trước `startMs` khi câu được nối từ câu trước: video đang ở khoảng trống. */
+	fromMs: number;
 	passesLeft: number;
 	step: "seeking" | "playing" | "gap";
 	previousMs: number | null;
@@ -138,6 +165,7 @@ export function createYoutubeEmbed({
 }: YoutubeEmbedOptions): YoutubeEmbedController {
 	let destroyed = false;
 	let ready = false;
+	let wantedRate: number | null = null;
 	let failed = false;
 	let playerState = -1;
 	let rate = 1;
@@ -243,6 +271,7 @@ export function createYoutubeEmbed({
 		if (!segment) return;
 		settling = false;
 		segment.step = "seeking";
+		segment.fromMs = segment.startMs;
 		segment.previousMs = estimateMs();
 		segment.sawTransition = false;
 		segment.requestedAt = Date.now();
@@ -253,6 +282,26 @@ export function createYoutubeEmbed({
 		startWait();
 	};
 
+	const openSegment = ({
+		startMs,
+		endMs,
+		rate: wanted = 1,
+		loops = 1,
+		next,
+	}: YoutubeSegment): ActiveSegment => ({
+		startMs,
+		endMs,
+		rate: wanted,
+		next,
+		fromMs: startMs,
+		passesLeft: Math.max(1, loops),
+		step: "seeking",
+		previousMs: null,
+		sawTransition: false,
+		requestedAt: Date.now(),
+		seekedAt: Date.now(),
+	});
+
 	const finishPass = () => {
 		if (!segment) return;
 		clearTimeout(stopTimer);
@@ -260,11 +309,34 @@ export function createYoutubeEmbed({
 		if (segment.passesLeft > 0) {
 			segment.step = "gap";
 			gapTimer = setTimeout(beginPass, SEGMENT_LOOP_GAP_MS);
-		} else {
+			pauseAndSettle();
+			return;
+		}
+		const next = segment.next?.();
+		if (!next) {
 			segment = null;
 			setStatus("idle");
+			pauseAndSettle();
+			return;
 		}
+		const now = estimateMs();
+		if (
+			playerState === STATE_PLAYING &&
+			now !== null &&
+			rollsIntoNext(segment.endMs, next, now, rate)
+		) {
+			segment = {
+				...openSegment(next),
+				step: "playing",
+				fromMs: Math.min(now, next.startMs),
+			};
+			armStop(now);
+			return;
+		}
+		segment = openSegment(next);
+		setStatus("waiting");
 		pauseAndSettle();
+		beginPass();
 	};
 
 	const armStop = (nowMs: number) => {
@@ -305,7 +377,7 @@ export function createYoutubeEmbed({
 				expected !== null &&
 				(Math.abs(ms - expected) > SCRUB_MS ||
 					ms > segment.endMs ||
-					ms < segment.startMs - SEEK_BEFORE_MS)
+					ms < segment.fromMs - SEEK_BEFORE_MS)
 			) {
 				clearWait();
 				segment = null;
@@ -332,7 +404,7 @@ export function createYoutubeEmbed({
 		} else if (
 			expected !== null &&
 			Math.abs(ms - expected) > SCRUB_MS * Math.max(1, rate) &&
-			(ms > segment.endMs || ms < segment.startMs - SEEK_BEFORE_MS)
+			(ms > segment.endMs || ms < segment.fromMs - SEEK_BEFORE_MS)
 		) {
 			// Kéo hẳn ra ngoài câu là nghe tự do. Còn trong câu thì vẫn phải dừng ở
 			// cuối: trang bị đơ cũng làm tin vị trí tới muộn, trông y như kéo lùi.
@@ -441,6 +513,7 @@ export function createYoutubeEmbed({
 		if (!message) return;
 		if (!ready) {
 			ready = true;
+			if (wantedRate !== null) command("setPlaybackRate", wantedRate);
 			clearInterval(handshakeTimer);
 			clearTimeout(handshakeLimit);
 			for (const name of WATCHED_EVENTS) command("addEventListener", name);
@@ -451,6 +524,8 @@ export function createYoutubeEmbed({
 				// Lệnh gửi trước lúc này có thể bị trình nhúng bỏ qua.
 				if (segment?.step === "seeking" && playerState !== STATE_PLAYING) {
 					beginPass();
+				} else if (wantedRate !== null) {
+					command("setPlaybackRate", wantedRate);
 				}
 				break;
 			case "onError":
@@ -487,20 +562,10 @@ export function createYoutubeEmbed({
 				HANDSHAKE_RETRY_MS,
 			);
 		},
-		playSegment: ({ startMs, endMs, rate: wanted = 1, loops = 1 }) => {
+		playSegment: (wanted) => {
 			if (failed || destroyed) return;
 			clearPlaybackTimers();
-			segment = {
-				startMs,
-				endMs,
-				rate: wanted,
-				passesLeft: Math.max(1, loops),
-				step: "seeking",
-				previousMs: null,
-				sawTransition: false,
-				requestedAt: Date.now(),
-				seekedAt: Date.now(),
-			};
+			segment = openSegment(wanted);
 			setStatus("waiting");
 			if (ready) beginPass();
 			else startWait();
@@ -520,6 +585,7 @@ export function createYoutubeEmbed({
 			setStatus("idle");
 		},
 		setRate: (next) => {
+			wantedRate = next;
 			if (segment) segment.rate = next;
 			if (ready && !failed) command("setPlaybackRate", next);
 		},

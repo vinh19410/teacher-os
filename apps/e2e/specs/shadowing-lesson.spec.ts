@@ -583,6 +583,219 @@ test.describe("Shadowing practice UI (#1091)", () => {
 		}
 	});
 
+	test("plays a lesson straight through and lets the keyboard do all of it, with the learner's own keys", async ({
+		browser,
+	}) => {
+		test.setTimeout(150_000);
+		const studentEmail = `shadow.keys.${runToken}@test.local`;
+		const title = `E2E Shadowing phím tắt ${runToken}`;
+		const marks = [
+			[1_000, 2_200],
+			[2_200, 3_400],
+			[4_000, 5_200],
+		] as const;
+
+		const teacherContext = await browser.newContext({ baseURL: WEB_ORIGIN });
+		try {
+			const teacherEmail = await signUpViaApi(await teacherContext.newPage(), {
+				name: "Cô Shadowing Phím",
+			});
+			await seedQuizFixture({
+				orgId: await orgIdForTeacherEmail(teacherEmail),
+				orgName: "unused",
+				className: `Lớp Shadowing phím ${runToken}`,
+				studentName: "Học Viên Shadowing",
+				studentEmail,
+				prompts: [
+					{
+						title,
+						skill: "listening",
+						part: "s1",
+						type: "shadowing",
+						note: "",
+						passage: "",
+						youtubeId: VIDEO_ID,
+						questions: SHADOWING_QUESTIONS.map((question, index) => ({
+							...question,
+							startMs: marks[index]?.[0],
+							endMs: marks[index]?.[1],
+						})),
+					},
+				],
+			});
+		} finally {
+			await teacherContext.close();
+		}
+
+		const studentContext = await browser.newContext({ baseURL: LMS_ORIGIN });
+		const page = await studentContext.newPage();
+		page.on("dialog", (d) => void d.accept());
+		await fakeYoutube(page);
+		// Máy chạy test không có micro: thu một âm thanh tạo sẵn bằng MediaRecorder thật.
+		await page.addInitScript(() => {
+			if (!navigator.mediaDevices) return;
+			navigator.mediaDevices.getUserMedia = async () => {
+				const context = new AudioContext();
+				const tone = context.createOscillator();
+				const out = context.createMediaStreamDestination();
+				tone.connect(out);
+				tone.start();
+				return out.stream;
+			};
+		});
+		const at = (index: number) =>
+			expect(page.getByTestId("shadowing-sentence-pos")).toHaveText(
+				`Câu 0${index}/03`,
+			);
+		const segments = async () => (await playedSegments(page)).length;
+		const autoStop = page.getByRole("button", { name: "Tự động dừng" });
+		const speed = page.getByLabel("Tốc độ đọc mẫu");
+		const openTable = page.getByRole("button", {
+			name: "Phím tắt",
+			exact: true,
+		});
+		const table = page.getByRole("dialog", { name: "Phím tắt" });
+
+		try {
+			await openStudentPortal(page, studentEmail);
+			await page.getByRole("link", { name: `Làm bài: ${title}` }).click();
+			await page
+				.getByRole("alertdialog", { name: "Bắt đầu làm bài" })
+				.getByRole("button", { name: "Bắt đầu" })
+				.click();
+			await at(1);
+
+			// Space right after a mouse click plays the sentence, it does not press
+			// the button again. The video then runs to the last end in one go.
+			await autoStop.click();
+			await page.keyboard.press("Space");
+			await expect(autoStop).toHaveAttribute("aria-pressed", "false");
+			await expect.poll(segments, { timeout: 15_000 }).toBe(1);
+			const [[from, to]] = (await playedSegments(page)) as [[number, number]];
+			expect(from).toBeCloseTo(1, 1);
+			expect(Math.abs(to - 5.2)).toBeLessThanOrEqual(0.3);
+			await at(3);
+			await expect(
+				sentenceList(page).locator("[aria-current='step']"),
+			).toContainText("If you go down that way");
+
+			// Speed by keyboard, then Esc hands the keys back to the lesson
+			await autoStop.click();
+			await speed.focus();
+			await speed.selectOption("2");
+			await page.keyboard.press("Escape");
+			await expect(speed).not.toBeFocused();
+			await page.keyboard.press("ArrowLeft");
+			await at(2);
+			await expect.poll(segments).toBe(2);
+			await page.keyboard.press("ArrowLeft");
+			await at(1);
+			await expect.poll(segments).toBe(3);
+
+			for (let index = 1; index <= 3; index += 1) {
+				await at(index);
+				await page.keyboard.press("r");
+				await expect(
+					page.getByRole("button", { name: "Dừng ghi âm" }),
+				).toBeVisible();
+				await page.waitForTimeout(400);
+				await page.keyboard.press("r");
+				await expect(
+					page.getByRole("button", { name: "Nghe lại giọng bạn" }),
+				).toBeEnabled();
+				await page.keyboard.press("l");
+				await expect(page.getByText("Bạn chưa ghi âm câu này.")).toHaveCount(0);
+				const before = await segments();
+				await page.keyboard.press("p");
+				await expect.poll(segments).toBe(before + 1);
+				if (index < 3) await page.keyboard.press("ArrowRight");
+			}
+
+			// The learner's own key works at once, and the old one stops
+			await openTable.click();
+			await expect(table).toBeVisible();
+			const themeSwitch = page.getByRole("switch", { name: "Giao diện tối" });
+			for (const theme of ["light", "dark"]) {
+				if (theme === "dark") {
+					await page.setViewportSize({ width: 1440, height: 900 });
+					await page.keyboard.press("Escape");
+					await themeSwitch.click();
+				}
+				for (const [width, height] of [
+					[1440, 900],
+					[768, 1024],
+					[375, 812],
+				] as const) {
+					if (await table.isVisible()) await page.keyboard.press("Escape");
+					await assertNoOverflow(page, width, height);
+					await openTable.scrollIntoViewIfNeeded();
+					await capturePot(page, `1437-controls-${width}-${theme}.png`);
+					await openTable.click();
+					await expect(table).toBeInViewport({ ratio: 1 });
+					await assertNoOverflow(page, width, height);
+					await capturePot(page, `1437-shortcuts-${width}-${theme}.png`);
+				}
+			}
+			await page.setViewportSize({ width: 1440, height: 900 });
+			await table.getByRole("button", { name: "Đổi phím «Câu trước»" }).click();
+			await page.keyboard.press("r");
+			await expect(table.getByRole("status")).toContainText(
+				"«Ghi âm / dừng ghi»",
+			);
+			await page.keyboard.press("b");
+			await expect(table.getByRole("status")).toContainText("sang phím B");
+			await page.keyboard.press("Escape");
+			await expect(table).toBeHidden();
+			await page.keyboard.press("ArrowLeft");
+			await at(3);
+			const beforeMove = await segments();
+			await page.keyboard.press("b");
+			await at(2);
+			await expect.poll(segments).toBe(beforeMove + 1);
+
+			// None of the keys act while the learner types
+			await page.getByRole("button", { name: /Gõ câu để kiểm tra/i }).click();
+			const typed = page.getByLabel(/Gõ lại câu bạn vừa nói/i);
+			await typed.click();
+			await page.keyboard.type("b r p l");
+			await expect(typed).toHaveValue("b r p l");
+			await at(2);
+			await expect(
+				page.getByRole("button", { name: "Bắt đầu ghi âm" }),
+			).toBeVisible();
+			expect(await segments()).toBe(beforeMove + 1);
+			await page.getByRole("button", { name: /Chấm thử/i }).click();
+			await expect(page.getByTestId("save-state")).toHaveAttribute(
+				"data-state",
+				"saved",
+			);
+
+			// After the reload the key and the speed are still the learner's
+			await page.reload();
+			await page
+				.getByRole("alertdialog", { name: "Tiếp tục bài làm" })
+				.getByRole("button", { name: "Tiếp tục" })
+				.click();
+			await expect(speed).toHaveValue("2");
+			await sentenceList(page).getByText("No, I don't. Sorry.").click();
+			await at(2);
+			await page.keyboard.press("b");
+			await at(1);
+			await expect.poll(segments).toBeGreaterThan(0);
+
+			// Clicking inside the video takes the keyboard; leaving it gives it back
+			const video = page.locator('iframe[src*="youtube-nocookie.com"]');
+			await video.click();
+			await expect(video).toBeFocused();
+			await page.mouse.move(2, 2);
+			await expect(video).not.toBeFocused();
+			await page.keyboard.press("ArrowRight");
+			await at(2);
+		} finally {
+			await studentContext.close();
+		}
+	});
+
 	test("keeps the current sentence of the longest lesson in sight without moving the page", async ({
 		browser,
 	}) => {

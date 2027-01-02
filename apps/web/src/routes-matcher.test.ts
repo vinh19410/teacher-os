@@ -31,7 +31,6 @@ describe("routes-matcher", () => {
 			"/assignments/preview",
 			"/assignments/packs",
 			"/assignments/tests/new",
-			"/assignments/tests/preview",
 			"/grading",
 			"/classes",
 			"/students",
@@ -82,9 +81,8 @@ describe("routes-matcher", () => {
 			expect(isValidAppRoute("/assignments/tests/0192f0c0-test-id/")).toBe(
 				true,
 			);
-			// Prefix reasoning test "new"/"preview" vẫn match exact route ở trên.
+			// "new" vẫn match exact route ở trên.
 			expect(isValidAppRoute("/assignments/tests/new")).toBe(true);
-			expect(isValidAppRoute("/assignments/tests/preview")).toBe(true);
 			// Study pack detail route (#720): /assignments/packs/<packId>
 			expect(isValidAppRoute("/assignments/packs")).toBe(true);
 			expect(isValidAppRoute("/assignments/packs/")).toBe(true);

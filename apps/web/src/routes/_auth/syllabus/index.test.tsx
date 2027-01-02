@@ -91,15 +91,25 @@ describe("syllabus gallery", () => {
 		renderWithKernel(<SyllabusRoute />);
 		await screen.findByText("Template Writing");
 		const usedDelete = within(card("Template Writing")).getByRole("button", {
-			name: "Xóa",
+			name: "Xóa giáo trình Template Writing",
 		}) as HTMLButtonElement;
 		const freeDelete = within(card("Template Speaking")).getByRole("button", {
-			name: "Xóa",
+			name: "Xóa giáo trình Template Speaking",
 		}) as HTMLButtonElement;
-		expect(usedDelete.disabled).toBe(true);
-		expect(freeDelete.disabled).toBe(false);
+		expect(usedDelete.getAttribute("aria-disabled")).toBe("true");
+		expect(usedDelete.title).toContain("Đang dùng 1 lớp");
+		expect(freeDelete.getAttribute("aria-disabled")).toBeNull();
 		fireEvent.click(usedDelete);
+		fireEvent.keyDown(usedDelete, { key: "Enter" });
+		fireEvent.keyDown(usedDelete, { key: " " });
 		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(routerState.navigate).not.toHaveBeenCalled();
+
+		fireEvent.click(freeDelete);
+		const dialog = screen.getByRole("dialog");
+		expect(
+			within(dialog).getByRole("button", { name: "Xóa template" }),
+		).toBeTruthy();
 	});
 });
 
@@ -245,12 +255,10 @@ describe("duplicate syllabus from the gallery", () => {
 		) as HTMLButtonElement;
 		expect(usedDupBtn.disabled).toBe(false);
 		expect(
-			(
-				within(usedCard).getByRole("button", {
-					name: "Xóa",
-				}) as HTMLButtonElement
-			).disabled,
-		).toBe(true);
+			within(usedCard)
+				.getByRole("button", { name: "Xóa giáo trình Template Writing" })
+				.getAttribute("aria-disabled"),
+		).toBe("true");
 
 		fireEvent.click(usedDupBtn);
 		expect(routerState.navigate).not.toHaveBeenCalled();

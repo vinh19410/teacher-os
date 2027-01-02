@@ -66,19 +66,19 @@ Ngữ điệu, trọng âm câu, độ trôi chảy; dịch vụ trả phí; ch�
 
 | # | Phase | Depends | Status |
 |---|-------|---------|--------|
-| 1 | [Lõi chấm điểm và chuỗi tiến độ](./phase-01-scoring-core.md) | - | Pending |
-| 2 | [Hiển thị ba trạng thái](./phase-02-display.md) | 1 | Pending |
-| 3 | [Nhận diện dự phòng](./phase-03-speech-fallback.md) | 1, 2 | Pending |
-| 4 | [Bằng chứng, tài liệu, phát hành](./phase-04-proof-and-ship.md) | 1, 2, 3 | Pending |
+| 1 | [Lõi chấm điểm và chuỗi tiến độ](./phase-01-scoring-core.md) | - | Done |
+| 2 | [Hiển thị ba trạng thái](./phase-02-display.md) | 1 | Done |
+| 3 | [Nhận diện dự phòng](./phase-03-speech-fallback.md) | 1, 2 | Done |
+| 4 | [Bằng chứng, tài liệu, phát hành](./phase-04-proof-and-ship.md) | 1, 2, 3 | In progress |
 
 ## Success Criteria
 
-- [ ] AC1: Bộ test cố định gồm đúng hoàn toàn, đồng âm, sai một nguyên âm, sai một phụ âm, thiếu từ, thừa từ, viết tắt, không có phiên âm; mỗi trường hợp ghi điểm mong đợi.
-- [ ] AC2: 10 từ với 8 đúng và 2 gần đúng cho 90%; 7 đúng, 1 gần đúng, 2 thiếu cho 75% và chưa đạt.
-- [ ] AC3: Bài nộp cũ giữ điểm, trạng thái và màu ở cả hai phía; câu cũ đạt 75–79% không thành câu yếu.
-- [ ] AC4: Trên Firefox, học viên ghi âm và nhận điểm tự động, dưới đúng CSP của production.
-- [ ] AC5: Trình duyệt có nhận diện hoạt động thì không có yêu cầu nào tới `/public/speech-models/`.
-- [ ] AC6: Giáo viên thấy cùng ba trạng thái ở `/grading/$attemptId`.
+- [x] AC1: Bộ test cố định gồm đúng hoàn toàn, đồng âm, sai một nguyên âm, sai một phụ âm, thiếu từ, thừa từ, viết tắt, không có phiên âm; mỗi trường hợp ghi điểm mong đợi.
+- [x] AC2: 10 từ với 8 đúng và 2 gần đúng cho 90%; 7 đúng, 1 gần đúng, 2 thiếu cho 75% và chưa đạt.
+- [x] AC3: Bài nộp cũ giữ điểm, trạng thái và màu ở cả hai phía; câu cũ đạt 75–79% không thành câu yếu.
+- [x] AC4: Trên Firefox, học viên ghi âm và nhận điểm tự động, dưới đúng CSP của production.
+- [x] AC5: Trình duyệt có nhận diện hoạt động thì không có yêu cầu nào tới `/public/speech-models/`.
+- [x] AC6: Giáo viên thấy cùng ba trạng thái ở `/grading/$attemptId`.
 - [ ] AC7: Đã thử bằng giọng người thật trên Chrome, Safari iOS và Firefox; thêm một trình duyệt iOS không phải Safari vì đó mới là nơi nhánh Whisper chạy trên iPhone. Kết quả ghi trong POT. Máy này không có iPhone, nên phần iOS cần người dùng làm trên staging; issue để mở tới khi xong.
 
 ## Risks
@@ -105,38 +105,3 @@ Kiểm trong trình duyệt thật, dưới đúng chuỗi CSP của `/student`:
 - Bản Firefox đi kèm Playwright không có trình biên dịch WASM tối ưu nên mất 43–51 giây cho cùng câu đó. Bằng chứng AC4 phải lấy từ Firefox chính thức.
 
 <!-- agentkit:progress:start -->
-## Progress snapshot (AgentKit)
-
-Written by an AgentKit hook; edits inside this block are replaced.
-Updated: 2027-01-02T17:11:46.420Z (Stop)
-Branch: vinh19410/feat-shadowing-cham-phat-am-theo-phien-am-voi-mu at c0e66649
-
-Plan phases (from the plan checkboxes): 0 of 5 complete
-- phase-01-scoring-core.md: pending
-- phase-02-display.md: pending
-- phase-03-speech-fallback.md: pending
-- phase-04-proof-and-ship.md: pending
-- plan.md: not started (0/7)
-
-Open steps in plan.md:
-- open: AC1: Bộ test cố định gồm đúng hoàn toàn, đồng âm, sai một nguyên âm, sai một phụ âm, thiếu từ, thừa từ, viết tắt, không có phiên âm; mỗi trường hợp ghi điểm ...
-- open: AC2: 10 từ với 8 đúng và 2 gần đúng cho 90%; 7 đúng, 1 gần đúng, 2 thiếu cho 75% và chưa đạt.
-- open: AC3: Bài nộp cũ giữ điểm, trạng thái và màu ở cả hai phía; câu cũ đạt 75–79% không thành câu yếu.
-- open: AC4: Trên Firefox, học viên ghi âm và nhận điểm tự động, dưới đúng CSP của production.
-- open: AC5: Trình duyệt có nhận diện hoạt động thì không có yêu cầu nào tới /public/speech-models/ .
-- more open steps: 2
-
-Uncommitted files: 50
-- .github/workflows/deploy-staging.yml
-- AGENTS.md
-- CHANGELOG.md
-- DESIGN.md
-- apps/e2e/specs/shadowing-lesson.spec.ts
-- apps/lms/scripts/assemble-dist.mjs
-- apps/lms/scripts/assemble-dist.test.ts
-- apps/lms/src/security-headers.ts
-- apps/lms/src/worker.test.ts
-- apps/server/src/app.ts
-- apps/student/package.json
-- apps/student/src/components/quiz/quiz-take-view.tsx
-<!-- agentkit:progress:end -->

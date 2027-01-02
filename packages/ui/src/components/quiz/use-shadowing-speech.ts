@@ -65,6 +65,14 @@ interface SpeechRecognitionCtor {
 const MAX_RECORDING_MS = 20_000;
 const STOP_SETTLE_TIMEOUT_MS = 1_500;
 const LOOP_GAP_MS = 450;
+const VOICE_STOPPED = {
+	message: "Giọng máy đã dừng. Bấm «Nghe mẫu» để nghe lại.",
+};
+const UNREADABLE = { message: "Trình duyệt chưa đọc được câu này." };
+/** Giọng máy đọc hơi chậm hơn con số trên màn hình để dễ nghe. */
+const SPEECH_RATE_SCALE = 0.95;
+/** Dưới tốc độ này, một câu dài đọc quá 15 giây. */
+const LONG_SPEECH_RATE = 0.75;
 
 function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
 	if (typeof window === "undefined") return null;
@@ -102,6 +110,21 @@ function pickEnglishVoice(): SpeechSynthesisVoice | null {
 	if (!hasSpeechSynthesisSupport()) return null;
 	const voices = window.speechSynthesis.getVoices?.() ?? [];
 	return selectBestSpeechVoice(voices, "en-US");
+}
+
+/**
+ * Chrome cắt giọng mạng của Google sau khoảng 15 giây mà không báo gì. Đọc chậm
+ * thì dùng giọng khác nếu máy có.
+ */
+function pickSlowEnglishVoice(): SpeechSynthesisVoice | null {
+	if (!hasSpeechSynthesisSupport()) return null;
+	const voices = window.speechSynthesis.getVoices?.() ?? [];
+	return selectBestSpeechVoice(
+		voices.filter(
+			(voice) => voice.localService !== false || !/^google\b/i.test(voice.name),
+		),
+		"en-US",
+	);
 }
 
 function wordIndexAtCharOffset(
@@ -244,6 +267,7 @@ export function useShadowingSpeech({
 	// Đã biết trình duyệt chặn nhận dạng và recognizer dùng được: khỏi thử lại.
 	const skipSpeechRecognitionRef = useRef(false);
 	const recPhaseRef = useRef<ShadowingRecordingPhase>("idle");
+	const speechRateRef = useRef(1);
 	const speakingRef = useRef(false);
 	speakingRef.current = speaking;
 	const sessionRef = useRef<RecordingSession | null>(null);
@@ -547,7 +571,7 @@ export function useShadowingSpeech({
 	}, [finalizeStop, updateRecPhase]);
 
 	const speakSentence = useCallback(
-		(text: string, rate: number, loops: number) => {
+		(text: string, rate: number, loops: number, onEnd?: () => void) => {
 			if (disabledRef.current || recPhaseRef.current !== "idle") return;
 			if (!hasSpeechSynthesisSupport()) {
 				setMicNotice({
@@ -578,7 +602,7 @@ export function useShadowingSpeech({
 			window.speechSynthesis.cancel();
 
 			const offsets = computeWordOffsets(text);
-			const safeRate = Math.max(0.5, Math.min(2, rate * 0.95));
+			speechRateRef.current = rate;
 			const maxLoops = Math.max(1, Math.min(3, loops));
 			let completedLoops = 0;
 
@@ -589,14 +613,22 @@ export function useShadowingSpeech({
 				if (speakTokenRef.current !== myToken || !mountedRef.current) return;
 				const utterance = new window.SpeechSynthesisUtterance(text);
 				utteranceRef.current = utterance;
-				const latestVoice = voiceRef.current ?? pickEnglishVoice();
-				voiceRef.current = latestVoice;
+				voiceRef.current ??= pickEnglishVoice();
+				const passRate = speechRateRef.current;
+				const latestVoice =
+					(passRate < LONG_SPEECH_RATE ? pickSlowEnglishVoice() : null) ??
+					voiceRef.current;
+				const safeRate = Math.max(
+					0.1,
+					Math.min(2, passRate * SPEECH_RATE_SCALE),
+				);
 				utterance.lang = latestVoice?.lang || "en-US";
 				if (latestVoice) utterance.voice = latestVoice;
 				utterance.rate = safeRate;
 
 				let settled = false;
-				const finishLoop = () => {
+				let heard = false;
+				const finishLoop = (outcome: "spoken" | "failed" | "stuck") => {
 					if (settled) return;
 					settled = true;
 					if (speakWatchdogRef.current !== null) {
@@ -605,8 +637,10 @@ export function useShadowingSpeech({
 					}
 					if (!mountedRef.current || speakTokenRef.current !== myToken) return;
 					setActiveWordIndex(-1);
+					// Câu kẹt còn nằm trong hàng đợi thì lượt sau không đọc được.
+					if (outcome === "stuck") window.speechSynthesis.cancel();
 					completedLoops += 1;
-					if (completedLoops < maxLoops) {
+					if (completedLoops < maxLoops && outcome !== "failed") {
 						speakLoopTimerRef.current = setTimeout(runLoop, LOOP_GAP_MS);
 					} else {
 						utteranceRef.current = null;
@@ -614,7 +648,14 @@ export function useShadowingSpeech({
 							releaseSpeakClaimRef.current = null;
 						}
 						releaseSpeak();
+						// `onEnd` có thể cho đọc ngay câu sau, trước khi kịp render lại.
+						speakingRef.current = false;
 						setSpeaking(false);
+						if (outcome === "spoken") onEnd?.();
+						// Có trình duyệt đọc xong mà không báo kết thúc: đừng nói là chưa đọc.
+						if (outcome === "stuck") {
+							setMicNotice(heard ? VOICE_STOPPED : UNREADABLE);
+						}
 					}
 				};
 
@@ -630,15 +671,30 @@ export function useShadowingSpeech({
 						wordIndexAtCharOffset(offsets, event.charIndex ?? 0),
 					);
 				};
-				utterance.onend = finishLoop;
-				utterance.onerror = finishLoop;
+				utterance.onstart = () => {
+					heard = true;
+					setMicNotice((notice) =>
+						notice === UNREADABLE || notice === VOICE_STOPPED ? null : notice,
+					);
+				};
+				utterance.onend = () => finishLoop("spoken");
+				utterance.onerror = (event) => {
+					if (settled || speakTokenRef.current !== myToken) return;
+					finishLoop("failed");
+					if (event?.error !== "interrupted" && event?.error !== "canceled") {
+						setMicNotice(UNREADABLE);
+					}
+				};
 
 				// Watchdog phòng Chrome SpeechSynthesis bị treo không bắn onend
 				const watchdogMs = Math.max(
 					4_000,
 					Math.round((text.length * 140) / safeRate) + 2_500,
 				);
-				speakWatchdogRef.current = setTimeout(finishLoop, watchdogMs);
+				speakWatchdogRef.current = setTimeout(
+					() => finishLoop("stuck"),
+					watchdogMs,
+				);
 				window.speechSynthesis.speak(utterance);
 			};
 
@@ -646,6 +702,11 @@ export function useShadowingSpeech({
 		},
 		[clearSpeakTimers, stopPlaybackAudio, stopSpeaking],
 	);
+
+	/** Đổi tốc độ khi đang đọc: có hiệu lực từ lượt đọc kế tiếp. */
+	const setSpeechRate = useCallback((rate: number) => {
+		speechRateRef.current = rate;
+	}, []);
 
 	const startRecording = useCallback(
 		async (sentenceIndex: number, targetSentence: string) => {
@@ -1004,6 +1065,7 @@ export function useShadowingSpeech({
 			setNeedsSelfAssess,
 			audioUrls,
 			speakSentence,
+			setSpeechRate,
 			stopSpeaking,
 			canPlayModel,
 			startRecording,
@@ -1026,6 +1088,7 @@ export function useShadowingSpeech({
 			needsSelfAssess,
 			audioUrls,
 			speakSentence,
+			setSpeechRate,
 			stopSpeaking,
 			canPlayModel,
 			startRecording,
