@@ -409,7 +409,6 @@ export function QuestionKeyEditor({
 										? "Ngân hàng từ (Word Bank)"
 										: undefined
 								}
-								libraryMode={isLibraryMode}
 								onBankChange={onBankChange}
 								onItemsChange={onItemsChange}
 							/>

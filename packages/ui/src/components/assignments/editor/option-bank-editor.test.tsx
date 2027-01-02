@@ -269,16 +269,17 @@ describe("removeBankRow — prompts that mix question types", () => {
 				alts: "",
 				type: "mcq",
 			},
+			{ stem: "S ____", answer: "wood", opts: null, alts: "", type: "summary" },
 			{ stem: "S ____", answer: "C", opts: null, alts: "", type: "summary" },
 		];
 		const result = removeBankRow(["Một", "Hai", "Ba"], mixed, "features", 1);
-		expect(result.items.map((item) => item.answer)).toEqual(["", "C", "C"]);
-		// Nhóm ở kho hệ thống: câu Summary chọn từ chính ngân hàng này.
-		expect(
-			removeBankRow(["Một", "Hai", "Ba"], mixed, "features", 1, true).items.map(
-				(item) => item.answer,
-			),
-		).toEqual(["", "C", ""]);
+		// Đáp án Summary bằng chữ giữ nguyên; đáp án là nhãn thì phải chọn lại.
+		expect(result.items.map((item) => item.answer)).toEqual([
+			"",
+			"C",
+			"wood",
+			"",
+		]);
 	});
 
 	it("still resets summary rows when the bank is their word bank", () => {

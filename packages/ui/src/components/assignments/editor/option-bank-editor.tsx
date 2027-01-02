@@ -56,7 +56,6 @@ export function removeBankRow(
 	items: QuestionItem[],
 	typeId: string,
 	index: number,
-	libraryMode = false,
 ): { bank: string[]; items: QuestionItem[] } {
 	const labels = labelAlphabet(typeId);
 	return {
@@ -64,10 +63,9 @@ export function removeBankRow(
 		items: items.map((item) => {
 			// Trim before matching: a whitespace-padded label (e.g. a restored
 			// corrupted draft "C ") must still reset instead of lingering.
-			if (
-				item.type &&
-				!rowUsesOptionBank(item.type, items, typeId, libraryMode)
-			) {
+			// A Summary answer that is exactly a label still counts as one: papers
+			// copied from the library can hold a word list next to another bank.
+			if (item.type && !rowUsesOptionBank(item.type, items, typeId, true)) {
 				return item;
 			}
 			const labelIndex = labels.indexOf(item.answer.trim() as never);
@@ -84,7 +82,6 @@ export function OptionBankEditor({
 	error,
 	maxBank = OPTION_BANK_MAX,
 	title = "Ngân hàng lựa chọn",
-	libraryMode = false,
 	onBankChange,
 	onItemsChange,
 }: {
@@ -96,7 +93,6 @@ export function OptionBankEditor({
 	error?: string;
 	maxBank?: number;
 	title?: string;
-	libraryMode?: boolean;
 	onBankChange: (bank: string[]) => void;
 	onItemsChange: (items: QuestionItem[]) => void;
 }) {
@@ -144,13 +140,7 @@ export function OptionBankEditor({
 								variant="ghost"
 								aria-label={`Xóa mục ${label}`}
 								onClick={() => {
-									const next = removeBankRow(
-										bank,
-										items,
-										typeId,
-										index,
-										libraryMode,
-									);
+									const next = removeBankRow(bank, items, typeId, index);
 									onBankChange(next.bank);
 									onItemsChange(next.items);
 								}}
