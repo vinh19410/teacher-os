@@ -30,6 +30,11 @@ import { and, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../app";
 import { EXAM_LOCKED_UNTIL } from "../lib/assignments/exam-release";
+import {
+	findMovedDates,
+	loadClassCalendar,
+	noNewDateSql,
+} from "../lib/class-calendar";
 import { isManualClass } from "../lib/class-mode";
 import { isHistoryStudent } from "../lib/students/listed-students";
 import { backfillStudyPackTargetsForStudent } from "../lib/study-pack-assign";
@@ -404,6 +409,7 @@ export async function materializeScheduleForEnrollment(
 			existingClassLessons,
 			priorDateRows,
 			classDateRows,
+			calendar,
 		] = await Promise.all([
 			loadClassShifts(db, orgId, cls.id),
 			loadClassCancels(db, orgId, cls.id),
@@ -467,6 +473,7 @@ export async function materializeScheduleForEnrollment(
 					),
 				)
 				.groupBy(lesson.date),
+			isManual ? null : loadClassCalendar(db, orgId, cls.id),
 		]);
 		let rows: GeneratorRow[] = generated.map((row) => ({ ...row }));
 		const newShifts: Array<{
@@ -482,6 +489,21 @@ export async function materializeScheduleForEnrollment(
 		const priorDates = new Set(
 			priorDateRows.map((r) => r.date).filter((d): d is string => Boolean(d)),
 		);
+
+		// Trước khi áp lịch nghỉ: kỳ nghỉ sau đó tính theo ngày đã dời.
+		if (calendar) {
+			const moved = findMovedDates(
+				rows.flatMap((row) => row.date ?? []),
+				calendar,
+				shifts,
+			);
+			for (const row of rows) {
+				const date = row.date ? moved.get(row.date) : undefined;
+				if (!date) continue;
+				row.date = date;
+				row.day = isoToLessonWeekday(date);
+			}
+		}
 
 		if (parsedSchedule && rows.length > 0) {
 			const effective: EffectiveShift[] = shifts.map((shift) => ({
@@ -641,6 +663,9 @@ export async function materializeScheduleForEnrollment(
 		const manualCountGuardSql = isManual
 			? sql` AND (SELECT count(*) FROM ${classSession} WHERE ${classSession.classId} = ${cls.id} AND ${classSession.orgId} = ${orgId}) = ${classSessionRows.length}`
 			: sql``;
+		const calendarGuardSql = calendar
+			? sql` AND ${noNewDateSql(orgId, cls.id, calendar)}`
+			: sql``;
 
 		// Statement 0: khóa nguyên tử trạng thái enrollment + 0 lesson + trạng thái lớp
 		// trước mọi câu INSERT/UPSERT tiếp theo trong cùng batch.
@@ -648,7 +673,7 @@ export async function materializeScheduleForEnrollment(
 			db
 				.update(enrollment)
 				.set({
-					status: sql`CASE WHEN ${enrollment.status} = 'active' AND NOT EXISTS (SELECT 1 FROM ${lesson} WHERE ${lesson.enrollmentId} = ${enrollmentId} AND ${lesson.orgId} = ${orgId}) AND EXISTS (SELECT 1 FROM ${classTable} WHERE ${classTable.id} = ${cls.id} AND ${classTable.orgId} = ${orgId} AND ${classTable.status} = 'active' AND ${classTable.schedulingMode} = ${cls.schedulingMode} AND ${classTable.sessionsTotal} = ${cls.sessionsTotal} AND ${classTable.schedule} = ${cls.schedule} AND ${classTable.startDate} = ${cls.startDate}) AND ${syllabusStateSql}${manualCountGuardSql} THEN 'active' ELSE NULL END`,
+					status: sql`CASE WHEN ${enrollment.status} = 'active' AND NOT EXISTS (SELECT 1 FROM ${lesson} WHERE ${lesson.enrollmentId} = ${enrollmentId} AND ${lesson.orgId} = ${orgId}) AND EXISTS (SELECT 1 FROM ${classTable} WHERE ${classTable.id} = ${cls.id} AND ${classTable.orgId} = ${orgId} AND ${classTable.status} = 'active' AND ${classTable.schedulingMode} = ${cls.schedulingMode} AND ${classTable.sessionsTotal} = ${cls.sessionsTotal} AND ${classTable.schedule} = ${cls.schedule} AND ${classTable.startDate} = ${cls.startDate}) AND ${syllabusStateSql}${manualCountGuardSql}${calendarGuardSql} THEN 'active' ELSE NULL END`,
 				})
 				.where(
 					and(eq(enrollment.id, enrollmentId), eq(enrollment.orgId, orgId)),
