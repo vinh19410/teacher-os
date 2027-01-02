@@ -12,11 +12,13 @@ import {
 import { BackButton } from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/button";
 import { Input } from "@teacher-os/ui/components/input";
+import { ShadowingSentenceList } from "@teacher-os/ui/components/quiz/shadowing-sentence-list";
 import { ShadowingSummaryPanel } from "@teacher-os/ui/components/quiz/shadowing-summary-panel";
 import { ShadowingVideoPanel } from "@teacher-os/ui/components/quiz/shadowing-video-panel";
 import { TranscriptBody } from "@teacher-os/ui/components/quiz/transcript-body";
 import { useShadowingSegment } from "@teacher-os/ui/components/quiz/use-shadowing-segment";
 import { useShadowingSpeech } from "@teacher-os/ui/components/quiz/use-shadowing-speech";
+import { useShadowingTranslation } from "@teacher-os/ui/components/quiz/use-shadowing-translation";
 import { cn } from "@teacher-os/ui/lib/utils";
 import {
 	AlertTriangle,
@@ -294,7 +296,7 @@ export function ShadowingLessonWorkspace({
 	const [view, setView] = useState<ShadowingWorkspaceView>(initialView);
 	const [rate, setRate] = useState<number>(1);
 	const [loops, setLoops] = useState<number>(1);
-	const [showTranslation, setShowTranslation] = useState(false);
+	const [translationShown, setTranslationShown] = useShadowingTranslation();
 	const [showTyped, setShowTyped] = useState(false);
 	const [typedInput, setTypedInput] = useState("");
 	const [showLessonAudio, setShowLessonAudio] = useState(false);
@@ -384,7 +386,6 @@ export function ShadowingLessonWorkspace({
 	const resetSentenceUi = useCallback(() => {
 		stopSegment();
 		resetSentenceTransient();
-		setShowTranslation(false);
 		setShowTyped(false);
 		setTypedInput("");
 	}, [resetSentenceTransient, stopSegment]);
@@ -435,7 +436,9 @@ export function ShadowingLessonWorkspace({
 		};
 	}, [currentSentence, currentProgress?.last?.text, tokens]);
 
-	const hasTranslation = Boolean(currentSentence?.translation?.trim());
+	const currentTranslation = translationShown
+		? currentSentence?.translation?.trim()
+		: "";
 	const isLastSentence = currentIdx >= sentences.length - 1;
 	const recordingUrl = audioUrls[currentIdx];
 	const completionPercent =
@@ -845,7 +848,7 @@ export function ShadowingLessonWorkspace({
 					id="shadowing-panel-practice"
 					role="tabpanel"
 					aria-labelledby="shadowing-tab-practice"
-					className="grid @[760px]/workspace:grid-cols-[minmax(0,1fr)_290px] grid-cols-1 items-start gap-5"
+					className="grid @[760px]/workspace:grid-cols-[minmax(0,1fr)_290px] @[960px]/workspace:grid-cols-[minmax(0,1fr)_360px] grid-cols-1 items-start gap-5"
 				>
 					{/* Practice Stage */}
 					<section className="space-y-5 rounded-xl border border-border bg-card p-5 shadow-sm sm:p-6">
@@ -862,28 +865,15 @@ export function ShadowingLessonWorkspace({
 								<StatusPill progress={currentProgress} />
 							</div>
 
-							<div className="flex flex-wrap items-center gap-2">
-								{hasTranslation ? (
-									<Button
-										type="button"
-										variant="outline"
-										size="xs"
-										aria-expanded={showTranslation}
-										onClick={() => setShowTranslation((prev) => !prev)}
-									>
-										Nghĩa tiếng Việt
-									</Button>
-								) : null}
-								<Button
-									type="button"
-									variant="ghost"
-									size="xs"
-									onClick={handleResetClick}
-								>
-									<RotateCcw className="size-3.5" aria-hidden="true" />
-									{mode === "take" ? "Xóa tiến độ" : "Làm lại từ đầu"}
-								</Button>
-							</div>
+							<Button
+								type="button"
+								variant="ghost"
+								size="xs"
+								onClick={handleResetClick}
+							>
+								<RotateCcw className="size-3.5" aria-hidden="true" />
+								{mode === "take" ? "Xóa tiến độ" : "Làm lại từ đầu"}
+							</Button>
 						</div>
 
 						{/* Target Sentence Tokens */}
@@ -924,9 +914,12 @@ export function ShadowingLessonWorkspace({
 									);
 								})}
 							</p>
-							{hasTranslation && showTranslation ? (
-								<p className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-muted-foreground text-sm">
-									{currentSentence.translation}
+							{currentTranslation ? (
+								<p
+									lang="vi"
+									className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-muted-foreground text-sm"
+								>
+									{currentTranslation}
 								</p>
 							) : null}
 						</div>
@@ -1308,71 +1301,15 @@ export function ShadowingLessonWorkspace({
 						</div>
 					</section>
 
-					{/* Right Sticky Sentence List */}
-					<aside
-						aria-label="Danh sách câu shadowing"
-						className="rounded-xl border border-border bg-card p-4 shadow-xs lg:sticky lg:top-20"
-					>
-						<div className="mb-3 flex items-center justify-between gap-2">
-							<h2 className="font-semibold text-foreground text-sm">
-								Danh sách câu
-							</h2>
-							<span className="font-mono text-muted-foreground text-xs tabular-nums">
-								{summary.practicedCount}/{sentences.length}
-							</span>
-						</div>
-						<ol className="max-h-[460px] space-y-1.5 overflow-y-auto pr-1">
-							{sentences.map((item, idx) => {
-								const prog = progressByIndex[idx];
-								const active = idx === currentIdx;
-								const badge =
-									prog?.best !== null && prog?.best !== undefined
-										? `${prog.best}%`
-										: prog?.status === "pass"
-											? "Đạt"
-											: prog?.status === "retry"
-												? "Luyện"
-												: null;
-
-								return (
-									<li key={`${idx}-${item.stem.slice(0, 20)}`}>
-										<button
-											type="button"
-											onClick={() => selectSentence(idx)}
-											aria-current={active ? "step" : undefined}
-											className={cn(
-												"flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
-												active
-													? "border-primary bg-primary/5 font-medium text-foreground"
-													: "border-transparent text-foreground/90 hover:border-border hover:bg-muted/50",
-											)}
-										>
-											<span
-												className={cn(
-													"inline-flex size-5 shrink-0 items-center justify-center rounded font-mono text-[11px] tabular-nums",
-													prog?.status === "pass"
-														? "bg-verdict-correct-soft text-verdict-correct"
-														: prog?.status === "retry"
-															? "bg-warn-soft text-foreground"
-															: "bg-muted text-muted-foreground",
-												)}
-											>
-												{String(idx + 1).padStart(2, "0")}
-											</span>
-											<span lang="en" className="min-w-0 flex-1 truncate">
-												{item.stem}
-											</span>
-											{badge ? (
-												<span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-													{badge}
-												</span>
-											) : null}
-										</button>
-									</li>
-								);
-							})}
-						</ol>
-					</aside>
+					<ShadowingSentenceList
+						sentences={sentences}
+						progressByIndex={progressByIndex}
+						practicedCount={summary.practicedCount}
+						activeIndex={currentIdx}
+						onSelect={selectSentence}
+						translationShown={translationShown}
+						onTranslationShownChange={setTranslationShown}
+					/>
 				</div>
 			)}
 
