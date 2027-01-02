@@ -11,6 +11,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
@@ -31,7 +32,10 @@ vi.mock("@tanstack/react-router", () => ({
 	}) => {
 		const href =
 			typeof to === "string"
-				? to.replace("$classId", params?.classId ?? "")
+				? Object.entries(params ?? {}).reduce(
+						(acc, [k, v]) => acc.replace(`$${k}`, v),
+						to,
+					)
 				: String(to);
 		return (
 			<a href={href} {...props}>
@@ -374,6 +378,208 @@ describe("ClassCard — teacher privacy", () => {
 
 		expect(screen.getByText("Cô Lan")).toBeTruthy();
 		expect(screen.queryByText("lan@test.local")).toBeNull();
+	});
+});
+
+describe("ClassCard — responsive assignment rows (#1448)", () => {
+	it("uses @container + divide-y dividers and stacks rows before @md without bare flex-1/basis-48", () => {
+		const assignments: StudentAssignment[] = [
+			{
+				id: "asg-r1",
+				title: "Đọc hiểu: Một ngày của An",
+				source: "class_assignment",
+				classId: "cls-1",
+				className: "IELTS 6.5",
+				due: "2026-11-25",
+				submittedAt: null,
+				scores: null,
+			},
+			{
+				id: "asg-r2",
+				title: "Nghe điền từ: Trái cây lạ",
+				source: "class_assignment",
+				classId: "cls-1",
+				className: "IELTS 6.5",
+				due: "2026-11-26",
+				submittedAt: null,
+				scores: null,
+			},
+		];
+
+		render(
+			<ClassCard
+				cls={makeClass()}
+				assignments={assignments}
+				todayISO="2026-11-20"
+				nowMs={new Date("2026-11-20T03:00:00Z").getTime()}
+			/>,
+		);
+
+		const firstLink = screen.getByRole("link", {
+			name: "Làm bài: Đọc hiểu: Một ngày của An",
+		});
+		const listContainer = firstLink.parentElement;
+		expect(listContainer).not.toBeNull();
+		const containerClasses = listContainer?.className.split(/\s+/) ?? [];
+		expect(containerClasses).toContain("@container");
+		expect(containerClasses).toContain("divide-y");
+		expect(containerClasses).toContain("divide-border");
+
+		const row = firstLink.firstElementChild as HTMLElement;
+		const rowClasses = row.className.split(/\s+/);
+		expect(rowClasses).toContain("flex-col");
+		expect(rowClasses).toContain("@md:flex-row");
+		expect(rowClasses).toContain("@md:flex-wrap");
+		expect(rowClasses).not.toContain("first:border-t-0");
+
+		const titleEl = within(row).getByText("Đọc hiểu: Một ngày của An");
+		const titleClasses = titleEl.className.split(/\s+/);
+		expect(titleClasses).toContain("wrap-anywhere");
+		expect(titleClasses).toContain("@md:truncate");
+
+		const titleWrapper = titleEl.parentElement as HTMLElement;
+		const wrapperClasses = titleWrapper.className.split(/\s+/);
+		expect(wrapperClasses).toContain("min-w-0");
+		expect(wrapperClasses).toContain("@md:flex-1");
+		expect(wrapperClasses).toContain("@md:basis-48");
+		expect(wrapperClasses).not.toContain("flex-1");
+		expect(wrapperClasses).not.toContain("basis-48");
+	});
+
+	it("wraps long waiting-for-grade and late-waiting badges with rounded-xl and max-w-full", () => {
+		const waiting: StudentAssignment = {
+			id: "asg-wait",
+			title: "Viết Task 2: Học từ xa",
+			source: "class_assignment",
+			classId: "cls-1",
+			className: "IELTS 6.5",
+			skill: "writing",
+			due: "2026-11-25",
+			submittedAt: "2026-11-20T01:00:00Z",
+			gradedAt: null,
+			scores: null,
+		};
+		const lateWaiting: StudentAssignment = {
+			id: "asg-late",
+			title: "Viết Task 1: Biểu đồ năng lượng",
+			source: "class_assignment",
+			classId: "cls-1",
+			className: "IELTS 6.5",
+			skill: "writing",
+			due: "2026-11-19",
+			dueAt: "2026-11-19T16:59:59.000Z",
+			submittedAt: "2026-11-20T01:00:00Z",
+			gradedAt: null,
+			scores: null,
+		};
+
+		render(
+			<ClassCard
+				cls={makeClass()}
+				assignments={[waiting, lateWaiting]}
+				todayISO="2026-11-20"
+				nowMs={new Date("2026-11-20T03:00:00Z").getTime()}
+			/>,
+		);
+
+		for (const label of [
+			"Đã nộp — Đang chờ giáo viên chấm",
+			"Đã nộp trễ — Đang chờ giáo viên chấm",
+		]) {
+			const badge = screen.getByText(label);
+			const classes = badge.className.split(/\s+/);
+			expect(classes).toContain("max-w-full");
+			expect(classes).toContain("wrap-anywhere");
+			expect(classes).toContain("rounded-xl");
+			expect(classes).toContain("text-left");
+			expect(classes).not.toContain("flex-none");
+			expect(classes).not.toContain("rounded-full");
+		}
+	});
+
+	it("omits the due-text span when dueText is empty and allows unbroken free-text due/title to wrap", () => {
+		const noDue: StudentAssignment = {
+			id: "asg-nodue",
+			title: "Superlongunbrokenassignmenttitlewithoutanyspacesatall",
+			source: "class_assignment",
+			classId: "cls-1",
+			className: "IELTS 6.5",
+			skill: "reading",
+			due: "",
+			submittedAt: "2026-11-20T01:00:00Z",
+			scores: null,
+		};
+		const freeTextDue: StudentAssignment = {
+			id: "asg-freetext",
+			title: "Bài đọc hiểu học thuật",
+			source: "class_assignment",
+			classId: "cls-1",
+			className: "IELTS 6.5",
+			due: "Choxacdinhthoigiancuthekhongcodaucachnay",
+			submittedAt: null,
+			scores: null,
+		};
+
+		render(
+			<ClassCard
+				cls={makeClass()}
+				assignments={[noDue, freeTextDue]}
+				todayISO="2026-11-20"
+				nowMs={new Date("2026-11-20T03:00:00Z").getTime()}
+			/>,
+		);
+
+		const badgeNoDue = screen.getByText("Đã nộp");
+		const metaNoDue = badgeNoDue.parentElement as HTMLElement;
+		expect(metaNoDue.children).toHaveLength(1);
+
+		const longTitle = screen.getByText(
+			"Superlongunbrokenassignmenttitlewithoutanyspacesatall",
+		);
+		expect(longTitle.className.split(/\s+/)).toContain("wrap-anywhere");
+
+		const dueSpan = screen.getByText(
+			"Choxacdinhthoigiancuthekhongcodaucachnay",
+		);
+		const dueClasses = dueSpan.className.split(/\s+/);
+		expect(dueClasses).toContain("min-w-0");
+		expect(dueClasses).toContain("max-w-full");
+		expect(dueClasses).toContain("wrap-anywhere");
+	});
+
+	it("preserves multi-part test row subtitle and /learn/tests/$deliveryKey link inside the title block", () => {
+		const parts: StudentAssignment[] = [0, 1, 2].map((position) => ({
+			id: `tp-${position}`,
+			title: `Phần ${position + 1}`,
+			source: "class_assignment",
+			classId: "cls-1",
+			className: "IELTS 6.5",
+			skill: position === 0 ? "reading" : "writing",
+			due: "2026-11-25",
+			submittedAt: position === 0 ? "2026-11-20T01:00:00Z" : null,
+			scores: null,
+			testDelivery: { key: "key-1", title: "Đề giữa khóa", position },
+		}));
+
+		render(
+			<ClassCard
+				cls={makeClass()}
+				assignments={parts}
+				todayISO="2026-11-20"
+				nowMs={new Date("2026-11-20T03:00:00Z").getTime()}
+			/>,
+		);
+
+		const testLink = screen.getByRole("link", {
+			name: "Mở bộ đề: Đề giữa khóa",
+		});
+		expect(testLink.getAttribute("href")).toBe("/learn/tests/key-1");
+		const titleEl = within(testLink).getByText("Đề giữa khóa");
+		const progressEl = within(testLink).getByText("Bộ đề · 1/3 phần");
+		expect(titleEl.parentElement).toBe(progressEl.parentElement);
+		expect(titleEl.parentElement?.className.split(/\s+/)).toContain(
+			"@md:basis-48",
+		);
 	});
 });
 
