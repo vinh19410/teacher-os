@@ -84,7 +84,7 @@ Feature `assignment-tests` là **Full Test Builder** (design "IELTS Full Test Bu
 | FR-assignment-tests-010 | Chỉnh sửa part đã gán | Mở composer với baseline = giá trị lúc mở; PATCH prompt chỉ gửi field thật sự khác baseline (text trim, JSON canonical); skill/part không bao giờ nằm trên PATCH | P1 🔵 | test (`test-builder-shell.test.tsx:285-425`) | S3 `test-builder-shell.tsx:403-417,968-1040` | ✅ |
 | FR-assignment-tests-011 | Gỡ part khỏi slot | Nút ✕ chỉ gỡ prompt khỏi test (null slot + reset override), prompt giữ nguyên trong ngân hàng; edit mode persist ngay, thất bại thì rollback state | P1 🔵 | test (`test-builder-shell.test.tsx:427-485`) | S3 `test-builder-shell.tsx:354-369`; S3 `test-part-slot.tsx:110-112` | ✅ |
 | FR-assignment-tests-012 | Soát đáp án (View All / Paste / Compare / Apply) | Grid ô đáp án đánh số tuyệt đối; dán key `số. giá trị[/alt]`; so khớp match/mismatch/missing/extra; Apply ghi answer+alts vào prompt từng part qua PATCH tuần tự, chỉ câu mismatch, lỗi thì dừng không rollback | P0 🔵 | test (`answers-checking-panel.test.tsx`, `repos/assignment-tests.test.ts:385-500`) + e2e `assignment-test-create.spec.ts:226-259` | S3 `answers-checking-panel.tsx:21-32,112-137`; S4 `test-answer-key.ts:105-181,206-231`; S4 `repos/assignment-tests.ts:164-219` | ✅ |
-| FR-assignment-tests-013 | Xem trước giấy thi | Handoff sessionStorage (≤1MB nhúng nguyên văn, vượt trần → ref theo test id); render heading, thời gian, dải câu, option bank; không bao giờ render đáp án | P1 🔵 | test (`test-preview-paper.test.tsx`) + e2e `assignment-test-create.spec.ts:274-298` | S3 `assignment-test-preview-draft.ts:135-168`; S3 `test-preview-paper.tsx:15-24`; S3 `preview.tsx:80-146` | ✅ |
+| FR-assignment-tests-013 | Xem trước bộ đề | Mở ngay trong trang soạn, từng phần trên đúng màn làm bài của học viên (`StudentTakePreview`), đánh số từ câu 1 mỗi phần; gồm cả nội dung chưa lưu; không render đáp án trước khi nộp thử (#1486) | P1 🔵 | test (`test-take-preview.test.tsx`) + e2e `assignment-preview-parity.spec.ts`, `assignment-test-create.spec.ts` | S3 `test-take-preview.tsx`; S3 `test-builder-shell.tsx` (`previewParts`) | ✅ |
 | FR-assignment-tests-014 | Autosave bản nháp + phục hồi | Create mode: debounce 1s lưu header + slot drafts vào localStorage (schema v2, TTL 7 ngày, cap 512KB); lần sau vào hiện banner phục hồi, Tiếp tục hoặc Hủy xóa trắng | P1 🔵 | test (`assignment-test-draft-store` qua shell test) | S3 `assignment-test-draft-store.ts:15-23,144-226`; S3 `test-builder-shell.tsx:101-171,257-277,589-601` | ✅ |
 | FR-assignment-tests-015 | Snapshot đồng bộ | Kernel snapshot trả `assignmentTests` org-scoped kèm parts group theo test, thứ tự position; row thiếu field collapse về null/[]/draft phía web | P0 🔵 | test (`repos/assignment-tests.test.ts:51-131`) | S7 `snapshot.ts:571-587,822-832`; S4 `repos/assignment-tests.ts:15-41` | ✅ |
 | FR-assignment-tests-016 | Datalist collection/group | Input tự do + datalist distinct từ các bộ đề đã có; gõ tên mới = tạo mới inline | P2 🔵 | test (`repos/assignment-tests.test.ts:242-258`) | S4 `repos/assignment-tests.ts:70-88`; S3 `test-header-form.tsx:216-253` | ✅ |
@@ -98,7 +98,7 @@ Feature `assignment-tests` là **Full Test Builder** (design "IELTS Full Test Bu
 | NFR-assignment-tests-002 | security | Route mount trong kernel tree nên được cover Origin + JSON content-type CSRF guard; body limit 256KB cho POST/PATCH | P0 🔵 | phân tích + comment kiến trúc | S1 `tests.ts:27-29`; S7 `routes/assignments/index.ts:44-47,63-68`; mount `apps/server/src/routes/kernel.ts:3495` + `routes/assignments/index.ts:529` | ✅ |
 | NFR-assignment-tests-003 | integrity | Replace-all parts nguyên tử: delete + insert trong một `db.batch` (D1 không có transaction); orphan part không bao giờ tồn tại; xóa test cũng batch 2 statement | P0 🔵 | test CRUD round-trip | S1 `tests.ts:31-33,133-134,147-159,283-300` | ✅ |
 | NFR-assignment-tests-004 | correctness | Số câu chỉ derive từ `computeTestRanges`; cấm dùng qStart tĩnh của preset làm đầu vào numbering (part thật có thể 12/15 câu) | P0 🔵 | unit test 4 ca (`test-ranges.test.ts:19-66`) + e2e khớp 29–40 | S4 `test-ranges.ts:2-10`; S3 `test-builder-shell.tsx:194-197` | ✅ |
-| NFR-assignment-tests-005 | privacy | Preview paper không bao giờ render đáp án (`answer` chỉ dùng tính rộng ô nhập, không render; e2e assert 0 kết quả "TRUE"/"YES"/"Đáp án đúng") | P0 🔵 | e2e (`assignment-test-create.spec.ts:295-298`) | S3 `test-preview-paper.tsx:21-24` | ✅ |
+| NFR-assignment-tests-005 | privacy | Màn xem trước không render đáp án, đáp án thay thế, giải thích hay transcript trước khi nộp thử | P0 🔵 | e2e (`assignment-preview-parity.spec.ts`) | S3 `student-preview.ts`; S3 `test-take-preview.tsx` | ✅ |
 | NFR-assignment-tests-006 | performance/usability | Autosave debounce 1s, skip khi chưa có nội dung; lưu quá 512KB bị skip + console.warn, không bao giờ ngắt flow soạn | P1 🔵 | unit + phân tích | S3 `test-builder-shell.tsx:256-277`; S3 `assignment-test-draft-store.ts:19-23,144-162` | ✅ |
 | NFR-assignment-tests-007 | reliability | Apply key idempotent và dừng an toàn: chỉ ghi câu mismatch, lỗi part dừng vòng, chạy lại chỉ đụng câu còn lệch; 0 changes → 0 PATCH | P1 🔵 | unit (`repos/assignment-tests.test.ts:463-500`) | S4 `repos/assignment-tests.ts:200-219` | ✅ |
 | NFR-assignment-tests-008 | resilience | Mọi write có thể "đã lưu mà không chắc" (committed/outcome-unknown) phải không hồi sinh draft và không cho replay mù; rollback state chỉ khi chắc chắn thất bại | P1 🔵 | test (`test-builder-shell.test.tsx:427-485`) | S3 `test-builder-shell.tsx:502-510,302-328`; S3 `use-kernel-form-submit.ts:62-64` | ✅ |
@@ -148,7 +148,7 @@ Feature `assignment-tests` là **Full Test Builder** (design "IELTS Full Test Bu
 | E-assignment-tests-016 | Thời gian nhập sai dạng | Time limit khác rỗng mà không parse được MM:SS/HH:MM:SS | minor | FR-017 | Field error: "Nhập thời gian theo dạng MM:SS hoặc HH:MM:SS." | Nhập lại đúng dạng hoặc xóa trắng | S3 `test-header-form.tsx:89-97` | ✅ |
 | E-assignment-tests-017 | Lỗi field header | Vi phạm rule zod (title 1–200, mô tả ≤2000, collection ≤200, group ≤100…) | minor | FR-017 | "Tiêu đề 1–200 ký tự." / "Mô tả tối đa 2000 ký tự." / "Thời gian từ 1 giây đến 3:00:00." / "Collection tối đa 200 ký tự." / "Group tối đa 100 ký tự." | Sửa field | S3 `test-header-form.tsx:66-73,110-119` | ✅ |
 | E-assignment-tests-018 | Lỗi lưu chung (không phân loại) | definite-failure không phải mã khóa | major | FR-001/002 | "Không lưu được — dữ liệu chưa được ghi lên máy chủ. Vui lòng kiểm tra và thử lại." | Thử lại | S3 `use-kernel-form-submit.ts:11-12,19-29` | ✅ |
-| E-assignment-tests-019 | Preview rỗng | Mở /tests/preview khi không có handoff | minor | FR-013 | "Chưa có bộ đề nào để xem trước." + "Trang này không mở được trực tiếp bằng link." | Về trang soạn | S3 `preview.tsx:91-117` | ✅ |
+| E-assignment-tests-019 | Preview rỗng | Bấm "Xem trước" khi chưa có part nào có đề | minor | FR-013 | Thông báo nổi "Chưa có part nào để xem trước…" | Chọn hoặc soạn một part | S3 `test-builder-shell.tsx` (`handlePreview`) | ✅ |
 
 ## 7. Success Criteria
 
@@ -157,7 +157,7 @@ Feature `assignment-tests` là **Full Test Builder** (design "IELTS Full Test Bu
 | SC-assignment-tests-01 | Dựng bộ đề reading 3 part / 40 câu end-to-end (2 part ngân hàng + 1 part soạn trong slot) | e2e `assignment-test-create.spec.ts:141-320` | Flow chạy xanh; outline "3/3 parts · 40 questions" | S5 | ✅ |
 | SC-assignment-tests-02 | Đánh số liên tục đúng số câu thật (p1+p2 = 28 câu thật → part 3 phải 29–40 dù composer chip tĩnh 27) | e2e assert "Câu 29–40" | `computeTestRanges` là nguồn số duy nhất | S5 `assignment-test-create.spec.ts:15-18,222-223` | ✅ |
 | SC-assignment-tests-03 | Soát key phát hiện và sửa đúng 2 câu lệch, Apply không đè câu khác | e2e paste key 40 dòng 2 sai → "38 match, 2 mismatch" → fix → "40 match, 0 mismatch" | 0 mismatch sau Apply, reload vẫn giữ | S5 `assignment-test-create.spec.ts:226-259,308-319` | ✅ |
-| SC-assignment-tests-04 | Preview giống giấy thi, không lộ đáp án | e2e assert heading/passages + count "TRUE"/"YES"/"Đáp án đúng" = 0 | Không có đáp án trên paper | S5 `assignment-test-create.spec.ts:274-298` | ✅ |
+| SC-assignment-tests-04 | Preview giống màn học viên, không lộ đáp án | e2e so DOM, chữ và vị trí từng phần giữa học viên và giáo viên ở 3 cỡ màn hình | Không lệch, không có đáp án | S5 `assignment-preview-parity.spec.ts` | ✅ |
 | SC-assignment-tests-05 | Dữ liệu bền qua reload (slots + key đã apply) | e2e reload rồi assert lại slots + compare | Persist từ server snapshot | S5 `assignment-test-create.spec.ts:308-319` | ✅ |
 | SC-assignment-tests-06 | Khóa parts bảo vệ bài đã làm | unit: mọi biến thể thêm/gỡ/đổi/override khi có attempt → 409, DB không đổi | 409 `TEST_PARTS_LOCKED` giữ nguyên row ID | S1 test `tests.test.ts:408-555` | ✅ |
 
@@ -168,14 +168,14 @@ Feature `assignment-tests` là **Full Test Builder** (design "IELTS Full Test Bu
 - **assignment_test_part** — slot: testId (cascade), promptId (RESTRICT), part, position, qStartOverride (nullable); unique (testId, part); không có orgId (org-scoping qua testId). ✅ [S2 `assignment-test.ts:53-78`]
 - **assignment_prompt** — đề nguồn trong ngân hàng (org-scoped); bị test tham chiếu RESTRICT; hybrid Writing (`writingPart != null`) loại khỏi test. ✅ [S2 `assignment-test.ts:60-66`; S1 `tests.ts:194-218`]
 - **quiz_attempt** — lượt làm; `test_id` nullable SET NULL khi xóa đề; CHECK `mode <> 'assignment' or assignment_id is not null` (không có CHECK đảo vì sẽ chặn SET NULL). ✅ [S2 `quiz-attempt.ts:30-40,57-59,99-106`]
-- Web-side (không phải DB): draft store localStorage `teacher-os:test-draft:new` (schema v2, TTL 7 ngày) và preview handoff sessionStorage `teacher-os:test-preview-draft` (schema v1, ≤1MB, ref fallback). ✅ [S3 `assignment-test-draft-store.ts:15-23`; S3 `assignment-test-preview-draft.ts:13-16`]
+- Web-side (không phải DB): draft store localStorage `teacher-os:test-draft:new` (schema v2, TTL 7 ngày). ✅ [S3 `assignment-test-draft-store.ts:15-23`]
 
 ## 9. Flows (tóm tắt — chi tiết ở `srs/assignment-tests-reverse-flows.md`)
 
 - F1 Tạo bộ đề mới (header → POST draft → PUT parts → sang trang edit). ✅
 - F2 Ghép part vào slot: chọn từ ngân hàng hoặc soạn mới trong slot (create gom ở lần submit; edit persist ngay + rollback). ✅
 - F3 Soát đáp án: paste key → compare → confirm → PATCH tuần tự từng part. ✅
-- F4 Xem trước giấy thi (handoff sessionStorage, ref fallback). ✅
+- F4 Xem trước bộ đề (mở tại chỗ, từng phần trên màn học viên). ✅
 - F5 Sửa metadata + khóa parts 409 (skill immutable; rollback UI khi definite-failure). ✅
 - F6 Xóa bộ đề (batch; UI chưa có đường gọi — G-3). 🟡
 - F7 Bản nháp autosave + phục hồi. ✅
@@ -186,7 +186,7 @@ Feature `assignment-tests` là **Full Test Builder** (design "IELTS Full Test Bu
 |--------|-------|----------------|-------|------|
 | Soạn bộ đề full test | `/assignments/tests/new` | Breadcrumb "Bài tập › Full test mới"; PageHead + nút Nhập bằng AI; builder shell create mode | S3 `new.tsx:6-34` | ✅ |
 | Chỉnh sửa bộ đề | `/assignments/tests/$id` | 404 component "Không tìm thấy bộ đề."; skill khóa theo part đã gắn; thay đổi part lưu ngay | S3 `$id.tsx:7-49` | ✅ |
-| Xem trước bộ đề | `/assignments/tests/preview` | Giấy thi học viên; không mở trực tiếp khi không có handoff; nút Quay lại soạn | S3 `preview.tsx:20-146` | ✅ |
+| Xem trước bộ đề | Phủ trên trang soạn, không có route riêng | Màn làm bài của học viên cho từng phần; nút Quay lại soạn | S3 `test-take-preview.tsx` | ✅ |
 | Nhập đề AI (touchpoint) | `/assignments/tests/import` | Redirect về `/tests/new` khi `AI_ENABLED` false | S8 `import.tsx:41-45` | ✅ |
 | Dialog chọn part | modal trong builder | Danh sách prompt lọc skill+part, badge Sẵn sàng/Bản nháp | S3 `prompt-picker-dialog.tsx:29-65` | ✅ |
 | Panel soát đáp án | card trong builder | View All grid, paste key, compare list, apply block | S3 `answers-checking-panel.tsx:139-256` | ✅ |

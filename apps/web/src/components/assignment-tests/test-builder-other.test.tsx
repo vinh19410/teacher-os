@@ -12,6 +12,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { saveAssignmentTestDraft } from "@/lib/assignment-test-draft-store";
 import { useData } from "@/lib/data-store";
@@ -484,7 +485,7 @@ describe("giao bộ đề từ trang sửa", () => {
 });
 
 describe("preset Other: bản nháp tự lưu và xem trước", () => {
-	it("chọn đề rồi bấm xem trước ngay thì quay lại vẫn còn nguyên", async () => {
+	it("xem trước mở ngay trong trang, đóng lại vẫn còn nguyên các part", async () => {
 		start();
 		await openOther();
 		await pick("Thì quá khứ");
@@ -492,7 +493,156 @@ describe("preset Other: bản nháp tự lưu và xem trước", () => {
 		fireEvent.click(button("Thêm part"));
 		await pick("Quê hương", 1);
 		fireEvent.click(button("Xem trước"));
-		expect(navigate).toHaveBeenCalledWith({ to: "/assignments/tests/preview" });
+		const preview = screen.getByRole("dialog", {
+			name: "Xem trước phía học viên: Thì quá khứ",
+		});
+		expect(navigate).not.toHaveBeenCalled();
+		const part = (name: RegExp) =>
+			within(preview).getByRole<HTMLButtonElement>("button", { name });
+		expect(part(/^Part 2/).disabled).toBe(true);
+		fireEvent.click(part(/^Part 3/));
+		screen.getByRole("dialog", { name: "Xem trước phía học viên: Quê hương" });
+		fireEvent.click(part(/^Quay lại soạn/));
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(count("Gỡ đề khỏi Part 1")).toBe(1);
+		expect(count("Gỡ đề khỏi Part 3")).toBe(1);
+	});
+
+	it("chưa có part nào thì báo và không mở xem trước", async () => {
+		start();
+		await openOther();
+		const error = vi.spyOn(toast, "error");
+		fireEvent.click(button("Xem trước"));
+		expect(error).toHaveBeenCalledWith(expect.stringContaining("Chưa có part"));
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("xem trước đề đang sửa dở mà không mất chỗ sửa", async () => {
+		start([otherTest([["o1", "pr-g"]])]);
+		renderWithKernel(<EditPage />);
+		await screen.findByText("Thì quá khứ");
+		fireEvent.click(button("Chỉnh sửa"));
+		const field = screen.getByDisplayValue<HTMLInputElement>("Thì quá khứ");
+		fireEvent.change(field, { target: { value: "Thì quá khứ đơn" } });
+		fireEvent.click(button("Xem trước"));
+		const preview = screen.getByRole("dialog", {
+			name: "Xem trước phía học viên: Thì quá khứ đơn",
+		});
+		fireEvent.click(
+			within(preview).getByRole("button", { name: "Quay lại soạn" }),
+		);
+		expect(screen.getByDisplayValue("Thì quá khứ đơn")).toBeTruthy();
+	});
+
+	it("sửa tên bài shadowing rồi xem trước: bản dịch từng câu vẫn còn", async () => {
+		const shadowing = prompt(
+			"pr-sh",
+			"Ở ga",
+			"listening",
+			"s1",
+			"shadowing",
+			1,
+		);
+		shadowing.questions = [
+			{
+				stem: "Where is the station?",
+				translation: "Nhà ga ở đâu?",
+				answer: "",
+				opts: null,
+				alts: "",
+				type: "shadowing",
+			},
+		];
+		start([otherTest([["o1", "pr-sh"]])], undefined, [shadowing]);
+		renderWithKernel(<EditPage />);
+		await screen.findByText("Ở ga");
+		fireEvent.click(button("Chỉnh sửa"));
+		fireEvent.change(screen.getByDisplayValue("Ở ga"), {
+			target: { value: "Ở ga tàu" },
+		});
+		fireEvent.click(button("Xem trước"));
+		const preview = screen.getByRole("dialog", {
+			name: "Xem trước phía học viên: Ở ga tàu",
+		});
+		expect(preview.textContent).toContain("Nhà ga ở đâu?");
+	});
+
+	it("sửa câu hỏi rồi xem trước: hiện câu mới và phần Writing kèm theo", async () => {
+		const mixed = prompt(
+			"pr-mix",
+			"Ngữ pháp và viết",
+			"grammar",
+			"g1",
+			"mcq",
+			1,
+			{
+				writing: {
+					part: "task2",
+					type: "discuss",
+					prompt: "Write about trains.",
+				},
+			},
+		);
+		mixed.questions = [
+			{
+				stem: "She ___ tea.",
+				answer: "A",
+				opts: ["drinks", "drink"],
+				alts: "",
+			},
+		];
+		start([otherTest([["o1", "pr-mix"]])], undefined, [mixed]);
+		renderWithKernel(<EditPage />);
+		await screen.findByText("Ngữ pháp và viết");
+		fireEvent.click(button("Chỉnh sửa"));
+		fireEvent.change(screen.getByDisplayValue("She ___ tea."), {
+			target: { value: "He ___ coffee." },
+		});
+		fireEvent.click(button("Xem trước"));
+		const preview = screen.getByRole("dialog", {
+			name: "Xem trước phía học viên: Ngữ pháp và viết",
+		});
+		expect(preview.textContent).toContain("coffee.");
+		expect(preview.textContent).not.toContain("tea.");
+		expect(preview.textContent).toContain("Write about trains.");
+	});
+
+	it("phần soạn mới chưa lưu vẫn xem trước được và còn nguyên khi đóng", async () => {
+		start();
+		renderWithKernel(<Pages />);
+		fireEvent.change(await screen.findByLabelText("Preset"), {
+			target: { value: "Academic IELTS Writing" },
+		});
+		fireEvent.click(button("Soạn mới", 1));
+		const field = () =>
+			document.getElementById("assignment-field-title") as HTMLInputElement;
+		fireEvent.change(field(), { target: { value: "Đề đang soạn" } });
+		fireEvent.click(button("Xem trước"));
+		const preview = screen.getByRole("dialog", {
+			name: "Xem trước phía học viên: Đề đang soạn",
+		});
+		expect(
+			within(preview)
+				.getByRole("button", { name: "Task 2" })
+				.getAttribute("aria-current"),
+		).toBe("true");
+		fireEvent.click(
+			within(preview).getByRole("button", { name: "Quay lại soạn" }),
+		);
+		expect(field().value).toBe("Đề đang soạn");
+	});
+
+	it("tải lại trang ngay sau khi chọn đề thì vẫn phục hồi được", async () => {
+		start();
+		await openOther();
+		await pick("Thì quá khứ");
+		fireEvent.click(button("Thêm part"));
+		fireEvent.click(button("Thêm part"));
+		await pick("Quê hương", 1);
+		await waitFor(
+			() => expect(JSON.stringify(localStorage)).toContain("pr-s"),
+			{ timeout: 3000 },
+		);
 		cleanup();
 		renderWithKernel(<Pages />);
 		await screen.findByText(/Đã phục hồi bản nháp/);
