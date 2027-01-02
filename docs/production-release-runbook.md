@@ -1054,6 +1054,8 @@ GROUP BY e.id HAVING paid * 2 <= c.tuition_fee;
 Only classes whose curriculum has a midterm session are affected. The migration adds two
 nullable columns, so an older build runs on the migrated database; every session is open
 again there, and the stages teachers opened by hand are kept for when the newer build returns.
+When reverting the code, keep migration `0148`, its snapshot, its journal entry and the two
+schema columns, as "Rollback code" above explains.
 
 **Classes left with an extra date (#1423).** In an automatically scheduled class, a
 student who joined after a session was moved used to get that session on its old date.
