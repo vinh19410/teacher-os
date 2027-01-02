@@ -185,7 +185,7 @@ function ClassCardAssignments({
 			<h4 className="font-mono text-[10px] text-muted-foreground uppercase tracking-[0.15em]">
 				Bài tập
 			</h4>
-			<div className="mt-2 overflow-hidden rounded-lg border border-border bg-card">
+			<div className="@container mt-2 divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
 				{collapseTestDeliveries(assignments).map((assignment) => {
 					const derived = deriveAssignmentStatus(
 						assignment,
@@ -200,24 +200,33 @@ function ClassCardAssignments({
 					const row = (
 						<div
 							key={assignment.id}
-							className="flex items-center justify-between gap-3 border-border border-t px-4 py-2.5 first:border-t-0"
+							className="flex @md:flex-row flex-col @md:flex-wrap @md:items-center @md:justify-between gap-1.5 @md:gap-x-3 @md:gap-y-1.5 @md:px-4 px-3 py-2.5"
 						>
-							<span className="min-w-0 flex-1 truncate font-medium text-[13px] text-foreground">
-								{assignment.title}
+							<div className="min-w-0 @md:flex-1 @md:basis-48">
+								<span className="wrap-anywhere block @md:truncate font-medium text-[13px] text-foreground leading-snug">
+									{assignment.title}
+								</span>
 								{assignment.test && (
-									<span className="block truncate font-normal text-[11px] text-muted-foreground">
+									<span className="mt-0.5 block truncate font-normal text-[11px] text-muted-foreground">
 										{testProgressLabel(assignment.test)}
 									</span>
 								)}
-							</span>
-							<span className="flex-none font-mono text-[11px] text-muted-foreground tabular-nums">
-								{derived.dueText}
-							</span>
-							<span
-								className={`flex-none rounded-full px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.08em] ${derived.badgeClass}`}
-							>
-								{derived.statusLabel}
-							</span>
+							</div>
+							<div className="flex min-w-0 max-w-full flex-wrap items-center @md:justify-end justify-between @md:gap-x-3 gap-x-2 gap-y-1">
+								{derived.dueText ? (
+									<span className="wrap-anywhere min-w-0 max-w-full font-mono text-[11px] text-muted-foreground tabular-nums">
+										{derived.dueText}
+									</span>
+								) : null}
+								<span
+									className={cn(
+										"wrap-anywhere inline-block max-w-full rounded-xl px-2 py-0.5 text-left font-mono text-[9px] uppercase leading-snug tracking-[0.08em]",
+										derived.badgeClass,
+									)}
+								>
+									{derived.statusLabel}
+								</span>
+							</div>
 						</div>
 					);
 					if (assignment.source !== "class_assignment") return row;

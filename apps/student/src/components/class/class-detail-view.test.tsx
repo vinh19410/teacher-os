@@ -760,4 +760,101 @@ describe("ClassDetailView — shared class materials tab", () => {
 		// 1 attended (present) / 2 held = 50%
 		expect(within(attendanceRing).getByText("50%")).toBeTruthy();
 	});
+
+	it("excludes holiday and excused_shift, keeps cancelled in totalSessions, and falls back to class.sessionsTotal when lessons are empty", () => {
+		const base = makeDetail("active");
+		const detailCombined: StudentClassDetail = {
+			...base,
+			class: { ...base.class, sessionsDone: 99, sessionsTotal: 99 },
+			lessons: [
+				{
+					id: "l-present",
+					date: "2026-11-05",
+					day: 4,
+					time: "19:00",
+					dur: 90,
+					status: "completed",
+					attendance: "present",
+					topic: "S1",
+				},
+				{
+					id: "l-unexcused",
+					date: "2026-11-07",
+					day: 6,
+					time: "19:00",
+					dur: 90,
+					status: "completed",
+					attendance: "unexcused",
+					topic: "S2",
+				},
+				{
+					id: "l-absent",
+					date: "2026-11-09",
+					day: 1,
+					time: "19:00",
+					dur: 90,
+					status: "absent",
+					attendance: "excused",
+					topic: "S3",
+				},
+				{
+					id: "l-holiday",
+					date: "2026-11-11",
+					day: 3,
+					time: "19:00",
+					dur: 90,
+					status: "holiday",
+					topic: "Holiday",
+				},
+				{
+					id: "l-shift",
+					date: "2026-11-13",
+					day: 5,
+					time: "19:00",
+					dur: 90,
+					status: "absent",
+					attendance: "excused_shift",
+					topic: "Shift",
+				},
+				{
+					id: "l-cancelled",
+					date: "2026-11-15",
+					day: 7,
+					time: "19:00",
+					dur: 90,
+					status: "cancelled",
+					topic: "Cancelled",
+				},
+				{
+					id: "l-upcoming",
+					date: "2026-11-28",
+					day: 6,
+					time: "19:00",
+					dur: 90,
+					status: "upcoming",
+					topic: "Upcoming",
+				},
+			],
+		};
+
+		const { unmount } = renderWithQueryClient(detailCombined);
+		const sessionsRing = screen.getByText("Buổi đã diễn ra")
+			.parentElement as HTMLElement;
+		// 7 rows minus holiday and excused_shift = 5 total; held = 3 (present, unexcused, absent)
+		expect(within(sessionsRing).getByText("3/5")).toBeTruthy();
+		const attendanceRing = screen.getByText("Chuyên cần")
+			.parentElement as HTMLElement;
+		// 1 attended (present) / 3 held = 33%
+		expect(within(attendanceRing).getByText("33%")).toBeTruthy();
+		unmount();
+
+		renderWithQueryClient({
+			...base,
+			class: { ...base.class, sessionsDone: 0, sessionsTotal: 8 },
+			lessons: [],
+		});
+		const emptySessionsRing = screen.getByText("Buổi đã diễn ra")
+			.parentElement as HTMLElement;
+		expect(within(emptySessionsRing).getByText("0/8")).toBeTruthy();
+	});
 });

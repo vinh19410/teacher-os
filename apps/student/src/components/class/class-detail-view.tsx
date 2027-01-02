@@ -8,6 +8,7 @@ import {
 	formatCommunicationScore,
 	isCommunicationScore,
 } from "@teacher-os/api/lib/ielts-band";
+import { computeStudentSessionProgress } from "@teacher-os/api/student-session-progress";
 import {
 	BackButtonIcon,
 	backButtonVariants,
@@ -86,19 +87,9 @@ interface ClassRingStats {
 }
 
 function computeRingStats(detail: StudentClassDetail): ClassRingStats {
-	const isExcusedShift = (l: StudentClassDetail["lessons"][number]) =>
-		l.status === "absent" && l.attendance === "excused_shift";
-	const heldLessons = detail.lessons.filter(
-		(l) =>
-			(l.status === "completed" || l.status === "absent") && !isExcusedShift(l),
-	);
-	const attended = heldLessons.filter(
-		(l) => l.status === "completed" && l.attendance !== "unexcused",
-	).length;
-	// TOS-11 (I4): buổi `holiday` ("Nghỉ lễ — Đã dời lịch") và `excused_shift`
-	// (đã sinh buổi bù cuối khóa) không tính vào tổng số buổi để giữ nguyên mẫu số khóa.
-	const teachingSessions = detail.lessons.filter(
-		(l) => l.status !== "holiday" && !isExcusedShift(l),
+	const progress = computeStudentSessionProgress(
+		detail.lessons,
+		detail.class.sessionsTotal,
 	);
 	const entries = collapseTestDeliveries(detail.assignments);
 	const submitted = entries.filter(
@@ -128,9 +119,9 @@ function computeRingStats(detail: StudentClassDetail): ClassRingStats {
 			? commScores.reduce((sum, s) => sum + s, 0) / commScores.length
 			: null;
 	return {
-		held: heldLessons.length,
-		totalSessions: teachingSessions.length,
-		attended,
+		held: progress.held,
+		totalSessions: progress.total,
+		attended: progress.attended,
 		assignmentsDone: submitted.length,
 		assignmentsTotal: entries.length,
 		averageBand,

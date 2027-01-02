@@ -19,6 +19,7 @@ Quy ước khi cập nhật:
 
 ### Fixed
 - **Soạn bài Reading có nhiều dạng câu hỏi (`apps/web`, `apps/admin`, `apps/student`):** câu Summary nằm cùng bài với Matching Headings nhập đáp án bằng chữ như bình thường, trước đây ô đáp án chỉ cho chọn chữ cái. Xóa một lựa chọn không còn xóa đáp án của câu trắc nghiệm. Khi số câu không còn khớp các dòng «Questions X–Y» trong hướng dẫn, trang soạn báo ngay. Danh sách tiêu đề ở đúng nhóm của nó khi câu Summary dùng câu lệnh chuẩn tiếng Việt. (#1446)
+- **Thẻ lớp học viên hiện đúng số buổi đã học (`apps/student`, `apps/server`, `packages/api`):** thẻ lớp trên `/student/` và `/student/classes` giờ tính số buổi đã diễn ra và tổng số buổi trực tiếp từ bảng `lesson` theo từng ghi danh (qua hàm dùng chung `computeStudentSessionProgress`) thay vì đọc cột cũ `class.sessions_done`, nên luôn khớp với vòng tròn «Buổi học» ở trang chi tiết lớp kể cả khi có buổi vắng, nghỉ lễ, dời lịch, đã huỷ hay lớp tạm dừng. (#1447)
 - **Học viên vào lớp sau khi một buổi đã dời nhận đúng ngày mới (`apps/server`):** ở lớp xếp lịch tự động, học viên mới giờ theo đúng các ngày lớp đang học. Trước đây họ nhận buổi đó ở ngày cũ, lớp dư một ngày, số thứ tự các buổi sau bị lệch và buổi thi có thể mất nhãn. Cách tìm các lớp đã bị dư ngày nằm trong `docs/production-release-runbook.md`. (#1423)
 
 ## 2027-01-01

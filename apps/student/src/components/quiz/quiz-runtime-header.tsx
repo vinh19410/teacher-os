@@ -1,11 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import {
-	BackButtonIcon,
-	backButtonVariants,
-} from "@teacher-os/ui/components/back-button";
-import {
 	QUIZ_SAVE_STATE_LABELS,
+	QuizRuntimeExitContent,
 	QuizRuntimeHeaderBar,
+	quizRuntimeExitClassName,
 } from "@teacher-os/ui/components/quiz/quiz-runtime-header-bar";
 import type { ReactNode } from "react";
 import type { QuizSaveState } from "@/lib/quiz-attempt-store";
@@ -53,8 +51,9 @@ export function QuizRuntimeHeader({
 	onExitClick?: (() => void) | null;
 	children?: ReactNode;
 }) {
-	const exitClassName = backButtonVariants({ size: "compact" });
+	const exitClassName = quizRuntimeExitClassName();
 	const exitLabel = resolveQuizExitLabel(exitTarget);
+	const exitContent = <QuizRuntimeExitContent label={exitLabel} />;
 
 	const renderExitControl = () => {
 		if (onExitClick) {
@@ -65,8 +64,7 @@ export function QuizRuntimeHeader({
 					onClick={onExitClick}
 					className={exitClassName}
 				>
-					<BackButtonIcon />
-					{exitLabel}
+					{exitContent}
 				</button>
 			);
 		}
@@ -77,16 +75,14 @@ export function QuizRuntimeHeader({
 					params={exitTarget.params}
 					className={exitClassName}
 				>
-					<BackButtonIcon />
-					{exitLabel}
+					{exitContent}
 				</Link>
 			);
 		}
 		if (exitTarget.to === "/practice") {
 			return (
 				<Link to="/practice" className={exitClassName}>
-					<BackButtonIcon />
-					{exitLabel}
+					{exitContent}
 				</Link>
 			);
 		}
@@ -98,8 +94,7 @@ export function QuizRuntimeHeader({
 					search={exitTarget.search}
 					className={exitClassName}
 				>
-					<BackButtonIcon />
-					{exitLabel}
+					{exitContent}
 				</Link>
 			);
 		}
@@ -111,15 +106,13 @@ export function QuizRuntimeHeader({
 					search={search as never}
 					className={exitClassName}
 				>
-					<BackButtonIcon />
-					{exitLabel}
+					{exitContent}
 				</Link>
 			);
 		}
 		return (
 			<Link to="/" className={exitClassName}>
-				<BackButtonIcon />
-				{exitLabel}
+				{exitContent}
 			</Link>
 		);
 	};
