@@ -149,3 +149,27 @@ export function copyClassId(
 	}
 	return defaultAuthoringClassId(classes, currentClassId ?? sourceClassId);
 }
+
+/**
+ * Lớp cho nội dung gộp từ nhiều nguồn. Nguồn riêng của một lớp chỉ được lộ cho
+ * đúng lớp đó: các nguồn riêng khác lớp nhau, hoặc thuộc lớp người gộp không
+ * dạy, thì nội dung gộp chỉ mình họ thấy.
+ */
+export function mergedClassId(
+	classes: readonly { id: string }[],
+	sources: readonly OwnedContent[],
+	currentClassId: string | undefined,
+): string | undefined {
+	const privateClassIds = new Set(
+		sources
+			.filter(isPrivateContent)
+			.map((source) => source.ownership?.classId ?? null),
+	);
+	if (privateClassIds.size === 0) {
+		return defaultAuthoringClassId(classes, currentClassId);
+	}
+	const [only] = privateClassIds;
+	return privateClassIds.size === 1
+		? classes.find((cls) => cls.id === only)?.id
+		: undefined;
+}

@@ -11,6 +11,7 @@ import {
 import { isLibraryImageBasedType } from "@teacher-os/api/library-contracts";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import {
+	type InlineQuestionRef,
 	type ParsedInlineInstruction,
 	parseInlineInstruction,
 } from "@teacher-os/ui/lib/inline-instruction";
@@ -88,6 +89,24 @@ export function resolveQuizPaperPinOverlay(opts: {
 	return { imageTypeMatch, diagramImageUrl, usePinOverlay };
 }
 
+/** Các câu của part có thể nhận ô trả lời đặt ngay trong hướng dẫn. */
+export function inlineEligibleQuestions(
+	part: QuizPart,
+	typeId: string,
+	usePinOverlay: boolean,
+): InlineQuestionRef[] {
+	return part.questions
+		.filter((question) => {
+			if (usePinOverlay && question.pin != null) return false;
+			const effectiveType =
+				question.type ?? (part.source === "group" ? part.typeId : typeId);
+			if (NON_INLINE_QUESTION_TYPES.has(effectiveType)) return false;
+			if (question.opts && question.opts.length > 0) return false;
+			return true;
+		})
+		.map((question) => ({ q: question.q, number: question.number }));
+}
+
 /**
  * Core inline-instruction resolver shared by `QuizPaper` (using its memoized
  * preamble/word-bank maps) and `resolveQuizPaperInline` (for preview callers).
@@ -138,17 +157,11 @@ export function resolveInlineInstructionsForParts(opts: {
 		}
 		if (!candidateHtml) continue;
 
-		const eligibleQuestions = part.questions
-			.filter((question) => {
-				if (opts.usePinOverlay && question.pin != null) return false;
-				const effectiveType =
-					question.type ??
-					(part.source === "group" ? part.typeId : opts.typeId);
-				if (NON_INLINE_QUESTION_TYPES.has(effectiveType)) return false;
-				if (question.opts && question.opts.length > 0) return false;
-				return true;
-			})
-			.map((question) => ({ q: question.q, number: question.number }));
+		const eligibleQuestions = inlineEligibleQuestions(
+			part,
+			opts.typeId,
+			opts.usePinOverlay,
+		);
 
 		if (eligibleQuestions.length === 0) continue;
 
