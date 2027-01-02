@@ -1,7 +1,7 @@
 ---
 title: "Shadowing: 8 mức tốc độ, tự động dừng và bảng phím tắt"
 description: "Học viên chỉnh tốc độ 0.25×–2×, chọn dừng cuối câu hay phát liền mạch, và luyện trọn bài bằng bàn phím với phím tự đổi được."
-status: pending
+status: in-progress
 priority: P2
 effort: "1d"
 issue: 1437
@@ -40,20 +40,20 @@ Nguồn: issue #1437. Phụ thuộc #1433 đã có trên `develop` (ff4abd35). C
 
 | # | Phase | Depends | Status |
 |---|-------|---------|--------|
-| 1 | [Cài đặt được nhớ và 8 mức tốc độ](./phase-01-speed-and-settings.md) | - | Pending |
-| 2 | [Tự động dừng và phát liền mạch](./phase-02-auto-stop.md) | 1 | Pending |
-| 3 | [Phím tắt](./phase-03-shortcuts.md) | 1, 2 | Pending |
-| 4 | [Bằng chứng và tài liệu](./phase-04-proof-and-docs.md) | 1, 2, 3 | Pending |
+| 1 | [Cài đặt được nhớ và 8 mức tốc độ](./phase-01-speed-and-settings.md) | - | Completed |
+| 2 | [Tự động dừng và phát liền mạch](./phase-02-auto-stop.md) | 1 | Completed |
+| 3 | [Phím tắt](./phase-03-shortcuts.md) | 1, 2 | Completed |
+| 4 | [Bằng chứng và tài liệu](./phase-04-proof-and-docs.md) | 1, 2, 3 | In Progress |
 
 ## Success Criteria
 
 - [ ] AC1: Cả 8 mức hoạt động trên video và MP3; giọng máy nhận ba tốc độ khác nhau ở 0.25×, 0.5×, 1× (test), và nghe khác nhau rõ (người nghe trên staging).
-- [ ] AC2: Tắt «Tự động dừng» thì bài phát từ câu đầu đến câu cuối, danh sách chuyển theo.
-- [ ] AC3: Nghe, ghi âm, nghe lại, sang câu trọn bài chỉ bằng bàn phím.
-- [ ] AC4: Đổi phím có hiệu lực ngay và còn sau khi tải lại trang.
-- [ ] AC5: Không phím tắt nào chạy khi đang gõ trong ô «Gõ lại câu bạn vừa nói».
-- [ ] AC6: Có test cho tốc độ, tự động dừng kết hợp lặp, trùng phím, dữ liệu lưu bị hỏng.
-- [ ] AC7: Không tràn ở 375×812, 768×1024, 1440×900, sáng và tối.
+- [x] AC2: Tắt «Tự động dừng» thì bài phát từ câu đầu đến câu cuối, danh sách chuyển theo.
+- [x] AC3: Nghe, ghi âm, nghe lại, sang câu trọn bài chỉ bằng bàn phím.
+- [x] AC4: Đổi phím có hiệu lực ngay và còn sau khi tải lại trang.
+- [x] AC5: Không phím tắt nào chạy khi đang gõ trong ô «Gõ lại câu bạn vừa nói».
+- [x] AC6: Có test cho tốc độ, tự động dừng kết hợp lặp, trùng phím, dữ liệu lưu bị hỏng.
+- [x] AC7: Không tràn ở 375×812, 768×1024, 1440×900, sáng và tối.
 
 ## Risks
 
@@ -94,3 +94,35 @@ Nguồn: issue #1437. Phụ thuộc #1433 đã có trên `develop` (ff4abd35). C
 ### Session 1 — 2027-01-02
 
 Không có câu hỏi phải dừng chờ người dùng: phím mặc định, mức 2 giây và cách xử lý câu không mốc đều đảo lại được, và được nêu trong PR. Verification (Standard, lấy từ red-team): mọi tệp, hàm và số liệu trong plan đã khớp code. Failed 0.
+
+<!-- agentkit:progress:start -->
+## Progress snapshot (AgentKit)
+
+Written by an AgentKit hook; edits inside this block are replaced.
+Updated: 2027-01-02T17:28:12.850Z (PreCompact)
+Branch: vinh19410/feat-shadowing-mo-rong-toc-do-them-tu-dong-dung at b7400de1
+
+Plan phases (from the plan checkboxes): 4 of 5 complete
+- phase-01-speed-and-settings.md: completed
+- phase-02-auto-stop.md: completed
+- phase-03-shortcuts.md: completed
+- phase-04-proof-and-docs.md: completed
+- plan.md: in progress (6/7)
+
+Open steps in plan.md:
+- open: AC1: Cả 8 mức hoạt động trên video và MP3; giọng máy nhận ba tốc độ khác nhau ở 0.25×, 0.5×, 1× (test), và nghe khác nhau rõ (người nghe trên staging).
+
+Uncommitted files: 18
+- CHANGELOG.md
+- plans/270102-1600-1437-shadowing-speed-auto-stop-shortcuts/phase-01-speed-and-settings.md
+- plans/270102-1600-1437-shadowing-speed-auto-stop-shortcuts/phase-02-auto-stop.md
+- plans/270102-1600-1437-shadowing-speed-auto-stop-shortcuts/phase-03-shortcuts.md
+- plans/270102-1600-1437-shadowing-speed-auto-stop-shortcuts/phase-04-proof-and-docs.md
+- plans/journals/270102-1437-shadowing-speed-shortcuts.md
+- plans/reports/1437-controls-1440-dark.png
+- plans/reports/1437-controls-1440-light.png
+- plans/reports/1437-controls-375-dark.png
+- plans/reports/1437-controls-375-light.png
+- plans/reports/1437-controls-768-dark.png
+- plans/reports/1437-controls-768-light.png
+<!-- agentkit:progress:end -->

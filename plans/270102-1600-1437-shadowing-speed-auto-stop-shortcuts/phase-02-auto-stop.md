@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: "Tự động dừng và phát liền mạch"
-status: pending
+status: completed
 priority: P1
 effort: "3h"
 dependencies: [1]
