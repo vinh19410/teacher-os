@@ -44,8 +44,8 @@ Overlay xem trước ở trang quản trị, khu tự luyện, màn học viên,
 ## Progress snapshot (AgentKit)
 
 Written by an AgentKit hook; edits inside this block are replaced.
-Updated: 2027-01-02T16:52:40.046Z (Stop)
-Branch: vinh19410/fix-exam-set-preview at 715de196
+Updated: 2027-01-02T17:08:11.884Z (Stop)
+Branch: vinh19410/fix-exam-set-preview at 1001038b
 
 Plan phases (from the plan checkboxes): 2 of 3 complete
 - phase-01-start.md: completed

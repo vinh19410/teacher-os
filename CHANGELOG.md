@@ -20,6 +20,7 @@ Quy ước khi cập nhật:
 
 ### Changed
 - **Xem trước bộ đề bằng đúng màn làm bài của học viên (`apps/web`):** nút «Xem trước» ở trang soạn bộ đề mở cùng giao diện với xem trước bài tập, có nút chuyển giữa các phần, làm thử và nộp thử được từng phần. Trước đây cả bộ dồn vào một tờ chỉ để đọc, không có ảnh và trình phát file nghe. Số câu ở mỗi phần tính từ 1 như học viên thấy. Đóng bản xem trước thì nội dung đang soạn vẫn còn. (#1486)
+- **Nhắc học phí lần 2 đúng lúc (`apps/student`):** ở «Hành trình học», dòng «Hoàn thành học phí lần 2 để mở khóa» chỉ hiện sau khi buổi ngay trước buổi giữa kỳ kết thúc, không còn hiện từ đầu khóa. Các buổi sau giữa kỳ vẫn có ổ khóa như trước. (#1487)
 - **Danh sách câu Shadowing hiện trọn câu kèm bản dịch (`packages/ui`, `apps/student`, `apps/web`):** đọc được mọi câu và nghĩa tiếng Việt ngay trong danh sách, không phải bấm vào từng câu. Nút «Bản dịch» ở đầu danh sách ẩn hoặc hiện nghĩa cho cả bài, thay cho nút «Nghĩa tiếng Việt» của từng câu; lựa chọn được nhớ trên trình duyệt. Đổi câu thì danh sách tự cuộn tới câu đang luyện. Màn xem lại và tab «Làm thử» của giáo viên cũng vậy. (#1436)
 
 ### Fixed
