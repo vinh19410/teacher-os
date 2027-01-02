@@ -14,7 +14,7 @@ Bấm vào từ trong câu đang luyện thì mở từ điển nhanh với phi�
 
 ## Files
 
-- Create: `packages/api/src/lib/english-word-forms.ts` và test
+- Create: `apps/server/src/lib/dictionary/english-word-forms.ts` và test
 - Modify: `apps/server/src/lib/dictionary/service.ts`, `apps/server/src/routes/student-dictionary.test.ts`
 - Modify: `packages/ui/src/components/quiz/quick-dictionary-popover.tsx`, `quick-dictionary.test.tsx`, `shadowing-sentence.tsx`, `shadowing-lesson-workspace.tsx`, `quiz-take-layout.tsx`
 - Modify: `apps/student/src/routes/_auth/learn/quizzes/attempt/$attemptId.detail.tsx`, `apps/student/test/shadowing-student.test.tsx`
@@ -23,7 +23,7 @@ Bấm vào từ trong câu đang luyện thì mở từ điển nhanh với phi�
 
 ### Task 3.1 — Nghĩa cho từ còn thiếu
 - `english-word-forms.ts`: bảng nghĩa viết tay (dạng viết tắt và từ thường gặp mà D1 thiếu); `baseWordCandidates(word)`: `'s` bỏ đuôi; `-ies` thành `-y`; `-s` bỏ `s`; `-es` chỉ sau `s`, `x`, `z`, `ch`, `sh`, `o`. Từ gốc dưới 3 chữ cái và từ kết thúc bằng `ss` không tách.
-- `service.ts`: mỗi bảng D1 truy vấn một lần với `IN (từ, ...ứng viên)`, chọn theo thứ tự ứng viên. Thứ tự: từ nguyên dạng, bảng viết tay, từ gốc, cache, từ điển ngoài. Kết quả của từ gốc có `word` là từ gốc, `phonetic` và `audioUrl` là `null`.
+- `service.ts`: tra từ nguyên dạng, không có mới tra từng ứng viên (nhiều nhất hai). Thứ tự: từ nguyên dạng, bảng viết tay, từ gốc, cache, từ điển ngoài. Dạng quá khứ viết tay (`spoke`) không được dùng làm từ gốc. Nghĩa danh từ xếp trước, trừ động từ thường gặp (`says`). Kết quả của từ gốc có `word` là từ gốc, `phonetic` và `audioUrl` là `null`.
 - Test: `cares`→`care`, `rides`→`ride`, `catches`→`catch`, `movies`→`movie`, `name's`→`name`, `I'm`, `his`; từ gốc của lớp khác không lộ ra; cache `not_found` cũ không chặn.
 - Verify: `pnpm --filter server exec vitest run src/routes/student-dictionary.test.ts` exit 0.
 
@@ -32,9 +32,9 @@ Bấm vào từ trong câu đang luyện thì mở từ điển nhanh với phi�
 - Tiêu đề và nút nghe dùng từ đã bấm. Kết quả thuộc từ khác thì ghi «Nghĩa của “name”».
 
 ### Task 3.3 — Màn luyện
-- `ShadowingLessonWorkspace` nhận `dictionary?: { lookupWord, resolveAudioUrl }`, tự giữ popover. Có `dictionary` thì từ tra được là nút, nhãn `Tra từ: <từ>`, rộng ít nhất 24px.
+- `ShadowingLessonWorkspace` nhận `dictionary?: { lookupWord, resolveAudioUrl }`, tự giữ popover. Có `dictionary` thì từ tra được là nút, tên nút là chính từ đó và mô tả «Tra từ điển», rộng ít nhất 24px.
 - Bấm thì dừng mọi nguồn âm thanh rồi mở popover. `recPhase` khác `idle` thì nút có `aria-disabled` và không làm gì.
-- Popover mở thì phím tắt tắt. Đổi câu, sang tổng kết hoặc video bắt đầu phát thì popover đóng.
+- Popover mở thì phím tắt tắt. Đổi câu, sang tổng kết, bắt đầu ghi âm hoặc video bắt đầu phát thì popover đóng.
 - Khung bài có `tabIndex={-1}` ở mọi bài để nhận focus.
 
 ### Task 3.4 — Nối các màn

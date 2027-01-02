@@ -39,7 +39,7 @@ Học viên thấy phiên âm dưới từng từ của câu đang luyện, và 
 - **Một giọng:** giọng máy và nhận diện của bài shadowing xin giọng `en-US` thay cho `en-GB`. Máy chỉ có giọng Anh chất lượng cao thì vẫn dùng giọng đó. Màn hình ghi «Phiên âm giọng Mỹ».
 - **Bấm từ:** từ hợp lệ với `normalizeDictionaryWord` là `<button>`, kể cả khi thiếu phiên âm; chữ khác (`9-to-5`, `1900s`, dấu câu) là chữ thường. Bài tính giờ không có nút và hiện huy hiệu «Từ điển đã khóa»; phiên âm vẫn hiện.
 - **Popover:** `ShadowingLessonWorkspace` nhận `dictionary` (hàm tra và hàm đổi URL) rồi tự giữ trạng thái và tự vẽ popover, nên hai màn học viên và «Làm thử» chạy giống nhau. Popover nhận thêm phiên âm trực tiếp từ bài và focus khi mở. Chỉ trả focus khi đóng bằng Esc hoặc nút X, luôn kèm `preventScroll`: mở bằng bàn phím thì về nút từ, mở bằng chuột thì về khung bài để `Space` vẫn là «Nghe mẫu». Video bắt đầu phát thì popover đóng.
-- **Nghĩa cho từ còn thiếu:** server thêm một bước sau kho nội bộ và trước cache: bảng nghĩa viết tay cho dạng viết tắt và các từ thường gặp mà D1 thiếu, rồi từ gốc của `'s` và `-s`. Thử `-s` trước; chỉ thử `-es` sau `s`, `x`, `z`, `ch`, `sh`, `o`. Mỗi bảng D1 chỉ truy vấn một lần với danh sách ứng viên. Nghĩa viết tay trả `source: "vocab_library"`; từ gốc giữ `source` của dòng tìm thấy. Không thêm giá trị `source` mới vì bundle cũ kiểm schema chặt. Bước này áp dụng cho cả ô tra từ ở bài Reading và Listening.
+- **Nghĩa cho từ còn thiếu:** server thêm một bước sau kho nội bộ và trước cache: bảng nghĩa viết tay cho dạng viết tắt và các từ thường gặp mà D1 thiếu, rồi từ gốc của `'s` và `-s`. Thử `-s` trước; chỉ thử `-es` sau `s`, `x`, `z`, `ch`, `sh`, `o`. Mỗi từ có nhiều nhất hai ứng viên, tra lần lượt và chỉ khi từ nguyên dạng không có. Nghĩa viết tay trả `source: "vocab_library"`; từ gốc giữ `source` của dòng tìm thấy. Không thêm giá trị `source` mới vì bundle cũ kiểm schema chặt. Bước này áp dụng cho cả ô tra từ ở bài Reading và Listening.
 
 ## Decisions taken without asking
 
@@ -77,8 +77,8 @@ Học viên thấy phiên âm dưới từng từ của câu đang luyện, và 
 ## Progress snapshot (AgentKit)
 
 Written by an AgentKit hook; edits inside this block are replaced.
-Updated: 2027-01-02T09:20:33.790Z (Stop)
-Branch: vinh19410/feat-shadowing-hien-phien-am-ipa-va-bam-vao-tu-d at 7e7c343e
+Updated: 2027-01-02T10:08:42.175Z (Stop)
+Branch: vinh19410/feat-shadowing-hien-phien-am-ipa-va-bam-vao-tu-d at 4020d584
 
 Plan phases (from the plan checkboxes): 0 of 5 complete
 - phase-01-ipa-data.md: pending
@@ -90,16 +90,24 @@ Plan phases (from the plan checkboxes): 0 of 5 complete
 Open steps in plan.md:
 - open: AC1: Ít nhất 95% số từ của 14 bài có phiên âm; danh sách từ thiếu có trong POT.
 - open: AC2: don't , I'm , my name's hiện phiên âm đúng.
-- open: AC3: Bấm một từ thì popover hiện phiên âm, nghĩa tiếng Việt và nút nghe.
+- open: AC3: Bấm một từ thì popover hiện phiên âm, nghĩa tiếng Việt và nút nghe. Danh sách từ của 14 bài còn thiếu nghĩa Việt có trong POT.
 - open: AC4: Bật/tắt IPA giữ nguyên sau khi tải lại trang.
 - open: AC5: Bài không phải shadowing không tải dữ liệu IPA.
 - more open steps: 2
 
-Uncommitted files: 4
-- plans/270102-0917-1434-shadowing-ipa-word-lookup/phase-01-ipa-data.md
-- plans/270102-0917-1434-shadowing-ipa-word-lookup/phase-02-display.md
-- plans/270102-0917-1434-shadowing-ipa-word-lookup/phase-03-word-lookup.md
-- plans/270102-0917-1434-shadowing-ipa-word-lookup/phase-04-proof-and-docs.md
+Uncommitted files: 20
+- AGENTS.md
+- DESIGN.md
+- apps/e2e/specs/assignment-preview-parity.spec.ts
+- apps/e2e/specs/shadowing-lesson.spec.ts
+- apps/server/src/lib/dictionary/english-word-forms.test.ts
+- apps/server/src/lib/dictionary/english-word-forms.ts
+- apps/server/src/lib/dictionary/service.ts
+- apps/server/src/routes/student-dictionary.test.ts
+- apps/web/src/components/assignments/student-take-preview.tsx
+- docs/study-packs-runbook.md
+- packages/ui/scripts/build-english-ipa.mjs
+- packages/ui/scripts/build-english-ipa.test.mjs
 <!-- agentkit:progress:end -->
 
 ## Red Team Review
@@ -119,7 +127,7 @@ Uncommitted files: 4
 | Focus rơi về `body` khi đổi câu từ nút từ | Medium | Accept (modified): phím tắt không chạy trên nút từ, như mọi nút khác | Phase 3 |
 | Bấm vào video khi popover đang mở | Medium | Accept | Phase 3 |
 | Nguồn của nghĩa viết tay | Medium | Accept: `vocab_library` | Phase 3 |
-| Nhiều truy vấn D1 cho mỗi ứng viên | Medium | Accept: một truy vấn mỗi bảng | Phase 3 |
+| Nhiều truy vấn D1 cho mỗi ứng viên | Medium | Accept (modified): nhiều nhất hai ứng viên, chỉ chạy khi từ nguyên dạng không có | Phase 3 |
 | Chuỗi `riːd, red` phá hợp đồng module | Medium | Accept: trả mảng | Phase 1 |
 | Mã băm bị cắt ngắn | Medium | Accept | Phase 1 |
 | Thiếu spec so màn học viên và giáo viên | Medium | Accept | Phase 4 |
