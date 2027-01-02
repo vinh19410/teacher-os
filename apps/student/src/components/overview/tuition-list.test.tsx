@@ -91,4 +91,70 @@ describe("TuitionList", () => {
 		expect(valueEl?.className).toContain("text-foreground");
 		expect(valueEl?.className).not.toContain("text-destructive");
 	});
+
+	it("keeps large VND amounts on one line with symmetric auto-stacking tiles (#1451)", () => {
+		const { container } = render(
+			<TuitionList
+				invoices={[
+					makeInvoice({
+						id: "inv-large",
+						amount: 128_450_000,
+						paidAmount: 0,
+						amountDue: 128_450_000,
+						status: "unpaid",
+					}),
+					makeInvoice({
+						id: "inv-settled",
+						amount: 14_900_000,
+						paidAmount: 14_900_000,
+						amountDue: 0,
+						status: "paid",
+					}),
+				]}
+			/>,
+		);
+
+		const section = container.querySelector("section");
+		expect(section?.classList.contains("p-4")).toBe(true);
+		expect(section?.classList.contains("sm:p-6")).toBe(true);
+
+		const stats = screen.getByTestId("student-tuition-stats");
+		for (const cls of [
+			"flex",
+			"flex-wrap",
+			"sm:grid",
+			"sm:grid-cols-2",
+			"sm:gap-4",
+		]) {
+			expect(stats.classList.contains(cls)).toBe(true);
+		}
+
+		for (const labelText of ["Đã đóng", "Còn lại"]) {
+			const tile = screen.getByText(labelText).parentElement as HTMLElement;
+			for (const cls of [
+				"min-w-max",
+				"grow",
+				"basis-[calc(50%-0.5rem)]",
+				"p-3",
+				"sm:min-w-0",
+				"sm:basis-auto",
+				"sm:p-4",
+			]) {
+				expect(tile.classList.contains(cls)).toBe(true);
+			}
+			const valueEl = tile.children.item(1) as HTMLElement;
+			expect(valueEl.classList.contains("whitespace-nowrap")).toBe(true);
+			expect(valueEl.classList.contains("text-base")).toBe(true);
+			expect(valueEl.classList.contains("sm:text-lg")).toBe(true);
+			expect(valueEl.classList.contains("tabular-nums")).toBe(true);
+			expect(valueEl.classList.contains("break-words")).toBe(false);
+		}
+
+		const links = screen.getAllByRole("link");
+		expect(links).toHaveLength(2);
+		for (const link of links) {
+			expect(link.classList.contains("flex-wrap")).toBe(true);
+			expect(link.classList.contains("sm:flex-nowrap")).toBe(true);
+		}
+	});
 });

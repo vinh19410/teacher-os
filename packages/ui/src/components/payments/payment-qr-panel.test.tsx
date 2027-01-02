@@ -87,4 +87,24 @@ describe("PaymentQrPanel", () => {
 		expect(html).toContain("Giáo viên chưa thiết lập nhận chuyển khoản");
 		expect(html).not.toContain("Chuyển khoản theo QR dưới đây");
 	});
+
+	it("guards narrow viewports with responsive QR size, wrapped rows, and nowrap amount/copy (#1451)", () => {
+		const html = renderToStaticMarkup(
+			<PaymentQrPanel
+				data={{
+					...basePayable,
+					amount: 128_450_000,
+					amountDue: 128_450_000,
+				}}
+			/>,
+		);
+		expect(html).toContain("aspect-square w-64 max-w-full");
+		expect(html).not.toContain("size-64");
+		expect(html).toMatch(
+			/<span[^>]*whitespace-nowrap[^>]*>128\.450\.000đ<\/span>/,
+		);
+		expect(html).toMatch(
+			/<button[^>]*shrink-0 whitespace-nowrap[^>]*>Sao chép<\/button>/,
+		);
+	});
 });

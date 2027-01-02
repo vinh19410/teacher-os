@@ -34,12 +34,12 @@ function MiniStat({
 	hot?: boolean;
 }) {
 	return (
-		<div className="rounded-xl border bg-card p-4 text-card-foreground shadow-sm">
+		<div className="min-w-max grow basis-[calc(50%-0.5rem)] rounded-xl border bg-card p-3 text-card-foreground shadow-sm sm:min-w-0 sm:basis-auto sm:p-4">
 			<div className="font-mono text-[10px] text-muted-foreground uppercase tracking-[0.18em]">
 				{label}
 			</div>
 			<div
-				className={`mt-2 break-words font-medium font-mono text-lg tabular-nums leading-none ${
+				className={`mt-2 whitespace-nowrap font-medium font-mono text-base tabular-nums leading-none sm:text-lg ${
 					hot ? "text-destructive" : "text-foreground"
 				}`}
 			>
@@ -60,14 +60,17 @@ export function TuitionList({ invoices }: { invoices: StudentInvoiceItem[] }) {
 	const totalPaid = invoices.reduce((sum, inv) => sum + paidOf(inv), 0);
 	const totalDue = invoices.reduce((sum, inv) => sum + dueOf(inv), 0);
 	return (
-		<section className="self-start rounded-xl border bg-card p-6 shadow-sm">
+		<section className="self-start rounded-xl border bg-card p-4 shadow-sm sm:p-6">
 			{/* Heading role pinned by e2e (tuition-bank-transfer) — styled as the
 			design's mono kicker, still a real h2 for the outline. */}
 			<h2 className="font-mono text-[11px] text-primary uppercase tracking-[0.2em]">
 				Học phí
 			</h2>
 
-			<div className="mt-4 grid grid-cols-2 gap-4">
+			<div
+				className="mt-4 flex flex-wrap gap-3 sm:grid sm:grid-cols-2 sm:gap-4"
+				data-testid="student-tuition-stats"
+			>
 				<MiniStat label="Đã đóng" value={fmtVnd(totalPaid)} />
 				<MiniStat label="Còn lại" value={fmtVnd(totalDue)} hot={totalDue > 0} />
 			</div>
@@ -78,7 +81,7 @@ export function TuitionList({ invoices }: { invoices: StudentInvoiceItem[] }) {
 						<Link
 							to="/tuition/$invoiceId"
 							params={{ invoiceId: inv.id }}
-							className="flex items-center justify-between gap-3 py-3 transition-colors hover:text-primary focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+							className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 py-3 transition-colors hover:text-primary focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none sm:flex-nowrap"
 						>
 							{isSettled(inv) ? (
 								<>
@@ -87,11 +90,13 @@ export function TuitionList({ invoices }: { invoices: StudentInvoiceItem[] }) {
 											{normalizeInvoiceTypeLabel(inv.type)}
 										</span>
 									</div>
-									<div className="flex flex-none items-center gap-2">
-										<span className="font-medium font-mono text-sm">
+									<div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 sm:ml-0 sm:flex-none sm:flex-nowrap">
+										<span className="whitespace-nowrap font-medium font-mono text-sm tabular-nums">
 											{fmtVnd(inv.amount)}
 										</span>
-										<Tag success>Đã thanh toán</Tag>
+										<span className="shrink-0 whitespace-nowrap">
+											<Tag success>Đã thanh toán</Tag>
+										</span>
 									</div>
 								</>
 							) : (
@@ -104,11 +109,11 @@ export function TuitionList({ invoices }: { invoices: StudentInvoiceItem[] }) {
 											{inv.due ? `Hạn ${inv.due}` : "Chưa có hạn đóng"}
 										</span>
 									</div>
-									<div className="flex flex-none flex-col items-end gap-0.5">
-										<span className="font-medium font-mono text-sm">
+									<div className="ml-auto flex min-w-0 max-w-full flex-col items-end gap-0.5 text-right sm:ml-0 sm:flex-none">
+										<span className="whitespace-nowrap font-medium font-mono text-sm tabular-nums">
 											{fmtVnd(inv.amountDue)}
 										</span>
-										<span className="font-mono text-[11px] text-muted-foreground">
+										<span className="font-mono text-[11px] text-muted-foreground tabular-nums">
 											{inv.paidAmount > 0
 												? `Đã nhận ${fmtVnd(inv.paidAmount)} / ${fmtVnd(inv.amount)}`
 												: `Tổng ${fmtVnd(inv.amount)}`}
