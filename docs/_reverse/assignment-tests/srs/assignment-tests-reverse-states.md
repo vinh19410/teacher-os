@@ -87,7 +87,7 @@ stateDiagram-v2
     state "Panel soát đáp án" as AnswersPanel
     AnswersPanel --> Composing : Đóng
     Composing --> Preview : Xem trước
-    state "Preview paper" as Preview
+    state "Màn học viên từng phần" as Preview
     Preview --> Composing : Quay lại soạn
     Composing --> Saving : Tạo bộ đề / Lưu thông tin
     state "Saving — submit.run" as Saving

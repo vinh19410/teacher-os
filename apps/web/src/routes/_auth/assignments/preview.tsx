@@ -4,27 +4,20 @@ import {
 	useNavigate,
 	useRouter,
 } from "@tanstack/react-router";
-import { isAssignmentImageUrl } from "@teacher-os/api/contracts";
-import { isLibraryImageBasedType } from "@teacher-os/api/library-contracts";
 import { useState } from "react";
 import { StudentTakePreview } from "@/components/assignments/student-take-preview";
 import { BANK_SEARCH } from "@/components/homework-hub/homework-hub-search";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PageHead } from "@/components/ui/page-head";
-import {
-	type PreviewDraft,
-	readPreviewDraft,
-} from "@/lib/assignment-preview-draft";
+import { readPreviewDraft } from "@/lib/assignment-preview-draft";
 import { useCanEditContent } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
 import {
-	assignmentPromptAudioUrl,
-	assignmentTempAudioUrl,
-} from "@/lib/repos/assignment-audio";
-import {
+	previewAudioUrl,
 	previewDraftFromPrompt,
 	previewFromDraft,
+	sanitizeComposerDraftImageUrl,
 } from "@/lib/student-preview";
 import { usePreviewAudio } from "@/lib/use-preview-audio";
 
@@ -44,28 +37,6 @@ export const Route = createFileRoute("/_auth/assignments/preview")({
 	}),
 	component: PreviewAssignmentRoute,
 });
-
-/**
- * Đề reading thông thường giữ nguyên ảnh minh hoạ hợp lệ (`https://`,
- * `/public/library-images/...`, `/study-pack-images/...`); URL `https://` còn
- * sót khi giáo viên chuyển từ dạng `diagram`/`map` sang non-reading/non-image
- * phải bị lọc bỏ ở preview draft (#269).
- */
-function sanitizeComposerDraftImageUrl(draft: PreviewDraft): PreviewDraft {
-	const raw = draft.imageUrl?.trim() ?? "";
-	if (!raw) return draft;
-	const skillId = draft.skill ?? "writing";
-	const typeId = draft.type ?? draft.genre ?? "discuss";
-	const hasImageBasedType =
-		isLibraryImageBasedType(skillId, typeId) ||
-		(draft.items ?? []).some(
-			(item) =>
-				Boolean(item.type) && isLibraryImageBasedType(skillId, item.type ?? ""),
-		);
-	if (hasImageBasedType) return draft;
-	if (skillId === "reading" && isAssignmentImageUrl(raw)) return draft;
-	return { ...draft, imageUrl: "" };
-}
 
 function PreviewAssignmentRoute() {
 	const navigate = useNavigate();
@@ -89,17 +60,7 @@ function PreviewAssignmentRoute() {
 		: storageDraft
 			? sanitizeComposerDraftImageUrl(storageDraft)
 			: null;
-	const savedAudioPromptId =
-		bankPrompt?.id ?? draft?.savedPromptId ?? draft?.promptId;
-	const previewAudioSrc = draft
-		? typeof draft.audioFileId === "string" &&
-			draft.audioFileId.trim().length > 0
-			? assignmentTempAudioUrl(draft.audioFileId.trim())
-			: draft.audioFileId !== null && draft.hasSavedAudio && savedAudioPromptId
-				? assignmentPromptAudioUrl(savedAudioPromptId)
-				: null
-		: null;
-	const audio = usePreviewAudio(previewAudioSrc);
+	const audio = usePreviewAudio(draft ? previewAudioUrl(draft) : null);
 
 	if (id && !bankPrompt) {
 		return (
