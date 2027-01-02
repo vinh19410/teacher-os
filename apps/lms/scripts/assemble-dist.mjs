@@ -6,6 +6,7 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	statSync,
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,6 +31,9 @@ export const PORTAL_MOUNTS = [
 	{ pkg: "student", mount: "student", outDir: "dist", env: {} },
 	{ pkg: "admin", mount: "platform", outDir: "dist", env: {} },
 ];
+
+/** Cloudflare Workers từ chối deploy khi một tệp tĩnh vượt mức này. */
+const MAX_ASSET_BYTES = 25 * 1024 * 1024;
 
 const DEFAULT_LMS_OUT_DIR = path.resolve(import.meta.dirname, "../dist");
 const DEFAULT_REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
@@ -270,6 +274,15 @@ export function assemblePortalDists(options = {}) {
 			throw new Error(
 				`[lms:assemble] Built portal "student" assets do not match expected VITE_STUDENT_PRACTICE_ENABLED="${expectedStudentPractice ? "true" : "false"}" — refusing to assemble mismatched bundle`,
 			);
+		}
+
+		for (const name of readdirSync(portalDist, { recursive: true })) {
+			const { size } = statSync(path.join(portalDist, String(name)));
+			if (size > MAX_ASSET_BYTES) {
+				throw new Error(
+					`[lms:assemble] Portal "${mount}" asset "${name}" is ${size} bytes — over the 25 MiB Workers limit`,
+				);
+			}
 		}
 
 		const targetDir = path.join(lmsOutDir, mount);

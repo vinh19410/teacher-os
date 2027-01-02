@@ -76,7 +76,8 @@ export function buildContentSecurityPolicy(
 
 	const directives = [
 		"default-src 'self'",
-		`script-src 'self'${analyticsSource}`,
+		// Bộ nhận diện giọng nói của bài shadowing chạy WebAssembly trong worker.
+		`script-src 'self'${isStudent ? " 'wasm-unsafe-eval'" : ""}${analyticsSource}`,
 		...(isStudent ? ["worker-src 'self'"] : []),
 		"style-src 'self' 'unsafe-inline'",
 		"img-src 'self' data: blob: https:",

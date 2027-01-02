@@ -418,6 +418,8 @@ describe("apps/lms worker fetch handler", () => {
 			);
 			const csp = res.headers.get("content-security-policy") ?? "";
 			expect(csp).toContain("worker-src 'self'");
+			expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
+			expect(csp).not.toContain("'unsafe-eval'");
 			expect(csp).toContain("blob:");
 			expect(csp).toContain("frame-src https://www.youtube-nocookie.com;");
 		}
@@ -473,6 +475,7 @@ describe("apps/lms worker fetch handler", () => {
 			);
 			const csp = res.headers.get("content-security-policy") ?? "";
 			expect(csp).not.toContain("worker-src");
+			expect(csp).not.toContain("wasm-unsafe-eval");
 			expect(csp).toContain("frame-src https://www.youtube-nocookie.com;");
 		}
 
