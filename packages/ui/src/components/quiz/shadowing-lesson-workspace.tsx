@@ -934,6 +934,10 @@ export function ShadowingLessonWorkspace({
 			role="status"
 			className="rounded-lg border border-warn/30 bg-warn-soft px-3.5 py-2.5 text-foreground text-xs"
 		>
+			{/* Ở «Tổng kết» không thấy câu đang mở, nên phải ghi rõ là câu nào. */}
+			{view === "summary" && !micNotice.elsewhere
+				? `Câu ${currentIdx + 1}: `
+				: null}
 			{micNotice.message}
 		</div>
 	) : null;
@@ -1117,7 +1121,9 @@ export function ShadowingLessonWorkspace({
 
 			{/* Nộp bài bị khóa trong lúc chấm, nên nút «Hủy» phải có ở mọi tab. */}
 			{view === "practice" ? null : scoringStatus}
-			{view !== "practice" && micNotice?.elsewhere ? noticeBox : null}
+			{micNotice?.elsewhere
+				? view !== "practice" && noticeBox
+				: view === "summary" && needsSelfAssess && noticeBox}
 
 			{/* Video giữ nguyên chỗ trong cây ở mọi tab: dời đi là iframe tải lại. */}
 			<div

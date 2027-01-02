@@ -214,8 +214,11 @@ describe("whisper recognizer", () => {
 		const run = await startRun();
 		run.worker.reply({ type: "transcribe" });
 		show(false);
+		// Trang bị bỏ lúc đang ẩn rồi mở lại: máy vẫn được dùng tiếp.
+		expect(await create().check()).toBe("download");
 		await vi.advanceTimersByTimeAsync(120_000);
 		show(true);
+		expect(await create().check()).toBe("unavailable");
 		await vi.advanceTimersByTimeAsync(30_000);
 		run.worker.reply({ type: "result", text: "I think so" });
 		await expect(run.result).resolves.toBe("I think so");

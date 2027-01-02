@@ -115,7 +115,7 @@ export function createWhisperRecognizer(options: {
 			const settle = () => {
 				clearTimeout(silenceTimer);
 				signal.removeEventListener("abort", onAbort);
-				document.removeEventListener("visibilitychange", watch);
+				document.removeEventListener("visibilitychange", onVisibility);
 				active.onmessage = null;
 				active.onerror = null;
 				setRunning(false);
@@ -151,8 +151,17 @@ export function createWhisperRecognizer(options: {
 				}, WORKER_SILENCE_MS);
 			};
 
+			const onVisibility = () => {
+				// Hệ điều hành có thể bỏ hẳn trang đang ẩn mà không báo trước: đó không
+				// phải là máy hết bộ nhớ vì nhận diện.
+				setRunning(
+					!document.hidden && (stage === "prepare" || stage === "transcribe"),
+				);
+				watch();
+			};
+
 			signal.addEventListener("abort", onAbort);
-			document.addEventListener("visibilitychange", watch);
+			document.addEventListener("visibilitychange", onVisibility);
 			active.onerror = (event) => fail("device", event.message);
 			active.onmessage = ({ data }: MessageEvent<WhisperReply>) => {
 				watch();

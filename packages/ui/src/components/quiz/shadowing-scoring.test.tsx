@@ -466,6 +466,20 @@ describe("recognition on the device", () => {
 		expect(screen.getByText(/^Câu 1 chưa có điểm/)).toBeTruthy();
 	});
 
+	it("says on the summary tab that the last recording got no score", async () => {
+		const heard = deferred<string>();
+		render(
+			<Lesson
+				recognizer={fakeRecognizer({ transcribe: () => heard.promise })}
+			/>,
+		);
+		await startRecording();
+		await stopRecording();
+		fireEvent.click(screen.getByRole("tab", { name: "Tổng kết" }));
+		await act(async () => heard.resolve(""));
+		expect(screen.getByText(/^Câu 1: Chưa nhận ra lời bạn nói/)).toBeTruthy();
+	});
+
 	it("keeps the cancel button within reach on the summary tab", async () => {
 		const recognizer = fakeRecognizer({
 			transcribe: vi.fn(() => new Promise<string>(() => {})),
