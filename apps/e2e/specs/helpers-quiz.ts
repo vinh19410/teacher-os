@@ -26,6 +26,9 @@ export interface QuizSeedQuestion {
 	explanation?: string;
 	/** Nghĩa tiếng Việt từng câu cho dạng shadowing. */
 	translation?: string;
+	/** Đoạn của câu trong video, chỉ cho dạng shadowing. */
+	startMs?: number;
+	endMs?: number;
 	/** Ghim nhãn trên ảnh đề, tính theo phần trăm khung ảnh. */
 	pin?: { x: number; y: number } | null;
 }
@@ -71,6 +74,8 @@ export interface QuizSeedPrompt {
 	audioName?: string;
 	/** Object key R2 sau khi upload MP3 qua `PUT /api/assignments/audio`. */
 	audioKey?: string | null;
+	/** Mã video YouTube của bài shadowing. */
+	youtubeId?: string;
 	/** Ảnh đề — mặc định không có. */
 	imageUrl?: string;
 	/** Ngày buổi học gắn bài tập (YYYY-MM-DD) — mặc định null. */
@@ -272,8 +277,8 @@ export async function seedQuizFixture(opts: {
 				sql: `INSERT INTO assignment_prompt (
 						id, org_id, task, genre, skill, part, type, title, band, source,
 						prompt, intro, passage, transcript, cue_topic, cue_points,
-						audio_name, audio_key, image_url, questions, option_bank, groups, note, status, created_at
-					) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'ready', ?)`,
+						audio_name, audio_key, image_url, questions, option_bank, groups, note, youtube_video, status, created_at
+					) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'ready', ?)`,
 				args: [
 					promptId,
 					orgId,
@@ -300,6 +305,7 @@ export async function seedQuizFixture(opts: {
 					JSON.stringify(prompt.optionBank ?? []),
 					JSON.stringify(prompt.groups ?? []),
 					prompt.note,
+					prompt.youtubeId ?? null,
 					now,
 				],
 			});

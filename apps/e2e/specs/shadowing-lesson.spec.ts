@@ -41,6 +41,86 @@ const SHADOWING_QUESTIONS = [
 	},
 ];
 
+/** Đăng ký và xác minh học viên qua luồng thật, rồi đứng ở trang chủ học viên. */
+async function openStudentPortal(
+	page: Page,
+	studentEmail: string,
+): Promise<void> {
+	await page.goto(`${LMS_ORIGIN}/login?tab=signup`);
+	await page.locator("#signup-name").fill("Học Viên Shadowing");
+	await page.locator("#signup-email").fill(studentEmail);
+	await page.locator("#signup-password").fill(PASSWORD);
+	await page.locator("#signup-confirm-password").fill(PASSWORD);
+	await page.locator("#signup-accept-terms").check();
+	await page.locator("#panel-signup button[type='submit']").click();
+	await expect(page.getByText("Email chưa được xác thực")).toBeVisible({
+		timeout: 15_000,
+	});
+	await verifyStudentEmailFromMailLog(page, studentEmail);
+	await expect(page).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}/?$`), {
+		timeout: 30_000,
+	});
+
+	const dismissPlacement = page.getByRole("button", { name: "Để sau" });
+	if (await dismissPlacement.isVisible({ timeout: 2_000 }).catch(() => false)) {
+		await dismissPlacement.click();
+	}
+}
+
+const VIDEO_ID = "t6-fT0hjTvc";
+const REMOVED_VIDEO_ID = "AAAAAAAAAAA";
+
+/**
+ * Trang nhúng giả nói đúng giao thức `postMessage` của YouTube, để spec không
+ * phụ thuộc mạng. Nó ghi lại đoạn đã phát vào `data-played` trên `<body>`.
+ */
+const FAKE_EMBED_HTML = `<!doctype html><body style="margin:0;background:#111;color:#fff;font:16px sans-serif">
+<p style="padding:16px">Video giả</p><script>
+const removed = location.pathname.endsWith("${REMOVED_VIDEO_ID}");
+let time = 0, state = -1, rate = 1, startedAt = 0, from = 0, greeted = false;
+const now = () => state === 1 ? time + (Date.now() - startedAt) / 1000 * rate : time;
+const send = (event, info) => parent.postMessage(JSON.stringify({ event, info, id: 1, channel: "widget" }), "*");
+const set = (next) => { time = now(); startedAt = Date.now(); state = next; send("onStateChange", next); };
+addEventListener("message", ({ data }) => {
+  const message = JSON.parse(data);
+  if (message.event === "listening" && !greeted) {
+    greeted = true;
+    if (removed) { send("onError", 100); return; }
+    send("onReady"); send("initialDelivery", { currentTime: 0, playerState: -1, playbackRate: 1 });
+  }
+  if (message.event !== "command") return;
+  if (message.func === "seekTo") { time = message.args[0]; startedAt = Date.now(); }
+  if (message.func === "setPlaybackRate") { time = now(); startedAt = Date.now(); rate = message.args[0]; }
+  if (message.func === "playVideo" && state !== 1) { from = time; set(1); }
+  if (message.func === "pauseVideo" && state === 1) {
+    set(2);
+    document.body.dataset.played = (document.body.dataset.played || "") + from.toFixed(2) + "-" + time.toFixed(2) + ";";
+  }
+});
+setInterval(() => { if (state === 1) send("infoDelivery", { currentTime: now(), playerState: state, playbackRate: rate }); }, 100);
+</script></body>`;
+
+async function fakeYoutube(page: Page): Promise<void> {
+	await page.route("https://www.youtube-nocookie.com/**", (route) =>
+		route.fulfill({
+			contentType: "text/html; charset=utf-8",
+			body: FAKE_EMBED_HTML,
+		}),
+	);
+}
+
+/** Các đoạn video giả đã phát, tính bằng giây. */
+async function playedSegments(page: Page): Promise<[number, number][]> {
+	const raw = await page
+		.frameLocator('iframe[src*="youtube-nocookie.com"]')
+		.locator("body")
+		.getAttribute("data-played");
+	return (raw ?? "")
+		.split(";")
+		.filter(Boolean)
+		.map((part) => part.split("-").map(Number) as [number, number]);
+}
+
 async function assertNoOverflow(
 	page: Page,
 	width: number,
@@ -70,6 +150,7 @@ test.describe("Shadowing practice UI (#1091)", () => {
 
 		const teacherContext = await browser.newContext({ baseURL: WEB_ORIGIN });
 		const teacherPage = await teacherContext.newPage();
+		await fakeYoutube(teacherPage);
 		const studentEmail = `shadow.student.${runToken}@test.local`;
 		let fixture: QuizFixture;
 
@@ -151,27 +232,7 @@ test.describe("Shadowing practice UI (#1091)", () => {
 		page.on("dialog", (d) => void d.accept());
 
 		try {
-			await page.goto(`${LMS_ORIGIN}/login?tab=signup`);
-			await page.locator("#signup-name").fill("Học Viên Shadowing");
-			await page.locator("#signup-email").fill(studentEmail);
-			await page.locator("#signup-password").fill(PASSWORD);
-			await page.locator("#signup-confirm-password").fill(PASSWORD);
-			await page.locator("#signup-accept-terms").check();
-			await page.locator("#panel-signup button[type='submit']").click();
-			await expect(page.getByText("Email chưa được xác thực")).toBeVisible({
-				timeout: 15_000,
-			});
-			await verifyStudentEmailFromMailLog(page, studentEmail);
-			await expect(page).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}/?$`), {
-				timeout: 30_000,
-			});
-
-			const dismissPlacement = page.getByRole("button", { name: "Để sau" });
-			if (
-				await dismissPlacement.isVisible({ timeout: 2_000 }).catch(() => false)
-			) {
-				await dismissPlacement.click();
-			}
+			await openStudentPortal(page, studentEmail);
 
 			// Open shadowing assignment
 			await page
@@ -269,6 +330,109 @@ test.describe("Shadowing practice UI (#1091)", () => {
 			await expect(page.getByText("Nhấn để nói theo câu mẫu")).toBeVisible();
 			await expect(page.getByTestId("shadowing-score")).toHaveText("100%");
 			expect(fixture.assignmentIds.length).toBe(1);
+		} finally {
+			await studentContext.close();
+		}
+	});
+
+	test("plays each sentence from the video, and a removed video still lets the student submit", async ({
+		browser,
+	}) => {
+		test.setTimeout(120_000);
+		const studentEmail = `shadow.video.${runToken}@test.local`;
+		const videoTitle = `E2E Shadowing video ${runToken}`;
+		const removedTitle = `E2E Shadowing video đã gỡ ${runToken}`;
+		const timed = SHADOWING_QUESTIONS.map((question, index) => ({
+			...question,
+			startMs: 2_000 + index * 5_000,
+			endMs: 3_200 + index * 5_000,
+		}));
+
+		const teacherContext = await browser.newContext({ baseURL: WEB_ORIGIN });
+		try {
+			const teacherEmail = await signUpViaApi(await teacherContext.newPage(), {
+				name: "Cô Shadowing Video",
+			});
+			const prompt = {
+				skill: "listening",
+				part: "s1",
+				type: "shadowing",
+				note: "",
+				passage: "",
+				questions: timed,
+			};
+			await seedQuizFixture({
+				orgId: await orgIdForTeacherEmail(teacherEmail),
+				orgName: "unused",
+				className: `Lớp Shadowing video ${runToken}`,
+				studentName: "Học Viên Shadowing",
+				studentEmail,
+				prompts: [
+					{ ...prompt, title: videoTitle, youtubeId: VIDEO_ID },
+					{ ...prompt, title: removedTitle, youtubeId: REMOVED_VIDEO_ID },
+				],
+			});
+		} finally {
+			await teacherContext.close();
+		}
+
+		const studentContext = await browser.newContext({ baseURL: LMS_ORIGIN });
+		const page = await studentContext.newPage();
+		page.on("dialog", (d) => void d.accept());
+		await fakeYoutube(page);
+		const openLesson = async (title: string) => {
+			await page.getByRole("link", { name: `Làm bài: ${title}` }).click();
+			await page
+				.getByRole("alertdialog", { name: "Bắt đầu làm bài" })
+				.getByRole("button", { name: "Bắt đầu" })
+				.click();
+			await expect(page.getByTestId("shadowing-sentence-pos")).toHaveText(
+				"Câu 01/03",
+			);
+		};
+
+		try {
+			await openStudentPortal(page, studentEmail);
+			await openLesson(videoTitle);
+
+			// Choosing a sentence plays its own part of the video, then stops
+			await page.getByRole("button", { name: /Câu sau/i }).click();
+			await expect
+				.poll(async () => (await playedSegments(page)).length)
+				.toBe(1);
+			const [[from, to]] = (await playedSegments(page)) as [[number, number]];
+			expect(from).toBeCloseTo(7, 1);
+			expect(Math.abs(to - 8.2)).toBeLessThanOrEqual(0.3);
+
+			for (const [width, height] of [
+				[1440, 900],
+				[768, 1024],
+				[375, 812],
+			] as const) {
+				await assertNoOverflow(page, width, height);
+				await expect(
+					page.locator('iframe[src*="youtube-nocookie.com"]'),
+				).toBeVisible();
+				await capturePot(page, `1433-student-video-${width}.png`);
+			}
+			await page.setViewportSize({ width: 1440, height: 900 });
+
+			await page.goto(`${STUDENT_BASE_URL}/`);
+			await openLesson(removedTitle);
+			await expect(page.getByText(/Không phát được video/)).toBeVisible();
+			await capturePot(page, "1433-student-video-removed.png");
+			await page.getByRole("button", { name: /Gõ câu để kiểm tra/i }).click();
+			await page
+				.getByLabel(/Gõ lại câu bạn vừa nói/i)
+				.fill("Excuse me sorry do you speak English");
+			await page.getByRole("button", { name: /Chấm thử/i }).click();
+			await expect(page.getByTestId("shadowing-score")).toHaveText("100%");
+			await page.getByRole("button", { name: "Nộp bài" }).click();
+			await page
+				.getByRole("alertdialog", { name: "Bạn còn câu chưa luyện" })
+				.getByRole("button", { name: "Nộp bài" })
+				.click();
+			await expect(page.getByTestId("shadowing-summary-panel")).toBeVisible();
 		} finally {
 			await studentContext.close();
 		}
