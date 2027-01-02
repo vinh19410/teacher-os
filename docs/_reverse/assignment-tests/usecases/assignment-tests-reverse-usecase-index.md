@@ -12,7 +12,7 @@ Actor chính: **GV** = Giáo viên (org member). Hệ thống phụ: Kernel snap
 | UC-04 | Gỡ part khỏi slot | GV | Bỏ prompt khỏi test, prompt ở lại ngân hàng | `uc-04-go-part.md` |
 | UC-05 | Cập nhật thông tin bộ đề | GV | PATCH metadata; skill bất biến | `uc-05-cap-nhat-bo-de.md` |
 | UC-06 | Soát đáp án bộ đề | GV | Dán key, so khớp, áp thay đổi vào prompt | `uc-06-soat-dap-an.md` |
-| UC-07 | Xem trước bộ đề | GV | Paper học viên không lộ đáp án | `uc-07-xem-truoc.md` |
+| UC-07 | Xem trước bộ đề | GV | Màn học viên từng phần, không lộ đáp án | `uc-07-xem-truoc.md` |
 | UC-08 | Phục hồi bản nháp soạn dở | GV | Autosave localStorage + banner tiếp tục/hủy | `uc-08-phuc-hoi-ban-nhap.md` |
 | UC-09 | Xóa bộ đề | GV (hiện chỉ API) | Batch xóa parts + test | `uc-09-xoa-bo-de.md` |
 

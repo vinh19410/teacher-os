@@ -18,6 +18,7 @@ Quy ước khi cập nhật:
 
 ### Changed
 - **Nhắc học phí lần 2 đúng lúc (`apps/student`):** ở «Hành trình học», dòng «Hoàn thành học phí lần 2 để mở khóa» chỉ hiện sau khi buổi ngay trước buổi giữa kỳ kết thúc, không còn hiện từ đầu khóa. Các buổi sau giữa kỳ vẫn có ổ khóa như trước. (#1487)
+- **Xem trước bộ đề bằng đúng màn làm bài của học viên (`apps/web`):** nút «Xem trước» ở trang soạn bộ đề mở cùng giao diện với xem trước bài tập, có nút chuyển giữa các phần, làm thử và nộp thử được từng phần. Trước đây cả bộ dồn vào một tờ chỉ để đọc, không có ảnh và trình phát file nghe. Số câu ở mỗi phần tính từ 1 như học viên thấy. Đóng bản xem trước thì nội dung đang soạn vẫn còn. (#1486)
 
 ### Fixed
 - **Soạn bài Reading có nhiều dạng câu hỏi (`apps/web`, `apps/admin`, `apps/student`):** câu Summary nằm cùng bài với Matching Headings nhập đáp án bằng chữ như bình thường, trước đây ô đáp án chỉ cho chọn chữ cái. Xóa một lựa chọn không còn xóa đáp án của câu trắc nghiệm. Khi số câu không còn khớp các dòng «Questions X–Y» trong hướng dẫn, trang soạn báo ngay. Danh sách tiêu đề ở đúng nhóm của nó khi câu Summary dùng câu lệnh chuẩn tiếng Việt. (#1446)

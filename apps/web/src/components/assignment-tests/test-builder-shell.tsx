@@ -25,6 +25,10 @@ import {
 } from "@/components/assignment-tests/test-header-form";
 import { TestPartSlot } from "@/components/assignment-tests/test-part-slot";
 import {
+	TestTakePreview,
+	type TestTakePreviewPart,
+} from "@/components/assignment-tests/test-take-preview";
+import {
 	emptyComposer,
 	isAutoSkill,
 	isImageBased,
@@ -42,7 +46,10 @@ import {
 	structuralChangeLosesContent,
 	wordBankIssue,
 } from "@/components/assignments/composer-transitions";
-import { hasComposerListeningAudio } from "@/components/assignments/new-assignment-helpers";
+import {
+	hasComposerListeningAudio,
+	previewDraftFrom,
+} from "@/components/assignments/new-assignment-helpers";
 import {
 	type ComposerValue,
 	PromptComposer,
@@ -64,10 +71,6 @@ import {
 	saveAssignmentTestDraft,
 	testDraftHasContent,
 } from "@/lib/assignment-test-draft-store";
-import {
-	freePartPreview,
-	saveTestPreviewDraft,
-} from "@/lib/assignment-test-preview-draft";
 import { canonicalJson } from "@/lib/canonical-json";
 import { isPrivateContent, useCanEditContent } from "@/lib/content-ownership";
 import { useData } from "@/lib/data-store";
@@ -86,6 +89,10 @@ import {
 	normalizeDraftItems,
 	normalizeLegacyRichText,
 } from "@/lib/rich-text-legacy";
+import {
+	previewDraftFromPrompt,
+	sanitizeComposerDraftImageUrl,
+} from "@/lib/student-preview";
 import { computeTestRanges } from "@/lib/test-ranges";
 import {
 	kernelFailureMessage,
@@ -259,6 +266,7 @@ export function TestBuilderShell({
 	const [showComposerErrors, setShowComposerErrors] = useState(false);
 	const [composerAudioUploading, setComposerAudioUploading] = useState(false);
 	const [savedNotice, setSavedNotice] = useState<string | null>(null);
+	const [previewOpen, setPreviewOpen] = useState(false);
 
 	const slots = useMemo(() => {
 		if (isOther)
@@ -806,46 +814,56 @@ export function TestBuilderShell({
 		setSavedNotice("Đã tải lại dữ liệu mới nhất từ máy chủ.");
 	}
 
-	/** Task 4.3: lưu handoff sessionStorage rồi mở preview — không qua server. */
+	/** Nội dung xem trước của từng phần, gồm cả phần đang soạn chưa lưu. */
+	function previewParts(): TestTakePreviewPart[] {
+		return slotViews.map(({ part, label, prompt }) => {
+			const slotDraft = slotDrafts[part];
+			if (!prompt) {
+				return {
+					part,
+					label,
+					draft: slotDraft
+						? sanitizeComposerDraftImageUrl(
+								previewDraftFrom(slotDraft, "draft"),
+							)
+						: null,
+				};
+			}
+			const saved = previewDraftFromPrompt(prompt);
+			const editing =
+				composer?.promptId === prompt.id && composer.value !== composer.baseline
+					? composer
+					: null;
+			return {
+				part,
+				label,
+				draft: editing
+					? sanitizeComposerDraftImageUrl({
+							// Khung soạn không giữ cấp độ, video, phần Writing, bản dịch và mốc
+							// thời gian từng câu; chưa sửa câu hỏi thì lấy câu đã lưu.
+							...saved,
+							...previewDraftFrom(editing.value, editing.status),
+							...(canonicalJson(editing.value.items) ===
+							canonicalJson(editing.baseline?.items)
+								? { items: saved.items }
+								: {}),
+							writing: editing.value.writing ?? saved.writing,
+						})
+					: saved,
+			};
+		});
+	}
+
 	function handlePreview() {
-		saveDraft();
-		saveTestPreviewDraft(
-			{
-				test: {
-					title: header.title,
-					skill: header.skill,
-					timeLimitSeconds: built.ok ? built.payload.timeLimitSeconds : null,
-					collection: header.collection,
-					testGroup: header.testGroup,
-				},
-				parts: slots.map((slot) => {
-					const promptId = assigned[slot.part] ?? null;
-					const prompt = promptId ? promptById.get(promptId) : undefined;
-					const slotDraft = slotDrafts[slot.part] ?? null;
-					return {
-						part: slot.part,
-						label: slot.label,
-						qStartOverride: overrides[slot.part] ?? null,
-						promptId,
-						type: prompt?.type ?? slotDraft?.type ?? "",
-						title: prompt?.title ?? slotDraft?.title ?? "",
-						intro: prompt?.intro ?? slotDraft?.intro ?? "",
-						passage: prompt?.passage ?? slotDraft?.passage ?? "",
-						prompt: prompt?.prompt ?? slotDraft?.prompt ?? "",
-						audioName: prompt?.audioName ?? slotDraft?.audioName ?? "",
-						optionBank: prompt?.optionBank ?? slotDraft?.optionBank ?? [],
-						note: prompt?.note ?? slotDraft?.note ?? "",
-						wordBank: prompt?.wordBank ?? slotDraft?.wordBank ?? [],
-						cueTopic: prompt?.cueTopic ?? slotDraft?.cueTopic ?? "",
-						cuePoints: prompt?.cuePoints ?? slotDraft?.cuePoints ?? "",
-						items: prompt?.questions ?? slotDraft?.items ?? [],
-						...(isOther ? freePartPreview(prompt) : {}),
-					};
-				}),
-			},
-			mode === "edit" ? (test?.id ?? null) : null,
-		);
-		navigate({ to: "/assignments/tests/preview" });
+		if (previewParts().every(({ draft }) => draft === null)) {
+			toast.error(
+				isOther
+					? "Chưa có part nào để xem trước. Hãy chọn ít nhất một đề từ ngân hàng."
+					: "Chưa có part nào để xem trước. Hãy chọn hoặc soạn ít nhất một part.",
+			);
+			return;
+		}
+		setPreviewOpen(true);
 	}
 
 	function acceptDraftBanner() {
@@ -1250,6 +1268,19 @@ export function TestBuilderShell({
 					sharedBankOnly={inSharedBank}
 					usedIn={usedIn}
 					onPick={(promptId) => handleAssign(pickerSlot.part, promptId)}
+				/>
+			)}
+			{previewOpen && (
+				<TestTakePreview
+					parts={previewParts()}
+					initialPart={composer?.part}
+					classType={
+						data.classes.find(
+							({ id }) =>
+								id === (authoringClass.classId || test?.ownership?.classId),
+						)?.type ?? null
+					}
+					onClose={() => setPreviewOpen(false)}
 				/>
 			)}
 			<ConfirmDialog

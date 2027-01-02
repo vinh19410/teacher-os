@@ -20,7 +20,6 @@ export const VALID_EXACT_ROUTES: Record<string, true> = {
 	"/assignments/preview": true,
 	"/assignments/packs": true,
 	"/assignments/tests/new": true,
-	"/assignments/tests/preview": true,
 	"/grading": true,
 	"/classes": true,
 	"/students": true,
@@ -48,7 +47,7 @@ export const VALID_DYNAMIC_PREFIXES = [
 	"/assignments/",
 	// Full-test edit route /assignments/tests/$id — prefix cha
 	// "/assignments/" chỉ nhận MỘT segment, "tests/<id>" có slash nên cần
-	// prefix riêng (exact /tests/new + /tests/preview đã có ở trên).
+	// prefix riêng (exact /tests/new đã có ở trên).
 	"/assignments/tests/",
 	// Study pack detail route /assignments/packs/$packId (#720) — hai segment sau /assignments/.
 	"/assignments/packs/",
