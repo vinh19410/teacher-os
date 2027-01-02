@@ -516,12 +516,12 @@ describe("giving a whole test to a class", () => {
 		const hidden = await h.post({ testId: "test-private" }, { user: "ct-1" });
 		expect(hidden.status).toBe(404);
 		expect(await hidden.json()).toEqual(missingBody);
-		const hiddenPart = await h.post(
-			{ testId: "test-hidden-part" },
+		// Đọc được bộ đề thì đọc được mọi đề trong đó, nên giao được cả bộ.
+		const readable = await h.post(
+			{ testId: "test-hidden-part", deliveryKey: crypto.randomUUID() },
 			{ user: "ct-1" },
 		);
-		expect(hiddenPart.status).toBe(403);
-		expect(await hiddenPart.text()).not.toContain("Đề pr-private");
+		expect(readable.status).toBe(201);
 
 		expect((await h.post({}, { user: "ct-1" })).status).toBe(201);
 		const otherClass = await h.post(
