@@ -18,7 +18,6 @@ import {
 	Plus,
 	RotateCcw,
 	Send,
-	Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -33,6 +32,7 @@ import { ChipFilter } from "@/components/ui/chip-filter";
 import { inputCls } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { PageHead } from "@/components/ui/page-head";
+import { RowDeleteButton } from "@/components/ui/row-delete-button";
 import { useIsClassScoped } from "@/lib/class-scope";
 import {
 	createMessageTemplate,
@@ -510,19 +510,12 @@ export function TemplatesWorkspace() {
 											>
 												<CopyPlus aria-hidden="true" className="size-3.5" />
 											</Button>
-											<Button
-												type="button"
-												variant="ghost"
-												size="sm"
-												aria-label={`Xóa ${tpl.title}`}
+											<RowDeleteButton
+												iconOnly
+												label={`Xóa ${tpl.title}`}
 												data-testid={`template-delete-btn-${tpl.id}`}
 												onClick={() => setDeleteTarget(tpl)}
-											>
-												<Trash2
-													aria-hidden="true"
-													className="size-3.5 text-destructive"
-												/>
-											</Button>
+											/>
 										</div>
 									)}
 								</div>

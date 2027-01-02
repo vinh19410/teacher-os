@@ -82,6 +82,12 @@ giấy trên nền trắng (shadcn neutral), hành động chính = mực đậm
 - **Nút chính = mực:** `Button primary` = `bg-primary text-primary-foreground` (mực), hover
     đậm nhạt theo token. `secondary` = `bg-secondary`/outline. `danger` = `bg-destructive`
     (đỏ, chỉ phá hủy).
+- **Nút Xóa trong danh sách (`RowDeleteButton`, `apps/web/src/components/ui/row-delete-button.tsx`, #1470):** mỗi hàng/thẻ
+  dùng nút `ghost` có icon thùng rác và chữ `--destructive`, đứng cuối nhóm thao tác. Hàng mà các nút bên cạnh chỉ có icon
+  thì dùng `iconOnly`. `label` luôn nêu tên đối tượng ("Xóa giáo trình IELTS 6.5"). Hàng/thẻ không dùng đỏ đặc (`danger`);
+  kiểu đó dành cho nút ở bước xác nhận và nút xoá hàng loạt của `VocabDeckList` (#1188). Hàng đã có menu «…» thì Xóa là mục
+  `variant="destructive"` ở cuối menu; không mở menu chỉ để chứa mỗi Xóa. Chưa xóa được thì truyền `lockedReason`, không
+  dùng `disabled`: nút vẫn focus được và nêu lý do khi rê chuột, khi đọc bằng trình đọc màn hình và khi bấm.
 - **Nút quay lại (`BackButton` / `backButtonVariants`, #1123):** dùng chung từ `@teacher-os/ui/components/back-button` với viền `border-input bg-background shadow-xs hover:bg-accent dark:bg-input-surface dark:hover:bg-input-surface-hover` (WCAG 1.4.11 ≥ 3:1), focus ring `--focus-ring`, `w-fit`, và icon `<BackButtonIcon />` (`<ArrowLeft aria-hidden="true" />`, bỏ tiền tố chữ `"← "` để accessible name sạch). Hai kích thước: `default` (`min-h-11 px-4 py-2 sm:min-h-10`) cho đầu trang (đặt góc trên trái phía trên `PageHead`), card not-found/error và form auth; `compact` (`min-h-10 px-3 py-1.5 sm:min-h-9`) cho sticky header `h-14` và toolbar modal. Riêng thanh đầu màn làm bài `QuizRuntimeHeaderBar` (#1449) thu gọn nút thoát về ô vuông `40×40` chỉ hiện mũi tên dưới `sm` (`quizRuntimeExitClassName` + `QuizRuntimeExitContent` với `sr-only sm:not-sr-only sm:whitespace-nowrap`) để tiêu đề đề thi hiển thị rõ trên điện thoại mà vẫn giữ accessible name đầy đủ và parity học viên–giáo viên (#1419). **Lệch có chủ đích so với `teacheros-design-v2@7a53fc0`:** nâng cấp toàn bộ back link chữ trần / `ghost sm` / breadcrumb nhỏ thành nút outlined vùng chạm ≥ 44px mobile và ≥ 36–40px desktop (người dùng phản hồi nút cũ quá nhỏ và khó thao tác).
 - **PageHead v2:** tiêu đề `text-2xl md:text-3xl font-semibold tracking-tight`; dòng phụ
   `text-muted-foreground` (`kicker` map vào đây, không còn mono cam uppercase). `action` căn
