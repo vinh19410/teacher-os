@@ -12,6 +12,7 @@ import {
 import {
 	isShadowingQuiz,
 	parseShadowingProgress,
+	readShadowingTiming,
 	type ShadowingSentenceProgress,
 } from "@teacher-os/api/lib/shadowing";
 import { countWords } from "@teacher-os/api/lib/word-count";
@@ -30,7 +31,12 @@ export interface QuizTakeModel {
 	isShadowing: boolean;
 	hasClassify: boolean;
 	hasHybridWriting: boolean;
-	shadowingSentences: { stem: string; translation?: string }[];
+	shadowingSentences: {
+		stem: string;
+		translation?: string;
+		startMs?: number;
+		endMs?: number;
+	}[];
 	shadowingProgressByIndex: Record<
 		number,
 		ShadowingSentenceProgress | undefined
@@ -89,6 +95,7 @@ export function useQuizTakeModel({
 				? detail.questions.map((question) => ({
 						stem: question.stem,
 						translation: question.translation,
+						...readShadowingTiming(question),
 					}))
 				: [],
 		[detail, isShadowing],

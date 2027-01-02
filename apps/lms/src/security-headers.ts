@@ -1,6 +1,7 @@
 import {
 	CENTER_PREFIX,
 	isStaffInvitationPath,
+	PLATFORM_PREFIX,
 	TEACHER_PREFIX,
 } from "./routes-matcher.ts";
 
@@ -66,6 +67,13 @@ export function buildContentSecurityPolicy(
 		? ""
 		: " https://static.cloudflareinsights.com";
 
+	// Video gốc của bài shadowing: học viên luyện, giáo viên xem trước, admin gắn
+	// mốc. Mọi khu khác vẫn cấm khung ngoài theo `default-src 'self'`.
+	const playsYoutube =
+		isStudent ||
+		isPrefixPath(pathname, TEACHER_PREFIX) ||
+		isPrefixPath(pathname, PLATFORM_PREFIX);
+
 	const directives = [
 		"default-src 'self'",
 		`script-src 'self'${analyticsSource}`,
@@ -75,6 +83,7 @@ export function buildContentSecurityPolicy(
 		`media-src 'self' blob:${apiOrigin ? ` ${apiOrigin}` : ""}`,
 		"font-src 'self' data:",
 		`connect-src 'self' blob:${apiOrigin ? ` ${apiOrigin}` : ""} https:`,
+		...(playsYoutube ? ["frame-src https://www.youtube-nocookie.com"] : []),
 		"frame-ancestors 'none'",
 		"object-src 'none'",
 		"base-uri 'self'",

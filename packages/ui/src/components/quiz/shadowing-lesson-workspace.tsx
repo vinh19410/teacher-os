@@ -1,6 +1,7 @@
 import {
 	commitShadowingAttempt,
 	commitShadowingSelfAssessment,
+	readShadowingTiming,
 	SHADOWING_PASS_SCORE,
 	type ShadowingProgressSummary,
 	type ShadowingSentenceProgress,
@@ -12,7 +13,9 @@ import { BackButton } from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/button";
 import { Input } from "@teacher-os/ui/components/input";
 import { ShadowingSummaryPanel } from "@teacher-os/ui/components/quiz/shadowing-summary-panel";
+import { ShadowingVideoPanel } from "@teacher-os/ui/components/quiz/shadowing-video-panel";
 import { TranscriptBody } from "@teacher-os/ui/components/quiz/transcript-body";
+import { useShadowingSegment } from "@teacher-os/ui/components/quiz/use-shadowing-segment";
 import { useShadowingSpeech } from "@teacher-os/ui/components/quiz/use-shadowing-speech";
 import { cn } from "@teacher-os/ui/lib/utils";
 import {
@@ -31,12 +34,15 @@ import {
 	Square,
 	Volume2,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ReactNode, SyntheticEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export interface ShadowingSentenceItem {
 	stem: string;
 	translation?: string | null;
+	/** Mốc của câu trong video và MP3 của bài; vắng mặt thì câu dùng giọng máy. */
+	startMs?: number;
+	endMs?: number;
 }
 
 export type ShadowingWorkspaceMode = "take" | "review";
@@ -59,11 +65,15 @@ export interface ShadowingLessonWorkspaceProps {
 	/** Bản xem trước: nút ghi âm vẫn hiện như học viên, bấm vào gọi hàm này thay vì mở micro. */
 	onRecordAttempt?: () => void;
 	shortcutsDisabled?: boolean;
+	/** Video YouTube gốc của bài; chỉ dùng cho câu có mốc. */
+	youtubeId?: string | null;
 	hasAudio?: boolean;
 	audioSrc?: string | null;
 	audioLoading?: boolean;
 	audioError?: string | null;
 	onRetryAudio?: () => void;
+	onAudioError?: (event: SyntheticEvent<HTMLAudioElement>) => void;
+	audioCrossOrigin?: "anonymous" | "use-credentials";
 	transcript?: string | null;
 	savingNotice?: ReactNode;
 	summaryActions?: ReactNode;
@@ -263,11 +273,14 @@ export function ShadowingLessonWorkspace({
 	initialView = "practice",
 	onRecordAttempt,
 	shortcutsDisabled = false,
+	youtubeId = null,
 	hasAudio = false,
 	audioSrc,
 	audioLoading = false,
 	audioError,
 	onRetryAudio,
+	onAudioError,
+	audioCrossOrigin,
 	transcript,
 	savingNotice,
 	summaryActions,
@@ -333,6 +346,7 @@ export function ShadowingLessonWorkspace({
 		hasTTS,
 		speakSentence,
 		stopSpeaking,
+		canPlayModel,
 		startRecording,
 		stopRecording,
 		abortRecording,
@@ -341,6 +355,26 @@ export function ShadowingLessonWorkspace({
 		revokeAllAudioUrls,
 	} = speech;
 
+	const hasTimings = useMemo(
+		() => sentences.some((item) => readShadowingTiming(item) !== null),
+		[sentences],
+	);
+	const videoId = hasTimings ? youtubeId : null;
+	const segment = useShadowingSegment({
+		youtubeId: videoId,
+		audioSrc: hasTimings ? (audioSrc ?? null) : null,
+		hasSpeech: hasTTS,
+		canPlay: canPlayModel,
+		speak: speakSentence,
+		workspaceRef,
+	});
+	const { hasOriginal, play: playModel, stop: stopSegment } = segment;
+	const modelPlaying = speaking || segment.playing;
+
+	useEffect(() => {
+		if (confirmResetOpen || view === "summary") stopSegment();
+	}, [confirmResetOpen, stopSegment, view]);
+
 	useEffect(() => {
 		if (micNotice?.openTyped) {
 			setShowTyped(true);
@@ -348,19 +382,25 @@ export function ShadowingLessonWorkspace({
 	}, [micNotice]);
 
 	const resetSentenceUi = useCallback(() => {
+		stopSegment();
 		resetSentenceTransient();
 		setShowTranslation(false);
 		setShowTyped(false);
 		setTypedInput("");
-	}, [resetSentenceTransient]);
+	}, [resetSentenceTransient, stopSegment]);
 
 	const selectSentence = useCallback(
 		(nextIdx: number) => {
 			const bounded = clampIndex(nextIdx, sentences.length);
 			resetSentenceUi();
 			setCurrentIdx(bounded);
+			const next = sentences[bounded];
+			const timing = readShadowingTiming(next);
+			if (next && timing && hasOriginal) {
+				playModel({ text: next.stem, timing, rate, loops });
+			}
 		},
-		[resetSentenceUi, sentences.length],
+		[hasOriginal, loops, playModel, rate, resetSentenceUi, sentences],
 	);
 
 	const summary: ShadowingProgressSummary = useMemo(
@@ -405,12 +445,26 @@ export function ShadowingLessonWorkspace({
 
 	const handleToggleSpeak = useCallback(() => {
 		if (!currentSentence) return;
-		if (speaking) {
+		if (modelPlaying) {
+			stopSegment();
 			stopSpeaking();
 			return;
 		}
-		speakSentence(currentSentence.stem, rate, loops);
-	}, [currentSentence, loops, rate, speakSentence, speaking, stopSpeaking]);
+		playModel({
+			text: currentSentence.stem,
+			timing: readShadowingTiming(currentSentence),
+			rate,
+			loops,
+		});
+	}, [
+		currentSentence,
+		loops,
+		modelPlaying,
+		playModel,
+		rate,
+		stopSegment,
+		stopSpeaking,
+	]);
 
 	const handleToggleRecord = useCallback(() => {
 		if (!currentSentence) return;
@@ -423,6 +477,7 @@ export function ShadowingLessonWorkspace({
 			return;
 		}
 		if (recPhase === "idle") {
+			stopSegment();
 			void startRecording(currentIdx, currentSentence.stem);
 		}
 	}, [
@@ -432,6 +487,7 @@ export function ShadowingLessonWorkspace({
 		recPhase,
 		startRecording,
 		stopRecording,
+		stopSegment,
 	]);
 
 	const handleTypedSubmit = (event: React.FormEvent) => {
@@ -484,6 +540,13 @@ export function ShadowingLessonWorkspace({
 			).some((modal) => !modal.contains(workspaceRef.current));
 			if (blockedByOtherModal) return;
 			if (isInteractiveShortcutTarget(event.target)) return;
+			// Giữ phím lâu không được bấm phát video liên tục.
+			if (event.repeat && hasTimings) {
+				if (event.key === " " || event.key.startsWith("Arrow")) {
+					event.preventDefault();
+				}
+				return;
+			}
 
 			if (event.key === " " && view === "practice") {
 				event.preventDefault();
@@ -512,6 +575,7 @@ export function ShadowingLessonWorkspace({
 		currentIdx,
 		handleToggleRecord,
 		handleToggleSpeak,
+		hasTimings,
 		selectSentence,
 		sentences.length,
 		shortcutsDisabled,
@@ -526,13 +590,23 @@ export function ShadowingLessonWorkspace({
 		);
 	}
 
+	const currentTiming = readShadowingTiming(currentSentence);
+	const canHearModel = segment.sourcesFor(currentTiming).length > 0;
+
 	const hasLessonMedia = Boolean(hasAudio || transcript?.trim());
 
 	return (
 		<div
 			ref={workspaceRef}
+			{...(videoId
+				? {
+						tabIndex: -1,
+						role: "group",
+						"aria-label": `Luyện shadowing: ${title}`,
+					}
+				: {})}
 			className={cn(
-				"@container/workspace mx-auto w-full max-w-6xl space-y-5",
+				"@container/workspace mx-auto w-full max-w-6xl space-y-5 outline-none",
 				className,
 			)}
 		>
@@ -631,6 +705,27 @@ export function ShadowingLessonWorkspace({
 				</span>
 			</div>
 
+			{videoId ? (
+				<ShadowingVideoPanel
+					segment={segment}
+					youtubeId={videoId}
+					title={title}
+					fallback={segment.sourcesFor(currentTiming, "video")[0]}
+					hidden={view === "summary"}
+				/>
+			) : null}
+			{hasTimings && audioSrc ? (
+				// biome-ignore lint/a11y/useMediaCaption: chữ của câu đang hiện ngay trên màn luyện
+				<audio
+					ref={segment.audioRef}
+					src={audioSrc}
+					crossOrigin={audioCrossOrigin}
+					onError={onAudioError}
+					preload="none"
+					className="hidden"
+				/>
+			) : null}
+
 			{/* Optional Collapsible Full-Lesson Audio & Transcript */}
 			{hasLessonMedia ? (
 				<section className="rounded-xl border border-border bg-card shadow-xs">
@@ -664,7 +759,9 @@ export function ShadowingLessonWorkspace({
 										ref={fullAudioRef}
 										controls
 										src={audioSrc}
+										crossOrigin={audioCrossOrigin}
 										onPlay={() => {
+											stopSegment();
 											stopSpeaking();
 											abortRecording();
 										}}
@@ -834,17 +931,17 @@ export function ShadowingLessonWorkspace({
 							) : null}
 						</div>
 
-						{/* Model Audio Controls (Browser TTS) */}
+						{/* Model Audio Controls */}
 						<div className="flex flex-wrap items-center gap-2.5 border-border border-y py-3">
 							<Button
 								type="button"
 								variant="outline"
 								size="sm"
-								disabled={!hasTTS}
-								aria-pressed={speaking}
+								disabled={!canHearModel}
+								aria-pressed={modelPlaying}
 								onClick={handleToggleSpeak}
 							>
-								{speaking ? (
+								{modelPlaying ? (
 									<>
 										<Square className="size-3.5" aria-hidden="true" />
 										Dừng nghe
@@ -866,7 +963,10 @@ export function ShadowingLessonWorkspace({
 										key={s}
 										type="button"
 										aria-pressed={rate === s}
-										onClick={() => setRate(s)}
+										onClick={() => {
+											setRate(s);
+											segment.setRate(s);
+										}}
 										className={cn(
 											"rounded-md px-2 py-1 font-mono text-xs transition-colors",
 											rate === s
@@ -904,9 +1004,14 @@ export function ShadowingLessonWorkspace({
 								))}
 							</fieldset>
 
-							{!hasTTS ? (
+							{!canHearModel ? (
 								<span className="text-muted-foreground text-xs">
 									Trình duyệt không hỗ trợ đọc mẫu tự động.
+								</span>
+							) : null}
+							{segment.audioBlocked ? (
+								<span role="status" className="text-foreground text-xs">
+									Trình duyệt chưa cho tự phát. Bấm «Nghe mẫu» lần nữa.
 								</span>
 							) : null}
 						</div>
