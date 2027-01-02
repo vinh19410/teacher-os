@@ -560,14 +560,13 @@ jobs:
       - name: Sync speech models to R2
         if: ${{ !inputs.dry_run }}
         timeout-minutes: 10
-        # Quá giờ cũng không được làm đỏ bản deploy đã chạy.
-        continue-on-error: true
         working-directory: packages/db
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          pnpm exec tsx scripts/sync-speech-models.ts --stage staging \
+          # Dừng trước hạn của bước: quá giờ cũng không làm đỏ bản deploy đã chạy.
+          timeout 9m pnpm exec tsx scripts/sync-speech-models.ts --stage staging \
             || echo "::warning::Chưa đưa được mô hình giọng nói lên R2 staging, xem log của bước này"
 
       - name: Notify Discord release changelog
