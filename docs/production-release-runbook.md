@@ -1032,6 +1032,19 @@ GROUP BY class_id, test_delivery_key, test_title;
 More than one value in `deadlines` after rolling forward means a part was changed on the
 older build; set the deadline again from the class page, which applies to every part.
 
+**Shadowing pronunciation scoring (#1435).** No migration, and rolling the Worker back is
+safe: older builds read the new progress strings, keep every score and status, and colour
+the words the old way. The on-device recogniser needs its model files in the production R2
+bucket. Until they are there, browsers without speech recognition keep offering typing and
+self-assessment. After the release, run the `Sync Speech Models` workflow with `stage=prod`,
+first `mode=dry-run`, then `mode=apply` with `confirm_prod=prod`. It uploads about 125 MB
+once and skips files already there. To check, `GET
+https://api.<domain>/public/speech-models/<dir>/config.json` returns 200, with `<dir>` from
+`packages/api/src/lib/speech-models.ts`. To switch the recogniser off, delete each model's
+`config.json` from `speech-models/` in the bucket: devices that have not downloaded the
+model stop being offered it, and devices that have keep working offline. Only rolling
+the Worker back turns it off for everyone.
+
 **Shadowing videos (#1433, migration `0149`).** The `youtube_video` columns are additive.
 The sentence marks are not: they sit inside the `questions` JSON, and the strict readers of
 older builds drop any question with fields they do not know. Students still get every

@@ -84,6 +84,7 @@ import { publicLeadRoutes } from "./routes/public-leads";
 import { publicLibraryImagesRoutes } from "./routes/public-library-images";
 import { publicPayRoutes } from "./routes/public-pay";
 import { publicPlacementTestRoutes } from "./routes/public-placement-test";
+import { publicSpeechModelsRoutes } from "./routes/public-speech-models";
 import { readinessRoute } from "./routes/readiness";
 import { sepayWebhookRoutes } from "./routes/sepay-webhooks";
 import { staffInvitationRoutes } from "./routes/staff-invitations";
@@ -1170,6 +1171,8 @@ export function buildApp(input: AppDeps) {
 	app.route("/public/placement-test", publicPlacementTestRoutes(deps));
 	// Ảnh bản đồ/biểu đồ thư viện đề re-host trên R2 (read-only, immutable).
 	app.route("/public/library-images", publicLibraryImagesRoutes(deps));
+	// Mô hình nhận diện giọng nói cho bài shadowing, chạy trên máy học viên.
+	app.route("/public/speech-models", publicSpeechModelsRoutes(deps));
 	app.get(MAINTENANCE_STATUS_PATH, async (c) => {
 		const status = await maintenance.read();
 		const body: PublicMaintenanceStatus =

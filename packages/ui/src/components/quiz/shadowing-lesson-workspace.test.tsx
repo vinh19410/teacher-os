@@ -9,6 +9,7 @@ import {
 	fireEvent,
 	render,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react";
 import { useState } from "react";
@@ -182,7 +183,7 @@ describe("ShadowingLessonWorkspace", () => {
 		expect(screen.getByText("Only English line.")).toBeTruthy();
 	});
 
-	it("scores typed check accurately, keeps punctuation-only tokens neutral, and supports self-assessment", () => {
+	it("scores typed check accurately, keeps punctuation-only tokens neutral, and supports self-assessment", async () => {
 		const onCommitSpy = vi.fn();
 		render(<ControlledWorkspace onCommitSpy={onCommitSpy} />);
 
@@ -199,7 +200,7 @@ describe("ShadowingLessonWorkspace", () => {
 		fireEvent.change(input, { target: { value: "Well no sorry" } });
 		fireEvent.click(screen.getByRole("button", { name: /Chấm thử/i }));
 
-		expect(onCommitSpy).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(onCommitSpy).toHaveBeenCalledTimes(1));
 		expect(onCommitSpy.mock.calls[0]?.[0]).toBe(1);
 		expect(onCommitSpy.mock.calls[0]?.[1]).toMatchObject({
 			status: "pass",

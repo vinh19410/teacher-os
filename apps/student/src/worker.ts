@@ -47,7 +47,7 @@ function applySecurityHeaders(request: Request, headers: Headers): void {
 	const crossOrigin = apiOrigin ?? "'self'";
 	headers.set(
 		"Content-Security-Policy",
-		`default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: ${crossOrigin}; font-src 'self' data:; connect-src 'self' blob: ${crossOrigin} https:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com;`,
+		`default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: ${crossOrigin}; font-src 'self' data:; connect-src 'self' blob: ${crossOrigin} https:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com;`,
 	);
 }
 

@@ -1,5 +1,10 @@
 import { normalizeDictionaryWord } from "@teacher-os/api/contracts";
 import type { ShadowingWordToken } from "@teacher-os/api/lib/shadowing";
+import type { ShadowingWordVerdict } from "@teacher-os/api/lib/shadowing-phonetic";
+import {
+	SHADOWING_VERDICT_CLASS,
+	ShadowingVerdictHint,
+} from "@teacher-os/ui/components/quiz/shadowing-verdicts";
 import type { EnglishIpaLookup } from "@teacher-os/ui/lib/english-ipa";
 import { cn } from "@teacher-os/ui/lib/utils";
 import { useId } from "react";
@@ -35,8 +40,8 @@ export interface ShadowingSentenceWordsProps {
 	tokens: readonly ShadowingWordToken[];
 	/** Từ đang được giọng máy đọc. */
 	activeIndex: number | null;
-	/** Vị trí các từ đã nói đúng; `null` khi câu chưa được chấm. */
-	matched: ReadonlySet<number> | null;
+	/** Trạng thái theo vị trí từ; `null` khi câu chưa được chấm. */
+	verdicts: ReadonlyMap<number, ShadowingWordVerdict> | null;
 	showIpa: boolean;
 	lookupIpa: EnglishIpaLookup | null;
 	/** Bỏ trống thì từ là chữ thường, không bấm được. */
@@ -49,7 +54,7 @@ export interface ShadowingSentenceWordsProps {
 export function ShadowingSentenceWords({
 	tokens,
 	activeIndex,
-	matched,
+	verdicts,
 	showIpa,
 	lookupIpa,
 	onLookup,
@@ -64,8 +69,7 @@ export function ShadowingSentenceWords({
 			>
 				{tokens.map((token, position) => {
 					const isWord = !token.isPunctuationOnly;
-					const isMatched = isWord && matched?.has(token.index);
-					const isMissed = isWord && matched !== null && !isMatched;
+					const verdict = verdicts?.get(token.index);
 					const word = onLookup && isWord ? dictionaryWord(token.raw) : null;
 					const content = (
 						<>
@@ -73,15 +77,14 @@ export function ShadowingSentenceWords({
 								className={cn(
 									"rounded px-1 py-0.5 transition-colors",
 									!isWord && "text-muted-foreground",
-									isMatched && "bg-verdict-correct-soft text-verdict-correct",
-									isMissed &&
-										"bg-verdict-wrong-soft text-verdict-wrong underline decoration-verdict-wrong/40 underline-offset-4",
+									verdict && SHADOWING_VERDICT_CLASS[verdict],
 									activeIndex === token.index &&
 										"bg-primary/10 text-foreground ring-2 ring-primary/50",
 								)}
 							>
 								{token.raw}
 							</span>
+							<ShadowingVerdictHint verdict={verdict} />
 							{showIpa ? (
 								<span
 									aria-hidden="true"

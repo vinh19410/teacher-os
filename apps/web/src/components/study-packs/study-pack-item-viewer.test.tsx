@@ -602,7 +602,9 @@ describe("StudyPackItemViewer", () => {
 			target: { value: "Excuse me do you speak English" },
 		});
 		fireEvent.click(screen.getByRole("button", { name: /Chấm thử/i }));
-		expect(screen.getByTestId("shadowing-score").textContent).toBe("100%");
+		expect((await screen.findByTestId("shadowing-score")).textContent).toBe(
+			"100%",
+		);
 
 		// Cùng nút và cùng bước xác nhận như màn làm bài của học viên.
 		fireEvent.click(screen.getByRole("button", { name: /Xóa tiến độ/i }));

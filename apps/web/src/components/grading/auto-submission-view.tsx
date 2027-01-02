@@ -9,10 +9,10 @@ import {
 	isShadowingQuiz,
 	parseShadowingProgress,
 	type ShadowingSentenceProgress,
-	scoreShadowingAttempt,
 	summarizeShadowingProgress,
 	tokenizeShadowingSentence,
 } from "@teacher-os/api/lib/shadowing";
+import { readShadowingVerdicts } from "@teacher-os/api/lib/shadowing-phonetic";
 import { AttemptCompactList } from "@teacher-os/ui/components/quiz/attempt-compact-list";
 import { AttemptScoreCard } from "@teacher-os/ui/components/quiz/attempt-score-card";
 import { QuizNavigator } from "@teacher-os/ui/components/quiz/quiz-navigator";
@@ -23,7 +23,13 @@ import {
 	type QuizReviewInfo,
 } from "@teacher-os/ui/components/quiz/quiz-review-item";
 import { ShadowingSummaryPanel } from "@teacher-os/ui/components/quiz/shadowing-summary-panel";
+import {
+	SHADOWING_VERDICT_CLASS,
+	ShadowingVerdictHint,
+	ShadowingVerdictNotes,
+} from "@teacher-os/ui/components/quiz/shadowing-verdicts";
 import { TranscriptBody } from "@teacher-os/ui/components/quiz/transcript-body";
+import { useEnglishIpa } from "@teacher-os/ui/hooks/use-english-ipa";
 import {
 	type ActiveEvidenceFocus,
 	buildAttemptEvidenceTargets,
@@ -179,6 +185,13 @@ export function AutoSubmissionView({
 		return map;
 	}, [isShadowing, submission.questions]);
 
+	// Phiên âm chỉ để giải thích các từ gần đúng; màu từng từ đã lưu sẵn trong bài.
+	const { lookup: shadowingIpa } = useEnglishIpa(
+		Object.values(shadowingProgressByIndex).some((progress) =>
+			progress?.last?.verdicts?.includes("s"),
+		),
+	);
+
 	const shadowingSummary = useMemo(
 		() =>
 			summarizeShadowingProgress(
@@ -234,12 +247,11 @@ export function AutoSubmissionView({
 							{submission.questions.map((question, idx) => {
 								const prog = shadowingProgressByIndex[idx];
 								const tokens = tokenizeShadowingSentence(question.stem);
-								const matchedSet = prog?.last?.text
-									? new Set(
-											scoreShadowingAttempt(question.stem, prog.last.text)
-												.matchedIndices,
-										)
-									: null;
+								const view = readShadowingVerdicts(
+									question.stem,
+									prog,
+									shadowingIpa,
+								);
 								const badgeText =
 									prog?.last?.score !== undefined
 										? `${prog.last.score}%`
@@ -274,12 +286,7 @@ export function AutoSubmissionView({
 
 										<p lang="en" className="text-sm leading-relaxed">
 											{tokens.map((tok, tokIdx) => {
-												const matched =
-													!tok.isPunctuationOnly && matchedSet?.has(tok.index);
-												const missed =
-													!tok.isPunctuationOnly &&
-													matchedSet !== null &&
-													!matchedSet.has(tok.index);
+												const verdict = view?.byIndex.get(tok.index);
 												return (
 													<span key={`${idx}-${tok.index}-${tok.raw}`}>
 														{tokIdx > 0 ? " " : ""}
@@ -288,14 +295,12 @@ export function AutoSubmissionView({
 																"inline-block rounded px-0.5",
 																tok.isPunctuationOnly &&
 																	"text-muted-foreground",
-																matched &&
-																	"bg-verdict-correct-soft text-verdict-correct",
-																missed &&
-																	"bg-verdict-wrong-soft text-verdict-wrong",
+																verdict && SHADOWING_VERDICT_CLASS[verdict],
 															)}
 														>
 															{tok.raw}
 														</span>
+														<ShadowingVerdictHint verdict={verdict} />
 													</span>
 												);
 											})}
@@ -323,6 +328,9 @@ export function AutoSubmissionView({
 												{prog.attempts} lượt
 												{prog.best !== null ? ` · Tốt nhất: ${prog.best}%` : ""}
 											</p>
+										) : null}
+										{view ? (
+											<ShadowingVerdictNotes tokens={tokens} view={view} />
 										) : null}
 									</li>
 								);

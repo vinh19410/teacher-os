@@ -10,6 +10,10 @@ allowBuilds:
 # into two peer variants, and their table types stop matching across packages.
 overrides:
   "@cloudflare/workers-types": 5.20260815.1
+  # Only the browser build of transformers.js is used; its Node backends would
+  # add about 300 MB of native binaries to every install.
+  "@huggingface/transformers>onnxruntime-node": "-"
+  "@huggingface/transformers>sharp": "-"
 
 catalog:
   dotenv: ^17.4.2

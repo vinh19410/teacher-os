@@ -208,15 +208,16 @@ export async function putR2ObjectBytes(options: {
 	apiToken: string;
 	bytes: Uint8Array;
 	contentType?: string;
+	maxBytes?: number;
 	fetchImpl?: typeof fetch;
 	timeoutMs?: number;
 }): Promise<void> {
 	if (
 		options.bytes.byteLength === 0 ||
-		options.bytes.byteLength > MAX_R2_AUDIO_BYTES
+		options.bytes.byteLength > (options.maxBytes ?? MAX_R2_AUDIO_BYTES)
 	) {
 		throw new Error(
-			`Invalid MP3 byte length (${options.bytes.byteLength}) for "${options.objectKey}"`,
+			`Invalid byte length (${options.bytes.byteLength}) for "${options.objectKey}"`,
 		);
 	}
 	const fetchFn = options.fetchImpl ?? fetch;

@@ -2,13 +2,13 @@ import {
 	commitShadowingAttempt,
 	commitShadowingSelfAssessment,
 	readShadowingTiming,
-	SHADOWING_PASS_SCORE,
 	type ShadowingProgressSummary,
 	type ShadowingSentenceProgress,
-	scoreShadowingAttempt,
+	shadowingPassScore,
 	summarizeShadowingProgress,
 	tokenizeShadowingSentence,
 } from "@teacher-os/api/lib/shadowing";
+import { readShadowingVerdicts } from "@teacher-os/api/lib/shadowing-phonetic";
 import { BackButton } from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/button";
 import { Input } from "@teacher-os/ui/components/input";
@@ -25,6 +25,7 @@ import {
 } from "@teacher-os/ui/components/quiz/shadowing-ipa-toggle";
 import { ShadowingLessonMedia } from "@teacher-os/ui/components/quiz/shadowing-lesson-media";
 import { ShadowingPlaybackOptions } from "@teacher-os/ui/components/quiz/shadowing-playback-options";
+import { ShadowingScoringStatus } from "@teacher-os/ui/components/quiz/shadowing-scoring-status";
 import { ShadowingSentenceList } from "@teacher-os/ui/components/quiz/shadowing-sentence-list";
 import {
 	ShadowingSentenceWords,
@@ -36,6 +37,7 @@ import {
 	ShortcutKey,
 } from "@teacher-os/ui/components/quiz/shadowing-shortcuts-dialog";
 import { ShadowingSummaryPanel } from "@teacher-os/ui/components/quiz/shadowing-summary-panel";
+import { ShadowingVerdictNotes } from "@teacher-os/ui/components/quiz/shadowing-verdicts";
 import { ShadowingVideoPanel } from "@teacher-os/ui/components/quiz/shadowing-video-panel";
 import {
 	type ShadowingTabSource,
@@ -54,6 +56,7 @@ import { useShadowingWatch } from "@teacher-os/ui/components/quiz/use-shadowing-
 import { useEnglishIpa } from "@teacher-os/ui/hooks/use-english-ipa";
 import { useStoredFlag } from "@teacher-os/ui/hooks/use-stored-flag";
 import { stopAllAppAudio } from "@teacher-os/ui/lib/audio-playback-coordinator";
+import type { ShadowingRecognizer } from "@teacher-os/ui/lib/shadowing-recognizer";
 import {
 	normalizeShortcutKey,
 	SHADOWING_ACTIONS,
@@ -107,6 +110,10 @@ export interface ShadowingLessonWorkspaceProps {
 	initialView?: ShadowingWorkspaceView;
 	/** Bản xem trước: nút ghi âm vẫn hiện như học viên, bấm vào gọi hàm này thay vì mở micro. */
 	onRecordAttempt?: () => void;
+	/** Nhận diện dự phòng cho trình duyệt không có hoặc chặn nhận dạng giọng nói. */
+	recognizer?: ShadowingRecognizer | null;
+	/** Báo khi có lượt đang chấm, để nơi gọi chưa cho nộp bài. */
+	onScoringChange?: (scoring: boolean) => void;
 	shortcutsDisabled?: boolean;
 	/** Cho phép bấm vào từ để tra nghĩa; bỏ trống khi từ điển bị khóa. */
 	dictionary?: {
@@ -327,6 +334,8 @@ export function ShadowingLessonWorkspace({
 	initialSentenceIndex = 0,
 	initialView = "practice",
 	onRecordAttempt,
+	recognizer = null,
+	onScoringChange,
 	shortcutsDisabled = false,
 	dictionary,
 	youtubeId = null,
@@ -380,7 +389,12 @@ export function ShadowingLessonWorkspace({
 		false,
 	);
 	const ipa = useEnglishIpa(
-		view !== "summary" && sentences.length > 0 && (showIpa || showListIpa),
+		view !== "summary" &&
+			sentences.length > 0 &&
+			(showIpa ||
+				showListIpa ||
+				// Kết quả mở lại có từ gần đúng: cần phiên âm để nói vì sao.
+				progressByIndex[currentIdx]?.last?.verdicts?.includes("s") === true),
 	);
 	const [wordRequest, setWordRequest] =
 		useState<QuickDictionaryPopoverRequest | null>(null);
@@ -429,13 +443,16 @@ export function ShadowingLessonWorkspace({
 		disabled: confirmResetOpen,
 		disableMicrophone: onRecordAttempt !== undefined,
 		onBeforeAudioStart: pauseFullAudio,
-		onScored: ({ sentenceIndex, text, score }) => {
+		ipa,
+		recognizer,
+		onScored: ({ sentenceIndex, ...attempt }) => {
 			const prev = progressByIndexRef.current[sentenceIndex] ?? null;
-			const next = commitShadowingAttempt(prev, {
-				mode: "speech",
-				text,
-				score,
-			});
+			const next = commitShadowingAttempt(prev, attempt);
+			// Hai lượt có thể xong liền nhau trước khi React vẽ lại.
+			progressByIndexRef.current = {
+				...progressByIndexRef.current,
+				[sentenceIndex]: next,
+			};
 			onCommitProgressRef.current(sentenceIndex, next);
 		},
 	});
@@ -461,7 +478,18 @@ export function ShadowingLessonWorkspace({
 		playRecording,
 		resetSentenceTransient,
 		revokeAllAudioUrls,
+		scoring,
+		discardAttempts,
 	} = speech;
+	const isScoring = scoring.job !== null;
+	const hasPendingAttempt = isScoring || recPhase === "scoring";
+	const onScoringChangeRef = useRef(onScoringChange);
+	onScoringChangeRef.current = onScoringChange;
+	useEffect(() => {
+		if (!hasPendingAttempt) return;
+		onScoringChangeRef.current?.(true);
+		return () => onScoringChangeRef.current?.(false);
+	}, [hasPendingAttempt]);
 
 	const requestFor = (index: number): ShadowingModelRequest | null => {
 		const sentence = sentences[index];
@@ -484,6 +512,7 @@ export function ShadowingLessonWorkspace({
 	/** Người học còn việc dở ở câu này: bài không được tự sang câu khác. */
 	const busyWithSentence = () =>
 		needsSelfAssess ||
+		scoring.job?.sentenceIndex === currentIdxRef.current ||
 		(showTyped && typedPending && typedInput.trim() !== "") ||
 		typedFormRef.current?.contains(document.activeElement) === true;
 	const segment = useShadowingSegment({
@@ -627,6 +656,8 @@ export function ShadowingLessonWorkspace({
 		if (view === "watch") {
 			// Lượt chấm dở lúc vào «Xem» có thể vừa để lại lời nhắc của câu cũ.
 			resetSentenceUi();
+			// Lời nhắc về lượt hỏng ở «Xem» ghi rõ số câu, nên vẫn đúng ở đây.
+			if (micNotice?.elsewhere) setMicNotice(micNotice);
 			segment.setRate(rate);
 		}
 		if (next === "watch") {
@@ -679,23 +710,21 @@ export function ShadowingLessonWorkspace({
 		);
 	}, [ipa.lookup, sentences, showListIpa]);
 
-	const alignment = useMemo(() => {
-		if (!currentSentence || !currentProgress?.last?.text) return null;
-		const scored = scoreShadowingAttempt(
-			currentSentence.stem,
-			currentProgress.last.text,
-		);
-		return {
-			matchedSet: new Set(scored.matchedIndices),
-			missedWords: tokens
-				.filter(
-					(tok) =>
-						!tok.isPunctuationOnly &&
-						!scored.matchedIndices.includes(tok.index),
-				)
-				.map((tok) => tok.raw),
-		};
-	}, [currentSentence, currentProgress?.last?.text, tokens]);
+	const verdictView = useMemo(
+		() =>
+			currentSentence
+				? readShadowingVerdicts(
+						currentSentence.stem,
+						currentProgress,
+						ipa.lookup,
+					)
+				: null,
+		[currentSentence, currentProgress, ipa.lookup],
+	);
+
+	const currentPassScore = currentProgress
+		? shadowingPassScore(currentProgress)
+		: null;
 
 	const currentTranslation = translationShown
 		? currentSentence?.translation?.trim()
@@ -732,10 +761,14 @@ export function ShadowingLessonWorkspace({
 			stopRecording(sentence.stem);
 			return;
 		}
-		if (recPhase !== "idle") return;
+		if (recPhase !== "idle" || isScoring) return;
 		stopModel();
-		if (onRecordAttempt) onRecordAttempt();
-		else void startRecording(index, sentence.stem);
+		if (onRecordAttempt) {
+			onRecordAttempt();
+			return;
+		}
+		if (!ipa.lookup) ipa.load();
+		void startRecording(index, sentence.stem);
 	};
 
 	const handlePlayRecording = () => {
@@ -762,33 +795,42 @@ export function ShadowingLessonWorkspace({
 		if (!currentSentence) return;
 		const trimmed = typedInput.trim();
 		if (!trimmed) return;
-		const scored = scoreShadowingAttempt(currentSentence.stem, trimmed);
-		const next = commitShadowingAttempt(currentProgress ?? null, {
-			mode: "typed",
-			text: trimmed,
-			score: scored.score,
-		});
-		onCommitProgress(currentIdx, next);
+		scoring.submit(
+			{
+				sentenceIndex: currentIdx,
+				targetSentence: currentSentence.stem,
+				mode: "typed",
+			},
+			[trimmed],
+		);
 		setTypedPending(false);
-		setNeedsSelfAssess(false);
-		setMicNotice(null);
 	};
 
 	const handleSelfAssess = (passed: boolean) => {
 		if (Date.now() - advancedRef.current.at < ASSESS_GUARD_MS) return;
+		// Đã tự đánh giá thì điểm máy của chính câu này không còn cần nữa.
+		if (scoring.job?.sentenceIndex === currentIdx) scoring.cancel();
 		const next = commitShadowingSelfAssessment(currentProgress ?? null, passed);
 		onCommitProgress(currentIdx, next);
 		setNeedsSelfAssess(false);
+		scoring.dismissOffer();
 	};
 
 	const executeReset = useCallback(() => {
+		discardAttempts();
 		resetSentenceUi();
 		revokeAllAudioUrls();
 		setConfirmResetOpen(false);
 		setView("practice");
 		goToIndex(0);
 		onResetProgress();
-	}, [goToIndex, onResetProgress, resetSentenceUi, revokeAllAudioUrls]);
+	}, [
+		discardAttempts,
+		goToIndex,
+		onResetProgress,
+		resetSentenceUi,
+		revokeAllAudioUrls,
+	]);
 
 	const handleResetClick = () => {
 		if (mode === "take") {
@@ -867,6 +909,48 @@ export function ShadowingLessonWorkspace({
 	const currentTiming = readShadowingTiming(currentSentence);
 	const canHearModel = segment.sourcesFor(currentTiming).length > 0;
 
+	const scoringStatus = (
+		<ShadowingScoringStatus
+			job={scoring.job}
+			offer={scoring.offer}
+			currentIndex={currentIdx}
+			// Ngoài tab luyện không thấy câu đang mở, hoặc nó chạy theo video.
+			named={view !== "practice"}
+			onCancel={() => {
+				if (view !== "watch" && scoring.job?.sentenceIndex === currentIdx) {
+					setNeedsSelfAssess(true);
+				}
+				scoring.cancel();
+				focusWorkspace();
+			}}
+			onAcceptOffer={() => {
+				scoring.acceptOffer();
+				focusWorkspace();
+			}}
+		/>
+	);
+
+	/** Ở tab luyện, khung tự đánh giá đã nói thay khi lượt ghi không có thông báo. */
+	const notice =
+		micNotice ??
+		(view === "summary" && needsSelfAssess && !scoring.offer
+			? {
+					message:
+						"Lượt ghi vừa rồi chưa có điểm. Hãy mở lại câu đó để tự đánh giá hoặc ghi lại.",
+				}
+			: null);
+	const noticeBox = notice ? (
+		<div
+			role="status"
+			className="rounded-lg border border-warn/30 bg-warn-soft px-3.5 py-2.5 text-foreground text-xs"
+		>
+			{/* Ở «Tổng kết» không thấy câu đang mở, nên phải ghi rõ là câu nào. */}
+			{view === "summary" && !micNotice?.elsewhere
+				? `Câu ${currentIdx + 1}: `
+				: null}
+			{notice.message}
+		</div>
+	) : null;
 	const watching = view === "watch";
 	const hasTranslation = sentences.some((item) => item.translation?.trim());
 	const ipaNote =
@@ -1045,6 +1129,12 @@ export function ShadowingLessonWorkspace({
 				</div>
 			</div>
 
+			{/* Nộp bài bị khóa trong lúc chấm, nên nút «Hủy» phải có ở mọi tab. */}
+			{view === "practice" ? null : scoringStatus}
+			{micNotice?.elsewhere
+				? view !== "practice" && noticeBox
+				: view === "summary" && needsSelfAssess && noticeBox}
+
 			{/* Video giữ nguyên chỗ trong cây ở mọi tab: dời đi là iframe tải lại. */}
 			<div
 				className={cn(
@@ -1084,6 +1174,7 @@ export function ShadowingLessonWorkspace({
 						id="shadowing-panel-summary"
 						role="tabpanel"
 						aria-labelledby="shadowing-tab-summary"
+						className="space-y-5"
 					>
 						<ShadowingSummaryPanel
 							summary={summary}
@@ -1207,7 +1298,7 @@ export function ShadowingLessonWorkspace({
 									key={currentIdx}
 									tokens={tokens}
 									activeIndex={speaking ? activeWordIndex : null}
-									matched={alignment?.matchedSet ?? null}
+									verdicts={verdictView?.byIndex ?? null}
 									showIpa={showIpa}
 									lookupIpa={ipa.lookup}
 									onLookup={dictionary ? openWord : undefined}
@@ -1289,7 +1380,11 @@ export function ShadowingLessonWorkspace({
 									<button
 										type="button"
 										onClick={handleToggleRecord}
-										disabled={recPhase === "starting" || recPhase === "scoring"}
+										disabled={
+											recPhase === "starting" ||
+											recPhase === "scoring" ||
+											(isScoring && recPhase !== "recording")
+										}
 										aria-label={
 											recPhase === "recording"
 												? "Dừng ghi âm"
@@ -1328,6 +1423,8 @@ export function ShadowingLessonWorkspace({
 									) : null}
 								</div>
 
+								{scoringStatus}
+
 								<div className="flex flex-wrap items-center justify-center gap-2">
 									{recordingUrl ? (
 										<Button
@@ -1347,6 +1444,7 @@ export function ShadowingLessonWorkspace({
 										size="sm"
 										aria-expanded={showTyped}
 										onClick={() => {
+											if (!showTyped && !ipa.lookup) ipa.load();
 											openedTypedRef.current = !showTyped;
 											setShowTyped(!showTyped);
 										}}
@@ -1356,14 +1454,7 @@ export function ShadowingLessonWorkspace({
 									</Button>
 								</div>
 
-								{micNotice ? (
-									<div
-										role="status"
-										className="rounded-lg border border-warn/30 bg-warn-soft px-3.5 py-2.5 text-foreground text-xs"
-									>
-										{micNotice.message}
-									</div>
-								) : null}
+								{noticeBox}
 
 								{showTyped ? (
 									<form
@@ -1395,14 +1486,16 @@ export function ShadowingLessonWorkspace({
 											<Button
 												type="submit"
 												size="sm"
-												disabled={!typedInput.trim()}
+												disabled={
+													!typedInput.trim() || isScoring || recPhase !== "idle"
+												}
 											>
 												Chấm thử
 											</Button>
 										</div>
 										<p className="text-muted-foreground text-xs">
-											Chấm bằng chữ kiểm tra độ khớp từ vựng khi thiết bị không
-											có micro.
+											So chữ bạn gõ với câu mẫu theo phiên âm, dùng khi thiết bị
+											không có micro.
 										</p>
 									</form>
 								) : null}
@@ -1479,7 +1572,9 @@ export function ShadowingLessonWorkspace({
 												currentProgress.status === "pass"
 													? "Đã đánh dấu hoàn thành (tự đánh giá)"
 													: currentProgress.status === "pass"
-														? `Đạt ngưỡng >= ${SHADOWING_PASS_SCORE}%`
+														? currentPassScore === null
+															? "Đã đạt ở lượt trước"
+															: `Đạt ngưỡng >= ${currentPassScore}%`
 														: "Chưa đạt ngưỡng — thử lại câu này"}
 											</span>
 										</div>
@@ -1502,13 +1597,19 @@ export function ShadowingLessonWorkspace({
 										</p>
 									) : null}
 
-									{alignment && alignment.missedWords.length > 0 ? (
-										<p className="text-muted-foreground text-xs">
-											Từ cần chú ý:{" "}
-											<span className="font-medium text-verdict-wrong">
-												{alignment.missedWords.join(", ")}
-											</span>
-										</p>
+									{verdictView ? (
+										<>
+											<ShadowingVerdictNotes
+												tokens={tokens}
+												view={verdictView}
+											/>
+											{currentProgress.last.mode === "speech" ? (
+												<p className="text-muted-foreground text-xs">
+													Điểm dựa trên chữ máy nhận diện được, chưa phân tích
+													trực tiếp âm thanh.
+												</p>
+											) : null}
+										</>
 									) : null}
 								</div>
 							) : null}

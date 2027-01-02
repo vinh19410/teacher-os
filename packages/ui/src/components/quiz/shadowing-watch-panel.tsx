@@ -100,7 +100,7 @@ export function ShadowingWatchPanel({
 							<ShadowingSentenceWords
 								tokens={tokens}
 								activeIndex={null}
-								matched={null}
+								verdicts={null}
 								showIpa={showIpa}
 								lookupIpa={lookupIpa}
 							/>

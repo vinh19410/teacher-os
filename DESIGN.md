@@ -252,6 +252,14 @@ có chủ đích theo token hệ có sẵn, không phải sót quét:
 - **Hai công tắc «IPA»:** một cho câu đang luyện (mặc định bật), một cho danh sách câu (mặc định tắt), cùng kiểu với nút «Bản dịch» (`shadowingToggleClassName`). Bật hay tắt ở danh sách giữ nguyên vị trí câu đang luyện (`useSentenceListScroll`).
 - **Bản «Làm thử»:** popover vẫn mở và có phiên âm, phần nghĩa báo «Bản xem trước không tra từ.».
 
+## Ba mức chấm từng từ ở bài shadowing (#1435)
+
+- **Một nguồn kiểu:** `SHADOWING_VERDICT_CLASS` (`packages/ui/src/components/quiz/shadowing-verdicts.tsx`) dùng chung cho màn học viên và màn chấm của giáo viên. Đúng dùng `verdict-correct`, gần đúng dùng `warn`, chưa đúng dùng `verdict-wrong`.
+- **Không chỉ dựa vào màu:** gần đúng gạch chân nét đứt, chưa đúng gạch chân nét liền, và trình đọc màn hình nghe thêm «(gần đúng)» hoặc «(chưa đúng)».
+- **Chú giải chỉ hiện mức đang có**, rồi tới danh sách từ gần đúng với hai phiên âm và lý do lệch.
+- **Không nói quá:** điểm dựa trên chữ nhận diện được. Chữ trên giao diện không được nói là máy phân tích âm thanh hay ngữ điệu.
+- **Tải bộ nhận diện:** lời mời nằm trong thẻ luyện, không chặn nút tự đánh giá; luôn ghi dung lượng và có nút «Hủy» khi đang chạy.
+
 ## Chế độ xem video và ẩn transcript ở bài shadowing (#1438)
 
 - **Một trình phát cho cả ba tab:** `ShadowingVideoPanel` giữ nguyên chỗ trong cây React, bố cục chỉ đổi bằng class. Dời nó sang nhánh khác là iframe tải lại.

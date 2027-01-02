@@ -80,6 +80,7 @@ import {
 	useQuizAudioStream,
 	useStudentQuizDetail,
 } from "@/lib/repos/quiz";
+import { whisperRecognizer } from "@/lib/speech/whisper-recognizer";
 
 /** Nguồn chrome paper cho review: cặp `practice`/`testId` khi là lượt tự
  * luyện (#378), mặc định là lượt giao bài theo `assignmentId`. */
@@ -310,6 +311,7 @@ function ShadowingDetailBody({
 						setRehearsalProgress((prev) => ({ ...prev, [index]: next }))
 					}
 					onResetProgress={() => setRehearsalProgress({})}
+					recognizer={whisperRecognizer()}
 					dictionary={{
 						lookupWord: lookupStudentDictionary,
 						resolveAudioUrl: resolveStudentDictionaryAudioUrl,

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { claimAudioPlayback } from "@teacher-os/ui/lib/audio-playback-coordinator";
+import { loadEnglishIpa } from "@teacher-os/ui/lib/english-ipa";
 import { YOUTUBE_EMBED_ORIGIN } from "@teacher-os/ui/lib/youtube-embed";
 import {
 	act,
@@ -7,6 +8,7 @@ import {
 	fireEvent,
 	render,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -211,7 +213,7 @@ describe("shadowing lesson with the original video", () => {
 		expect(sent("pauseVideo")).toHaveLength(1);
 	});
 
-	it("falls back to the machine voice when the video is gone, and the lesson still takes answers", () => {
+	it("falls back to the machine voice when the video is gone, and the lesson still takes answers", async () => {
 		renderLesson();
 		connectPlayer();
 		fireEvent.click(listenButton());
@@ -227,7 +229,7 @@ describe("shadowing lesson with the original video", () => {
 			target: { value: "Look at this city" },
 		});
 		fireEvent.click(screen.getByRole("button", { name: "Chấm thử" }));
-		expect(onCommitProgress).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(onCommitProgress).toHaveBeenCalledTimes(1));
 
 		fireEvent.click(screen.getByRole("button", { name: "Thử lại video" }));
 		expect(document.querySelector("iframe")).not.toBeNull();
@@ -851,7 +853,7 @@ describe("auto-stop", () => {
 		expect(position()).toContain("Câu 03");
 	});
 
-	it("waits while a typed answer is unfinished, and moves on once it is scored", () => {
+	it("waits while a typed answer is unfinished or being scored, and moves on afterwards", async () => {
 		openRunning();
 		fireEvent.click(screen.getByRole("button", { name: /Gõ câu để/ }));
 		const input = screen.getByLabelText(/Gõ lại câu/) as HTMLInputElement;
@@ -863,8 +865,15 @@ describe("auto-stop", () => {
 		fromPlayer("onStateChange", 2);
 
 		fireEvent.click(screen.getByRole("button", { name: "Chấm thử" }));
-		expect(onCommitProgress.mock.calls[0]?.[0]).toBe(0);
 		input.blur();
+		fireEvent.click(listenButton());
+		videoRuns(1, 2);
+		expect(position()).toContain("Câu 01");
+		fromPlayer("onStateChange", 2);
+
+		// Điểm có sau khi biết kết quả tải phiên âm; ở đây tải hỏng nên chấm theo chữ.
+		await act(async () => void (await loadEnglishIpa().catch(() => null)));
+		expect(onCommitProgress.mock.calls[0]?.[0]).toBe(0);
 		fireEvent.click(listenButton());
 		videoRuns(1, 1.1);
 		expect(position()).toContain("Câu 02");

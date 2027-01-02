@@ -1821,6 +1821,36 @@ test("sync-study-pack-audio-staging.yml triggers only on manual workflow_dispatc
 	);
 });
 
+test("sync-speech-models.yml is manual, needs a typed confirmation for prod and only gets the Cloudflare secrets", () => {
+	const code = stripComments(
+		readFileSync(
+			join(repoRoot, ".github/workflows/sync-speech-models.yml"),
+			"utf8",
+		),
+	);
+	assert.match(code, /\bworkflow_dispatch:/);
+	assert.doesNotMatch(code, /\b(push|pull_request|schedule):/);
+	assertReadOnlyWorkflowPermissions(code, "sync-speech-models.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+	);
+	assert.match(code, /cancel-in-progress:\s*false/);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+	);
+	assert.match(
+		code,
+		/"\$STAGE" = "prod" \] && \[ "\$CONFIRM_PROD" != "prod"/,
+		"writing to prod must require typing prod",
+	);
+	assert.deepEqual([...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])].sort(), [
+		"secrets.CLOUDFLARE_ACCOUNT_ID",
+		"secrets.CLOUDFLARE_API_TOKEN",
+	]);
+});
+
 test("import-vocab-prod.yml triggers only on manual workflow_dispatch, enforces prod confirmation gate, and shares deploy concurrency", () => {
 	const raw = readFileSync(
 		join(repoRoot, ".github/workflows/import-vocab-prod.yml"),

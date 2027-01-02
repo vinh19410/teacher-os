@@ -80,6 +80,7 @@ import {
 	useStartQuizAttempt,
 	useStudentQuizDetail,
 } from "@/lib/repos/quiz";
+import { whisperRecognizer } from "@/lib/speech/whisper-recognizer";
 
 /** Drain halt (401/409 đã tự xử lý reauth/redirect) — bỏ qua POST submit. */
 class QuizSubmitSkippedError extends Error {
@@ -117,6 +118,7 @@ export function resolveSubmitDisabledReason({
 	hasPrimaryStore,
 	hasHybridWriting,
 	hasEssayStore,
+	shadowingScoring = false,
 }: {
 	attemptStatus: string;
 	needsResumeDialog: boolean;
@@ -129,6 +131,7 @@ export function resolveSubmitDisabledReason({
 	hasPrimaryStore: boolean;
 	hasHybridWriting: boolean;
 	hasEssayStore: boolean;
+	shadowingScoring?: boolean;
 }): string | null {
 	if (attemptStatus !== "in_progress") {
 		return "Bài làm không còn ở trạng thái đang làm.";
@@ -159,6 +162,9 @@ export function resolveSubmitDisabledReason({
 	}
 	if (!hasPrimaryStore || (hasHybridWriting && !hasEssayStore)) {
 		return "Đang khôi phục dữ liệu bài làm…";
+	}
+	if (shadowingScoring) {
+		return "Đang chấm một câu bạn vừa nói. Chờ chấm xong, hoặc bấm Hủy để nộp ngay.";
 	}
 	return null;
 }
@@ -265,6 +271,7 @@ export function QuizTakeView({
 	);
 	const mediaUploading = mediaQueueStatus.uploading;
 	const mediaExtracting = mediaQueueStatus.extracting;
+	const [shadowingScoring, setShadowingScoring] = useState(false);
 	const mediaUploadingRef = useRef(false);
 	mediaUploadingRef.current = mediaUploading || mediaExtracting;
 	// Rời take screen bằng điều hướng trong app (Thoát, Back) unmount panel
@@ -594,6 +601,7 @@ export function QuizTakeView({
 					hasPrimaryStore: store !== null,
 					hasHybridWriting,
 					hasEssayStore: essayStore !== null,
+					shadowingScoring,
 				})
 			: null;
 	const submitDisabled = attempt === null || submitDisabledReason !== null;
@@ -1007,6 +1015,8 @@ export function QuizTakeView({
 			}}
 			onSubmitClick={handleSubmitClick}
 			submitDisabled={submitDisabled}
+			shadowingRecognizer={isShadowing ? whisperRecognizer() : null}
+			onShadowingScoringChange={setShadowingScoring}
 			shortcutsDisabled={
 				needsResumeDialog ||
 				guardOpen ||

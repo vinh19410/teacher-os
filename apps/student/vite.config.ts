@@ -23,7 +23,16 @@ export default defineConfig({
 	},
 	resolve: {
 		tsconfigPaths: true,
+		// transformers.js nạp bản WebGPU kèm một tệp .wasm 28,7 MB, vượt trần
+		// 25 MiB mỗi tệp của Workers; bộ nhận diện chỉ dùng bản WASM.
+		alias: [
+			{
+				find: "onnxruntime-web/webgpu",
+				replacement: "onnxruntime-web/wasm",
+			},
+		],
 	},
+	worker: { format: "es" },
 	plugins: [
 		tailwindcss(),
 		tanstackRouter({

@@ -4,6 +4,7 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	truncateSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -345,6 +346,30 @@ describe("assemblePortalDists", () => {
 				buildPortal: brokenBuild,
 			}),
 		).toThrow(/do not contain VITE_SERVER_URL/);
+	});
+
+	it("fails loud if a portal ships an asset over the Workers size limit", () => {
+		const repoRoot = createTempDir();
+		expect(() =>
+			assemblePortalDists({
+				lmsOutDir: path.join(repoRoot, "out"),
+				repoRoot,
+				rebuildPortals: true,
+				portalEnv: { VITE_SERVER_URL: "https://api.example.test" },
+				buildPortal: (portal: PortalMount, env: BuildEnv, cwd: string) => {
+					writePortalBuild(cwd, portal, envJs(env));
+					const big = path.join(
+						cwd,
+						"apps",
+						portal.pkg,
+						portal.outDir,
+						"assets/model.wasm",
+					);
+					writeFileSync(big, "");
+					truncateSync(big, 25 * 1024 * 1024 + 1);
+				},
+			}),
+		).toThrow(/model\.wasm.*25 MiB/);
 	});
 
 	it("validates http/https URLs strictly", () => {
