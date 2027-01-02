@@ -10,6 +10,7 @@ import {
 	ACTIVE_STUDENT_USER_KEY,
 	clearActiveStudentOrgId,
 	getActiveStudentOrgId,
+	readStorageEventUserId,
 	syncActiveStudentUser,
 } from "@/lib/student-org-storage";
 import { validateReturnUrl } from "@/lib/validate-return-url";
@@ -122,6 +123,16 @@ export function clearStudentQueryCacheIfUserChanged(
 	lastAuthenticatedUserId = trimmed;
 }
 
+/**
+ * Sự kiện `storage` báo tab khác đăng xuất hoặc đổi học viên. Tab khác ghi lại
+ * đúng học viên đang dùng tab này thì không tính: dữ liệu đang hiện vẫn đúng.
+ */
+export function isStudentChangedInOtherTab(event: StorageEvent): boolean {
+	if (event.key !== null && event.key !== ACTIVE_STUDENT_USER_KEY) return false;
+	const userId = readStorageEventUserId(event);
+	return userId === null || userId !== lastAuthenticatedUserId;
+}
+
 export function resetStudentSessionUserForTests(): void {
 	lastAuthenticatedUserId = null;
 }
@@ -147,7 +158,7 @@ if (
 	// Khi tab khác đăng xuất hoặc đổi học viên, xoá ngay RAM QueryClient
 	// (không ghi lại localStorage) để hover preload không đọc nhầm cache cũ.
 	window.addEventListener("storage", (event) => {
-		if (event.key === null || event.key === ACTIVE_STUDENT_USER_KEY) {
+		if (isStudentChangedInOtherTab(event)) {
 			lastAuthenticatedUserId = null;
 			clearAllFeedbackSnoozeStorage();
 			studentQueryClient.clear();

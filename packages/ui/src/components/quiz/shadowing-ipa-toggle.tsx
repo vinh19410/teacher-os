@@ -1,5 +1,6 @@
 import { Button } from "@teacher-os/ui/components/button";
 import { cn } from "@teacher-os/ui/lib/utils";
+import { Languages } from "lucide-react";
 
 /** Kiểu chung của các nút bật/tắt trong bài shadowing. */
 export function shadowingToggleClassName(pressed: boolean): string {
@@ -33,6 +34,26 @@ export function ShadowingIpaToggle({
 			className={shadowingToggleClassName(pressed)}
 		>
 			IPA
+		</Button>
+	);
+}
+
+/** Nút «Bản dịch» của cả bài: ở đầu danh sách câu, hoặc ở thẻ luyện khi danh sách bị ẩn. */
+export function ShadowingTranslationToggle({
+	pressed,
+	onChange,
+}: Omit<ShadowingIpaToggleProps, "label">) {
+	return (
+		<Button
+			type="button"
+			variant="outline"
+			size="xs"
+			aria-pressed={pressed}
+			onClick={(event) => onChange(!pressed, event.currentTarget)}
+			className={shadowingToggleClassName(pressed)}
+		>
+			<Languages aria-hidden="true" />
+			Bản dịch
 		</Button>
 	);
 }

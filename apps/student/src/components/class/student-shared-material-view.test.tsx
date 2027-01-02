@@ -12,6 +12,10 @@ import {
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	resetStudentSessionUserForTests,
+	syncStudentSessionUser,
+} from "@/lib/query-client";
+import {
 	ACTIVE_STUDENT_ORG_KEY,
 	ACTIVE_STUDENT_USER_KEY,
 	clearActiveStudentOrgId,
@@ -484,6 +488,80 @@ describe("StudentSharedMaterialView", () => {
 			window.dispatchEvent(new StorageEvent("storage", { key: null }));
 		});
 		expect(signals[3]?.aborted).toBe(true);
+	});
+
+	it("keeps the player when another tab records the same student, and remounts it for a different one", () => {
+		syncStudentSessionUser("u-a");
+		try {
+			render(
+				<StudentSharedMaterialView
+					cls={DEFAULT_CLASS}
+					material={makeMaterial({
+						id: "mat-audio-tabs",
+						kind: "media",
+						mimeType: "audio/mpeg",
+						originalName: "lesson.mp3",
+					})}
+				/>,
+			);
+			const player = () =>
+				screen.getByTestId("student-shared-material-audio-player");
+			const studentWrittenByAnotherTab = (newValue: string) =>
+				act(() => {
+					window.dispatchEvent(
+						new StorageEvent("storage", {
+							key: ACTIVE_STUDENT_USER_KEY,
+							newValue,
+						}),
+					);
+				});
+
+			const initial = player();
+			studentWrittenByAnotherTab("u-a");
+			expect(player()).toBe(initial);
+
+			studentWrittenByAnotherTab("u-b");
+			expect(player()).not.toBe(initial);
+		} finally {
+			syncStudentSessionUser(null);
+			resetStudentSessionUserForTests();
+		}
+	});
+
+	it("keeps the document preview when another tab records the same student", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				async () =>
+					new Response(new Blob(["%PDF-1.4"], { type: "application/pdf" }), {
+						status: 200,
+						headers: { "content-type": "application/pdf" },
+					}),
+			),
+		);
+		syncStudentSessionUser("u-a");
+		try {
+			render(
+				<StudentSharedMaterialView
+					cls={DEFAULT_CLASS}
+					material={makeMaterial({ id: "mat-pdf-tabs" })}
+				/>,
+			);
+			await screen.findByTestId("blob-document-view");
+			act(() => {
+				window.dispatchEvent(
+					new StorageEvent("storage", {
+						key: ACTIVE_STUDENT_USER_KEY,
+						newValue: "u-a",
+					}),
+				);
+			});
+			expect(screen.getByTestId("blob-document-view")).toBeTruthy();
+			expect(revokeObjectURL).not.toHaveBeenCalled();
+		} finally {
+			syncStudentSessionUser(null);
+			resetStudentSessionUserForTests();
+		}
 	});
 
 	it("keeps blob preview alive when activeOrgId hydrates null -> expectedOrgId in ready state", async () => {

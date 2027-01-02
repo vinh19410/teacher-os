@@ -21,7 +21,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/cn";
-import { isHttpError } from "@/lib/query-client";
+import { isHttpError, isStudentChangedInOtherTab } from "@/lib/query-client";
 import {
 	classMaterialFileUrl,
 	fetchClassMaterialBlobUrl,
@@ -29,10 +29,7 @@ import {
 	getActiveStudentOrgId,
 	lessonMaterialFileUrl,
 } from "@/lib/repos/student";
-import {
-	ACTIVE_STUDENT_USER_KEY,
-	subscribeActiveStudentOrg,
-} from "@/lib/student-org-storage";
+import { subscribeActiveStudentOrg } from "@/lib/student-org-storage";
 
 const BlobDocumentView = lazy(() =>
 	import("@teacher-os/ui/components/document-preview/blob-document-view").then(
@@ -402,7 +399,7 @@ export function StudentClassMaterialPreviewButton({
 			return;
 		}
 		const onStorage = (event: StorageEvent) => {
-			if (event.key === null || event.key === ACTIVE_STUDENT_USER_KEY) {
+			if (isStudentChangedInOtherTab(event)) {
 				handleClose();
 			}
 		};
