@@ -913,8 +913,9 @@ export function ShadowingLessonWorkspace({
 		<ShadowingScoringStatus
 			job={scoring.job}
 			offer={scoring.offer}
-			// Ở «Xem» câu hiện tại chạy theo video: luôn ghi rõ đang chấm câu nào.
-			currentIndex={view === "watch" ? -1 : currentIdx}
+			currentIndex={currentIdx}
+			// Ngoài tab luyện không thấy câu đang mở, hoặc nó chạy theo video.
+			named={view !== "practice"}
 			onCancel={() => {
 				if (view !== "watch" && scoring.job?.sentenceIndex === currentIdx) {
 					setNeedsSelfAssess(true);
@@ -929,16 +930,25 @@ export function ShadowingLessonWorkspace({
 		/>
 	);
 
-	const noticeBox = micNotice ? (
+	/** Ở tab luyện, khung tự đánh giá đã nói thay khi lượt ghi không có thông báo. */
+	const notice =
+		micNotice ??
+		(view === "summary" && needsSelfAssess && !scoring.offer
+			? {
+					message:
+						"Lượt ghi vừa rồi chưa có điểm. Hãy mở lại câu đó để tự đánh giá hoặc ghi lại.",
+				}
+			: null);
+	const noticeBox = notice ? (
 		<div
 			role="status"
 			className="rounded-lg border border-warn/30 bg-warn-soft px-3.5 py-2.5 text-foreground text-xs"
 		>
 			{/* Ở «Tổng kết» không thấy câu đang mở, nên phải ghi rõ là câu nào. */}
-			{view === "summary" && !micNotice.elsewhere
+			{view === "summary" && !micNotice?.elsewhere
 				? `Câu ${currentIdx + 1}: `
 				: null}
-			{micNotice.message}
+			{notice.message}
 		</div>
 	) : null;
 	const watching = view === "watch";

@@ -28,6 +28,8 @@ export interface ShadowingScoringStatusProps {
 	job: ShadowingScoringJob | null;
 	offer: ShadowingModelOffer | null;
 	currentIndex: number;
+	/** Luôn ghi rõ số câu, khi câu đang mở không hiện trên màn hình. */
+	named: boolean;
 	onCancel: () => void;
 	onAcceptOffer: () => void;
 }
@@ -37,12 +39,13 @@ export function ShadowingScoringStatus({
 	job,
 	offer,
 	currentIndex,
+	named,
 	onCancel,
 	onAcceptOffer,
 }: ShadowingScoringStatusProps) {
 	if (job) {
 		const label = jobLabel(job);
-		const elsewhere = job.sentenceIndex !== currentIndex;
+		const elsewhere = named || job.sentenceIndex !== currentIndex;
 		const percent =
 			job.stage === "download" && job.total > 0
 				? Math.min(100, Math.floor((job.loaded / job.total) * 100))
@@ -95,8 +98,8 @@ export function ShadowingScoringStatus({
 						? "Lượt này trình duyệt chưa nhận diện được lời bạn nói."
 						: "Trình duyệt này chưa tự nhận diện được giọng nói."}{" "}
 					Bạn có thể tải bộ nhận diện (khoảng {megabytes(offer.bytes)}, chỉ tải
-					một lần) để chấm câu này. Bộ nhận diện chạy ngay trên máy và không gửi
-					bản ghi của bạn đi đâu.
+					một lần) để chấm {named ? `câu ${currentIndex + 1}` : "câu này"}. Bộ
+					nhận diện chạy ngay trên máy và không gửi bản ghi của bạn đi đâu.
 				</p>
 				<Button type="button" size="sm" onClick={onAcceptOffer}>
 					<Download className="size-3.5" aria-hidden="true" />

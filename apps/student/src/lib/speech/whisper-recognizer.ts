@@ -151,12 +151,14 @@ export function createWhisperRecognizer(options: {
 				}, WORKER_SILENCE_MS);
 			};
 
-			const onVisibility = () => {
+			const markRunning = () =>
 				// Hệ điều hành có thể bỏ hẳn trang đang ẩn mà không báo trước: đó không
 				// phải là máy hết bộ nhớ vì nhận diện.
 				setRunning(
 					!document.hidden && (stage === "prepare" || stage === "transcribe"),
 				);
+			const onVisibility = () => {
+				markRunning();
 				watch();
 			};
 
@@ -166,9 +168,7 @@ export function createWhisperRecognizer(options: {
 			active.onmessage = ({ data }: MessageEvent<WhisperReply>) => {
 				watch();
 				if (data.type !== "error") stage = data.type;
-				if (data.type !== "result" && data.type !== "error") {
-					setRunning(data.type !== "download");
-				}
+				markRunning();
 				switch (data.type) {
 					case "download":
 						onProgress({

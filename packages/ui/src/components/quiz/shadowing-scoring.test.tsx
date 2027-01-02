@@ -658,6 +658,10 @@ describe("recognition on the device", () => {
 		await stopRecording();
 		expect(screen.getByText(/Trình duyệt chưa chấm tự động/)).toBeTruthy();
 		expect(screen.queryByTestId("shadowing-model-offer")).toBeNull();
+		fireEvent.click(screen.getByRole("tab", { name: "Tổng kết" }));
+		expect(
+			screen.getByText(/^Câu 1: Lượt ghi vừa rồi chưa có điểm/),
+		).toBeTruthy();
 		unmount();
 
 		render(<Lesson />);
