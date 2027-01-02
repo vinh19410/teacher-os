@@ -1039,6 +1039,8 @@ sentence, without the video, but the admin editor and the teacher's pack viewer 
 marked lesson with no sentences, and saving it there would lose them. So remove the marks
 when rolling the Worker back to a build without #1433. In an emergency, roll back first,
 keep everybody out of the admin library, and remove the marks right after.
+When reverting in git, keep migration `0149`, its snapshot and its journal entry, as
+"Rollback code" above explains.
 
 Before removing them, export D1 and save the marked rows of both tables:
 
