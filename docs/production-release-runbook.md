@@ -529,7 +529,8 @@ date's `students_on_date` in a copy of `packages/db/scripts/move-extra-class-dat
 and run that copy the same way with `--command`. Nothing changes when that number does
 not match, which is what stops two swapped dates from moving the whole class back. When
 both dates have the same number of students, check the dates twice. It keeps attendance,
-homework and invoices, and changes nothing when the class has no session on the new
+homework and invoices, takes the hour the class uses on the new date, and changes
+nothing when the class has no session on the new
 date. Run the query again: the class must be gone from
 the list. If its sessions were synced with the curriculum while it was affected, sync them
 again to bring back the last session. Materials attached to the old date stay there, so
