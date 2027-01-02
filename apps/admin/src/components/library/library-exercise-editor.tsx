@@ -20,6 +20,10 @@ import {
 	hasLeadingEmptyClassifyTitle,
 	isClassifyType,
 } from "@teacher-os/api/lib/classify";
+import {
+	hasShadowingVideo,
+	parseYoutubeId,
+} from "@teacher-os/api/lib/shadowing";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import {
 	emptyItem,
@@ -51,6 +55,7 @@ import { ExerciseAudioPanel } from "./exercise-audio-panel";
 import { ExerciseReadingImagePanel } from "./exercise-reading-image-panel";
 import { libraryErrorMessage } from "./library-error";
 import {
+	findShadowingMediaProblem,
 	normalizeShadowingQuestions,
 	ShadowingQuestionsEditor,
 } from "./shadowing-questions-editor";
@@ -86,6 +91,8 @@ export interface ExerciseEditorDraft {
 	passage: string;
 	transcript: string;
 	audioUrl: string;
+	/** Link YouTube như admin gõ; lúc lưu mới rút ra mã video. */
+	youtubeLink: string;
 	imageUrl: string;
 	note: string;
 	questions: QuestionItem[];
@@ -109,6 +116,7 @@ function draftFromExercise(ex: LibraryExerciseView): ExerciseEditorDraft {
 		passage: ex.passage,
 		transcript: ex.transcript,
 		audioUrl: ex.audioUrl,
+		youtubeLink: ex.youtubeId ? `https://youtu.be/${ex.youtubeId}` : "",
 		imageUrl: ex.imageUrl,
 		note: ex.note,
 		questions:
@@ -143,6 +151,7 @@ function defaultDraft(skill: LibraryExerciseSkill): ExerciseEditorDraft {
 		passage: "",
 		transcript: "",
 		audioUrl: "",
+		youtubeLink: "",
 		imageUrl: "",
 		note: "",
 		questions: [emptyItem(firstType)],
@@ -168,6 +177,8 @@ function cleanQuestionsForSubmit(
 				type: "shadowing",
 				pin: null,
 				...(trimmedTrans.length > 0 ? { translation: trimmedTrans } : {}),
+				...(q.startMs !== undefined ? { startMs: q.startMs } : {}),
+				...(q.endMs !== undefined ? { endMs: q.endMs } : {}),
 			};
 		});
 	}
@@ -364,11 +375,13 @@ export function LibraryExerciseEditor({
 		const parts = ASSIGNMENT_STANDARD_PART_TYPES[nextSkill].parts;
 		const nextTypes = libraryExerciseAllowedTypes(nextSkill);
 		const nextType = nextTypes[0] ?? "mcq";
-		const cleanedQuestions = draft.questions.map((q) => ({
-			...q,
-			type: null,
-			...(q.answer === "PASS" ? { answer: "" } : {}),
-		}));
+		const cleanedQuestions = draft.questions.map(
+			({ startMs: _startMs, endMs: _endMs, ...q }) => ({
+				...q,
+				type: null,
+				...(q.answer === "PASS" ? { answer: "" } : {}),
+			}),
+		);
 		setOpenRow(0);
 		setPendingAudioFile(null);
 		setDraft((prev) => ({
@@ -377,6 +390,7 @@ export function LibraryExerciseEditor({
 			part: parts[0] ?? "p1",
 			type: nextType,
 			audioUrl: nextSkill === "listening" ? prev.audioUrl : "",
+			youtubeLink: "",
 			optionBank: [],
 			groups: [],
 			questions: cleanedQuestions,
@@ -407,6 +421,7 @@ export function LibraryExerciseEditor({
 		setDraft((prev) => ({
 			...prev,
 			type: nextType,
+			youtubeLink: "",
 			optionBank: crossingClassify ? [] : prev.optionBank,
 			questions: prev.questions.map((q) => {
 				// Chuyển từ shadowing sang dạng khác -> xoá type: "shadowing" trên từng câu.
@@ -522,6 +537,8 @@ export function LibraryExerciseEditor({
 					: draft.skill === "listening"
 						? draft.audioUrl.trim()
 						: "",
+			// Luôn gửi, kể cả `null`: server coi thiếu trường này là tab bản cũ.
+			youtubeId: isShadowing ? parseYoutubeId(draft.youtubeLink) : null,
 			...imageUrlField,
 			questions: cleanedQuestions,
 			optionBank: draft.groups.length > 0 ? [] : cleanedBank,
@@ -569,6 +586,17 @@ export function LibraryExerciseEditor({
 		setShowErrors(true);
 		setSubmitError(null);
 
+		if (isShadowing) {
+			const problem = findShadowingMediaProblem(
+				draft.youtubeLink,
+				draft.questions,
+			);
+			if (problem) {
+				setSubmitError(problem);
+				return;
+			}
+		}
+
 		const isCreateWithPendingAudio =
 			activeMode === "create" &&
 			draft.skill === "listening" &&
@@ -601,10 +629,13 @@ export function LibraryExerciseEditor({
 			draft.skill === "listening" &&
 			draft.status === "ready" &&
 			syncedExercise?.audioSource !== "r2" &&
-			draft.audioUrl.trim().length === 0
+			draft.audioUrl.trim().length === 0 &&
+			!hasShadowingVideo(validationPayload)
 		) {
 			setSubmitError(
-				"Bài Listening ở trạng thái Sẵn sàng cần có file audio R2 hoặc link audio hợp lệ.",
+				isShadowing
+					? "Bài Shadowing ở trạng thái Sẵn sàng cần có audio, hoặc video YouTube kèm mốc của ít nhất một câu."
+					: "Bài Listening ở trạng thái Sẵn sàng cần có file audio R2 hoặc link audio hợp lệ.",
 			);
 			return;
 		}
@@ -1026,6 +1057,8 @@ export function LibraryExerciseEditor({
 						onChange={(nextQuestions) =>
 							patchDraft({ questions: nextQuestions })
 						}
+						youtubeLink={draft.youtubeLink}
+						onYoutubeLinkChange={(youtubeLink) => patchDraft({ youtubeLink })}
 					/>
 				</div>
 			) : (

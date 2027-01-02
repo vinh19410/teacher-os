@@ -114,6 +114,7 @@ const readingExercise: LibraryExerciseView = {
 	hasAudio: false,
 	audioName: "",
 	audioSource: "none",
+	youtubeId: null,
 	imageUrl: "/public/library-images/spex-keep.png",
 	questions: [
 		{
@@ -392,6 +393,120 @@ describe("LibraryExerciseEditor", () => {
 			exercise: readyDone,
 			propagatedCount: 0,
 		});
+	});
+
+	const videoExercise: LibraryExerciseView = {
+		...readingExercise,
+		id: "ex-video",
+		skill: "listening",
+		part: "s1",
+		type: "shadowing",
+		title: "Kiki",
+		passage: "",
+		imageUrl: "",
+		audioUrl: "",
+		hasAudio: false,
+		audioName: "",
+		audioSource: "none",
+		youtubeId: "t6-fT0hjTvc",
+		status: "ready",
+		optionBank: [],
+		groups: [],
+		questions: [
+			{
+				stem: "Look at this city!",
+				opts: null,
+				answer: "PASS",
+				alts: "",
+				type: "shadowing",
+				pin: null,
+				startMs: 10_480,
+				endMs: 11_460,
+			},
+		],
+	};
+
+	async function submit(host: HTMLElement) {
+		await act(async () => {
+			host
+				.querySelector("form")
+				?.dispatchEvent(
+					new Event("submit", { bubbles: true, cancelable: true }),
+				);
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+	}
+
+	it("mở rồi lưu bài có video giữ nguyên video và mốc, không đòi thêm audio", async () => {
+		mocks.updateAdminLibraryExercise.mockResolvedValue({
+			exercise: videoExercise,
+			propagatedCount: 0,
+		});
+		const host = mount(
+			<LibraryExerciseEditor
+				mode="edit"
+				exerciseId={videoExercise.id}
+				initialExercise={videoExercise}
+			/>,
+		);
+		await submit(host);
+		const payload = mocks.updateAdminLibraryExercise.mock.calls.at(-1)?.[1];
+		expect(payload).toMatchObject({
+			youtubeId: "t6-fT0hjTvc",
+			questions: [{ startMs: 10_480, endMs: 11_460 }],
+		});
+	});
+
+	it("không lưu khi câu thiếu một mốc; bỏ video của bài không có audio thì báo thiếu nguồn nghe", async () => {
+		const host = mount(
+			<LibraryExerciseEditor
+				mode="edit"
+				exerciseId={videoExercise.id}
+				initialExercise={videoExercise}
+			/>,
+		);
+		const end = host.querySelector("#shadowing-end-0") as HTMLInputElement;
+		setInputValue(end, "");
+		await submit(host);
+		expect(host.textContent).toContain("Câu 1: Câu này còn thiếu mốc kết thúc");
+
+		setInputValue(end, "11.46");
+		setInputValue(
+			host.querySelector('input[inputmode="url"]') as HTMLInputElement,
+			"",
+		);
+		await submit(host);
+		expect(host.textContent).toContain("Bài Shadowing ở trạng thái Sẵn sàng");
+		expect(mocks.updateAdminLibraryExercise).not.toHaveBeenCalled();
+	});
+
+	it("đổi bài có video sang dạng khác thì xoá video và mốc", async () => {
+		mocks.updateAdminLibraryExercise.mockResolvedValue({
+			exercise: videoExercise,
+			propagatedCount: 0,
+		});
+		const host = mount(
+			<LibraryExerciseEditor
+				mode="edit"
+				exerciseId={videoExercise.id}
+				initialExercise={{ ...videoExercise, status: "draft" }}
+			/>,
+		);
+		const typeSelect = Array.from(host.querySelectorAll("select")).find((s) =>
+			Array.from(s.options).some((o) => o.value === "shadowing"),
+		) as HTMLSelectElement;
+		const other = Array.from(typeSelect.options).find(
+			(o) => o.value === "short",
+		);
+		setInputValue(
+			typeSelect,
+			other?.value ?? (typeSelect.options[0]?.value as string),
+		);
+		await submit(host);
+		const payload = mocks.updateAdminLibraryExercise.mock.calls.at(-1)?.[1];
+		expect(payload?.youtubeId).toBeNull();
+		expect("startMs" in payload.questions[0]).toBe(false);
 	});
 
 	it("giữ nguyên nội dung đang gõ khi initialExercise cập nhật từ cache/refetch (không reset draft)", () => {

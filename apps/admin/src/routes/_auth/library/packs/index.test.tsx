@@ -88,6 +88,7 @@ const sampleExercise1: LibraryExerciseView = {
 	hasAudio: false,
 	audioName: "",
 	audioSource: "none",
+	youtubeId: null,
 	imageUrl: "",
 	transcript: "",
 	questions: [],
