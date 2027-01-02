@@ -8,6 +8,7 @@ import { queryOptions } from "@tanstack/react-query";
 import {
 	ACCOUNT_ERROR_CODES,
 	CLASS_SCOPE_FORBIDDEN_CODE,
+	type ClassAssignmentExamLock,
 	type KernelAssignmentPromptRow,
 	type KernelSnapshot,
 	type KernelWritePatch,
@@ -289,6 +290,20 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 						: {}),
 				},
 			};
+		case "assign-class-test": {
+			const { classId, dueTime, sessionDate, note, targetScope, ...rest } =
+				action.payload;
+			return {
+				path: `/api/classes/${encodeURIComponent(classId)}/assignments/test`,
+				body: {
+					...rest,
+					note: note ?? "",
+					...(dueTime ? { dueTime } : {}),
+					...(sessionDate ? { sessionDate } : {}),
+					...(targetScope ? { targetScope } : {}),
+				},
+			};
+		}
 		case "add-class-assignment-targets":
 			return {
 				path: `/api/classes/${encodeURIComponent(action.classId)}/assignments/${encodeURIComponent(action.assignmentId)}/targets`,
@@ -296,9 +311,14 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 			};
 		case "recall-class-assignment":
 			return {
-				path: `/api/classes/${encodeURIComponent(action.classId)}/assignments/${encodeURIComponent(action.assignmentId)}`,
+				path: `/api/classes/${encodeURIComponent(action.classId)}/assignments/${encodeURIComponent(action.assignmentId)}${action.deliveryKey ? `?delivery=${encodeURIComponent(action.deliveryKey)}` : ""}`,
 				method: "DELETE",
 				body: undefined,
+			};
+		case "release-class-assignments":
+			return {
+				path: `/api/classes/${encodeURIComponent(action.classId)}/assignments/release`,
+				body: { assignmentIds: action.assignmentIds },
 			};
 		case "update-class-assignment-deadline":
 			return {
@@ -590,6 +610,9 @@ export interface KernelCommandPayload {
 	added?: number;
 	deleted?: number;
 	deletedDraftCount?: number;
+	releasedIds?: string[];
+	/** Giao bài: null là học viên thấy đề ngay; vắng mặt là server không báo. */
+	examLock?: ClassAssignmentExamLock | null;
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
 	makeupDate?: string | null;
@@ -646,6 +669,9 @@ export interface KernelWriteEnvelope {
 	added?: number;
 	deleted?: number;
 	deletedDraftCount?: number;
+	releasedIds?: string[];
+	/** Giao bài: null là học viên thấy đề ngay; vắng mặt là server không báo. */
+	examLock?: ClassAssignmentExamLock | null;
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
 	makeupDate?: string | null;
@@ -889,6 +915,20 @@ function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
 		envelope.deletedDraftCount = record.deletedDraftCount;
 	}
 	if (
+		Array.isArray(record.releasedIds) &&
+		record.releasedIds.every((item): item is string => isNonEmptyString(item))
+	) {
+		envelope.releasedIds = record.releasedIds;
+	}
+	if (
+		record.examLock === null ||
+		(isPlainRecord(record.examLock) &&
+			(record.examLock.opensAt === null ||
+				typeof record.examLock.opensAt === "string"))
+	) {
+		envelope.examLock = record.examLock as ClassAssignmentExamLock | null;
+	}
+	if (
 		Array.isArray(record.duplicates) &&
 		record.duplicates.every((item): item is string => typeof item === "string")
 	) {
@@ -939,6 +979,11 @@ export async function parseErrorOptions(
 			}
 			if (typeof record.portalLinked === "boolean") {
 				options.portalLinked = record.portalLinked;
+			}
+			if (Array.isArray(record.parts)) {
+				options.parts = record.parts.filter(
+					(label): label is string => typeof label === "string",
+				);
 			}
 			if (Array.isArray(record.conflictingDates)) {
 				options.conflictingDates = record.conflictingDates.filter(
@@ -1442,6 +1487,11 @@ export interface KernelCommandBusDeps {
 		patch: KernelWritePatch,
 	): boolean | Promise<boolean>;
 	/**
+	 * `true` once a write may have landed that the cached snapshot does not show,
+	 * `false` again when a full reload succeeded. A patch is no full reload.
+	 */
+	onSnapshotOutdated?(outdated: boolean): void;
+	/**
 	 * A typed `401` reached the bus — the session died mid-flight. Retrying
 	 * cannot help; the host must re-authenticate (sign out + login redirect).
 	 */
@@ -1517,7 +1567,23 @@ export function createKernelCommandBus(
 		return result;
 	}
 
+	async function reload(action?: KernelAction): Promise<void> {
+		await deps.refetch(action);
+		deps.onSnapshotOutdated?.(false);
+	}
+
 	async function runOne(
+		action: KernelAction,
+		options?: KernelCommandRunOptions,
+	): Promise<KernelCommandResult> {
+		const result = await writeAndReload(action, options);
+		if (result.kind === "committed" || result.kind === "outcome-unknown") {
+			deps.onSnapshotOutdated?.(true);
+		}
+		return result;
+	}
+
+	async function writeAndReload(
 		action: KernelAction,
 		options?: KernelCommandRunOptions,
 	): Promise<KernelCommandResult> {
@@ -1554,6 +1620,8 @@ export function createKernelCommandBus(
 			added,
 			deleted,
 			deletedDraftCount,
+			releasedIds,
+			examLock,
 			duplicates,
 			inviteEmailSent,
 			makeupDate,
@@ -1571,6 +1639,8 @@ export function createKernelCommandBus(
 			...(added !== undefined ? { added } : {}),
 			...(deleted !== undefined ? { deleted } : {}),
 			...(deletedDraftCount !== undefined ? { deletedDraftCount } : {}),
+			...(releasedIds !== undefined ? { releasedIds } : {}),
+			...(examLock !== undefined ? { examLock } : {}),
 			duplicates,
 			...(inviteEmailSent !== undefined ? { inviteEmailSent } : {}),
 			...(makeupDate !== undefined ? { makeupDate } : {}),
@@ -1594,7 +1664,7 @@ export function createKernelCommandBus(
 		}
 		for (let attempt = 1; attempt <= REFRESH_ATTEMPTS; attempt++) {
 			try {
-				await deps.refetch(action);
+				await reload(action);
 				return { kind: "refreshed", ...payload };
 			} catch (error) {
 				if (isHttpError(error) && error.status === 401) {
@@ -1625,7 +1695,7 @@ export function createKernelCommandBus(
 		refresh() {
 			return enqueue(async () => {
 				try {
-					await deps.refetch();
+					await reload();
 					return true;
 				} catch (error) {
 					// A dead session cannot reconcile either — route it to

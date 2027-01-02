@@ -309,6 +309,37 @@ describe("SessionDetailView", () => {
 		).toBeNull();
 	});
 
+	it("before a test starts, says the paper appears at the start without saying whether one exists", () => {
+		const base = makeSessionDetail({ assignments: [] });
+		if (!base.curriculum) throw new Error("fixture needs a curriculum");
+		const exam = {
+			...base,
+			session: {
+				...base.session,
+				status: "upcoming" as const,
+				date: "2030-11-30",
+				time: "19:00",
+			},
+			curriculum: {
+				...base.curriculum,
+				kind: "midterm" as const,
+			},
+		};
+		const view = (now: string) => (
+			<SessionDetailView
+				detail={exam}
+				todayISO="2030-11-30"
+				now={new Date(now)}
+			/>
+		);
+		const { rerender } = render(view("2030-11-30T11:59:00.000Z"));
+		const empty = () =>
+			screen.getByTestId("session-assignments-empty").textContent;
+		expect(empty()).toBe("Bài thi sẽ hiện ở đây khi tới giờ bắt đầu buổi.");
+		rerender(view("2030-11-30T12:00:00.000Z"));
+		expect(empty()).toContain("Chưa có bài tập nào được giao");
+	});
+
 	it("renders independent empty states when only extended materials or only assigned exercises are present", () => {
 		const { rerender } = render(
 			<SessionDetailView

@@ -8,6 +8,7 @@ import {
 	deriveAssignmentStatus,
 } from "@/lib/assignment-status";
 import { cn } from "@/lib/cn";
+import { collapseTestDeliveries } from "@/lib/test-delivery";
 
 export type FilterTab = "all" | "due-soon" | "overdue" | "submitted";
 
@@ -52,7 +53,7 @@ export function AssignmentList({
 		const effectiveNowMs = nowMs ?? Date.now();
 		const effectiveTodayISO =
 			todayISO ?? vietnamTodayISO(new Date(effectiveNowMs));
-		const listWithStatus = assignments.map((a) => ({
+		const listWithStatus = collapseTestDeliveries(assignments).map((a) => ({
 			assignment: a,
 			derived: deriveAssignmentStatus(a, effectiveTodayISO, effectiveNowMs),
 		}));

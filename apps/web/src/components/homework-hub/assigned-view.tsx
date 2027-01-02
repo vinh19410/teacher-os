@@ -7,27 +7,38 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "@teacher-os/ui/components/dropdown-menu";
-import { CalendarClock, MoreHorizontal, Undo2 } from "lucide-react";
+import { CalendarClock, LockOpen, MoreHorizontal, Undo2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { buildHistoryItemView } from "@/components/assignments/assignment-bank-helpers";
 import { EditAssignmentDeadlineModal } from "@/components/assignments/edit-assignment-deadline-modal";
 import { PromptStatusBadge } from "@/components/assignments/prompt-status-badge";
 import { RecallClassAssignmentModal } from "@/components/assignments/recall-class-assignment-modal";
+import { ReleaseAssignmentsModal } from "@/components/assignments/release-assignments-modal";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
 import {
 	ASSIGNMENT_FILTERS,
 	type AssignmentFilter,
+	isTargetSubmitted,
 	matchesAssignmentFilter,
 	targetsAwaitingGrade,
 } from "@/lib/class-assignment-work";
 import { formatSessionDate } from "@/lib/class-sessions";
 import { useData } from "@/lib/data-store";
+import { examLockText } from "@/lib/exam-lock";
 import type { ClassAssignment } from "@/lib/mock-data";
+import {
+	type AssignedWork,
+	groupDeliveries,
+	hasAnySubmission,
+} from "@/lib/test-delivery";
 import { HubClassFilter } from "./hub-class-filter";
 
 const WORK_OPTIONS = ASSIGNMENT_FILTERS.map((f) => f.label);
+
+const submittedCountOf = (ca: ClassAssignment): number =>
+	ca.targets.filter(isTargetSubmitted).length;
 
 /** Mọi bài đã giao cho các lớp, mới giao trước, lọc theo lớp và tiến độ. */
 export function AssignedView({
@@ -39,8 +50,9 @@ export function AssignedView({
 }) {
 	const navigate = useNavigate();
 	const { data } = useData();
-	const [editing, setEditing] = useState<ClassAssignment | null>(null);
-	const [recalling, setRecalling] = useState<ClassAssignment | null>(null);
+	const [editing, setEditing] = useState<AssignedWork | null>(null);
+	const [recalling, setRecalling] = useState<AssignedWork | null>(null);
+	const [releasing, setReleasing] = useState<AssignedWork | null>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 	const menuRefs = useRef(new Map<string, HTMLButtonElement>());
 
@@ -52,9 +64,9 @@ export function AssignedView({
 	const classById = new Map(classes.map((c) => [c.id, c]));
 	const classNameOf = (id: string) => classById.get(id)?.name ?? "Lớp học";
 
-	const all = data.classAssignments ?? [];
+	const all = groupDeliveries(data.classAssignments ?? []);
 	const filterCtx = { prompts: data.assignmentPrompts, todayISO, nowMs };
-	const matchesWork = (ca: ClassAssignment, filter: AssignmentFilter) =>
+	const matchesWork = (ca: AssignedWork, filter: AssignmentFilter) =>
 		matchesAssignmentFilter(ca, filter, filterCtx);
 	const inClass = all.filter((ca) => !classId || ca.classId === classId);
 	const visible = inClass
@@ -92,6 +104,34 @@ export function AssignedView({
 			const trigger = menuRefs.current.get(assignmentId);
 			(trigger?.isConnected ? trigger : listRef.current)?.focus();
 		});
+	}
+
+	/** Lối sang hàng chờ chấm, lọc sẵn theo đề; chưa ai nộp thì không có. */
+	function renderGradeLink(ca: ClassAssignment, describedBy: string) {
+		if (submittedCountOf(ca) === 0) return null;
+		const awaiting = targetsAwaitingGrade(ca, data.assignmentPrompts).length;
+		return (
+			<Link
+				to="/grading"
+				search={{
+					q: ca.title,
+					classId: ca.classId,
+					...(awaiting > 0 ? { status: "awaiting" as const } : {}),
+				}}
+				aria-describedby={describedBy}
+				aria-label={
+					awaiting > 0
+						? `Chấm ${awaiting} bài: ${ca.title}`
+						: `Xem bài nộp: ${ca.title}`
+				}
+				className={buttonVariants({
+					variant: awaiting > 0 ? "primary" : "outline",
+					size: "sm",
+				})}
+			>
+				{awaiting > 0 ? `Chấm ${awaiting} bài` : "Xem bài nộp"}
+			</Link>
+		);
 	}
 
 	if (all.length === 0 && !classId && work === "all") {
@@ -178,11 +218,9 @@ export function AssignedView({
 								todayISO,
 								nowMs,
 							);
-							const awaiting = targetsAwaitingGrade(
-								ca,
-								data.assignmentPrompts,
-							).length;
+							const lockText = examLockText(ca);
 							const describedBy = `hub-assignment-meta-${ca.id}`;
+							const noun = ca.test ? "bộ đề" : "bài";
 							return (
 								<li
 									key={ca.id}
@@ -205,8 +243,18 @@ export function AssignedView({
 											>
 												{item.className}
 											</Link>
+											{ca.test && (
+												<span className="whitespace-nowrap tabular-nums">
+													Bộ đề · {ca.test.parts.length} phần
+												</span>
+											)}
 											{ca.sessionDate && (
 												<span>Buổi {formatSessionDate(ca.sessionDate)}</span>
+											)}
+											{lockText && (
+												<span className="whitespace-nowrap tabular-nums">
+													{lockText}
+												</span>
 											)}
 											<span className="whitespace-nowrap tabular-nums">
 												Hạn {item.dueDisplay}
@@ -219,33 +267,24 @@ export function AssignedView({
 											label={item.badgeLabel}
 										/>
 										<span className="text-muted-foreground text-xs tabular-nums">
-											Đã nộp {item.submittedCount}/{item.totalCount}
+											{ca.test ? "Xong cả bộ" : "Đã nộp"} {item.submittedCount}/
+											{item.totalCount}
 										</span>
 									</div>
 									<div className="ml-auto flex items-center gap-1.5">
-										{item.submittedCount > 0 && (
-											<Link
-												to="/grading"
-												search={{
-													q: ca.title,
-													classId: ca.classId,
-													...(awaiting > 0
-														? { status: "awaiting" as const }
-														: {}),
-												}}
+										{!ca.test && renderGradeLink(ca, describedBy)}
+										{lockText && canManage && (
+											<Button
+												type="button"
+												variant="outline"
+												size="sm"
 												aria-describedby={describedBy}
-												aria-label={
-													awaiting > 0
-														? `Chấm ${awaiting} bài: ${ca.title}`
-														: `Xem bài nộp: ${ca.title}`
-												}
-												className={buttonVariants({
-													variant: awaiting > 0 ? "primary" : "outline",
-													size: "sm",
-												})}
+												aria-label={`Mở sớm ${noun} ${ca.title}`}
+												onClick={() => setReleasing(ca)}
 											>
-												{awaiting > 0 ? `Chấm ${awaiting} bài` : "Xem bài nộp"}
-											</Link>
+												<LockOpen aria-hidden="true" />
+												Mở sớm
+											</Button>
 										)}
 										{canManage && (
 											<DropdownMenu>
@@ -254,7 +293,7 @@ export function AssignedView({
 														if (el) menuRefs.current.set(ca.id, el);
 														else menuRefs.current.delete(ca.id);
 													}}
-													aria-label={`Thao tác khác với bài ${ca.title}`}
+													aria-label={`Thao tác khác với ${noun} ${ca.title}`}
 													aria-describedby={describedBy}
 													className={buttonVariants({
 														variant: "ghost",
@@ -278,20 +317,51 @@ export function AssignedView({
 														<CalendarClock aria-hidden="true" />
 														Đổi hạn nộp
 													</DropdownMenuItem>
-													{item.submittedCount === 0 && (
+													{!hasAnySubmission(ca) && (
 														<DropdownMenuItem
 															variant="destructive"
 															className="min-h-10 rounded-sm text-sm"
 															onClick={() => setRecalling(ca)}
 														>
 															<Undo2 aria-hidden="true" />
-															Thu hồi bài tập
+															{ca.test ? "Thu hồi bộ đề" : "Thu hồi bài tập"}
 														</DropdownMenuItem>
 													)}
 												</DropdownMenuContent>
 											</DropdownMenu>
 										)}
 									</div>
+									{ca.test && (
+										<ol
+											aria-label={`Các phần của ${ca.title}`}
+											className="grid w-full min-w-0 gap-1"
+										>
+											{ca.test.parts.map((part, index) => {
+												const partId = `hub-part-${part.id}`;
+												return (
+													<li
+														key={part.id}
+														className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-md bg-muted/60 px-3 py-1.5"
+													>
+														<p
+															id={partId}
+															className="min-w-0 flex-1 basis-40 break-words text-sm"
+														>
+															<span className="text-muted-foreground">
+																Phần {index + 1}:{" "}
+															</span>
+															{part.title}{" "}
+															<span className="whitespace-nowrap text-muted-foreground text-xs tabular-nums">
+																{submittedCountOf(part)}/{part.targets.length}{" "}
+																đã nộp
+															</span>
+														</p>
+														{renderGradeLink(part, `${describedBy} ${partId}`)}
+													</li>
+												);
+											})}
+										</ol>
+									)}
 								</li>
 							);
 						})}
@@ -309,6 +379,17 @@ export function AssignedView({
 					onClose={() => {
 						setEditing(null);
 						focusAfterModal(editing.id);
+					}}
+				/>
+			)}
+			{releasing && (
+				<ReleaseAssignmentsModal
+					key={releasing.id}
+					assignment={releasing}
+					className={classNameOf(releasing.classId)}
+					onClose={() => {
+						setReleasing(null);
+						focusAfterModal(releasing.id);
 					}}
 				/>
 			)}

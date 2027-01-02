@@ -125,6 +125,21 @@ export type KernelAction =
 			};
 	  }
 	| {
+			/** Giao cả bộ đề cho một lớp; gửi lại cùng `deliveryKey` không giao thêm. */
+			type: "assign-class-test";
+			payload: {
+				classId: string;
+				testId: string;
+				deliveryKey: string;
+				due: string;
+				dueTime?: string;
+				sessionDate?: string | null;
+				note?: string;
+				studentIds: string[];
+				targetScope?: ClassAssignmentTargetScope;
+			};
+	  }
+	| {
 			/** Giao bổ sung học viên đang học vào lượt giao đề thường đã có */
 			type: "add-class-assignment-targets";
 			classId: string;
@@ -136,6 +151,14 @@ export type KernelAction =
 			type: "recall-class-assignment";
 			classId: string;
 			assignmentId: string;
+			/** Bắt buộc với bài của bộ đề: máy chủ thu hồi trọn bộ. */
+			deliveryKey?: string;
+	  }
+	| {
+			/** Mở sớm bài của buổi thi cho cả lớp. */
+			type: "release-class-assignments";
+			classId: string;
+			assignmentIds: string[];
 	  }
 	| {
 			/** Điều chỉnh hạn nộp (ngày/giờ VN) cho lượt giao bài tập thường. */

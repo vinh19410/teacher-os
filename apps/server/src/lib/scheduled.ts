@@ -1,6 +1,7 @@
 import { isVietnamSaturday } from "@teacher-os/api/weekly-student-report-contracts";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import type { Db } from "../app";
+import { runExamReleaseCron } from "./assignments/exam-release";
 import {
 	DAILY_DEADLINE_REMINDER_CRON,
 	runDailyDeadlineReminderCron,
@@ -31,6 +32,7 @@ export interface ScheduledDispatchDeps {
 	now?: () => Date;
 	retryDelaysMs?: number[];
 	sendIntervalMs?: number;
+	runExamRelease?: typeof runExamReleaseCron;
 	runZoomSync?: typeof runRecordingSyncCron;
 	runDailyReminder?: typeof runDailyDeadlineReminderCron;
 	runSessionLinkReminder?: typeof runSessionLinkReminderCron;
@@ -65,6 +67,26 @@ async function executeDailyReminder(
 		mailer,
 		studentOrigin: deps.studentOrigin,
 		now,
+		retryDelaysMs: deps.retryDelaysMs,
+		sendIntervalMs: deps.sendIntervalMs,
+	});
+}
+
+async function executeExamRelease(
+	controller: ScheduledControllerLike,
+	deps: ScheduledDispatchDeps,
+): Promise<void> {
+	const runExamRelease = deps.runExamRelease ?? runExamReleaseCron;
+	await runExamRelease({
+		db: deps.db,
+		getMailer: () =>
+			resolveMailer({
+				get mailer() {
+					return deps.getMailer();
+				},
+			}),
+		studentOrigin: deps.studentOrigin,
+		now: deps.now ?? (() => new Date(controller.scheduledTime ?? Date.now())),
 		retryDelaysMs: deps.retryDelaysMs,
 		sendIntervalMs: deps.sendIntervalMs,
 	});
@@ -142,12 +164,13 @@ async function executeStuckNotificationRecovery(
  * Điều phối Cloudflare Cron Triggers theo `controller.cron`:
  * - `"*\/10 * * * *"` (trigger duy nhất trên Worker để giữ dưới giới hạn 5 cron của
  *   Cloudflare Workers Free):
+ *   0. Luôn mở bài của buổi thi đã tới giờ và báo học viên (`runExamReleaseCron`) trước hết.
  *   1. Khi thời điểm thuộc cửa sổ 23:00–23:09 UTC (06:00 VN), chạy nhắc hạn bài tập hằng ngày.
  *   2. Luôn chạy nhắc link buổi học Online trước 2 tiếng (`runSessionLinkReminderCron`).
  *   3. Luôn chạy dọn/phục hồi bản ghi `notification_record` kẹt ở trạng thái `queued`
  *      (`runStuckNotificationRecoveryCron`) trước bước đồng bộ video.
  *   4. Luôn chạy đồng bộ cloud recording Zoom (`runRecordingSyncCron`) sau cùng để
- *      việc tải video nặng không làm gián đoạn các email đúng giờ (cô lập lỗi giữa 4 tác vụ).
+ *      việc tải video nặng không làm gián đoạn các email đúng giờ (cô lập lỗi giữa các tác vụ).
  * - `"0 23 * * *"` → giữ nhánh tương thích cho gọi thủ công/test.
  * - Biểu thức lạ → ghi cảnh báo, không ném lỗi và không chạy nhầm job nào.
  */
@@ -168,6 +191,16 @@ export async function dispatchScheduledCron(
 		// Các tác vụ email chạy TRƯỚC: việc tải video recording có thể khiến
 		// runtime huỷ cả lượt chạy (không bắt được bằng try/catch).
 		let firstError: unknown;
+		try {
+			await executeExamRelease(controller, deps);
+		} catch (error) {
+			firstError ??= error;
+			const message = error instanceof Error ? error.message : String(error);
+			console.error(
+				"[cron] exam release failed:",
+				sanitizeDeliveryError(message).rawError,
+			);
+		}
 		if (isDailyDeadlineReminderWindow(now())) {
 			try {
 				await executeDailyReminder(controller, deps);

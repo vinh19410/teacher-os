@@ -71,10 +71,10 @@ import {
 } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
 import type { KernelAction } from "@/lib/data-actions";
+import { shareableSessionAssignments } from "@/lib/exam-lock";
 import { lessonDayLabel } from "@/lib/format-schedule";
 import { isHttpError } from "@/lib/kernel-load-state";
 import type {
-	ClassAssignment,
 	ClassGroup,
 	ClassSessionItem,
 	Lesson,
@@ -89,6 +89,7 @@ import {
 	sessionRecordingVideoUrl,
 } from "@/lib/repos/zoom-meeting";
 import { buildStudentClassSessionUrl } from "@/lib/student-portal-url";
+import type { AssignedWork } from "@/lib/test-delivery";
 import { formatDayMonth, todayISOVietnam } from "@/lib/week-grid";
 import { isActiveWeeklySession } from "@/lib/weekly-template-context";
 
@@ -170,7 +171,7 @@ export function ClassSessionsSection({
 	onDeleteOccurrence?: (dateISO: string) => Promise<OccurrenceActionResult>;
 	sessionMeetings?: KernelSessionMeetingRow[];
 	canResetZoom?: boolean;
-	classAssignments?: readonly ClassAssignment[];
+	classAssignments?: readonly AssignedWork[];
 	onOpenAssignForSession?: (dateISO: string) => void;
 	/** Danh sách bài giao gắn với một buổi, đặt trong khung chi tiết buổi đó. */
 	renderSessionAssignments?: (dateISO: string) => ReactNode;
@@ -855,13 +856,11 @@ export function ClassSessionsSection({
 						targetSession.rows[0]?.zoom ||
 						targetMeeting?.joinUrl ||
 						"";
-					const targetAssignments = classAssignments
-						.filter(
-							(ca) =>
-								ca.classId === cls.id &&
-								ca.sessionDate === targetSession.dateISO,
-						)
-						.map((ca) => ({ title: ca.title, due: ca.due }));
+					const targetAssignments = shareableSessionAssignments(
+						classAssignments,
+						cls.id,
+						targetSession.dateISO,
+					);
 					const targetStudents = sessionStudents(targetSession)
 						.map((sid) => studentById(sid))
 						.filter((st): st is Student => Boolean(st))

@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import {
 	CLASS_ASSIGNMENT_BULK_MAX_PROMPTS,
+	type ClassAssignmentExamLock,
 	classTypeUsesBand,
 } from "@teacher-os/api/contracts";
 import { parseSchedule } from "@teacher-os/api/format-schedule";
@@ -15,6 +16,7 @@ import {
 import { Check, ChevronDown, Minus, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { AssignSessionField } from "@/components/assignments/assign-session-field";
 import {
 	partOf,
 	type SkillId,
@@ -40,6 +42,11 @@ import { inputCls } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { Tag } from "@/components/ui/tag";
 import {
+	type AssignSessionOption,
+	examOpensAt,
+	isDueAfterOpening,
+} from "@/lib/assign-sessions";
+import {
 	type DuePresetId,
 	defaultDueForSession,
 	dueChoiceForPreset,
@@ -47,6 +54,7 @@ import {
 } from "@/lib/assignment-due-presets";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
+import { fmtExamOpening } from "@/lib/exam-lock";
 import type { AssignmentPrompt, ClassGroup, Student } from "@/lib/mock-data";
 import { useKernelFormSubmit } from "@/lib/use-kernel-form-submit";
 
@@ -62,18 +70,15 @@ export interface AssignedPromptResult {
 	assignedId?: string;
 	assignedIds?: string[];
 	baselineIds: ReadonlySet<string>;
-}
-
-export interface AssignClassSessionOption {
-	dateISO: string;
-	label: string;
+	/** Quyết định của server; xem `KernelCommandResult`. */
+	examLock?: ClassAssignmentExamLock | null;
 }
 
 export interface AssignClassPromptModalProps {
 	open: boolean;
 	onClose: () => void;
 	classGroup: ClassGroup;
-	sessions?: readonly AssignClassSessionOption[];
+	sessions?: readonly AssignSessionOption[];
 	defaultSessionDate?: string | null;
 	onAssigned?: (info: AssignedPromptResult) => void;
 	onRequestAddStudent?: () => void;
@@ -177,6 +182,8 @@ export function AssignClassPromptModal({
 		sessions.some((s) => s.dateISO === selectedSessionDate)
 			? selectedSessionDate
 			: "";
+	/** Khác null: đề giao lúc này sẽ ẩn với học viên tới mốc đó. */
+	const opensAt = examOpensAt(sessions, effectiveSessionDate, effectiveNowMs);
 	const [note, setNote] = useState("");
 	const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>(() =>
 		enrolledStudents.map((s) => s.id).slice(0, MAX_STUDENTS_PER_ASSIGN),
@@ -370,8 +377,13 @@ export function AssignClassPromptModal({
 		(due > todayVN ||
 			dueTime === "23:59" ||
 			(Number.isFinite(dueAtMs) && dueAtMs > effectiveNowMs));
+	const dueAfterOpening = isDueAfterOpening(dueAtMs, opensAt);
 	const dueOk =
-		dueValidDate && dueTimeValid && dueDateNotPast && dueTimeNotPast;
+		dueValidDate &&
+		dueTimeValid &&
+		dueDateNotPast &&
+		dueTimeNotPast &&
+		dueAfterOpening;
 	const dueDateMissing = dueTouched && !due;
 	const dueTimeMissing = dueTimeTouched && !dueTime;
 	const dueErrorMsg =
@@ -383,7 +395,9 @@ export function AssignClassPromptModal({
 					? "Chọn hạn nộp từ hôm nay trở đi."
 					: dueDateNotPast && dueTimeValid && !dueTimeNotPast
 						? "Giờ hạn nộp hôm nay phải sau thời điểm hiện tại."
-						: null;
+						: opensAt !== null && dueTimeNotPast && !dueAfterOpening
+							? `Hạn nộp phải sau giờ bắt đầu buổi thi (${fmtExamOpening(opensAt)}).`
+							: null;
 	const visibleSelectedStudentIds = useMemo(
 		() =>
 			selectedStudentIds
@@ -451,6 +465,12 @@ export function AssignClassPromptModal({
 					sub: "Chọn giờ sau thời điểm hiện tại hoặc chuyển sang ngày khác.",
 				};
 			}
+			if (!dueAfterOpening) {
+				return {
+					title: "Hạn nộp trước giờ thi",
+					sub: "Học viên chỉ thấy đề khi buổi thi bắt đầu. Chọn hạn sau giờ đó.",
+				};
+			}
 			return {
 				title: "Thiếu hoặc sai hạn nộp",
 				sub: `Hạn phải từ hôm nay (${fmtDue(todayVN)}) trở đi.`,
@@ -475,6 +495,7 @@ export function AssignClassPromptModal({
 		dueDateNotPast,
 		dueTimeValid,
 		dueTimeNotPast,
+		dueAfterOpening,
 		todayVN,
 		visibleSelectedStudentIds.length,
 		selectedPrompts.length,
@@ -613,11 +634,24 @@ export function AssignClassPromptModal({
 
 	function finishAssignSuccess(info: AssignedPromptResult) {
 		const count = info.promptCount ?? 1;
-		toast.success(
+		const assigned =
 			count > 1
 				? `Đã giao ${count} bài tập cho ${info.studentCount} học viên.`
-				: `Đã giao “${info.promptTitle}” cho ${info.studentCount} học viên.`,
-		);
+				: `Đã giao “${info.promptTitle}” cho ${info.studentCount} học viên.`;
+		// Lời báo theo quyết định của server, không theo lịch trên trình duyệt.
+		if (info.examLock === null && opensAt) {
+			toast.warning(
+				`${assigned} Đề không được giữ kín: học viên đã thấy đề. Nếu chưa muốn mở, bạn thu hồi bài này.`,
+			);
+		} else if (info.examLock) {
+			toast.success(
+				info.examLock.opensAt
+					? `${assigned} Học viên sẽ thấy đề lúc ${fmtExamOpening(info.examLock.opensAt)}.`
+					: `${assigned} Đề đang được giữ kín, chờ bạn mở.`,
+			);
+		} else {
+			toast.success(assigned);
+		}
 		onAssigned?.(info);
 		onClose();
 	}
@@ -638,6 +672,7 @@ export function AssignClassPromptModal({
 			exceedsClassLimit ||
 			!studentsOk ||
 			!clickTimeOk ||
+			!dueAfterOpening ||
 			selectedPrompts.length === 0
 		) {
 			return;
@@ -703,12 +738,14 @@ export function AssignClassPromptModal({
 				...assignMeta,
 				assignedId,
 				assignedIds,
+				examLock: result.examLock,
 			});
 		} else if (result?.kind === "committed") {
 			committedAssignRef.current = {
 				...assignMeta,
 				assignedId,
 				assignedIds,
+				examLock: result.examLock,
 			};
 		}
 	}
@@ -1214,31 +1251,12 @@ export function AssignClassPromptModal({
 					)}
 
 					{/* Gắn với buổi học cụ thể (không bắt buộc) */}
-					{sessions.length > 0 && (
-						<div className="flex flex-col gap-1.5">
-							<label
-								htmlFor="assignment-session-select"
-								className="font-medium text-foreground text-xs"
-							>
-								Gắn với buổi học (không bắt buộc)
-							</label>
-							<select
-								id="assignment-session-select"
-								value={effectiveSessionDate}
-								onChange={(e) => handleSessionChange(e.target.value)}
-								className={cn(inputCls, "bg-background")}
-							>
-								<option value="">
-									Không gắn buổi cụ thể (chỉ hiện ở mục Bài tập)
-								</option>
-								{sessions.map((s) => (
-									<option key={s.dateISO} value={s.dateISO}>
-										{s.label}
-									</option>
-								))}
-							</select>
-						</div>
-					)}
+					<AssignSessionField
+						sessions={sessions}
+						value={effectiveSessionDate}
+						opensAt={opensAt}
+						onChange={handleSessionChange}
+					/>
 
 					{/* Lời nhắn cho học viên */}
 					<div className="flex flex-col gap-1.5">

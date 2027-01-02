@@ -120,7 +120,9 @@ export function reducer(state: MockData, action: KernelAction): MockData {
 		case "replace-assignment-prompt":
 		case "assign-class-prompt":
 		case "assign-class-prompts-bulk":
+		case "assign-class-test":
 		case "add-class-assignment-targets":
+		case "release-class-assignments":
 		case "record-invoice-payment":
 		case "add-student":
 			// #450 / #508: figures come from the post-write snapshot refresh — the

@@ -417,6 +417,37 @@ describe("student practice (#378 phase 10)", () => {
 	}
 
 	describe("GET /api/student/practice — catalog", () => {
+		test("bộ đề trộn kỹ năng không mở được cho tự luyện dù đang ready", async () => {
+			await libsql.insert(schema.assignmentTest).values({
+				id: "test-other-ready",
+				orgId: "org-1",
+				title: "Bộ tự do",
+				skill: "other",
+				status: "ready",
+			});
+			await libsql.insert(schema.assignmentTestPart).values({
+				id: "atp-other-ready",
+				testId: "test-other-ready",
+				promptId: "prompt-read-p1",
+				part: "o1",
+				position: 0,
+			});
+			try {
+				const quiz = await studentGet(
+					"/api/student/practice/test-other-ready/quiz",
+				);
+				expect(quiz.status).toBe(404);
+				const start = await studentPost(
+					"/api/student/practice/test-other-ready/attempts",
+				);
+				expect(start.status).toBe(404);
+			} finally {
+				await libsql
+					.delete(schema.assignmentTest)
+					.where(eq(schema.assignmentTest.id, "test-other-ready"));
+			}
+		});
+
 		test("chỉ trả đề ready của org đang chọn, kèm parts/duration/lastAttempt", async () => {
 			const res = await studentGet("/api/student/practice?skill=reading");
 			expect(res.status).toBe(200);

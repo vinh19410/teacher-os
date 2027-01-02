@@ -3,9 +3,12 @@ import type {
 	BillingTimelineEvent,
 	BillingTimelineResponse,
 	ClassAssignmentBulkCreatedResponse,
+	ClassAssignmentCreatedResponse,
 	ClassAssignmentDeadlineUpdateResponse,
+	ClassAssignmentReleaseResponse,
 	ClassConfirmOpeningResponse,
 	ClassStatusResponse,
+	ClassTestAssignedResponse,
 	CreatedResponse,
 	DebtReminderResponse,
 	InvoicePaymentMethod,
@@ -16,15 +19,18 @@ import type {
 } from "@teacher-os/api/contracts";
 import {
 	addManualSessionSchema,
+	CLASS_ASSIGNMENT_ERROR_CODES,
 	CLASS_ERROR_CODES,
 	classAssignmentAddTargetsSchema,
 	classAssignmentBulkCreateSchema,
 	classAssignmentCreateSchema,
 	classAssignmentDeadlineUpdateSchema,
+	classAssignmentReleaseSchema,
 	classConfirmOpeningSchema,
 	classCreateSchema,
 	classNotesSchema,
 	classStatusUpdateSchema,
+	classTestAssignSchema,
 	classTuitionFeeUpdateSchema,
 	classUpdateSchema,
 	debtReminderCreateSchema,
@@ -112,13 +118,25 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../app";
+import { classScopeOf } from "../lib/access/class-scope";
 import type { AiGrader } from "../lib/ai-grading/grader";
 import {
+	addWholeDeliveryTargets,
 	createClassAssignment,
 	createClassAssignmentsBulk,
 	recallClassAssignment,
 	updateClassAssignmentDeadline,
 } from "../lib/assignments/class-assignment-service";
+import {
+	isExamLocked,
+	releaseExamAssignments,
+} from "../lib/assignments/exam-release";
+import { wholeDeliveryIdsSql } from "../lib/assignments/test-delivery";
+import {
+	assignTestToClass,
+	findTestDelivery,
+	loadAssignableTestParts,
+} from "../lib/assignments/test-delivery-service";
 import { applyAttendanceChanges } from "../lib/attendance-service";
 import { formatSenderName } from "../lib/brand";
 import { isManualClass } from "../lib/class-mode";
@@ -157,6 +175,7 @@ import {
 	invoiceIssuedEvent,
 	isOpeningStudentNotified,
 	scheduleChangedEvents,
+	testPublishedEvents,
 	tuitionReminderEvent,
 } from "../lib/notifications/templates";
 import {
@@ -2367,7 +2386,13 @@ export function kernelRoutes(deps: {
 				result.status,
 			);
 		}
-		return c.json({ id: result.data.id } satisfies CreatedResponse, 201);
+		return c.json(
+			{
+				id: result.data.id,
+				examLock: result.data.examLock,
+			} satisfies ClassAssignmentCreatedResponse,
+			201,
+		);
 	});
 
 	kernel.post("/classes/:id/assignments/bulk", async (c) => {
@@ -2413,9 +2438,67 @@ export function kernelRoutes(deps: {
 			{
 				ids: result.data.ids,
 				count: result.data.count,
+				examLock: result.data.examLock,
 			} satisfies ClassAssignmentBulkCreatedResponse,
 			201,
 		);
+	});
+
+	kernel.post("/classes/:id/assignments/test", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const body = await readBody(c, classTestAssignSchema);
+		if (!body.ok) return body.response;
+		const classId = c.req.param("id");
+		const db = deps.getDb();
+
+		const sent = await findTestDelivery(
+			db,
+			ctx.orgId,
+			classId,
+			body.data.deliveryKey,
+			deps.now ? deps.now() : new Date(),
+		);
+		if (sent) {
+			return sent.ok
+				? c.json(sent.data satisfies ClassTestAssignedResponse, 201)
+				: c.json({ error: sent.error, code: sent.code }, sent.status);
+		}
+		const parts = await loadAssignableTestParts(
+			db,
+			ctx.orgId,
+			classScopeOf(ctx),
+			body.data.testId,
+		);
+		if (!parts.ok) {
+			return c.json({ error: parts.error, code: parts.code }, parts.status);
+		}
+		const result = await assignTestToClass(
+			db,
+			ctx.orgId,
+			classId,
+			parts.data,
+			body.data,
+			{
+				getNotificationDeps: () => notificationDepsFrom(deps),
+				now: deps.now,
+			},
+		);
+		if (!result.ok) {
+			return c.json(
+				{
+					error: result.error,
+					code: result.code,
+					...(result.reason ? { reason: result.reason } : {}),
+					...(result.parts ? { parts: result.parts } : {}),
+				},
+				result.status,
+			);
+		}
+		return c.json(result.data satisfies ClassTestAssignedResponse, 201);
 	});
 
 	kernel.post("/classes/:id/assignments/:assignmentId/targets", async (c) => {
@@ -2445,6 +2528,8 @@ export function kernelRoutes(deps: {
 				title: classAssignment.title,
 				due: classAssignment.due,
 				dueAt: classAssignment.dueAt,
+				testDeliveryKey: classAssignment.testDeliveryKey,
+				testTitle: classAssignment.testTitle,
 			})
 			.from(classAssignment)
 			.where(
@@ -2479,58 +2564,32 @@ export function kernelRoutes(deps: {
 			return c.json({ error: "student not enrolled" }, 400);
 		}
 
+		// Bài là một phần của bộ đề thì học viên nhận mọi phần của bộ.
+		const groupIds = wholeDeliveryIdsSql(ctx.orgId, classId, [assignmentId]);
 		const guardClassActive = db
 			.update(classAssignment)
 			.set({
 				classId: sql`CASE WHEN EXISTS (SELECT 1 FROM ${classTable} WHERE ${classTable.id} = ${classId} AND ${classTable.orgId} = ${ctx.orgId} AND ${classTable.status} = 'active') THEN ${classAssignment.classId} ELSE NULL END`,
 			})
-			.where(
-				and(
-					eq(classAssignment.id, assignmentId),
-					eq(classAssignment.orgId, ctx.orgId),
-					eq(classAssignment.classId, classId),
-				),
-			);
-
-		const targetInsertChunkSize = 15;
-		const insertChunks: BatchItem<"sqlite">[] = [];
-		for (let i = 0; i < input.studentIds.length; i += targetInsertChunkSize) {
-			const chunk = input.studentIds.slice(i, i + targetInsertChunkSize);
-			insertChunks.push(
-				db
-					.insert(classAssignmentTarget)
-					.values(
-						chunk.map((studentId) => ({
-							id: `cat_ca_${assignmentId}_${studentId}`,
-							orgId: ctx.orgId,
-							assignmentId,
-							studentId,
-							submittedAt: null,
-						})),
-					)
-					.onConflictDoNothing()
-					.returning({ studentId: classAssignmentTarget.studentId }),
-			);
-		}
+			.where(sql`${classAssignment.id} IN ${groupIds}`)
+			.returning({ availableAt: classAssignment.availableAt });
 
 		const upgradeScopeStmt = db
 			.update(classAssignment)
 			.set({ targetScope: "class" })
 			.where(
 				and(
-					eq(classAssignment.id, assignmentId),
-					eq(classAssignment.orgId, ctx.orgId),
-					eq(classAssignment.classId, classId),
-					isNull(classAssignment.classStudyPackId),
-					sql`NOT EXISTS (SELECT 1 FROM ${enrollment} e WHERE e.org_id = ${ctx.orgId} AND e.class_id = ${classId} AND e.status = 'active' AND e.student_id NOT LIKE 'demo-student:%' AND NOT EXISTS (SELECT 1 FROM ${classAssignmentTarget} t WHERE t.org_id = ${ctx.orgId} AND t.assignment_id = ${assignmentId} AND t.student_id = e.student_id))`,
+					sql`${classAssignment.id} IN ${groupIds}`,
+					sql`NOT EXISTS (SELECT 1 FROM ${enrollment} e JOIN ${classAssignment} part ON part.id IN ${groupIds} WHERE e.org_id = ${ctx.orgId} AND e.class_id = ${classId} AND e.status = 'active' AND e.student_id NOT LIKE 'demo-student:%' AND NOT EXISTS (SELECT 1 FROM ${classAssignmentTarget} t WHERE t.org_id = ${ctx.orgId} AND t.assignment_id = part.id AND t.student_id = e.student_id))`,
 				),
 			);
 
-		let batchResults: unknown[];
+		let guarded: Array<{ availableAt: Date | null }>;
+		let addedRows: Array<{ studentId: string }>;
 		try {
-			batchResults = await db.batch([
+			[guarded, addedRows] = await db.batch([
 				guardClassActive,
-				...insertChunks,
+				addWholeDeliveryTargets(db, ctx.orgId, groupIds, input.studentIds),
 				upgradeScopeStmt,
 			]);
 		} catch (err) {
@@ -2549,32 +2608,70 @@ export function kernelRoutes(deps: {
 			throw err;
 		}
 
-		const actuallyAddedIds: string[] = [];
-		for (let i = 1; i <= insertChunks.length; i++) {
-			const rows = batchResults[i] as Array<{ studentId: string }> | undefined;
-			if (Array.isArray(rows)) {
-				for (const row of rows) {
-					if (typeof row.studentId === "string") {
-						actuallyAddedIds.push(row.studentId);
-					}
-				}
-			}
-		}
+		const actuallyAddedIds = [
+			...new Set(addedRows.map((row) => row.studentId)),
+		];
 
-		if (actuallyAddedIds.length > 0) {
+		// `guarded` đọc trong chính batch thêm học viên: bài có thể vừa được mở sau
+		// lần đọc đầu.
+		if (
+			actuallyAddedIds.length > 0 &&
+			!isExamLocked(guarded[0]?.availableAt ?? null)
+		) {
+			const given = {
+				due: ca.due,
+				dueAt: ca.dueAt ? ca.dueAt.toISOString() : undefined,
+				studentIds: actuallyAddedIds,
+			};
 			await notify(
 				ctx.orgId,
-				assignmentPublishedEvents({
-					classAssignmentId: assignmentId,
-					title: ca.title,
-					due: ca.due,
-					dueAt: ca.dueAt ? ca.dueAt.toISOString() : undefined,
-					studentIds: actuallyAddedIds,
-				}),
+				ca.testDeliveryKey === null
+					? assignmentPublishedEvents({
+							...given,
+							classAssignmentId: assignmentId,
+							title: ca.title,
+						})
+					: testPublishedEvents({
+							...given,
+							deliveryKey: ca.testDeliveryKey,
+							title: ca.testTitle ?? "",
+							partCount: guarded.length,
+						}),
 			);
 		}
 
 		return c.json({ id: assignmentId, added: actuallyAddedIds.length });
+	});
+
+	kernel.post("/classes/:id/assignments/release", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const body = await readBody(c, classAssignmentReleaseSchema);
+		if (!body.ok) return body.response;
+		const result = await releaseExamAssignments(
+			deps.getDb(),
+			ctx.orgId,
+			c.req.param("id"),
+			body.data.assignmentIds,
+			deps.now ? deps.now() : new Date(),
+			() => notificationDepsFrom(deps),
+		);
+		if (!result.ok) {
+			return c.json(
+				{
+					error: "assignment not found",
+					code: CLASS_ASSIGNMENT_ERROR_CODES.NOT_FOUND,
+				},
+				404,
+			);
+		}
+		return c.json({
+			releasedIds: result.releasedIds,
+			notifiedStudentCount: result.notifiedStudentCount,
+		} satisfies ClassAssignmentReleaseResponse);
 	});
 
 	kernel.delete("/classes/:id/assignments/:assignmentId", async (c) => {
@@ -2593,6 +2690,7 @@ export function kernelRoutes(deps: {
 			{
 				getMediaStore: deps.getMediaStore,
 				runInBackground: deps.runInBackground,
+				deliveryKey: c.req.query("delivery"),
 			},
 		);
 		if (!result.ok) {

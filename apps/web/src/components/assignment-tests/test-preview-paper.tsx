@@ -1,3 +1,7 @@
+import {
+	ASSIGNMENT_TEST_OTHER_SKILL,
+	writingPartLabel,
+} from "@teacher-os/api/contracts";
 import { isClassifyType } from "@teacher-os/api/lib/classify";
 import {
 	extractInlineWordBank,
@@ -25,7 +29,7 @@ import { computeTestRanges } from "@/lib/test-ranges";
 /**
  * Full-test preview paper (phase-04 Task 4.2): render trọn bộ đề như học viên
  * nhận — 3 passage + questions đánh số liên tục, không renderer câu riêng cho
- * full test.
+ * full test. Bộ đề tự do dựng mỗi phần theo kỹ năng của đề và đánh số lại từ 1.
  *
  * Số câu CHỈ đến từ `computeTestRanges` (nguồn số duy nhất) — không bao giờ
  * `index + 1` từng part. `answer` chỉ lọt vào ClozeStemText để tính宽 input
@@ -56,9 +60,10 @@ function partHeading(skill: string, label: string): string {
 }
 
 export function TestPreviewPaper({ draft }: { draft: TestPreviewDraft }) {
-	const skill = draft.test.skill;
+	const free = draft.test.skill === ASSIGNMENT_TEST_OTHER_SKILL;
 	// Nguồn số duy nhất — fold đủ mọi slot (kể cả trống) giữ mốc đúng.
 	const ranges = computeTestRanges({
+		restartEachPart: free,
 		parts: draft.parts.map((part) => ({
 			part: part.part,
 			qStartOverride: part.qStartOverride,
@@ -95,7 +100,7 @@ export function TestPreviewPaper({ draft }: { draft: TestPreviewDraft }) {
 				{meta && <span>{meta}</span>}
 				{total > 0 && (
 					<span>
-						Questions {firstNo}–{lastNo}
+						{free ? `${total} questions` : `Questions ${firstNo}–${lastNo}`}
 					</span>
 				)}
 			</div>
@@ -107,6 +112,7 @@ export function TestPreviewPaper({ draft }: { draft: TestPreviewDraft }) {
 			)}
 
 			{contentParts.map((part) => {
+				const skill = part.skill ?? draft.test.skill;
 				const range = rangeByPart.get(part.part);
 				const qStart = range?.qStart ?? 1;
 				const count = range?.count ?? part.items.length;
@@ -139,7 +145,8 @@ export function TestPreviewPaper({ draft }: { draft: TestPreviewDraft }) {
 				const visibleIntro = introWordBank
 					? introWordBank.visibleText
 					: part.intro;
-				const isSpeakingCue = skill === "speaking" && part.part === "part2";
+				const isSpeakingCue =
+					skill === "speaking" && (part.promptPart ?? part.part) === "part2";
 				return (
 					<section
 						key={part.part}
@@ -147,7 +154,7 @@ export function TestPreviewPaper({ draft }: { draft: TestPreviewDraft }) {
 						className="mt-6 border-border border-t pt-5"
 					>
 						<h2 className="font-semibold text-[15px] tracking-wide">
-							{partHeading(skill, part.label)}
+							{partHeading(draft.test.skill, part.label)}
 						</h2>
 						{part.title.trim() && (
 							<p className="mt-1 font-medium text-muted-foreground text-sm">
@@ -291,6 +298,17 @@ export function TestPreviewPaper({ draft }: { draft: TestPreviewDraft }) {
 										))}
 									</>
 								)}
+							</div>
+						)}
+						{part.writing && (
+							<div className="mt-5 border-border border-t pt-4">
+								<h3 className="font-semibold text-sm">
+									Writing {writingPartLabel(part.writing.part)}
+								</h3>
+								<RichTextBody
+									text={part.writing.prompt}
+									className="mt-2 text-sm leading-[1.55]"
+								/>
 							</div>
 						)}
 					</section>

@@ -64,7 +64,7 @@ export interface HistoryItemView {
 	submittedCount: number;
 	totalCount: number;
 	pct: number;
-	badgeKey: "open" | "closed" | "late";
+	badgeKey: "open" | "closed" | "late" | "locked";
 	badgeLabel: string;
 	dueDisplay: string;
 }
@@ -361,7 +361,9 @@ export function buildHistoryItemView(
 			? "closed"
 			: rollup.label === "Quá hạn"
 				? "late"
-				: "open";
+				: rollup.label === "Chưa mở"
+					? "locked"
+					: "open";
 	const missing = Math.max(0, totalCount - submittedCount);
 	const badgeLabel =
 		rollup.label === "Quá hạn" ? `Quá hạn · thiếu ${missing}` : rollup.label;

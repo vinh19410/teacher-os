@@ -152,7 +152,7 @@ let mockStoreData: {
 
 vi.mock("@/lib/data-store", () => ({
 	useData: () => ({
-		data: mockStoreData,
+		data: { assignmentTests: [], syllabi: [], lessons: [], ...mockStoreData },
 		dispatch: mockDispatch,
 		refresh: mockRefresh,
 	}),

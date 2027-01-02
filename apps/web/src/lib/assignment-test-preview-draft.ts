@@ -1,4 +1,6 @@
+import { promptSkillPartType } from "@/components/assignments/assignment-bank-helpers";
 import type { QuestionItem } from "@/components/assignments/assignment-presets";
+import type { AssignmentPrompt } from "@/lib/mock-data";
 
 /**
  * Full-test preview handoff (phase-04 Task 4.1): builder → preview route qua
@@ -38,6 +40,11 @@ export interface TestPreviewPartDraft {
 	cueTopic?: string;
 	cuePoints?: string;
 	items: QuestionItem[];
+	/** Kỹ năng và phần thi của chính đề này, khi bộ đề trộn nhiều kỹ năng. */
+	skill?: string;
+	promptPart?: string;
+	/** Phần Writing đi kèm đề; chỉ bộ đề tự do mới nhận. */
+	writing?: { part: string; prompt: string };
 }
 
 export interface TestPreviewDraft {
@@ -71,6 +78,8 @@ export interface TestPreviewRefDraft {
 	test: TestPreviewDraft["test"];
 	/** part → promptId (chỉ slot đã gán). */
 	assignedByPart: Record<string, string>;
+	/** Thứ tự các phần của bộ đề tự do. */
+	order?: string[];
 }
 
 export type TestPreviewHandoff = TestPreviewDraft | TestPreviewRefDraft;
@@ -90,6 +99,12 @@ function isQuestionItem(value: unknown): value is QuestionItem {
 	if (!value || typeof value !== "object") return false;
 	const v = value as Record<string, unknown>;
 	return typeof v.stem === "string" && typeof v.answer === "string";
+}
+
+function isWritingDraft(value: unknown): boolean {
+	if (!value || typeof value !== "object") return false;
+	const v = value as Record<string, unknown>;
+	return typeof v.part === "string" && typeof v.prompt === "string";
 }
 
 function isPartDraft(value: unknown): value is TestPreviewPartDraft {
@@ -114,6 +129,9 @@ function isPartDraft(value: unknown): value is TestPreviewPartDraft {
 				v.wordBank.every((row) => typeof row === "string"))) &&
 		(v.cueTopic === undefined || typeof v.cueTopic === "string") &&
 		(v.cuePoints === undefined || typeof v.cuePoints === "string") &&
+		(v.skill === undefined || typeof v.skill === "string") &&
+		(v.promptPart === undefined || typeof v.promptPart === "string") &&
+		(v.writing === undefined || isWritingDraft(v.writing)) &&
 		Array.isArray(v.items) &&
 		v.items.every(isQuestionItem)
 	);
@@ -171,6 +189,7 @@ export function saveTestPreviewDraft(
 				.filter((part) => part.promptId)
 				.map((part) => [part.part, part.promptId as string]),
 		),
+		order: stamped.parts.map((part) => part.part),
 	};
 	try {
 		store.setItem(TEST_PREVIEW_DRAFT_KEY, JSON.stringify(ref));
@@ -194,7 +213,10 @@ export function loadTestPreviewDraft(
 				isTestHeader(v.test) &&
 				assigned &&
 				typeof assigned === "object" &&
-				Object.values(assigned).every((id) => typeof id === "string")
+				Object.values(assigned).every((id) => typeof id === "string") &&
+				(v.order === undefined ||
+					(Array.isArray(v.order) &&
+						v.order.every((part) => typeof part === "string")))
 			)
 				return value as TestPreviewRefDraft;
 			return null;
@@ -209,6 +231,23 @@ export function loadTestPreviewDraft(
 	} catch {
 		return null;
 	}
+}
+
+/** Phần thông tin chỉ bộ đề tự do cần: mỗi đề tự mang kỹ năng của mình. */
+export function freePartPreview(
+	prompt: AssignmentPrompt | undefined,
+): Pick<TestPreviewPartDraft, "skill" | "promptPart" | "writing"> {
+	if (!prompt) return {};
+	const { skill, part } = promptSkillPartType(prompt);
+	return {
+		skill,
+		promptPart: part,
+		...(prompt.writing
+			? {
+					writing: { part: prompt.writing.part, prompt: prompt.writing.prompt },
+				}
+			: {}),
+	};
 }
 
 export function clearTestPreviewDraft(

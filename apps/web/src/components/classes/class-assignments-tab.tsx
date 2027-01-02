@@ -20,6 +20,8 @@ import {
 	CalendarClock,
 	ChevronDown,
 	Headphones,
+	Layers,
+	LockOpen,
 	Mic,
 	MoreHorizontal,
 	PenLine,
@@ -35,6 +37,7 @@ import {
 } from "@/components/assignments/assignment-status";
 import { EditAssignmentDeadlineModal } from "@/components/assignments/edit-assignment-deadline-modal";
 import { RecallClassAssignmentModal } from "@/components/assignments/recall-class-assignment-modal";
+import { ReleaseAssignmentsModal } from "@/components/assignments/release-assignments-modal";
 import { StatusTag } from "@/components/assignments/status-tag";
 import { Avatar } from "@/components/ui/avatar";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -51,7 +54,14 @@ import {
 import { formatSessionDate } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
+import { examLockText, isExamLocked } from "@/lib/exam-lock";
 import type { ClassAssignment, ClassGroup } from "@/lib/mock-data";
+import {
+	type AssignedWork,
+	groupDeliveries,
+	hasAnySubmission,
+	missingStudentIds,
+} from "@/lib/test-delivery";
 import type { DirectKernelAction } from "@/lib/use-direct-kernel-action";
 
 const MAX_SUPPLEMENT_BATCH = 100;
@@ -168,9 +178,11 @@ export function ClassAssignmentsTab({
 	const canManageAssignments =
 		data.viewer?.role === undefined || canPublishGrade(data.viewer.role);
 	const [editingAssignment, setEditingAssignment] =
-		useState<ClassAssignment | null>(null);
+		useState<AssignedWork | null>(null);
 	const [recallingAssignment, setRecallingAssignment] =
-		useState<ClassAssignment | null>(null);
+		useState<AssignedWork | null>(null);
+	const [releasingAssignment, setReleasingAssignment] =
+		useState<AssignedWork | null>(null);
 	const assignedListRef = useRef<HTMLDivElement>(null);
 	const emptyAssignBtnRef = useRef<HTMLButtonElement>(null);
 	const headerAssignBtnRef = useRef<HTMLButtonElement>(null);
@@ -179,13 +191,13 @@ export function ClassAssignmentsTab({
 
 	// Bài đã giao cho lớp này, sắp mới nhất lên đầu
 	const classAssignments = useMemo(() => {
-		return (data.classAssignments ?? [])
-			.filter(
+		return groupDeliveries(
+			(data.classAssignments ?? []).filter(
 				(ca) =>
 					ca.classId === classGroup.id &&
 					(sessionDateISO === undefined || ca.sessionDate === sessionDateISO),
-			)
-			.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+			),
+		).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 	}, [data.classAssignments, classGroup.id, sessionDateISO]);
 
 	const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(
@@ -212,36 +224,157 @@ export function ClassAssignmentsTab({
 		...new Set(visibleAssignments.map((ca) => ca.sessionDate ?? "")),
 	].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : b.localeCompare(a)));
 
-	const totalTargetsCount = classAssignments.reduce(
+	// Bài thi chưa mở thì chưa ai nộp được, không tính vào tỉ lệ nộp.
+	const openedAssignments = classAssignments.filter((ca) => !isExamLocked(ca));
+	const totalTargetsCount = openedAssignments.reduce(
 		(acc, ca) => acc + ca.targets.length,
 		0,
 	);
-	const doneTargetsCount = classAssignments.reduce(
+	const doneTargetsCount = openedAssignments.reduce(
 		(acc, ca) => acc + ca.targets.filter((t) => isTargetSubmitted(t)).length,
 		0,
 	);
 	const summaryText =
 		classAssignments.length === 0
 			? "Chưa giao bài"
-			: `${doneTargetsCount}/${totalTargetsCount} đã nộp`;
+			: openedAssignments.length === 0
+				? "Chưa mở bài nào"
+				: `${doneTargetsCount}/${totalTargetsCount} đã nộp`;
 
-	const renderItem = (ca: ClassAssignment) => {
-		const rollup = rollupStatus(ca, todayVN, effectiveNowMs);
-		const doneCount = ca.targets.filter((t) => isTargetSubmitted(t)).length;
-		const promptRow = data.assignmentPrompts?.find((p) => p.id === ca.promptId);
-		const skill = promptRow?.skill ?? "";
+	/** Học viên của một bài, hoặc của một phần trong bộ đề. */
+	const renderTargets = (ca: ClassAssignment) => {
 		const gradable = isAssignmentGradable(ca, data.assignmentPrompts);
-		const SkillIcon = SKILL_ICON[skill] ?? BookOpen;
 		const awaitingGrade = targetsAwaitingGrade(ca, data.assignmentPrompts);
 		const collapsible = ca.targets.length > SHOW_ALL_TARGETS_MAX;
 		const open = expandedIds.has(ca.id);
 		const visibleTargets = !collapsible || open ? ca.targets : awaitingGrade;
-		const dueText = fmtDueDisplay(ca.due, ca.dueAt);
-		const targetIds = new Set(ca.targets.map((t) => t.studentId));
-		const activeStudentIds = classGroup.studentIds;
-		const missingActiveStudentIds = activeStudentIds.filter(
-			(id) => !targetIds.has(id),
+		if (visibleTargets.length === 0 && !collapsible) return null;
+		return (
+			<div id={`assign-body-${ca.id}`} className="sub-list grid gap-1">
+				{visibleTargets.map((target) => {
+					const s = studentById(target.studentId);
+					const sub = studentSubmissionStatus(target, ca.due, todayVN, {
+						dueAt: ca.dueAt,
+						nowMs: effectiveNowMs,
+					});
+					const submitted = isTargetSubmitted(target);
+					const objective = submitted
+						? normalizeObjectiveScore(
+								target.correctCount,
+								target.totalQuestions,
+							)
+						: null;
+					const effectiveSub =
+						submitted && target.submittedAt === null
+							? { label: "Đã nộp" as const, tone: "ok" as const }
+							: submitted
+								? sub
+								: {
+										label: "Chưa nộp" as const,
+										tone: (sub.label === "Chưa nộp · quá hạn"
+											? "warn"
+											: "neutral") as StatusTone,
+									};
+					const showManualGrade = gradable || hasValidGradedBand(target);
+					return (
+						<div
+							key={target.studentId}
+							className="sub-row flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-md bg-muted/60 px-3 py-1.5"
+						>
+							<div className="flex min-w-0 flex-1 basis-40 items-center gap-2.5">
+								<Avatar text={s?.avatar ?? "??"} size="sm" />
+								<strong className="min-w-0 break-words font-medium text-foreground text-sm">
+									{s?.name ?? target.studentId}
+								</strong>
+							</div>
+							<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+								{(target.submittedAt !== null ||
+									(!gradable && objective !== null)) && (
+									<span className="text-muted-foreground text-xs">
+										{target.submittedAt
+											? fmtWhen(target.submittedAt)
+											: "Đã nộp"}
+									</span>
+								)}
+								{!gradable && objective !== null ? (
+									<>
+										{effectiveSub.label === "Đã nộp · trễ hạn" && (
+											<StatusTag tone="warn">Đã nộp · trễ hạn</StatusTag>
+										)}
+										<StatusTag tone="ok" className="tabular-nums">
+											{`Tự chấm · ${formatObjectiveScore(objective)}`}
+										</StatusTag>
+									</>
+								) : (
+									<StatusTag tone={effectiveSub.tone}>
+										{effectiveSub.label}
+									</StatusTag>
+								)}
+								{gradable && objective !== null && (
+									<StatusTag tone="neutral" className="tabular-nums">
+										{`Trắc nghiệm · ${formatObjectiveScore(objective)}`}
+									</StatusTag>
+								)}
+								{showManualGrade ? (
+									<TargetGradeActions
+										target={target}
+										studentName={s?.name ?? target.studentId}
+										showBand={showBand}
+									/>
+								) : target.attemptId ? (
+									<Link
+										to="/grading/$attemptId"
+										params={{ attemptId: target.attemptId }}
+										search={{ from: "class" }}
+										aria-label={`Xem bài làm của ${s?.name ?? target.studentId}`}
+										className={REVIEW_LINK_BUTTON_CLASS}
+									>
+										Xem bài làm
+									</Link>
+								) : null}
+							</div>
+						</div>
+					);
+				})}
+				{collapsible && (
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						aria-expanded={open}
+						aria-controls={`assign-body-${ca.id}`}
+						data-testid={`assign-toggle-${ca.id}`}
+						className="justify-self-start text-muted-foreground"
+						onClick={() => toggleTargets(ca.id)}
+					>
+						{open
+							? awaitingGrade.length > 0
+								? "Chỉ hiện bài chờ chấm"
+								: "Thu gọn"
+							: `Xem tất cả ${ca.targets.length} học viên`}
+						<ChevronDown
+							aria-hidden="true"
+							className={cn(
+								"size-3.5 transition-transform",
+								open && "rotate-180",
+							)}
+						/>
+					</Button>
+				)}
+			</div>
 		);
+	};
+
+	const renderItem = (ca: AssignedWork) => {
+		const rollup = rollupStatus(ca, todayVN, effectiveNowMs);
+		const doneCount = ca.targets.filter((t) => isTargetSubmitted(t)).length;
+		const promptRow = data.assignmentPrompts?.find((p) => p.id === ca.promptId);
+		const skill = promptRow?.skill ?? "";
+		const SkillIcon = ca.test ? Layers : (SKILL_ICON[skill] ?? BookOpen);
+		const dueText = fmtDueDisplay(ca.due, ca.dueAt);
+		const lockText = examLockText(ca);
+		const activeStudentIds = classGroup.studentIds;
+		const missingActiveStudentIds = missingStudentIds(ca, activeStudentIds);
 		const activeTargetedCount =
 			activeStudentIds.length - missingActiveStudentIds.length;
 		const missingPreviewNames = missingActiveStudentIds
@@ -259,6 +392,7 @@ export function ClassAssignmentsTab({
 		const addingTargets = isPending?.(addTargetsKey) ?? false;
 		const titleId = `assign-title-${ca.id}`;
 		const metaId = `assign-meta-${ca.id}`;
+		const noun = ca.test ? "bộ đề" : "bài";
 
 		return (
 			<article
@@ -283,12 +417,22 @@ export function ClassAssignmentsTab({
 							data-testid={`assign-meta-${ca.id}`}
 							className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs leading-relaxed"
 						>
+							{ca.test && (
+								<>
+									<span className="whitespace-nowrap tabular-nums">
+										{`Bộ đề · ${ca.test.parts.length} phần`}
+									</span>
+									<span aria-hidden="true">·</span>
+								</>
+							)}
 							<span>
-								{rollup.label === "Quá hạn"
-									? `Đã hết hạn ${dueText}`
-									: rollup.label === "Đang mở"
-										? `Đang mở · Hạn ${dueText}`
-										: `Hạn ${dueText}`}
+								{lockText
+									? `Chưa mở · ${lockText} · Hạn ${dueText}`
+									: rollup.label === "Quá hạn"
+										? `Đã hết hạn ${dueText}`
+										: rollup.label === "Đang mở"
+											? `Đang mở · Hạn ${dueText}`
+											: `Hạn ${dueText}`}
 							</span>
 							<span aria-hidden="true">·</span>
 							<span
@@ -308,7 +452,22 @@ export function ClassAssignmentsTab({
 								</>
 							)}
 						</p>
-						{promptRow?.writing != null && <Tag>+ Writing</Tag>}
+						{!ca.test && promptRow?.writing != null && <Tag>+ Writing</Tag>}
+						{lockText && canManageAssignments && (
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								className="mt-1"
+								disabled={busy}
+								data-testid={`release-assignment-btn-${ca.id}`}
+								aria-label={`Mở sớm ${noun} ${ca.title}`}
+								onClick={() => setReleasingAssignment(ca)}
+							>
+								<LockOpen aria-hidden="true" />
+								Mở sớm
+							</Button>
+						)}
 					</div>
 					{canManageAssignments && (
 						<DropdownMenu>
@@ -321,7 +480,7 @@ export function ClassAssignmentsTab({
 									}
 								}}
 								data-testid={`assign-menu-${ca.id}`}
-								aria-label={`Thao tác khác với bài ${ca.title}`}
+								aria-label={`Thao tác khác với ${noun} ${ca.title}`}
 								aria-describedby={metaId}
 								disabled={busy}
 								className={buttonVariants({
@@ -347,7 +506,7 @@ export function ClassAssignmentsTab({
 									<CalendarClock aria-hidden="true" />
 									Đổi hạn nộp
 								</DropdownMenuItem>
-								{doneCount === 0 && (
+								{!hasAnySubmission(ca) && (
 									<>
 										<DropdownMenuSeparator />
 										<DropdownMenuItem
@@ -357,7 +516,7 @@ export function ClassAssignmentsTab({
 											onClick={() => setRecallingAssignment(ca)}
 										>
 											<Undo2 aria-hidden="true" />
-											Thu hồi bài tập
+											{ca.test ? "Thu hồi bộ đề" : "Thu hồi bài tập"}
 										</DropdownMenuItem>
 									</>
 								)}
@@ -365,120 +524,31 @@ export function ClassAssignmentsTab({
 						</DropdownMenu>
 					)}
 				</div>
-				<div
-					id={`assign-body-${ca.id}`}
-					className="sub-list mt-3 grid gap-1 @md:pl-12"
-				>
-					{visibleTargets.map((target) => {
-						const s = studentById(target.studentId);
-						const sub = studentSubmissionStatus(target, ca.due, todayVN, {
-							dueAt: ca.dueAt,
-							nowMs: effectiveNowMs,
-						});
-						const submitted = isTargetSubmitted(target);
-						const objective = submitted
-							? normalizeObjectiveScore(
-									target.correctCount,
-									target.totalQuestions,
-								)
-							: null;
-						const effectiveSub =
-							submitted && target.submittedAt === null
-								? { label: "Đã nộp" as const, tone: "ok" as const }
-								: submitted
-									? sub
-									: {
-											label: "Chưa nộp" as const,
-											tone: (sub.label === "Chưa nộp · quá hạn"
-												? "warn"
-												: "neutral") as StatusTone,
-										};
-						const showManualGrade = gradable || hasValidGradedBand(target);
-						return (
-							<div
-								key={target.studentId}
-								className="sub-row flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-md bg-muted/60 px-3 py-1.5"
-							>
-								<div className="flex min-w-0 flex-1 basis-40 items-center gap-2.5">
-									<Avatar text={s?.avatar ?? "??"} size="sm" />
-									<strong className="min-w-0 break-words font-medium text-foreground text-sm">
-										{s?.name ?? target.studentId}
-									</strong>
-								</div>
-								<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
-									{(target.submittedAt !== null ||
-										(!gradable && objective !== null)) && (
-										<span className="text-muted-foreground text-xs">
-											{target.submittedAt
-												? fmtWhen(target.submittedAt)
-												: "Đã nộp"}
+				<div className="mt-3 grid gap-1 @md:pl-12">
+					{ca.test
+						? ca.test.parts.map((part, index) => (
+								<section
+									key={part.id}
+									aria-labelledby={`assign-part-${part.id}`}
+									data-testid={`assign-part-${part.id}`}
+									className="grid min-w-0 gap-1 pb-3"
+								>
+									<h5
+										id={`assign-part-${part.id}`}
+										className="break-words text-sm"
+									>
+										<span className="text-muted-foreground">
+											{`Phần ${index + 1}: `}
 										</span>
-									)}
-									{!gradable && objective !== null ? (
-										<>
-											{effectiveSub.label === "Đã nộp · trễ hạn" && (
-												<StatusTag tone="warn">Đã nộp · trễ hạn</StatusTag>
-											)}
-											<StatusTag tone="ok" className="tabular-nums">
-												{`Tự chấm · ${formatObjectiveScore(objective)}`}
-											</StatusTag>
-										</>
-									) : (
-										<StatusTag tone={effectiveSub.tone}>
-											{effectiveSub.label}
-										</StatusTag>
-									)}
-									{gradable && objective !== null && (
-										<StatusTag tone="neutral" className="tabular-nums">
-											{`Trắc nghiệm · ${formatObjectiveScore(objective)}`}
-										</StatusTag>
-									)}
-									{showManualGrade ? (
-										<TargetGradeActions
-											target={target}
-											studentName={s?.name ?? target.studentId}
-											showBand={showBand}
-										/>
-									) : target.attemptId ? (
-										<Link
-											to="/grading/$attemptId"
-											params={{ attemptId: target.attemptId }}
-											search={{ from: "class" }}
-											aria-label={`Xem bài làm của ${s?.name ?? target.studentId}`}
-											className={REVIEW_LINK_BUTTON_CLASS}
-										>
-											Xem bài làm
-										</Link>
-									) : null}
-								</div>
-							</div>
-						);
-					})}
-					{collapsible && (
-						<Button
-							type="button"
-							variant="ghost"
-							size="sm"
-							aria-expanded={open}
-							aria-controls={`assign-body-${ca.id}`}
-							data-testid={`assign-toggle-${ca.id}`}
-							className="justify-self-start text-muted-foreground"
-							onClick={() => toggleTargets(ca.id)}
-						>
-							{open
-								? awaitingGrade.length > 0
-									? "Chỉ hiện bài chờ chấm"
-									: "Thu gọn"
-								: `Xem tất cả ${ca.targets.length} học viên`}
-							<ChevronDown
-								aria-hidden="true"
-								className={cn(
-									"size-3.5 transition-transform",
-									open && "rotate-180",
-								)}
-							/>
-						</Button>
-					)}
+										{part.title}{" "}
+										<span className="whitespace-nowrap text-muted-foreground text-xs tabular-nums">
+											{`${part.targets.filter((t) => isTargetSubmitted(t)).length}/${part.targets.length} đã nộp`}
+										</span>
+									</h5>
+									{renderTargets(part)}
+								</section>
+							))
+						: renderTargets(ca)}
 					{missingActiveStudentIds.length > 0 && (
 						<div
 							data-testid={`assign-missing-students-${ca.id}`}
@@ -516,7 +586,7 @@ export function ClassAssignmentsTab({
 													result.kind === "committed"
 												) {
 													if (result.added === 0) {
-														return "Học viên đã được giao bài này trước đó.";
+														return `Học viên đã được giao ${noun} này trước đó.`;
 													}
 													if (typeof result.added === "number") {
 														return `Đã giao bổ sung cho ${result.added} học viên.`;
@@ -697,6 +767,23 @@ export function ClassAssignmentsTab({
 								} else {
 									focusFirstAssignmentOrTrigger();
 								}
+							});
+						}}
+					/>
+				)}
+				{releasingAssignment && (
+					<ReleaseAssignmentsModal
+						key={releasingAssignment.id}
+						assignment={releasingAssignment}
+						className={classGroup.name}
+						onClose={() => {
+							const triggerId = releasingAssignment.id;
+							setReleasingAssignment(null);
+							requestAnimationFrame(() => {
+								// Mở xong thì nút "Mở sớm" biến mất, nên trả focus về menu của bài.
+								const menuBtn = menuBtnRefs.current.get(triggerId);
+								if (menuBtn?.isConnected) menuBtn.focus();
+								else focusFirstAssignmentOrTrigger();
 							});
 						}}
 					/>

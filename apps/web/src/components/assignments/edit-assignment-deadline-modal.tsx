@@ -34,9 +34,15 @@ import { isSubmissionTargetSubmitted } from "@/lib/class-card-stats";
 import { formatSessionDate } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
+import { examLockText, fmtExamOpening, isExamLocked } from "@/lib/exam-lock";
 import { isHttpError } from "@/lib/kernel-load-state";
 import type { ClassAssignment } from "@/lib/mock-data";
 import { notificationLogsAllQueryKey } from "@/lib/repos/notifications";
+import {
+	type AssignedWork,
+	partsOfWork,
+	wholeDelivery,
+} from "@/lib/test-delivery";
 import { useKernelFormSubmit } from "@/lib/use-kernel-form-submit";
 
 function noopClose() {
@@ -66,7 +72,8 @@ function initialDeadlineOf(assignment: ClassAssignment | null): {
 
 export interface EditAssignmentDeadlineModalProps {
 	open: boolean;
-	assignment: ClassAssignment | null;
+	/** Một bài, hoặc một phần bất kỳ của bộ đề: cả bộ dùng chung một hạn nộp. */
+	assignment: AssignedWork | null;
 	className?: string;
 	/** Raw JSON/legacy schedule string của lớp để bật chip "Cuối buổi" nếu có buổi tương lai. */
 	classSchedule?: string;
@@ -84,14 +91,16 @@ export interface EditAssignmentDeadlineModalProps {
 
 export function EditAssignmentDeadlineModal({
 	open,
-	assignment,
+	assignment: target,
 	className,
 	classSchedule,
 	activeStudentIds,
 	onClose,
 	onUpdated,
 }: EditAssignmentDeadlineModalProps) {
-	const { refresh } = useData();
+	const { data, refresh } = useData();
+	const assignment =
+		target && wholeDelivery(data.classAssignments ?? [], target);
 	const queryClient = useContext(QueryClientContext);
 	const submit = useKernelFormSubmit();
 	const resetSubmitRef = useRef(submit.reset);
@@ -111,7 +120,7 @@ export function EditAssignmentDeadlineModal({
 	const [validationNowMs, setValidationNowMs] = useState(() => Date.now());
 	const [formResetKey, setFormResetKey] = useState(0);
 
-	const assignmentId = assignment?.id ?? null;
+	const assignmentId = target?.id ?? null;
 	const assignmentRef = useRef(assignment);
 	assignmentRef.current = assignment;
 	const prevTargetRef = useRef<{ open: boolean; id: string | null }>({
@@ -170,8 +179,19 @@ export function EditAssignmentDeadlineModal({
 		(due > todayVN ||
 			normalizedDueTime === "23:59" ||
 			(Number.isFinite(dueAtMs) && dueAtMs > effectiveNowMs));
+	// Bài của buổi thi chưa mở: hạn phải còn sau lúc học viên thấy bài.
+	const examLocked = isExamLocked(assignment);
+	const opensAt = assignment.examLock?.opensAt ?? null;
+	const dueAfterOpening =
+		opensAt === null ||
+		!Number.isFinite(dueAtMs) ||
+		dueAtMs > Date.parse(opensAt);
 	const dueOk =
-		dueValidDate && dueTimeValid && dueDateNotPast && dueTimeNotPast;
+		dueValidDate &&
+		dueTimeValid &&
+		dueDateNotPast &&
+		dueTimeNotPast &&
+		dueAfterOpening;
 	const dueDateMissing = dueTouched && !due;
 	const dueTimeMissing = dueTimeTouched && !dueTime;
 
@@ -184,7 +204,9 @@ export function EditAssignmentDeadlineModal({
 					? "Chọn hạn nộp từ hôm nay trở đi."
 					: dueDateNotPast && dueTimeValid && !dueTimeNotPast
 						? "Giờ hạn nộp hôm nay phải sau thời điểm hiện tại."
-						: null;
+						: opensAt !== null && dueTimeNotPast && !dueAfterOpening
+							? `Hạn nộp phải sau lúc bài tự mở (${fmtExamOpening(opensAt)}).`
+							: null;
 
 	const isUnchanged =
 		initial.hasValidDueAt &&
@@ -206,11 +228,16 @@ export function EditAssignmentDeadlineModal({
 
 	const newlyLateCount =
 		dueOk && Number.isFinite(dueAtMs)
-			? assignment.targets.filter((t) => {
-					if (t.submittedAt === null) return false;
-					const submittedMs = Date.parse(t.submittedAt);
-					return Number.isFinite(submittedMs) && submittedMs > dueAtMs;
-				}).length
+			? new Set(
+					partsOfWork(assignment)
+						.flatMap((part) => part.targets)
+						.filter((t) => {
+							if (t.submittedAt === null) return false;
+							const submittedMs = Date.parse(t.submittedAt);
+							return Number.isFinite(submittedMs) && submittedMs > dueAtMs;
+						})
+						.map((t) => t.studentId),
+				).size
 			: 0;
 
 	const currentRollup = rollupStatus(assignment, todayVN, effectiveNowMs);
@@ -293,7 +320,9 @@ export function EditAssignmentDeadlineModal({
 			(due > clickTodayVN ||
 				normalizedDueTime === "23:59" ||
 				(Number.isFinite(dueAtMs) && dueAtMs > clickNowMs));
-		if (inputDisabled || !clickTimeOk || isUnchanged) return;
+		if (inputDisabled || !clickTimeOk || !dueAfterOpening || isUnchanged) {
+			return;
+		}
 
 		const res = await submit.run({
 			type: "update-class-assignment-deadline",
@@ -301,7 +330,8 @@ export function EditAssignmentDeadlineModal({
 			assignmentId: assignment.id,
 			due,
 			dueTime: normalizedDueTime,
-			notifyStudents: activeUnsubmittedCount > 0 ? notifyStudents : false,
+			notifyStudents:
+				activeUnsubmittedCount > 0 && !examLocked ? notifyStudents : false,
 		});
 		if (!res) return;
 
@@ -374,8 +404,12 @@ export function EditAssignmentDeadlineModal({
 			size="md"
 			scrollableBody
 			onClose={submit.saving ? noopClose : handleRequestClose}
-			title="Đổi hạn nộp bài tập"
-			description="Thay đổi ngày giờ hạn nộp mà không ảnh hưởng đến bài làm hay điểm đã chấm của học viên."
+			title={assignment.test ? "Đổi hạn nộp bộ đề" : "Đổi hạn nộp bài tập"}
+			description={
+				assignment.test
+					? `Hạn mới áp dụng cho cả ${assignment.test.parts.length} phần của bộ đề, không ảnh hưởng đến bài làm hay điểm đã chấm của học viên.`
+					: "Thay đổi ngày giờ hạn nộp mà không ảnh hưởng đến bài làm hay điểm đã chấm của học viên."
+			}
 			footer={
 				<div className="flex w-full items-center justify-end gap-2">
 					<Button
@@ -528,7 +562,8 @@ export function EditAssignmentDeadlineModal({
 								aria-invalid={
 									dueTimeInvalid ||
 									dueTimeMissing ||
-									(dueDateNotPast && dueTimeValid && !dueTimeNotPast)
+									(dueDateNotPast && dueTimeValid && !dueTimeNotPast) ||
+									!dueAfterOpening
 								}
 								aria-describedby={timeDescribedBy}
 							/>
@@ -582,7 +617,14 @@ export function EditAssignmentDeadlineModal({
 				)}
 
 				{/* 4. Tuỳ chọn thông báo học viên */}
-				{activeUnsubmittedCount > 0 ? (
+				{examLocked ? (
+					<p
+						data-testid="edit-deadline-locked-note"
+						className="text-muted-foreground text-xs leading-relaxed"
+					>
+						{`Học viên chưa thấy bài này (${examLockText(assignment)}) nên không gửi thông báo đổi hạn.`}
+					</p>
+				) : activeUnsubmittedCount > 0 ? (
 					<label
 						htmlFor={notifyInputId}
 						className={cn(

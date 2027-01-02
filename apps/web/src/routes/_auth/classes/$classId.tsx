@@ -83,6 +83,7 @@ import { PageHead } from "@/components/ui/page-head";
 import { Section } from "@/components/ui/section";
 import { Tabs } from "@/components/ui/tabs";
 import { VocabDeckList } from "@/components/vocab/vocab-deck-list";
+import { assignableSessions } from "@/lib/assign-sessions";
 import {
 	type AssignmentFilter,
 	matchesAssignmentFilter,
@@ -95,24 +96,23 @@ import {
 } from "@/lib/class-card-stats";
 import { useIsClassScoped } from "@/lib/class-scope";
 import {
-	formatSessionDate,
 	isSessionMissingAttendance,
 	resolveClassSessions,
-	sessionLessonInfo,
 	sessionStatus,
 	sessionStudents,
 } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
+import { isExamLocked } from "@/lib/exam-lock";
 import { formatSchedule } from "@/lib/format-schedule";
 import { isHttpError } from "@/lib/kernel-load-state";
 import { occurrenceSummary } from "@/lib/kernel-outcome";
 import { CLASS_TYPE_LABELS } from "@/lib/mock-data";
-import { makeupDateForShift } from "@/lib/repos/holidays";
 import { useCanWriteClassMaterials } from "@/lib/repos/materials";
 import { notificationLogsAllQueryKey } from "@/lib/repos/notifications";
 import { useClasses } from "@/lib/repos/use-classes";
 import { useClassCurriculum } from "@/lib/repos/use-syllabus";
+import { groupDeliveries } from "@/lib/test-delivery";
 import { rosterDebtByStudent } from "@/lib/tuition-from-kernel";
 import { useDirectKernelAction } from "@/lib/use-direct-kernel-action";
 import { useTeacherUiMode } from "@/lib/use-teacher-ui-mode";
@@ -578,7 +578,9 @@ function ClassDetailRoute() {
 				)
 			: 0;
 	const classAssignments = useMemo(() => {
-		return (data.classAssignments ?? []).filter((ca) => ca.classId === classId);
+		return groupDeliveries(
+			(data.classAssignments ?? []).filter((ca) => ca.classId === classId),
+		);
 	}, [data.classAssignments, classId]);
 	const resolvedSessions = useMemo(
 		() =>
@@ -590,40 +592,17 @@ function ClassDetailRoute() {
 			}),
 		[cls, classLessonsForClass, sy, classSessionsForClass],
 	);
-	const validAssignSessions = useMemo(() => {
-		const resolved = resolvedSessions;
-		const projected =
-			!resolved.isManual &&
-			classLessonsForClass.length === 0 &&
-			resolved.sessions !== null;
-		if (
-			projected ||
-			!resolved.sessions ||
-			!resolved.sessions.every((s) => s.mode === "v2")
-		) {
-			return [];
-		}
-		const shifts = data.holidayShifts ?? [];
-		return resolved.sessions
-			.filter((s) => {
-				const st = sessionStatus(s);
-				const shifted =
-					s.rows.length === 0 &&
-					makeupDateForShift({ holidayShifts: shifts }, cls.id, s.dateISO) !==
-						null;
-				return st !== "holiday" && st !== "cancelled" && !shifted;
-			})
-			.map((s) => {
-				const info = sessionLessonInfo(s, sy);
-				const dateText = formatSessionDate(s.dateISO);
-				return {
-					dateISO: s.dateISO,
-					label: info.title
-						? `Buổi ${s.index} · ${dateText} — ${info.title}`
-						: `Buổi ${s.index} · ${dateText}`,
-				};
-			});
-	}, [resolvedSessions, cls, classLessonsForClass, sy, data.holidayShifts]);
+	const validAssignSessions = useMemo(
+		() =>
+			assignableSessions({
+				classId: cls.id,
+				resolved: resolvedSessions,
+				hasLessons: classLessonsForClass.length > 0,
+				syllabus: sy,
+				holidayShifts: data.holidayShifts ?? [],
+			}),
+		[resolvedSessions, cls, classLessonsForClass, sy, data.holidayShifts],
+	);
 	// "Hôm nay" tính trong memo (#322): data đổi/reload là tính lại; tab mở
 	// qua nửa đêm không tự chuyển "Quá hạn" cho tới khi có refetch — chấp nhận.
 	const rosterDebt = useMemo(
@@ -636,20 +615,25 @@ function ClassDetailRoute() {
 			),
 		[classId, data.enrollments, data.invoices],
 	);
+	const openedAssignments = useMemo(
+		() => classAssignments.filter((ca) => !isExamLocked(ca)),
+		[classAssignments],
+	);
 	const totalTargetsCount = useMemo(() => {
-		return classAssignments.reduce((acc, ca) => acc + ca.targets.length, 0);
-	}, [classAssignments]);
+		return openedAssignments.reduce((acc, ca) => acc + ca.targets.length, 0);
+	}, [openedAssignments]);
 	const doneTargetsCount = useMemo(() => {
-		return classAssignments.reduce(
+		return openedAssignments.reduce(
 			(acc, ca) =>
 				acc + ca.targets.filter((t) => isSubmissionTargetSubmitted(t)).length,
 			0,
 		);
-	}, [classAssignments]);
+	}, [openedAssignments]);
 	const submissionStat = classSubmissionStat({
 		submitted: doneTargetsCount,
 		totalSlots: totalTargetsCount,
-		assignmentCount: classAssignments.length,
+		assignmentCount: openedAssignments.length,
+		lockedCount: classAssignments.length - openedAssignments.length,
 	});
 	const nowMs = Date.now();
 	const todayISO = todayISOVietnam();

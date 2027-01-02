@@ -7,6 +7,7 @@ import { PageHead } from "@/components/ui/page-head";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
 import { liveGradingQueueQueryOptions } from "@/lib/repos/grading";
+import { groupDeliveries } from "@/lib/test-delivery";
 import {
 	countAwaitingGrade,
 	type HomeworkHubView,
@@ -15,6 +16,7 @@ import {
 const LEADS: Record<HomeworkHubView, string> = {
 	grading: "Bài học viên đã nộp và đang chờ bạn chấm.",
 	assigned: "Bài đã giao cho từng lớp, kèm hạn nộp và số học viên đã nộp.",
+	tests: "Mở lại bộ đề nhiều phần đã lưu, hoặc giao cả bộ cho lớp.",
 	bank: "Chọn một đề, xem trước như học viên thấy, rồi bấm “Giao cho lớp”.",
 };
 
@@ -61,7 +63,7 @@ export function HomeworkHubFrame({
 	const canManage =
 		data.viewer?.role === undefined || canPublishGrade(data.viewer.role);
 	const classSearch = classId ? { classId } : {};
-	const assignedCount = (data.classAssignments ?? []).filter(
+	const assignedCount = groupDeliveries(data.classAssignments ?? []).filter(
 		(ca) => !classId || ca.classId === classId,
 	).length;
 
@@ -73,7 +75,7 @@ export function HomeworkHubFrame({
 				action={
 					<>
 						{action}
-						{view !== "bank" && canManage && (
+						{view !== "bank" && view !== "tests" && canManage && (
 							<Link
 								to="/assignments"
 								search={{ view: "bank", ...classSearch }}
@@ -117,6 +119,15 @@ export function HomeworkHubFrame({
 				>
 					Kho đề
 					<ViewCount value={data.assignmentPrompts.length} />
+				</Link>
+				<Link
+					to="/assignments"
+					search={{ view: "tests", ...classSearch }}
+					aria-current={view === "tests" ? "page" : undefined}
+					className={viewTabClass(view === "tests")}
+				>
+					Bộ đề
+					<ViewCount value={data.assignmentTests.length} />
 				</Link>
 			</nav>
 			{children}

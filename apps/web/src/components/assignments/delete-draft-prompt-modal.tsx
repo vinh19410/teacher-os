@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
 	ASSIGNMENT_PROMPT_ERROR_CODES,
+	ASSIGNMENT_TEST_OTHER_SLOTS,
 	ASSIGNMENT_TEST_PRESETS,
 	type AssignmentPromptUsage,
 	type AssignmentSkill,
@@ -44,6 +45,9 @@ interface UsageRow {
 	inProgressCount: number;
 }
 
+/** Phần của bộ đề tự do nhận mọi đề và không có nhãn cố định. */
+const isFreePart = (part: string) => ASSIGNMENT_TEST_OTHER_SLOTS.includes(part);
+
 function toUsageRows(usage: AssignmentPromptUsage, skill: string): UsageRow[] {
 	const slots = ASSIGNMENT_TEST_PRESETS[skill as AssignmentSkill]?.slots ?? [];
 	return [
@@ -63,7 +67,9 @@ function toUsageRows(usage: AssignmentPromptUsage, skill: string): UsageRow[] {
 		...usage.tests.map((row) => ({
 			key: row.id,
 			title: row.title,
-			detail: `Bộ đề thi · ${slots.find((slot) => slot.part === row.part)?.label ?? row.part}`,
+			detail: isFreePart(row.part)
+				? "Bộ đề thi"
+				: `Bộ đề thi · ${slots.find((slot) => slot.part === row.part)?.label ?? row.part}`,
 			lockedLabel: row.locked ? "Đã có lượt làm, giữ bài cũ" : null,
 			inProgressCount: 0,
 		})),
@@ -98,9 +104,11 @@ function isEligibleReplacement(
 	prompt: AssignmentPrompt,
 	usage: AssignmentPromptUsage,
 ): boolean {
-	const openTests = usage.tests.filter((row) => !row.locked);
+	const presetTests = usage.tests.filter(
+		(row) => !row.locked && !isFreePart(row.part),
+	);
 	const needsPlain =
-		openTests.length > 0 ||
+		presetTests.length > 0 ||
 		usage.studyPacks.length > 0 ||
 		usage.classAssignments.some(
 			(row) => !row.locked && row.studyPackTitle !== null,
@@ -110,7 +118,7 @@ function isEligibleReplacement(
 		candidate.status === "ready" &&
 		!candidate.id.startsWith("demo-prompt:") &&
 		(candidate.skill ?? "writing") === (prompt.skill ?? "writing") &&
-		openTests.every((row) => row.part === candidate.part) &&
+		presetTests.every((row) => row.part === candidate.part) &&
 		(!needsPlain || candidate.writing == null) &&
 		hasUsableOptionBank(candidate)
 	);

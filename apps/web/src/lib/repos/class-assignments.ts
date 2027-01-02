@@ -22,6 +22,8 @@ export function mapClassAssignments(
 		...(typeof row.inProgressCount === "number"
 			? { inProgressCount: row.inProgressCount }
 			: {}),
+		...(row.examLock ? { examLock: row.examLock } : {}),
+		...(row.testDelivery ? { testDelivery: row.testDelivery } : {}),
 		note: row.note,
 		createdAt: row.createdAt,
 		targets: row.targets.map((target) => ({

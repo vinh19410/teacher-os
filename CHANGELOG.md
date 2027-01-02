@@ -11,15 +11,26 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2027-01-02
+
+### Fixed
+- **Học viên vào lớp sau khi một buổi đã dời nhận đúng ngày mới (`apps/server`):** ở lớp xếp lịch tự động, học viên mới giờ theo đúng các ngày lớp đang học. Trước đây họ nhận buổi đó ở ngày cũ, lớp dư một ngày, số thứ tự các buổi sau bị lệch và buổi thi có thể mất nhãn. Cách tìm các lớp đã bị dư ngày nằm trong `docs/production-release-runbook.md`. (#1423)
+
 ## 2027-01-01
 
 ### Added
 - **Thẻ nhắc khảo sát chưa hoàn thành ở trang tổng quan (`apps/student`, `apps/server`):** học viên lỡ tắt khảo sát thì bấm thẻ đỏ ở trang tổng quan để làm tiếp, câu trả lời đang nhập dở vẫn còn nếu chưa tải lại trang. Thẻ hiện cho tới khi gửi xong. (#1427)
+- **Bộ đề tự do «Other» và giao cả bộ đề cho lớp (`apps/web`, `apps/student`, `apps/server`):** trang tạo bộ đề có thêm preset «Other»: tự chọn số phần (1 đến 10), mỗi phần là một đề bất kỳ trong ngân hàng, kỹ năng nào cũng được. Mục Bài tập có danh sách «Bộ đề» để mở lại, tìm và giao cả bộ cho một hoặc nhiều lớp, với mọi preset. Học viên thấy một dòng cho cả bộ kèm số phần đã nộp, làm và nộp từng phần, nộp xong có nút sang phần tiếp theo; mỗi phần có điểm riêng, chưa có điểm tổng. Đổi hạn, thu hồi và mở sớm áp dụng cho cả bộ. Thời gian làm bài của bộ đề chưa được áp dụng cho học viên. Mỗi phần tính là một bài trong giới hạn 200 bài của lớp. (#1425)
+- **Bài của buổi thi chỉ hiện khi tới giờ (`apps/web`, `apps/student`, `apps/server`):** bài giao cho buổi thi giữa kỳ hoặc cuối kỳ được giữ kín tới giờ bắt đầu buổi, sau đó tự hiện và học viên mới nhận thông báo. Khi cả lớp thống nhất làm vào giờ khác, giáo viên bấm «Mở sớm» để mở ngay cho cả lớp. Buổi thi bị hủy hoặc dời thì bài chờ giáo viên mở; trang Hôm nay và Tổng quan có mục nhắc dẫn thẳng tới lớp. Hạn nộp phải sau giờ thi. Bộ đề tự luyện có chứa đề đang giữ cũng ẩn với học viên được giao đề đó. Bài đã giao trước đây không đổi. (#1418)
 
 ### Changed
 - **Khảo sát học viên là bắt buộc (`apps/student`, `apps/server`, `apps/admin`):** không còn nút «Bỏ qua», kể cả với biểu mẫu tạo trước đây, và phải trả lời ít nhất một câu mới gửi được. Học viên vẫn đóng khảo sát để làm sau được. Công tắc «Cho phép học viên bỏ qua hoàn toàn» đã gỡ khỏi màn soạn. (#1427)
 - **Xem trước bài tập giống hệt màn làm bài của học viên (`apps/web`, `apps/student`, `packages/ui`, `packages/api`):** nút «Xem trước» ở trang soạn và ngân hàng bài tập mở đúng màn hình học viên thấy khi làm bài, cho mọi kỹ năng và mọi cỡ màn hình. Hai tab «Đề bài» và «Làm thử & Soi bài» gộp thành một màn; nộp thử đề tự chấm vẫn xem được điểm, đáp án và giải thích. Tab «Làm thử» của Self Study Plan mở cùng màn này. Panel ở ngân hàng và hộp giao bài hiện đề đúng như học viên thấy. Quay lại ngân hàng giữ nguyên bộ lọc. Bản xem trước không lưu bài làm, không tra từ điển và không mở micro. (#1419)
 - **Mô tả mở đầu của form khảo sát dài tới 2000 ký tự (`apps/admin`, `apps/student`, `packages/api`):** trước đây tối đa 500 ký tự. Trong khảo sát của học viên và bản xem trước, mô tả giờ cuộn cùng câu hỏi, nên tiêu đề và nút «Gửi phản hồi» luôn trên màn hình dù mô tả dài. (#1426)
+
+### Fixed
+- **Học viên vào lớp sau nhận đúng lịch của lớp (`apps/server`):** buổi giáo viên đã hủy hoặc đã đổi giờ cho cả lớp giờ cũng hủy hoặc đổi giờ với học viên mới vào. Trước đây học viên mới nhận lại lịch gốc. (#1418)
+- **Số buổi ở cổng học viên (`apps/server`):** buổi thêm tay giờ được tính khi đánh số, nên bài học và tài liệu của buổi khớp với những gì giáo viên thấy. (#1418)
 
 ## 2026-12-31
 

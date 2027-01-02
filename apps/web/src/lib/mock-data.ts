@@ -3,6 +3,7 @@ import type {
 	AssignmentSkill,
 	AssignmentWritingSection,
 	AttendanceStatus,
+	ClassAssignmentExamLock,
 	ClassAssignmentTargetScope,
 	ClassStatus,
 	ClassType,
@@ -18,6 +19,7 @@ import type {
 	KernelVocabDeckRow,
 	KernelVocabGroupRow,
 	KernelVocabSuggestionRow,
+	TestDelivery,
 } from "@teacher-os/api/contracts";
 import { classTypeUsesBand } from "@teacher-os/api/contracts";
 import type { SyllabusBankMaterialRef } from "@teacher-os/api/material-contracts";
@@ -138,6 +140,10 @@ export interface ClassAssignment {
 	targetScope?: ClassAssignmentTargetScope;
 	hasGradableTask?: boolean;
 	inProgressCount?: number;
+	/** Có mặt khi bài của buổi thi chưa mở cho học viên. */
+	examLock?: ClassAssignmentExamLock | null;
+	/** Có mặt khi bài là một phần của bộ đề đã giao. */
+	testDelivery?: TestDelivery;
 	note: string;
 	createdAt: string;
 	targets: Array<{

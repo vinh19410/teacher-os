@@ -1,5 +1,6 @@
 import {
 	createFileRoute,
+	Link,
 	useNavigate,
 	useSearch,
 } from "@tanstack/react-router";
@@ -64,9 +65,11 @@ import { HomeworkHubFrame } from "@/components/homework-hub/homework-hub-frame";
 import {
 	type AssignmentsHubSearch,
 	resolveAssignmentsHubView,
+	TESTS_SEARCH,
 	validateAssignmentsHubSearch,
 } from "@/components/homework-hub/homework-hub-search";
-import { Button } from "@/components/ui/button";
+import { TestsView } from "@/components/homework-hub/tests-view";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { inputCls } from "@/components/ui/field";
 import { PageHead } from "@/components/ui/page-head";
@@ -126,10 +129,36 @@ function getInitialWide(): boolean {
 }
 
 function AssignmentsRoute() {
-	return useTeacherUiMode() === "simple" ? (
-		<AssignmentsHub />
-	) : (
-		<AssignmentBank />
+	const { view, q, classId } = useSearch({ from: "/_auth/assignments/" });
+	if (useTeacherUiMode() === "simple") return <AssignmentsHub />;
+	if (view !== "tests") return <AssignmentBank />;
+	return (
+		<div className="min-w-0">
+			<PageHead
+				title="Bộ đề"
+				lead="Mở lại bộ đề nhiều phần đã lưu, hoặc giao cả bộ cho lớp."
+				action={
+					<>
+						<Link
+							to="/assignments"
+							className={buttonVariants({ variant: "outline" })}
+						>
+							Ngân hàng đề
+						</Link>
+						<CreateTestLink />
+					</>
+				}
+			/>
+			<TestsView q={q} classId={classId} />
+		</div>
+	);
+}
+
+function CreateTestLink() {
+	return (
+		<Link to="/assignments/tests/new" className={buttonVariants()}>
+			Tạo bộ đề
+		</Link>
 	);
 }
 
@@ -141,10 +170,18 @@ function AssignmentsHub() {
 		<HomeworkHubFrame
 			view={view}
 			classId={search.classId}
-			action={view === "bank" ? <BankActions /> : undefined}
+			action={
+				view === "bank" ? (
+					<BankActions />
+				) : view === "tests" ? (
+					<CreateTestLink />
+				) : undefined
+			}
 		>
 			{view === "bank" ? (
 				<AssignmentBank inHub hubClassId={search.classId} />
+			) : view === "tests" ? (
+				<TestsView q={search.q} classId={search.classId} />
 			) : (
 				<AssignedView classId={search.classId} work={search.work} />
 			)}
@@ -152,10 +189,19 @@ function AssignmentsHub() {
 	);
 }
 
-function BankActions() {
+function BankActions({ withTests = false }: { withTests?: boolean }) {
 	const navigate = useNavigate();
 	return (
 		<>
+			{withTests && (
+				<Link
+					to="/assignments"
+					search={TESTS_SEARCH}
+					className={buttonVariants({ variant: "outline" })}
+				>
+					Bộ đề
+				</Link>
+			)}
 			<Button
 				type="button"
 				variant="outline"
@@ -656,7 +702,7 @@ function AssignmentBank({
 				<PageHead
 					title="Bài tập"
 					lead="Ngân hàng đề của bạn. Lọc, xem trước như học viên thấy, rồi giao thẳng cho lớp."
-					action={<BankActions />}
+					action={<BankActions withTests />}
 				/>
 			)}
 

@@ -5,6 +5,7 @@ import {
 	normalizeObjectiveScore,
 } from "@teacher-os/api/lib/objective-score";
 import { SKILLS } from "@/components/assignments/assignment-presets";
+import { isExamLocked } from "@/lib/exam-lock";
 import type { KernelHydratedData, Scores } from "@/lib/mock-data";
 
 export interface StudentAssignmentRow {
@@ -54,6 +55,8 @@ export interface StudentAssignmentRow {
 	/** grading row: "graded" | "late" | "not-submitted"; class row: null. */
 	gradingStatus: string | null;
 	scores: Scores | null;
+	/** class row: bài của buổi thi học viên chưa thấy; grading row: vắng mặt. */
+	examLocked?: boolean;
 }
 
 /** id → tên skill, lookup strict: id lạ (skill ngoài catalog) → undefined,
@@ -113,7 +116,9 @@ export function studentAssignmentRows(
 				key: `ca:${ca.id}`,
 				kind: "class",
 				id: ca.id,
-				title: ca.title,
+				title: ca.testDelivery
+					? `${ca.testDelivery.title} · Phần ${ca.testDelivery.position + 1}: ${ca.title}`
+					: ca.title,
 				typeLabel,
 				className,
 				classType,
@@ -131,6 +136,7 @@ export function studentAssignmentRows(
 				hasGradableTask: gradable,
 				gradingStatus: null,
 				scores: null,
+				...(isExamLocked(ca) ? { examLocked: true } : {}),
 			});
 		}
 	}

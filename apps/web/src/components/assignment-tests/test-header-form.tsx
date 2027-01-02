@@ -1,5 +1,7 @@
 import {
+	ASSIGNMENT_TEST_OTHER_SKILL,
 	type AssignmentTestCreate,
+	type AssignmentTestUpdate,
 	assignmentTestCreateSchema,
 } from "@teacher-os/api/contracts";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
@@ -120,11 +122,24 @@ export function buildTestPayload(value: TestHeaderFormValue): BuiltTestPayload {
 	return { ok: true, payload: parsed.data };
 }
 
-const PRESET_LABELS: Record<string, string> = {
+/** Ô để trống khi sửa nghĩa là xóa nội dung cũ, nên phải gửi lên. */
+export function testUpdatePayload(
+	payload: AssignmentTestCreate,
+): AssignmentTestUpdate {
+	return {
+		...payload,
+		description: payload.description ?? "",
+		collection: payload.collection ?? "",
+		testGroup: payload.testGroup ?? "",
+	};
+}
+
+export const PRESET_LABELS: Record<string, string> = {
 	reading: "Academic IELTS Reading",
 	listening: "Academic IELTS Listening",
 	writing: "Academic IELTS Writing",
 	speaking: "Academic IELTS Speaking",
+	[ASSIGNMENT_TEST_OTHER_SKILL]: "Other",
 };
 
 export function TestHeaderForm({
@@ -192,7 +207,15 @@ export function TestHeaderForm({
 				</Field>
 				<Field
 					label="Preset"
-					help={skillLocked ? "Kỹ năng cố định theo parts đã gắn." : undefined}
+					help={
+						value.skill === ASSIGNMENT_TEST_OTHER_SKILL
+							? skillLocked
+								? "Không đổi được preset của bộ đề đã tạo."
+								: "Tự chọn số part, mỗi part là một đề bất kỳ trong ngân hàng."
+							: skillLocked
+								? "Kỹ năng cố định theo parts đã gắn."
+								: undefined
+					}
 				>
 					<Select
 						value={PRESET_LABELS[value.skill] ?? value.skill}

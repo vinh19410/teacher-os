@@ -285,3 +285,38 @@ describe("manual zoom reset contracts (.strict())", () => {
 		}
 	});
 });
+
+describe("bộ đề Other", () => {
+	const part = (slot: string) => ({ part: slot, promptId: `p-${slot}` });
+
+	test("nhận tối đa 10 phần, mã phần không trùng với preset nào", () => {
+		const slots = contracts.ASSIGNMENT_TEST_OTHER_SLOTS;
+		expect(slots).toHaveLength(10);
+		const presetSlots = Object.values(
+			contracts.ASSIGNMENT_TEST_PRESETS,
+		).flatMap((preset) => preset.slots.map((slot) => slot.part));
+		expect(slots.filter((slot) => presetSlots.includes(slot))).toEqual([]);
+		const schema = contracts.assignmentTestPartsSetSchema;
+		expect(schema.safeParse(slots.map(part)).success).toBe(true);
+		expect(schema.safeParse([part("o11")]).success).toBe(false);
+		expect(schema.safeParse([part("o1"), part("o1")]).success).toBe(false);
+	});
+
+	test("bộ theo kỹ năng vẫn tối đa 4 phần", () => {
+		const schema = contracts.assignmentTestPartsSetSchema;
+		expect(schema.safeParse(["s1", "s2", "s3", "s4"].map(part)).success).toBe(
+			true,
+		);
+		expect(
+			schema.safeParse(["s1", "s2", "s3", "s4", "p1"].map(part)).success,
+		).toBe(false);
+	});
+
+	test("nhãn phần theo preset, riêng Other theo vị trí", () => {
+		expect(contracts.assignmentTestPartLabel("listening", "s2", 1)).toBe(
+			"Section 2",
+		);
+		expect(contracts.assignmentTestPartLabel("other", "o7", 1)).toBe("Part 2");
+		expect(contracts.assignmentTestPartLabel("unknown", "x1", 0)).toBe("x1");
+	});
+});

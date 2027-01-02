@@ -104,5 +104,8 @@ export function resolveQuizExitLabel(target: QuizRuntimeExitTarget): string {
 	if (target.to === "returnTo" && target.href.startsWith("/classes/")) {
 		return "Danh sách bài tập";
 	}
+	if (target.to === "returnTo" && target.href.startsWith("/learn/tests/")) {
+		return "Về bộ đề";
+	}
 	return "Thoát";
 }

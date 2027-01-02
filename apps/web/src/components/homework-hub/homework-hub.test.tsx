@@ -125,6 +125,7 @@ const store = vi.hoisted(() => ({
 	classes: [] as unknown[],
 	classAssignments: [] as unknown[],
 	assignmentPrompts: [] as unknown[],
+	assignmentTests: [] as unknown[],
 	role: "teacher",
 }));
 
@@ -136,6 +137,9 @@ vi.mock("@/lib/data-store", () => ({
 			classes: store.classes,
 			classAssignments: store.classAssignments,
 			assignmentPrompts: store.assignmentPrompts,
+			assignmentTests: store.assignmentTests,
+			lessons: [],
+			syllabi: [],
 			students: [],
 		},
 		dispatch: vi.fn(),
@@ -173,6 +177,8 @@ const routeTree = rootRoute.addChildren([
 		mount(GradingRouteDef, "/grading/"),
 		stub("/assignments/new"),
 		stub("/assignments/packs"),
+		stub("/assignments/tests/new"),
+		stub("/assignments/tests/$id"),
 		stub("/grading/$attemptId"),
 		stub("/classes/$classId"),
 	] as AnyRoute[]),
@@ -216,6 +222,7 @@ beforeEach(() => {
 	store.role = "teacher";
 	store.classes = [makeClass("cl-a", "Lớp A"), makeClass("cl-b", "Lớp B")];
 	store.assignmentPrompts = [prompt];
+	store.assignmentTests = [];
 	store.classAssignments = [
 		makeAssignment("ca-a", "cl-a", "City life essay", [
 			{
@@ -540,5 +547,171 @@ describe("classic interface", () => {
 		}
 		expect(screen.queryByTestId("homework-hub")).toBeNull();
 		expect(screen.queryByRole("group", { name: "Lớp" })).toBeNull();
+	});
+});
+
+describe("saved tests", () => {
+	const draftPrompt = { ...prompt, id: "ap-2", status: "draft" };
+	const makeTest = (id: string, title: string, promptIds: string[]) => ({
+		id,
+		title,
+		description: null,
+		skill: "other",
+		timeLimitSeconds: null,
+		collection: null,
+		testGroup: null,
+		status: "ready",
+		parts: promptIds.map((promptId, position) => ({
+			testId: id,
+			promptId,
+			part: `o${position + 1}`,
+			position,
+			qStartOverride: null,
+		})),
+	});
+
+	beforeEach(() => {
+		store.assignmentPrompts = [prompt, draftPrompt];
+		store.assignmentTests = [
+			makeTest("t-1", "Đề giữa kỳ", ["ap-1"]),
+			makeTest("t-2", "Đề cuối kỳ", ["ap-1", "ap-2"]),
+		];
+	});
+
+	for (const uiMode of ["simple", "classic"] as const) {
+		it(`are listed in the ${uiMode} interface with what still blocks giving them`, async () => {
+			await open("/assignments?view=tests", uiMode);
+			const ready = await screen.findByTestId("test-row-t-1");
+			expect(ready.textContent).toContain("1 phần");
+			expect(ready.textContent).not.toContain("chưa sẵn sàng");
+			const blocked = screen.getByTestId("test-row-t-2");
+			expect(blocked.textContent).toContain("2 phần");
+			expect(blocked.textContent).toContain("1 phần chưa sẵn sàng");
+			expect(
+				within(ready)
+					.getByRole("link", { name: "Mở bộ đề Đề giữa kỳ" })
+					.getAttribute("href"),
+			).toBe("/assignments/tests/t-1");
+			fireEvent.click(
+				within(ready).getByRole("button", {
+					name: "Giao cho lớp: Đề giữa kỳ",
+				}),
+			);
+			expect(
+				await screen.findByRole("dialog", { name: "Giao bộ đề cho lớp" }),
+			).toBeTruthy();
+		});
+	}
+
+	it("are one click away from the bank of the classic interface", async () => {
+		await open("/assignments", "classic");
+		fireEvent.click(await screen.findByRole("link", { name: "Bộ đề" }));
+		expect(await screen.findByTestId("test-row-t-1")).toBeTruthy();
+	});
+
+	it("are found by name without diacritics, through the URL", async () => {
+		const router = await open("/assignments?view=tests");
+		fireEvent.change(
+			await screen.findByRole("searchbox", { name: "Tìm bộ đề" }),
+			{ target: { value: "cuoi" } },
+		);
+		await waitFor(() =>
+			expect(router.state.location.search).toEqual({
+				view: "tests",
+				q: "cuoi",
+			}),
+		);
+		expect(screen.queryByTestId("test-row-t-1")).toBeNull();
+		expect(screen.getByTestId("test-row-t-2")).toBeTruthy();
+	});
+
+	it("are given as they are now, not as they were when the dialog opened", async () => {
+		await open("/assignments?view=tests");
+		// Kho dữ liệu giả không tự báo thay đổi: gõ ô tìm để trang đọc lại.
+		const reread = (value: string) =>
+			fireEvent.change(
+				screen.getByRole("searchbox", { name: "Tìm bộ đề", hidden: true }),
+				{ target: { value } },
+			);
+		const give = () =>
+			within(screen.getByTestId("test-row-t-1")).getByRole("button", {
+				name: "Giao cho lớp: Đề giữa kỳ",
+			});
+		await screen.findByTestId("test-row-t-1");
+		fireEvent.click(give());
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getAllByText(/^Part \d/)).toHaveLength(1);
+		store.assignmentTests = [makeTest("t-1", "Đề giữa kỳ", ["ap-1", "ap-2"])];
+		reread("giua");
+		await waitFor(() =>
+			expect(within(dialog).getAllByText(/^Part \d/)).toHaveLength(2),
+		);
+		store.assignmentTests = [];
+		reread("giua k");
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	});
+
+	it("lead to the builder when there are none", async () => {
+		store.assignmentTests = [];
+		await open("/assignments?view=tests");
+		expect(
+			(
+				await screen.findByRole("link", { name: "Tạo bộ đề đầu tiên" })
+			).getAttribute("href"),
+		).toBe("/assignments/tests/new");
+	});
+
+	it("cannot be given by roles that cannot publish", async () => {
+		store.role = "ta";
+		await open("/assignments?view=tests");
+		const row = await screen.findByTestId("test-row-t-1");
+		expect(within(row).queryByRole("button")).toBeNull();
+	});
+});
+
+describe("a test given to a class", () => {
+	const submitted = (attemptId: string) => ({
+		studentId: "st-1",
+		submittedAt: "2026-09-20T10:00:00.000Z",
+		attemptId,
+	});
+	const waiting = { studentId: "st-2", submittedAt: null };
+	const part = (
+		position: number,
+		title: string,
+		targets: ClassAssignment["targets"],
+	): ClassAssignment => ({
+		...makeAssignment(`k-${position}`, "cl-a", title, targets),
+		testDelivery: { key: "k", title: "Đề giữa kỳ", position },
+	});
+
+	it("is one row whose parts each lead to their own grading", async () => {
+		store.classAssignments = [
+			part(0, "Bài viết một", [submitted("x1"), waiting]),
+			part(1, "Bài viết hai", [{ studentId: "st-1", submittedAt: null }]),
+		];
+		await open("/assignments?view=assigned");
+		const row = await screen.findByTestId("hub-assignment-k-0");
+		expect(viewTab("Đã giao").textContent).toBe("Đã giao1");
+		expect(
+			within(row).getByRole("heading", { name: "Đề giữa kỳ" }),
+		).toBeTruthy();
+		expect(row.textContent).toContain("Bộ đề · 2 phần");
+		expect(row.textContent).toContain("Xong cả bộ 0/2");
+		expect(
+			within(row)
+				.getAllByRole("link", { name: /^(Chấm|Xem bài nộp)/ })
+				.map((link) => link.getAttribute("aria-label")),
+		).toEqual(["Chấm 1 bài: Bài viết một"]);
+		// Một phần đã có bài nộp: cả bộ không thu hồi được nữa.
+		fireEvent.click(
+			within(row).getByRole("button", {
+				name: "Thao tác khác với bộ đề Đề giữa kỳ",
+			}),
+		);
+		expect(
+			await screen.findByRole("menuitem", { name: "Đổi hạn nộp" }),
+		).toBeTruthy();
+		expect(screen.queryByRole("menuitem", { name: /Thu hồi/ })).toBeNull();
 	});
 });

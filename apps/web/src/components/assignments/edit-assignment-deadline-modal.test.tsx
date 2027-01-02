@@ -16,6 +16,7 @@ import type { ClassAssignment } from "@/lib/mock-data";
 import { notificationLogsAllQueryKey } from "@/lib/repos/notifications";
 
 const mocks = vi.hoisted(() => ({
+	classAssignments: [] as ClassAssignment[],
 	dispatch: vi.fn(),
 	refresh: vi.fn(),
 	toastSuccess: vi.fn(),
@@ -23,6 +24,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/data-store", () => ({
 	useData: () => ({
+		data: { classAssignments: mocks.classAssignments },
 		dispatch: mocks.dispatch,
 		refresh: mocks.refresh,
 	}),
@@ -71,6 +73,7 @@ function renderWithOptionalQuery(ui: ReactNode, queryClient?: QueryClient) {
 }
 
 beforeEach(() => {
+	mocks.classAssignments = [];
 	vi.useFakeTimers({ toFake: ["Date"] });
 	vi.setSystemTime(new Date(Date.parse(FIXED_NOW_ISO)));
 	mocks.dispatch.mockReset();
@@ -572,5 +575,66 @@ describe("EditAssignmentDeadlineModal (ST-EAD-04)", () => {
 			"Đã đồng bộ danh sách bài đã giao.",
 		);
 		expect(onClose).toHaveBeenCalled();
+	});
+
+	it("keeps the deadline of an unopened test paper after its opening time and offers no notice", () => {
+		render(
+			<EditAssignmentDeadlineModal
+				open
+				assignment={{
+					...baseAssignment,
+					inProgressCount: 0,
+					targets: [{ studentId: "st-2", submittedAt: null }],
+					examLock: { opensAt: "2026-12-17T12:00:00.000Z" },
+				}}
+				onClose={vi.fn()}
+			/>,
+		);
+		expect(screen.queryByTestId("edit-deadline-notify-checkbox")).toBeNull();
+		expect(
+			screen.getByTestId("edit-deadline-locked-note").textContent,
+		).toContain("Tự mở lúc 19:00 17/12/2026");
+		const save = screen.getByTestId(
+			"edit-deadline-submit-btn",
+		) as HTMLButtonElement;
+		const date = screen.getByTestId("edit-deadline-date-input");
+		fireEvent.change(date, { target: { value: "17/12/2026" } });
+		fireEvent.blur(date);
+		const time = screen.getByTestId("edit-deadline-time-input");
+		fireEvent.change(time, { target: { value: "19:00" } });
+		fireEvent.blur(time);
+		expect(screen.getByTestId("edit-deadline-due-error").textContent).toContain(
+			"19:00 17/12/2026",
+		);
+		expect(save.disabled).toBe(true);
+		fireEvent.change(time, { target: { value: "20:30" } });
+		fireEvent.blur(time);
+		expect(save.disabled).toBe(false);
+	});
+
+	it("says the new deadline covers every part of a test, and counts a student as done only after all of them", () => {
+		const part = (position: number, submittedAt: string | null) => ({
+			...baseAssignment,
+			id: `k-${position}`,
+			inProgressCount: 0,
+			testDelivery: { key: "k", title: "Đề tổng hợp", position },
+			targets: [{ studentId: "st-1", submittedAt }],
+		});
+		const handedIn = new Date(
+			Date.parse("2026-12-16T09:00:00+07:00"),
+		).toISOString();
+		mocks.classAssignments = [part(0, handedIn), part(1, null)];
+		render(
+			<EditAssignmentDeadlineModal
+				open
+				assignment={mocks.classAssignments[1] ?? null}
+				onClose={vi.fn()}
+			/>,
+		);
+		const dialog = screen.getByRole("dialog", { name: "Đổi hạn nộp bộ đề" });
+		expect(dialog.textContent).toContain("cả 2 phần của bộ đề");
+		expect(screen.getByTestId("edit-deadline-summary").textContent).toContain(
+			"0/1 đã nộp",
+		);
 	});
 });

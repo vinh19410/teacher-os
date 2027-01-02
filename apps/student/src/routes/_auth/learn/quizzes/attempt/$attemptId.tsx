@@ -44,6 +44,7 @@ import { QuizMediaPlayer } from "@/components/quiz/quiz-media-player";
 import { QuizRoutePending } from "@/components/quiz/quiz-route-pending";
 import { QuizRuntimeHeader } from "@/components/quiz/quiz-runtime-header";
 import { speakingMediaItemKey } from "@/components/quiz/speaking-submission-panel";
+import { TestNextStep } from "@/components/quiz/test-delivery-view";
 import {
 	formatAttemptDuration,
 	formatVietnamSubmittedAt,
@@ -64,6 +65,8 @@ import {
 	isAttemptAwaitingGrade,
 	useAttemptSummary,
 } from "@/lib/repos/quiz";
+import { useStudentTestDelivery } from "@/lib/repos/student";
+import { testDeliveryKeyFromReturnTo } from "@/lib/test-delivery";
 
 function AttemptRoutePending() {
 	const { isDetail, returnTo } = useRouterState({
@@ -596,6 +599,10 @@ function AttemptSummaryPage() {
 	const { returnTo } = Route.useSearch();
 	const summaryQuery = useAttemptSummary(attemptId);
 	const summary = summaryQuery.data;
+	// Lỗi khi tải bộ đề không được che kết quả: chỉ bỏ khối đi tiếp.
+	const testDelivery = useStudentTestDelivery(
+		testDeliveryKeyFromReturnTo(returnTo),
+	).data;
 
 	// Phòng hờ: refetch trả 409 (domain không cho submitted quay lại
 	// in_progress, nhưng không render partial theo RT#6).
@@ -642,6 +649,7 @@ function AttemptSummaryPage() {
 							: "max-w-[720px]",
 				)}
 			>
+				{testDelivery && <TestNextStep delivery={testDelivery} />}
 				<AttemptSummaryBody
 					summary={summary}
 					attemptId={attemptId}

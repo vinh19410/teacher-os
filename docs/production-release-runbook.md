@@ -446,6 +446,96 @@ Worker. Confirm `COUNT(*)` stable twice. The in-app maintenance switch
 (`/admin/maintenance`) does not replace this step: it leaves some writers
 running, and a restore can switch it off. See "In-app maintenance page" below.
 
+**Held test papers (#1418): part of any rollback to a build without them.** An older
+build keeps these papers hidden but has no label, no button and no cron to open them,
+so teachers would believe students can see the work. Right after the rollback:
+
+1. Take a D1 Time Travel bookmark, then list what is held:
+
+   ```sql
+   SELECT id, class_id, session_date, title, test_delivery_key, test_title
+   FROM class_assignment
+   WHERE available_at = 253402214400000 AND class_study_pack_id IS NULL
+   ORDER BY session_date, test_delivery_key, test_position;
+   ```
+
+   Rows with the same `test_delivery_key` are the parts of one test. Always open all
+   of them together. A database without migration `0147` has neither column; leave
+   them out there.
+
+2. Open only the papers whose session has started. Opening all of them would show
+   papers for tests that have not happened yet:
+
+   ```sql
+   UPDATE class_assignment SET available_at = NULL
+   WHERE available_at = 253402214400000 AND class_study_pack_id IS NULL
+     AND id IN ('<ids chosen from step 1>');
+   ```
+
+3. Tell the teachers which papers are open and which are still held; repeat step 2 when
+   each test starts. Opening by SQL sends no notification and does not move a deadline
+   that has passed.
+
+Rolling forward again needs nothing: papers still held open on their own schedule.
+
+**Given tests (#1425, migration `0147`).** A test given to a class is one
+`class_assignment` row per part, tied by `test_delivery_key`. The columns are additive,
+so an older build runs on the migrated database and no work or score is lost, but:
+
+- Teachers and students see each part as a separate assignment, without the test's name.
+- Changing a deadline, recalling, opening early or adding students then acts on that one
+  part only. Ask teachers not to do any of these on such parts until the newer build is
+  back, or the parts of a test end up with different deadlines, different students or
+  missing. Adding students or opening early again on the newer build covers every part.
+- `/learn/tests/<key>` links in notifications already sent do not open. Students reach
+  the same work from their assignment list.
+- Saved tests with the preset "Other" stay in the database, but the older builder does
+  not know that preset. Do not edit them there.
+
+To list the tests that are given:
+
+```sql
+SELECT class_id, test_delivery_key, test_title, COUNT(*) AS parts,
+       COUNT(DISTINCT due_at) AS deadlines
+FROM class_assignment WHERE test_delivery_key IS NOT NULL
+GROUP BY class_id, test_delivery_key, test_title;
+```
+
+More than one value in `deadlines` after rolling forward means a part was changed on the
+older build; set the deadline again from the class page, which applies to every part.
+
+**Classes left with an extra date (#1423).** In an automatically scheduled class, a
+student who joined after a session was moved used to get that session on its old date.
+The class then has one date too many, later sessions are numbered one too high, and a
+midterm or final can lose its label, so papers given for it open at once. Joining now
+follows the dates the class really has, but classes affected earlier keep the extra date,
+and students added to them before the repair can still get it. List them with this
+read-only query:
+
+```bash
+wrangler d1 execute <db-name> --remote \
+  --command="$(cat packages/db/scripts/find-classes-with-extra-dates.sql)"
+```
+
+Do not use `--file` here: with `--remote` it imports the file, which prints no rows and
+makes the database unavailable while it runs.
+
+Each row is a date that some active students do not have. An affected class usually has
+two such dates: the old one and the one the session was moved to. When only students who
+left still hold the old date, it is the only row and `students_on_date` is 0. Check on
+the class page which date is which; other differences between students also show up here.
+To repair, back up D1, fill in the class id, the old date, the new date and the old
+date's `students_on_date` in a copy of `packages/db/scripts/move-extra-class-date.sql`,
+and run that copy the same way with `--command`. Nothing changes when that number does
+not match, which is what stops two swapped dates from moving the whole class back. When
+both dates have the same number of students, check the dates twice. It keeps attendance,
+homework and invoices, takes the hour the class uses on the new date, and changes
+nothing when the class has no session on the new
+date. Run the query again: the class must be gone from
+the list. If its sessions were synced with the curriculum while it was affected, sync them
+again to bring back the last session. Materials attached to the old date stay there, so
+attach them to the new one. Do this before giving papers for the next test of that class.
+
 **In-app maintenance page (`/admin/maintenance`, migration `0146`).** Turning it
 on shows the notice to teachers and students at once, and the API
 answers `503 MAINTENANCE` on `/api/*` and `/mcp`. The from/to hours are only shown
@@ -461,14 +551,17 @@ to users; nothing opens or closes at those times.
   bookmark after turning it on, or turn it on again right after the restore.
 - The clock of a timed quiz counts from its start time, so it keeps running. Nothing
   is submitted automatically when it reaches zero.
+- Test-session papers do not open by the cron while maintenance is on. The first run
+  after it is turned off opens them and tells students, unless the session started
+  more than 24 hours earlier; those wait for the teacher to open them.
 - If the console cannot be reached, turn it off with
   `UPDATE maintenance_setting SET enabled = 0 WHERE id = 'global';`. No deploy is
   needed; it takes effect within 5 seconds.
-- `0146` reached production before `0144` and `0145`. Migrations are matched by file
-  name, so those two still run with their own release. Every later release must keep
-  the `0146` file unchanged, or the deploy stops. That includes a code rollback: revert
-  the app code but keep the `0146` file. Rolling back while maintenance is on reopens
-  the LMS, because older code ignores the switch.
+- `0146` and `0147` reached production before `0144` and `0145`. Migrations are matched
+  by file name, so those two still run with their own release. Every later release must
+  keep the `0146` and `0147` files unchanged, or the deploy stops. That includes a code
+  rollback: revert the app code but keep both files. Rolling back while maintenance is on
+  reopens the LMS, because older code ignores the switch.
 
 **Restore (Time Travel, in-place, no clone):**
 
