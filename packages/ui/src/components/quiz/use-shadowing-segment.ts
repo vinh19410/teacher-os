@@ -21,6 +21,8 @@ import {
 const IDLE: YoutubeEmbedStatus = { phase: "idle", slow: false };
 /** Tab vừa bấm trong khoảng này nghĩa là người học đi vào video bằng bàn phím. */
 const KEYBOARD_ENTRY_MS = 300;
+/** MP3 hỏng liền chừng này lần thì thôi, để người học không phải chờ ở mỗi câu. */
+const AUDIO_FAIL_LIMIT = 2;
 
 export interface ShadowingModelRequest {
 	text: string;
@@ -69,6 +71,7 @@ export function useShadowingSegment({
 	const releaseRef = useRef<(() => void) | null>(null);
 	const requestRef = useRef<ShadowingModelRequest | null>(null);
 	const pointerInVideoRef = useRef(false);
+	const audioFailsRef = useRef(0);
 
 	const showVideo = youtubeId !== null && videoOff === null;
 	const sourcesFor = (
@@ -154,14 +157,20 @@ export function useShadowingSegment({
 				...timing,
 				rate,
 				loops,
-				onEnd: settle,
+				onEnd: () => {
+					audioFailsRef.current = 0;
+					settle();
+				},
 				onBlocked: () => {
 					settle();
 					setAudioBlocked(true);
 				},
-				onError: () => {
+				onError: (unusable) => {
 					settle();
-					setAudioOff(true);
+					audioFailsRef.current += 1;
+					if (unusable || audioFailsRef.current >= AUDIO_FAIL_LIMIT) {
+						setAudioOff(true);
+					}
 					startRef.current(request, "audio");
 				},
 			});
@@ -260,10 +269,18 @@ export function useShadowingSegment({
 		};
 	}, [cancelAudio, release, showVideo, videoKey, workspaceRef, youtubeId]);
 
+	const allowAudio = useCallback(() => {
+		audioFailsRef.current = 0;
+		setAudioOff(false);
+	}, []);
+	// Nút vừa bấm biến mất cùng dòng báo: đưa focus về màn luyện để phím tắt còn chạy.
+	const focusWorkspace = () =>
+		workspaceRef.current?.focus({ preventScroll: true });
+
 	// biome-ignore lint/correctness/useExhaustiveDependencies: file nghe đổi đường dẫn (tải lại, đổi phiên) thì đáng thử lại
 	useEffect(() => {
-		setAudioOff(false);
-	}, [audioSrc]);
+		allowAudio();
+	}, [allowAudio, audioSrc]);
 
 	useEffect(() => stop, [stop]);
 
@@ -277,6 +294,8 @@ export function useShadowingSegment({
 		hasOriginal: showVideo || (audioSrc !== null && !audioOff),
 		status,
 		audioBlocked,
+		/** MP3 của bài đã bị bỏ qua sau nhiều lần hỏng. */
+		audioOff: audioSrc !== null && audioOff,
 		playing:
 			audioPlaying || status.phase === "waiting" || status.phase === "playing",
 		sourcesFor,
@@ -289,9 +308,18 @@ export function useShadowingSegment({
 			}
 		},
 		onFrameLoad: () => controllerRef.current?.connect(),
-		skipVideo: () => turnVideoOff("skipped"),
+		skipVideo: () => {
+			turnVideoOff("skipped");
+			focusWorkspace();
+		},
+		retryAudio: () => {
+			allowAudio();
+			focusWorkspace();
+		},
 		retryVideo: () => {
 			stop();
+			allowAudio();
+			focusWorkspace();
 			setVideoOff(null);
 			setVideoKey((key) => key + 1);
 		},

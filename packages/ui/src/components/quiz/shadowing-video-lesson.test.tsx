@@ -215,6 +215,49 @@ describe("shadowing lesson with the original video", () => {
 		expect(speak).toHaveBeenCalledTimes(1);
 	});
 
+	it("tries the MP3 again after one failure, then offers a retry instead of waiting each time", () => {
+		const play = vi
+			.spyOn(HTMLMediaElement.prototype, "play")
+			.mockResolvedValue(undefined);
+		vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+		renderLesson({ youtubeId: null, hasAudio: true, audioSrc: "/lesson.mp3" });
+		expect(document.querySelector("iframe")).toBeNull();
+		const audio = document.querySelector("audio") as HTMLAudioElement;
+		const retry = () =>
+			screen.queryByRole("button", { name: "Thử lại audio của bài" });
+
+		fireEvent.click(listenButton());
+		fireEvent.error(audio);
+		expect(speak).toHaveBeenCalledTimes(1);
+		expect(retry()).toBeNull();
+
+		fireEvent.click(sentenceInList("What a cool witch."));
+		expect(play).toHaveBeenCalledTimes(2);
+		fireEvent.error(audio);
+		expect(speak).toHaveBeenCalledTimes(2);
+
+		fireEvent.click(sentenceInList("Look at this city!"));
+		expect(play).toHaveBeenCalledTimes(2);
+		fireEvent.click(retry() as HTMLElement);
+		expect(document.activeElement?.getAttribute("role")).toBe("group");
+		fireEvent.click(listenButton());
+		expect(play).toHaveBeenCalledTimes(3);
+	});
+
+	it("keeps the keyboard in the lesson when the video is turned off and on", async () => {
+		renderLesson();
+		connectPlayer();
+		fireEvent.click(listenButton());
+		fromPlayer("onAutoplayBlocked");
+		const region = screen.getByText(/chưa cho tự phát/);
+		fireEvent.click(screen.getByRole("button", { name: /Dùng giọng máy/ }));
+		expect(region.textContent).toContain("Đã tắt video");
+		expect(document.activeElement?.getAttribute("role")).toBe("group");
+		fireEvent.click(screen.getByRole("button", { name: "Bật lại video" }));
+		expect(document.querySelector("iframe")).not.toBeNull();
+		expect(document.activeElement?.getAttribute("role")).toBe("group");
+	});
+
 	it("keeps the video when the browser only blocks autoplay", () => {
 		renderLesson();
 		connectPlayer();

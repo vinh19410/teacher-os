@@ -598,7 +598,7 @@ export function ShadowingLessonWorkspace({
 	return (
 		<div
 			ref={workspaceRef}
-			{...(videoId
+			{...(hasTimings
 				? {
 						tabIndex: -1,
 						role: "group",
@@ -1013,6 +1013,16 @@ export function ShadowingLessonWorkspace({
 								<span role="status" className="text-foreground text-xs">
 									Trình duyệt chưa cho tự phát. Bấm «Nghe mẫu» lần nữa.
 								</span>
+							) : null}
+							{segment.audioOff && currentTiming ? (
+								<Button
+									type="button"
+									variant="outline"
+									size="xs"
+									onClick={segment.retryAudio}
+								>
+									Thử lại audio của bài
+								</Button>
 							) : null}
 						</div>
 

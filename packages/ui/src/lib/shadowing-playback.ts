@@ -41,7 +41,8 @@ export interface AudioSegmentOptions extends ShadowingTiming {
 	onEnd: () => void;
 	/** Trình duyệt chặn phát: nguồn vẫn tốt, cần một lần bấm nữa. */
 	onBlocked: () => void;
-	onError: () => void;
+	/** `unusable`: file không khớp mốc, thử lại cũng vậy. */
+	onError: (unusable: boolean) => void;
 }
 
 /**
@@ -68,6 +69,9 @@ export function playAudioSegment(
 	let gapTimer: ReturnType<typeof setTimeout> | undefined;
 	let startTimer: ReturnType<typeof setTimeout> | undefined;
 	let unmutedAt = 0;
+	// Người học có thể đổi tốc độ giữa chừng; lượt lặp sau phải giữ tốc độ đó.
+	let passRate = rate;
+	const fail = () => finish(() => onError(false));
 
 	const finish = (callback?: () => void) => {
 		if (done) return;
@@ -85,7 +89,7 @@ export function playAudioSegment(
 
 	const seek = () => {
 		if (element.duration * 1000 < endMs - SHORT_FILE_MS) {
-			finish(onError);
+			finish(() => onError(true));
 			return;
 		}
 		element.currentTime = startMs / 1000;
@@ -94,9 +98,11 @@ export function playAudioSegment(
 	const startPass = () => {
 		seeked = false;
 		element.muted = true;
-		element.playbackRate = rate;
+		// Lần trước tải hỏng thì `play()` không tự tải lại.
+		if (element.error) element.load();
+		element.playbackRate = passRate;
 		clearTimeout(startTimer);
-		startTimer = setTimeout(() => finish(onError), AUDIO_START_LIMIT_MS);
+		startTimer = setTimeout(fail, AUDIO_START_LIMIT_MS);
 		if (element.readyState >= 1) seek();
 		if (done) return;
 		element.play().catch((error: unknown) => {
@@ -104,7 +110,8 @@ export function playAudioSegment(
 			const name = error instanceof Error ? error.name : "";
 			// `pause()` ở lượt trước có thể làm lời hứa cũ bị hủy.
 			if (name === "AbortError") return;
-			finish(name === "NotAllowedError" ? onBlocked : onError);
+			if (name === "NotAllowedError") finish(onBlocked);
+			else fail();
 		});
 	};
 
@@ -112,6 +119,7 @@ export function playAudioSegment(
 		clearTimeout(stopTimer);
 		if (!seeked) return;
 		seeked = false;
+		passRate = element.playbackRate;
 		passesLeft -= 1;
 		if (passesLeft <= 0) {
 			finish(onEnd);
@@ -155,7 +163,7 @@ export function playAudioSegment(
 		["waiting", pauseTimer],
 		["pause", onPaused],
 		["ended", endPass],
-		["error", () => finish(onError)],
+		["error", fail],
 	];
 	for (const [name, handler] of listeners) {
 		element.addEventListener(name, handler);

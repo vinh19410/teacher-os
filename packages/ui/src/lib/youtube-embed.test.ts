@@ -25,6 +25,10 @@ class FakePlayer {
 	startDelayMs = 100;
 	starting: ReturnType<typeof setTimeout> | undefined;
 	private answered = false;
+	/** Trang bị đơ: tin xếp hàng rồi tới một lượt. */
+	heldBack: MessageEvent[] | null = null;
+	/** Lệnh tua bị bỏ qua chừng này lần (đang chạy quảng cáo). */
+	dropsSeeks = 0;
 	readonly window = {
 		postMessage: (raw: string, target: string) => {
 			expect(target).toBe(YOUTUBE_EMBED_ORIGIN);
@@ -42,14 +46,20 @@ class FakePlayer {
 	}
 
 	send(event: string, info?: unknown, over: Partial<MessageEventInit> = {}) {
-		window.dispatchEvent(
-			new MessageEvent("message", {
-				origin: YOUTUBE_EMBED_ORIGIN,
-				source: this.window as unknown as Window,
-				data: JSON.stringify({ event, info }),
-				...over,
-			}),
-		);
+		const message = new MessageEvent("message", {
+			origin: YOUTUBE_EMBED_ORIGIN,
+			source: this.window as unknown as Window,
+			data: JSON.stringify({ event, info }),
+			...over,
+		});
+		if (this.heldBack) this.heldBack.push(message);
+		else window.dispatchEvent(message);
+	}
+
+	flush() {
+		const late = this.heldBack ?? [];
+		this.heldBack = null;
+		for (const message of late) window.dispatchEvent(message);
 	}
 
 	deliver() {
@@ -81,6 +91,10 @@ class FakePlayer {
 			return;
 		}
 		if (message.func === "seekTo") {
+			if (this.dropsSeeks > 0) {
+				this.dropsSeeks -= 1;
+				return;
+			}
 			this.positionMs = Number(message.args?.[0]) * 1000;
 		}
 		if (message.func === "setPlaybackRate") {
@@ -290,6 +304,41 @@ describe("youtube embed controller", () => {
 		player.send("onError", 150);
 		expect(phase()).toBe("failed");
 		expect(onFail).toHaveBeenCalledWith(false);
+	});
+
+	test.each([1, 1.25])(
+		"still stops at the end when the page froze mid-sentence at %s×",
+		async (rate) => {
+			embed.playSegment({ startMs: 10_000, endMs: 16_000, rate });
+			await vi.advanceTimersByTimeAsync(1_500);
+			player.heldBack = [];
+			await vi.advanceTimersByTimeAsync(2_200);
+			player.flush();
+			await vi.advanceTimersByTimeAsync(6_000);
+			expect(player.stoppedAt).toHaveLength(1);
+			expectStopNear(player.stoppedAt[0], 16_000);
+		},
+	);
+
+	test("leads a tapped video back to the sentence when it starts elsewhere", async () => {
+		player.autoplayAllowed = false;
+		player.dropsSeeks = 2;
+		embed.playSegment({ startMs: 30_000, endMs: 31_000 });
+		await vi.advanceTimersByTimeAsync(4_000);
+		expect(phase()).toBe("blocked");
+		player.nativePlay();
+		expect(phase()).toBe("waiting");
+		await vi.advanceTimersByTimeAsync(5_000);
+		expectStopNear(player.stoppedAt[0], 31_000);
+		expect(phase()).toBe("idle");
+	});
+
+	test("knows no position once the video has failed", async () => {
+		embed.playSegment({ startMs: 0, endMs: 9_000 });
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(embed.currentMs()).not.toBeNull();
+		player.send("onError", 100);
+		expect(embed.currentMs()).toBeNull();
 	});
 
 	test("still switches source when a start that looked blocked ends in an error", async () => {

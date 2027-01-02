@@ -93,7 +93,7 @@ interface ActiveSegment {
 	previousMs: number | null;
 	sawTransition: boolean;
 	requestedAt: number;
-	reseeked: boolean;
+	seekedAt: number;
 }
 
 export function buildYoutubeEmbedUrl(
@@ -245,8 +245,8 @@ export function createYoutubeEmbed({
 		segment.step = "seeking";
 		segment.previousMs = estimateMs();
 		segment.sawTransition = false;
-		segment.reseeked = false;
 		segment.requestedAt = Date.now();
+		segment.seekedAt = segment.requestedAt;
 		command("setPlaybackRate", segment.rate);
 		command("seekTo", segment.startMs / 1000, true);
 		command("playVideo");
@@ -319,11 +319,8 @@ export function createYoutubeEmbed({
 				ms < segment.startMs - SEEK_BEFORE_MS ||
 				ms > segment.startMs + SEEK_AFTER_MS
 			) {
-				if (
-					!segment.reseeked &&
-					Date.now() - segment.requestedAt > RESEEK_AFTER_MS
-				) {
-					segment.reseeked = true;
+				if (Date.now() - segment.seekedAt > RESEEK_AFTER_MS) {
+					segment.seekedAt = Date.now();
 					command("seekTo", segment.startMs / 1000, true);
 				}
 				return;
@@ -332,7 +329,13 @@ export function createYoutubeEmbed({
 			segment.step = "playing";
 			clearWait();
 			setStatus("playing");
-		} else if (expected !== null && Math.abs(ms - expected) > SCRUB_MS) {
+		} else if (
+			expected !== null &&
+			Math.abs(ms - expected) > SCRUB_MS * Math.max(1, rate) &&
+			(ms > segment.endMs || ms < segment.startMs - SEEK_BEFORE_MS)
+		) {
+			// Kéo hẳn ra ngoài câu là nghe tự do. Còn trong câu thì vẫn phải dừng ở
+			// cuối: trang bị đơ cũng làm tin vị trí tới muộn, trông y như kéo lùi.
 			clearTimeout(stopTimer);
 			segment = null;
 			return;
@@ -373,7 +376,15 @@ export function createYoutubeEmbed({
 			}
 			settling = false;
 			onPlay?.();
-			if (segment?.step === "seeking") return;
+			if (segment?.step === "seeking") {
+				// Người học vừa chạm vào video bị chặn: lại chờ nó tới đúng đoạn.
+				if (status.phase === "blocked") {
+					segment.requestedAt = Date.now();
+					setStatus("waiting");
+					startWait();
+				}
+				return;
+			}
 			clearWait();
 			setStatus("playing");
 			// Mẫu kế tiếp có thể tới sau mốc cuối, nên hẹn giờ dừng ngay từ vị trí đã biết.
@@ -488,7 +499,7 @@ export function createYoutubeEmbed({
 				previousMs: null,
 				sawTransition: false,
 				requestedAt: Date.now(),
-				reseeked: false,
+				seekedAt: Date.now(),
 			};
 			setStatus("waiting");
 			if (ready) beginPass();
@@ -515,7 +526,7 @@ export function createYoutubeEmbed({
 		allowNativePlay: () => {
 			settling = false;
 		},
-		currentMs: estimateMs,
+		currentMs: () => (failed || destroyed ? null : estimateMs()),
 		destroy: () => {
 			if (destroyed) return;
 			destroyed = true;

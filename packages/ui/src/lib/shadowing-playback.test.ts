@@ -136,6 +136,16 @@ describe("playAudioSegment", () => {
 		expect(callbacks.onEnd).toHaveBeenCalledTimes(1);
 	});
 
+	test("keeps a speed chosen during the first repeat", async () => {
+		play({ loops: 2 });
+		await vi.advanceTimersByTimeAsync(600);
+		audio.playbackRate = 0.75;
+		audio.dispatchEvent(new Event("ratechange"));
+		await vi.advanceTimersByTimeAsync(4_000);
+		expect(audio.stoppedAt).toHaveLength(2);
+		expect(audio.playbackRate).toBe(0.75);
+	});
+
 	test("says nothing more once cancelled", async () => {
 		const cancel = play();
 		await vi.advanceTimersByTimeAsync(600);
@@ -182,13 +192,14 @@ describe("playAudioSegment", () => {
 		audio.stalled = true;
 		play();
 		await vi.advanceTimersByTimeAsync(10_100);
-		expect(callbacks.onError).toHaveBeenCalledTimes(1);
+		expect(callbacks.onError).toHaveBeenLastCalledWith(false);
 
 		audio = new FakeAudio();
 		audio.duration = 3.5;
 		play();
 		await vi.advanceTimersByTimeAsync(300);
 		expect(callbacks.onError).toHaveBeenCalledTimes(2);
+		expect(callbacks.onError).toHaveBeenLastCalledWith(true);
 		expect(audio.heardFrom).toHaveLength(0);
 	});
 });

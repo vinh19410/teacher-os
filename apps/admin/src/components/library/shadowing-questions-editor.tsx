@@ -80,6 +80,7 @@ function SecondsField({
 	valueMs,
 	onChange,
 	onCapture,
+	captureDisabled = false,
 }: {
 	id: string;
 	label: string;
@@ -87,6 +88,7 @@ function SecondsField({
 	onChange: (valueMs: number | undefined) => void;
 	/** Có khi video đang mở để lấy mốc. */
 	onCapture?: () => void;
+	captureDisabled?: boolean;
 }) {
 	const shown =
 		valueMs === undefined || Number.isNaN(valueMs)
@@ -124,6 +126,7 @@ function SecondsField({
 					size="sm"
 					variant="secondary"
 					aria-label={`Lấy mốc hiện tại làm ${label.toLowerCase()}`}
+					disabled={captureDisabled}
 					onClick={onCapture}
 				>
 					<Timer aria-hidden="true" className="size-4" />
@@ -164,6 +167,8 @@ export function ShadowingQuestionsEditor({
 }) {
 	const linkId = useId();
 	const playerRef = useRef<YoutubeEmbedController | null>(null);
+	const [videoFailed, setVideoFailed] = useState(false);
+	const [videoAttempt, setVideoAttempt] = useState(0);
 	const videoId = parseYoutubeId(youtubeLink);
 	const atMax = questions.length >= QUESTION_MAX_COUNT;
 	const canRemove = questions.length > 1;
@@ -216,9 +221,8 @@ export function ShadowingQuestionsEditor({
 	}
 
 	function captureMark(index: number, mark: "startMs" | "endMs") {
-		if (!playerRef.current) return;
-		// Chưa phát lần nào thì video đang đứng ở đầu.
-		const now = playerRef.current.currentMs() ?? 0;
+		const now = playerRef.current?.currentMs() ?? null;
+		if (now === null) return;
 		updateRow(index, { [mark]: Math.max(0, Math.round(now)) });
 	}
 
@@ -270,9 +274,11 @@ export function ShadowingQuestionsEditor({
 			{/* Ngang hàng với danh sách câu để video còn dính lại khi cuộn xuống. */}
 			{onYoutubeLinkChange && videoId ? (
 				<ShadowingVideoPreview
-					key={videoId}
+					key={`${videoId}-${videoAttempt}`}
 					videoId={videoId}
 					controllerRef={playerRef}
+					onFailedChange={setVideoFailed}
+					onRetry={() => setVideoAttempt((attempt) => attempt + 1)}
 				/>
 			) : null}
 
@@ -389,6 +395,7 @@ export function ShadowingQuestionsEditor({
 													? () => captureMark(index, "startMs")
 													: undefined
 											}
+											captureDisabled={videoFailed}
 										/>
 										<SecondsField
 											id={`shadowing-end-${index}`}
@@ -398,6 +405,7 @@ export function ShadowingQuestionsEditor({
 											onCapture={
 												videoId ? () => captureMark(index, "endMs") : undefined
 											}
+											captureDisabled={videoFailed}
 										/>
 										{videoId ? (
 											<Button
@@ -405,7 +413,7 @@ export function ShadowingQuestionsEditor({
 												size="sm"
 												variant="secondary"
 												aria-label={`Nghe thử đoạn câu ${num}`}
-												disabled={!timing}
+												disabled={!timing || videoFailed}
 												onClick={() =>
 													timing && playerRef.current?.playSegment(timing)
 												}

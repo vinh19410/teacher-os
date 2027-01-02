@@ -296,5 +296,20 @@ describe("ShadowingQuestionsEditor", () => {
 				return message.func === "seekTo" && message.args[0] === 2.225;
 			}),
 		).toBe(true);
+
+		// Video hỏng thì không lấy được mốc nào, và mốc đang có phải còn nguyên.
+		fromPlayer("onError", 150);
+		const capture = button("Lấy mốc hiện tại làm mốc bắt đầu câu 1");
+		expect(capture?.disabled).toBe(true);
+		expect(button("Nghe thử đoạn câu 1")?.disabled).toBe(true);
+		expect(latest[0]).toMatchObject({ startMs: 2_225, endMs: 4_780 });
+		const retry = [...host.querySelectorAll("button")].find(
+			(item) => item.textContent === "Thử lại video",
+		);
+		act(() => retry?.click());
+		expect(capture?.disabled).toBe(false);
+		// Trình nhúng mới chưa báo vị trí nào.
+		act(() => capture?.click());
+		expect(latest[0]?.startMs).toBe(2_225);
 	});
 });
