@@ -1533,6 +1533,37 @@ describe("ClassLessonList with the second stage locked", () => {
 		).toBe("/tuition");
 	});
 
+	test("holds the tuition notice back until the session before the midterm is over", () => {
+		const before = lesson({ id: "l-before", date: "2026-11-19" });
+		renderList([before, ...lessons]);
+		expect(screen.getByTestId("milestone-locked-notice")).toBeTruthy();
+		cleanup();
+
+		// Cùng ngày hôm nay nhưng 19:00 mới học.
+		renderList([
+			{ ...before, date: TODAY },
+			...lessons.map((l) =>
+				l.id === "l-mid" ? { ...l, date: "2026-11-24" } : l,
+			),
+		]);
+		expect(screen.queryByTestId("milestone-locked-notice")).toBeNull();
+		expect(screen.getByText("Đang khóa")).toBeTruthy();
+	});
+
+	test("a class paused before that session shows no tuition notice", () => {
+		const before = lesson({ id: "l-before", date: "2026-11-19" });
+		render(
+			<ClassLessonList
+				classId="c1"
+				lessons={[before, ...lessons]}
+				todayISO={TODAY}
+				now={NOW}
+				isPaused
+			/>,
+		);
+		expect(screen.queryByTestId("milestone-locked-notice")).toBeNull();
+	});
+
 	test("says why the opened session is empty instead of promising materials", () => {
 		renderList(lessons);
 		fireEvent.click(screen.getByRole("button", { name: /Writing Task 1/ }));

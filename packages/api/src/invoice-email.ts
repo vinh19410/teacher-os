@@ -4,6 +4,10 @@ import {
 	hasControlChars,
 	sanitizeSingleLine,
 } from "./email-html";
+import {
+	installmentInvoiceType,
+	type TuitionInstallment,
+} from "./tuition-milestone";
 import { formatViDateDisplay, formatViWeekdayDate } from "./vietnam-date";
 
 const DEFAULT_BRAND_NAME = "Cô Mỹ Dạy Tiếng Anh";
@@ -22,6 +26,17 @@ export interface InvoiceEmailPaymentInfo {
 	qrUrl?: string | null;
 }
 
+/** Các buổi mà một lần đóng học phí chi trả, theo số buổi và lịch của lớp. */
+export interface TuitionCoverage {
+	fromSession: number;
+	fromDate: string;
+	/**
+	 * Buổi thi giữa kỳ, là buổi cuối của lần 1. null = đến hết khóa: buổi bù làm
+	 * số buổi cuối thay đổi nên không ghi con số.
+	 */
+	midterm: { session: number; date: string } | null;
+}
+
 export interface InvoiceEmailInput {
 	variant: InvoiceEmailVariant;
 	invoiceId: string;
@@ -33,6 +48,10 @@ export interface InvoiceEmailInput {
 	vnToday?: string;
 	studentName?: string;
 	className?: string;
+	/** Học phí lần mấy; bỏ trống với hóa đơn tự nhập số tiền. */
+	installment?: TuitionInstallment | null;
+	/** Chỉ hiện khi có `installment`; null = chưa xác định được các buổi. */
+	coverage?: TuitionCoverage | null;
 	note?: string;
 	orgName?: string;
 	brandName?: string;
@@ -125,6 +144,33 @@ function renderKeyValueRows(
 		.join("");
 }
 
+function installmentRows(
+	installment: TuitionInstallment,
+	coverage: TuitionCoverage | null | undefined,
+): Array<{ label: string; value: string }> {
+	const rows = [
+		{ label: "Nội dung thu", value: installmentInvoiceType(installment) },
+	];
+	if (!coverage) return rows;
+	const { fromSession, midterm } = coverage;
+	const fromDate = formatViDateDisplay(coverage.fromDate);
+	rows.push(
+		{
+			label: "Buổi học",
+			value: midterm
+				? `Buổi ${fromSession} đến buổi ${midterm.session} (thi giữa kỳ)`
+				: `Buổi ${fromSession} đến hết khóa`,
+		},
+		{
+			label: "Lịch học dự kiến",
+			value: midterm
+				? `${fromDate} – ${formatViDateDisplay(midterm.date)}`
+				: `Từ ${fromDate}`,
+		},
+	);
+	return rows;
+}
+
 export function renderInvoiceEmail(
 	input: InvoiceEmailInput,
 ): RenderedInvoiceEmail {
@@ -213,17 +259,23 @@ export function renderInvoiceEmail(
 			? "Nhắc thanh toán học phí"
 			: "Thông báo hóa đơn học phí";
 	const greeting = studentName ? `Chào ${studentName},` : "Chào bạn,";
+	const feeName = input.installment
+		? `học phí lần ${input.installment}`
+		: "học phí";
 	const intro = isOverdue
-		? `Hóa đơn học phí ${cleanCode}${className ? ` cho lớp ${className}` : ""} đã qua hạn thanh toán. Vui lòng kiểm tra thông tin bên dưới và hoàn tất thanh toán sớm.`
+		? `Hóa đơn ${feeName} ${cleanCode}${className ? ` cho lớp ${className}` : ""} đã qua hạn thanh toán. Vui lòng kiểm tra thông tin bên dưới và hoàn tất thanh toán sớm.`
 		: isReminder
-			? `Đây là lời nhắc thanh toán cho hóa đơn học phí ${cleanCode}${className ? ` của lớp ${className}` : ""}. Vui lòng kiểm tra số tiền và hạn thanh toán bên dưới.`
-			: `Hóa đơn học phí ${cleanCode}${className ? ` cho lớp ${className}` : ""} vừa được tạo. Dưới đây là chi tiết hóa đơn và hướng dẫn thanh toán.`;
+			? `Đây là lời nhắc thanh toán cho hóa đơn ${feeName} ${cleanCode}${className ? ` của lớp ${className}` : ""}. Vui lòng kiểm tra số tiền và hạn thanh toán bên dưới.`
+			: `Hóa đơn ${feeName} ${cleanCode}${className ? ` cho lớp ${className}` : ""} vừa được tạo. Dưới đây là chi tiết hóa đơn và hướng dẫn thanh toán.`;
 
 	const detailRows: Array<{ label: string; value: string; mono?: boolean }> = [
 		{ label: "Mã hóa đơn", value: cleanCode, mono: true },
 	];
 	if (studentName) detailRows.push({ label: "Học viên", value: studentName });
 	if (className) detailRows.push({ label: "Lớp học", value: className });
+	if (input.installment) {
+		detailRows.push(...installmentRows(input.installment, input.coverage));
+	}
 	if (hasPartialPayment) {
 		detailRows.push({
 			label: "Tổng hóa đơn",

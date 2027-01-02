@@ -3,10 +3,12 @@ import type {
 	StudentClassLesson,
 	StudentNextSession,
 } from "@teacher-os/api/contracts";
+import type { TuitionCoverage } from "@teacher-os/api/invoice-email";
 import {
 	isTuitionMilestoneLocked,
 	MILESTONE_LOCKED_CODE,
 	MILESTONE_LOCKED_MESSAGE,
+	type TuitionInstallment,
 } from "@teacher-os/api/tuition-milestone";
 import { classTable } from "@teacher-os/db/schema/class";
 import { enrollment } from "@teacher-os/db/schema/enrollment";
@@ -83,6 +85,59 @@ export function findFirstMidtermDate(
 		if (first === null || date < first) first = date;
 	}
 	return first;
+}
+
+/**
+ * Các buổi mà một lần đóng học phí chi trả, chia ở đúng buổi giữa kỳ mà khóa
+ * chặng 2 dùng. null = lịch lớp chưa cho biết buổi nào.
+ */
+export function findInstallmentCoverage(
+	curriculum: ClassCurriculumSummary,
+	installment: TuitionInstallment,
+): TuitionCoverage | null {
+	const midtermDate = findFirstMidtermDate(curriculum);
+	if (midtermDate === null) return null;
+	const dates = [...curriculum.byDate.keys()].sort();
+	const midtermIndex = dates.indexOf(midtermDate);
+	const fromIndex = installment === 1 ? 0 : midtermIndex + 1;
+	const fromDate = dates[fromIndex];
+	if (!fromDate) return null;
+	return {
+		fromSession: fromIndex + 1,
+		fromDate,
+		midterm:
+			installment === 1
+				? { session: midtermIndex + 1, date: midtermDate }
+				: null,
+	};
+}
+
+/**
+ * Các buổi của từng lần đóng để ghi vào email hóa đơn. Mỗi lớp chỉ tải giáo
+ * trình một lần; lỗi thì email thiếu dòng này chứ không bị chặn.
+ */
+export function createInstallmentCoverageLoader(db: Db, orgId: string) {
+	const curricula = new Map<string, Promise<ClassCurriculumSummary | null>>();
+	return async (
+		classId: string,
+		installment: TuitionInstallment,
+	): Promise<TuitionCoverage | null> => {
+		let loading = curricula.get(classId);
+		if (!loading) {
+			loading = loadClassCurriculumSummary(db, orgId, classId).catch(
+				(error) => {
+					console.error(
+						"[invoices] failed to load the sessions a payment covers:",
+						error instanceof Error ? error.message : String(error),
+					);
+					return null;
+				},
+			);
+			curricula.set(classId, loading);
+		}
+		const curriculum = await loading;
+		return curriculum && findInstallmentCoverage(curriculum, installment);
+	};
 }
 
 /**
