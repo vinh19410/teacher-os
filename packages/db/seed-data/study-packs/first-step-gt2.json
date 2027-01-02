@@ -137,6 +137,7 @@
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-do-you-speak-english.mp3",
+			"youtubeId": "rxUm-2x-2dM",
 			"transcript": "Excuse me. Sorry. Do you speak English? No, I don't. Sorry. My car's broken down and I wondered if you could tell me where to find a garage. You know, that's wasted on me. I don't understand what you're saying. You don't speak any English at all? Not a word. No. It's one of those things where I wish I paid more attention to school. Excuse me? Do you speak any English? English? No. What's the problem? I don't know. I can't understand that. My car's broken down and I need to find a garage. No, I'm sorry, I didn't understand that at all. All right. Well, thanks.\n\nIf you go down that way, about half a mile, there's a village. There might be somebody there that speaks English. Sorry about that. Hey, you never know. Next time you're over, maybe we'll have learned a bit of English for you. I can speak English. So can I.",
 			"questions": [
 				{
@@ -145,7 +146,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Xin lỗi, làm phiền chút. Bạn có nói tiếng Anh không?"
+					"translation": "Xin lỗi, làm phiền chút. Bạn có nói tiếng Anh không?",
+					"startMs": 7476,
+					"endMs": 10780
 				},
 				{
 					"stem": "No, I don't. Sorry.",
@@ -153,7 +156,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Không, tôi không nói. Xin lỗi nhé."
+					"translation": "Không, tôi không nói. Xin lỗi nhé.",
+					"startMs": 10784,
+					"endMs": 11916
 				},
 				{
 					"stem": "My car's broken down and I wondered if you could tell me where to find a garage.",
@@ -161,7 +166,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Xe tôi bị hỏng, không biết bạn có thể chỉ tôi chỗ nào có gara sửa xe không."
+					"translation": "Xe tôi bị hỏng, không biết bạn có thể chỉ tôi chỗ nào có gara sửa xe không.",
+					"startMs": 13390,
+					"endMs": 17804
 				},
 				{
 					"stem": "You know, that's wasted on me.",
@@ -169,7 +176,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Bạn biết đấy, nói vậy với tôi cũng vô ích thôi."
+					"translation": "Bạn biết đấy, nói vậy với tôi cũng vô ích thôi.",
+					"startMs": 18369,
+					"endMs": 20160
 				},
 				{
 					"stem": "I don't understand what you're saying.",
@@ -177,7 +186,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tôi không hiểu bạn đang nói gì."
+					"translation": "Tôi không hiểu bạn đang nói gì.",
+					"startMs": 20160,
+					"endMs": 21568
 				},
 				{
 					"stem": "You don't speak any English at all?",
@@ -185,7 +196,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Bạn hoàn toàn không nói được chút tiếng Anh nào sao?"
+					"translation": "Bạn hoàn toàn không nói được chút tiếng Anh nào sao?",
+					"startMs": 21568,
+					"endMs": 23104
 				},
 				{
 					"stem": "Not a word. No.",
@@ -193,7 +206,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Một chữ cũng không. Không."
+					"translation": "Một chữ cũng không. Không.",
+					"startMs": 23104,
+					"endMs": 24300
 				},
 				{
 					"stem": "It's one of those things where I wish I paid more attention to school.",
@@ -201,7 +216,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đó là một trong những chuyện khiến tôi ước hồi đi học mình chú ý hơn."
+					"translation": "Đó là một trong những chuyện khiến tôi ước hồi đi học mình chú ý hơn.",
+					"startMs": 24592,
+					"endMs": 27160
 				},
 				{
 					"stem": "Excuse me? Do you speak any English?",
@@ -209,7 +226,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Xin lỗi? Bạn có nói được tiếng Anh không?"
+					"translation": "Xin lỗi? Bạn có nói được tiếng Anh không?",
+					"startMs": 27360,
+					"endMs": 30284
 				},
 				{
 					"stem": "English? No.",
@@ -217,7 +236,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tiếng Anh à? Không."
+					"translation": "Tiếng Anh à? Không.",
+					"startMs": 30830,
+					"endMs": 32050
 				},
 				{
 					"stem": "What's the problem?",
@@ -225,7 +246,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Có chuyện gì vậy?"
+					"translation": "Có chuyện gì vậy?",
+					"startMs": 32150,
+					"endMs": 33472
 				},
 				{
 					"stem": "I don't know. I can't understand that.",
@@ -233,7 +256,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tôi không biết. Tôi không hiểu câu đó."
+					"translation": "Tôi không biết. Tôi không hiểu câu đó.",
+					"startMs": 33472,
+					"endMs": 35680
 				},
 				{
 					"stem": "My car's broken down and I need to find a garage.",
@@ -241,7 +266,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Xe tôi bị hỏng và tôi cần tìm một gara."
+					"translation": "Xe tôi bị hỏng và tôi cần tìm một gara.",
+					"startMs": 35680,
+					"endMs": 38860
 				},
 				{
 					"stem": "No, I'm sorry, I didn't understand that at all.",
@@ -249,7 +276,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Không, xin lỗi, tôi chẳng hiểu gì cả."
+					"translation": "Không, xin lỗi, tôi chẳng hiểu gì cả.",
+					"startMs": 41364,
+					"endMs": 44420
 				},
 				{
 					"stem": "All right. Well, thanks.",
@@ -257,7 +286,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Được rồi. Dù sao cũng cảm ơn."
+					"translation": "Được rồi. Dù sao cũng cảm ơn.",
+					"startMs": 45780,
+					"endMs": 47600
 				},
 				{
 					"stem": "If you go down that way, about half a mile, there's a village.",
@@ -265,7 +296,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nếu bạn đi theo hướng đó khoảng nửa dặm, có một ngôi làng."
+					"translation": "Nếu bạn đi theo hướng đó khoảng nửa dặm, có một ngôi làng.",
+					"startMs": 48500,
+					"endMs": 51200
 				},
 				{
 					"stem": "There might be somebody there that speaks English.",
@@ -273,7 +306,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Ở đó có thể có người nói tiếng Anh."
+					"translation": "Ở đó có thể có người nói tiếng Anh.",
+					"startMs": 51200,
+					"endMs": 52944
 				},
 				{
 					"stem": "Sorry about that.",
@@ -281,7 +316,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Rất tiếc về chuyện đó."
+					"translation": "Rất tiếc về chuyện đó.",
+					"startMs": 65904,
+					"endMs": 67308
 				},
 				{
 					"stem": "Hey, you never know.",
@@ -289,7 +326,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Này, biết đâu được."
+					"translation": "Này, biết đâu được.",
+					"startMs": 67380,
+					"endMs": 68096
 				},
 				{
 					"stem": "Next time you're over, maybe we'll have learned a bit of English for you.",
@@ -297,7 +336,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Lần tới bạn ghé, có khi chúng tôi đã học được chút tiếng Anh vì bạn rồi."
+					"translation": "Lần tới bạn ghé, có khi chúng tôi đã học được chút tiếng Anh vì bạn rồi.",
+					"startMs": 68096,
+					"endMs": 71140
 				},
 				{
 					"stem": "I can speak English.",
@@ -305,7 +346,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tôi nói được tiếng Anh mà."
+					"translation": "Tôi nói được tiếng Anh mà.",
+					"startMs": 76100,
+					"endMs": 79520
 				},
 				{
 					"stem": "So can I.",
@@ -313,7 +356,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tôi cũng vậy."
+					"translation": "Tôi cũng vậy.",
+					"startMs": 79730,
+					"endMs": 81179
 				}
 			],
 			"optionBank": [],
@@ -450,6 +495,7 @@
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-a-conversation-about-a-rainy-day.mp3",
+			"youtubeId": "GBq79hLCqCw",
 			"transcript": "It’s pouring outside What a terrible day Sure is, I guess we will have to cancel our plans to go to the beach I can’t stand the rain What a bummer Well, let’s make the best of it What do you have in mind Do you have any ideas Let’s go shopping There’s a big clearance sale at the mall Shopping, that doesn’t sound fun Don’t you have any better ideas Let’s go to the supermarket and get some stuff to make pizza That sounds pretty fun I think I’m going to take a nap first This miserable weather is making me sleepy That was a great nap I feel so refreshed Me too\n\nUnbelievable, it’s still raining outside Well, the forecast did call for rain all day Why don’t we order a pizza, watch a movie and just have a lazy day at home That sounds like a perfect plan What do you like on your pizza",
 			"questions": [
 				{
@@ -458,7 +504,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Bên ngoài đang mưa như trút nước. Thật là một ngày tệ hại."
+					"translation": "Bên ngoài đang mưa như trút nước. Thật là một ngày tệ hại.",
+					"startMs": 5204,
+					"endMs": 9580
 				},
 				{
 					"stem": "Sure is, I guess we will have to cancel our plans to go to the beach.",
@@ -466,7 +514,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đúng vậy, chắc chúng ta phải hủy kế hoạch đi biển thôi."
+					"translation": "Đúng vậy, chắc chúng ta phải hủy kế hoạch đi biển thôi.",
+					"startMs": 11380,
+					"endMs": 16940
 				},
 				{
 					"stem": "I can't stand the rain. What a bummer.",
@@ -474,7 +524,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tôi không chịu nổi trời mưa. Tiếc quá đi."
+					"translation": "Tôi không chịu nổi trời mưa. Tiếc quá đi.",
+					"startMs": 17236,
+					"endMs": 20920
 				},
 				{
 					"stem": "Well, let's make the best of it.",
@@ -482,7 +534,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Thôi, hãy tận dụng ngày hôm nay hết mức có thể nhé."
+					"translation": "Thôi, hãy tận dụng ngày hôm nay hết mức có thể nhé.",
+					"startMs": 22132,
+					"endMs": 24380
 				},
 				{
 					"stem": "What do you have in mind? Do you have any ideas?",
@@ -490,7 +544,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Bạn đang nghĩ đến gì vậy? Có ý tưởng nào không?"
+					"translation": "Bạn đang nghĩ đến gì vậy? Có ý tưởng nào không?",
+					"startMs": 25972,
+					"endMs": 30636
 				},
 				{
 					"stem": "Let's go shopping. There's a big clearance sale at the mall.",
@@ -498,7 +554,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Mình đi mua sắm đi. Ở trung tâm thương mại đang có đợt xả hàng lớn đấy."
+					"translation": "Mình đi mua sắm đi. Ở trung tâm thương mại đang có đợt xả hàng lớn đấy.",
+					"startMs": 30932,
+					"endMs": 36000
 				},
 				{
 					"stem": "Shopping? That doesn't sound fun.",
@@ -506,7 +564,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đi mua sắm á? Nghe chẳng vui chút nào."
+					"translation": "Đi mua sắm á? Nghe chẳng vui chút nào.",
+					"startMs": 36700,
+					"endMs": 40364
 				},
 				{
 					"stem": "Don't you have any better ideas?",
@@ -514,7 +574,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Bạn không có ý nào hay hơn à?"
+					"translation": "Bạn không có ý nào hay hơn à?",
+					"startMs": 40852,
+					"endMs": 43212
 				},
 				{
 					"stem": "Let's go to the supermarket and get some stuff to make pizza.",
@@ -522,7 +584,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Mình ra siêu thị mua đồ về tự làm pizza đi."
+					"translation": "Mình ra siêu thị mua đồ về tự làm pizza đi.",
+					"startMs": 44628,
+					"endMs": 48620
 				},
 				{
 					"stem": "That sounds pretty fun.",
@@ -530,7 +594,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nghe cũng khá thú vị đấy."
+					"translation": "Nghe cũng khá thú vị đấy.",
+					"startMs": 48788,
+					"endMs": 50444
 				},
 				{
 					"stem": "I think I'm going to take a nap first.",
@@ -538,7 +604,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chắc tôi đi chợp mắt một lát trước đã."
+					"translation": "Chắc tôi đi chợp mắt một lát trước đã.",
+					"startMs": 51348,
+					"endMs": 54028
 				},
 				{
 					"stem": "This miserable weather is making me sleepy.",
@@ -546,7 +614,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Thời tiết ảm đạm này làm tôi buồn ngủ quá."
+					"translation": "Thời tiết ảm đạm này làm tôi buồn ngủ quá.",
+					"startMs": 54196,
+					"endMs": 57388
 				},
 				{
 					"stem": "That was a great nap. I feel so refreshed.",
@@ -554,7 +624,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Giấc ngủ ngắn vừa rồi thật tuyệt. Tôi thấy tỉnh táo hẳn."
+					"translation": "Giấc ngủ ngắn vừa rồi thật tuyệt. Tôi thấy tỉnh táo hẳn.",
+					"startMs": 63956,
+					"endMs": 68364
 				},
 				{
 					"stem": "Me too.",
@@ -562,7 +634,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tôi cũng vậy."
+					"translation": "Tôi cũng vậy.",
+					"startMs": 68948,
+					"endMs": 70028
 				},
 				{
 					"stem": "Unbelievable, it's still raining outside.",
@@ -570,7 +644,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Thật không thể tin nổi, bên ngoài trời vẫn đang mưa."
+					"translation": "Thật không thể tin nổi, bên ngoài trời vẫn đang mưa.",
+					"startMs": 71412,
+					"endMs": 76076
 				},
 				{
 					"stem": "Well, the forecast did call for rain all day.",
@@ -578,7 +654,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "À, dự báo thời tiết có nói là sẽ mưa cả ngày mà."
+					"translation": "À, dự báo thời tiết có nói là sẽ mưa cả ngày mà.",
+					"startMs": 76372,
+					"endMs": 80620
 				},
 				{
 					"stem": "Why don't we order a pizza, watch a movie and just have a lazy day at home?",
@@ -586,7 +664,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Sao chúng ta không đặt pizza, xem phim và tận hưởng một ngày lười biếng ở nhà nhỉ?"
+					"translation": "Sao chúng ta không đặt pizza, xem phim và tận hưởng một ngày lười biếng ở nhà nhỉ?",
+					"startMs": 80788,
+					"endMs": 86060
 				},
 				{
 					"stem": "That sounds like a perfect plan.",
@@ -594,7 +674,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nghe giống một kế hoạch hoàn hảo đấy."
+					"translation": "Nghe giống một kế hoạch hoàn hảo đấy.",
+					"startMs": 86388,
+					"endMs": 89040
 				},
 				{
 					"stem": "What do you like on your pizza?",
@@ -602,7 +684,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Bạn thích nhân gì trên bánh pizza?"
+					"translation": "Bạn thích nhân gì trên bánh pizza?",
+					"startMs": 89556,
+					"endMs": 91404
 				}
 			],
 			"optionBank": [],
@@ -739,6 +823,7 @@
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-talking-about-your-job.mp3",
+			"youtubeId": "SSAWEDhszA8",
 			"transcript": "Hey, Mike, long time no see How's the 9-to-5 treating you Hey, Emily It's been hectic but good You know how it is How are you How's work at Blue Corp Oh, you know, it's the usual grind I work as a project manager there, so it's all about keeping the ship afloat Lots of deadlines to meet Project manager, huh That sounds like a tough gig How do you handle all the stress Well, you've gotta roll with the punches, Mike I'm lucky to have a supportive team They say, \"Teamwork makes the dream work\" True that Speaking of your team, how are your co-workers Any interesting characters Definitely\n\nWe've got Steve, the office clown He's always cracking jokes, lightening the mood Then there's Lisa, our data whiz She's a real brainiac Sounds like a diverse bunch And what about your boss My boss, Mr Johnson, is a bit of a tough nut to crack But he's fair, and he knows the ropes You know what they say, \"When the cat's away, the mice will play\" Yeah, bosses can be a handful sometimes I recently got a new boss too He's pretty laid-back, which is a nice change of pace Lucky you A laid-back boss is a rare gem What about your job, Mike What do you do at RollTech I'm a software engineer\n\nI spend most of my day coding and debugging It can be challenging, but I enjoy solving problems Software engineer That's some serious brainpower stuff You must have a knack for it Well, I've always been into computers It's a passion turned profession That's the best way to do it Speaking of RollTech, what's the company culture like there It's pretty laid-back We have flexible hours, and they encourage creativity We're like a big family, you know It's not just about work; we have a lot of fun too That sounds amazing\n\nAt Blue Corp, we're more traditional, but we're trying to adapt to the changing times It's a work in progress Change is good, Emily You guys will get there Any exciting projects you're working on currently We're actually revamping our website, giving it a fresh look and improved functionality It's challenging but exciting We want to stay competitive; you know That's ambitious Website revamps can be a beast But like they say, \"No pain, no gain\" Exactly So, what's on your plate at RollTech Any cool projects I'm part of a team developing a new app for streamlining project management\n\nIt's a game-changer, Emily We're aiming high with this one Sounds like you're in the thick of innovation Keep me posted on that app; I'd love to check it out Absolutely, Emily And hey, if you ever need some tech wizardry for your website project, you know who to call Thanks, Mike I might just take you up on that offer I hate to cut this short, but I've got a meeting in half an hour No problem, Emily It was great catching up with you Let's do this again soon Definitely, Mike Take care and give my regards to the folks at RollTech Will do, Emily Best of luck with the website revamp\n\nKeep rocking it at Blue Corp",
 			"questions": [
 				{
@@ -747,7 +832,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Này Mike, lâu rồi không gặp! Công việc văn phòng dạo này thế nào?"
+					"translation": "Này Mike, lâu rồi không gặp! Công việc văn phòng dạo này thế nào?",
+					"startMs": 11380,
+					"endMs": 19100
 				},
 				{
 					"stem": "Hey, Emily! It's been hectic but good. You know how it is. How are you?",
@@ -755,7 +842,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chào Emily! Hơi bận rộn nhưng ổn. Bạn biết rồi đấy. Bạn dạo này sao rồi?"
+					"translation": "Chào Emily! Hơi bận rộn nhưng ổn. Bạn biết rồi đấy. Bạn dạo này sao rồi?",
+					"startMs": 20340,
+					"endMs": 29100
 				},
 				{
 					"stem": "How's work at Blue Corp?",
@@ -763,7 +852,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Công việc ở Blue Corp thế nào rồi?"
+					"translation": "Công việc ở Blue Corp thế nào rồi?",
+					"startMs": 29684,
+					"endMs": 31756
 				},
 				{
 					"stem": "Oh, you know, it's the usual grind.",
@@ -771,7 +862,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Ồ, bạn biết đấy, vẫn guồng quay quen thuộc thôi."
+					"translation": "Ồ, bạn biết đấy, vẫn guồng quay quen thuộc thôi.",
+					"startMs": 32628,
+					"endMs": 36332
 				},
 				{
 					"stem": "I work as a project manager there, so it's all about keeping the ship afloat.",
@@ -779,7 +872,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tôi làm quản lý dự án ở đó, nên lúc nào cũng phải xoay xở giữ mọi thứ ổn định."
+					"translation": "Tôi làm quản lý dự án ở đó, nên lúc nào cũng phải xoay xở giữ mọi thứ ổn định.",
+					"startMs": 36628,
+					"endMs": 42188
 				},
 				{
 					"stem": "Lots of deadlines to meet.",
@@ -787,7 +882,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Rất nhiều hạn chót phải kịp tiến độ."
+					"translation": "Rất nhiều hạn chót phải kịp tiến độ.",
+					"startMs": 42548,
+					"endMs": 44716
 				},
 				{
 					"stem": "Project manager, huh? That sounds like a tough gig. How do you handle all the stress?",
@@ -795,7 +892,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Quản lý dự án à? Nghe có vẻ vất vả đấy. Bạn xoay xở với áp lực thế nào?"
+					"translation": "Quản lý dự án à? Nghe có vẻ vất vả đấy. Bạn xoay xở với áp lực thế nào?",
+					"startMs": 45428,
+					"endMs": 53900
 				},
 				{
 					"stem": "Well, you've gotta roll with the punches, Mike.",
@@ -803,7 +902,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "À, phải biết thích nghi với khó khăn thôi, Mike ạ."
+					"translation": "À, phải biết thích nghi với khó khăn thôi, Mike ạ.",
+					"startMs": 54484,
+					"endMs": 58604
 				},
 				{
 					"stem": "I'm lucky to have a supportive team. They say, \"Teamwork makes the dream work.\"",
@@ -811,7 +912,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tôi may mắn có một đội ngũ hỗ trợ tốt. Người ta vẫn nói \"Làm việc nhóm tạo nên thành công.\""
+					"translation": "Tôi may mắn có một đội ngũ hỗ trợ tốt. Người ta vẫn nói \"Làm việc nhóm tạo nên thành công.\"",
+					"startMs": 59348,
+					"endMs": 66476
 				},
 				{
 					"stem": "True that. Speaking of your team, how are your co-workers? Any interesting characters?",
@@ -819,7 +922,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chuẩn luôn. Nói về nhóm của bạn, đồng nghiệp thế nào? Có ai thú vị không?"
+					"translation": "Chuẩn luôn. Nói về nhóm của bạn, đồng nghiệp thế nào? Có ai thú vị không?",
+					"startMs": 67508,
+					"endMs": 74252
 				},
 				{
 					"stem": "Definitely! We've got Steve, the office clown. He's always cracking jokes, lightening the mood.",
@@ -827,7 +932,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chắc chắn rồi! Có Steve là cây hài văn phòng. Anh ấy lúc nào cũng pha trò khuấy động không khí."
+					"translation": "Chắc chắn rồi! Có Steve là cây hài văn phòng. Anh ấy lúc nào cũng pha trò khuấy động không khí.",
+					"startMs": 76052,
+					"endMs": 85772
 				},
 				{
 					"stem": "Then there's Lisa, our data whiz. She's a real brainiac.",
@@ -835,7 +942,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Còn có Lisa, chuyên gia dữ liệu của nhóm. Cô ấy thực sự rất thông minh."
+					"translation": "Còn có Lisa, chuyên gia dữ liệu của nhóm. Cô ấy thực sự rất thông minh.",
+					"startMs": 86644,
+					"endMs": 92320
 				},
 				{
 					"stem": "Sounds like a diverse bunch. And what about your boss?",
@@ -843,7 +952,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nghe có vẻ đa dạng cá tính đấy. Thế còn sếp của bạn thì sao?"
+					"translation": "Nghe có vẻ đa dạng cá tính đấy. Thế còn sếp của bạn thì sao?",
+					"startMs": 93748,
+					"endMs": 98764
 				},
 				{
 					"stem": "My boss, Mr Johnson, is a bit of a tough nut to crack, but he's fair, and he knows the ropes.",
@@ -851,7 +962,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Sếp tôi, ông Johnson, hơi khó tính một chút, nhưng công bằng và rất am hiểu công việc."
+					"translation": "Sếp tôi, ông Johnson, hơi khó tính một chút, nhưng công bằng và rất am hiểu công việc.",
+					"startMs": 99764,
+					"endMs": 110316
 				},
 				{
 					"stem": "You know what they say, \"When the cat's away, the mice will play.\"",
@@ -859,7 +972,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Bạn biết câu \"Vắng chủ nhà gà vọc niêu tôm\" đấy."
+					"translation": "Bạn biết câu \"Vắng chủ nhà gà vọc niêu tôm\" đấy.",
+					"startMs": 110900,
+					"endMs": 115564
 				},
 				{
 					"stem": "Yeah, bosses can be a handful sometimes. I recently got a new boss too.",
@@ -867,7 +982,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Ừ, đôi khi sếp cũng khá khó chiều. Gần đây tôi cũng mới có sếp mới."
+					"translation": "Ừ, đôi khi sếp cũng khá khó chiều. Gần đây tôi cũng mới có sếp mới.",
+					"startMs": 116980,
+					"endMs": 122668
 				},
 				{
 					"stem": "He's pretty laid-back, which is a nice change of pace.",
@@ -875,7 +992,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Anh ấy khá thoải mái, nên không khí làm việc dễ chịu hơn hẳn."
+					"translation": "Anh ấy khá thoải mái, nên không khí làm việc dễ chịu hơn hẳn.",
+					"startMs": 122996,
+					"endMs": 127020
 				},
 				{
 					"stem": "Lucky you! A laid-back boss is a rare gem.",
@@ -883,7 +1002,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Bạn may mắn thật! Một người sếp dễ tính là hàng hiếm đấy."
+					"translation": "Bạn may mắn thật! Một người sếp dễ tính là hàng hiếm đấy.",
+					"startMs": 127572,
+					"endMs": 132652
 				},
 				{
 					"stem": "What about your job, Mike? What do you do at RollTech?",
@@ -891,7 +1012,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Còn công việc của bạn thì sao, Mike? Bạn làm gì ở RollTech?"
+					"translation": "Còn công việc của bạn thì sao, Mike? Bạn làm gì ở RollTech?",
+					"startMs": 133556,
+					"endMs": 138508
 				},
 				{
 					"stem": "I'm a software engineer. I spend most of my day coding and debugging.",
@@ -899,7 +1022,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tôi là kỹ sư phần mềm. Phần lớn thời gian trong ngày tôi viết mã và sửa lỗi."
+					"translation": "Tôi là kỹ sư phần mềm. Phần lớn thời gian trong ngày tôi viết mã và sửa lỗi.",
+					"startMs": 139348,
+					"endMs": 144908
 				},
 				{
 					"stem": "It can be challenging, but I enjoy solving problems.",
@@ -907,7 +1032,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Công việc có nhiều thử thách nhưng tôi thích cảm giác giải quyết vấn đề."
+					"translation": "Công việc có nhiều thử thách nhưng tôi thích cảm giác giải quyết vấn đề.",
+					"startMs": 145748,
+					"endMs": 149516
 				},
 				{
 					"stem": "Software engineer? That's some serious brainpower stuff. You must have a knack for it.",
@@ -915,7 +1042,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Kỹ sư phần mềm à? Công việc đòi hỏi nhiều chất xám đấy. Chắc bạn có năng khiếu lắm."
+					"translation": "Kỹ sư phần mềm à? Công việc đòi hỏi nhiều chất xám đấy. Chắc bạn có năng khiếu lắm.",
+					"startMs": 150650,
+					"endMs": 158380
 				},
 				{
 					"stem": "Well, I've always been into computers. It's a passion turned profession.",
@@ -923,7 +1052,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "À, tôi vẫn luôn mê máy tính. Đó là đam mê trở thành nghề nghiệp."
+					"translation": "À, tôi vẫn luôn mê máy tính. Đó là đam mê trở thành nghề nghiệp.",
+					"startMs": 159412,
+					"endMs": 165228
 				},
 				{
 					"stem": "That's the best way to do it. Speaking of RollTech, what's the company culture like there?",
@@ -931,7 +1062,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Thế là tuyệt nhất rồi. Nhắc đến RollTech, văn hóa công ty ở đó thế nào?"
+					"translation": "Thế là tuyệt nhất rồi. Nhắc đến RollTech, văn hóa công ty ở đó thế nào?",
+					"startMs": 166068,
+					"endMs": 174636
 				},
 				{
 					"stem": "It's pretty laid-back. We have flexible hours, and they encourage creativity.",
@@ -939,7 +1072,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Khá thoải mái. Giờ giấc linh hoạt và công ty khuyến khích sự sáng tạo."
+					"translation": "Khá thoải mái. Giờ giấc linh hoạt và công ty khuyến khích sự sáng tạo.",
+					"startMs": 175636,
+					"endMs": 181772
 				},
 				{
 					"stem": "We're like a big family, you know. It's not just about work; we have a lot of fun too.",
@@ -947,7 +1082,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chúng tôi giống như một gia đình lớn vậy. Không chỉ làm việc mà còn rất vui vẻ."
+					"translation": "Chúng tôi giống như một gia đình lớn vậy. Không chỉ làm việc mà còn rất vui vẻ.",
+					"startMs": 182260,
+					"endMs": 189484
 				},
 				{
 					"stem": "That sounds amazing! At Blue Corp, we're more traditional, but we're trying to adapt to the changing times.",
@@ -955,7 +1092,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nghe tuyệt quá! Ở Blue Corp thì truyền thống hơn, nhưng chúng tôi cũng đang cố thích nghi với sự thay đổi."
+					"translation": "Nghe tuyệt quá! Ở Blue Corp thì truyền thống hơn, nhưng chúng tôi cũng đang cố thích nghi với sự thay đổi.",
+					"startMs": 190490,
+					"endMs": 200780
 				},
 				{
 					"stem": "It's a work in progress.",
@@ -963,7 +1102,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Mọi thứ vẫn đang dần cải thiện."
+					"translation": "Mọi thứ vẫn đang dần cải thiện.",
+					"startMs": 201108,
+					"endMs": 203148
 				},
 				{
 					"stem": "Change is good, Emily. You guys will get there. Any exciting projects you're working on currently?",
@@ -971,7 +1112,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Thay đổi là tốt mà, Emily. Các bạn sẽ làm được thôi. Hiện tại bạn có dự án nào thú vị không?"
+					"translation": "Thay đổi là tốt mà, Emily. Các bạn sẽ làm được thôi. Hiện tại bạn có dự án nào thú vị không?",
+					"startMs": 204148,
+					"endMs": 210444
 				},
 				{
 					"stem": "We're actually revamping our website, giving it a fresh look and improved functionality.",
@@ -979,7 +1122,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Thật ra chúng tôi đang làm mới lại trang web, cải thiện cả giao diện lẫn tính năng."
+					"translation": "Thật ra chúng tôi đang làm mới lại trang web, cải thiện cả giao diện lẫn tính năng.",
+					"startMs": 211892,
+					"endMs": 219372
 				},
 				{
 					"stem": "It's challenging but exciting. We want to stay competitive, you know.",
@@ -987,7 +1132,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Khá thử thách nhưng rất hào hứng. Chúng tôi muốn giữ lợi thế cạnh tranh mà."
+					"translation": "Khá thử thách nhưng rất hào hứng. Chúng tôi muốn giữ lợi thế cạnh tranh mà.",
+					"startMs": 220180,
+					"endMs": 226668
 				},
 				{
 					"stem": "That's ambitious! Website revamps can be a beast, but like they say, \"No pain, no gain.\"",
@@ -995,7 +1142,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tham vọng đấy! Làm lại website rất vất vả, nhưng đúng như câu \"Có công mài sắt, có ngày nên kim.\""
+					"translation": "Tham vọng đấy! Làm lại website rất vất vả, nhưng đúng như câu \"Có công mài sắt, có ngày nên kim.\"",
+					"startMs": 227636,
+					"endMs": 235916
 				},
 				{
 					"stem": "Exactly. So, what's on your plate at RollTech? Any cool projects?",
@@ -1003,7 +1152,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chính xác. Vậy ở RollTech bạn đang phụ trách gì? Có dự án nào hay không?"
+					"translation": "Chính xác. Vậy ở RollTech bạn đang phụ trách gì? Có dự án nào hay không?",
+					"startMs": 236852,
+					"endMs": 244844
 				},
 				{
 					"stem": "I'm part of a team developing a new app for streamlining project management.",
@@ -1011,7 +1162,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tôi nằm trong nhóm phát triển ứng dụng mới giúp tinh gọn việc quản lý dự án."
+					"translation": "Tôi nằm trong nhóm phát triển ứng dụng mới giúp tinh gọn việc quản lý dự án.",
+					"startMs": 246132,
+					"endMs": 251436
 				},
 				{
 					"stem": "It's a game-changer, Emily. We're aiming high with this one.",
@@ -1019,7 +1172,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nó sẽ tạo ra bước ngoặt đấy, Emily. Chúng tôi đặt kỳ vọng rất cao cho sản phẩm này."
+					"translation": "Nó sẽ tạo ra bước ngoặt đấy, Emily. Chúng tôi đặt kỳ vọng rất cao cho sản phẩm này.",
+					"startMs": 251828,
+					"endMs": 256492
 				},
 				{
 					"stem": "Sounds like you're in the thick of innovation. Keep me posted on that app; I'd love to check it out.",
@@ -1027,7 +1182,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nghe như bạn đang ở tâm điểm đổi mới vậy. Có tin mới về ứng dụng thì báo tôi nhé, tôi rất muốn xem thử."
+					"translation": "Nghe như bạn đang ở tâm điểm đổi mới vậy. Có tin mới về ứng dụng thì báo tôi nhé, tôi rất muốn xem thử.",
+					"startMs": 257812,
+					"endMs": 266668
 				},
 				{
 					"stem": "Absolutely, Emily. And hey, if you ever need some tech wizardry for your website project, you know who to call.",
@@ -1035,7 +1192,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chắc chắn rồi, Emily. À này, nếu cần trợ giúp kỹ thuật cho dự án website thì bạn biết gọi ai rồi đấy."
+					"translation": "Chắc chắn rồi, Emily. À này, nếu cần trợ giúp kỹ thuật cho dự án website thì bạn biết gọi ai rồi đấy.",
+					"startMs": 267636,
+					"endMs": 276620
 				},
 				{
 					"stem": "Thanks, Mike. I might just take you up on that offer.",
@@ -1043,7 +1202,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Cảm ơn Mike. Có khi tôi sẽ nhờ bạn thật đấy."
+					"translation": "Cảm ơn Mike. Có khi tôi sẽ nhờ bạn thật đấy.",
+					"startMs": 277876,
+					"endMs": 282796
 				},
 				{
 					"stem": "I hate to cut this short, but I've got a meeting in half an hour.",
@@ -1051,7 +1212,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tiếc quá phải kết thúc sớm, nhưng nửa tiếng nữa tôi có cuộc họp rồi."
+					"translation": "Tiếc quá phải kết thúc sớm, nhưng nửa tiếng nữa tôi có cuộc họp rồi.",
+					"startMs": 284052,
+					"endMs": 289580
 				},
 				{
 					"stem": "No problem, Emily. It was great catching up with you. Take care and rock it at Blue Corp!",
@@ -1059,7 +1222,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Không sao đâu, Emily. Rất vui được hàn huyên với bạn. Bảo trọng và tiếp tục bùng nổ ở Blue Corp nhé!"
+					"translation": "Không sao đâu, Emily. Rất vui được hàn huyên với bạn. Bảo trọng và tiếp tục bùng nổ ở Blue Corp nhé!",
+					"startMs": 290388,
+					"endMs": 311692
 				}
 			],
 			"optionBank": [],
@@ -1309,6 +1474,7 @@
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-superlative-adjectives-in-english-conversation.mp3",
+			"youtubeId": "9o1LBpvhElg",
 			"transcript": "Where do you guys want to go for lunch? We have a lot of options. I haven't eaten yet today, and I'm really hungry. What will be the fastest? Fast food burgers would be the fastest, but also the unhealthiest. Fast food would also be the most convenient. That's true, but what's more important? The most convenient or the most flavorful? The most convenient. I need food now. If you're that hungry, you probably also want the most filling. Yes, the fastest and the most filling. Where can I find that? The most filling would probably be sushi. I don't need to eat very much to be totally satisfied.\n\nSushi is also the most expensive, and I don't get paid until Friday. What's the cheapest option? Pizza is usually the cheapest, plus you can get a lot for your money. The pizzas here are huge, the biggest I've ever had. The biggest? Perfect. The cheapest, the biggest, and the greasiest. No thanks. Why don't we try something different? This Indian restaurant has the most unique menu for sure, and the spiciest. My tongue won't survive it. What about a nice salad then? It's the least spicy, the lightest, and also the healthiest. And the most boring. What about tacos?\n\nThis is the most popular taco restaurant in the area, and look, it's the least busy at the moment. Great! They will be the quickest to bring our food out. They won't have the best variety though, they only serve tacos, no burritos or quesadillas. And no dessert. They have the best service around, the friendliest and the fastest. Sounds good to me. Do we all agree? Tacos will be healthy, but not the most nutritious. They'll be delicious, but not the most exotic. They will be affordable, but not the cheapest. But they are definitely the fastest.",
 			"questions": [
 				{
@@ -1317,7 +1483,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Trưa nay mọi người muốn đi ăn ở đâu? Chúng ta có nhiều lựa chọn lắm."
+					"translation": "Trưa nay mọi người muốn đi ăn ở đâu? Chúng ta có nhiều lựa chọn lắm.",
+					"startMs": 5780,
+					"endMs": 10252
 				},
 				{
 					"stem": "I haven't eaten yet today, and I'm really hungry. What will be the fastest?",
@@ -1325,7 +1493,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Hôm nay tôi chưa ăn gì cả và đang đói lắm. Quán nào sẽ nhanh nhất nhỉ?"
+					"translation": "Hôm nay tôi chưa ăn gì cả và đang đói lắm. Quán nào sẽ nhanh nhất nhỉ?",
+					"startMs": 13220,
+					"endMs": 18380
 				},
 				{
 					"stem": "Fast food burgers would be the fastest, but also the unhealthiest.",
@@ -1333,7 +1503,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Burger đồ ăn nhanh là nhanh nhất, nhưng cũng kém lành mạnh nhất."
+					"translation": "Burger đồ ăn nhanh là nhanh nhất, nhưng cũng kém lành mạnh nhất.",
+					"startMs": 20436,
+					"endMs": 30780
 				},
 				{
 					"stem": "Fast food would also be the most convenient.",
@@ -1341,7 +1513,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đồ ăn nhanh cũng tiện lợi nhất nữa."
+					"translation": "Đồ ăn nhanh cũng tiện lợi nhất nữa.",
+					"startMs": 31636,
+					"endMs": 34560
 				},
 				{
 					"stem": "That's true, but what's more important? The most convenient or the most flavorful?",
@@ -1349,7 +1523,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đúng vậy, nhưng điều gì quan trọng hơn? Tiện nhất hay đậm đà nhất?"
+					"translation": "Đúng vậy, nhưng điều gì quan trọng hơn? Tiện nhất hay đậm đà nhất?",
+					"startMs": 35860,
+					"endMs": 42572
 				},
 				{
 					"stem": "The most convenient. I need food now.",
@@ -1357,7 +1533,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tiện nhất. Tôi cần đồ ăn ngay bây giờ."
+					"translation": "Tiện nhất. Tôi cần đồ ăn ngay bây giờ.",
+					"startMs": 42964,
+					"endMs": 46284
 				},
 				{
 					"stem": "If you're that hungry, you probably also want the most filling.",
@@ -1365,7 +1543,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nếu bạn đói cỡ đó, chắc bạn cũng muốn món no bụng nhất."
+					"translation": "Nếu bạn đói cỡ đó, chắc bạn cũng muốn món no bụng nhất.",
+					"startMs": 49588,
+					"endMs": 53612
 				},
 				{
 					"stem": "Yes, the fastest and the most filling. Where can I find that?",
@@ -1373,7 +1553,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đúng rồi, nhanh nhất và no nhất. Tôi tìm ở đâu được?"
+					"translation": "Đúng rồi, nhanh nhất và no nhất. Tôi tìm ở đâu được?",
+					"startMs": 53972,
+					"endMs": 59276
 				},
 				{
 					"stem": "The most filling would probably be sushi. I don't need to eat very much to be totally satisfied.",
@@ -1381,7 +1563,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "No nhất chắc là sushi. Tôi không cần ăn quá nhiều cũng thấy no nê rồi."
+					"translation": "No nhất chắc là sushi. Tôi không cần ăn quá nhiều cũng thấy no nê rồi.",
+					"startMs": 59572,
+					"endMs": 68268
 				},
 				{
 					"stem": "Sushi is also the most expensive, and I don't get paid until Friday.",
@@ -1389,7 +1573,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Sushi cũng đắt nhất nữa, mà tới thứ Sáu tôi mới nhận lương."
+					"translation": "Sushi cũng đắt nhất nữa, mà tới thứ Sáu tôi mới nhận lương.",
+					"startMs": 69428,
+					"endMs": 73996
 				},
 				{
 					"stem": "What's the cheapest option?",
@@ -1397,7 +1583,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Lựa chọn nào rẻ nhất?"
+					"translation": "Lựa chọn nào rẻ nhất?",
+					"startMs": 74292,
+					"endMs": 76108
 				},
 				{
 					"stem": "Pizza is usually the cheapest, plus you can get a lot for your money.",
@@ -1405,7 +1593,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Pizza thường rẻ nhất, lại còn được phần khá nhiều so với số tiền bỏ ra."
+					"translation": "Pizza thường rẻ nhất, lại còn được phần khá nhiều so với số tiền bỏ ra.",
+					"startMs": 76692,
+					"endMs": 81164
 				},
 				{
 					"stem": "The pizzas here are huge, the biggest I've ever had.",
@@ -1413,7 +1603,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Pizza ở đây to khổng lồ, to nhất từ trước tới nay tôi từng ăn."
+					"translation": "Pizza ở đây to khổng lồ, to nhất từ trước tới nay tôi từng ăn.",
+					"startMs": 81652,
+					"endMs": 85324
 				},
 				{
 					"stem": "The biggest? Perfect.",
@@ -1421,7 +1613,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "To nhất à? Quá hoàn hảo."
+					"translation": "To nhất à? Quá hoàn hảo.",
+					"startMs": 86548,
+					"endMs": 88380
 				},
 				{
 					"stem": "The cheapest, the biggest, and the greasiest. No thanks.",
@@ -1429,7 +1623,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Rẻ nhất, to nhất và cũng nhiều dầu mỡ nhất. Thôi cảm ơn."
+					"translation": "Rẻ nhất, to nhất và cũng nhiều dầu mỡ nhất. Thôi cảm ơn.",
+					"startMs": 89780,
+					"endMs": 96908
 				},
 				{
 					"stem": "Why don't we try something different?",
@@ -1437,7 +1633,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Sao chúng ta không thử món gì mới lạ một chút?"
+					"translation": "Sao chúng ta không thử món gì mới lạ một chút?",
+					"startMs": 97364,
+					"endMs": 99180
 				},
 				{
 					"stem": "This Indian restaurant has the most unique menu for sure, and the spiciest.",
@@ -1445,7 +1643,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nhà hàng Ấn Độ này chắc chắn có thực đơn độc đáo nhất, và cũng cay nhất."
+					"translation": "Nhà hàng Ấn Độ này chắc chắn có thực đơn độc đáo nhất, và cũng cay nhất.",
+					"startMs": 99700,
+					"endMs": 106284
 				},
 				{
 					"stem": "My tongue won't survive it.",
@@ -1453,7 +1653,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Lưỡi tôi không chịu nổi độ cay đó đâu."
+					"translation": "Lưỡi tôi không chịu nổi độ cay đó đâu.",
+					"startMs": 107124,
+					"endMs": 109520
 				},
 				{
 					"stem": "What about a nice salad then? It's the least spicy, the lightest, and also the healthiest.",
@@ -1461,7 +1663,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Vậy còn một đĩa salad ngon thì sao? Ít cay nhất, nhẹ bụng nhất và cũng lành mạnh nhất."
+					"translation": "Vậy còn một đĩa salad ngon thì sao? Ít cay nhất, nhẹ bụng nhất và cũng lành mạnh nhất.",
+					"startMs": 112532,
+					"endMs": 119724
 				},
 				{
 					"stem": "And the most boring. What about tacos?",
@@ -1469,7 +1673,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Và cũng chán nhất nữa. Món taco thì sao?"
+					"translation": "Và cũng chán nhất nữa. Món taco thì sao?",
+					"startMs": 120180,
+					"endMs": 123692
 				},
 				{
 					"stem": "This is the most popular taco restaurant in the area, and look, it's the least busy at the moment.",
@@ -1477,7 +1683,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đây là quán taco nổi tiếng nhất khu này, mà nhìn xem, lúc này lại ít đông nhất."
+					"translation": "Đây là quán taco nổi tiếng nhất khu này, mà nhìn xem, lúc này lại ít đông nhất.",
+					"startMs": 124116,
+					"endMs": 130892
 				},
 				{
 					"stem": "Great! They will be the quickest to bring our food out.",
@@ -1485,7 +1693,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tuyệt! Họ sẽ mang đồ ăn ra nhanh nhất."
+					"translation": "Tuyệt! Họ sẽ mang đồ ăn ra nhanh nhất.",
+					"startMs": 131636,
+					"endMs": 136000
 				},
 				{
 					"stem": "They won't have the best variety though, they only serve tacos, no burritos or quesadillas. And no dessert.",
@@ -1493,7 +1703,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Dù vậy thực đơn không đa dạng nhất, họ chỉ bán taco thôi, không có burrito, quesadilla hay tráng miệng."
+					"translation": "Dù vậy thực đơn không đa dạng nhất, họ chỉ bán taco thôi, không có burrito, quesadilla hay tráng miệng.",
+					"startMs": 137184,
+					"endMs": 147692
 				},
 				{
 					"stem": "They have the best service around, the friendliest and the fastest. Sounds good to me.",
@@ -1501,7 +1713,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nhưng dịch vụ ở đây tốt nhất vùng, thân thiện nhất và nhanh nhất. Tôi thấy ổn đấy."
+					"translation": "Nhưng dịch vụ ở đây tốt nhất vùng, thân thiện nhất và nhanh nhất. Tôi thấy ổn đấy.",
+					"startMs": 148340,
+					"endMs": 155980
 				},
 				{
 					"stem": "Do we all agree? Tacos will be healthy, but not the most nutritious.",
@@ -1509,7 +1723,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Mọi người đồng ý hết chứ? Taco khá lành mạnh, dù không phải bổ dưỡng nhất."
+					"translation": "Mọi người đồng ý hết chứ? Taco khá lành mạnh, dù không phải bổ dưỡng nhất.",
+					"startMs": 156308,
+					"endMs": 162380
 				},
 				{
 					"stem": "They'll be delicious, but not the most exotic. They will be affordable, but not the cheapest.",
@@ -1517,7 +1733,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chúng sẽ rất ngon dù không quá lạ miệng, và giá phải chăng dù không phải rẻ nhất."
+					"translation": "Chúng sẽ rất ngon dù không quá lạ miệng, và giá phải chăng dù không phải rẻ nhất.",
+					"startMs": 163604,
+					"endMs": 171052
 				},
 				{
 					"stem": "But they are definitely the fastest.",
@@ -1525,7 +1743,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nhưng chắc chắn là nhanh nhất."
+					"translation": "Nhưng chắc chắn là nhanh nhất.",
+					"startMs": 178836,
+					"endMs": 181324
 				}
 			],
 			"optionBank": [],
@@ -2584,6 +2804,7 @@
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-balancing-study-and-life.mp3",
+			"youtubeId": "ElM4KYvoOA0",
 			"transcript": "In the dining room Go and wash up, Lisa. We're having your favorite food for dinner tonight. Mom, I'm too tired and stressed out. I just want to sit on the sofa and watch TV right now. Why the long face? Are you okay? No, I'm not. I have to study seven days a week, and I never get a break. I can't even go to a barbecue or on a picnic with my friends. This isn't the life that I want. Oh, Lisa. I didn't know that. I didn't want to tell you because I don't want to let you down. What? I don't care about that. Not having the life that you want is not good for you.\n\nNow, let's sit down and make a plan. I don't even know where to begin. What do you think I should do? From Monday to Friday, you can follow your study plan and work hard, but on weekends, you can do some activities that you like or start a new hobby. Are you sure this will be okay, Mom? Lisa, you're the apple of my eye. That will never change even if you don't get good grades. I want you to do well at school, but I also want you to be happy.",
 			"questions": [
 				{
@@ -2592,7 +2813,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Ra rửa tay đi Lisa. Tối nay nhà mình ăn món con thích nhất đấy."
+					"translation": "Ra rửa tay đi Lisa. Tối nay nhà mình ăn món con thích nhất đấy.",
+					"startMs": 5280,
+					"endMs": 10668
 				},
 				{
 					"stem": "Mom, I'm too tired and stressed out. I just want to sit on the sofa and watch TV right now.",
@@ -2600,7 +2823,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Mẹ ơi, con mệt và căng thẳng quá. Bây giờ con chỉ muốn ngồi trên sofa xem TV thôi."
+					"translation": "Mẹ ơi, con mệt và căng thẳng quá. Bây giờ con chỉ muốn ngồi trên sofa xem TV thôi.",
+					"startMs": 10950,
+					"endMs": 18636
 				},
 				{
 					"stem": "Why the long face? Are you okay?",
@@ -2608,7 +2833,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Sao mặt buồn thiu vậy? Con ổn không đấy?"
+					"translation": "Sao mặt buồn thiu vậy? Con ổn không đấy?",
+					"startMs": 19092,
+					"endMs": 22124
 				},
 				{
 					"stem": "No, I'm not. I have to study seven days a week, and I never get a break.",
@@ -2616,7 +2843,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Không ạ. Con phải học suốt bảy ngày một tuần, chẳng lúc nào được nghỉ ngơi."
+					"translation": "Không ạ. Con phải học suốt bảy ngày một tuần, chẳng lúc nào được nghỉ ngơi.",
+					"startMs": 22420,
+					"endMs": 29504
 				},
 				{
 					"stem": "I can't even go to a barbecue or on a picnic with my friends.",
@@ -2624,7 +2853,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Con thậm chí không thể đi tiệc nướng hay dã ngoại cùng bạn bè."
+					"translation": "Con thậm chí không thể đi tiệc nướng hay dã ngoại cùng bạn bè.",
+					"startMs": 29972,
+					"endMs": 35404
 				},
 				{
 					"stem": "This isn't the life that I want.",
@@ -2632,7 +2863,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đây không phải cuộc sống mà con mong muốn."
+					"translation": "Đây không phải cuộc sống mà con mong muốn.",
+					"startMs": 35828,
+					"endMs": 38520
 				},
 				{
 					"stem": "Oh, Lisa. I didn't know that.",
@@ -2640,7 +2873,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Ôi Lisa. Mẹ không hề biết chuyện đó."
+					"translation": "Ôi Lisa. Mẹ không hề biết chuyện đó.",
+					"startMs": 38580,
+					"endMs": 41442
 				},
 				{
 					"stem": "I didn't want to tell you because I don't want to let you down.",
@@ -2648,7 +2883,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Con không muốn nói với mẹ vì sợ làm mẹ thất vọng."
+					"translation": "Con không muốn nói với mẹ vì sợ làm mẹ thất vọng.",
+					"startMs": 41442,
+					"endMs": 45932
 				},
 				{
 					"stem": "What? I don't care about that.",
@@ -2656,7 +2893,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Sao cơ? Mẹ không bận tâm chuyện đó đâu."
+					"translation": "Sao cơ? Mẹ không bận tâm chuyện đó đâu.",
+					"startMs": 46196,
+					"endMs": 49180
 				},
 				{
 					"stem": "Not having the life that you want is not good for you.",
@@ -2664,7 +2903,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Không được sống cuộc sống con mong muốn chẳng tốt cho con chút nào."
+					"translation": "Không được sống cuộc sống con mong muốn chẳng tốt cho con chút nào.",
+					"startMs": 49300,
+					"endMs": 52684
 				},
 				{
 					"stem": "Now, let's sit down and make a plan.",
@@ -2672,7 +2913,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Bây giờ, hai mẹ con mình ngồi xuống lập kế hoạch nhé."
+					"translation": "Bây giờ, hai mẹ con mình ngồi xuống lập kế hoạch nhé.",
+					"startMs": 52820,
+					"endMs": 55532
 				},
 				{
 					"stem": "I don't even know where to begin. What do you think I should do?",
@@ -2680,7 +2923,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Con còn chẳng biết bắt đầu từ đâu nữa. Mẹ nghĩ con nên làm gì ạ?"
+					"translation": "Con còn chẳng biết bắt đầu từ đâu nữa. Mẹ nghĩ con nên làm gì ạ?",
+					"startMs": 55796,
+					"endMs": 60700
 				},
 				{
 					"stem": "From Monday to Friday, you can follow your study plan and work hard.",
@@ -2688,7 +2933,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Từ thứ Hai đến thứ Sáu, con có thể bám sát kế hoạch học tập và cố gắng."
+					"translation": "Từ thứ Hai đến thứ Sáu, con có thể bám sát kế hoạch học tập và cố gắng.",
+					"startMs": 60916,
+					"endMs": 65552
 				},
 				{
 					"stem": "But on weekends, you can do some activities that you like or start a new hobby.",
@@ -2696,7 +2943,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nhưng cuối tuần, con có thể làm những hoạt động mình thích hoặc thử một sở thích mới."
+					"translation": "Nhưng cuối tuần, con có thể làm những hoạt động mình thích hoặc thử một sở thích mới.",
+					"startMs": 65808,
+					"endMs": 71308
 				},
 				{
 					"stem": "Are you sure this will be okay, Mom?",
@@ -2704,7 +2953,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Mẹ chắc làm vậy sẽ ổn chứ ạ?"
+					"translation": "Mẹ chắc làm vậy sẽ ổn chứ ạ?",
+					"startMs": 71636,
+					"endMs": 74124
 				},
 				{
 					"stem": "Lisa, you're the apple of my eye. That will never change even if you don't get good grades.",
@@ -2712,7 +2963,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Lisa, con là báu vật của mẹ. Điều đó sẽ không bao giờ thay đổi ngay cả khi con không đạt điểm cao."
+					"translation": "Lisa, con là báu vật của mẹ. Điều đó sẽ không bao giờ thay đổi ngay cả khi con không đạt điểm cao.",
+					"startMs": 74228,
+					"endMs": 81516
 				},
 				{
 					"stem": "I want you to do well at school, but I also want you to be happy.",
@@ -2720,7 +2973,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Mẹ muốn con học tốt ở trường, nhưng mẹ cũng muốn con được hạnh phúc."
+					"translation": "Mẹ muốn con học tốt ở trường, nhưng mẹ cũng muốn con được hạnh phúc.",
+					"startMs": 81780,
+					"endMs": 86444
 				}
 			],
 			"optionBank": [],
@@ -2852,6 +3107,7 @@
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-eating-like-a-bird.mp3",
+			"youtubeId": "ZqEbl66HCmA",
 			"transcript": "Amanda, you can order any food here. It's on me. I don't eat a lot. I eat like a bird. I'm afraid of getting fat.... But the spaghetti and steak both look delicious. She'll take both, please. How would you like your steak? Medium. Anything to go with the steak? Our French fries taste quite good. I don't eat a lot. I eat like a bird. I want to become slim.... But I'd like some French fries, please. Anything else? I don't eat a lot. I eat like a bird.... Will this meal be too expensive, Ted? Come on. Do I look like a stingy man? Get some drinks and desserts. Well.... I don't eat a lot....\n\nBut the drinks and the desserts on the menu look so good. I want them all.",
 			"questions": [
 				{
@@ -2860,7 +3116,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Amanda, em cứ gọi bất kỳ món nào ở đây nhé. Hôm nay anh mời."
+					"translation": "Amanda, em cứ gọi bất kỳ món nào ở đây nhé. Hôm nay anh mời.",
+					"startMs": 7604,
+					"endMs": 12492
 				},
 				{
 					"stem": "I don't eat a lot. I eat like a bird. I'm afraid of getting fat.",
@@ -2868,7 +3126,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Em ăn ít lắm, ăn nhỏ nhẹ như chim thôi. Em sợ bị béo lắm."
+					"translation": "Em ăn ít lắm, ăn nhỏ nhẹ như chim thôi. Em sợ bị béo lắm.",
+					"startMs": 13364,
+					"endMs": 18988
 				},
 				{
 					"stem": "But the spaghetti and steak both look delicious. She'll take both, please.",
@@ -2876,7 +3136,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nhưng mì Ý với bít tết trông đều ngon quá. Cho cô ấy cả hai phần nhé."
+					"translation": "Nhưng mì Ý với bít tết trông đều ngon quá. Cho cô ấy cả hai phần nhé.",
+					"startMs": 19412,
+					"endMs": 24876
 				},
 				{
 					"stem": "How would you like your steak?",
@@ -2884,7 +3146,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Quý khách muốn bít tết chín mức nào ạ?"
+					"translation": "Quý khách muốn bít tết chín mức nào ạ?",
+					"startMs": 25492,
+					"endMs": 27160
 				},
 				{
 					"stem": "Medium.",
@@ -2892,7 +3156,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chín vừa ạ."
+					"translation": "Chín vừa ạ.",
+					"startMs": 27444,
+					"endMs": 28428
 				},
 				{
 					"stem": "Anything to go with the steak? Our French fries taste quite good.",
@@ -2900,7 +3166,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Quý khách có muốn gọi thêm món ăn kèm không? Khoai tây chiên của quán rất ngon ạ."
+					"translation": "Quý khách có muốn gọi thêm món ăn kèm không? Khoai tây chiên của quán rất ngon ạ.",
+					"startMs": 28884,
+					"endMs": 33548
 				},
 				{
 					"stem": "I don't eat a lot. I eat like a bird. I want to become slim.",
@@ -2908,7 +3176,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Em ăn ít lắm, ăn như chim thôi. Em muốn giữ dáng mảnh mai."
+					"translation": "Em ăn ít lắm, ăn như chim thôi. Em muốn giữ dáng mảnh mai.",
+					"startMs": 34164,
+					"endMs": 39692
 				},
 				{
 					"stem": "But I'd like some French fries, please.",
@@ -2916,7 +3186,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nhưng cho em thêm một phần khoai tây chiên nhé."
+					"translation": "Nhưng cho em thêm một phần khoai tây chiên nhé.",
+					"startMs": 40340,
+					"endMs": 42764
 				},
 				{
 					"stem": "Anything else?",
@@ -2924,7 +3196,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Quý khách có dùng thêm gì nữa không ạ?"
+					"translation": "Quý khách có dùng thêm gì nữa không ạ?",
+					"startMs": 43060,
+					"endMs": 44268
 				},
 				{
 					"stem": "I don't eat a lot. I eat like a bird.",
@@ -2932,7 +3206,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Em ăn ít lắm. Em ăn nhỏ nhẹ như chim ấy."
+					"translation": "Em ăn ít lắm. Em ăn nhỏ nhẹ như chim ấy.",
+					"startMs": 44468,
+					"endMs": 47692
 				},
 				{
 					"stem": "Will this meal be too expensive, Ted?",
@@ -2940,7 +3216,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Bữa này có đắt quá không anh Ted?"
+					"translation": "Bữa này có đắt quá không anh Ted?",
+					"startMs": 48148,
+					"endMs": 50892
 				},
 				{
 					"stem": "Come on. Do I look like a stingy man? Get some drinks and desserts.",
@@ -2948,7 +3226,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Thôi nào. Trông anh giống người keo kiệt lắm à? Gọi thêm đồ uống với tráng miệng đi."
+					"translation": "Thôi nào. Trông anh giống người keo kiệt lắm à? Gọi thêm đồ uống với tráng miệng đi.",
+					"startMs": 51092,
+					"endMs": 57200
 				},
 				{
 					"stem": "Well, I don't eat a lot.",
@@ -2956,7 +3236,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "À thì... em ăn ít lắm."
+					"translation": "À thì... em ăn ít lắm.",
+					"startMs": 57652,
+					"endMs": 60140
 				},
 				{
 					"stem": "But the drinks and the desserts on the menu look so good. I want them all.",
@@ -2964,7 +3246,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nhưng đồ uống và tráng miệng trong thực đơn trông hấp dẫn quá. Em muốn gọi hết."
+					"translation": "Nhưng đồ uống và tráng miệng trong thực đơn trông hấp dẫn quá. Em muốn gọi hết.",
+					"startMs": 60436,
+					"endMs": 65580
 				}
 			],
 			"optionBank": [],
@@ -3101,6 +3385,7 @@
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-finding-baby-with-facebook.mp3",
+			"youtubeId": "iKBV3XKyx2A",
 			"transcript": "(At Sam's home) Linda, look behind you. There is Baby. Oh! I'm glad to see Baby again. Sam, you're lucky to get him back so soon. I know. He was missing for only seven hours. How did you get him back? My friends helped me post the news on their Facebook walls. The information was quickly passed on. After a few hours, Baby was found by a friend of mine at a railway station. News travels really fast on Facebook, but I still don't feel like using it. Why not? My sister's on it all the time. She even checks her Facebook page every five minutes. You don't have to do that.\n\nFacebook can be a very convenient tool if it is used wisely. You can get a lot of information from it. I guess I can give it a try, but I haven't set up a Facebook account yet. Hey! Why don't you lend me a hand?",
 			"questions": [
 				{
@@ -3109,7 +3394,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Linda, nhìn ra sau cậu kìa. Baby kia rồi."
+					"translation": "Linda, nhìn ra sau cậu kìa. Baby kia rồi.",
+					"startMs": 6420,
+					"endMs": 9932
 				},
 				{
 					"stem": "Oh! I'm glad to see Baby again. Sam, you're lucky to get him back so soon.",
@@ -3117,7 +3404,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Ồ! Mừng quá được thấy lại Baby. Sam, cậu may thật đấy khi tìm lại được nó sớm thế."
+					"translation": "Ồ! Mừng quá được thấy lại Baby. Sam, cậu may thật đấy khi tìm lại được nó sớm thế.",
+					"startMs": 12300,
+					"endMs": 20268
 				},
 				{
 					"stem": "I know. He was missing for only seven hours.",
@@ -3125,7 +3414,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tớ biết mà. Nó mới đi lạc có bảy tiếng thôi."
+					"translation": "Tớ biết mà. Nó mới đi lạc có bảy tiếng thôi.",
+					"startMs": 20820,
+					"endMs": 24556
 				},
 				{
 					"stem": "How did you get him back?",
@@ -3133,7 +3424,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Làm sao cậu tìm lại được nó thế?"
+					"translation": "Làm sao cậu tìm lại được nó thế?",
+					"startMs": 25200,
+					"endMs": 26636
 				},
 				{
 					"stem": "My friends helped me post the news on their Facebook walls. The information was quickly passed on.",
@@ -3141,7 +3434,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Bạn bè giúp tớ đăng tin lên trang Facebook của họ. Thông tin được lan truyền rất nhanh."
+					"translation": "Bạn bè giúp tớ đăng tin lên trang Facebook của họ. Thông tin được lan truyền rất nhanh.",
+					"startMs": 27348,
+					"endMs": 33644
 				},
 				{
 					"stem": "After a few hours, Baby was found by a friend of mine at a railway station.",
@@ -3149,7 +3444,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chỉ vài tiếng sau, một người bạn của tớ đã thấy Baby ở nhà ga."
+					"translation": "Chỉ vài tiếng sau, một người bạn của tớ đã thấy Baby ở nhà ga.",
+					"startMs": 33940,
+					"endMs": 39052
 				},
 				{
 					"stem": "News travels really fast on Facebook, but I still don't feel like using it.",
@@ -3157,7 +3454,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tin tức lan trên Facebook nhanh thật đấy, nhưng tớ vẫn không thích dùng nó lắm."
+					"translation": "Tin tức lan trên Facebook nhanh thật đấy, nhưng tớ vẫn không thích dùng nó lắm.",
+					"startMs": 39470,
+					"endMs": 45100
 				},
 				{
 					"stem": "Why not?",
@@ -3165,7 +3464,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Sao lại không?"
+					"translation": "Sao lại không?",
+					"startMs": 45492,
+					"endMs": 46732
 				},
 				{
 					"stem": "My sister's on it all the time. She even checks her Facebook page every five minutes.",
@@ -3173,7 +3474,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Em gái tớ lúc nào cũng dán mắt vào đó. Cứ năm phút lại vào kiểm tra trang Facebook một lần."
+					"translation": "Em gái tớ lúc nào cũng dán mắt vào đó. Cứ năm phút lại vào kiểm tra trang Facebook một lần.",
+					"startMs": 47060,
+					"endMs": 52780
 				},
 				{
 					"stem": "You don't have to do that.",
@@ -3181,7 +3484,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Cậu đâu cần phải làm giống vậy."
+					"translation": "Cậu đâu cần phải làm giống vậy.",
+					"startMs": 53364,
+					"endMs": 55248
 				},
 				{
 					"stem": "Facebook can be a very convenient tool if it is used wisely. You can get a lot of information from it.",
@@ -3189,7 +3494,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Facebook là công cụ rất tiện lợi nếu biết dùng đúng cách. Cậu có thể cập nhật rất nhiều thông tin từ đó."
+					"translation": "Facebook là công cụ rất tiện lợi nếu biết dùng đúng cách. Cậu có thể cập nhật rất nhiều thông tin từ đó.",
+					"startMs": 55508,
+					"endMs": 62760
 				},
 				{
 					"stem": "I guess I can give it a try, but I haven't set up a Facebook account yet.",
@@ -3197,7 +3504,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chắc tớ cũng thử dùng xem sao, nhưng tớ vẫn chưa lập tài khoản Facebook."
+					"translation": "Chắc tớ cũng thử dùng xem sao, nhưng tớ vẫn chưa lập tài khoản Facebook.",
+					"startMs": 63260,
+					"endMs": 68640
 				},
 				{
 					"stem": "Hey! Why don't you lend me a hand?",
@@ -3205,7 +3514,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Này! Cậu giúp tớ một tay được không?"
+					"translation": "Này! Cậu giúp tớ một tay được không?",
+					"startMs": 69372,
+					"endMs": 72172
 				}
 			],
 			"optionBank": [],
@@ -3337,6 +3648,7 @@
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-peter-s-first-fortune-cookie.mp3",
+			"youtubeId": "LRD3Y7NvQJc",
 			"transcript": "(In the living room) Help yourself to some fortune cookies. Have you ever tried them before? No, I haven't. Really? They're very popular and have been in the USA since the early 1900s. That's right. They've been an important part of American food culture for a long time. Here, break one and try it. What's this small piece of paper inside? Oh, that's your fortune. Go on! Read it. It says, “You've already gone through the worst part of your life.” Wow! How did the cookie know that? My sentence says, “All roads lead to Rome.” Why did the cookie say that? I've never been to Rome.\n\nCome on, Peter. This is fun. Are there any more fortunes? Sure, but you'll have to eat up all the cookies first. That shouldn't be a problem because I haven't had lunch yet.",
 			"questions": [
 				{
@@ -3345,7 +3657,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Cứ tự nhiên ăn bánh quy may mắn đi nhé. Cậu đã thử món này bao giờ chưa?"
+					"translation": "Cứ tự nhiên ăn bánh quy may mắn đi nhé. Cậu đã thử món này bao giờ chưa?",
+					"startMs": 4276,
+					"endMs": 9676
 				},
 				{
 					"stem": "No, I haven't.",
@@ -3353,7 +3667,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chưa, tớ chưa ăn bao giờ."
+					"translation": "Chưa, tớ chưa ăn bao giờ.",
+					"startMs": 10068,
+					"endMs": 11724
 				},
 				{
 					"stem": "Really? They're very popular and have been in the USA since the early 1900s.",
@@ -3361,7 +3677,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Thật á? Món này nổi tiếng lắm và đã có ở Mỹ từ đầu những năm 1900 rồi."
+					"translation": "Thật á? Món này nổi tiếng lắm và đã có ở Mỹ từ đầu những năm 1900 rồi.",
+					"startMs": 12116,
+					"endMs": 18300
 				},
 				{
 					"stem": "That's right. They've been an important part of American food culture for a long time.",
@@ -3369,7 +3687,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đúng rồi. Chúng đã là một phần quen thuộc của văn hóa ẩm thực Mỹ từ rất lâu rồi."
+					"translation": "Đúng rồi. Chúng đã là một phần quen thuộc của văn hóa ẩm thực Mỹ từ rất lâu rồi.",
+					"startMs": 18548,
+					"endMs": 24396
 				},
 				{
 					"stem": "Here, break one and try it.",
@@ -3377,7 +3697,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đây, bẻ đôi một chiếc ăn thử đi."
+					"translation": "Đây, bẻ đôi một chiếc ăn thử đi.",
+					"startMs": 24788,
+					"endMs": 27120
 				},
 				{
 					"stem": "What's this small piece of paper inside?",
@@ -3385,7 +3707,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Mẩu giấy nhỏ bên trong này là gì thế?"
+					"translation": "Mẩu giấy nhỏ bên trong này là gì thế?",
+					"startMs": 28852,
+					"endMs": 31820
 				},
 				{
 					"stem": "Oh, that's your fortune. Go on! Read it.",
@@ -3393,7 +3717,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Ồ, đó là lời tiên tri cho cậu đấy. Đọc đi xem nào!"
+					"translation": "Ồ, đó là lời tiên tri cho cậu đấy. Đọc đi xem nào!",
+					"startMs": 32116,
+					"endMs": 36120
 				},
 				{
 					"stem": "It says, \"You've already gone through the worst part of your life.\"",
@@ -3401,7 +3727,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Giấy viết: \"Bạn đã vượt qua giai đoạn tồi tệ nhất trong đời rồi.\""
+					"translation": "Giấy viết: \"Bạn đã vượt qua giai đoạn tồi tệ nhất trong đời rồi.\"",
+					"startMs": 36276,
+					"endMs": 41036
 				},
 				{
 					"stem": "Wow! How did the cookie know that?",
@@ -3409,7 +3737,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chà! Sao cái bánh lại biết hay vậy?"
+					"translation": "Chà! Sao cái bánh lại biết hay vậy?",
+					"startMs": 41556,
+					"endMs": 44720
 				},
 				{
 					"stem": "My sentence says, \"All roads lead to Rome.\"",
@@ -3417,7 +3747,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Câu của tớ thì ghi: \"Mọi con đường đều dẫn tới thành Rome.\""
+					"translation": "Câu của tớ thì ghi: \"Mọi con đường đều dẫn tới thành Rome.\"",
+					"startMs": 45300,
+					"endMs": 48748
 				},
 				{
 					"stem": "Why did the cookie say that? I've never been to Rome.",
@@ -3425,7 +3757,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Sao bánh lại viết vậy nhỉ? Tớ đã bao giờ tới Rome đâu."
+					"translation": "Sao bánh lại viết vậy nhỉ? Tớ đã bao giờ tới Rome đâu.",
+					"startMs": 49300,
+					"endMs": 53164
 				},
 				{
 					"stem": "Come on, Peter. This is fun. Are there any more fortunes?",
@@ -3433,7 +3767,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Thôi nào Peter. Trò này vui mà. Còn lời tiên tri nào nữa không?"
+					"translation": "Thôi nào Peter. Trò này vui mà. Còn lời tiên tri nào nữa không?",
+					"startMs": 53780,
+					"endMs": 58160
 				},
 				{
 					"stem": "Sure, but you'll have to eat up all the cookies first.",
@@ -3441,7 +3777,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Có chứ, nhưng cậu phải ăn hết chỗ bánh quy trước đã."
+					"translation": "Có chứ, nhưng cậu phải ăn hết chỗ bánh quy trước đã.",
+					"startMs": 59092,
+					"endMs": 62732
 				},
 				{
 					"stem": "That shouldn't be a problem because I haven't had lunch yet.",
@@ -3449,7 +3787,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chuyện nhỏ thôi, vì tớ vẫn chưa ăn trưa mà."
+					"translation": "Chuyện nhỏ thôi, vì tớ vẫn chưa ăn trưa mà.",
+					"startMs": 63252,
+					"endMs": 66956
 				}
 			],
 			"optionBank": [],
@@ -3586,6 +3926,7 @@
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-high-school-or-vocational-school.mp3",
+			"youtubeId": "cbDjtIxABEA",
 			"transcript": "(Emily and Jessie see John sitting alone on a bench.) Hi, John. Are you okay? You look tired and a little weak. You have dark circles under your eyes, and your lips are pale. I have to decide whether I should go to high school or a vocational school. It's too hard to choose, and I was so worried last night that I couldn't sleep. How come? Don't most people want to go to high school? Everybody except me because I want to be an art worker. I want to go to a vocational school, but my parents don't want me to. I agree with your parents.\n\nYou will never be successful if you go to a vocational school. Whoa! Wait a moment, Jessie! Don't you know that many successful people graduated from vocational schools? Right. Take the designer Xiao Qingyang for example. He went to a vocational school, and now he's world-famous. See, going to a vocational school can be a good choice, so don't worry, John. Follow your heart because it will show you the way.",
 			"questions": [
 				{
@@ -3594,7 +3935,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chào John. Cậu ổn không? Trông cậu hơi mệt và có vẻ yếu sức đấy."
+					"translation": "Chào John. Cậu ổn không? Trông cậu hơi mệt và có vẻ yếu sức đấy.",
+					"startMs": 7600,
+					"endMs": 13424
 				},
 				{
 					"stem": "You have dark circles under your eyes, and your lips are pale.",
@@ -3602,7 +3945,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Quầng thâm dưới mắt cậu lộ rõ, môi cũng nhợt nhạt nữa."
+					"translation": "Quầng thâm dưới mắt cậu lộ rõ, môi cũng nhợt nhạt nữa.",
+					"startMs": 14100,
+					"endMs": 18828
 				},
 				{
 					"stem": "I have to decide whether I should go to high school or a vocational school.",
@@ -3610,7 +3955,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tớ đang phải quyết định xem nên học tiếp cấp ba hay đi học trường nghề."
+					"translation": "Tớ đang phải quyết định xem nên học tiếp cấp ba hay đi học trường nghề.",
+					"startMs": 19252,
+					"endMs": 24364
 				},
 				{
 					"stem": "It's too hard to choose, and I was so worried last night that I couldn't sleep.",
@@ -3618,7 +3965,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Khó chọn quá, tối qua tớ lo lắng tới mức không tài nào ngủ nổi."
+					"translation": "Khó chọn quá, tối qua tớ lo lắng tới mức không tài nào ngủ nổi.",
+					"startMs": 24404,
+					"endMs": 29452
 				},
 				{
 					"stem": "How come? Don't most people want to go to high school?",
@@ -3626,7 +3975,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Sao thế? Hầu hết mọi người đều muốn học tiếp cấp ba mà?"
+					"translation": "Sao thế? Hầu hết mọi người đều muốn học tiếp cấp ba mà?",
+					"startMs": 29792,
+					"endMs": 34220
 				},
 				{
 					"stem": "Everybody except me because I want to be an art worker.",
@@ -3634,7 +3985,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Mọi người đều thế trừ tớ, vì tớ muốn làm công việc liên quan đến nghệ thuật."
+					"translation": "Mọi người đều thế trừ tớ, vì tớ muốn làm công việc liên quan đến nghệ thuật.",
+					"startMs": 34676,
+					"endMs": 38764
 				},
 				{
 					"stem": "I want to go to a vocational school, but my parents don't want me to.",
@@ -3642,7 +3995,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tớ muốn vào trường nghề, nhưng bố mẹ tớ lại không đồng ý."
+					"translation": "Tớ muốn vào trường nghề, nhưng bố mẹ tớ lại không đồng ý.",
+					"startMs": 39156,
+					"endMs": 44460
 				},
 				{
 					"stem": "I agree with your parents. You will never be successful if you go to a vocational school.",
@@ -3650,7 +4005,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tớ đồng ý với bố mẹ cậu. Cậu sẽ chẳng bao giờ thành công được nếu học trường nghề đâu."
+					"translation": "Tớ đồng ý với bố mẹ cậu. Cậu sẽ chẳng bao giờ thành công được nếu học trường nghề đâu.",
+					"startMs": 44916,
+					"endMs": 51500
 				},
 				{
 					"stem": "Whoa! Wait a moment, Jessie! Don't you know that many successful people graduated from vocational schools?",
@@ -3658,7 +4015,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Khoan đã, Jessie! Cậu không biết là có rất nhiều người thành đạt tốt nghiệp từ trường nghề à?"
+					"translation": "Khoan đã, Jessie! Cậu không biết là có rất nhiều người thành đạt tốt nghiệp từ trường nghề à?",
+					"startMs": 52244,
+					"endMs": 60236
 				},
 				{
 					"stem": "Right. Take the designer Xiao Qingyang for example. He went to a vocational school, and now he's world-famous.",
@@ -3666,7 +4025,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đúng đấy. Lấy nhà thiết kế Xiao Qingyang làm ví dụ đi. Anh ấy từng học trường nghề và giờ nổi tiếng khắp thế giới."
+					"translation": "Đúng đấy. Lấy nhà thiết kế Xiao Qingyang làm ví dụ đi. Anh ấy từng học trường nghề và giờ nổi tiếng khắp thế giới.",
+					"startMs": 60244,
+					"endMs": 69196
 				},
 				{
 					"stem": "See, going to a vocational school can be a good choice, so don't worry, John.",
@@ -3674,7 +4035,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Thấy chưa, vào trường nghề vẫn có thể là lựa chọn tốt, nên đừng lo lắng nữa John ạ."
+					"translation": "Thấy chưa, vào trường nghề vẫn có thể là lựa chọn tốt, nên đừng lo lắng nữa John ạ.",
+					"startMs": 69616,
+					"endMs": 76268
 				},
 				{
 					"stem": "Follow your heart because it will show you the way.",
@@ -3682,7 +4045,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Hãy làm theo trái tim mình vì nó sẽ chỉ lối cho cậu."
+					"translation": "Hãy làm theo trái tim mình vì nó sẽ chỉ lối cho cậu.",
+					"startMs": 76468,
+					"endMs": 80100
 				}
 			],
 			"optionBank": [],
@@ -4725,6 +5090,7 @@
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-a-brother-s-love.mp3",
+			"youtubeId": "-3TY7NEpRJk",
 			"transcript": "Hey! What are you guys doing? We are watching a video about Team Long Brothers. Their story is really touching. Team Long Brothers? Who are they? They are two kids from the U.S. Conner Long is nine and his brother, Cayden, is seven. Cayden can't walk. But the Long brothers joined a triathlon together after they learned about it. Really? How did they do it? When Conner swam, he pulled Cayden in a boat. When he ran, he pushed Cayden in a cart. That was hard. It was, but Conner didn't give up. People stood along the road and cheered for them before they got to the finish line.\n\nWow! Conner did a lot for his brother. He is a true hero.",
 			"questions": [
 				{
@@ -4733,7 +5099,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Này! Các cậu đang làm gì đấy?"
+					"translation": "Này! Các cậu đang làm gì đấy?",
+					"startMs": 4244,
+					"endMs": 7244
 				},
 				{
 					"stem": "We are watching a video about Team Long Brothers. Their story is really touching.",
@@ -4741,7 +5109,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Bọn tớ đang xem video về anh em nhà Long. Câu chuyện của họ thật sự rất cảm động."
+					"translation": "Bọn tớ đang xem video về anh em nhà Long. Câu chuyện của họ thật sự rất cảm động.",
+					"startMs": 7430,
+					"endMs": 14348
 				},
 				{
 					"stem": "Team Long Brothers? Who are they?",
@@ -4749,7 +5119,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đội Anh Em nhà Long á? Họ là ai vậy?"
+					"translation": "Đội Anh Em nhà Long á? Họ là ai vậy?",
+					"startMs": 15060,
+					"endMs": 17932
 				},
 				{
 					"stem": "They are two kids from the U.S. Conner Long is nine and his brother, Cayden, is seven.",
@@ -4757,7 +5129,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đó là hai cậu bé người Mỹ. Conner Long chín tuổi còn em trai Cayden bảy tuổi."
+					"translation": "Đó là hai cậu bé người Mỹ. Conner Long chín tuổi còn em trai Cayden bảy tuổi.",
+					"startMs": 18132,
+					"endMs": 25548
 				},
 				{
 					"stem": "Cayden can't walk. But the Long brothers joined a triathlon together after they learned about it.",
@@ -4765,7 +5139,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Cayden không thể đi lại. Nhưng hai anh em nhà Long đã cùng nhau tham gia giải ba môn phối hợp sau khi biết đến cuộc thi."
+					"translation": "Cayden không thể đi lại. Nhưng hai anh em nhà Long đã cùng nhau tham gia giải ba môn phối hợp sau khi biết đến cuộc thi.",
+					"startMs": 26548,
+					"endMs": 33940
 				},
 				{
 					"stem": "Really? How did they do it?",
@@ -4773,7 +5149,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Thật á? Họ đã thi đấu bằng cách nào?"
+					"translation": "Thật á? Họ đã thi đấu bằng cách nào?",
+					"startMs": 33940,
+					"endMs": 36300
 				},
 				{
 					"stem": "When Conner swam, he pulled Cayden in a boat.",
@@ -4781,7 +5159,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Khi Conner bơi, cậu bé kéo theo em trai trên một chiếc thuyền."
+					"translation": "Khi Conner bơi, cậu bé kéo theo em trai trên một chiếc thuyền.",
+					"startMs": 36596,
+					"endMs": 40684
 				},
 				{
 					"stem": "When he ran, he pushed Cayden in a cart.",
@@ -4789,7 +5169,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Khi chạy bộ, cậu đẩy Cayden trên một chiếc xe đẩy."
+					"translation": "Khi chạy bộ, cậu đẩy Cayden trên một chiếc xe đẩy.",
+					"startMs": 40884,
+					"endMs": 44524
 				},
 				{
 					"stem": "That was hard.",
@@ -4797,7 +5179,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chắc hẳn rất vất vả."
+					"translation": "Chắc hẳn rất vất vả.",
+					"startMs": 45108,
+					"endMs": 46700
 				},
 				{
 					"stem": "It was, but Conner didn't give up.",
@@ -4805,7 +5189,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đúng vậy, nhưng Conner đã không hề bỏ cuộc."
+					"translation": "Đúng vậy, nhưng Conner đã không hề bỏ cuộc.",
+					"startMs": 46932,
+					"endMs": 50284
 				},
 				{
 					"stem": "People stood along the road and cheered for them before they got to the finish line.",
@@ -4813,7 +5199,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Mọi người đứng dọc hai bên đường cổ vũ cho hai anh em trước khi họ về đích."
+					"translation": "Mọi người đứng dọc hai bên đường cổ vũ cho hai anh em trước khi họ về đích.",
+					"startMs": 50644,
+					"endMs": 56588
 				},
 				{
 					"stem": "Wow! Conner did a lot for his brother. He is a true hero.",
@@ -4821,7 +5209,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chà! Conner đã làm biết bao điều cho em trai mình. Cậu bé thực sự là một người hùng."
+					"translation": "Chà! Conner đã làm biết bao điều cho em trai mình. Cậu bé thực sự là một người hùng.",
+					"startMs": 57210,
+					"endMs": 62796
 				}
 			],
 			"optionBank": [],
@@ -4958,6 +5348,7 @@
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-an-esl-conversation-about-social-media.mp3",
+			"youtubeId": "Z1kE702Fu_Q",
 			"transcript": "Hey Tony, can I talk to you? Yes, of course Sam. What's up? Do you think we should limit the amount of time the kids spend surfing the internet? good question. Part of me says yes and the other part of me says no. Why are you bringing it up? Well, I'm just worried about all the stuff that I'm seeing on the news. Many people say a lot of crime and violence is brought about from things on the internet. Well, we definitely need to keep an eye on the sites that they are browsing. I always look at the browsing history. But you know there are many ways to delete that. Yes, I know.\n\nWe just need to keep raising them the way that we are. As long as we teach them right from wrong, they will be okay. Maybe you're right. I'm just worried that some of the kids at school will negatively influence them. I know what you mean. But I think they will be okay. There is so much that they can learn using the internet. There's really so much information out there. A lot of it is bad though, Tony. Don't be so optimistic, Samantha. Look at the bright side of things sometimes. You're right. I have just been watching too much news recently. You are a great mom.\n\nI think we are good parents who are doing a great job raising our kids in a crazy world. I suppose you are right. I guess I am just overreacting, aren't I? Yes, everything is okay in moderation. I'll go check up on the kids now. I'm sure that everything is just fine.",
 			"questions": [
 				{
@@ -4966,7 +5357,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Này Tony, em nói chuyện với anh một chút được không?"
+					"translation": "Này Tony, em nói chuyện với anh một chút được không?",
+					"startMs": 5012,
+					"endMs": 7404
 				},
 				{
 					"stem": "Yes, of course Sam. What's up?",
@@ -4974,7 +5367,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Được chứ Sam. Có chuyện gì vậy?"
+					"translation": "Được chứ Sam. Có chuyện gì vậy?",
+					"startMs": 7860,
+					"endMs": 10700
 				},
 				{
 					"stem": "Do you think we should limit the amount of time the kids spend surfing the internet?",
@@ -4982,7 +5377,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Anh có nghĩ chúng ta nên giới hạn thời gian bọn trẻ lướt mạng không?"
+					"translation": "Anh có nghĩ chúng ta nên giới hạn thời gian bọn trẻ lướt mạng không?",
+					"startMs": 11028,
+					"endMs": 15692
 				},
 				{
 					"stem": "Good question. Part of me says yes and the other part of me says no. Why are you bringing it up?",
@@ -4990,7 +5387,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Câu hỏi hay đấy. Nửa anh thấy nên, nửa lại thấy không. Sao em lại nhắc chuyện này?"
+					"translation": "Câu hỏi hay đấy. Nửa anh thấy nên, nửa lại thấy không. Sao em lại nhắc chuyện này?",
+					"startMs": 16692,
+					"endMs": 24160
 				},
 				{
 					"stem": "Well, I'm just worried about all the stuff that I'm seeing on the news.",
@@ -4998,7 +5397,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "À, em chỉ lo lắng về đủ thứ tin tức tiêu cực em xem gần đây."
+					"translation": "À, em chỉ lo lắng về đủ thứ tin tức tiêu cực em xem gần đây.",
+					"startMs": 24660,
+					"endMs": 29164
 				},
 				{
 					"stem": "Many people say a lot of crime and violence is brought about from things on the internet.",
@@ -5006,7 +5407,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nhiều người bảo tội phạm và bạo lực xuất phát khá nhiều từ nội dung trên mạng."
+					"translation": "Nhiều người bảo tội phạm và bạo lực xuất phát khá nhiều từ nội dung trên mạng.",
+					"startMs": 29268,
+					"endMs": 34988
 				},
 				{
 					"stem": "Well, we definitely need to keep an eye on the sites that they are browsing.",
@@ -5014,7 +5417,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Ừ, chắc chắn mình cần để mắt tới những trang web bọn trẻ hay vào."
+					"translation": "Ừ, chắc chắn mình cần để mắt tới những trang web bọn trẻ hay vào.",
+					"startMs": 35156,
+					"endMs": 39500
 				},
 				{
 					"stem": "I always look at the browsing history. But you know there are many ways to delete that.",
@@ -5022,7 +5427,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Em vẫn luôn kiểm tra lịch sử duyệt web. Nhưng anh biết đấy, có khối cách để xóa nó đi."
+					"translation": "Em vẫn luôn kiểm tra lịch sử duyệt web. Nhưng anh biết đấy, có khối cách để xóa nó đi.",
+					"startMs": 39860,
+					"endMs": 45708
 				},
 				{
 					"stem": "Yes, I know. We just need to keep raising them the way that we are.",
@@ -5030,7 +5437,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Anh biết. Mình chỉ cần tiếp tục dạy dỗ chúng như hiện tại thôi."
+					"translation": "Anh biết. Mình chỉ cần tiếp tục dạy dỗ chúng như hiện tại thôi.",
+					"startMs": 46036,
+					"endMs": 50668
 				},
 				{
 					"stem": "As long as we teach them right from wrong, they will be okay.",
@@ -5038,7 +5447,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Miễn là mình dạy bọn trẻ phân biệt đúng sai thì chúng sẽ ổn cả."
+					"translation": "Miễn là mình dạy bọn trẻ phân biệt đúng sai thì chúng sẽ ổn cả.",
+					"startMs": 50836,
+					"endMs": 54764
 				},
 				{
 					"stem": "Maybe you're right. I'm just worried that some of the kids at school will negatively influence them.",
@@ -5046,7 +5457,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Có lẽ anh đúng. Em chỉ sợ vài bạn ở trường sẽ ảnh hưởng xấu tới bọn trẻ."
+					"translation": "Có lẽ anh đúng. Em chỉ sợ vài bạn ở trường sẽ ảnh hưởng xấu tới bọn trẻ.",
+					"startMs": 54868,
+					"endMs": 62252
 				},
 				{
 					"stem": "I know what you mean, but I think they will be okay.",
@@ -5054,7 +5467,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Anh hiểu ý em, nhưng anh tin các con sẽ ổn thôi."
+					"translation": "Anh hiểu ý em, nhưng anh tin các con sẽ ổn thôi.",
+					"startMs": 62420,
+					"endMs": 65868
 				},
 				{
 					"stem": "There is so much that they can learn using the internet. There's really so much information out there.",
@@ -5062,7 +5477,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Có rất nhiều điều bổ ích để học trên internet. Nguồn kiến thức ngoài kia phong phú lắm."
+					"translation": "Có rất nhiều điều bổ ích để học trên internet. Nguồn kiến thức ngoài kia phong phú lắm.",
+					"startMs": 66036,
+					"endMs": 72396
 				},
 				{
 					"stem": "A lot of it is bad though, Tony.",
@@ -5070,7 +5487,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nhưng nhiều thông tin xấu lắm anh ạ, Tony."
+					"translation": "Nhưng nhiều thông tin xấu lắm anh ạ, Tony.",
+					"startMs": 72756,
+					"endMs": 75404
 				},
 				{
 					"stem": "Don't be so optimistic, Samantha. Look at the bright side of things sometimes.",
@@ -5078,7 +5497,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đừng bi quan quá vậy Samantha. Thỉnh thoảng hãy nhìn vào mặt tích cực của mọi việc chứ."
+					"translation": "Đừng bi quan quá vậy Samantha. Thỉnh thoảng hãy nhìn vào mặt tích cực của mọi việc chứ.",
+					"startMs": 75604,
+					"endMs": 81068
 				},
 				{
 					"stem": "You're right. I have just been watching too much news recently.",
@@ -5086,7 +5507,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Anh nói đúng. Gần đây em chỉ xem tin tức nhiều quá thôi."
+					"translation": "Anh nói đúng. Gần đây em chỉ xem tin tức nhiều quá thôi.",
+					"startMs": 81268,
+					"endMs": 86444
 				},
 				{
 					"stem": "You are a great mom. I think we are good parents who are doing a great job raising our kids in a crazy world.",
@@ -5094,7 +5517,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Em là một người mẹ tuyệt vời. Anh nghĩ tụi mình đều đang nuôi dạy con rất tốt trong một thế giới đầy biến động."
+					"translation": "Em là một người mẹ tuyệt vời. Anh nghĩ tụi mình đều đang nuôi dạy con rất tốt trong một thế giới đầy biến động.",
+					"startMs": 86740,
+					"endMs": 95020
 				},
 				{
 					"stem": "I suppose you are right. I guess I am just overreacting, aren't I?",
@@ -5102,7 +5527,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chắc anh nói đúng. Hình như em hơi phản ứng thái quá rồi nhỉ?"
+					"translation": "Chắc anh nói đúng. Hình như em hơi phản ứng thái quá rồi nhỉ?",
+					"startMs": 95348,
+					"endMs": 100844
 				},
 				{
 					"stem": "Yes, everything is okay in moderation. I'll go check up on the kids now. I'm sure that everything is just fine.",
@@ -5110,7 +5537,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Ừ, cái gì vừa đủ cũng đều ổn. Giờ anh đi xem bọn trẻ thế nào nhé. Anh chắc mọi thứ đều ổn thôi."
+					"translation": "Ừ, cái gì vừa đủ cũng đều ổn. Giờ anh đi xem bọn trẻ thế nào nhé. Anh chắc mọi thứ đều ổn thôi.",
+					"startMs": 101044,
+					"endMs": 109612
 				}
 			],
 			"optionBank": [],
@@ -5247,6 +5676,7 @@
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-the-comic-book-and-the-ghost.mp3",
+			"youtubeId": "Ku1P5ZNQzN0",
 			"transcript": "(In the classroom) I called you for my comic book last night, but you didn't answer. I didn't? When did you call? About nine thirty. What were you doing then? Oh, I was sleeping when you called. Guess what! I had a very strange dream, and you were in my dream. Me? What was I doing? You were watching a movie when I entered the living room. Then? Suddenly, an angry ghost came out of the TV and attacked you. Oh, no! That was terrible! It was, but I fought the ghost and saved you. You did? How? I threw your comic book at the ghost. So... after I woke up, I found these. ... PETER!!!",
 			"questions": [
 				{
@@ -5255,7 +5685,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tối qua tớ gọi điện đòi cuốn truyện tranh mà cậu không nghe máy."
+					"translation": "Tối qua tớ gọi điện đòi cuốn truyện tranh mà cậu không nghe máy.",
+					"startMs": 7040,
+					"endMs": 11756
 				},
 				{
 					"stem": "I didn't? When did you call?",
@@ -5263,7 +5695,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Thật á? Cậu gọi lúc mấy giờ thế?"
+					"translation": "Thật á? Cậu gọi lúc mấy giờ thế?",
+					"startMs": 11828,
+					"endMs": 14412
 				},
 				{
 					"stem": "About nine thirty. What were you doing then?",
@@ -5271,7 +5705,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Khoảng chín rưỡi tối. Lúc đó cậu đang làm gì vậy?"
+					"translation": "Khoảng chín rưỡi tối. Lúc đó cậu đang làm gì vậy?",
+					"startMs": 14804,
+					"endMs": 18336
 				},
 				{
 					"stem": "Oh, I was sleeping when you called.",
@@ -5279,7 +5715,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Ồ, lúc cậu gọi thì tớ đang ngủ rồi."
+					"translation": "Ồ, lúc cậu gọi thì tớ đang ngủ rồi.",
+					"startMs": 18336,
+					"endMs": 21292
 				},
 				{
 					"stem": "Guess what! I had a very strange dream, and you were in my dream.",
@@ -5287,7 +5725,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đoán xem! Tớ vừa mơ một giấc mơ kỳ lạ lắm, và có cả cậu trong đó nữa."
+					"translation": "Đoán xem! Tớ vừa mơ một giấc mơ kỳ lạ lắm, và có cả cậu trong đó nữa.",
+					"startMs": 21460,
+					"endMs": 27212
 				},
 				{
 					"stem": "Me? What was I doing?",
@@ -5295,7 +5735,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tớ á? Lúc đó tớ đang làm gì vậy?"
+					"translation": "Tớ á? Lúc đó tớ đang làm gì vậy?",
+					"startMs": 27444,
+					"endMs": 29900
 				},
 				{
 					"stem": "You were watching a movie when I entered the living room.",
@@ -5303,7 +5745,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Cậu đang xem phim khi tớ bước vào phòng khách."
+					"translation": "Cậu đang xem phim khi tớ bước vào phòng khách.",
+					"startMs": 29940,
+					"endMs": 33452
 				},
 				{
 					"stem": "Then?",
@@ -5311,7 +5755,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Rồi sao nữa?"
+					"translation": "Rồi sao nữa?",
+					"startMs": 33844,
+					"endMs": 34604
 				},
 				{
 					"stem": "Suddenly, an angry ghost came out of the TV and attacked you.",
@@ -5319,7 +5765,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đột nhiên có một con ma giận dữ chui ra từ TV và tấn công cậu."
+					"translation": "Đột nhiên có một con ma giận dữ chui ra từ TV và tấn công cậu.",
+					"startMs": 35589,
+					"endMs": 40492
 				},
 				{
 					"stem": "Oh, no! That was terrible!",
@@ -5327,7 +5775,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Trời ơi! Nghe kinh khủng quá!"
+					"translation": "Trời ơi! Nghe kinh khủng quá!",
+					"startMs": 40852,
+					"endMs": 43968
 				},
 				{
 					"stem": "It was, but I fought the ghost and saved you.",
@@ -5335,7 +5785,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đúng thế, nhưng tớ đã đánh lại con ma và cứu được cậu."
+					"translation": "Đúng thế, nhưng tớ đã đánh lại con ma và cứu được cậu.",
+					"startMs": 43968,
+					"endMs": 47788
 				},
 				{
 					"stem": "You did? How?",
@@ -5343,7 +5795,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Cậu cứu tớ thật á? Bằng cách nào?"
+					"translation": "Cậu cứu tớ thật á? Bằng cách nào?",
+					"startMs": 47924,
+					"endMs": 49740
 				},
 				{
 					"stem": "I threw your comic book at the ghost. So, after I woke up, I found these.",
@@ -5351,7 +5805,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tớ ném cuốn truyện tranh của cậu vào con ma. Thế nên sáng nay ngủ dậy, tớ thấy mấy mảnh này đây."
+					"translation": "Tớ ném cuốn truyện tranh của cậu vào con ma. Thế nên sáng nay ngủ dậy, tớ thấy mấy mảnh này đây.",
+					"startMs": 50324,
+					"endMs": 56972
 				},
 				{
 					"stem": "Peter!",
@@ -5359,7 +5815,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Peter!"
+					"translation": "Peter!",
+					"startMs": 57180,
+					"endMs": 57890
 				}
 			],
 			"optionBank": [],
@@ -5614,6 +6072,7 @@
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-small-talk-everyday-english.mp3",
+			"youtubeId": "ry9SYnV3svc",
 			"transcript": "So what's new, Mark How is your new job going? To be honest, I can't complain I really love the company that I am working for My co-workers are all really friendly and helpful, they really help me feel welcome It's a really energetic and fun atmosphere My boss is hilarious and he's really flexible Really, how so He allows me to come in when I want and make my own hours, I can also leave early if I start early There is no real dress code either I can wear jeans and a T-shirt if I want I can even wear shorts in the summer Wow, it sounds really cool, I can't stand wearing a suit every day\n\nWhich do you prefer, working late or finishing early I prefer finishing early, I really enjoy the morning, I love getting up early and going for a run There's nothing like watching the sunrise while drinking my morning coffee Really, I am opposite, I love sleeping in, I am most alert in the evenings, I'm a real night owl Well, you know what they say the early bird catches the worm You know, you could be right, maybe I will try to go to bed a little earlier tonight",
 			"questions": [
 				{
@@ -5622,7 +6081,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Có gì mới không Mark? Công việc mới của cậu dạo này thế nào?"
+					"translation": "Có gì mới không Mark? Công việc mới của cậu dạo này thế nào?",
+					"startMs": 12404,
+					"endMs": 16972
 				},
 				{
 					"stem": "To be honest, I can't complain. I really love the company that I am working for.",
@@ -5630,7 +6091,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Thật lòng thì chẳng chê vào đâu được. Tớ rất thích công ty mình đang làm việc."
+					"translation": "Thật lòng thì chẳng chê vào đâu được. Tớ rất thích công ty mình đang làm việc.",
+					"startMs": 17620,
+					"endMs": 24940
 				},
 				{
 					"stem": "My co-workers are all really friendly and helpful, and they really help me feel welcome.",
@@ -5638,7 +6101,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Đồng nghiệp của tớ ai cũng thân thiện, nhiệt tình và giúp tớ thấy rất được chào đón."
+					"translation": "Đồng nghiệp của tớ ai cũng thân thiện, nhiệt tình và giúp tớ thấy rất được chào đón.",
+					"startMs": 26036,
+					"endMs": 33132
 				},
 				{
 					"stem": "It's a really energetic and fun atmosphere.",
@@ -5646,7 +6111,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Không khí làm việc rất năng động và vui vẻ."
+					"translation": "Không khí làm việc rất năng động và vui vẻ.",
+					"startMs": 34004,
+					"endMs": 37324
 				},
 				{
 					"stem": "My boss is hilarious and he's really flexible.",
@@ -5654,7 +6121,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Sếp tớ thì hài hước mà lại cực kỳ linh hoạt."
+					"translation": "Sếp tớ thì hài hước mà lại cực kỳ linh hoạt.",
+					"startMs": 38228,
+					"endMs": 42924
 				},
 				{
 					"stem": "Really, how so?",
@@ -5662,7 +6131,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Thật á, linh hoạt thế nào cơ?"
+					"translation": "Thật á, linh hoạt thế nào cơ?",
+					"startMs": 43572,
+					"endMs": 46636
 				},
 				{
 					"stem": "He allows me to come in when I want and make my own hours, and I can also leave early if I start early.",
@@ -5670,7 +6141,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Ông ấy cho tớ đến lúc nào tùy thích, tự sắp xếp giờ làm và có thể về sớm nếu đi làm sớm."
+					"translation": "Ông ấy cho tớ đến lúc nào tùy thích, tự sắp xếp giờ làm và có thể về sớm nếu đi làm sớm.",
+					"startMs": 47540,
+					"endMs": 57036
 				},
 				{
 					"stem": "There is no real dress code either. I can wear jeans and a T-shirt if I want.",
@@ -5678,7 +6151,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Cũng chẳng có quy định trang phục khắt khe nào cả. Tớ có thể mặc quần jeans với áo phông nếu muốn."
+					"translation": "Cũng chẳng có quy định trang phục khắt khe nào cả. Tớ có thể mặc quần jeans với áo phông nếu muốn.",
+					"startMs": 57748,
+					"endMs": 64364
 				},
 				{
 					"stem": "I can even wear shorts in the summer.",
@@ -5686,7 +6161,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Mùa hè thậm chí mặc quần short đi làm cũng được."
+					"translation": "Mùa hè thậm chí mặc quần short đi làm cũng được.",
+					"startMs": 64884,
+					"endMs": 67756
 				},
 				{
 					"stem": "Wow, it sounds really cool. I can't stand wearing a suit every day.",
@@ -5694,7 +6171,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chà, nghe thích thật đấy. Tớ phát ngán cảnh ngày nào cũng phải mặc vest rồi."
+					"translation": "Chà, nghe thích thật đấy. Tớ phát ngán cảnh ngày nào cũng phải mặc vest rồi.",
+					"startMs": 68308,
+					"endMs": 75948
 				},
 				{
 					"stem": "Which do you prefer, working late or finishing early?",
@@ -5702,7 +6181,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Cậu thích làm muộn hay tan làm sớm hơn?"
+					"translation": "Cậu thích làm muộn hay tan làm sớm hơn?",
+					"startMs": 76500,
+					"endMs": 81196
 				},
 				{
 					"stem": "I prefer finishing early. I really enjoy the morning and I love getting up early and going for a run.",
@@ -5710,7 +6191,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tớ thích về sớm hơn. Tớ rất thích buổi sáng, thích dậy sớm rồi đi chạy bộ."
+					"translation": "Tớ thích về sớm hơn. Tớ rất thích buổi sáng, thích dậy sớm rồi đi chạy bộ.",
+					"startMs": 81876,
+					"endMs": 90924
 				},
 				{
 					"stem": "There's nothing like watching the sunrise while drinking my morning coffee.",
@@ -5718,7 +6201,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Chẳng có gì tuyệt bằng vừa ngắm bình minh vừa nhâm nhi cà phê sáng."
+					"translation": "Chẳng có gì tuyệt bằng vừa ngắm bình minh vừa nhâm nhi cà phê sáng.",
+					"startMs": 91572,
+					"endMs": 96652
 				},
 				{
 					"stem": "Really? I am the opposite. I love sleeping in and I am most alert in the evenings.",
@@ -5726,7 +6211,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Thật á? Tớ thì ngược lại hoàn toàn. Tớ thích ngủ nướng và tỉnh táo nhất vào buổi tối."
+					"translation": "Thật á? Tớ thì ngược lại hoàn toàn. Tớ thích ngủ nướng và tỉnh táo nhất vào buổi tối.",
+					"startMs": 97588,
+					"endMs": 107628
 				},
 				{
 					"stem": "I'm a real night owl.",
@@ -5734,7 +6221,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Tớ đúng chuẩn cú đêm luôn."
+					"translation": "Tớ đúng chuẩn cú đêm luôn.",
+					"startMs": 108084,
+					"endMs": 109996
 				},
 				{
 					"stem": "Well, you know what they say: the early bird catches the worm.",
@@ -5742,7 +6231,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "À, cậu biết người ta hay nói câu: trâu chậm uống nước đục, dậy sớm mới nắm bắt được cơ hội mà."
+					"translation": "À, cậu biết người ta hay nói câu: trâu chậm uống nước đục, dậy sớm mới nắm bắt được cơ hội mà.",
+					"startMs": 114100,
+					"endMs": 119532
 				},
 				{
 					"stem": "You know, you could be right. Maybe I will try to go to bed a little earlier tonight.",
@@ -5750,7 +6241,9 @@
 					"answer": "PASS",
 					"alts": "",
 					"type": "shadowing",
-					"translation": "Nghe cũng có lý đấy. Có khi tối nay tớ sẽ thử đi ngủ sớm hơn một chút."
+					"translation": "Nghe cũng có lý đấy. Có khi tối nay tớ sẽ thử đi ngủ sớm hơn một chút.",
+					"startMs": 120084,
+					"endMs": 127212
 				}
 			],
 			"optionBank": [],
