@@ -528,7 +528,7 @@ export function ShadowingLessonWorkspace({
 	const watch = useShadowingWatch({
 		active: view === "watch",
 		sentences,
-		currentIdx,
+		currentIdxRef,
 		onIndexChange: goToIndex,
 		segment,
 	});
@@ -815,7 +815,7 @@ export function ShadowingLessonWorkspace({
 	/** Ghi âm và nghe lại bản ghi không có ở «Xem». */
 	const runWatchShortcut: Partial<typeof runShortcut> = {
 		play: watch.toggle,
-		replay: () => watch.select(currentIdxRef.current),
+		replay: watch.replay,
 		previous: () => watch.step(-1),
 		next: () => watch.step(1),
 	};

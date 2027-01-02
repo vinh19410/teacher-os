@@ -428,6 +428,10 @@ describe("watching", () => {
 		connectPlayer();
 		pointerClick(tab("Xem"));
 		advance(1_000);
+		const starts = sent("playVideo").length;
+		pressOnFocus("p");
+		expect(sent("playVideo")).toHaveLength(starts + 1);
+		expect(sent("seekTo").at(-1)?.args).toEqual([0, true]);
 		pointerClick(tab("Luyện từng câu"));
 		expect(screen.getByTestId("shadowing-sentence-pos").textContent).toBe(
 			"Câu 01/03",

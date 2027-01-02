@@ -553,7 +553,7 @@ export function createYoutubeEmbed({
 				if (segment?.step === "seeking" && playerState !== STATE_PLAYING) {
 					beginPass();
 				}
-				if (wantedRate !== null && segment?.rate === undefined) {
+				if (wantedRate !== null) {
 					command("setPlaybackRate", wantedRate);
 				}
 				break;

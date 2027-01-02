@@ -1,6 +1,13 @@
 import { readShadowingTiming } from "@teacher-os/api/lib/shadowing";
 import type { ShadowingSegment } from "@teacher-os/ui/components/quiz/use-shadowing-segment";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type RefObject,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 
 const POLL_MS = 100;
 /** Tua tới sớm hơn mốc chừng này thì vẫn tính là câu vừa chọn. */
@@ -24,13 +31,14 @@ interface TimedSentence {
 export function useShadowingWatch({
 	active,
 	sentences,
-	currentIdx,
+	currentIdxRef,
 	onIndexChange,
 	segment,
 }: {
 	active: boolean;
 	sentences: ReadonlyArray<{ startMs?: number; endMs?: number }>;
-	currentIdx: number;
+	/** Đọc qua ref: câu có thể vừa đổi mà trang chưa vẽ lại. */
+	currentIdxRef: RefObject<number>;
 	onIndexChange: (index: number) => void;
 	segment: ShadowingSegment;
 }) {
@@ -83,8 +91,9 @@ export function useShadowingWatch({
 					: "spoken",
 		);
 		// Chưa tới câu đầu có mốc: người học có thể đang đứng ở câu không mốc trước nó.
-		const index = current?.index ?? Math.min(currentIdx, first.index);
-		if (index !== currentIdx) onIndexChange(index);
+		const index =
+			current?.index ?? Math.min(currentIdxRef.current, first.index);
+		if (index !== currentIdxRef.current) onIndexChange(index);
 	};
 	const syncRef = useRef(sync);
 	syncRef.current = sync;
@@ -120,7 +129,7 @@ export function useShadowingWatch({
 	};
 	/** Câu đang chọn, hoặc câu có mốc gần nhất phía trước nó. */
 	const startingPoint = () =>
-		timed.findLast((item) => item.index <= currentIdx);
+		timed.findLast((item) => item.index <= currentIdxRef.current);
 
 	const select = (index: number) => {
 		const target = timed.find((item) => item.index === index);
@@ -147,6 +156,8 @@ export function useShadowingWatch({
 			else playSentence(startingPoint());
 		},
 		select,
+		/** Phát lại câu đang xem từ đầu câu; câu không có mốc thì từ câu có mốc trước nó. */
+		replay: () => playSentence(startingPoint()),
 		canSelect: useCallback(
 			(index: number) => timed.some((item) => item.index === index),
 			[timed],
@@ -156,12 +167,12 @@ export function useShadowingWatch({
 				delta === 1
 					? timed.find((item) =>
 							line === "before"
-								? item.index >= currentIdx
-								: item.index > currentIdx,
+								? item.index >= currentIdxRef.current
+								: item.index > currentIdxRef.current,
 						)
 					: line === "before"
 						? undefined
-						: timed.findLast((item) => item.index < currentIdx);
+						: timed.findLast((item) => item.index < currentIdxRef.current);
 			if (target) select(target.index);
 		},
 	};

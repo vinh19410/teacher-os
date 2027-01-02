@@ -249,6 +249,34 @@ describe("youtube embed controller", () => {
 		expect(phase()).toBe("idle");
 	});
 
+	test("sends the chosen speed again once YouTube is ready, even if the video is already running", () => {
+		embed.destroy();
+		const sent: { func?: string; args?: unknown[] }[] = [];
+		const frameWindow = {
+			postMessage: (raw: string) => sent.push(JSON.parse(raw)),
+		};
+		embed = createYoutubeEmbed({
+			frame: { contentWindow: frameWindow } as unknown as HTMLIFrameElement,
+			onStatus: () => {},
+		});
+		const say = (event: string, info?: unknown) =>
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					origin: YOUTUBE_EMBED_ORIGIN,
+					source: frameWindow as unknown as Window,
+					data: JSON.stringify({ event, info }),
+				}),
+			);
+		embed.setRate(1.5);
+		embed.playSegment({ startMs: 1_000, endMs: 2_000, rate: 1.5 });
+		say("initialDelivery", { playerState: 1, currentTime: 0 });
+		sent.length = 0;
+		say("onReady");
+		expect(
+			sent.filter(({ func }) => func === "setPlaybackRate").at(-1)?.args,
+		).toEqual([1.5]);
+	});
+
 	test("reports a stall in the middle of continuous play, and recovers from it", async () => {
 		embed.playFrom(5_000);
 		await vi.advanceTimersByTimeAsync(3_000);
