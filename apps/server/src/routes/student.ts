@@ -131,6 +131,14 @@ import {
 import { servePrivateAudioObject } from "../lib/feedback-audio-response";
 import { toQuizAttemptMedia } from "../lib/media-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
+import {
+	isSessionLocked,
+	loadMilestoneLocks,
+	MILESTONE_LOCKED_ERROR,
+	redactLockedLesson,
+	redactLockedNextSession,
+	withoutLockedAssignments,
+} from "../lib/milestone-lock";
 import { sanitizeDeliveryError } from "../lib/notifications/deliver";
 import { notificationDepsFrom } from "../lib/notifications/emit";
 import {
@@ -1428,7 +1436,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		const db = deps.getDb();
 		const now = deps.now ? deps.now() : new Date();
 
-		const [enrollmentRows, teacherOf] = await Promise.all([
+		const [enrollmentRows, teacherOf, milestoneLocks] = await Promise.all([
 			db
 				.select(studentClassColumns)
 				.from(enrollment)
@@ -1442,6 +1450,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				)
 				.orderBy(asc(classTable.createdAt), asc(classTable.id)),
 			loadClassTeachers(db, orgId),
+			loadMilestoneLocks(db, orgId, s.id),
 		]);
 
 		const classes = await Promise.all(
@@ -1449,7 +1458,10 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				toStudentClass(
 					cls,
 					cls.status === "active" && cls.enrollmentStatus === "active"
-						? await loadNextSession(db, orgId, cls.id, now, cls.enrollmentId)
+						? redactLockedNextSession(
+								await loadNextSession(db, orgId, cls.id, now, cls.enrollmentId),
+								milestoneLocks.get(cls.id),
+							)
 						: null,
 					teacherOf(cls.id),
 				),
@@ -1493,7 +1505,10 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				name: s.name,
 			},
 			classes,
-			assignments: [...classAssignmentItems, ...gradingItems],
+			assignments: [
+				...withoutLockedAssignments(classAssignmentItems, milestoneLocks),
+				...gradingItems,
+			],
 		};
 
 		return c.json(response);
@@ -1502,14 +1517,22 @@ export function studentRoutes(deps: StudentRouteDeps) {
 	/** Các phần của một bộ đề đã giao cho chính học viên, đúng thứ tự phần. */
 	router.get("/test-deliveries/:deliveryKey", async (c) => {
 		const { student: s, orgId } = c.get("studentCtx");
-		const assignments = await loadClassAssignmentItems(
-			deps.getDb(),
+		const db = deps.getDb();
+		const given = await loadClassAssignmentItems(
+			db,
 			orgId,
 			s.id,
 			undefined,
 			getNow(),
 			{ testDeliveryKey: c.req.param("deliveryKey") },
 		);
+		const assignments = withoutLockedAssignments(
+			given,
+			await loadMilestoneLocks(db, orgId, s.id),
+		);
+		if (given.length > 0 && assignments.length === 0) {
+			return c.json(MILESTONE_LOCKED_ERROR, 403);
+		}
 		assignments.sort(
 			(a, b) =>
 				(a.testDelivery?.position ?? 0) - (b.testDelivery?.position ?? 0),
@@ -1546,15 +1569,17 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		if (!row) return c.json({ error: "class not found" }, 404);
 
 		const now = deps.now ? deps.now() : new Date();
+		const curriculumLoading = loadClassCurriculumSummary(db, orgId, row.id);
 		const [
 			teacherOf,
 			nextSession,
 			lessonRows,
 			meetingRows,
-			assignments,
+			visibleAssignments,
 			curriculumSummary,
 			directMaterialRows,
 			absenceShiftMaps,
+			milestoneLocks,
 		] = await Promise.all([
 			loadClassTeachers(db, orgId),
 			row.status === "active"
@@ -1609,7 +1634,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			loadClassAssignmentItems(db, orgId, s.id, row.id, now, {
 				mode: "class_detail",
 			}),
-			loadClassCurriculumSummary(db, orgId, row.id),
+			curriculumLoading,
 			db
 				.select({
 					date: lessonMaterial.date,
@@ -1624,7 +1649,22 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					),
 				),
 			loadStudentAbsenceShiftMaps(db, orgId, [row.enrollmentId]),
+			loadMilestoneLocks(db, orgId, s.id, {
+				classId: row.id,
+				loadCurriculum: () => curriculumLoading,
+			}),
 		]);
+		const milestoneLock = milestoneLocks.get(row.id);
+		const visibleCurriculum = (day: string) => {
+			const entry = curriculumSummary.byDate.get(day);
+			return milestoneLock
+				? milestoneLock.visibleCurriculum(day, entry)
+				: entry;
+		};
+		const assignments = withoutLockedAssignments(
+			visibleAssignments,
+			milestoneLocks,
+		);
 
 		const directByDate = new Map<
 			string,
@@ -1670,7 +1710,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				l.status === "holiday" || l.status === "cancelled" || isShiftedAbsent;
 			const curr =
 				l.date && l.status !== "holiday" && !isShiftedAbsent
-					? curriculumSummary.byDate.get(l.date)
+					? visibleCurriculum(l.date)
 					: undefined;
 			let lectureCount = 0;
 			let homeworkCount = 0;
@@ -1688,26 +1728,33 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				l.date && l.status !== "holiday"
 					? countAssignedWork(assignmentsByDate.get(l.date) ?? [])
 					: 0;
-			return {
-				...base,
-				...(curr
-					? {
-							moduleId: curr.moduleId,
-							moduleTitle: curr.moduleTitle,
-							syllabusTitle: curr.title,
-							objectives: curr.objectives,
-							lessonKind: curr.kind,
-						}
-					: {}),
-				lectureCount,
-				homeworkCount,
-				assignmentCount,
-			};
+			return redactLockedLesson(
+				{
+					...base,
+					...(curr
+						? {
+								moduleId: curr.moduleId,
+								moduleTitle: curr.moduleTitle,
+								syllabusTitle: curr.title,
+								objectives: curr.objectives,
+								lessonKind: curr.kind,
+							}
+						: {}),
+					lectureCount,
+					homeworkCount,
+					assignmentCount,
+				},
+				milestoneLock,
+			);
 		});
 
 		const response: StudentClassDetail = {
 			class: {
-				...toStudentClass(row, nextSession, teacherOf(row.id)),
+				...toStudentClass(
+					row,
+					redactLockedNextSession(nextSession, milestoneLock),
+					teacherOf(row.id),
+				),
 				startDate: row.startDate,
 			},
 			lessons: orderStudentLessons(lessons),
@@ -1749,6 +1796,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		if (!row) return c.json({ error: "session not found" }, 404);
 
 		const now = deps.now ? deps.now() : new Date();
+		const curriculumLoading = loadClassCurriculumSummary(db, orgId, row.id);
 		const [
 			teacherOf,
 			allLessonRows,
@@ -1757,6 +1805,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			directMaterialRows,
 			allAssignments,
 			absenceShiftMaps,
+			milestoneLocks,
 		] = await Promise.all([
 			loadClassTeachers(db, orgId),
 			db
@@ -1804,7 +1853,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					),
 				)
 				.limit(1),
-			loadClassCurriculumSummary(db, orgId, row.id),
+			curriculumLoading,
 			db
 				.select({
 					id: material.id,
@@ -1845,7 +1894,19 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				mode: "session_detail",
 			}),
 			loadStudentAbsenceShiftMaps(db, orgId, [row.enrollmentId]),
+			loadMilestoneLocks(db, orgId, s.id, {
+				classId: row.id,
+				loadCurriculum: () => curriculumLoading,
+			}),
 		]);
+		const milestoneLock = milestoneLocks.get(row.id);
+		const visibleCurriculum = (day: string) => {
+			const entry = curriculumSummary.byDate.get(day);
+			return milestoneLock
+				? milestoneLock.visibleCurriculum(day, entry)
+				: entry;
+		};
+		const isLocked = milestoneLock?.covers(date) ?? false;
 
 		const dateRows = allLessonRows.filter((l) => l.date === date);
 		if (dateRows.length === 0) {
@@ -1901,12 +1962,12 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		}
 
 		const currEntry = !isAllHolidayOrShifted
-			? curriculumSummary.byDate.get(date)
+			? visibleCurriculum(date)
 			: undefined;
 
 		let lectures: StudentLessonMaterialView[] = [];
 		let homeworkMaterials: StudentLessonMaterialView[] = [];
-		if (!isInactive) {
+		if (!isInactive && !isLocked) {
 			const directViews: StudentLessonMaterialView[] = directMaterialRows.map(
 				(r) => ({
 					id: r.id,
@@ -1984,7 +2045,9 @@ export function studentRoutes(deps: StudentRouteDeps) {
 
 		const sessionAssignments = isAllHoliday
 			? []
-			: allAssignments.filter((item) => item.sessionDate === date);
+			: withoutLockedAssignments(allAssignments, milestoneLocks).filter(
+					(item) => item.sessionDate === date,
+				);
 		const curriculum =
 			currEntry && curriculumSummary.syllabus
 				? {
@@ -2023,16 +2086,21 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				teacher: teacherOf(row.id),
 			},
 			session: {
-				...baseLesson,
-				...(currEntry
-					? {
-							moduleId: currEntry.moduleId,
-							moduleTitle: currEntry.moduleTitle,
-							syllabusTitle: currEntry.title,
-							objectives: currEntry.objectives,
-							lessonKind: currEntry.kind,
-						}
-					: {}),
+				...redactLockedLesson(
+					{
+						...baseLesson,
+						...(currEntry
+							? {
+									moduleId: currEntry.moduleId,
+									moduleTitle: currEntry.moduleTitle,
+									syllabusTitle: currEntry.title,
+									objectives: currEntry.objectives,
+									lessonKind: currEntry.kind,
+								}
+							: {}),
+					},
+					milestoneLock,
+				),
 				lectureCount: lectures.length,
 				homeworkCount: homeworkMaterials.length,
 				assignmentCount: countAssignedWork(sessionAssignments),
@@ -2145,6 +2213,9 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				code: ZOOM_JOIN_ERROR_CODES.SESSION_INACTIVE,
 			};
 			return c.json(body, 409);
+		}
+		if (await isSessionLocked(db, orgId, s.id, cls.id, date)) {
+			return c.json(MILESTONE_LOCKED_ERROR, 403);
 		}
 
 		const now = deps.now ? deps.now() : new Date();
@@ -2360,6 +2431,11 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			);
 		}
 
+		if (await isSessionLocked(db, orgId, s.id, classId, date)) {
+			c.header("Cache-Control", "no-store");
+			return c.json(MILESTONE_LOCKED_ERROR, 403);
+		}
+
 		const [meeting] = await db
 			.select({
 				recordingStatus: classSessionMeeting.recordingStatus,
@@ -2478,8 +2554,9 @@ export function studentRoutes(deps: StudentRouteDeps) {
 
 		const now = deps.now ? deps.now() : new Date();
 		const classIds = classRows.map((r) => r.id);
-		const [teacherOf, ...nextSessions] = await Promise.all([
+		const [teacherOf, milestoneLocks, ...nextSessions] = await Promise.all([
 			loadClassTeachers(db, orgId),
+			loadMilestoneLocks(db, orgId, s.id),
 			...classRows.map((r) =>
 				r.status === "active"
 					? loadNextSession(db, orgId, r.id, now, r.enrollmentId)
@@ -2488,7 +2565,14 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		]);
 
 		const classes = classRows.map((row, index) =>
-			toStudentClass(row, nextSessions[index] ?? null, teacherOf(row.id)),
+			toStudentClass(
+				row,
+				redactLockedNextSession(
+					nextSessions[index] ?? null,
+					milestoneLocks.get(row.id),
+				),
+				teacherOf(row.id),
+			),
 		);
 
 		const [lessonRows, meetingRows] = await Promise.all([
@@ -2590,7 +2674,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 
 			for (const lessonItem of ordered) {
 				const scheduleLesson: StudentScheduleLesson = {
-					...lessonItem,
+					...redactLockedLesson(lessonItem, milestoneLocks.get(classRow.id)),
 					classId: classRow.id,
 					className: classRow.name,
 				};
@@ -2781,6 +2865,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				due: classAssignment.due,
 				dueAt: classAssignment.dueAt,
 				promptId: classAssignment.promptId,
+				sessionDate: classAssignment.sessionDate,
 			})
 			.from(classAssignment)
 			.innerJoin(
@@ -2841,6 +2926,13 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					eq(quizAttempt.studentId, s.id),
 				),
 			);
+		if (
+			attempt?.status !== "submitted" &&
+			(await isSessionLocked(db, orgId, s.id, row.classId, row.sessionDate))
+		) {
+			c.header("Cache-Control", "no-store");
+			return c.json(MILESTONE_LOCKED_ERROR, 403);
+		}
 
 		const questions = parseQuizQuestions(
 			attempt ? attempt.questionsSnapshot : prompt.questions,
@@ -2942,9 +3034,12 @@ export function studentRoutes(deps: StudentRouteDeps) {
 	router.get("/assignments/:assignmentId/audio", async (c) => {
 		const { student: s, orgId } = c.get("studentCtx");
 		const assignmentId = c.req.param("assignmentId");
-		const [row] = await deps
-			.getDb()
+		const db = deps.getDb();
+		const [row] = await db
 			.select({
+				classId: classAssignment.classId,
+				sessionDate: classAssignment.sessionDate,
+				submittedAt: classAssignmentTarget.submittedAt,
 				audioUrl: assignmentPrompt.audioUrl,
 				audioKey: assignmentPrompt.audioKey,
 				audioName: assignmentPrompt.audioName,
@@ -2976,6 +3071,13 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			.limit(1);
 		if (!row || (!row.audioUrl && !row.audioKey)) {
 			return c.json({ error: "audio not found" }, 404);
+		}
+		if (
+			row.submittedAt === null &&
+			(await isSessionLocked(db, orgId, s.id, row.classId, row.sessionDate))
+		) {
+			c.header("Cache-Control", "no-store");
+			return c.json(MILESTONE_LOCKED_ERROR, 403);
 		}
 		return serveStudyPackAudio({
 			audioKey: row.audioKey,
@@ -3015,6 +3117,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			.select({
 				promptId: classAssignment.promptId,
 				classId: classAssignment.classId,
+				sessionDate: classAssignment.sessionDate,
 			})
 			.from(classAssignment)
 			.innerJoin(
@@ -3051,10 +3154,15 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			eq(quizAttempt.studentId, s.id),
 		);
 		const [existing] = await db.select().from(quizAttempt).where(attemptFilter);
+		if (existing?.status === "submitted") {
+			return c.json({ error: "attempt already submitted" }, 409);
+		}
+		if (
+			await isSessionLocked(db, orgId, s.id, target.classId, target.sessionDate)
+		) {
+			return c.json(MILESTONE_LOCKED_ERROR, 403);
+		}
 		if (existing) {
-			if (existing.status === "submitted") {
-				return c.json({ error: "attempt already submitted" }, 409);
-			}
 			return c.json({ attemptId: existing.id }, 200);
 		}
 

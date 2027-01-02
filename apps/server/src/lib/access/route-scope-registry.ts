@@ -157,6 +157,10 @@ export const ROUTE_SCOPES: Readonly<Record<string, RouteScopeRule>> = {
 
 	// Dạy lớp: ghi chú, xếp buổi, điểm danh
 	"POST /api/classes/:id/notes": inClass(CLASS_BY_ID),
+	"PUT /api/classes/:id/students/:studentId/milestone-two": inClass({
+		id: "class",
+		studentId: "student",
+	}),
 	"POST /api/classes/:id/sessions": inClass(CLASS_BY_ID, {
 		materialIds: "material-read",
 	}),
