@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { SHADOWING_SPEEDS } from "./shadowing-settings";
 import {
 	buildYoutubeEmbedUrl,
 	createYoutubeEmbed,
 	YOUTUBE_EMBED_ORIGIN,
 	type YoutubeEmbedController,
 	type YoutubeEmbedStatus,
+	type YoutubeSegment,
 } from "./youtube-embed";
 
 /**
@@ -17,6 +19,7 @@ class FakePlayer {
 	rate = 1;
 	state = -1;
 	stoppedAt: number[] = [];
+	commands: string[] = [];
 	autoplayAllowed = true;
 	online = true;
 	/** Lệnh dừng bị bỏ qua khi video còn đang tải. */
@@ -90,6 +93,7 @@ class FakePlayer {
 			this.send("onReady");
 			return;
 		}
+		if (message.func) this.commands.push(message.func);
 		if (message.func === "seekTo") {
 			if (this.dropsSeeks > 0) {
 				this.dropsSeeks -= 1;
@@ -174,11 +178,11 @@ describe("youtube embed controller", () => {
 		});
 	});
 
-	test.each([0.75, 1, 1.25])(
+	test.each(SHADOWING_SPEEDS)(
 		"stops at the end of the sentence at %s×",
 		async (rate) => {
 			embed.playSegment({ startMs: 2_220, endMs: 4_780, rate });
-			await vi.advanceTimersByTimeAsync(6_000);
+			await vi.advanceTimersByTimeAsync(12_000);
 			expect(player.stoppedAt).toHaveLength(1);
 			expectStopNear(player.stoppedAt[0], 4_780);
 			expect(phase()).toBe("idle");
@@ -228,6 +232,146 @@ describe("youtube embed controller", () => {
 		await vi.advanceTimersByTimeAsync(4_000);
 		expect(player.stoppedAt).toHaveLength(1);
 		expectStopNear(player.stoppedAt[0], 4_000);
+	});
+
+	describe("running on into the next sentence", () => {
+		type Item = [startMs: number, endMs: number];
+		/** Chuỗi câu phát liền; `asked` ghi lại mỗi lần trình phát hỏi câu kế. */
+		const playAll = (
+			items: Item[],
+			over: { rate?: number; loops?: number } = {},
+		) => {
+			const asked: number[] = [];
+			const at = (index: number): YoutubeSegment | null => {
+				const item = items[index];
+				return item
+					? {
+							startMs: item[0],
+							endMs: item[1],
+							...over,
+							next: () => {
+								asked.push(index + 1);
+								return at(index + 1);
+							},
+						}
+					: null;
+			};
+			embed.playSegment(at(0) as YoutubeSegment);
+			return asked;
+		};
+		const seeks = () =>
+			player.commands.filter((name) => name === "seekTo").length;
+
+		test("plays touching sentences and short gaps without a break", async () => {
+			const asked = playAll([
+				[1_000, 2_000],
+				[2_000, 3_000],
+				[4_500, 5_500],
+			]);
+			await vi.advanceTimersByTimeAsync(8_000);
+			expect(asked).toEqual([1, 2, 3]);
+			expect(seeks()).toBe(1);
+			expect(player.stoppedAt).toHaveLength(1);
+			expectStopNear(player.stoppedAt[0], 5_500);
+			expect(statuses.map((status) => status.phase)).toEqual([
+				"waiting",
+				"playing",
+				"idle",
+			]);
+		});
+
+		test("does not jump back when a fast sentence is noticed to end late", async () => {
+			playAll(
+				[
+					[1_000, 2_000],
+					[2_000, 4_000],
+				],
+				{ rate: 2 },
+			);
+			await vi.advanceTimersByTimeAsync(500);
+			// Trang bị đơ 300 ms: đồng hồ chạy tiếp mà giờ hẹn chưa nổ.
+			player.positionMs = 2_600;
+			player.deliver();
+			await vi.advanceTimersByTimeAsync(3_000);
+			expect(seeks()).toBe(1);
+			expect(player.stoppedAt).toHaveLength(1);
+			expectStopNear(player.stoppedAt[0], 4_000);
+		});
+
+		test("finishes every repeat before moving on", async () => {
+			playAll(
+				[
+					[1_000, 2_000],
+					[2_200, 3_000],
+				],
+				{ loops: 2 },
+			);
+			await vi.advanceTimersByTimeAsync(12_000);
+			expect(player.stoppedAt).toHaveLength(3);
+			for (const [index, end] of [2_000, 3_000, 3_000].entries()) {
+				expectStopNear(player.stoppedAt[index], end);
+			}
+		});
+
+		test.each<[string, Item, number]>([
+			["a long gap", [9_000, 10_000], 1],
+			["an overlap", [1_500, 2_600], 1],
+			["a gap that is only long at a slow speed", [3_000, 3_500], 0.25],
+		])("jumps over %s", async (_name, second, rate) => {
+			playAll([[1_000, 2_000], second], { rate });
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect(seeks()).toBe(2);
+			expect(player.stoppedAt).toHaveLength(2);
+			expectStopNear(player.stoppedAt[1], second[1]);
+			expect(statuses.map((status) => status.phase)).toEqual([
+				"waiting",
+				"playing",
+				"waiting",
+				"playing",
+				"idle",
+			]);
+		});
+
+		test("keeps the next sentence when the learner pauses in the gap before it", async () => {
+			playAll([
+				[1_000, 2_000],
+				[3_800, 4_800],
+			]);
+			await vi.advanceTimersByTimeAsync(1_400);
+			expect(player.positionMs).toBeGreaterThan(2_100);
+			player.setState(2);
+			player.deliver();
+			expect(phase()).toBe("paused");
+			await vi.advanceTimersByTimeAsync(2_000);
+			player.nativePlay();
+			await vi.advanceTimersByTimeAsync(4_000);
+			expectStopNear(player.stoppedAt.at(-1), 4_800);
+		});
+
+		test("does not take the gap before the next sentence for a scrub", async () => {
+			playAll([
+				[1_000, 2_000],
+				[3_800, 4_800],
+			]);
+			await vi.advanceTimersByTimeAsync(1_400);
+			expect(player.positionMs).toBeGreaterThan(2_100);
+			player.deliver();
+			await vi.advanceTimersByTimeAsync(4_000);
+			expect(player.stoppedAt).toHaveLength(1);
+			expectStopNear(player.stoppedAt[0], 4_800);
+		});
+
+		test("moves nowhere once stopped", async () => {
+			const asked = playAll([
+				[1_000, 2_000],
+				[2_000, 3_000],
+			]);
+			await vi.advanceTimersByTimeAsync(600);
+			embed.stop();
+			await vi.advanceTimersByTimeAsync(4_000);
+			expect(asked).toEqual([]);
+			expect(player.state).toBe(2);
+		});
 	});
 
 	test("waits through buffering instead of counting it as played time", async () => {

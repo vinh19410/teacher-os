@@ -245,6 +245,14 @@ có chủ đích theo token hệ có sẵn, không phải sót quét:
 - **Hai công tắc «IPA»:** một cho câu đang luyện (mặc định bật), một cho danh sách câu (mặc định tắt), cùng kiểu với nút «Bản dịch» (`shadowingToggleClassName`). Bật hay tắt ở danh sách giữ nguyên vị trí câu đang luyện (`useSentenceListScroll`).
 - **Bản «Làm thử»:** popover vẫn mở và có phiên âm, phần nghĩa báo «Bản xem trước không tra từ.».
 
+## Tốc độ, tự động dừng và phím tắt ở bài shadowing (#1437)
+
+- **Thanh điều khiển:** tốc độ là `<select>` tám mức để không chiếm một hàng nút; số lượt lặp vẫn là nút. «Tự động dừng» dùng `shadowingToggleClassName` và chỉ hiện khi bài còn video hoặc MP3 có mốc.
+- **Phát liền mạch:** tắt «Tự động dừng» thì lặp đủ số lượt rồi mới sang câu. Hai câu cách nhau không quá 2 giây nghe thì tiếng chạy thẳng, xa hơn thì tua. Bài không tự sang câu khi học viên đang gõ dở, đang chờ tự chấm hoặc có hộp thoại mở.
+- **Focus trong phần luyện:** bấm nút hay câu trong danh sách bằng chuột, hoặc đổi tốc độ bằng chuột, thì focus về khung bài để `Space` không bấm lại đúng nút đó. Đi bằng bàn phím thì giữ nguyên focus, `Esc` đưa về khung bài. Mở ô gõ thì focus vào thẳng ô.
+- **Bảng «Phím tắt»:** mở là dừng phát. `Esc` khi đang chờ phím thì hủy lần đổi, `Esc` lần nữa thì đóng; đóng xong focus về khung bài. Phím trùng bị từ chối kèm tên việc đang giữ phím đó.
+- **Nhãn phím trên trang** đọc từ cài đặt của học viên (`ShortcutKey`), không viết cứng.
+
 ## Lệch có chủ đích so với design mẫu — trang ngân hàng bài tập (/teacher/assignments) (#1043)
 
 Nguồn đối chiếu: [open-design/assignments.html](open-design/assignments.html). Các điểm dưới đây là quyết định có chủ đích theo dữ liệu thật và hợp đồng giao diện của hệ thống:
