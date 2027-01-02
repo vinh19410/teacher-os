@@ -62,7 +62,7 @@ export function ShadowingVideoPreview({
 				allow="autoplay; encrypted-media; fullscreen"
 				referrerPolicy="strict-origin-when-cross-origin"
 				onLoad={() => controllerRef.current?.connect()}
-				className="aspect-video w-full rounded-md bg-muted"
+				className="aspect-video min-h-50 w-full rounded-md bg-muted"
 			/>
 			{phase === "failed" ? (
 				<div className="flex flex-col items-start gap-2">

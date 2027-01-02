@@ -55,7 +55,8 @@ export function ShadowingVideoPanel({
 			)}
 		>
 			{showVideo ? (
-				<div className="aspect-video w-full scroll-mt-16 overflow-hidden rounded-xl border border-border bg-muted">
+				// YouTube đòi khung nhúng cao ít nhất 200px.
+				<div className="aspect-video min-h-50 w-full scroll-mt-16 overflow-hidden rounded-xl border border-border bg-muted">
 					<iframe
 						key={`${youtubeId}-${segment.videoKey}`}
 						ref={segment.frameRef}
