@@ -404,7 +404,7 @@ export function SubmissionView({
 						data-testid="submission-prompt-toggle"
 						aria-expanded={promptOpen}
 						onClick={() => setPromptOpen((open) => !open)}
-						className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+						className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 					>
 						{promptOpen ? (
 							<>

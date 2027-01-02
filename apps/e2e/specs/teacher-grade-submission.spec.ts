@@ -263,6 +263,26 @@ test.describe("Teacher grades Writing/Speaking submissions", () => {
 			"· tối thiểu 250",
 		);
 
+		// Nút thu gọn đề bài không được gãy dòng trên điện thoại (#1456).
+		const promptToggle = teacherPage.getByTestId("submission-prompt-toggle");
+		const toggleTextLines = () =>
+			promptToggle.evaluate((button) => {
+				const range = document.createRange();
+				range.selectNodeContents(button.firstChild as Node);
+				return range.getClientRects().length;
+			});
+		const gradingViewport = teacherPage.viewportSize();
+		for (const width of [320, 375]) {
+			await teacherPage.setViewportSize({ width, height: 812 });
+			await expect(promptToggle).toHaveText("Thu gọn");
+			await expect.poll(toggleTextLines).toBe(1);
+			await promptToggle.click();
+			await expect(promptToggle).toHaveText("Mở rộng");
+			await expect.poll(toggleTextLines).toBe(1);
+			await promptToggle.click();
+		}
+		if (gradingViewport) await teacherPage.setViewportSize(gradingViewport);
+
 		const save = teacherPage.getByRole("button", { name: "Gửi điểm" });
 		const saveDraft = teacherPage.getByTestId("save-draft");
 		await expect(save).toBeDisabled();
