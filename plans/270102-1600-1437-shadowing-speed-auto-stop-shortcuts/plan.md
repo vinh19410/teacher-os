@@ -1,7 +1,7 @@
 ---
 title: "Shadowing: 8 mức tốc độ, tự động dừng và bảng phím tắt"
 description: "Học viên chỉnh tốc độ 0.25×–2×, chọn dừng cuối câu hay phát liền mạch, và luyện trọn bài bằng bàn phím với phím tự đổi được."
-status: in-progress
+status: completed
 priority: P2
 effort: "1d"
 issue: 1437
@@ -43,7 +43,7 @@ Nguồn: issue #1437. Phụ thuộc #1433 đã có trên `develop` (ff4abd35). C
 | 1 | [Cài đặt được nhớ và 8 mức tốc độ](./phase-01-speed-and-settings.md) | - | Completed |
 | 2 | [Tự động dừng và phát liền mạch](./phase-02-auto-stop.md) | 1 | Completed |
 | 3 | [Phím tắt](./phase-03-shortcuts.md) | 1, 2 | Completed |
-| 4 | [Bằng chứng và tài liệu](./phase-04-proof-and-docs.md) | 1, 2, 3 | In Progress |
+| 4 | [Bằng chứng và tài liệu](./phase-04-proof-and-docs.md) | 1, 2, 3 | Completed |
 
 ## Success Criteria
 

@@ -449,6 +449,9 @@ describe("speed", () => {
 		const target = frame().contentWindow as Window;
 		const post = vi.spyOn(target, "postMessage").mockImplementation(() => {});
 		fireEvent.load(frame());
+		// Trình nhúng có thể bỏ qua lệnh gửi trước `onReady`: phải gửi lại sau đó.
+		fromPlayer("initialDelivery", { playerState: -1, currentTime: 0 });
+		post.mockClear();
 		fromPlayer("onReady");
 		const rates = post.mock.calls
 			.map(([raw]) => JSON.parse(raw as string))

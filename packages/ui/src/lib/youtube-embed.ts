@@ -524,6 +524,8 @@ export function createYoutubeEmbed({
 				// Lệnh gửi trước lúc này có thể bị trình nhúng bỏ qua.
 				if (segment?.step === "seeking" && playerState !== STATE_PLAYING) {
 					beginPass();
+				} else if (wantedRate !== null) {
+					command("setPlaybackRate", wantedRate);
 				}
 				break;
 			case "onError":
