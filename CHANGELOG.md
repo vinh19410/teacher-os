@@ -11,6 +11,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2027-01-03
+
+### Changed
+- **Email hóa đơn ghi rõ khoản này trả cho những buổi nào (`apps/server`, `packages/api`):** với hóa đơn học phí lần 1 hoặc lần 2, email tạo hóa đơn và email nhắc học phí có thêm lần đóng, các buổi được học và lịch dự kiến. Lần 1 là buổi 1 đến buổi thi giữa kỳ, lần 2 là các buổi sau đó đến hết khóa. Lớp chưa có buổi giữa kỳ trong lịch thì email chỉ ghi lần đóng. Hóa đơn tự nhập số tiền giữ nguyên như cũ. (#1490)
+
 ## 2027-01-02
 
 ### Added

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
 	installmentInvoiceType,
+	installmentOfInvoiceType,
 	isTuitionMilestoneLocked,
 	splitTuitionFee,
 } from "./tuition-milestone";
@@ -49,4 +50,11 @@ describe("isTuitionMilestoneLocked", () => {
 test("installmentInvoiceType names the installment", () => {
 	expect(installmentInvoiceType(1)).toBe("Học phí lần 1");
 	expect(installmentInvoiceType(2)).toBe("Học phí lần 2");
+});
+
+test("installmentOfInvoiceType reads back only the types this app writes", () => {
+	expect(installmentOfInvoiceType(installmentInvoiceType(1))).toBe(1);
+	expect(installmentOfInvoiceType(installmentInvoiceType(2))).toBe(2);
+	expect(installmentOfInvoiceType("")).toBeNull();
+	expect(installmentOfInvoiceType("Học phí lần 12")).toBeNull();
 });
