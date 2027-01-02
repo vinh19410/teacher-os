@@ -176,6 +176,7 @@ async function listGeometry(page: Page) {
 		const current = row.getBoundingClientRect();
 		return {
 			panelTop: panel.getBoundingClientRect().top,
+			panelHeight: panel.getBoundingClientRect().height,
 			listTop: box.top,
 			listScroll: list.scrollTop,
 			inList: current.top >= box.top - 1 && current.bottom <= box.bottom + 1,
@@ -189,6 +190,28 @@ async function listGeometry(page: Page) {
 			startsAtListTop: Math.abs(current.top - box.top) <= 1,
 		};
 	});
+}
+
+/** Chờ trang và danh sách đứng yên, để đo chỗ dừng chứ không đo giữa chừng. */
+async function settled(page: Page): Promise<void> {
+	await page.evaluate(
+		() =>
+			new Promise<void>((done) => {
+				const list = document.querySelector(
+					"aside[aria-label='Danh sách câu shadowing'] ol",
+				) as HTMLElement;
+				let last = "";
+				let still = 0;
+				const tick = () => {
+					const now = `${window.scrollY} ${list.scrollTop} ${list.getBoundingClientRect().top}`;
+					still = now === last ? still + 1 : 0;
+					last = now;
+					if (still >= 12) done();
+					else requestAnimationFrame(tick);
+				};
+				tick();
+			}),
+	);
 }
 
 const translationToggle = (page: Page) =>
@@ -649,6 +672,57 @@ test.describe("Shadowing practice UI (#1091)", () => {
 						.toMatchObject({ inList: true, onScreen: true, uncovered: true });
 				}
 			}
+
+			// With the practice card partly scrolled off, a longer or shorter sentence
+			// resizes the card above the list and the browser shifts the page. The
+			// part of the list on screen varies, so sentences also land on its edge.
+			await page.setViewportSize({ width: 375, height: 812 });
+			const position = page.getByTestId("shadowing-sentence-pos");
+			const hidden: string[] = [];
+			const cardHeights = new Set<number>();
+			for (
+				let strip = 180;
+				(await position.textContent()) !== `Câu ${total}/${total}`;
+				strip = strip > 280 ? 180 : strip + 17
+			) {
+				await page.evaluate((height) => {
+					const list = document.querySelector(
+						"aside[aria-label='Danh sách câu shadowing'] ol",
+					) as HTMLElement;
+					window.scrollBy(
+						0,
+						list.getBoundingClientRect().top - (window.innerHeight - height),
+					);
+				}, strip);
+				await settled(page);
+				await page.keyboard.press("ArrowRight");
+				await settled(page);
+				const at = await listGeometry(page);
+				cardHeights.add(Math.round(at.panelHeight));
+				if (!at.inList || !at.onScreen || !at.uncovered) {
+					hidden.push(`${await position.textContent()} ${JSON.stringify(at)}`);
+				}
+			}
+			expect(hidden).toEqual([]);
+			expect(cardHeights.size).toBeGreaterThan(1);
+
+			// The room that lifted the last sentence goes once the list is in full view
+			await page.evaluate(() =>
+				window.scrollTo(0, document.documentElement.scrollHeight),
+			);
+			await settled(page);
+			expect(
+				await page.evaluate(() => {
+					const list = document.querySelector(
+						"aside[aria-label='Danh sách câu shadowing'] ol",
+					) as HTMLElement;
+					const last = list.lastElementChild as HTMLElement;
+					return (
+						list.getBoundingClientRect().bottom -
+						last.getBoundingClientRect().bottom
+					);
+				}),
+			).toBeLessThanOrEqual(2);
 
 			const themeSwitch = page.getByRole("switch", { name: "Giao diện tối" });
 			for (const theme of ["light", "dark"]) {

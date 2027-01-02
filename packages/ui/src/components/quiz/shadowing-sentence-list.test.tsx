@@ -213,6 +213,19 @@ describe("ShadowingSentenceList", () => {
 		expect(contentHeight()).toBe(COUNT * layout.rowHeight());
 	});
 
+	it("takes the extra room back as the page reveals more of the list", () => {
+		layout.listTop = 600;
+		const { rerender } = render(<List activeIndex={0} />);
+		rerender(<List activeIndex={COUNT - 1} />);
+		layout.listTop = 550;
+		fireEvent.scroll(window);
+		expect(layout.listTop + rowSpan(COUNT - 1).bottom).toBe(800);
+		layout.listTop = 300;
+		fireEvent.scroll(window);
+		expect(rowSpan(COUNT - 1).bottom).toBe(layout.listHeight);
+		expect(contentHeight()).toBe(COUNT * layout.rowHeight());
+	});
+
 	it("shows as much as fits when the part on screen is shorter than the sentence", () => {
 		layout.listTop = 710;
 		const { rerender } = render(<List activeIndex={0} />);

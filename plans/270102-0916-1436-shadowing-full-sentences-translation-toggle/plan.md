@@ -56,7 +56,7 @@ Học viên đọc được trọn câu và bản dịch của mọi câu ngay t
 - [x] AC4: Bài không có bản dịch hiển thị bình thường, không có nút; câu thiếu bản dịch không để khoảng trống.
 - [x] AC5: Màn xem lại và tab «Làm thử» giống màn làm bài.
 - [x] AC6: Có test cho nút bật/tắt, việc ghi nhớ và câu thiếu bản dịch.
-- [x] AC7: Kiểm tra 1440×900, 768×1024, 375×812, light và dark (thêm 812×375, 1280×720, 720×800). Kết quả `pnpm design:compare` ghi trong PR.
+- [x] AC7: Kiểm tra 1440×900, 768×1024, 375×812, light và dark (thêm 812×375, 1280×720, 720×800). `pnpm design:compare` exit 0 (402 ảnh, 0 lỗi).
 - [x] AC8: Số thứ tự, huy hiệu điểm và trạng thái đạt/cần luyện của từng câu không đổi.
 
 ## Risks
@@ -94,6 +94,7 @@ Kiểm tra toàn plan: không còn nhắc `60dvh`, `10.5rem` hay `scrollY không
 - Màn hình cao 720px: phần danh sách còn lộ thấp hơn một câu dài.
 - Hai câu cuối của bài 40 câu không cuộn lên được.
 - Video bám dính che đầu danh sách ở cửa sổ hẹp và thấp (720×800), hoặc khi có dòng báo dưới video.
+- Khoảng trống chừa cho câu cuối còn lại sau khi kéo trang xuống (268px ở 375×812), nên thu lại dần khi danh sách lộ thêm.
 - Bấm nút hai lần liền nhau, hoặc đang cuộn trang thì bấm, làm trang xê dịch.
 
 Giới hạn còn lại: ở cửa sổ hẹp và thấp, nếu trang đang cuộn hết cỡ thì câu đầu bài vẫn nằm sau video, vì danh sách không cuộn lên quá câu đầu; cuộn trang lên là thấy. Chưa thử trên iPhone thật.
@@ -103,38 +104,3 @@ Giới hạn còn lại: ở cửa sổ hẹp và thấp, nếu trang đang cu�
 Phiên 1 (2027-01-02): các khẳng định về nơi gọi, dữ liệu, phím tắt, quy ước khóa localStorage và test cũ đã được đối chiếu với code, không khẳng định nào sai sau khi sửa. Không hỏi người dùng: issue đã chốt vị trí nút, mặc định bật và phạm vi; phần còn lại là chi tiết kỹ thuật. Kết luận: đủ điều kiện triển khai.
 
 <!-- slug: 1436-shadowing-full-sentences-translation-toggle -->
-
-<!-- agentkit:progress:start -->
-## Progress snapshot (AgentKit)
-
-Written by an AgentKit hook; edits inside this block are replaced.
-Updated: 2027-01-02T10:00:52.427Z (PreCompact)
-Branch: vinh19410/feat-shadowing-hien-du-cau-va-bat-tat-ban-dich-c at 7e7c343e
-
-Plan phases (from the plan checkboxes): 0 of 3 complete
-- phase-01-list-and-toggle.md: pending
-- phase-02-verify-ui.md: pending
-- plan.md: not started (0/8)
-
-Open steps in plan.md:
-- open: AC1: Đọc được trọn câu và bản dịch của mọi câu mà không phải bấm vào từng câu.
-- open: AC2: Một lần bấm ẩn hoặc hiện toàn bộ bản dịch; giữ nguyên khi đổi câu và khi tải lại trang.
-- open: AC3: Bài 40 câu «Talking About Your Job» cuộn mượt, câu đang luyện luôn nằm trong vùng nhìn thấy, kể cả khi có video phía trên; việc cuộn danh sách không kéo...
-- open: AC4: Bài không có bản dịch hiển thị bình thường, không có nút; câu thiếu bản dịch không để khoảng trống.
-- open: AC5: Màn xem lại và tab «Làm thử» giống màn làm bài.
-- more open steps: 3
-
-Uncommitted files: 20
-- CHANGELOG.md
-- apps/e2e/specs/shadowing-lesson.spec.ts
-- packages/ui/src/components/quiz/shadowing-lesson-workspace.test.tsx
-- packages/ui/src/components/quiz/shadowing-lesson-workspace.tsx
-- packages/ui/src/components/quiz/shadowing-sentence-list.test.tsx
-- packages/ui/src/components/quiz/shadowing-sentence-list.tsx
-- packages/ui/src/components/quiz/use-sentence-list-scroll.ts
-- packages/ui/src/components/quiz/use-shadowing-translation.ts
-- plans/270102-0916-1436-shadowing-full-sentences-translation-toggle/phase-01-list-and-toggle.md
-- plans/270102-0916-1436-shadowing-full-sentences-translation-toggle/phase-02-verify-ui.md
-- plans/reports/1436-review-1440.png
-- plans/reports/1436-student-1440-dark.png
-<!-- agentkit:progress:end -->

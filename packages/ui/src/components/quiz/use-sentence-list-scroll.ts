@@ -62,6 +62,24 @@ function reserveRoomBelow(list: HTMLElement, top: number): void {
 	list.style.paddingBottom = missing > 0 ? `${missing}px` : "";
 }
 
+/** Trang cuộn làm danh sách lộ thêm thì thu lại khoảng trống đã chừa, khỏi để trắng. */
+function releaseRoomBelow(list: HTMLElement): void {
+	const reserved = Number.parseFloat(list.style.paddingBottom) || 0;
+	const last = list.lastElementChild;
+	if (!reserved || !last) return;
+	const bottom = Math.min(
+		list.getBoundingClientRect().bottom,
+		window.innerHeight,
+	);
+	const blank = Math.min(
+		reserved,
+		bottom - last.getBoundingClientRect().bottom,
+	);
+	if (blank <= EPSILON_PX) return;
+	list.scrollTop -= blank;
+	list.style.paddingBottom = blank < reserved ? `${reserved - blank}px` : "";
+}
+
 /** Cuộn riêng danh sách; `scrollIntoView` sẽ kéo cả trang theo. */
 function scrollToRow(
 	list: HTMLElement,
@@ -192,6 +210,11 @@ export function useSentenceListScroll(
 		list.addEventListener("wheel", stopFollowing, { passive: true });
 		list.addEventListener("touchmove", stopFollowing, { passive: true });
 		list.addEventListener("pointerdown", onPointerDown);
+		const onPageScroll = (event: Event) => {
+			if (event.target !== list) releaseRoomBelow(list);
+		};
+		const pageScroll = { capture: true, passive: true };
+		window.addEventListener("scroll", onPageScroll, pageScroll);
 
 		let width = list.clientWidth;
 		const observer =
@@ -213,6 +236,7 @@ export function useSentenceListScroll(
 			list.removeEventListener("wheel", stopFollowing);
 			list.removeEventListener("touchmove", stopFollowing);
 			list.removeEventListener("pointerdown", onPointerDown);
+			window.removeEventListener("scroll", onPageScroll, pageScroll);
 			observer?.disconnect();
 			holdRef.current?.cancel();
 		};
