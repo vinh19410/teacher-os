@@ -34,6 +34,12 @@ giấy trên nền trắng (shadcn neutral), hành động chính = mực đậm
   6.82:1 trên muted (#972, chữ phụ và nhãn thẻ nhỏ).
 - **Ranh giới input:** `--input` light `0.556` / dark `0.708` — **lệch có chủ đích** so với
   design (`0.922` ≈ 1.6:1) để đạt ≥3:1 (WCAG 1.4.11, DoD #6); đo 4.73:1 / 7.63:1.
+- **Nền control dark (`--input-surface` / `--input-surface-hover`, #1453):** tách khỏi `--input`
+  (light `transparent` / `var(--accent)`, dark `oklch(1 0 0 / 7%)` / `oklch(1 0 0 / 11%)`).
+  Giữ chữ gợi ý và số đếm `--muted-foreground` ≥ 4.5:1 trên `--background` (6.67:1 nghỉ / 5.93:1 hover),
+  `--card` (5.78:1 / 5.04:1), `card + bg-muted/30` (5.48:1 / 4.82:1 trên `/platform/library/packs`),
+  `card + bg-muted/50` (5.26:1 / 4.61:1) và trạng thái nghỉ trên `--muted` (4.75:1, chữ foreground 11.75:1);
+  tránh dùng `hover:bg-input-surface-hover` trên nền solid `--muted` (4.14:1).
 - **Trạng thái v2 (thay ngôn ngữ đơn sắc + cam của v1):** `--success` emerald (light
   `0.42 0.12 165.6` ≈ 7.64:1 trên trắng để huy hiệu «Đã nộp» đọc được, dark `0.765 0.177 163.223`), `--warn` amber (5.05:1),
   `--danger`/quá hạn = `--destructive` đỏ (4.76:1). Chấm màu (dot) kèm nhãn chữ muted.
@@ -76,7 +82,7 @@ giấy trên nền trắng (shadcn neutral), hành động chính = mực đậm
 - **Nút chính = mực:** `Button primary` = `bg-primary text-primary-foreground` (mực), hover
     đậm nhạt theo token. `secondary` = `bg-secondary`/outline. `danger` = `bg-destructive`
     (đỏ, chỉ phá hủy).
-- **Nút quay lại (`BackButton` / `backButtonVariants`, #1123):** dùng chung từ `@teacher-os/ui/components/back-button` với viền `border-input bg-background shadow-xs hover:bg-accent dark:bg-input/30 dark:hover:bg-input/50` (WCAG 1.4.11 ≥ 3:1), focus ring `--focus-ring`, `w-fit`, và icon `<BackButtonIcon />` (`<ArrowLeft aria-hidden="true" />`, bỏ tiền tố chữ `"← "` để accessible name sạch). Hai kích thước: `default` (`min-h-11 px-4 py-2 sm:min-h-10`) cho đầu trang (đặt góc trên trái phía trên `PageHead`), card not-found/error và form auth; `compact` (`min-h-10 px-3 py-1.5 sm:min-h-9`) cho sticky header `h-14` và toolbar modal. Riêng thanh đầu màn làm bài `QuizRuntimeHeaderBar` (#1449) thu gọn nút thoát về ô vuông `40×40` chỉ hiện mũi tên dưới `sm` (`quizRuntimeExitClassName` + `QuizRuntimeExitContent` với `sr-only sm:not-sr-only sm:whitespace-nowrap`) để tiêu đề đề thi hiển thị rõ trên điện thoại mà vẫn giữ accessible name đầy đủ và parity học viên–giáo viên (#1419). **Lệch có chủ đích so với `teacheros-design-v2@7a53fc0`:** nâng cấp toàn bộ back link chữ trần / `ghost sm` / breadcrumb nhỏ thành nút outlined vùng chạm ≥ 44px mobile và ≥ 36–40px desktop (người dùng phản hồi nút cũ quá nhỏ và khó thao tác).
+- **Nút quay lại (`BackButton` / `backButtonVariants`, #1123):** dùng chung từ `@teacher-os/ui/components/back-button` với viền `border-input bg-background shadow-xs hover:bg-accent dark:bg-input-surface dark:hover:bg-input-surface-hover` (WCAG 1.4.11 ≥ 3:1), focus ring `--focus-ring`, `w-fit`, và icon `<BackButtonIcon />` (`<ArrowLeft aria-hidden="true" />`, bỏ tiền tố chữ `"← "` để accessible name sạch). Hai kích thước: `default` (`min-h-11 px-4 py-2 sm:min-h-10`) cho đầu trang (đặt góc trên trái phía trên `PageHead`), card not-found/error và form auth; `compact` (`min-h-10 px-3 py-1.5 sm:min-h-9`) cho sticky header `h-14` và toolbar modal. Riêng thanh đầu màn làm bài `QuizRuntimeHeaderBar` (#1449) thu gọn nút thoát về ô vuông `40×40` chỉ hiện mũi tên dưới `sm` (`quizRuntimeExitClassName` + `QuizRuntimeExitContent` với `sr-only sm:not-sr-only sm:whitespace-nowrap`) để tiêu đề đề thi hiển thị rõ trên điện thoại mà vẫn giữ accessible name đầy đủ và parity học viên–giáo viên (#1419). **Lệch có chủ đích so với `teacheros-design-v2@7a53fc0`:** nâng cấp toàn bộ back link chữ trần / `ghost sm` / breadcrumb nhỏ thành nút outlined vùng chạm ≥ 44px mobile và ≥ 36–40px desktop (người dùng phản hồi nút cũ quá nhỏ và khó thao tác).
 - **PageHead v2:** tiêu đề `text-2xl md:text-3xl font-semibold tracking-tight`; dòng phụ
   `text-muted-foreground` (`kicker` map vào đây, không còn mono cam uppercase). `action` căn
   đáy phải; giải thích dài dùng `lead`.
@@ -85,7 +91,7 @@ giấy trên nền trắng (shadcn neutral), hành động chính = mực đậm
 - **Badge/TuitionBadge v2:** Badge theo variant shadcn (`default`/`secondary`/`outline`/
   `destructive`) với chấm màu `bg-current`; trạng thái học phí tô bằng `--success`/`--warn`/
   `--destructive` qua `tuitionDot`, chữ muted. Hết mono 10px uppercase.
-- **Chip lọc (`ChipFilter`) và chip chọn nhiều (`ChipMulti`):** chưa chọn dùng `rounded-md border border-input bg-background text-foreground hover:bg-accent dark:bg-input/30 dark:hover:bg-input/50`,
+- **Chip lọc (`ChipFilter`) và chip chọn nhiều (`ChipMulti`):** chưa chọn dùng `rounded-md border border-input bg-background text-foreground hover:bg-accent dark:bg-input-surface dark:hover:bg-input-surface-hover`,
   đã chọn dùng `border-primary bg-primary text-primary-foreground`; `ChipFilter` giữ badge đếm `tabular-nums` (`text-primary-foreground/80` khi chọn, `text-muted-foreground` khi chưa chọn, `aria-hidden` để accessible name chỉ
   là label); chip 0 kết quả vẫn full contrast, vẫn bấm được; nhóm chip liên quan phải có
   `role="group"` + `aria-label`.

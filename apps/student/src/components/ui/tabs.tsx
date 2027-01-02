@@ -55,7 +55,7 @@ export function Tabs({
 					className={cn(
 						"inline-flex h-full shrink-0 items-center justify-center whitespace-nowrap rounded-md border border-transparent px-3 font-medium text-sm outline-none transition-shadow focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
 						t.id === active
-							? "bg-background text-foreground shadow-sm dark:border-input dark:bg-input/30"
+							? "bg-background text-foreground shadow-sm dark:border-input dark:bg-input-surface"
 							: "hover:text-foreground",
 					)}
 				>

@@ -637,7 +637,7 @@ export function StudentFeedbackModal({
 																"relative flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-sm transition-colors duration-150 has-[:focus-visible]:shadow-[var(--focus-ring)]",
 																checked
 																	? "border-primary bg-muted text-foreground ring-1 ring-primary"
-																	: "border-input bg-background text-foreground hover:bg-accent dark:bg-input/30",
+																	: "border-input bg-background text-foreground hover:bg-accent dark:bg-input-surface",
 															)}
 														>
 															<span className="flex min-w-0 items-center gap-2.5">
@@ -735,7 +735,7 @@ export function StudentFeedbackModal({
 																"relative flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-sm transition-colors duration-150 has-[:focus-visible]:shadow-[var(--focus-ring)]",
 																checked
 																	? "border-primary bg-muted text-foreground ring-1 ring-primary"
-																	: "border-input bg-background text-foreground hover:bg-accent dark:bg-input/30",
+																	: "border-input bg-background text-foreground hover:bg-accent dark:bg-input-surface",
 															)}
 														>
 															<span className="flex min-w-0 items-center gap-2.5">
@@ -896,7 +896,7 @@ export function StudentFeedbackModal({
 																	"inline-flex min-h-11 min-w-10 flex-1 items-center justify-center gap-1 rounded-lg border font-medium text-xs transition-colors duration-150 focus-visible:shadow-[var(--focus-ring)]",
 																	active
 																		? "border-primary/40 bg-warn-soft text-foreground"
-																		: "border-input bg-background text-muted-foreground hover:bg-accent dark:bg-input/30",
+																		: "border-input bg-background text-muted-foreground hover:bg-accent dark:bg-input-surface",
 																	exact && "border-primary ring-1 ring-primary",
 																)}
 															>

@@ -243,7 +243,7 @@ function IeltsBandField({
 					onBlur={() => {
 						if (!commentProps.value.trim()) setClosePending(true);
 					}}
-					className="h-auto min-h-14 bg-background py-1.5 dark:bg-input/30"
+					className="h-auto min-h-14 bg-background py-1.5 dark:bg-input-surface"
 				/>
 			)}
 		</div>

@@ -245,7 +245,7 @@ export function LibraryTestsRoute() {
 						aria-disabled={query.isFetching || undefined}
 						className={
 							query.isFetching
-								? "cursor-not-allowed opacity-50 hover:bg-background hover:text-foreground dark:hover:bg-input/30"
+								? "cursor-not-allowed opacity-50 hover:bg-background hover:text-foreground dark:hover:bg-input-surface"
 								: undefined
 						}
 						onClick={() => {

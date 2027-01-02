@@ -116,7 +116,7 @@ export function BlockedAccountCard({ error, email }: BlockedAccountCardProps) {
 								type="button"
 								disabled={resendStatus === "sending" || signingOut}
 								onClick={() => void handleResendVerification()}
-								className="inline-flex h-9 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-input bg-background px-4 font-medium text-sm shadow-xs outline-none transition-all hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 dark:bg-input/30"
+								className="inline-flex h-9 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-input bg-background px-4 font-medium text-sm shadow-xs outline-none transition-all hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 dark:bg-input-surface"
 							>
 								{resendStatus === "sending" ? (
 									<>

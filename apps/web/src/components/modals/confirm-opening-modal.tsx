@@ -842,7 +842,7 @@ export function ConfirmOpeningModal({
 						aria-expanded={previewOpen}
 						aria-controls={previewPanelId}
 						onClick={() => setPreviewOpen((prev) => !prev)}
-						className="flex w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-left font-medium text-foreground text-sm transition-colors hover:bg-accent focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none dark:bg-input/30 dark:hover:bg-input/50"
+						className="flex w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-left font-medium text-foreground text-sm transition-colors hover:bg-accent focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none dark:bg-input-surface dark:hover:bg-input-surface-hover"
 					>
 						<span>Xem trước Email HTML</span>
 						<ChevronDown

@@ -1376,7 +1376,7 @@ export function AssignClassPromptModal({
 													"size-4 shrink-0 cursor-pointer appearance-none rounded-[4px] border outline-none transition-colors focus-visible:shadow-[var(--focus-ring)] forced-colors:appearance-auto",
 													allSelectableSelected || isPartiallySelected
 														? "border-primary bg-primary"
-														: "border-input bg-background dark:bg-input/30",
+														: "border-input bg-background dark:bg-input-surface",
 												)}
 											/>
 											{allSelectableSelected ? (
@@ -1431,7 +1431,7 @@ export function AssignClassPromptModal({
 																: "cursor-pointer",
 															isChecked
 																? "border-primary bg-primary"
-																: "border-input bg-background dark:bg-input/30",
+																: "border-input bg-background dark:bg-input-surface",
 														)}
 													/>
 													{isChecked && (

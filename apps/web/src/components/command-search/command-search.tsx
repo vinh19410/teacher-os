@@ -147,7 +147,7 @@ export function CommandSearch({
 				aria-haspopup="dialog"
 				aria-expanded={open}
 				onClick={() => handleOpenChange(true)}
-				className="hidden h-8 w-56 items-center gap-2 rounded-md border bg-muted/50 px-2 text-muted-foreground text-sm shadow-xs outline-none transition-shadow hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 md:inline-flex dark:bg-input/30"
+				className="hidden h-8 w-56 items-center gap-2 rounded-md border bg-muted/50 px-2 text-muted-foreground text-sm shadow-xs outline-none transition-shadow hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 md:inline-flex dark:bg-input-surface"
 			>
 				<Search aria-hidden="true" className="size-4 shrink-0" />
 				<span className="flex-1 text-left">Tìm kiếm…</span>

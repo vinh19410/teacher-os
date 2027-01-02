@@ -648,7 +648,7 @@ export function EditAssignmentDeadlineModal({
 									inputDisabled ? "cursor-not-allowed" : "cursor-pointer",
 									notifyStudents
 										? "border-primary bg-primary"
-										: "border-input bg-background dark:bg-input/30",
+										: "border-input bg-background dark:bg-input-surface",
 								)}
 							/>
 							{notifyStudents && (

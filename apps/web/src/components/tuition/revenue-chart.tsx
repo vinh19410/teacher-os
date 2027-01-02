@@ -161,7 +161,7 @@ export function RevenueChart({
 								"focus-visible:ring-[3px] focus-visible:ring-ring/50",
 								p.value === period
 									? "border-primary bg-primary text-primary-foreground"
-									: "border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground dark:bg-input/30 dark:hover:bg-input/50",
+									: "border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground dark:bg-input-surface dark:hover:bg-input-surface-hover",
 							)}
 						>
 							{p.label}

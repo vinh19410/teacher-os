@@ -45,14 +45,19 @@ describe("ChipFilter accessibility and selection contrast", () => {
 		expect(writing.classList.contains("bg-secondary")).toBe(false);
 		expect(writing.classList.contains("bg-background")).toBe(false);
 		expect(writing.classList.contains("dark:bg-input/30")).toBe(false);
+		expect(writing.classList.contains("dark:bg-input-surface")).toBe(false);
 
 		// Unselected chip: input border, background fill, accent hover
 		expect(reading.classList.contains("border-input")).toBe(true);
 		expect(reading.classList.contains("bg-background")).toBe(true);
 		expect(reading.classList.contains("text-foreground")).toBe(true);
 		expect(reading.classList.contains("hover:bg-accent")).toBe(true);
-		expect(reading.classList.contains("dark:bg-input/30")).toBe(true);
-		expect(reading.classList.contains("dark:hover:bg-input/50")).toBe(true);
+		expect(reading.classList.contains("dark:bg-input-surface")).toBe(true);
+		expect(
+			reading.classList.contains("dark:hover:bg-input-surface-hover"),
+		).toBe(true);
+		expect(reading.classList.contains("dark:bg-input/30")).toBe(false);
+		expect(reading.classList.contains("dark:hover:bg-input/50")).toBe(false);
 		expect(reading.classList.contains("border-transparent")).toBe(false);
 		expect(reading.classList.contains("bg-primary")).toBe(false);
 	});
