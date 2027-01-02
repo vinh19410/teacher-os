@@ -9,6 +9,7 @@ import {
 } from "@teacher-os/ui/components/back-button";
 import { buttonVariants } from "@teacher-os/ui/components/button";
 import { ArrowRight } from "lucide-react";
+import { MilestoneLockedNotice } from "@/components/class/milestone-lock";
 import { Badge } from "@/components/ui/badge";
 import {
 	type DerivedAssignmentStatus,
@@ -16,7 +17,11 @@ import {
 } from "@/lib/assignment-status";
 import { cn } from "@/lib/cn";
 import { formatAssignmentSkillLabel } from "@/lib/student-overview-selectors";
-import { nextPendingPart, testDeliveryPath } from "@/lib/test-delivery";
+import {
+	lockedParts,
+	nextPendingPart,
+	testDeliveryPath,
+} from "@/lib/test-delivery";
 
 function statusTone(status: DerivedAssignmentStatus["status"]): string {
 	switch (status) {
@@ -44,6 +49,7 @@ export function TestDeliveryView({
 	const parts = delivery.assignments;
 	const done = parts.filter((part) => part.submittedAt).length;
 	const next = nextPendingPart(parts);
+	const locked = lockedParts(parts);
 	const first = parts[0];
 	const dueText = first
 		? deriveAssignmentStatus(first, todayISO, nowMs).dueText
@@ -72,16 +78,20 @@ export function TestDeliveryView({
 					{delivery.title}
 				</h1>
 				<p className="mt-1.5 text-muted-foreground text-sm tabular-nums">
-					{[`Đã nộp ${done}/${parts.length} phần`, dueText]
+					{[`Đã nộp ${done}/${parts.length + locked} phần`, dueText]
 						.filter(Boolean)
 						.join(" · ")}
 				</p>
 				<p className="mt-3 max-w-[60ch] text-muted-foreground text-sm">
 					{next
 						? "Mỗi phần được làm và nộp riêng. Nộp xong một phần, bạn làm tiếp phần sau."
-						: "Bạn đã nộp tất cả các phần. Mỗi phần có điểm riêng."}
+						: locked > 0
+							? `Còn ${locked} phần đang khóa. Các phần đã nộp vẫn xem lại được.`
+							: "Bạn đã nộp tất cả các phần. Mỗi phần có điểm riêng."}
 				</p>
 			</header>
+
+			{locked > 0 && <MilestoneLockedNotice />}
 
 			<section aria-label="Các phần của bộ đề">
 				<ol className="divide-y divide-border rounded-xl border bg-card shadow-sm">

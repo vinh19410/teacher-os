@@ -35,6 +35,7 @@ import {
 	type DerivedAssignmentStatus,
 	deriveAssignmentStatus,
 } from "@/lib/assignment-status";
+import { isLockedSession } from "@/lib/locked-session";
 import {
 	type AssignmentEntry,
 	collapseTestDeliveries,
@@ -326,6 +327,7 @@ export interface TodayScheduleItem {
 	dur?: number;
 	subtitle: string;
 	hasZoom: boolean;
+	locked: boolean;
 	state: TodaySessionState;
 	minutesUntilStart: number | null;
 	relativeText: string | null;
@@ -341,6 +343,7 @@ export interface UpcomingFallbackItem {
 	dur?: number;
 	subtitle: string;
 	hasZoom: boolean;
+	locked: boolean;
 }
 
 export interface TodayScheduleData {
@@ -368,6 +371,7 @@ function classifyTodaySession(input: {
 	status: string;
 	subtitle: string;
 	hasZoom: boolean;
+	locked: boolean;
 	nowMs: number;
 	todayISO: string;
 }): TodayScheduleItem {
@@ -443,6 +447,7 @@ function classifyTodaySession(input: {
 		dur: validDur,
 		subtitle: input.subtitle,
 		hasZoom: input.hasZoom,
+		locked: input.locked,
 		state,
 		minutesUntilStart,
 		relativeText:
@@ -520,6 +525,7 @@ export function selectTodaySchedule(input: {
 				status: lesson.status,
 				subtitle,
 				hasZoom: Boolean(lesson.hasZoom ?? lesson.joinUrl),
+				locked: isLockedSession(lesson),
 				nowMs: input.nowMs,
 				todayISO,
 			});
@@ -566,6 +572,7 @@ export function selectTodaySchedule(input: {
 						dur: lesson.dur > 0 ? lesson.dur : undefined,
 						subtitle: lesson.topic.trim() || cls?.mode?.trim() || "Buổi học",
 						hasZoom: Boolean(lesson.hasZoom ?? lesson.joinUrl),
+						locked: isLockedSession(lesson),
 					};
 				});
 		}
@@ -620,6 +627,7 @@ export function selectTodaySchedule(input: {
 					status: "upcoming",
 					subtitle,
 					hasZoom,
+					locked: Boolean(next.locked),
 					nowMs: input.nowMs,
 					todayISO,
 				}),
@@ -634,6 +642,7 @@ export function selectTodaySchedule(input: {
 				dur: validDur,
 				subtitle,
 				hasZoom,
+				locked: Boolean(next.locked),
 			});
 		}
 	}

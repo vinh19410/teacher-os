@@ -4,7 +4,7 @@ import { sanitizeReturnTo } from "@/lib/quiz-exit-target";
 
 /** Một dòng trong danh sách bài: bài thường, hoặc cả bộ đề khi có `test`. */
 export type AssignmentEntry = StudentAssignment & {
-	test?: { key: string; done: number; total: number };
+	test?: { key: string; done: number; total: number; locked?: number };
 };
 
 function latest(values: Array<string | null | undefined>): string | null {
@@ -39,7 +39,9 @@ function testEntry(
 ): AssignmentEntry {
 	const { testDelivery: _delivery, ...base } = first;
 	const done = parts.filter((part) => part.submittedAt).length;
+	// Phần đang khóa chưa làm được nên không tính là việc còn phải làm.
 	const allDone = done === parts.length;
+	const locked = lockedParts(parts);
 	const gradable = parts.filter(needsGrading);
 	const allGraded = gradable.length > 0 && gradable.every(isGraded);
 	return {
@@ -57,7 +59,12 @@ function testEntry(
 		scores: null,
 		gradeScore: null,
 		gradeCriteria: null,
-		test: { key: delivery.key, done, total: parts.length },
+		test: {
+			key: delivery.key,
+			done,
+			total: parts.length + locked,
+			...(locked > 0 ? { locked } : {}),
+		},
 	};
 }
 
@@ -93,6 +100,11 @@ export function collapseTestDeliveries(
 	return entries;
 }
 
+/** Số phần chưa nộp mà server đang giữ lại vì chặng 2 còn khóa. */
+export function lockedParts(parts: readonly StudentAssignment[]): number {
+	return parts[0]?.testDelivery?.lockedParts ?? 0;
+}
+
 /** Phần chưa nộp đầu tiên theo thứ tự trong bộ. */
 export function nextPendingPart(
 	parts: readonly StudentAssignment[],
@@ -107,8 +119,13 @@ export function nextPendingPart(
 }
 
 /** Nhãn số phần đã nộp, dùng ở mọi danh sách. */
-export function testProgressLabel(test: { done: number; total: number }) {
-	return `Bộ đề · ${test.done}/${test.total} phần`;
+export function testProgressLabel(test: {
+	done: number;
+	total: number;
+	locked?: number;
+}) {
+	const progress = `Bộ đề · ${test.done}/${test.total} phần`;
+	return test.locked ? `${progress} · ${test.locked} phần đang khóa` : progress;
 }
 
 const TEST_PATH_RE = /^\/learn\/tests\/([^/?#]+)$/;
