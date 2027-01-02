@@ -1,14 +1,22 @@
 /**
- * Pure domain logic for Shadowing exercises: normalization, LCS word alignment,
+ * Pure domain logic for Shadowing exercises: normalization, legacy LCS scoring,
  * per-sentence state transitions, and compact UTF-16 bounded serialization for
  * `quiz_attempt.answers` (<= 500 chars per key). Zero runtime/DOM dependencies
  * so packages/api, apps/server, packages/ui, and apps/* share one source of truth.
  */
 
 export const SHADOWING_TYPE = "shadowing";
-export const SHADOWING_PASS_SCORE = 75;
+/** Ngưỡng đạt của cách chấm theo phiên âm. */
+export const SHADOWING_PASS_SCORE = 80;
+/** Ngưỡng của cách chấm theo chữ, chỉ còn dùng để đọc lượt luyện cũ. */
+export const SHADOWING_LEGACY_PASS_SCORE = 75;
 export const SHADOWING_MAX_SERIALIZED_LENGTH = 500;
 export const SHADOWING_PROGRESS_VERSION = 1 as const;
+/**
+ * Cách chấm theo phiên âm. Lưu ở khóa riêng chứ không tăng `v`, vì bản đọc cũ từ
+ * chối mọi `v` khác 1: lùi bản triển khai sẽ làm học viên mất tiến độ.
+ */
+export const SHADOWING_SCORING_VERSION = 2 as const;
 
 export type ShadowingStatus = "todo" | "pass" | "retry";
 export type ShadowingMode = "speech" | "typed" | "self";
@@ -18,6 +26,8 @@ export interface ShadowingLastAttempt {
 	passed: boolean;
 	score?: number;
 	text?: string;
+	/** Phán quyết từng từ (`c`, `s`, `m`) lúc chấm; lượt cũ và lượt tự đánh giá không có. */
+	verdicts?: string;
 }
 
 export interface ShadowingSentenceProgress {
@@ -25,6 +35,10 @@ export interface ShadowingSentenceProgress {
 	best: number | null;
 	attempts: number;
 	last: ShadowingLastAttempt | null;
+	/** Cách chấm của lượt gần nhất; không có nghĩa là cách chấm cũ theo chữ. */
+	scoring?: typeof SHADOWING_SCORING_VERSION;
+	/** `best` đã đạt theo ngưỡng cũ nhưng chưa tới ngưỡng mới. */
+	legacyPass?: true;
 }
 
 export interface ShadowingWordToken {
@@ -51,12 +65,15 @@ export interface ShadowingProgressSummary {
 	averageBest: number | null;
 	retryIndices: number[];
 	weakIndices: number[];
+	/** Ngưỡng chung của các câu đã luyện; `null` khi trộn hai ngưỡng hoặc chưa luyện. */
+	passScore: number | null;
 }
 
 interface WireShadowingLast {
 	m: ShadowingMode;
 	p: boolean;
 	sc?: number;
+	w?: string;
 	t?: string;
 }
 
@@ -65,6 +82,8 @@ interface WireShadowingProgressV1 {
 	s: Exclude<ShadowingStatus, "todo">;
 	b: number | null;
 	n: number;
+	k?: typeof SHADOWING_SCORING_VERSION;
+	bp?: true;
 	l: WireShadowingLast;
 }
 
@@ -287,6 +306,9 @@ function lcsMatchedTargetPositions(
 }
 
 /**
+ * Cách chấm cũ theo chữ, giữ nguyên để tô lại lượt luyện cũ cho khớp điểm đã lưu.
+ * Lượt mới dùng `scoreShadowingPhonetic`.
+ *
  * Deterministic token-level LCS alignment & percentage scoring.
  * Hyphenated display tokens (e.g. `well-paid`, `9-to-5`) expand to sub-words
  * during LCS so spoken forms (`well paid`, `9 to 5`) match smoothly.
@@ -354,15 +376,43 @@ export function scoreShadowingAttempt(
 	const score = Math.round((matchedIndices.length / wordTokens.length) * 100);
 	return {
 		score,
-		passed: score >= SHADOWING_PASS_SCORE,
+		passed: score >= SHADOWING_LEGACY_PASS_SCORE,
 		matchedIndices,
 		tokens,
 	};
 }
 
+/** Ngưỡng đạt của cách chấm đã dùng cho câu này. */
+export function shadowingPassScore(
+	progress: Pick<ShadowingSentenceProgress, "scoring">,
+): number {
+	return progress.scoring === undefined
+		? SHADOWING_LEGACY_PASS_SCORE
+		: SHADOWING_PASS_SCORE;
+}
+
+/** Câu đạt 75–79% bằng cách chấm cũ không được thành câu yếu sau một lượt mới. */
+function keepsLegacyPass(
+	prev: ShadowingSentenceProgress | null | undefined,
+	best: number | null,
+): boolean {
+	if (!prev || best === null || best >= SHADOWING_PASS_SCORE) return false;
+	return (
+		prev.legacyPass === true ||
+		(prev.scoring === undefined &&
+			prev.best !== null &&
+			prev.best >= SHADOWING_LEGACY_PASS_SCORE)
+	);
+}
+
 export function commitShadowingAttempt(
 	prev: ShadowingSentenceProgress | null | undefined,
-	input: { mode: "speech" | "typed"; text: string; score: number },
+	input: {
+		mode: "speech" | "typed";
+		text: string;
+		score: number;
+		verdicts?: string;
+	},
 ): ShadowingSentenceProgress {
 	const clampedScore = Math.max(
 		0,
@@ -384,7 +434,10 @@ export function commitShadowingAttempt(
 			passed,
 			score: clampedScore,
 			...(cleanText ? { text: cleanText } : {}),
+			...(input.verdicts ? { verdicts: input.verdicts } : {}),
 		},
+		scoring: SHADOWING_SCORING_VERSION,
+		...(keepsLegacyPass(prev, best) ? { legacyPass: true as const } : {}),
 	};
 }
 
@@ -393,14 +446,17 @@ export function commitShadowingSelfAssessment(
 	passed: boolean,
 ): ShadowingSentenceProgress {
 	const attempts = (prev?.attempts ?? 0) + 1;
+	const best = prev?.best ?? null;
 	return {
 		status: passed ? "pass" : "retry",
-		best: prev?.best ?? null,
+		best,
 		attempts,
 		last: {
 			mode: "self",
 			passed,
 		},
+		scoring: SHADOWING_SCORING_VERSION,
+		...(keepsLegacyPass(prev, best) ? { legacyPass: true as const } : {}),
 	};
 }
 
@@ -427,6 +483,9 @@ function clampInt(value: number, min: number, max: number): number {
 	return Math.max(min, Math.min(max, Math.round(value)));
 }
 
+/** Câu dài hơn mức này (tính bằng từ) nhường chỗ cho chữ nhận diện được. */
+const MAX_SERIALIZED_VERDICTS = 300;
+
 function buildWirePayload(
 	progress: ShadowingSentenceProgress,
 	textOverride?: string,
@@ -443,6 +502,10 @@ function buildWirePayload(
 		...(progress.last?.score !== undefined
 			? { sc: clampInt(progress.last.score, 0, 100) }
 			: {}),
+		...(progress.last?.verdicts &&
+		progress.last.verdicts.length <= MAX_SERIALIZED_VERDICTS
+			? { w: progress.last.verdicts }
+			: {}),
 		...(textOverride ? { t: textOverride } : {}),
 	};
 	return {
@@ -450,6 +513,8 @@ function buildWirePayload(
 		s: status,
 		b: best,
 		n: attempts,
+		...(progress.scoring === undefined ? {} : { k: progress.scoring }),
+		...(progress.legacyPass ? { bp: true as const } : {}),
 		l: wireLast,
 	};
 }
@@ -544,11 +609,14 @@ export function parseShadowingProgress(
 		if (!isValidMode(lRec.m) || typeof lRec.p !== "boolean") return null;
 		if (lRec.sc !== undefined && !isValidScore(lRec.sc)) return null;
 		if (lRec.t !== undefined && typeof lRec.t !== "string") return null;
+		const verdicts =
+			typeof lRec.w === "string" && /^[csm]+$/.test(lRec.w) ? lRec.w : null;
 		last = {
 			mode: lRec.m,
 			passed: lRec.p,
 			...(lRec.sc !== undefined ? { score: Math.round(lRec.sc) } : {}),
 			...(lRec.t && lRec.t.length > 0 ? { text: lRec.t } : {}),
+			...(verdicts ? { verdicts } : {}),
 		};
 	}
 
@@ -557,6 +625,10 @@ export function parseShadowingProgress(
 		best: record.b === null ? null : Math.round(record.b),
 		attempts: record.n,
 		last,
+		...(record.k === SHADOWING_SCORING_VERSION
+			? { scoring: SHADOWING_SCORING_VERSION }
+			: {}),
+		...(record.bp === true ? { legacyPass: true as const } : {}),
 	};
 }
 
@@ -575,6 +647,7 @@ export function summarizeShadowingProgress(
 	let scoreCount = 0;
 	const retryIndices: number[] = [];
 	const weakIndices: number[] = [];
+	const passScores = new Set<number>();
 
 	const isMap = progressByIndex instanceof Map;
 	const readEntry = (index: number): ShadowingSentenceProgress | undefined =>
@@ -599,13 +672,14 @@ export function summarizeShadowingProgress(
 			continue;
 		}
 		totalAttempts += p.attempts;
+		passScores.add(shadowingPassScore(p));
 		if (p.best !== null) {
 			scoreSum += p.best;
 			scoreCount += 1;
 		}
 		if (p.status === "pass") {
 			passedCount += 1;
-			if (p.best !== null && p.best < SHADOWING_PASS_SCORE) {
+			if (p.best !== null && p.best < shadowingPassScore(p) && !p.legacyPass) {
 				weakIndices.push(i);
 			}
 		} else {
@@ -615,6 +689,7 @@ export function summarizeShadowingProgress(
 		}
 	}
 
+	const [passScore = null] = passScores;
 	return {
 		totalCount: safeTotal,
 		passedCount,
@@ -625,5 +700,6 @@ export function summarizeShadowingProgress(
 		averageBest: scoreCount > 0 ? Math.round(scoreSum / scoreCount) : null,
 		retryIndices,
 		weakIndices,
+		passScore: passScores.size === 1 ? passScore : null,
 	};
 }
