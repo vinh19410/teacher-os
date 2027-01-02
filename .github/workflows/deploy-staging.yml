@@ -555,6 +555,19 @@ jobs:
           done
           echo "::error::profile did not pass smoke checks within 10 minutes of deploy"
           exit 1
+      # Mô hình nhận diện giọng nói cho bài shadowing. Chỉ tải tệp còn thiếu trên
+      # R2; thiếu mô hình thì học viên vẫn gõ câu hoặc tự đánh giá được.
+      - name: Sync speech models to R2
+        if: ${{ !inputs.dry_run }}
+        timeout-minutes: 10
+        working-directory: packages/db
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          pnpm exec tsx scripts/sync-speech-models.ts --stage staging \
+            || echo "::warning::Chưa đưa được mô hình giọng nói lên R2 staging, xem log của bước này"
+
       - name: Notify Discord release changelog
         if: ${{ !inputs.dry_run }}
         timeout-minutes: 2
