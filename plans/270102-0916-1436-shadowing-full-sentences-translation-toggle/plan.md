@@ -95,6 +95,7 @@ Kiểm tra toàn plan: không còn nhắc `60dvh`, `10.5rem` hay `scrollY không
 - Hai câu cuối của bài 40 câu không cuộn lên được.
 - Video bám dính che đầu danh sách ở cửa sổ hẹp và thấp (720×800), hoặc khi có dòng báo dưới video.
 - Khoảng trống chừa cho câu cuối còn lại sau khi kéo trang xuống (268px ở 375×812), nên thu lại dần khi danh sách lộ thêm.
+- Gần cuối bài, danh sách cuộn quá câu cuối và lộ khoảng trắng cả trên desktop, nên chỉ cuộn tới khi câu cuối chạm mép dưới.
 - Bấm nút hai lần liền nhau, hoặc đang cuộn trang thì bấm, làm trang xê dịch.
 
 Giới hạn còn lại: ở cửa sổ hẹp và thấp, nếu trang đang cuộn hết cỡ thì câu đầu bài vẫn nằm sau video, vì danh sách không cuộn lên quá câu đầu; cuộn trang lên là thấy. Chưa thử trên iPhone thật.

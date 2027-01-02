@@ -213,6 +213,20 @@ describe("ShadowingSentenceList", () => {
 		expect(contentHeight()).toBe(COUNT * layout.rowHeight());
 	});
 
+	it("leaves no blank under the last sentence", () => {
+		const { rerender } = render(<List activeIndex={0} />);
+		rerender(<List activeIndex={COUNT - 2} />);
+		expectRowInList(COUNT - 2);
+		expect(rowSpan(COUNT - 1).bottom).toBe(layout.listHeight);
+		expect(contentHeight()).toBe(COUNT * layout.rowHeight());
+
+		// Danh sách bị màn hình cắt: câu cuối dừng đúng ở mép màn hình.
+		rerender(<List activeIndex={0} />);
+		layout.listTop = 600;
+		rerender(<List activeIndex={COUNT - 1} />);
+		expect(layout.listTop + rowSpan(COUNT - 1).bottom).toBe(800);
+	});
+
 	it("takes the extra room back as the page reveals more of the list", () => {
 		layout.listTop = 600;
 		const { rerender } = render(<List activeIndex={0} />);

@@ -214,6 +214,19 @@ async function settled(page: Page): Promise<void> {
 	);
 }
 
+/** Khoảng trắng giữa câu cuối và mép dưới danh sách, khi đã cuộn tới câu cuối. */
+async function blankUnderLastSentence(page: Page): Promise<number> {
+	return page.evaluate(() => {
+		const list = document.querySelector(
+			"aside[aria-label='Danh sách câu shadowing'] ol",
+		) as HTMLElement;
+		const last = list.lastElementChild as HTMLElement;
+		return (
+			list.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom
+		);
+	});
+}
+
 const translationToggle = (page: Page) =>
 	page.getByRole("button", { name: "Bản dịch", exact: true });
 const sentenceList = (page: Page) =>
@@ -711,18 +724,7 @@ test.describe("Shadowing practice UI (#1091)", () => {
 				window.scrollTo(0, document.documentElement.scrollHeight),
 			);
 			await settled(page);
-			expect(
-				await page.evaluate(() => {
-					const list = document.querySelector(
-						"aside[aria-label='Danh sách câu shadowing'] ol",
-					) as HTMLElement;
-					const last = list.lastElementChild as HTMLElement;
-					return (
-						list.getBoundingClientRect().bottom -
-						last.getBoundingClientRect().bottom
-					);
-				}),
-			).toBeLessThanOrEqual(2);
+			expect(await blankUnderLastSentence(page)).toBeLessThanOrEqual(2);
 
 			const themeSwitch = page.getByRole("switch", { name: "Giao diện tối" });
 			for (const theme of ["light", "dark"]) {
@@ -797,6 +799,22 @@ test.describe("Shadowing practice UI (#1091)", () => {
 					expect((await listGeometry(page)).inList).toBe(true);
 				}
 			}
+
+			// On a desktop the whole list shows without scrolling the page
+			await page.setViewportSize({ width: 1440, height: 900 });
+			const rows = sentenceList(page).getByRole("listitem");
+			await rows.first().getByRole("button").click();
+			await page.evaluate(() => window.scrollTo(0, 0));
+			await rows
+				.last()
+				.getByRole("button")
+				.evaluate((node: HTMLElement) => node.click());
+			await settled(page);
+			expect(await listGeometry(page)).toMatchObject({
+				inList: true,
+				onScreen: true,
+			});
+			expect(await blankUnderLastSentence(page)).toBeLessThanOrEqual(2);
 		} finally {
 			await studentContext.close();
 		}

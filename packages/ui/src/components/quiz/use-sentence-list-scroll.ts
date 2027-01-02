@@ -93,7 +93,17 @@ function scrollToRow(
 		const { top: rowTop, height } = row.getBoundingClientRect();
 		const span = visibleSpan(list);
 		const spare = Math.max(0, span.bottom - span.top - height);
-		top = Math.max(0, top + rowTop - span.top - Math.min(PEEK_PX, spare));
+		const rowAtTop = top + rowTop - span.top;
+		// Cuộn quá chỗ câu cuối chạm mép dưới thì chỉ lộ ra khoảng trắng.
+		const lastBottom = list.lastElementChild?.getBoundingClientRect().bottom;
+		const furthest = top + (lastBottom ?? span.bottom) - span.bottom;
+		top = Math.max(
+			0,
+			Math.min(
+				rowAtTop - Math.min(PEEK_PX, spare),
+				Math.max(furthest, rowAtTop - spare),
+			),
+		);
 		reserveRoomBelow(list, top);
 	}
 	if (typeof list.scrollTo !== "function") {
