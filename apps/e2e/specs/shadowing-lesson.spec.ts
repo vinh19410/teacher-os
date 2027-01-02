@@ -70,6 +70,21 @@ const LONG_LESSON = (() => {
 	return longest;
 })();
 
+const KIKI_LESSON: {
+	stem: string;
+	translation: string;
+	startMs: number;
+	endMs: number;
+}[] = JSON.parse(
+	readFileSync(
+		new URL(
+			"../../../packages/db/seed-data/study-packs/shadowing-samples.json",
+			import.meta.url,
+		),
+		"utf8",
+	),
+).exercises[0].questions;
+
 /** Đăng ký và xác minh học viên qua luồng thật, rồi đứng ở trang chủ học viên. */
 async function openStudentPortal(
 	page: Page,
@@ -1039,6 +1054,167 @@ test.describe("Shadowing practice UI (#1091)", () => {
 				onScreen: true,
 			});
 			expect(await blankUnderLastSentence(page)).toBeLessThanOrEqual(2);
+		} finally {
+			await studentContext.close();
+		}
+	});
+
+	test("watches the whole video with captions, hides the transcript, and never counts it as practice", async ({
+		browser,
+	}) => {
+		test.setTimeout(150_000);
+		const studentEmail = `shadow.watch.${runToken}@test.local`;
+		const title = `E2E Shadowing xem ${runToken}`;
+		const teacherContext = await browser.newContext({ baseURL: WEB_ORIGIN });
+		try {
+			const teacherEmail = await signUpViaApi(await teacherContext.newPage(), {
+				name: "Cô Shadowing Xem",
+			});
+			await seedQuizFixture({
+				orgId: await orgIdForTeacherEmail(teacherEmail),
+				orgName: "unused",
+				className: `Lớp Shadowing xem ${runToken}`,
+				studentName: "Học Viên Shadowing",
+				studentEmail,
+				prompts: [
+					{
+						skill: "listening",
+						part: "s1",
+						type: "shadowing",
+						note: "",
+						passage: "",
+						title,
+						youtubeId: VIDEO_ID,
+						questions: KIKI_LESSON as never,
+					},
+				],
+			});
+		} finally {
+			await teacherContext.close();
+		}
+
+		const studentContext = await browser.newContext({ baseURL: LMS_ORIGIN });
+		const page = await studentContext.newPage();
+		page.on("dialog", (d) => void d.accept());
+		await fakeYoutube(page);
+		let embedLoads = 0;
+		const writes: string[] = [];
+		page.on("request", (request) => {
+			if (request.url().includes("youtube-nocookie.com/embed")) embedLoads += 1;
+			if (/\/api\/student\/attempts\/[^/]+\/answer$/.test(request.url())) {
+				writes.push(request.method());
+			}
+		});
+		const active = sentenceList(page).locator("[aria-current='step']");
+		const caption = page.getByTestId("shadowing-watch-caption");
+		const line = (index: number) => KIKI_LESSON[index] as { stem: string };
+
+		try {
+			await openStudentPortal(page, studentEmail);
+			await page.getByRole("link", { name: `Làm bài: ${title}` }).click();
+			await page
+				.getByRole("alertdialog", { name: "Bắt đầu làm bài" })
+				.getByRole("button", { name: "Bắt đầu" })
+				.click();
+			await expect(page.getByTestId("shadowing-sentence-pos")).toHaveText(
+				"Câu 01/12",
+			);
+
+			// A lesson nobody started plays from the very beginning
+			await page.getByRole("tab", { name: "Xem" }).click();
+			await expect(caption).toContainText("Chưa có lời thoại");
+			await expect(active).toHaveCount(0);
+			await expect(active).toContainText(line(0).stem);
+			await expect(active).toContainText(line(1).stem);
+
+			// A chosen sentence plays on into the following ones
+			await sentenceList(page).getByText(line(3).stem).click();
+			await expect(active).toContainText(line(3).stem);
+			await expect(active).toContainText(line(4).stem);
+			await expect(caption).toContainText("deliver");
+			await page.keyboard.press("Space");
+			await expect(
+				page.getByRole("button", { name: "Phát video" }),
+			).toBeVisible();
+
+			for (const theme of ["light", "dark"] as const) {
+				await page.evaluate((next) => {
+					document.documentElement.classList.toggle("dark", next === "dark");
+				}, theme);
+				for (const [width, height] of [
+					[1440, 900],
+					[768, 1024],
+					[375, 812],
+				] as const) {
+					await page.setViewportSize({ width, height });
+					await page.evaluate(() => window.scrollTo(0, 0));
+					await assertNoOverflow(page, width, height);
+					await capturePot(page, `1438-watch-${theme}-${width}.png`);
+					await page.getByRole("button", { name: "Ẩn transcript" }).click();
+					await assertNoOverflow(page, width, height);
+					await capturePot(page, `1438-watch-hidden-${theme}-${width}.png`);
+					await page.getByRole("button", { name: "Hiện transcript" }).click();
+				}
+			}
+			await page.setViewportSize({ width: 1440, height: 900 });
+
+			// Practice opens on the sentence being watched, in the same player
+			await page.getByRole("tab", { name: "Luyện từng câu" }).click();
+			await expect(page.getByTestId("shadowing-sentence-pos")).toHaveText(
+				"Câu 05/12",
+			);
+			expect(embedLoads).toBe(1);
+			expect(writes).toEqual([]);
+			await expect(page.getByText(/^0\/12 câu đã luyện/)).toBeVisible();
+
+			// The same watcher does see a practised sentence being saved
+			await page.getByRole("button", { name: "Tự đánh giá đạt" }).click();
+			await expect.poll(() => writes).toEqual(["PATCH"]);
+
+			// Hiding leaves the practised sentence only, and survives a reload
+			await page.getByRole("button", { name: "Ẩn transcript" }).click();
+			await page.getByRole("button", { name: "Video lớn" }).click();
+			const box = await page
+				.locator('iframe[src*="youtube-nocookie.com"]')
+				.boundingBox();
+			expect(box?.width).toBeGreaterThan(700);
+			expect((box?.height ?? 0) / 900).toBeLessThan(0.62);
+			for (const [width, height] of [
+				[1440, 900],
+				[768, 1024],
+				[375, 812],
+			] as const) {
+				await assertNoOverflow(page, width, height);
+				await page.evaluate(() => window.scrollTo(0, 0));
+				await capturePot(page, `1438-practice-hidden-large-${width}.png`);
+			}
+			await expect(
+				page.getByRole("button", { name: "Video lớn" }),
+			).toBeHidden();
+			await page.setViewportSize({ width: 1440, height: 900 });
+			await page.reload();
+			await expect(page.getByTestId("shadowing-sentence-pos")).toBeVisible();
+			await expect(
+				page.getByRole("tab", { name: "Luyện từng câu" }),
+			).toHaveAttribute("aria-selected", "true");
+			await expect(
+				page.getByRole("button", { name: "Hiện transcript" }),
+			).toBeVisible();
+			await expect(
+				page.getByRole("button", { name: "Video lớn" }),
+			).toHaveAttribute("aria-pressed", "true");
+			const shown = Number(
+				(await page.getByTestId("shadowing-sentence-pos").textContent())?.slice(
+					4,
+					6,
+				),
+			);
+			const html = await page.locator("body").innerHTML();
+			for (const [index, { stem, translation }] of KIKI_LESSON.entries()) {
+				if (index === shown - 1) continue;
+				expect(html).not.toContain(stem);
+				expect(html).not.toContain(translation);
+			}
 		} finally {
 			await studentContext.close();
 		}
