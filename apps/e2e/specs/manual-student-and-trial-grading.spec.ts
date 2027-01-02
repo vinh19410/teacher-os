@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+	chooseFreeInvoiceAmount,
 	fillRichEditor,
 	isoInDaysFromTodayVN,
 	openAssignedWork,
@@ -83,6 +84,7 @@ test("manual student creation + instant activation unlocks invoice & assignment,
 	await page.goto("/teacher/tuition");
 	await page.getByTestId("create-invoice").click();
 	const invoiceDialog = page.getByRole("dialog");
+	await chooseFreeInvoiceAmount(invoiceDialog);
 	await expect(invoiceDialog.getByLabel("Học viên *")).toContainText(
 		STUDENT_NAME,
 	);

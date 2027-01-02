@@ -29,6 +29,7 @@ import {
 import { ResendInviteButton } from "../students/pending-invite-callout";
 import {
 	ClassRosterTab,
+	RosterMilestoneTwoCell,
 	RosterTargetBandCell,
 	RosterTuitionCell,
 } from "./class-roster-tab";
@@ -260,6 +261,7 @@ describe("ClassRosterTab paused gating & confirm async (#694)", () => {
 					data={data}
 					studentById={studentById}
 					rosterDebt={new Map()}
+					hasMidterm={false}
 					run={run}
 					busy={false}
 				/>
@@ -493,6 +495,7 @@ describe("ClassRosterTab soft removal of active students", () => {
 					data={data}
 					studentById={studentById}
 					rosterDebt={opts.debtMap ?? new Map()}
+					hasMidterm={false}
 					run={run}
 					busy={false}
 				/>
@@ -617,6 +620,7 @@ describe("ClassRosterTab target band visibility by class type", () => {
 					data={data}
 					studentById={(id) => data.students.find((s) => s.id === id)}
 					rosterDebt={new Map()}
+					hasMidterm={false}
 					run={vi.fn() as never}
 					busy={false}
 				/>
@@ -646,5 +650,121 @@ describe("ClassRosterTab target band visibility by class type", () => {
 			"Thao tác",
 		]);
 		expect(screen.getByText("Band 6.5")).toBeTruthy();
+	});
+});
+
+describe("ClassRosterTab stage two lock", () => {
+	function renderRoster(opts: {
+		milestoneTwo: { feeLocked: boolean; unlockedByTeacher: boolean };
+		role?: string;
+		hasMidterm?: boolean;
+	}) {
+		const base = snapshotFixture({
+			classes: [classRow({ id: "cl-1" })],
+			students: [studentRow({ id: "st-1", name: "Minh Anh" })],
+			enrollments: [
+				enrollmentRow({
+					id: "en-1",
+					classId: "cl-1",
+					studentId: "st-1",
+					milestoneTwo: opts.milestoneTwo,
+				}),
+			],
+		});
+		const data = mapKernelSnapshot({
+			...base,
+			viewer: { ...base.viewer, role: opts.role ?? "teacher" },
+		} as typeof base);
+		const cls = data.classes[0];
+		if (!cls) throw new Error("expected a class in snapshot");
+		const run = vi.fn().mockResolvedValue({ kind: "refreshed" });
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<ClassRosterTab
+					cls={cls}
+					data={data}
+					studentById={(id) => data.students.find((s) => s.id === id)}
+					rosterDebt={new Map()}
+					hasMidterm={opts.hasMidterm ?? true}
+					run={run}
+					busy={false}
+				/>
+			</QueryClientProvider>,
+		);
+		return run;
+	}
+
+	it.each(["teacher", "class_teacher"])(
+		"lets a %s open it for a student who has not paid enough",
+		(role) => {
+			const run = renderRoster({
+				role,
+				milestoneTwo: { feeLocked: true, unlockedByTeacher: false },
+			});
+			expect(screen.getByText("Đang khóa")).toBeTruthy();
+			fireEvent.click(
+				screen.getByRole("button", { name: "Mở chặng 2 cho Minh Anh" }),
+			);
+			expect(run.mock.calls[0]?.[1]).toEqual({
+				type: "set-milestone-two",
+				classId: "cl-1",
+				studentId: "st-1",
+				unlocked: true,
+			});
+		},
+	);
+
+	it("lets the teacher lock it again", () => {
+		const run = renderRoster({
+			milestoneTwo: { feeLocked: true, unlockedByTeacher: true },
+		});
+		expect(screen.getByText("Giáo viên đã mở")).toBeTruthy();
+		fireEvent.click(
+			screen.getByRole("button", { name: "Khóa lại cho Minh Anh" }),
+		);
+		expect(run.mock.calls[0]?.[1]).toMatchObject({ unlocked: false });
+	});
+
+	it("keeps keyboard focus on the button while saving, and ignores a second press", () => {
+		const onChange = vi.fn();
+		const cell = (disabled: boolean) => (
+			<RosterMilestoneTwoCell
+				state={{ feeLocked: true, unlockedByTeacher: false }}
+				studentName="Minh Anh"
+				onChange={onChange}
+				disabled={disabled}
+			/>
+		);
+		const { rerender } = render(cell(false));
+		const button = screen.getByRole("button", {
+			name: "Mở chặng 2 cho Minh Anh",
+		});
+		button.focus();
+		rerender(cell(true));
+		expect(button.hasAttribute("disabled")).toBe(false);
+		expect(button.getAttribute("aria-disabled")).toBe("true");
+		expect(document.activeElement).toBe(button);
+		fireEvent.click(button);
+		expect(onChange).not.toHaveBeenCalled();
+	});
+
+	it("shows an assistant the state without a button", () => {
+		renderRoster({
+			role: "ta",
+			milestoneTwo: { feeLocked: true, unlockedByTeacher: false },
+		});
+		expect(screen.getByText("Đang khóa")).toBeTruthy();
+		expect(screen.queryByRole("button", { name: /chặng 2/ })).toBeNull();
+	});
+
+	it.each([
+		["nobody is held back by the fee", { feeLocked: false }, true],
+		["the class has no midterm", { feeLocked: true }, false],
+	])("has no column when %s", (_label, state, hasMidterm) => {
+		renderRoster({
+			milestoneTwo: { unlockedByTeacher: false, ...state },
+			hasMidterm,
+		});
+		expect(screen.queryByText("Chặng 2")).toBeNull();
 	});
 });

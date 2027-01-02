@@ -98,6 +98,7 @@ import { useIsClassScoped } from "@/lib/class-scope";
 import {
 	isSessionMissingAttendance,
 	resolveClassSessions,
+	sessionLessonInfo,
 	sessionStatus,
 	sessionStudents,
 } from "@/lib/class-sessions";
@@ -592,6 +593,13 @@ function ClassDetailRoute() {
 			}),
 		[cls, classLessonsForClass, sy, classSessionsForClass],
 	);
+	const hasMidterm = useMemo(
+		() =>
+			(resolvedSessions.sessions ?? []).some(
+				(session) => sessionLessonInfo(session, sy).kind === "midterm",
+			),
+		[resolvedSessions, sy],
+	);
 	const validAssignSessions = useMemo(
 		() =>
 			assignableSessions({
@@ -857,6 +865,7 @@ function ClassDetailRoute() {
 				data={data}
 				studentById={studentById}
 				rosterDebt={rosterDebt}
+				hasMidterm={hasMidterm}
 				run={run}
 				busy={busy}
 			/>

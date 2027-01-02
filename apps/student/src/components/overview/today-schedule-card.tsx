@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { ZOOM_EARLY_JOIN_MINUTES } from "@teacher-os/api/zoom-window";
 import { ArrowRight, CalendarClock, Check, Video } from "lucide-react";
+import { LockedSessionBadge } from "@/components/class/milestone-lock";
 import { ZoomJoinButton } from "@/components/class/zoom-join-button";
 import { cn } from "@/lib/cn";
 import {
@@ -122,6 +123,7 @@ export function TodayScheduleCard({
 											</p>
 
 											<div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-0.5">
+												{item.locked ? <LockedSessionBadge /> : null}
 												{item.state === "ended" ? (
 													<span className="inline-flex items-center gap-1.5 text-muted-foreground text-xs">
 														<Check aria-hidden="true" className="size-3.5" />
@@ -221,6 +223,7 @@ export function TodayScheduleCard({
 															{up.subtitle}
 														</p>
 													</div>
+													{up.locked ? <LockedSessionBadge /> : null}
 													{up.hasZoom ? (
 														<ZoomJoinButton
 															classId={up.classId}

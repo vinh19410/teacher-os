@@ -3139,6 +3139,9 @@ export const invoiceCreateSchema = z
 		amount: z.number().int().min(1),
 		due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 		note: z.string().trim().max(500).default(""),
+		/** Hóa đơn học phí lần 1/2: `amount` phải đúng bằng số tiền của lần đó
+		 * theo học phí lớp hiện tại. Bỏ trống = số tiền nhập tự do. */
+		installment: z.union([z.literal(1), z.literal(2)]).optional(),
 	})
 	.strict();
 export type InvoiceCreate = z.infer<typeof invoiceCreateSchema>;
@@ -3209,6 +3212,12 @@ export type EnrollmentErrorCode =
 
 export type EnrollmentPaymentStatus = "paid" | "unpaid";
 
+/** PUT /api/classes/:id/students/:studentId/milestone-two */
+export const milestoneTwoUnlockSchema = z
+	.object({ unlocked: z.boolean() })
+	.strict();
+export type MilestoneTwoUnlock = z.infer<typeof milestoneTwoUnlockSchema>;
+
 export interface KernelEnrollmentRow {
 	id: string;
 	classId: string;
@@ -3221,6 +3230,11 @@ export interface KernelEnrollmentRow {
 	 * `unpaid`; vắng mặt nghĩa là chưa có hóa đơn nào nên không hiện nhãn.
 	 */
 	paymentStatus?: EnrollmentPaymentStatus;
+	/**
+	 * Khóa chặng 2 (#1442), chỉ có với enrollment `active`. `feeLocked` mới xét
+	 * học phí: lớp không có buổi thi giữa kỳ thì không có gì để khóa.
+	 */
+	milestoneTwo?: { feeLocked: boolean; unlockedByTeacher: boolean };
 }
 
 /**
@@ -3910,6 +3924,8 @@ export const studentNextSessionSchema = z.object({
 	topic: z.string(),
 	hasZoom: z.boolean().optional(),
 	joinUrl: z.string().nullable().optional(),
+	/** Buổi thuộc chặng 2 đang khóa vì học phí (#1442). */
+	locked: z.boolean().optional(),
 });
 export type StudentNextSession = z.infer<typeof studentNextSessionSchema>;
 
@@ -3999,7 +4015,12 @@ export const studentAssignmentSchema = z.object({
 	/** Điểm từng tiêu chí thang 100 khi lớp Giao tiếp chấm theo thang 100. */
 	gradeCriteria: z.record(z.string(), z.number()).nullable().optional(),
 	/** Có mặt khi bài là một phần của bộ đề đã giao. */
-	testDelivery: testDeliverySchema.optional(),
+	testDelivery: testDeliverySchema
+		.extend({
+			/** Số phần chưa nộp đang ẩn vì chặng 2 của lớp còn khóa. */
+			lockedParts: z.number().int().positive().optional(),
+		})
+		.optional(),
 	/** Số câu đúng của phần tự chấm đã nộp; chỉ trang bộ đề trả về. */
 	objectiveScore: z
 		.object({
@@ -4102,6 +4123,8 @@ export const studentClassLessonSchema = z.object({
 	homeworkCount: z.number().int().min(0).optional(),
 	/** Số bài tập tương tác được giao gắn buổi (`class_assignment.sessionDate`). */
 	assignmentCount: z.number().int().min(0).optional(),
+	/** Buổi thuộc chặng 2 đang khóa vì học phí (#1442): server đã bỏ link, recording, tài liệu và bài tập. */
+	locked: z.boolean().optional(),
 });
 export type StudentClassLesson = z.infer<typeof studentClassLessonSchema>;
 

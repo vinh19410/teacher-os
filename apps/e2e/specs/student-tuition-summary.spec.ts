@@ -1,5 +1,10 @@
 import { expect, type Page, test } from "@playwright/test";
-import { isoInDaysFromTodayVN, seedStudent, signUpViaApi } from "./helpers";
+import {
+	chooseFreeInvoiceAmount,
+	isoInDaysFromTodayVN,
+	seedStudent,
+	signUpViaApi,
+} from "./helpers";
 
 /**
  * Issue #347 — student-profile tuition tab gains a per-class summary:
@@ -110,6 +115,7 @@ test("two enrolled classes sum into the tuition summary and survive reload (#347
 	await expect(
 		dialog.getByRole("heading", { name: "Tạo hóa đơn" }),
 	).toBeVisible();
+	await chooseFreeInvoiceAmount(dialog);
 	await dialog
 		.getByLabel("Học viên *")
 		.selectOption({ label: `${STUDENT_NAME} · ${CLASS_A}` });
@@ -180,6 +186,7 @@ test("tuition summary screenshots at 3 viewports", async ({ page }) => {
 	await expect(page).toHaveURL(/\/tuition$/);
 	await page.getByRole("button", { name: "+ Tạo hóa đơn" }).click();
 	const dialog = page.getByRole("dialog");
+	await chooseFreeInvoiceAmount(dialog);
 	await dialog
 		.getByLabel("Học viên *")
 		.selectOption({ label: `${STUDENT_NAME} · ${CLASS_A}` });

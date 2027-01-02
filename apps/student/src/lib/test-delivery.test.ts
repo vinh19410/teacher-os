@@ -6,6 +6,7 @@ import {
 	nextPendingPart,
 	testDeliveryKeyFromReturnTo,
 	testDeliveryPath,
+	testProgressLabel,
 } from "./test-delivery";
 
 const TODAY = "2026-12-10";
@@ -153,6 +154,33 @@ describe("nextPendingPart", () => {
 			nextPendingPart([part("p3", 2), part("p1", 0, done), part("p2", 1)])?.id,
 		).toBe("p2");
 		expect(nextPendingPart([part("p1", 0, done)])).toBeNull();
+	});
+});
+
+describe("a test with parts held back by the tuition lock", () => {
+	it("counts the hidden parts and says they are locked", () => {
+		const [entry] = collapseTestDeliveries([
+			{
+				id: "ca-1",
+				title: "Đề 1",
+				source: "class_assignment",
+				classId: "cls-1",
+				className: "Lớp A",
+				due: "2026-12-20",
+				submittedAt: "2026-12-09T01:00:00Z",
+				scores: null,
+				testDelivery: {
+					key: "key-1",
+					title: "Đề giữa khóa",
+					position: 0,
+					lockedParts: 3,
+				},
+			},
+		]);
+		if (!entry?.test) throw new Error("expected one test entry");
+		expect(testProgressLabel(entry.test)).toBe(
+			"Bộ đề · 1/4 phần · 3 phần đang khóa",
+		);
 	});
 });
 

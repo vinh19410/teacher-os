@@ -88,7 +88,8 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 			};
 		case "add-invoice":
 			// Issue #61: invoiceCreateSchema is .strict() — the body must carry
-			// exactly these four fields; note always rides along ("" default).
+			// exactly these fields; note always rides along ("" default) and
+			// installment only when the amount was derived from the class fee.
 			return {
 				path: "/api/invoices",
 				body: {
@@ -96,6 +97,9 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 					amount: action.payload.amount,
 					due: action.payload.due,
 					note: action.payload.note ?? "",
+					...(action.payload.installment !== undefined
+						? { installment: action.payload.installment }
+						: {}),
 				},
 			};
 		case "add-syllabus":
@@ -415,6 +419,12 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 				path: `/api/enrollments/${action.enrollmentId}`,
 				method: "DELETE",
 				body: undefined,
+			};
+		case "set-milestone-two":
+			return {
+				path: `/api/classes/${encodeURIComponent(action.classId)}/students/${encodeURIComponent(action.studentId)}/milestone-two`,
+				method: "PUT",
+				body: { unlocked: action.unlocked },
 			};
 		case "create-assignment-test":
 			// assignmentTestCreateSchema là .strict() — payload là toàn bộ

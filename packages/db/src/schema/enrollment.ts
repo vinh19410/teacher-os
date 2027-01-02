@@ -33,6 +33,16 @@ export const enrollment = sqliteTable(
 		 */
 		status: text("status").notNull().default("active"),
 		removedAt: integer("removed_at", { mode: "timestamp_ms" }),
+		/**
+		 * Giáo viên mở tay chặng 2 (các buổi sau thi giữa kỳ) cho học viên chưa
+		 * đóng quá nửa học phí; null = theo học phí. Trạng thái khóa không lưu ở
+		 * đâu, luôn suy ra lúc đọc (`apps/server/src/lib/milestone-lock.ts`).
+		 */
+		milestoneTwoUnlockedAt: integer("milestone_two_unlocked_at", {
+			mode: "timestamp_ms",
+		}),
+		/** userId của người mở tay; không FK để giữ dấu vết khi xóa tài khoản. */
+		milestoneTwoUnlockedBy: text("milestone_two_unlocked_by"),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

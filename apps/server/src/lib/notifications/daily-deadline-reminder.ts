@@ -25,6 +25,7 @@ import {
 	sql,
 } from "drizzle-orm";
 import type { Db } from "../../app";
+import { createMilestoneLockChecker } from "../milestone-lock";
 import { deliverNotifications, sanitizeDeliveryError } from "./deliver";
 import { enqueueNotifications } from "./enqueue";
 import {
@@ -122,7 +123,9 @@ export async function runDailyDeadlineReminderCron(
 			title: classAssignment.title,
 			testDeliveryKey: classAssignment.testDeliveryKey,
 			testTitle: classAssignment.testTitle,
+			classId: classAssignment.classId,
 			className: classTable.name,
+			sessionDate: classAssignment.sessionDate,
 			dueAt: classAssignment.dueAt,
 			availableAt: classAssignment.availableAt,
 			classStudyPackId: classAssignment.classStudyPackId,
@@ -190,6 +193,7 @@ export async function runDailyDeadlineReminderCron(
 			),
 		);
 
+	const isLocked = createMilestoneLockChecker(deps.db);
 	const bucketsByOrg = new Map<string, Map<string, StudentReminderBucket>>();
 
 	for (const row of rows) {
@@ -208,6 +212,19 @@ export async function runDailyDeadlineReminderCron(
 		) {
 			continue;
 		}
+
+		// Bài của buổi đang khóa thì học viên không mở được, nhắc hạn là vô nghĩa.
+		// Email chỉ có tên bài và mỗi ngày gửi một lần, nên không tra được khóa thì
+		// vẫn nhắc, hơn là làm mất email của mọi trung tâm.
+		const locked = await isLocked({ ...row, date: row.sessionDate }).catch(
+			(error: unknown) => {
+				console.error("[daily-deadline-reminder] lock lookup failed:", {
+					error: error instanceof Error ? error.name : "unknown",
+				});
+				return false;
+			},
+		);
+		if (locked) continue;
 
 		let orgBuckets = bucketsByOrg.get(row.orgId);
 		if (!orgBuckets) {

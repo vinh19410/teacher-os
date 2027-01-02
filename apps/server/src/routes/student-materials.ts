@@ -17,6 +17,10 @@ import { type Context, Hono } from "hono";
 import type { Db } from "../app";
 import { materialFileResponse } from "../lib/material-file-response";
 import type { MediaStore } from "../lib/media-store";
+import {
+	loadMilestoneLocks,
+	MILESTONE_LOCKED_ERROR,
+} from "../lib/milestone-lock";
 import { resolveCurriculumMaterials } from "../lib/session-curriculum-materials";
 import {
 	createStudentGuard,
@@ -76,6 +80,8 @@ export function studentMaterialRoutes(deps: StudentMaterialRouteDeps) {
 		date: string;
 		orgId: string;
 		isInactive: boolean;
+		isLocked: boolean;
+		hidesCurriculum: boolean;
 	} | null> {
 		const { student: me, orgId } = c.get("studentCtx");
 		const classId = c.req.param("classId") ?? "";
@@ -105,12 +111,38 @@ export function studentMaterialRoutes(deps: StudentMaterialRouteDeps) {
 		const isInactive = rows.every(
 			(row) => row.status === "holiday" || row.status === "cancelled",
 		);
-		return { classId, date, orgId, isInactive };
+		const lock = (await loadMilestoneLocks(db, orgId, me.id, { classId })).get(
+			classId,
+		);
+		return {
+			classId,
+			date,
+			orgId,
+			isInactive,
+			isLocked: lock?.covers(date) ?? false,
+			// Buổi bù của chặng 1 vẫn mở, nhưng bài giáo trình rơi vào ngày đó là
+			// của chặng 2.
+			hidesCurriculum: lock !== undefined && date > lock.midtermDate,
+		};
+	}
+
+	/** Tài liệu của bài giáo trình ứng với buổi mà học viên được xem. */
+	async function loadSessionCurriculum(
+		session: NonNullable<Awaited<ReturnType<typeof resolveSession>>>,
+	) {
+		if (session.hidesCurriculum) return [];
+		return await resolveCurriculumMaterials(
+			deps.getDb(),
+			session.orgId,
+			session.classId,
+			session.date,
+		);
 	}
 
 	router.get(SESSION_PATH, async (c) => {
 		const session = await resolveSession(c);
 		if (!session) return c.json({ error: "session not found" }, 404);
+		if (session.isLocked) return c.json(MILESTONE_LOCKED_ERROR, 403);
 		if (session.isInactive) {
 			return c.json({ items: [], curriculumMaterials: [] });
 		}
@@ -176,14 +208,7 @@ export function studentMaterialRoutes(deps: StudentMaterialRouteDeps) {
 		// materialId với direct, direct ưu tiên. UI học viên tự hợp thành một
 		// danh sách (direct theo position trước, curriculum theo position sau).
 		const directIds = new Set(items.map((item) => item.id));
-		const curriculumMaterials = (
-			await resolveCurriculumMaterials(
-				deps.getDb(),
-				session.orgId,
-				session.classId,
-				session.date,
-			)
-		)
+		const curriculumMaterials = (await loadSessionCurriculum(session))
 			.filter((ref) => !directIds.has(ref.id))
 			.map((ref) => ({ ...ref, category: "lecture" as const }));
 		return c.json({ items, curriculumMaterials });
@@ -201,6 +226,7 @@ export function studentMaterialRoutes(deps: StudentMaterialRouteDeps) {
 		if (!session || session.isInactive) {
 			return c.json({ error: "session not found" }, 404);
 		}
+		if (session.isLocked) return c.json(MILESTONE_LOCKED_ERROR, 403);
 		const [row] = await deps
 			.getDb()
 			.select({
@@ -243,12 +269,7 @@ export function studentMaterialRoutes(deps: StudentMaterialRouteDeps) {
 		// phải thuộc bài giáo trình ánh xạ buổi này (authorization như trên
 		// không đổi), projection trả file không thêm trường teacher-only.
 		const materialId = c.req.param("materialId");
-		const curriculum = await resolveCurriculumMaterials(
-			deps.getDb(),
-			session.orgId,
-			session.classId,
-			session.date,
-		);
+		const curriculum = await loadSessionCurriculum(session);
 		if (!curriculum.some((ref) => ref.id === materialId)) {
 			return c.json({ error: "material not found" }, 404);
 		}

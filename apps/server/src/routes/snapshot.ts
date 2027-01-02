@@ -24,6 +24,7 @@ import {
 	isMaterialKind,
 	type SyllabusBankMaterialRef,
 } from "@teacher-os/api/material-contracts";
+import { isTuitionMilestoneLocked } from "@teacher-os/api/tuition-milestone";
 import { canAccessFinance } from "@teacher-os/auth/role";
 import { assignment } from "@teacher-os/db/schema/assignment";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
@@ -98,6 +99,7 @@ import {
 } from "../lib/access/content-ownership";
 import { describeExamLocks } from "../lib/assignments/exam-release";
 import { testDeliveryOf } from "../lib/assignments/test-delivery";
+import { buildClassPaidQuery } from "../lib/milestone-lock";
 import { isOpeningStudentNotified } from "../lib/notifications/templates";
 import { toQuizAttemptGrade } from "../lib/quiz-grade";
 import { resolveTeacherUiMode } from "../lib/teacher-ui-mode";
@@ -921,6 +923,7 @@ export async function loadSnapshot(
 			.from(teacherUiMode)
 			.where(eq(teacherUiMode.userId, viewer.userId)),
 		buildContentOwnersQuery(db, orgId, ["prompt", "test"], scope),
+		buildClassPaidQuery(db, orgId, inClasses(enrollment.classId)),
 	] as const;
 
 	// Vai trò theo lớp nhận nhãn đóng phí, vai trò tài chính nhận hóa đơn; không
@@ -970,6 +973,7 @@ export async function loadSnapshot(
 		inProgressAttemptCounts,
 		uiModeRows,
 		contentOwnerRows,
+		classPaidRows,
 	] = batchResult;
 	const invoiceRows = (financeBatch?.[baseQueries.length] ?? []).map(
 		mapInvoiceRow,
@@ -997,6 +1001,25 @@ export async function loadSnapshot(
 		);
 		return paymentStatus ? { paymentStatus } : {};
 	};
+	const tuitionFeeByClass = new Map(
+		classRows.map((row) => [row.id, row.tuitionFee ?? null]),
+	);
+	const paidByPair = new Map(
+		classPaidRows.map((row) => [`${row.classId}:${row.studentId}`, row.paid]),
+	);
+	/** Mọi vai trò chỉ nhận trạng thái khóa, không nhận số tiền. */
+	const milestoneTwoOf = (row: (typeof enrollmentRows)[number]) =>
+		row.status === "active"
+			? {
+					milestoneTwo: {
+						feeLocked: isTuitionMilestoneLocked({
+							tuitionFee: tuitionFeeByClass.get(row.classId) ?? null,
+							paid: paidByPair.get(`${row.classId}:${row.studentId}`) ?? 0,
+						}),
+						unlockedByTeacher: row.milestoneTwoUnlockedAt !== null,
+					},
+				}
+			: {};
 	/** Trường `ownership` chỉ xuất hiện trên nội dung do giáo viên đứng lớp thêm. */
 	const ownershipOf = (kind: "prompt" | "test", itemId: string) => {
 		const ownership = ownershipByItem.get(`${kind}:${itemId}`);
@@ -1225,6 +1248,7 @@ export async function loadSnapshot(
 			removedAt: row.removedAt ? row.removedAt.toISOString() : null,
 			createdAt: row.createdAt.toISOString(),
 			...paymentStatusOf(row),
+			...milestoneTwoOf(row),
 		})),
 		packages: packageRows.map((row) => ({
 			id: row.id,
