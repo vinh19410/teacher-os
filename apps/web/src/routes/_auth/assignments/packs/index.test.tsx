@@ -153,7 +153,7 @@ describe("StudyPacksRoute (/assignments/packs/)", () => {
 		// Both cards have Edit and Delete buttons (no Clone button)
 		const editButtons = screen.getAllByRole("button", { name: "Chỉnh sửa" });
 		expect(editButtons).toHaveLength(2);
-		const deleteButtons = screen.getAllByRole("button", { name: "Xoá" });
+		const deleteButtons = screen.getAllByRole("button", { name: /^Xóa Bộ đề/ });
 		expect(deleteButtons).toHaveLength(2);
 		expect(
 			screen.queryByRole("button", { name: "Nhân bản về trung tâm" }),
@@ -186,22 +186,24 @@ describe("StudyPacksRoute (/assignments/packs/)", () => {
 		routerState.search = {};
 		renderPacksRoute();
 
-		const deleteButtons = await screen.findAllByRole("button", { name: "Xoá" });
+		const deleteButtons = await screen.findAllByRole("button", {
+			name: /^Xóa Bộ đề/,
+		});
 		const firstDeleteBtn = deleteButtons[0];
 		expect(firstDeleteBtn).toBeDefined();
 		if (firstDeleteBtn) fireEvent.click(firstDeleteBtn);
 
 		expect(
 			await screen.findByText(
-				/Bạn có chắc muốn xoá Self Study Plan "Bộ đề Trung tâm B1"/,
+				/Bạn có chắc muốn xóa Self Study Plan "Bộ đề Trung tâm B1"/,
 			),
 		).toBeTruthy();
 		expect(mockDeleteStudyPack).not.toHaveBeenCalled();
 
-		fireEvent.click(screen.getByRole("button", { name: "Xác nhận xoá" }));
+		fireEvent.click(screen.getByRole("button", { name: "Xác nhận xóa" }));
 		expect(
 			await screen.findByText(
-				"Không thể xoá Self Study Plan đã gán cho lớp học.",
+				"Không thể xóa Self Study Plan đã gán cho lớp học.",
 			),
 		).toBeTruthy();
 		await waitFor(() => {
@@ -231,9 +233,9 @@ describe("StudyPacksRoute (/assignments/packs/)", () => {
 		await screen.findByRole("heading", { name: "Bộ đề Trung tâm B1" });
 		expect(mockFetchStudyPacks).toHaveBeenCalledTimes(1);
 
-		const deleteButtons = screen.getAllByRole("button", { name: "Xoá" });
+		const deleteButtons = screen.getAllByRole("button", { name: /^Xóa Bộ đề/ });
 		fireEvent.click(deleteButtons[0] as HTMLButtonElement);
-		fireEvent.click(screen.getByRole("button", { name: "Xác nhận xoá" }));
+		fireEvent.click(screen.getByRole("button", { name: "Xác nhận xóa" }));
 
 		await waitFor(() => {
 			expect(

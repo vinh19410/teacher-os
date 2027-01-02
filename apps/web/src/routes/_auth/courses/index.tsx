@@ -23,6 +23,7 @@ import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
 import { inputCls } from "@/components/ui/field";
 import { PageHead } from "@/components/ui/page-head";
+import { RowDeleteButton } from "@/components/ui/row-delete-button";
 import { cn } from "@/lib/cn";
 import { isHttpError } from "@/lib/kernel-load-state";
 import { getAppQueryClient } from "@/lib/query-client";
@@ -840,20 +841,12 @@ function CoursesRoute() {
 												>
 													{category.isActive ? "Ẩn" : "Hiện"}
 												</Button>
-												<Button
-													variant="outline"
-													size="sm"
-													disabled={!canDeleteCategory}
-													title={
+												<RowDeleteButton
+													label={`Xóa nhóm ${category.name}`}
+													lockedReason={
 														canDeleteCategory
-															? "Xóa nhóm khóa học"
+															? undefined
 															: "Chỉ xóa được nhóm không còn khóa học nào bên trong"
-													}
-													aria-label={`Xóa nhóm ${category.name}`}
-													className={
-														canDeleteCategory
-															? "text-destructive hover:bg-destructive/10 hover:text-destructive"
-															: undefined
 													}
 													onClick={() =>
 														setDeleteTarget({
@@ -861,9 +854,7 @@ function CoursesRoute() {
 															category,
 														})
 													}
-												>
-													Xóa
-												</Button>
+												/>
 											</div>
 										</div>
 
@@ -992,11 +983,8 @@ function CoursesRoute() {
 																>
 																	{course.isActive ? "Ẩn" : "Hiện"}
 																</Button>
-																<Button
-																	variant="outline"
-																	size="sm"
-																	aria-label={`Xóa khóa học ${course.name}`}
-																	className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+																<RowDeleteButton
+																	label={`Xóa khóa học ${course.name}`}
 																	onClick={() =>
 																		setDeleteTarget({
 																			kind: "course",
@@ -1004,9 +992,7 @@ function CoursesRoute() {
 																			course,
 																		})
 																	}
-																>
-																	Xóa
-																</Button>
+																/>
 															</div>
 														</li>
 													);
