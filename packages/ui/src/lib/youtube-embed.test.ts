@@ -245,6 +245,26 @@ describe("youtube embed controller", () => {
 		expect(phase()).toBe("idle");
 	});
 
+	test("reports a stall in the middle of continuous play, and recovers from it", async () => {
+		embed.playFrom(5_000);
+		await vi.advanceTimersByTimeAsync(3_000);
+		player.setState(3);
+		await vi.advanceTimersByTimeAsync(4_000);
+		expect(statuses.at(-1)).toEqual({ phase: "waiting", slow: true });
+		player.setState(1);
+		expect(statuses.at(-1)).toEqual({ phase: "playing", slow: false });
+		// A pause while loading must not count as a failure later
+		player.setState(3);
+		player.setState(2);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(phase()).toBe("idle");
+		embed.resume();
+		await vi.advanceTimersByTimeAsync(1_000);
+		player.setState(3);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(phase()).toBe("failed");
+	});
+
 	test("resumes where it was paused, even right after the pause", async () => {
 		embed.playFrom(5_000);
 		await vi.advanceTimersByTimeAsync(2_000);

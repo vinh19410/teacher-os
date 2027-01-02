@@ -19,9 +19,9 @@ export interface ShadowingSentenceListProps {
 	/** Câu không chọn được thì bị khóa; bỏ trống là chọn được hết. */
 	canSelect?: (index: number) => boolean;
 	translationShown: boolean;
-	onTranslationShownChange: (next: boolean) => void;
+	onTranslationShownChange: (next: boolean, byPointer: boolean) => void;
 	ipaShown: boolean;
-	onIpaShownChange: (next: boolean) => void;
+	onIpaShownChange: (next: boolean, byPointer: boolean) => void;
 	/** Phiên âm từng câu; `null` khi đang tắt hoặc chưa tải xong. */
 	ipaLines: readonly string[] | null;
 	className?: string;
@@ -78,17 +78,17 @@ export function ShadowingSentenceList({
 					<ShadowingIpaToggle
 						label="IPA của danh sách câu"
 						pressed={ipaShown}
-						onChange={(next, button) => {
+						onChange={(next, byPointer, button) => {
 							beforeToggle(button);
-							onIpaShownChange(next);
+							onIpaShownChange(next, byPointer);
 						}}
 					/>
 					{hasTranslation ? (
 						<ShadowingTranslationToggle
 							pressed={translationShown}
-							onChange={(next, button) => {
+							onChange={(next, byPointer, button) => {
 								beforeToggle(button);
-								onTranslationShownChange(next);
+								onTranslationShownChange(next, byPointer);
 							}}
 						/>
 					) : null}

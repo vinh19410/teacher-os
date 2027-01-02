@@ -436,9 +436,12 @@ export function ShadowingLessonWorkspace({
 		segment,
 	});
 
+	// Hộp thoại nộp bài hay thoát che mất nút dừng, mà video xem liền thì không tự hết câu.
 	useEffect(() => {
-		if (confirmResetOpen || view === "summary") stopSegment();
-	}, [confirmResetOpen, stopSegment, view]);
+		if (confirmResetOpen || shortcutsDisabled || view === "summary") {
+			stopSegment();
+		}
+	}, [confirmResetOpen, shortcutsDisabled, stopSegment, view]);
 
 	const openWord = (lookup: ShadowingWordLookup) => {
 		stopSegment();
@@ -501,6 +504,12 @@ export function ShadowingLessonWorkspace({
 	const releasePointerFocus = (event: MouseEvent) => {
 		if (event.detail > 0) focusWorkspace();
 	};
+	const toggleWith =
+		(setShown: (next: boolean) => void) =>
+		(next: boolean, byPointer: boolean) => {
+			setShown(next);
+			if (byPointer) focusWorkspace();
+		};
 	/** Mọi lần đổi tab đi qua đây, để không tiếng nào hay ô gõ dở nào lọt sang tab khác. */
 	const changeView = (next: ShadowingWorkspaceView, play = false) => {
 		if (next === view) return;
@@ -814,9 +823,9 @@ export function ShadowingLessonWorkspace({
 			}
 			canSelect={watching ? watch.canSelect : undefined}
 			translationShown={translationShown}
-			onTranslationShownChange={setTranslationShown}
+			onTranslationShownChange={toggleWith(setTranslationShown)}
 			ipaShown={showListIpa}
-			onIpaShownChange={setShowListIpa}
+			onIpaShownChange={toggleWith(setShowListIpa)}
 			ipaLines={listIpa}
 			className={
 				watching
@@ -1025,7 +1034,7 @@ export function ShadowingLessonWorkspace({
 							tokens={watch.line === "spoken" ? tokens : null}
 							translation={currentTranslation ?? ""}
 							showIpa={showIpa}
-							onShowIpaChange={setShowIpa}
+							onShowIpaChange={toggleWith(setShowIpa)}
 							lookupIpa={ipa.lookup}
 							ipaNote={ipaNote}
 						/>
@@ -1062,12 +1071,12 @@ export function ShadowingLessonWorkspace({
 									<ShadowingIpaToggle
 										label="IPA của câu đang luyện"
 										pressed={showIpa}
-										onChange={setShowIpa}
+										onChange={toggleWith(setShowIpa)}
 									/>
 									{transcriptHidden && hasTranslation ? (
 										<ShadowingTranslationToggle
 											pressed={translationShown}
-											onChange={setTranslationShown}
+											onChange={toggleWith(setTranslationShown)}
 										/>
 									) : null}
 									<Button

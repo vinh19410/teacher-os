@@ -50,8 +50,8 @@ let handled = 0;
 let player = { ms: 0, state: -1 };
 let sinceReport = 0;
 
-function renderLesson(over: Partial<ShadowingLessonWorkspaceProps> = {}) {
-	return render(
+function lesson(over: Partial<ShadowingLessonWorkspaceProps> = {}) {
+	return (
 		<ShadowingLessonWorkspace
 			mode="take"
 			title="Kiki"
@@ -61,9 +61,11 @@ function renderLesson(over: Partial<ShadowingLessonWorkspaceProps> = {}) {
 			onResetProgress={vi.fn()}
 			youtubeId="t6-fT0hjTvc"
 			{...over}
-		/>,
+		/>
 	);
 }
+const renderLesson = (over?: Partial<ShadowingLessonWorkspaceProps>) =>
+	render(lesson(over));
 
 const frame = () =>
 	document.querySelector<HTMLIFrameElement>("iframe") as HTMLIFrameElement;
@@ -156,10 +158,11 @@ const pressOnFocus = (key: string) =>
 	fireEvent.keyDown(document.activeElement ?? document.body, { key });
 
 function startWatching() {
-	renderLesson();
+	const view = renderLesson();
 	connectPlayer();
 	pointerClick(tab("Xem"));
 	obey();
+	return view;
 }
 
 beforeEach(() => {
@@ -320,6 +323,31 @@ describe("watching", () => {
 		expect(screen.getByTestId("shadowing-sentence-pos").textContent).toBe(
 			"Câu 04/12",
 		);
+	});
+
+	it.each(["IPA của phụ đề", "IPA của danh sách câu", "Bản dịch"])(
+		"still pauses with Space after a mouse click on «%s»",
+		(name) => {
+			startWatching();
+			advance(3_000);
+			const button = screen.getByRole("button", { name });
+			const before = button.getAttribute("aria-pressed");
+			pointerClick(button);
+			expect(button.getAttribute("aria-pressed")).not.toBe(before);
+			pressOnFocus(" ");
+			obey();
+			expect(player.state).toBe(2);
+			expect(button.getAttribute("aria-pressed")).not.toBe(before);
+		},
+	);
+
+	it("stops the video when the page opens a dialog over the lesson", () => {
+		const view = startWatching();
+		advance(3_000);
+		expect(player.state).toBe(1);
+		view.rerender(lesson({ shortcutsDisabled: true }));
+		obey();
+		expect(player.state).toBe(2);
 	});
 
 	it("turns YouTube's own captions off while the transcript is hidden", () => {

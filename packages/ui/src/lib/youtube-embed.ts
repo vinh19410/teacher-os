@@ -418,6 +418,7 @@ export function createYoutubeEmbed({
 		if (next === STATE_PAUSED || next === STATE_ENDED) {
 			settling = false;
 			if (!segment) {
+				clearWait();
 				setStatus("idle");
 			} else if (segment.step === "playing") {
 				clearWait();
@@ -426,7 +427,11 @@ export function createYoutubeEmbed({
 			}
 			return;
 		}
-		if (next === STATE_BUFFERING && segment?.step === "playing") startWait();
+		// Xem liền mạch thì không còn đoạn nào giữ, nhưng khựng giữa chừng vẫn phải báo.
+		const running = segment
+			? segment.step === "playing"
+			: status.phase === "playing";
+		if (next === STATE_BUFFERING && running) startWait();
 	};
 
 	const applyInfo = (info: unknown) => {

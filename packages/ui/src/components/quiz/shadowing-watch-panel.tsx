@@ -17,7 +17,7 @@ export interface ShadowingWatchPanelProps {
 	tokens: readonly ShadowingWordToken[] | null;
 	translation: string;
 	showIpa: boolean;
-	onShowIpaChange: (next: boolean) => void;
+	onShowIpaChange: (next: boolean, byPointer: boolean) => void;
 	lookupIpa: EnglishIpaLookup | null;
 	ipaNote: ReactNode;
 }
