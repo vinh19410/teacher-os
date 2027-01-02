@@ -68,7 +68,15 @@ export interface SessionCache<TResult extends SessionResultLike> {
 	getCachedSession(
 		options?: GetCachedSessionOptions<TResult>,
 	): Promise<TResult>;
+	/** Drops the session and aborts a running check; its callers get no session. */
 	clearSessionCache(): void;
+	/**
+	 * Drops the session but lets a running check finish, so its callers still get
+	 * the server's answer instead of an empty result.
+	 */
+	forgetSession(): void;
+	/** Last verified session regardless of age, or `null`. Never hits the network. */
+	peekSession(): TResult | null;
 }
 
 /**
@@ -212,15 +220,19 @@ export function createSessionCache<TResult extends SessionResultLike>(
 		hasFreshAllowStale(currentNow) &&
 		consecutiveFallbacks < maxConsecutiveFallbacks;
 
+	function dropKnownSession(): void {
+		cachedSession = null;
+		lastKnownSession = null;
+		lastVerifiedAt = null;
+		consecutiveFallbacks = 0;
+	}
+
 	function resetInternalCacheState(): void {
 		const prevController = epochAbortController;
 		cacheEpoch += 1;
 		latestRequestSeq += 1;
 		epochAbortController = new AbortController();
-		cachedSession = null;
-		lastKnownSession = null;
-		lastVerifiedAt = null;
-		consecutiveFallbacks = 0;
+		dropKnownSession();
 		inFlightSessionPromise = null;
 		prevController.abort();
 	}
@@ -228,6 +240,15 @@ export function createSessionCache<TResult extends SessionResultLike>(
 	function clearSessionCache(): void {
 		externalClearEpoch += 1;
 		resetInternalCacheState();
+	}
+
+	function forgetSession(): void {
+		externalClearEpoch += 1;
+		dropKnownSession();
+	}
+
+	function peekSession(): TResult | null {
+		return lastKnownSession;
 	}
 
 	async function runAttempt(
@@ -526,5 +547,7 @@ export function createSessionCache<TResult extends SessionResultLike>(
 	return {
 		getCachedSession,
 		clearSessionCache,
+		forgetSession,
+		peekSession,
 	};
 }
