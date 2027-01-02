@@ -5,6 +5,7 @@ import {
 	playAudioSegment,
 	type ShadowingSource,
 } from "./shadowing-playback";
+import { SHADOWING_SPEEDS } from "./shadowing-settings";
 
 describe("listShadowingSources", () => {
 	const skip = (...sources: ShadowingSource[]) => new Set(sources);
@@ -98,7 +99,7 @@ class FakeAudio extends EventTarget {
 describe("playAudioSegment", () => {
 	const callbacks = { onEnd: vi.fn(), onBlocked: vi.fn(), onError: vi.fn() };
 	let audio: FakeAudio;
-	const play = (over: { rate?: number; loops?: number } = {}) =>
+	const play = (over: Partial<Parameters<typeof playAudioSegment>[1]> = {}) =>
 		playAudioSegment(audio as unknown as HTMLAudioElement, {
 			startMs: 3_000,
 			endMs: 4_000,
@@ -117,11 +118,11 @@ describe("playAudioSegment", () => {
 		vi.useRealTimers();
 	});
 
-	test.each([0.75, 1, 1.25])(
+	test.each(SHADOWING_SPEEDS)(
 		"is silent until the sentence starts and stops at its end at %s×",
 		async (rate) => {
 			play({ rate });
-			await vi.advanceTimersByTimeAsync(3_000);
+			await vi.advanceTimersByTimeAsync(6_000);
 			expect(Math.abs((audio.heardFrom[0] ?? 0) - 3_000)).toBeLessThan(40);
 			expect(Math.abs((audio.stoppedAt[0] ?? 0) - 4_000)).toBeLessThan(40);
 			expect(callbacks.onEnd).toHaveBeenCalledTimes(1);
@@ -144,6 +145,68 @@ describe("playAudioSegment", () => {
 		await vi.advanceTimersByTimeAsync(4_000);
 		expect(audio.stoppedAt).toHaveLength(2);
 		expect(audio.playbackRate).toBe(0.75);
+	});
+
+	test("keeps a speed chosen in the silence between two repeats", async () => {
+		play({ loops: 2 });
+		await vi.advanceTimersByTimeAsync(1_400);
+		expect(audio.stoppedAt).toHaveLength(1);
+		audio.playbackRate = 0.5;
+		await vi.advanceTimersByTimeAsync(4_000);
+		expect(audio.stoppedAt).toHaveLength(2);
+		expect(audio.playbackRate).toBe(0.5);
+	});
+
+	describe("running on into the next sentence", () => {
+		const queue = (...items: [number, number, number?][]) =>
+			vi.fn(() => {
+				const [startMs, endMs, loops = 1] = items.shift() ?? [0, 0];
+				return endMs > 0 ? { startMs, endMs, loops } : null;
+			});
+
+		test("plays through a short gap without a break, then stops at the last end", async () => {
+			const next = queue([4_000, 5_000], [6_000, 7_000]);
+			play({ next });
+			await vi.advanceTimersByTimeAsync(8_000);
+			expect(audio.heardFrom).toHaveLength(1);
+			expect(audio.stoppedAt).toHaveLength(1);
+			expect(Math.abs((audio.stoppedAt[0] ?? 0) - 7_000)).toBeLessThan(40);
+			expect(next).toHaveBeenCalledTimes(3);
+			expect(callbacks.onEnd).toHaveBeenCalledTimes(1);
+		});
+
+		test("finishes every repeat before moving on, and repeats the next one too", async () => {
+			play({ loops: 2, next: queue([4_000, 5_000, 2]) });
+			await vi.advanceTimersByTimeAsync(9_000);
+			expect(audio.stoppedAt.map((ms) => Math.round(ms / 100))).toEqual([
+				40, 50, 50,
+			]);
+		});
+
+		test.each([
+			["a long gap", 12_000, 13_000],
+			["an overlap", 3_500, 4_600],
+		])("jumps over %s", async (_name, startMs, endMs) => {
+			play({ next: queue([startMs, endMs]) });
+			await vi.advanceTimersByTimeAsync(6_000);
+			expect(audio.heardFrom).toHaveLength(2);
+			expect(Math.abs((audio.heardFrom[1] ?? 0) - startMs)).toBeLessThan(40);
+			expect(Math.abs((audio.stoppedAt[1] ?? 0) - endMs)).toBeLessThan(40);
+			expect(callbacks.onEnd).toHaveBeenCalledTimes(1);
+		});
+
+		test("does not move on when another sound pauses it or it is cancelled", async () => {
+			const next = queue([4_000, 5_000]);
+			play({ next });
+			await vi.advanceTimersByTimeAsync(800);
+			audio.pause();
+			await vi.advanceTimersByTimeAsync(3_000);
+			const cancel = play({ next });
+			await vi.advanceTimersByTimeAsync(300);
+			cancel();
+			await vi.advanceTimersByTimeAsync(3_000);
+			expect(next).not.toHaveBeenCalled();
+		});
 	});
 
 	test("says nothing more once cancelled", async () => {
