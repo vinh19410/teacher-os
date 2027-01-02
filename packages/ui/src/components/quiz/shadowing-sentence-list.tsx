@@ -15,13 +15,13 @@ export interface ShadowingSentenceListProps {
 	practicedCount: number;
 	/** `-1` khi không có câu nào đang được nói. */
 	activeIndex: number;
-	onSelect: (index: number, byPointer: boolean) => void;
+	onSelect: (index: number) => void;
 	/** Câu không chọn được thì bị khóa; bỏ trống là chọn được hết. */
 	canSelect?: (index: number) => boolean;
 	translationShown: boolean;
-	onTranslationShownChange: (next: boolean, byPointer: boolean) => void;
+	onTranslationShownChange: (next: boolean) => void;
 	ipaShown: boolean;
-	onIpaShownChange: (next: boolean, byPointer: boolean) => void;
+	onIpaShownChange: (next: boolean) => void;
 	/** Phiên âm từng câu; `null` khi đang tắt hoặc chưa tải xong. */
 	ipaLines: readonly string[] | null;
 	className?: string;
@@ -78,17 +78,17 @@ export function ShadowingSentenceList({
 					<ShadowingIpaToggle
 						label="IPA của danh sách câu"
 						pressed={ipaShown}
-						onChange={(next, byPointer, button) => {
+						onChange={(next, button) => {
 							beforeToggle(button);
-							onIpaShownChange(next, byPointer);
+							onIpaShownChange(next);
 						}}
 					/>
 					{hasTranslation ? (
 						<ShadowingTranslationToggle
 							pressed={translationShown}
-							onChange={(next, byPointer, button) => {
+							onChange={(next, button) => {
 								beforeToggle(button);
-								onTranslationShownChange(next, byPointer);
+								onTranslationShownChange(next);
 							}}
 						/>
 					) : null}
@@ -109,7 +109,7 @@ export function ShadowingSentenceList({
 							<button
 								type="button"
 								disabled={canSelect ? !canSelect(idx) : undefined}
-								onClick={(event) => onSelect(idx, event.detail > 0)}
+								onClick={() => onSelect(idx)}
 								aria-current={active ? "step" : undefined}
 								className={cn(
 									"flex w-full items-start gap-2.5 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60",

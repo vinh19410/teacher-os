@@ -14,11 +14,7 @@ export function shadowingToggleClassName(pressed: boolean): string {
 export interface ShadowingIpaToggleProps {
 	label: string;
 	pressed: boolean;
-	onChange: (
-		next: boolean,
-		byPointer: boolean,
-		button: HTMLButtonElement,
-	) => void;
+	onChange: (next: boolean, button: HTMLButtonElement) => void;
 }
 
 /** Nút bật/tắt phiên âm; `label` nói rõ nút này thuộc câu đang luyện hay danh sách. */
@@ -34,9 +30,7 @@ export function ShadowingIpaToggle({
 			size="xs"
 			aria-label={label}
 			aria-pressed={pressed}
-			onClick={(event) =>
-				onChange(!pressed, event.detail > 0, event.currentTarget)
-			}
+			onClick={(event) => onChange(!pressed, event.currentTarget)}
 			className={shadowingToggleClassName(pressed)}
 		>
 			IPA
@@ -55,9 +49,7 @@ export function ShadowingTranslationToggle({
 			variant="outline"
 			size="xs"
 			aria-pressed={pressed}
-			onClick={(event) =>
-				onChange(!pressed, event.detail > 0, event.currentTarget)
-			}
+			onClick={(event) => onChange(!pressed, event.currentTarget)}
 			className={shadowingToggleClassName(pressed)}
 		>
 			<Languages aria-hidden="true" />

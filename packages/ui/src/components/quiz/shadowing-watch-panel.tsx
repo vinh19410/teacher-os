@@ -2,14 +2,18 @@ import type { ShadowingWordToken } from "@teacher-os/api/lib/shadowing";
 import { Button } from "@teacher-os/ui/components/button";
 import { ShadowingIpaToggle } from "@teacher-os/ui/components/quiz/shadowing-ipa-toggle";
 import { ShadowingSentenceWords } from "@teacher-os/ui/components/quiz/shadowing-sentence-words";
+import { ShortcutKey } from "@teacher-os/ui/components/quiz/shadowing-shortcuts-dialog";
 import type { EnglishIpaLookup } from "@teacher-os/ui/lib/english-ipa";
+import type { ShadowingKeys } from "@teacher-os/ui/lib/shadowing-settings";
 import { Pause, Play } from "lucide-react";
-import type { MouseEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 
 export interface ShadowingWatchPanelProps {
 	playing: boolean;
 	canPlay: boolean;
-	onToggle: (event: MouseEvent) => void;
+	onToggle: () => void;
+	/** Phím tắt người học đang dùng, để ghi đúng nhãn. */
+	keys: ShadowingKeys;
 	/** Gỡ hẳn phụ đề, chỉ còn nút phát. */
 	transcriptHidden: boolean;
 	position: string;
@@ -17,7 +21,7 @@ export interface ShadowingWatchPanelProps {
 	tokens: readonly ShadowingWordToken[] | null;
 	translation: string;
 	showIpa: boolean;
-	onShowIpaChange: (next: boolean, byPointer: boolean) => void;
+	onShowIpaChange: (next: boolean) => void;
 	lookupIpa: EnglishIpaLookup | null;
 	ipaNote: ReactNode;
 }
@@ -30,6 +34,7 @@ export function ShadowingWatchPanel({
 	playing,
 	canPlay,
 	onToggle,
+	keys,
 	transcriptHidden,
 	position,
 	tokens,
@@ -67,16 +72,11 @@ export function ShadowingWatchPanel({
 					className="hidden items-center gap-3 text-muted-foreground text-xs md:flex"
 				>
 					<span>
-						<kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px]">
-							Space
-						</kbd>{" "}
-						phát/dừng
+						<ShortcutKey value={keys.play} /> phát/dừng
 					</span>
 					<span>
-						<kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px]">
-							←/→
-						</kbd>{" "}
-						chuyển câu
+						<ShortcutKey value={keys.previous} />{" "}
+						<ShortcutKey value={keys.next} /> chuyển câu
 					</span>
 				</p>
 				{transcriptHidden ? null : (

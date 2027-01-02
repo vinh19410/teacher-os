@@ -341,6 +341,32 @@ describe("watching", () => {
 		},
 	);
 
+	it("follows the learner's own shortcut keys, and replays the current sentence", () => {
+		window.localStorage.setItem(
+			"teacher-os:shadowing-settings",
+			JSON.stringify({ autoStop: false, keys: { play: "k", next: "n" } }),
+		);
+		startWatching();
+		advance(5_000);
+		pressOnFocus(" ");
+		obey();
+		expect(player.state).toBe(1);
+		pressOnFocus("k");
+		obey();
+		expect(player.state).toBe(2);
+		pressOnFocus("n");
+		expect(sent("seekTo").at(-1)?.args).toEqual([at(2).startMs / 1000, true]);
+		advance(600);
+		const seeks = sent("seekTo").length;
+		pressOnFocus("p");
+		expect(sent("seekTo")).toHaveLength(seeks + 1);
+		expect(sent("seekTo").at(-1)?.args).toEqual([at(2).startMs / 1000, true]);
+		// Recording has no place while watching
+		pressOnFocus("r");
+		expect(screen.queryByText(/Đang khởi tạo micro|Đang ghi âm/)).toBeNull();
+		expect(tab("Xem").getAttribute("aria-selected")).toBe("true");
+	});
+
 	it("stops the video when the page opens a dialog over the lesson", () => {
 		const view = startWatching();
 		advance(3_000);
@@ -383,7 +409,9 @@ describe("watching", () => {
 	it("plays at normal speed, and gives practice its own speed back", () => {
 		renderLesson();
 		connectPlayer();
-		fireEvent.click(screen.getByRole("button", { name: "0.75×" }));
+		fireEvent.change(screen.getByRole("combobox", { name: "Tốc độ đọc mẫu" }), {
+			target: { value: "0.75" },
+		});
 		const speed = () => sent("setPlaybackRate").at(-1)?.args;
 		pointerClick(tab("Xem"));
 		expect(speed()).toEqual([1]);

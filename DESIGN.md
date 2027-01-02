@@ -82,6 +82,12 @@ giấy trên nền trắng (shadcn neutral), hành động chính = mực đậm
 - **Nút chính = mực:** `Button primary` = `bg-primary text-primary-foreground` (mực), hover
     đậm nhạt theo token. `secondary` = `bg-secondary`/outline. `danger` = `bg-destructive`
     (đỏ, chỉ phá hủy).
+- **Nút Xóa trong danh sách (`RowDeleteButton`, `apps/web/src/components/ui/row-delete-button.tsx`, #1470):** mỗi hàng/thẻ
+  dùng nút `ghost` có icon thùng rác và chữ `--destructive`, đứng cuối nhóm thao tác. Hàng mà các nút bên cạnh chỉ có icon
+  thì dùng `iconOnly`. `label` luôn nêu tên đối tượng ("Xóa giáo trình IELTS 6.5"). Hàng/thẻ không dùng đỏ đặc (`danger`);
+  kiểu đó dành cho nút ở bước xác nhận và nút xoá hàng loạt của `VocabDeckList` (#1188). Hàng đã có menu «…» thì Xóa là mục
+  `variant="destructive"` ở cuối menu; không mở menu chỉ để chứa mỗi Xóa. Chưa xóa được thì truyền `lockedReason`, không
+  dùng `disabled`: nút vẫn focus được và nêu lý do khi rê chuột, khi đọc bằng trình đọc màn hình và khi bấm.
 - **Nút quay lại (`BackButton` / `backButtonVariants`, #1123):** dùng chung từ `@teacher-os/ui/components/back-button` với viền `border-input bg-background shadow-xs hover:bg-accent dark:bg-input-surface dark:hover:bg-input-surface-hover` (WCAG 1.4.11 ≥ 3:1), focus ring `--focus-ring`, `w-fit`, và icon `<BackButtonIcon />` (`<ArrowLeft aria-hidden="true" />`, bỏ tiền tố chữ `"← "` để accessible name sạch). Hai kích thước: `default` (`min-h-11 px-4 py-2 sm:min-h-10`) cho đầu trang (đặt góc trên trái phía trên `PageHead`), card not-found/error và form auth; `compact` (`min-h-10 px-3 py-1.5 sm:min-h-9`) cho sticky header `h-14` và toolbar modal. Riêng thanh đầu màn làm bài `QuizRuntimeHeaderBar` (#1449) thu gọn nút thoát về ô vuông `40×40` chỉ hiện mũi tên dưới `sm` (`quizRuntimeExitClassName` + `QuizRuntimeExitContent` với `sr-only sm:not-sr-only sm:whitespace-nowrap`) để tiêu đề đề thi hiển thị rõ trên điện thoại mà vẫn giữ accessible name đầy đủ và parity học viên–giáo viên (#1419). **Lệch có chủ đích so với `teacheros-design-v2@7a53fc0`:** nâng cấp toàn bộ back link chữ trần / `ghost sm` / breadcrumb nhỏ thành nút outlined vùng chạm ≥ 44px mobile và ≥ 36–40px desktop (người dùng phản hồi nút cũ quá nhỏ và khó thao tác).
 - **PageHead v2:** tiêu đề `text-2xl md:text-3xl font-semibold tracking-tight`; dòng phụ
   `text-muted-foreground` (`kicker` map vào đây, không còn mono cam uppercase). `action` căn
@@ -252,9 +258,18 @@ có chủ đích theo token hệ có sẵn, không phải sót quét:
 - **Khung bọc video là `flex`, không phải `grid`, ở màn hẹp:** video bám dính cần khung cha cao hơn nó, còn ô lưới chỉ cao bằng video. Từ 760px ở tab «Xem» mới thành lưới hai cột.
 - **Tab «Xem» đi theo video:** câu hiện tại tính từ vị trí đang phát (`useShadowingWatch`) và chỉ đổi khi video thật sự phát. Khoảng lặng giữ câu vừa nói. Câu không có mốc bị khóa ở tab này.
 - **Bấm tab thì phát, lướt qua bằng mũi tên thì không.** Bấm chuột vào tab hay câu thì focus về khung bài, để `Space` là phát/dừng. Luôn có nút «Phát video» cho người chỉ dùng bàn phím.
+- **Dùng chung phím tắt với «Luyện từng câu»** (`SHADOWING_ACTIONS`), trừ ghi âm và nghe lại bản ghi. «Xem» luôn vào ở 1×; rời đi thì trở lại tốc độ học viên đã chọn.
 - **Phụ đề không có `aria-live`:** trình đọc màn hình sẽ nói đè lên tiếng của video.
 - **Ẩn transcript là gỡ khỏi trang**, không giấu bằng CSS, ở mọi chỗ có lời thoại: danh sách, phụ đề, khung toàn bài, «Câu cần luyện thêm». Thêm chỗ nào hiện lời thoại thì phải theo công tắc này. Phụ đề của chính YouTube cũng bị tắt theo (`setCaptionsOff`), vì YouTube có thể tự bật nó; người học vẫn bật lại được bằng nút CC.
 - **Bề rộng video lớn có trần theo chiều cao màn hình:** 60dvh ở «Luyện» để còn thấy thẻ luyện, `100dvh - 19rem` ở «Xem» để còn thấy nút phát.
+
+## Tốc độ, tự động dừng và phím tắt ở bài shadowing (#1437)
+
+- **Thanh điều khiển:** tốc độ là `<select>` tám mức để không chiếm một hàng nút; số lượt lặp vẫn là nút. «Tự động dừng» dùng `shadowingToggleClassName` và chỉ hiện khi bài còn video hoặc MP3 có mốc.
+- **Phát liền mạch:** tắt «Tự động dừng» thì lặp đủ số lượt rồi mới sang câu. Hai câu cách nhau không quá 2 giây nghe thì tiếng chạy thẳng, xa hơn thì tua. Bài không tự sang câu khi học viên đang gõ dở, đang chờ tự chấm hoặc có hộp thoại mở.
+- **Focus trong phần luyện:** bấm nút hay câu trong danh sách bằng chuột, hoặc đổi tốc độ bằng chuột, thì focus về khung bài để `Space` không bấm lại đúng nút đó. Đi bằng bàn phím thì giữ nguyên focus, `Esc` đưa về khung bài. Mở ô gõ thì focus vào thẳng ô.
+- **Bảng «Phím tắt»:** mở là dừng phát. `Esc` khi đang chờ phím thì hủy lần đổi, `Esc` lần nữa thì đóng; đóng xong focus về khung bài. Phím trùng bị từ chối kèm tên việc đang giữ phím đó.
+- **Nhãn phím trên trang** đọc từ cài đặt của học viên (`ShortcutKey`), không viết cứng.
 
 ## Lệch có chủ đích so với design mẫu — trang ngân hàng bài tập (/teacher/assignments) (#1043)
 

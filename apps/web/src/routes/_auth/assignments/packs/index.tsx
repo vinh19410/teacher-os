@@ -14,7 +14,7 @@ import {
 	BackButtonIcon,
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
-import { Eye, Pencil, Plus, Trash2 } from "lucide-react";
+import { Eye, Pencil, Plus } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ShareToBankButton } from "@/components/content/share-to-bank-button";
@@ -27,6 +27,7 @@ import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
 import { Modal } from "@/components/ui/modal";
 import { PageHead } from "@/components/ui/page-head";
+import { RowDeleteButton } from "@/components/ui/row-delete-button";
 import {
 	contentReadOnlyReason,
 	isLockedOwnContent,
@@ -458,18 +459,14 @@ function StudyPacksRoute() {
 											<Pencil className="size-3.5" />
 											Chỉnh sửa
 										</Button>
-										<Button
-											variant="danger"
-											size="sm"
+										<RowDeleteButton
+											label={`Xóa ${pack.title}`}
 											disabled={busyId === pack.id}
 											onClick={() => {
 												setDeleteError(null);
 												setDeletingPack(pack);
 											}}
-										>
-											<Trash2 className="size-3.5" />
-											Xoá
-										</Button>
+										/>
 									</>
 								)}
 							</div>
