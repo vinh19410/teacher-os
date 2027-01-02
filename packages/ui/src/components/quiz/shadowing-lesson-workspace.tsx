@@ -18,6 +18,8 @@ import {
 	QuickDictionaryPopover,
 	type QuickDictionaryPopoverRequest,
 } from "@teacher-os/ui/components/quiz/quick-dictionary-popover";
+import { ShadowingIpaToggle } from "@teacher-os/ui/components/quiz/shadowing-ipa-toggle";
+import { ShadowingSentenceList } from "@teacher-os/ui/components/quiz/shadowing-sentence-list";
 import {
 	ShadowingSentenceWords,
 	type ShadowingWordLookup,
@@ -28,6 +30,7 @@ import { ShadowingVideoPanel } from "@teacher-os/ui/components/quiz/shadowing-vi
 import { TranscriptBody } from "@teacher-os/ui/components/quiz/transcript-body";
 import { useShadowingSegment } from "@teacher-os/ui/components/quiz/use-shadowing-segment";
 import { useShadowingSpeech } from "@teacher-os/ui/components/quiz/use-shadowing-speech";
+import { useShadowingTranslation } from "@teacher-os/ui/components/quiz/use-shadowing-translation";
 import { useEnglishIpa } from "@teacher-os/ui/hooks/use-english-ipa";
 import { useStoredFlag } from "@teacher-os/ui/hooks/use-stored-flag";
 import { stopAllAppAudio } from "@teacher-os/ui/lib/audio-playback-coordinator";
@@ -129,29 +132,6 @@ function clampIndex(index: number, length: number): number {
 	if (!Number.isFinite(index) || index < 0) return 0;
 	if (index >= length) return length - 1;
 	return index;
-}
-
-function IpaToggle({
-	label,
-	pressed,
-	onChange,
-}: {
-	label: string;
-	pressed: boolean;
-	onChange: (next: boolean) => void;
-}) {
-	return (
-		<Button
-			type="button"
-			variant={pressed ? "secondary" : "outline"}
-			size="xs"
-			aria-pressed={pressed}
-			aria-label={label}
-			onClick={() => onChange(!pressed)}
-		>
-			IPA
-		</Button>
-	);
 }
 
 function StatusPill({ progress }: { progress?: ShadowingSentenceProgress }) {
@@ -337,7 +317,7 @@ export function ShadowingLessonWorkspace({
 	const [view, setView] = useState<ShadowingWorkspaceView>(initialView);
 	const [rate, setRate] = useState<number>(1);
 	const [loops, setLoops] = useState<number>(1);
-	const [showTranslation, setShowTranslation] = useState(false);
+	const [translationShown, setTranslationShown] = useShadowingTranslation();
 	const [showTyped, setShowTyped] = useState(false);
 	const [typedInput, setTypedInput] = useState("");
 	const [showLessonAudio, setShowLessonAudio] = useState(false);
@@ -482,7 +462,6 @@ export function ShadowingLessonWorkspace({
 		setWordRequest(null);
 		stopSegment();
 		resetSentenceTransient();
-		setShowTranslation(false);
 		setShowTyped(false);
 		setTypedInput("");
 	}, [resetSentenceTransient, stopSegment]);
@@ -541,7 +520,9 @@ export function ShadowingLessonWorkspace({
 		};
 	}, [currentSentence, currentProgress?.last?.text, tokens]);
 
-	const hasTranslation = Boolean(currentSentence?.translation?.trim());
+	const currentTranslation = translationShown
+		? currentSentence?.translation?.trim()
+		: "";
 	const isLastSentence = currentIdx >= sentences.length - 1;
 	const recordingUrl = audioUrls[currentIdx];
 	const completionPercent =
@@ -949,7 +930,7 @@ export function ShadowingLessonWorkspace({
 					id="shadowing-panel-practice"
 					role="tabpanel"
 					aria-labelledby="shadowing-tab-practice"
-					className="grid @[760px]/workspace:grid-cols-[minmax(0,1fr)_290px] grid-cols-1 items-start gap-5"
+					className="grid @[760px]/workspace:grid-cols-[minmax(0,1fr)_290px] @[960px]/workspace:grid-cols-[minmax(0,1fr)_360px] grid-cols-1 items-start gap-5"
 				>
 					{/* Practice Stage */}
 					<section className="space-y-5 rounded-xl border border-border bg-card p-5 shadow-sm sm:p-6">
@@ -967,22 +948,11 @@ export function ShadowingLessonWorkspace({
 							</div>
 
 							<div className="flex flex-wrap items-center gap-2">
-								<IpaToggle
+								<ShadowingIpaToggle
 									label="IPA của câu đang luyện"
 									pressed={showIpa}
 									onChange={setShowIpa}
 								/>
-								{hasTranslation ? (
-									<Button
-										type="button"
-										variant="outline"
-										size="xs"
-										aria-expanded={showTranslation}
-										onClick={() => setShowTranslation((prev) => !prev)}
-									>
-										Nghĩa tiếng Việt
-									</Button>
-								) : null}
 								<Button
 									type="button"
 									variant="ghost"
@@ -1030,9 +1000,12 @@ export function ShadowingLessonWorkspace({
 									)}
 								</p>
 							) : null}
-							{hasTranslation && showTranslation ? (
-								<p className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-muted-foreground text-sm">
-									{currentSentence.translation}
+							{currentTranslation ? (
+								<p
+									lang="vi"
+									className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-muted-foreground text-sm"
+								>
+									{currentTranslation}
 								</p>
 							) : null}
 						</div>
@@ -1414,86 +1387,18 @@ export function ShadowingLessonWorkspace({
 						</div>
 					</section>
 
-					{/* Right Sticky Sentence List */}
-					<aside
-						aria-label="Danh sách câu shadowing"
-						className="rounded-xl border border-border bg-card p-4 shadow-xs lg:sticky lg:top-20"
-					>
-						<div className="mb-3 flex items-center justify-between gap-2">
-							<h2 className="font-semibold text-foreground text-sm">
-								Danh sách câu
-							</h2>
-							<div className="flex items-center gap-2">
-								<IpaToggle
-									label="IPA của danh sách câu"
-									pressed={showListIpa}
-									onChange={setShowListIpa}
-								/>
-								<span className="font-mono text-muted-foreground text-xs tabular-nums">
-									{summary.practicedCount}/{sentences.length}
-								</span>
-							</div>
-						</div>
-						<ol className="max-h-[460px] space-y-1.5 overflow-y-auto pr-1">
-							{sentences.map((item, idx) => {
-								const prog = progressByIndex[idx];
-								const active = idx === currentIdx;
-								const badge =
-									prog?.best !== null && prog?.best !== undefined
-										? `${prog.best}%`
-										: prog?.status === "pass"
-											? "Đạt"
-											: prog?.status === "retry"
-												? "Luyện"
-												: null;
-
-								return (
-									<li key={`${idx}-${item.stem.slice(0, 20)}`}>
-										<button
-											type="button"
-											onClick={() => selectSentence(idx)}
-											aria-current={active ? "step" : undefined}
-											className={cn(
-												"flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
-												active
-													? "border-primary bg-primary/5 font-medium text-foreground"
-													: "border-transparent text-foreground/90 hover:border-border hover:bg-muted/50",
-											)}
-										>
-											<span
-												className={cn(
-													"inline-flex size-5 shrink-0 items-center justify-center rounded font-mono text-[11px] tabular-nums",
-													prog?.status === "pass"
-														? "bg-verdict-correct-soft text-verdict-correct"
-														: prog?.status === "retry"
-															? "bg-warn-soft text-foreground"
-															: "bg-muted text-muted-foreground",
-												)}
-											>
-												{String(idx + 1).padStart(2, "0")}
-											</span>
-											<span lang="en" className="min-w-0 flex-1">
-												<span className="block truncate">{item.stem}</span>
-												{listIpa ? (
-													<span
-														aria-hidden="true"
-														className="block truncate font-normal text-muted-foreground"
-													>
-														{listIpa[idx]}
-													</span>
-												) : null}
-											</span>
-											{badge ? (
-												<span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-													{badge}
-												</span>
-											) : null}
-										</button>
-									</li>
-								);
-							})}
-						</ol>
-					</aside>
+					<ShadowingSentenceList
+						sentences={sentences}
+						progressByIndex={progressByIndex}
+						practicedCount={summary.practicedCount}
+						activeIndex={currentIdx}
+						onSelect={selectSentence}
+						translationShown={translationShown}
+						onTranslationShownChange={setTranslationShown}
+						ipaShown={showListIpa}
+						onIpaShownChange={setShowListIpa}
+						ipaLines={listIpa}
+					/>
 				</div>
 			)}
 

@@ -7,6 +7,7 @@ import {
 	kindOf,
 	OPTION_BANK_MAX,
 	type QuestionItem,
+	rowUsesOptionBank,
 } from "./assignment-presets";
 
 /**
@@ -47,7 +48,8 @@ const labelAlphabet = (typeId: string): readonly string[] => {
  * Remove bank row `index` and reset every answer whose label position is at
  * or after the deleted row — positional labels must never silently re-bind
  * to the shifted options (phase-02 FR3, red-team #4). Answers outside the
- * label alphabet (text kinds, corrupted values) are left untouched.
+ * label alphabet (text kinds, corrupted values) are left untouched, and so are
+ * rows whose own type does not read from the bank (an MCQ "C" is not a label).
  */
 export function removeBankRow(
 	bank: string[],
@@ -61,6 +63,11 @@ export function removeBankRow(
 		items: items.map((item) => {
 			// Trim before matching: a whitespace-padded label (e.g. a restored
 			// corrupted draft "C ") must still reset instead of lingering.
+			// A Summary answer that is exactly a label still counts as one: papers
+			// copied from the library can hold a word list next to another bank.
+			if (item.type && !rowUsesOptionBank(item.type, items, typeId, true)) {
+				return item;
+			}
 			const labelIndex = labels.indexOf(item.answer.trim() as never);
 			return labelIndex >= index ? { ...item, answer: "" } : item;
 		}),
