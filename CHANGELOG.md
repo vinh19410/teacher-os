@@ -20,6 +20,7 @@ Quy ước khi cập nhật:
 - **Danh sách câu Shadowing hiện trọn câu kèm bản dịch (`packages/ui`, `apps/student`, `apps/web`):** đọc được mọi câu và nghĩa tiếng Việt ngay trong danh sách, không phải bấm vào từng câu. Nút «Bản dịch» ở đầu danh sách ẩn hoặc hiện nghĩa cho cả bài, thay cho nút «Nghĩa tiếng Việt» của từng câu; lựa chọn được nhớ trên trình duyệt. Đổi câu thì danh sách tự cuộn tới câu đang luyện. Màn xem lại và tab «Làm thử» của giáo viên cũng vậy. (#1436)
 
 ### Fixed
+- **Thẻ lớp học viên hiện đúng số buổi đã học (`apps/student`, `apps/server`, `packages/api`):** thẻ lớp trên `/student/` và `/student/classes` giờ tính số buổi đã diễn ra và tổng số buổi trực tiếp từ bảng `lesson` theo từng ghi danh (qua hàm dùng chung `computeStudentSessionProgress`) thay vì đọc cột cũ `class.sessions_done`, nên luôn khớp với vòng tròn «Buổi học» ở trang chi tiết lớp kể cả khi có buổi vắng, nghỉ lễ, dời lịch, đã huỷ hay lớp tạm dừng. (#1447)
 - **Học viên vào lớp sau khi một buổi đã dời nhận đúng ngày mới (`apps/server`):** ở lớp xếp lịch tự động, học viên mới giờ theo đúng các ngày lớp đang học. Trước đây họ nhận buổi đó ở ngày cũ, lớp dư một ngày, số thứ tự các buổi sau bị lệch và buổi thi có thể mất nhãn. Cách tìm các lớp đã bị dư ngày nằm trong `docs/production-release-runbook.md`. (#1423)
 
 ## 2027-01-01

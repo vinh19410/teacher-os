@@ -23,6 +23,7 @@ vi.mock("@tanstack/react-router", () => ({
 		to: string;
 		params?: Record<string, string>;
 		search?: Record<string, string | undefined>;
+		className?: string;
 		children: React.ReactNode;
 	}) => {
 		const path = props.params
@@ -40,7 +41,11 @@ vi.mock("@tanstack/react-router", () => ({
 				).toString()
 			: "";
 		const href = qs ? `${path}?${qs}` : path;
-		return <a href={href}>{props.children}</a>;
+		return (
+			<a href={href} className={props.className}>
+				{props.children}
+			</a>
+		);
 	},
 }));
 
@@ -333,6 +338,101 @@ describe("QuizRuntimeHeader — save-state element (RT#7)", () => {
 		);
 		expect(returnToHtml).toContain('href="/classes/cls-2?tab=assignments"');
 		expect(returnToHtml).toContain("Danh sách bài tập");
+	});
+
+	it("renders responsive icon-only exit button below sm across all 6 exitTarget branches (#1449)", () => {
+		const cases: Array<{
+			name: string;
+			exitTarget?: Parameters<typeof QuizRuntimeHeader>[0]["exitTarget"];
+			onExitClick?: () => void;
+			expectedLabel: string;
+			expectedTag: "button" | "a";
+		}> = [
+			{
+				name: "onExitClick",
+				exitTarget: {
+					to: "/classes/$classId",
+					params: { classId: "cls-1" },
+					search: { tab: "assignments" },
+				},
+				onExitClick: () => undefined,
+				expectedLabel: "Danh sách bài tập",
+				expectedTag: "button",
+			},
+			{
+				name: "/practice/$skill",
+				exitTarget: { to: "/practice/$skill", params: { skill: "reading" } },
+				expectedLabel: "Thoát",
+				expectedTag: "a",
+			},
+			{
+				name: "/practice",
+				exitTarget: { to: "/practice" },
+				expectedLabel: "Thoát",
+				expectedTag: "a",
+			},
+			{
+				name: "/classes/$classId",
+				exitTarget: {
+					to: "/classes/$classId",
+					params: { classId: "cls-1" },
+					search: { tab: "assignments" },
+				},
+				expectedLabel: "Danh sách bài tập",
+				expectedTag: "a",
+			},
+			{
+				name: "returnTo test",
+				exitTarget: { to: "returnTo", href: "/learn/tests/t-1" },
+				expectedLabel: "Về bộ đề",
+				expectedTag: "a",
+			},
+			{
+				name: "returnTo class",
+				exitTarget: {
+					to: "returnTo",
+					href: "/classes/cls-2?tab=assignments",
+				},
+				expectedLabel: "Danh sách bài tập",
+				expectedTag: "a",
+			},
+			{
+				name: "fallback /",
+				expectedLabel: "Thoát",
+				expectedTag: "a",
+			},
+		];
+
+		for (const item of cases) {
+			const html = renderToStaticMarkup(
+				<QuizRuntimeHeader
+					title="Nghe điền từ: Trái cây lạ"
+					saveState="saved"
+					onSubmitClick={() => undefined}
+					exitTarget={item.exitTarget}
+					onExitClick={item.onExitClick}
+				/>,
+			);
+			const match = html.match(
+				new RegExp(
+					`<${item.expectedTag}\\b[^>]*class="([^"]*group/back[^"]*)"[^>]*>([\\s\\S]*?)</${item.expectedTag}>`,
+				),
+			);
+			expect(match, item.name).not.toBeNull();
+			const className = match?.[1] ?? "";
+			const innerHtml = match?.[2] ?? "";
+			expect(className, item.name).toContain("relative");
+			expect(className, item.name).toContain("min-h-10");
+			expect(className, item.name).toContain("min-w-10");
+			expect(className, item.name).toContain("px-0");
+			expect(className, item.name).toContain("sm:min-h-9");
+			expect(className, item.name).toContain("sm:min-w-0");
+			expect(className, item.name).toContain("sm:px-3");
+			expect(/(?:^|\s)px-3(?:\s|$)/.test(className), item.name).toBe(false);
+			expect(innerHtml, item.name).toContain(
+				`<span class="sr-only sm:not-sr-only sm:whitespace-nowrap">${item.expectedLabel}</span>`,
+			);
+		}
 	});
 
 	it("resolveQuizExitTarget & sanitizeReturnTo: ưu tiên returnTo hợp lệ -> tab Assignments của lớp -> fallback '/' và chặn open redirect (LMS-FB-29)", () => {

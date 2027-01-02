@@ -368,6 +368,12 @@ describe("student schedule endpoint (GET /api/student/schedule)", () => {
 			});
 		}
 
+		// class-1 seed có class.sessionsDone=2 và class.sessionsTotal=10, Quân bị absent,
+		// còn Hoa chỉ có 2 buổi upcoming => server phải trả 0/2.
+		const hoaClass1 = data.classes.find((c) => c.id === "class-1");
+		expect(hoaClass1?.sessionsDone).toBe(0);
+		expect(hoaClass1?.sessionsTotal).toBe(2);
+
 		// Các buổi có ngày phải được sắp xếp theo date ASC, time ASC
 		const dated = data.lessons.filter((l) => l.date !== null);
 		expect(

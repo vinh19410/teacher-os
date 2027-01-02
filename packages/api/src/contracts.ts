@@ -4079,7 +4079,9 @@ export const studentClassSchema = z.object({
 	level: z.string(),
 	mode: z.string(),
 	schedule: z.string(),
+	/** Suy dẫn per-enrollment từ bảng `lesson` qua `computeStudentSessionProgress` (`held`, không đọc cột legacy `class.sessions_done`). */
 	sessionsDone: z.number().int(),
+	/** Suy dẫn per-enrollment từ bảng `lesson` qua `computeStudentSessionProgress` (`total`: bỏ `holiday`/`excused_shift`, giữ `cancelled`); fallback `class.sessions_total` khi chưa có dòng `lesson`. */
 	sessionsTotal: z.number().int(),
 	status: z.enum(CLASS_STATUSES).catch("active"),
 	nextSession: studentNextSessionSchema.nullable(),

@@ -661,4 +661,30 @@ describe("StudentTakePreview — màn học viên", () => {
 		unmount();
 		expect(document.body.style.overflow).toBe("");
 	});
+
+	it("collapses preview quiz exit button below sm while keeping teacher bar label visible (#1449)", () => {
+		open(noteDraft(), { closeLabel: "Quay lại danh sách" });
+
+		const exitButton = screen.getByTestId("quiz-exit-button");
+		expect(exitButton.textContent).toBe("Danh sách bài tập");
+		expect(exitButton.className).toContain("relative");
+		expect(exitButton.className).toContain("min-h-10");
+		expect(exitButton.className).toContain("min-w-10");
+		expect(exitButton.className).toContain("px-0");
+		expect(exitButton.className).toContain("sm:min-h-9");
+		expect(exitButton.className).toContain("sm:min-w-0");
+		expect(exitButton.className).toContain("sm:px-3");
+		expect(/(?:^|\s)px-3(?:\s|$)/.test(exitButton.className)).toBe(false);
+		const labelSpan = exitButton.querySelector("span");
+		expect(labelSpan).not.toBeNull();
+		expect(labelSpan?.className).toContain("sr-only");
+		expect(labelSpan?.className).toContain("sm:not-sr-only");
+		expect(labelSpan?.className).toContain("sm:whitespace-nowrap");
+
+		const teacherBar = screen.getByTestId("student-preview-bar");
+		const teacherBack = teacherBar.querySelector("button");
+		expect(teacherBack?.textContent).toBe("Quay lại danh sách");
+		expect(teacherBack?.className).toContain("px-3");
+		expect(teacherBack?.querySelector(".sr-only")).toBeNull();
+	});
 });
