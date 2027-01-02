@@ -161,10 +161,10 @@ const STATIC_ASSET_EXT_REGEX =
 
 /**
  * Vite hashed build assets under `assets/` with an 8-char content hash and an
- * immutable static asset extension (excludes `.html`, `.json`, `.txt`, etc.).
+ * immutable static asset extension (excludes `.html`, `.json`, etc.).
  */
 const HASHED_BUILD_ASSET_REGEX =
-	/-[A-Za-z0-9_-]{8}\.(?:js|mjs|css|woff2?|ttf|eot|otf|svg|png|jpe?g|gif|webp|ico|wasm|mp3)$/i;
+	/-[A-Za-z0-9_-]{8}\.(?:js|mjs|css|woff2?|ttf|eot|otf|svg|png|jpe?g|gif|webp|ico|wasm|mp3|txt)$/i;
 
 const KNOWN_PUBLIC_ASSETS: Record<string, true> = {
 	"/sw.js": true,

@@ -166,18 +166,19 @@ function holdInPlace(
 
 /**
  * Giữ câu đang luyện trong phần nhìn thấy của danh sách khi đổi câu, khi bật/tắt
- * bản dịch và khi danh sách đổi bề rộng. Người học tự cuộn đi chỗ khác thì thôi
+ * bản dịch hay phiên âm và khi danh sách đổi bề rộng. Người học tự cuộn đi chỗ khác thì thôi
  * bám cho tới lần đổi câu kế tiếp.
  */
 export function useSentenceListScroll(
 	listRef: RefObject<HTMLOListElement | null>,
 	activeIndex: number,
-	translationShown: boolean,
+	/** Đổi khi mỗi dòng hiện thêm hay bớt nội dung (bản dịch, phiên âm). */
+	rowContent: string,
 ): { beforeToggle: (button: HTMLElement) => void } {
 	const mountedRef = useRef(false);
 	const followingRef = useRef(true);
 	const activeIndexRef = useRef(activeIndex);
-	const shownRef = useRef(translationShown);
+	const shownRef = useRef(rowContent);
 	const holdRef = useRef<PendingHold | null>(null);
 	const keepRef = useRef<{ row: Element; offset: number } | null>(null);
 
@@ -195,8 +196,8 @@ export function useSentenceListScroll(
 	}, [activeIndex, listRef]);
 
 	useLayoutEffect(() => {
-		if (shownRef.current === translationShown) return;
-		shownRef.current = translationShown;
+		if (shownRef.current === rowContent) return;
+		shownRef.current = rowContent;
 		const list = listRef.current;
 		if (!list) return;
 		const keep = keepRef.current;
@@ -205,13 +206,15 @@ export function useSentenceListScroll(
 		if (followingRef.current) {
 			scrollToRow(list, list.children[activeIndexRef.current], "instant");
 		}
-	}, [listRef, translationShown]);
+	}, [listRef, rowContent]);
 
 	useEffect(() => {
 		const list = listRef.current;
 		if (!list) return;
 		const stopFollowing = () => {
 			followingRef.current = false;
+			// Phiên âm có thể về sau lúc bấm nút: chỗ người học vừa cuộn tới mới là đúng.
+			keepRef.current = null;
 		};
 		const onPointerDown = (event: PointerEvent) => {
 			// Bấm vào thanh cuộn thì đích là chính danh sách, không phải một câu.

@@ -162,9 +162,19 @@ function speakWithWebSpeech(
 	}
 }
 
+/** `dismiss`: Esc hoặc nút X. `outside`: bấm ra ngoài, focus thuộc về chỗ vừa bấm. */
+export type QuickDictionaryCloseReason = "dismiss" | "outside";
+
 export interface QuickDictionaryPopoverProps {
 	request: QuickDictionaryPopoverRequest | null;
-	onClose: () => void;
+	onClose: (reason: QuickDictionaryCloseReason) => void;
+	/**
+	 * Phiên âm do nơi gọi quyết định, thay cho phiên âm của kết quả tra (có thể là
+	 * giọng Anh). `null` là không hiện; bỏ trống thì dùng của kết quả tra.
+	 */
+	phonetic?: string | null;
+	/** Đưa focus vào popover khi mở, cho nơi mở bằng nút bấm. */
+	autoFocus?: boolean;
 	lookupWord: QuickDictionaryLookupFn;
 	/** Chuyển đường dẫn first-party `/api/student/dictionary/audio/...` thành URL đầy đủ cùng API origin. */
 	resolveAudioUrl?: (audioPath: string) => string;
@@ -202,6 +212,8 @@ function shouldShowStandaloneTranslation(
 export function QuickDictionaryPopover({
 	request,
 	onClose,
+	phonetic,
+	autoFocus = false,
 	lookupWord,
 	resolveAudioUrl,
 	portalContainer,
@@ -220,6 +232,7 @@ export function QuickDictionaryPopover({
 		| { status: "loading"; word: string }
 		| { status: "loaded"; data: DictionaryLookupResponse }
 		| { status: "error"; word: string; message: string; isRateLimit?: boolean }
+		| { status: "unavailable"; message: string }
 	>({ status: "idle" });
 	const [retryNonce, setRetryNonce] = useState(0);
 
@@ -233,6 +246,11 @@ export function QuickDictionaryPopover({
 				})
 				.catch((err: unknown) => {
 					if (signal.aborted) return;
+					// Nơi này không tra từ (bản «Làm thử»): không phải lỗi, thử lại cũng vậy.
+					if (err instanceof Error && "unavailable" in err) {
+						setState({ status: "unavailable", message: err.message });
+						return;
+					}
 					const status =
 						err && typeof err === "object" && "status" in err
 							? Number((err as { status: unknown }).status)
@@ -276,14 +294,14 @@ export function QuickDictionaryPopover({
 			if (e.key === "Escape") {
 				e.preventDefault();
 				e.stopPropagation();
-				onClose();
+				onClose("dismiss");
 			}
 		};
 		const onPointerDown = (e: PointerEvent) => {
 			const target = e.target;
 			if (!(target instanceof Node)) return;
 			if (popoverRef.current?.contains(target)) return;
-			onClose();
+			onClose("outside");
 		};
 		window.addEventListener("keydown", onKeyDown, true);
 		document.addEventListener("pointerdown", onPointerDown);
@@ -292,6 +310,11 @@ export function QuickDictionaryPopover({
 			document.removeEventListener("pointerdown", onPointerDown);
 		};
 	}, [request, onClose]);
+
+	useEffect(() => {
+		if (request && autoFocus)
+			popoverRef.current?.focus({ preventScroll: true });
+	}, [request, autoFocus]);
 
 	const stopActivePronounce = useCallback(() => {
 		pronounceTokenRef.current += 1;
@@ -343,7 +366,6 @@ export function QuickDictionaryPopover({
 		const skipPauseQuizAudio = !pauseQuizAudioOnPronounce;
 
 		const data = state.status === "loaded" ? state.data : null;
-		const wordToSpeak = data?.word ?? request.word;
 		const rawAudioPath = data?.audioUrl ?? null;
 
 		const ensureClaim = (): (() => void) => {
@@ -365,7 +387,7 @@ export function QuickDictionaryPopover({
 		const startSpeech = () => {
 			const claimRelease = ensureClaim();
 			const started = speakWithWebSpeech(
-				wordToSpeak,
+				request.word,
 				(utterance) => {
 					activeUtteranceRef.current = utterance;
 				},
@@ -450,6 +472,19 @@ export function QuickDictionaryPopover({
 	};
 
 	const portalRoot = portalContainer ?? document.body;
+	const shownPhonetic =
+		phonetic !== undefined
+			? phonetic
+			: state.status === "loaded"
+				? state.data.phonetic
+				: null;
+	// Server trả nghĩa của từ gốc (`names` → `name`) khi từ đang tra không có mục riêng.
+	const baseWord =
+		state.status === "loaded" &&
+		state.data.found &&
+		state.data.word.toLowerCase() !== request.word.toLowerCase()
+			? state.data.word
+			: null;
 
 	return createPortal(
 		<div
@@ -458,8 +493,9 @@ export function QuickDictionaryPopover({
 			aria-label={`Từ điển nhanh: ${request.word}`}
 			data-testid="quick-dictionary-popover"
 			data-reading-ui="true"
+			tabIndex={-1}
 			style={{ top: pos.top, left: pos.left }}
-			className="fixed z-50 flex max-h-[min(380px,calc(100vh-24px))] w-[min(340px,calc(100vw-20px))] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl"
+			className="fixed z-50 flex max-h-[min(380px,calc(100vh-24px))] w-[min(340px,calc(100vw-20px))] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl outline-none"
 		>
 			<div className="flex items-start justify-between gap-2 border-border border-b bg-muted/40 px-3.5 py-2.5">
 				<div className="min-w-0 flex-1">
@@ -472,14 +508,22 @@ export function QuickDictionaryPopover({
 							data-testid="dictionary-word-heading"
 							className="truncate font-bold text-base text-foreground"
 						>
-							{state.status === "loaded" ? state.data.word : request.word}
+							{request.word}
 						</h3>
-						{state.status === "loaded" && state.data.phonetic && (
+						{shownPhonetic && (
 							<span className="font-mono text-muted-foreground text-xs">
-								{state.data.phonetic}
+								{shownPhonetic}
 							</span>
 						)}
 					</div>
+					{baseWord && (
+						<p
+							data-testid="dictionary-base-word"
+							className="mt-0.5 text-foreground text-xs"
+						>
+							Nghĩa của “{baseWord}”
+						</p>
+					)}
 					{state.status === "loaded" && state.data.found && (
 						<p className="mt-0.5 text-[11px] text-muted-foreground">
 							{state.data.source === "vocab_library"
@@ -503,7 +547,7 @@ export function QuickDictionaryPopover({
 					<button
 						type="button"
 						aria-label="Đóng từ điển nhanh"
-						onClick={onClose}
+						onClick={() => onClose("dismiss")}
 						className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 					>
 						<X aria-hidden="true" className="size-3.5" />
@@ -520,6 +564,12 @@ export function QuickDictionaryPopover({
 						<Loader2 aria-hidden="true" className="size-4 animate-spin" />
 						<span>Đang tra từ “{state.word}”…</span>
 					</div>
+				)}
+
+				{state.status === "unavailable" && (
+					<p role="status" className="py-2 text-muted-foreground text-xs">
+						{state.message}
+					</p>
 				)}
 
 				{state.status === "error" && (

@@ -1,5 +1,9 @@
 import type { ShadowingSentenceProgress } from "@teacher-os/api/lib/shadowing";
 import { Button } from "@teacher-os/ui/components/button";
+import {
+	ShadowingIpaToggle,
+	shadowingToggleClassName,
+} from "@teacher-os/ui/components/quiz/shadowing-ipa-toggle";
 import { useSentenceListScroll } from "@teacher-os/ui/components/quiz/use-sentence-list-scroll";
 import { cn } from "@teacher-os/ui/lib/utils";
 import { Languages } from "lucide-react";
@@ -15,6 +19,10 @@ export interface ShadowingSentenceListProps {
 	onSelect: (index: number) => void;
 	translationShown: boolean;
 	onTranslationShownChange: (next: boolean) => void;
+	ipaShown: boolean;
+	onIpaShownChange: (next: boolean) => void;
+	/** Phiên âm từng câu; `null` khi đang tắt hoặc chưa tải xong. */
+	ipaLines: readonly string[] | null;
 }
 
 function progressBadge(progress?: ShadowingSentenceProgress): string | null {
@@ -24,7 +32,7 @@ function progressBadge(progress?: ShadowingSentenceProgress): string | null {
 	return progress.status === "retry" ? "Luyện" : null;
 }
 
-/** Danh sách câu của bài shadowing và nút bật/tắt bản dịch cho cả bài. */
+/** Danh sách câu của bài shadowing và nút bật/tắt phiên âm, bản dịch. */
 export function ShadowingSentenceList({
 	sentences,
 	progressByIndex,
@@ -33,12 +41,15 @@ export function ShadowingSentenceList({
 	onSelect,
 	translationShown,
 	onTranslationShownChange,
+	ipaShown,
+	onIpaShownChange,
+	ipaLines,
 }: ShadowingSentenceListProps) {
 	const listRef = useRef<HTMLOListElement>(null);
 	const { beforeToggle } = useSentenceListScroll(
 		listRef,
 		activeIndex,
-		translationShown,
+		`${translationShown} ${ipaLines !== null}`,
 	);
 	const hasTranslation = sentences.some((item) => item.translation?.trim());
 
@@ -47,7 +58,7 @@ export function ShadowingSentenceList({
 			aria-label="Danh sách câu shadowing"
 			className="rounded-xl border border-border bg-card p-4 shadow-xs lg:sticky lg:top-20"
 		>
-			<div className="mb-3 flex min-h-7 items-center justify-between gap-2">
+			<div className="mb-3 flex min-h-7 flex-wrap items-center justify-between gap-2">
 				<div className="flex items-baseline gap-2">
 					<h2 className="font-semibold text-foreground text-sm">
 						Danh sách câu
@@ -56,26 +67,32 @@ export function ShadowingSentenceList({
 						{practicedCount}/{sentences.length}
 					</span>
 				</div>
-				{hasTranslation ? (
-					<Button
-						type="button"
-						variant="outline"
-						size="xs"
-						aria-pressed={translationShown}
-						onClick={(event) => {
-							beforeToggle(event.currentTarget);
-							onTranslationShownChange(!translationShown);
+				<div className="flex items-center gap-2">
+					<ShadowingIpaToggle
+						label="IPA của danh sách câu"
+						pressed={ipaShown}
+						onChange={(next, button) => {
+							beforeToggle(button);
+							onIpaShownChange(next);
 						}}
-						className={cn(
-							translationShown
-								? "border-primary bg-primary/5 dark:border-primary dark:bg-primary/15"
-								: "text-muted-foreground",
-						)}
-					>
-						<Languages aria-hidden="true" />
-						Bản dịch
-					</Button>
-				) : null}
+					/>
+					{hasTranslation ? (
+						<Button
+							type="button"
+							variant="outline"
+							size="xs"
+							aria-pressed={translationShown}
+							onClick={(event) => {
+								beforeToggle(event.currentTarget);
+								onTranslationShownChange(!translationShown);
+							}}
+							className={shadowingToggleClassName(translationShown)}
+						>
+							<Languages aria-hidden="true" />
+							Bản dịch
+						</Button>
+					) : null}
+				</div>
 			</div>
 			<ol
 				ref={listRef}
@@ -116,6 +133,15 @@ export function ShadowingSentenceList({
 									<span lang="en" className="block">
 										{item.stem}
 									</span>
+									{ipaLines ? (
+										<span
+											aria-hidden="true"
+											data-slot="sentence-ipa"
+											className="mt-0.5 block font-normal text-muted-foreground text-xs leading-relaxed"
+										>
+											{ipaLines[idx]}
+										</span>
+									) : null}
 									{translation ? (
 										<span
 											lang="vi"

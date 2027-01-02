@@ -18,7 +18,8 @@ const layout = {
 	listHeight: 300,
 	scrollTop: 0,
 	rowHeight: () =>
-		document.querySelector("li [lang='vi']") === null ? 50 : 100,
+		(document.querySelector("li [lang='vi']") === null ? 50 : 100) +
+		(document.querySelector("li [data-slot='sentence-ipa']") ? 30 : 0),
 };
 /** Trang và nút «Bản dịch»: nội dung phía trên nút cao thêm thì nút bị đẩy xuống. */
 const page = { scrollTop: 0, pushed: 0 };
@@ -126,11 +127,14 @@ afterEach(() => {
 function List({
 	activeIndex,
 	progress = {},
+	ipaLoaded = true,
 }: {
 	activeIndex: number;
+	ipaLoaded?: boolean;
 	progress?: Record<number, ShadowingSentenceProgress>;
 }) {
 	const [shown, setShown] = useState(true);
+	const [ipaShown, setIpaShown] = useState(false);
 	return (
 		<ShadowingSentenceList
 			sentences={makeSentences()}
@@ -140,6 +144,13 @@ function List({
 			onSelect={() => undefined}
 			translationShown={shown}
 			onTranslationShownChange={setShown}
+			ipaShown={ipaShown}
+			onIpaShownChange={setIpaShown}
+			ipaLines={
+				ipaShown && ipaLoaded
+					? makeSentences().map((_, index) => `ipa ${index + 1}`)
+					: null
+			}
 		/>
 	);
 }
@@ -194,6 +205,45 @@ describe("ShadowingSentenceList", () => {
 		expect(layout.scrollTop).toBe(0);
 		// Lệnh cuộn tại chỗ hủy lần cuộn mượt còn dở.
 		expect(scrolls.at(-1)).toEqual({ top: 0, behavior: "instant" });
+	});
+
+	it("keeps the current sentence in place when its IPA is shown or hidden", () => {
+		const { rerender } = render(<List activeIndex={0} />);
+		rerender(<List activeIndex={6} />);
+		const { top } = rowSpan(6);
+		const ipaToggle = screen.getByRole("button", {
+			name: "IPA của danh sách câu",
+		});
+		fireEvent.click(ipaToggle);
+		expect(screen.getByText("ipa 7")).toBeTruthy();
+		expect(ipaToggle.getAttribute("aria-pressed")).toBe("true");
+		expect(rowSpan(6).top).toBe(top);
+		fireEvent.click(ipaToggle);
+		expect(screen.queryByText("ipa 7")).toBeNull();
+		expect(rowSpan(6).top).toBe(top);
+	});
+
+	it("keeps the current sentence in view when the IPA arrives late", () => {
+		const { rerender } = render(<List activeIndex={0} ipaLoaded={false} />);
+		rerender(<List activeIndex={6} ipaLoaded={false} />);
+		fireEvent.click(
+			screen.getByRole("button", { name: "IPA của danh sách câu" }),
+		);
+		rerender(<List activeIndex={6} />);
+		expect(screen.getByText("ipa 7")).toBeTruthy();
+		expectRowInList(6);
+	});
+
+	it("leaves the list where the learner scrolled while the IPA was loading", () => {
+		const { rerender } = render(<List activeIndex={0} ipaLoaded={false} />);
+		fireEvent.click(
+			screen.getByRole("button", { name: "IPA của danh sách câu" }),
+		);
+		fireEvent.wheel(list());
+		layout.scrollTop = 400;
+		rerender(<List activeIndex={0} />);
+		expect(screen.getByText("ipa 1")).toBeTruthy();
+		expect(layout.scrollTop).toBe(400);
 	});
 
 	it("counts a sentence below the edge of the screen as hidden", () => {

@@ -12,13 +12,28 @@ import {
 import { BackButton } from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/button";
 import { Input } from "@teacher-os/ui/components/input";
+import {
+	type QuickDictionaryCloseReason,
+	type QuickDictionaryLookupFn,
+	QuickDictionaryPopover,
+	type QuickDictionaryPopoverRequest,
+} from "@teacher-os/ui/components/quiz/quick-dictionary-popover";
+import { ShadowingIpaToggle } from "@teacher-os/ui/components/quiz/shadowing-ipa-toggle";
 import { ShadowingSentenceList } from "@teacher-os/ui/components/quiz/shadowing-sentence-list";
+import {
+	ShadowingSentenceWords,
+	type ShadowingWordLookup,
+	sentenceIpa,
+} from "@teacher-os/ui/components/quiz/shadowing-sentence-words";
 import { ShadowingSummaryPanel } from "@teacher-os/ui/components/quiz/shadowing-summary-panel";
 import { ShadowingVideoPanel } from "@teacher-os/ui/components/quiz/shadowing-video-panel";
 import { TranscriptBody } from "@teacher-os/ui/components/quiz/transcript-body";
 import { useShadowingSegment } from "@teacher-os/ui/components/quiz/use-shadowing-segment";
 import { useShadowingSpeech } from "@teacher-os/ui/components/quiz/use-shadowing-speech";
 import { useShadowingTranslation } from "@teacher-os/ui/components/quiz/use-shadowing-translation";
+import { useEnglishIpa } from "@teacher-os/ui/hooks/use-english-ipa";
+import { useStoredFlag } from "@teacher-os/ui/hooks/use-stored-flag";
+import { stopAllAppAudio } from "@teacher-os/ui/lib/audio-playback-coordinator";
 import { cn } from "@teacher-os/ui/lib/utils";
 import {
 	AlertTriangle,
@@ -67,6 +82,11 @@ export interface ShadowingLessonWorkspaceProps {
 	/** Bản xem trước: nút ghi âm vẫn hiện như học viên, bấm vào gọi hàm này thay vì mở micro. */
 	onRecordAttempt?: () => void;
 	shortcutsDisabled?: boolean;
+	/** Cho phép bấm vào từ để tra nghĩa; bỏ trống khi từ điển bị khóa. */
+	dictionary?: {
+		lookupWord: QuickDictionaryLookupFn;
+		resolveAudioUrl?: (audioPath: string) => string;
+	};
 	/** Video YouTube gốc của bài; chỉ dùng cho câu có mốc. */
 	youtubeId?: string | null;
 	hasAudio?: boolean;
@@ -275,6 +295,7 @@ export function ShadowingLessonWorkspace({
 	initialView = "practice",
 	onRecordAttempt,
 	shortcutsDisabled = false,
+	dictionary,
 	youtubeId = null,
 	hasAudio = false,
 	audioSrc,
@@ -301,6 +322,19 @@ export function ShadowingLessonWorkspace({
 	const [typedInput, setTypedInput] = useState("");
 	const [showLessonAudio, setShowLessonAudio] = useState(false);
 	const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+
+	const [showIpa, setShowIpa] = useStoredFlag("shadowing-ipa-sentence", true);
+	const [showListIpa, setShowListIpa] = useStoredFlag(
+		"shadowing-ipa-list",
+		false,
+	);
+	const ipa = useEnglishIpa(
+		view === "practice" && sentences.length > 0 && (showIpa || showListIpa),
+	);
+	const [wordRequest, setWordRequest] =
+		useState<QuickDictionaryPopoverRequest | null>(null);
+	const [wordPortal, setWordPortal] = useState<HTMLElement | null>(null);
+	const openedWordRef = useRef<ShadowingWordLookup | null>(null);
 
 	const workspaceRef = useRef<HTMLDivElement>(null);
 	const fullAudioRef = useRef<HTMLAudioElement>(null);
@@ -377,6 +411,47 @@ export function ShadowingLessonWorkspace({
 		if (confirmResetOpen || view === "summary") stopSegment();
 	}, [confirmResetOpen, stopSegment, view]);
 
+	const openWord = (lookup: ShadowingWordLookup) => {
+		stopSegment();
+		stopSpeaking();
+		stopAllAppAudio();
+		if (!ipa.lookup) ipa.load();
+		openedWordRef.current = lookup;
+		setWordPortal(
+			workspaceRef.current?.closest<HTMLElement>(
+				'[role="dialog"][aria-modal="true"]',
+			) ?? null,
+		);
+		setWordRequest((prev) => ({
+			word: lookup.word,
+			anchorRect: lookup.button.getBoundingClientRect(),
+			seq: (prev?.seq ?? 0) + 1,
+		}));
+	};
+	const closeWord = useCallback((reason: QuickDictionaryCloseReason) => {
+		setWordRequest(null);
+		if (reason === "outside") return;
+		// Mở bằng chuột thì trả focus về khung bài, để Space vẫn là «Nghe mẫu»
+		// chứ không mở lại từ vừa đóng.
+		const opened = openedWordRef.current;
+		const target =
+			opened?.byKeyboard && opened.button.isConnected
+				? opened.button
+				: workspaceRef.current;
+		target?.focus({ preventScroll: true });
+	}, []);
+	// Bấm vào video không để lại sự kiện nào trên trang: chỉ biết khi video chạy.
+	const originalPlaying = segment.playing;
+	// Bàn phím tới được mọi nút khi popover còn mở, mà không có cú bấm ra ngoài.
+	const leftWords =
+		view !== "practice" || recPhase !== "idle" || confirmResetOpen;
+	useEffect(() => {
+		if (originalPlaying || leftWords) setWordRequest(null);
+	}, [originalPlaying, leftWords]);
+	const openedRaw = openedWordRef.current?.raw;
+	const wordIpa =
+		wordRequest && openedRaw ? ipa.lookup?.(openedRaw) : undefined;
+
 	useEffect(() => {
 		if (micNotice?.openTyped) {
 			setShowTyped(true);
@@ -384,6 +459,7 @@ export function ShadowingLessonWorkspace({
 	}, [micNotice]);
 
 	const resetSentenceUi = useCallback(() => {
+		setWordRequest(null);
 		stopSegment();
 		resetSentenceTransient();
 		setShowTyped(false);
@@ -417,6 +493,14 @@ export function ShadowingLessonWorkspace({
 			currentSentence ? tokenizeShadowingSentence(currentSentence.stem) : [],
 		[currentSentence],
 	);
+
+	const listIpa = useMemo(() => {
+		const lookup = showListIpa ? ipa.lookup : null;
+		if (!lookup) return null;
+		return sentences.map((item) =>
+			sentenceIpa(tokenizeShadowingSentence(item.stem), lookup),
+		);
+	}, [ipa.lookup, sentences, showListIpa]);
 
 	const alignment = useMemo(() => {
 		if (!currentSentence || !currentProgress?.last?.text) return null;
@@ -533,7 +617,7 @@ export function ShadowingLessonWorkspace({
 	};
 
 	useEffect(() => {
-		if (shortcutsDisabled || confirmResetOpen) return;
+		if (shortcutsDisabled || confirmResetOpen || wordRequest) return;
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.metaKey || event.ctrlKey || event.altKey) return;
 			// Bài có thể nằm trong lớp phủ xem trước (cũng là aria-modal): chỉ
@@ -583,6 +667,7 @@ export function ShadowingLessonWorkspace({
 		sentences.length,
 		shortcutsDisabled,
 		view,
+		wordRequest,
 	]);
 
 	if (sentences.length === 0 || !currentSentence) {
@@ -599,17 +684,14 @@ export function ShadowingLessonWorkspace({
 	const hasLessonMedia = Boolean(hasAudio || transcript?.trim());
 
 	return (
+		// biome-ignore lint/a11y/useSemanticElements: khung nhận focus của cả màn luyện, không phải nhóm ô nhập
 		<div
 			ref={workspaceRef}
-			{...(hasTimings
-				? {
-						tabIndex: -1,
-						role: "group",
-						"aria-label": `Luyện shadowing: ${title}`,
-					}
-				: {})}
+			tabIndex={-1}
+			role="group"
+			aria-label={`Luyện shadowing: ${title}`}
 			className={cn(
-				"@container/workspace mx-auto w-full max-w-6xl space-y-5 outline-none",
+				"@container/workspace mx-auto w-full max-w-6xl space-y-5 outline-none focus-visible:shadow-none",
 				className,
 			)}
 		>
@@ -865,55 +947,59 @@ export function ShadowingLessonWorkspace({
 								<StatusPill progress={currentProgress} />
 							</div>
 
-							<Button
-								type="button"
-								variant="ghost"
-								size="xs"
-								onClick={handleResetClick}
-							>
-								<RotateCcw className="size-3.5" aria-hidden="true" />
-								{mode === "take" ? "Xóa tiến độ" : "Làm lại từ đầu"}
-							</Button>
+							<div className="flex flex-wrap items-center gap-2">
+								<ShadowingIpaToggle
+									label="IPA của câu đang luyện"
+									pressed={showIpa}
+									onChange={setShowIpa}
+								/>
+								<Button
+									type="button"
+									variant="ghost"
+									size="xs"
+									onClick={handleResetClick}
+								>
+									<RotateCcw className="size-3.5" aria-hidden="true" />
+									{mode === "take" ? "Xóa tiến độ" : "Làm lại từ đầu"}
+								</Button>
+							</div>
 						</div>
 
 						{/* Target Sentence Tokens */}
 						<div className="space-y-2.5">
-							<p
-								lang="en"
-								className="font-medium text-foreground text-xl leading-relaxed tracking-tight sm:text-2xl"
-							>
-								{tokens.map((tok, i) => {
-									const isActiveSpeak =
-										speaking && activeWordIndex === tok.index;
-									const isMatched =
-										!tok.isPunctuationOnly &&
-										alignment?.matchedSet.has(tok.index);
-									const isMissed =
-										!tok.isPunctuationOnly &&
-										alignment !== null &&
-										!alignment.matchedSet.has(tok.index);
-
-									return (
-										<span key={`${currentIdx}-${tok.index}-${tok.raw}`}>
-											{i > 0 ? " " : ""}
-											<span
-												className={cn(
-													"inline-block rounded px-1 py-0.5 transition-colors",
-													tok.isPunctuationOnly && "text-muted-foreground",
-													isMatched &&
-														"bg-verdict-correct-soft text-verdict-correct",
-													isMissed &&
-														"bg-verdict-wrong-soft text-verdict-wrong underline decoration-verdict-wrong/40 underline-offset-4",
-													isActiveSpeak &&
-														"bg-primary/10 text-foreground ring-2 ring-primary/50",
-												)}
+							<ShadowingSentenceWords
+								key={currentIdx}
+								tokens={tokens}
+								activeIndex={speaking ? activeWordIndex : null}
+								matched={alignment?.matchedSet ?? null}
+								showIpa={showIpa}
+								lookupIpa={ipa.lookup}
+								onLookup={dictionary ? openWord : undefined}
+								lookupPaused={recPhase !== "idle"}
+							/>
+							{showIpa || (showListIpa && ipa.failed) ? (
+								<p className="text-muted-foreground text-xs">
+									{ipa.failed ? (
+										<>
+											Chưa tải được phiên âm.{" "}
+											<Button
+												type="button"
+												variant="outline"
+												size="xs"
+												onClick={() => {
+													ipa.load();
+													// Nút này biến mất ngay: giữ focus trong bài.
+													workspaceRef.current?.focus({ preventScroll: true });
+												}}
 											>
-												{tok.raw}
-											</span>
-										</span>
-									);
-								})}
-							</p>
+												Thử lại
+											</Button>
+										</>
+									) : (
+										"Phiên âm giọng Mỹ (CMUdict)"
+									)}
+								</p>
+							) : null}
 							{currentTranslation ? (
 								<p
 									lang="vi"
@@ -1309,9 +1395,26 @@ export function ShadowingLessonWorkspace({
 						onSelect={selectSentence}
 						translationShown={translationShown}
 						onTranslationShownChange={setTranslationShown}
+						ipaShown={showListIpa}
+						onIpaShownChange={setShowListIpa}
+						ipaLines={listIpa}
 					/>
 				</div>
 			)}
+
+			{dictionary ? (
+				<QuickDictionaryPopover
+					request={wordRequest}
+					onClose={closeWord}
+					phonetic={
+						wordIpa?.map((reading) => `/${reading}/`).join(", ") ?? null
+					}
+					autoFocus
+					lookupWord={dictionary.lookupWord}
+					resolveAudioUrl={dictionary.resolveAudioUrl}
+					portalContainer={wordPortal}
+				/>
+			) : null}
 
 			<ResetConfirmDialog
 				open={confirmResetOpen}

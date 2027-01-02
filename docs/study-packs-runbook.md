@@ -88,3 +88,20 @@ CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... \
 - **Bài đã giao:** seed và promote chỉ đổi thư viện, không đụng bản sao mà lớp đã được giao, nên các lớp đó chưa có giọng gốc. Khi thử trên staging, hãy giao bộ đề cho lớp mới hoặc dùng «Làm thử». Lưu bài trong Admin thì mốc mới tới cả bài đã giao. Lượt làm đang dở dùng mốc mới nếu lúc bắt đầu câu đó đã có mốc và chữ không đổi; bài bắt đầu khi chưa có mốc thì giữ nguyên như cũ.
 - **CSP:** chỉ `/student`, `/teacher` và `/platform` được nhúng `https://www.youtube-nocookie.com` (`apps/lms/src/security-headers.ts`). Khu `/admin` của chủ trung tâm không nhúng, xem thử ở đó dùng MP3 hoặc giọng máy. Chạy ở máy local không có CSP, nên thay đổi header phải thử lại trên staging.
 - **Lần đầu lên production:** chạy migration và deploy trước, rồi mới promote bộ đề. Trước khi production có cột `youtube_video`, các công cụ chạy từ `develop` vào production (`promote-study-packs-prod`, `seed-study-packs --d1`, `repair-missing-option-banks`, `audit-1084-study-pack-prompts`) sẽ dừng vì thiếu cột. Cách xử lý là deploy trước, không phải bỏ bước kiểm cột.
+
+### 3.2 Phiên âm và tra từ (#1434)
+
+- **Nguồn:** `packages/ui/src/data/english-ipa.txt` sinh từ CMUdict (giấy phép BSD 2 điều kiện, nằm ở đầu tệp và đi cùng bản build). Phiên âm là giọng Mỹ. Trình duyệt chỉ tải tệp này (khoảng 0,9 MB nén) khi mở bài shadowing.
+- **Không sửa tay tệp dữ liệu.** Muốn đổi cách đọc của một từ, sửa bảng `PREFERRED` (chọn một cách đọc) hoặc `TWO_READINGS` (hiện cả hai, như `read`) trong `packages/ui/scripts/build-english-ipa.mjs`, rồi sinh lại:
+
+```bash
+C=https://raw.githubusercontent.com/cmusphinx/cmudict/74790861f652b15e4ac49015a90074ad62a27690
+mkdir -p /tmp/cmudict && for f in cmudict.dict LICENSE; do curl -fsSo "/tmp/cmudict/$f" "$C/$f"; done
+node packages/ui/scripts/build-english-ipa.mjs /tmp/cmudict
+```
+
+- **Từ không có phiên âm để trống**, không suy âm từ chữ viết. Script dừng nếu tệp nguồn không đúng mã băm đã ghi.
+- **Bài mới phải đạt 95%:** `packages/ui/src/lib/english-ipa.test.ts` đọc mọi tệp JSON trong `packages/db/seed-data/study-packs/` và báo các từ còn thiếu của từng bài shadowing. Bài soạn trong Admin không đi qua test này.
+- **Giọng máy và nhận diện giọng nói** của bài shadowing xin giọng `en-US` để khớp phiên âm. Máy chỉ có giọng Anh chất lượng cao thì vẫn có thể dùng giọng đó.
+- **Nghĩa tiếng Việt:** từ điển nhanh tra kho từ vựng và Wiktionary trên D1 trước, rồi bảng nghĩa tự soạn và từ gốc của `'s`, `-s` (`apps/server/src/lib/dictionary/english-word-forms.ts`), sau cùng mới tới từ điển ngoài. Từ thường gặp nào chưa có nghĩa Việt, hoặc dạng `-s` bị giải thích sai bằng từ gốc, thì thêm vào bảng đó. Bước này áp dụng cho cả ô tra từ ở bài Reading và Listening.
+- **Bài tính giờ:** phiên âm vẫn hiện, từ không bấm được và có huy hiệu «Từ điển đã khóa».

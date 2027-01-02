@@ -230,6 +230,15 @@ có chủ đích theo token hệ có sẵn, không phải sót quét:
 - **Chỗ hẹp:** panel ngân hàng và hộp giao bài dùng `PromptStudentPaper` (chính `QuizPaper`), kèm lối mở bản xem trước toàn màn hình.
 - **Khác học viên có chủ đích:** ô tra từ báo «Bản xem trước không tra từ.», bấm ghi âm ở bài shadowing chỉ hiện thông báo, đề không tự chấm không nộp được, không có dòng hạn nộp.
 
+## Phiên âm và từ bấm được ở bài shadowing (#1434)
+
+- **Cặp từ–phiên âm:** `ShadowingSentenceWords` đặt phiên âm ngay dưới từ trong cùng một khối, nên câu dài xuống dòng theo cặp. Màu đúng/sai và viền từ đang đọc chỉ nằm trên chữ, không phủ xuống phiên âm.
+- **Phiên âm là phần phụ:** chữ nhỏ `text-muted-foreground`, `aria-hidden`, không bôi chọn được. Trình đọc màn hình chỉ đọc câu.
+- **Từ là nút, không đổi kiểu chữ:** không gạch chân, chỉ có nền khi rê chuột và viền focus. Rộng tối thiểu 24px để bấm được từ `I`, `a`.
+- **Focus khi đóng từ điển:** đóng bằng Esc hoặc nút X thì về nút từ nếu mở bằng bàn phím, về khung bài nếu mở bằng chuột (để `Space` vẫn là «Nghe mẫu»). Bấm ra ngoài thì focus thuộc về chỗ vừa bấm.
+- **Hai công tắc «IPA»:** một cho câu đang luyện (mặc định bật), một cho danh sách câu (mặc định tắt), cùng kiểu với nút «Bản dịch» (`shadowingToggleClassName`). Bật hay tắt ở danh sách giữ nguyên vị trí câu đang luyện (`useSentenceListScroll`).
+- **Bản «Làm thử»:** popover vẫn mở và có phiên âm, phần nghĩa báo «Bản xem trước không tra từ.».
+
 ## Lệch có chủ đích so với design mẫu — trang ngân hàng bài tập (/teacher/assignments) (#1043)
 
 Nguồn đối chiếu: [open-design/assignments.html](open-design/assignments.html). Các điểm dưới đây là quyết định có chủ đích theo dữ liệu thật và hợp đồng giao diện của hệ thống:
