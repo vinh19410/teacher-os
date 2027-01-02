@@ -14,6 +14,7 @@ import type { ComponentProps } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { syncStudentSessionUser } from "@/lib/query-client";
 import {
 	classMaterialFileUrl,
 	fetchClassMaterials,
@@ -561,6 +562,20 @@ describe("ClassMaterialsTab", () => {
 		});
 		expect(
 			await screen.findByRole("dialog", { name: "Tài liệu bảo mật" }),
+		).toBeTruthy();
+
+		// Tab khác ghi lại đúng học viên này: dialog vẫn mở
+		syncStudentSessionUser("u1");
+		act(() => {
+			window.dispatchEvent(
+				new StorageEvent("storage", {
+					key: ACTIVE_STUDENT_USER_KEY,
+					newValue: "u1",
+				}),
+			);
+		});
+		expect(
+			screen.getByRole("dialog", { name: "Tài liệu bảo mật" }),
 		).toBeTruthy();
 
 		act(() => {

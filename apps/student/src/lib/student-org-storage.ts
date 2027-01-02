@@ -103,6 +103,12 @@ export function syncActiveStudentUser(userId: string | null | undefined): void {
 	}
 }
 
+/** Mã học viên mà tab khác vừa ghi; `null` khi khóa hoặc cả kho bị xóa. */
+export function readStorageEventUserId(event: StorageEvent): string | null {
+	if (event.key !== ACTIVE_STUDENT_USER_KEY) return null;
+	return event.newValue?.trim() || null;
+}
+
 export function subscribeActiveStudentOrg(listener: () => void): () => void {
 	ensureWindowStorageListener();
 	listeners.add(listener);

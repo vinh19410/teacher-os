@@ -13,6 +13,7 @@ import {
 import { seedQuizFixture } from "./helpers-quiz";
 import { API_ORIGIN, LMS_ORIGIN, STUDENT_BASE_URL } from "./origins";
 
+const ACTIVE_STUDENT_USER_KEY = "active_student_user_id";
 const DEFAULT_PASSWORD = "password-8chars";
 const LOCAL_DB_PATH = fileURLToPath(
 	new URL("../local.db", import.meta.url).href,
@@ -188,6 +189,70 @@ test.describe("Student auth resilience on transient session failures", () => {
 
 		expect(injected503Count).toBe(1);
 		expect(sessionRequests).toBeGreaterThanOrEqual(2);
+		expect(visitedUrls.some((url) => url.includes("/login"))).toBe(false);
+	});
+
+	test("keeps a loading tab signed in when another tab records the same student first", async ({
+		page: loadingTab,
+		context,
+	}) => {
+		await signInAsStudent(loadingTab);
+		// Until the page shows, this tab may still be writing the student key.
+		await expect(
+			loadingTab.getByRole("link", { name: "Lịch học" }).first(),
+		).toBeVisible({ timeout: 20_000 });
+		const readyTab = await context.newPage();
+		await readyTab.goto(`${STUDENT_BASE_URL}/practice/listening`);
+		const assignmentsLink = readyTab
+			.getByRole("link", { name: "Bài tập" })
+			.first();
+		await expect(assignmentsLink).toBeVisible({ timeout: 20_000 });
+		await readyTab.evaluate(
+			(key) => localStorage.removeItem(key),
+			ACTIVE_STUDENT_USER_KEY,
+		);
+
+		const visitedUrls: string[] = [];
+		loadingTab.on("framenavigated", (frame) => {
+			if (frame === loadingTab.mainFrame()) {
+				visitedUrls.push(frame.url());
+			}
+		});
+		let releaseSession = () => {};
+		const sessionReleased = new Promise<void>((resolve) => {
+			releaseSession = resolve;
+		});
+		let sessionRequests = 0;
+		await loadingTab.route("**/api/auth/get-session*", async (route) => {
+			sessionRequests += 1;
+			await sessionReleased;
+			await route.continue();
+		});
+
+		await loadingTab.goto(`${STUDENT_BASE_URL}/schedule`, {
+			waitUntil: "commit",
+		});
+		await expect.poll(() => sessionRequests, { timeout: 15_000 }).toBe(1);
+
+		// The ready tab still has its session cached, so this navigation writes the
+		// student key at once. Answer the loading tab only after it heard about it.
+		await loadingTab.evaluate((key) => {
+			window.addEventListener("storage", (event) => {
+				if (event.key === key) console.info("student-key-written");
+			});
+		}, ACTIVE_STUDENT_USER_KEY);
+		const heardOtherTab = loadingTab.waitForEvent("console", {
+			predicate: (message) => message.text() === "student-key-written",
+			timeout: 15_000,
+		});
+		await assignmentsLink.click();
+		await heardOtherTab;
+		releaseSession();
+
+		await expect(
+			loadingTab.getByRole("link", { name: "Lịch học" }).first(),
+		).toBeVisible({ timeout: 20_000 });
+		await expect(loadingTab).toHaveURL(/\/student\/schedule/);
 		expect(visitedUrls.some((url) => url.includes("/login"))).toBe(false);
 	});
 
