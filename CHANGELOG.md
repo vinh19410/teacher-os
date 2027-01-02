@@ -16,6 +16,9 @@ Quy ước khi cập nhật:
 ### Added
 - **Shadowing phát video gốc trên YouTube theo từng câu (`apps/student`, `apps/web`, `apps/admin`, `apps/server`):** bấm một câu là video phát đúng đoạn đó rồi tự dừng, chỉnh tốc độ và lặp lại như trước. Video bị gỡ hay bị chặn thì bài tự chuyển sang file MP3 rồi giọng máy, học viên vẫn nộp bài được. 13 bài cũ của First Step (GT2) có giọng gốc cho từng câu, và có thêm bộ đề mẫu từ trailer *Kiki's Delivery Service*. Trong trang quản trị, admin dán link YouTube, lấy mốc và nghe thử từng đoạn. (#1433)
 
+### Changed
+- **Danh sách câu Shadowing hiện trọn câu kèm bản dịch (`packages/ui`, `apps/student`, `apps/web`):** đọc được mọi câu và nghĩa tiếng Việt ngay trong danh sách, không phải bấm vào từng câu. Nút «Bản dịch» ở đầu danh sách ẩn hoặc hiện nghĩa cho cả bài, thay cho nút «Nghĩa tiếng Việt» của từng câu; lựa chọn được nhớ trên trình duyệt. Đổi câu thì danh sách tự cuộn tới câu đang luyện. Màn xem lại và tab «Làm thử» của giáo viên cũng vậy. (#1436)
+
 ### Fixed
 - **Học viên vào lớp sau khi một buổi đã dời nhận đúng ngày mới (`apps/server`):** ở lớp xếp lịch tự động, học viên mới giờ theo đúng các ngày lớp đang học. Trước đây họ nhận buổi đó ở ngày cũ, lớp dư một ngày, số thứ tự các buổi sau bị lệch và buổi thi có thể mất nhãn. Cách tìm các lớp đã bị dư ngày nằm trong `docs/production-release-runbook.md`. (#1423)
 

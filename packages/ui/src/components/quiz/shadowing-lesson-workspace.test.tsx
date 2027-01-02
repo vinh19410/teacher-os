@@ -26,12 +26,18 @@ const SENTENCES = [
 	},
 ];
 
+const TRANSLATIONS = SENTENCES.map((item) => item.translation) as [
+	string,
+	string,
+];
+
 afterEach(() => {
 	cleanup();
 	vi.restoreAllMocks();
 });
 
 beforeEach(() => {
+	window.localStorage.clear();
 	vi.useFakeTimers({ shouldAdvanceTime: true });
 });
 
@@ -93,30 +99,87 @@ describe("ShadowingLessonWorkspace", () => {
 		expect(screen.queryByText("Nhấn để nói đuổi theo câu mẫu")).toBeNull();
 	});
 
-	it("renders sentence tokens, toggles Vietnamese translation, and hides translation toggle when absent", () => {
-		const { rerender } = render(<ControlledWorkspace />);
-
+	it("shows every translation at once and hides or shows them all with one button", () => {
+		render(<ControlledWorkspace />);
 		expect(screen.getByTestId("shadowing-sentence-pos").textContent).toContain(
 			"Câu 01/02",
 		);
 		expect(screen.getByText("Excuse")).toBeTruthy();
-
-		// Vietnamese translation starts hidden
-		expect(
-			screen.queryByText("Xin lỗi. Bạn có nói tiếng Anh không?"),
-		).toBeNull();
-		fireEvent.click(screen.getByRole("button", { name: /Nghĩa tiếng Việt/i }));
-		expect(
-			screen.getByText("Xin lỗi. Bạn có nói tiếng Anh không?"),
-		).toBeTruthy();
-
-		// When sentences have no translation, toggle disappears
-		rerender(
-			<ControlledWorkspace sentences={[{ stem: "Only English line." }]} />,
-		);
 		expect(
 			screen.queryByRole("button", { name: /Nghĩa tiếng Việt/i }),
 		).toBeNull();
+
+		const toggle = screen.getByRole("button", { name: "Bản dịch" });
+		expect(toggle.getAttribute("aria-pressed")).toBe("true");
+		// Câu đang luyện có bản dịch ở cả thẻ luyện lẫn danh sách.
+		expect(screen.getAllByText(TRANSLATIONS[0])).toHaveLength(2);
+		expect(screen.getAllByText(TRANSLATIONS[1])).toHaveLength(1);
+
+		fireEvent.click(toggle);
+		expect(toggle.getAttribute("aria-pressed")).toBe("false");
+		expect(screen.queryByText(TRANSLATIONS[0])).toBeNull();
+		expect(screen.queryByText(TRANSLATIONS[1])).toBeNull();
+
+		fireEvent.click(toggle);
+		expect(screen.getAllByText(TRANSLATIONS[0])).toHaveLength(2);
+	});
+
+	it("keeps the translation choice across sentences, a progress reset and a reload", () => {
+		const { unmount } = render(<ControlledWorkspace mode="review" />);
+		fireEvent.click(screen.getByRole("button", { name: "Bản dịch" }));
+		fireEvent.click(screen.getByRole("button", { name: /Câu sau/i }));
+		expect(screen.queryByText(TRANSLATIONS[1])).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: /Làm lại từ đầu/i }));
+		expect(screen.queryByText(TRANSLATIONS[0])).toBeNull();
+		unmount();
+
+		render(<ControlledWorkspace />);
+		const toggle = screen.getByRole("button", { name: "Bản dịch" });
+		expect(toggle.getAttribute("aria-pressed")).toBe("false");
+		expect(screen.queryByText(TRANSLATIONS[0])).toBeNull();
+	});
+
+	it("still toggles when the browser blocks storage", () => {
+		vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+			throw new Error("blocked");
+		});
+		vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new Error("blocked");
+		});
+		render(<ControlledWorkspace />);
+		expect(screen.getAllByText(TRANSLATIONS[0])).toHaveLength(2);
+		fireEvent.click(screen.getByRole("button", { name: "Bản dịch" }));
+		expect(screen.queryByText(TRANSLATIONS[0])).toBeNull();
+	});
+
+	it("leaves nothing behind for a sentence without a translation, and drops the button when none has one", () => {
+		const { rerender } = render(
+			<ControlledWorkspace
+				sentences={[
+					{ stem: "First line.", translation: "   " },
+					{ stem: "Second line." },
+					{ stem: "Third line.", translation: "Dòng thứ ba." },
+				]}
+			/>,
+		);
+		const rows = screen.getAllByRole("listitem");
+		expect(rows.map((row) => row.textContent)).toEqual([
+			"01First line.",
+			"02Second line.",
+			"03Third line.Dòng thứ ba.",
+		]);
+		expect(rows[0]?.querySelector("[lang='vi']")).toBeNull();
+		expect(rows[1]?.querySelector("[lang='vi']")).toBeNull();
+		expect(document.querySelectorAll("[lang='vi']")).toHaveLength(1);
+		expect(screen.getByRole("button", { name: "Bản dịch" })).toBeTruthy();
+
+		rerender(
+			<ControlledWorkspace
+				sentences={[{ stem: "Only English line.", translation: " " }]}
+			/>,
+		);
+		expect(screen.queryByRole("button", { name: "Bản dịch" })).toBeNull();
+		expect(screen.getByText("Only English line.")).toBeTruthy();
 	});
 
 	it("scores typed check accurately, keeps punctuation-only tokens neutral, and supports self-assessment", () => {
