@@ -1042,7 +1042,8 @@ once and skips files already there. To check, `GET
 https://api.<domain>/public/speech-models/<dir>/config.json` returns 200, with `<dir>` from
 `packages/api/src/lib/speech-models.ts`. To switch the recogniser off, delete each model's
 `config.json` from `speech-models/` in the bucket: devices that have not downloaded the
-model stop being offered it, and devices that have keep working offline.
+model stop being offered it, and devices that have keep working offline. Only rolling
+the Worker back turns it off for everyone.
 
 **Shadowing videos (#1433, migration `0149`).** The `youtube_video` columns are additive.
 The sentence marks are not: they sit inside the `questions` JSON, and the strict readers of
