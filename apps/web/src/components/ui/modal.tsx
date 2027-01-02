@@ -204,7 +204,7 @@ export function Modal({
 						type="button"
 						onClick={onClose}
 						aria-label="Đóng"
-						className="absolute top-4 right-4 rounded-xs opacity-70 outline-none transition-opacity hover:opacity-100 focus-visible:ring-[3px] focus-visible:ring-ring/50 [&_svg]:size-4"
+						className="absolute top-3 right-3 inline-flex size-8 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 [&_svg]:size-4"
 					>
 						<X aria-hidden="true" />
 					</button>

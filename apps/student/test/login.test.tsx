@@ -132,9 +132,12 @@ describe("SignInForm", () => {
 
 	it("links to the forgot-password page next to the password field", () => {
 		const html = renderToStaticMarkup(<SignInForm hidden={false} />);
-		expect(html).toMatch(
+		const match = html.match(
 			/<a [^>]*href="\/forgot-password"[^>]*>Quên mật khẩu\?<\/a>/,
 		);
+		expect(match?.[0]).toBeDefined();
+		expect(match?.[0]).toContain("inline-flex");
+		expect(match?.[0]).toContain("min-h-6");
 	});
 
 	it("renders Ghi nhớ đăng nhập checkbox checked by default", () => {

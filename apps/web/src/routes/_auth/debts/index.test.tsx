@@ -423,6 +423,19 @@ describe("DebtsRoute (/debts — TOS-15 #449)", () => {
 			name: "Chọn học viên Lê Thu Hà",
 		}) as HTMLInputElement;
 		expect(clearCheckbox.disabled).toBe(true);
+		const clearLabel = clearCheckbox.closest("label");
+		expect(clearLabel).not.toBeNull();
+		expect(clearLabel?.className).toContain("size-8");
+		expect(clearLabel?.className).toContain("-m-2");
+
+		const selectAllCheckbox = screen.getByRole("checkbox", {
+			name: "Chọn tất cả học viên đang nợ hiển thị",
+		}) as HTMLInputElement;
+		const selectAllLabel = selectAllCheckbox.closest("label");
+		expect(selectAllLabel).not.toBeNull();
+		expect(selectAllLabel?.className).toContain("size-8");
+		expect(selectAllLabel?.className).toContain("align-middle");
+		expect(selectAllCheckbox.className).toContain("focus-visible:ring-[3px]");
 
 		const cb1 = screen.getByRole("checkbox", {
 			name: "Chọn học viên Nguyễn Minh Anh",
@@ -432,8 +445,13 @@ describe("DebtsRoute (/debts — TOS-15 #449)", () => {
 		}) as HTMLInputElement;
 		expect(cb1.disabled).toBe(false);
 		expect(cb2.disabled).toBe(false);
+		expect(cb1.className).toContain("focus-visible:ring-[3px]");
 
-		fireEvent.click(cb1);
+		const cb1Label = cb1.closest("label");
+		expect(cb1Label).not.toBeNull();
+		expect(cb1Label?.className).toContain("size-8");
+
+		fireEvent.click(cb1Label as HTMLElement);
 		fireEvent.click(cb2);
 		expect(routerState.navigate).not.toHaveBeenCalled();
 

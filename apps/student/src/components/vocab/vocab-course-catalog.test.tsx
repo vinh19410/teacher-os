@@ -270,6 +270,14 @@ describe("Student Vocab Courses & MochiVocab Lessons UI (#369)", () => {
 		fireEvent.click(course2Btn);
 		expect(onSelectCourse).toHaveBeenCalledWith("libcourse-2");
 
+		// Close button has 32×32px touch target and no duplicate rounded-md (#1454)
+		const closeBtn = screen.getByTestId("vocab-course-switcher-close");
+		expect(closeBtn.className).toContain("size-8");
+		expect(closeBtn.className).toContain("inline-flex");
+		expect(closeBtn.className).toContain("items-center");
+		expect(closeBtn.className).toContain("justify-center");
+		expect(closeBtn.className).not.toContain("rounded-md rounded-md");
+
 		// Escape key closes dialog
 		const dialog = screen.getByTestId("vocab-course-switcher-dialog");
 		fireEvent.keyDown(dialog, { key: "Escape" });

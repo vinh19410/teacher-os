@@ -438,4 +438,20 @@ describe("Modal", () => {
 		}
 		expect(document.activeElement).toBe(input);
 	});
+
+	it("mở rộng vùng chạm nút đóng lên 32×32px mà giữ nguyên cỡ icon 16px (#1454)", () => {
+		render(
+			<Modal open onClose={() => {}} title="Modal vùng chạm">
+				<p>Nội dung</p>
+			</Modal>,
+		);
+		const closeBtn = screen.getByRole("button", { name: "Đóng" });
+		expect(closeBtn.className).toContain("size-8");
+		expect(closeBtn.className).toContain("inline-flex");
+		expect(closeBtn.className).toContain("items-center");
+		expect(closeBtn.className).toContain("justify-center");
+		expect(closeBtn.className).toContain("top-3");
+		expect(closeBtn.className).toContain("right-3");
+		expect(closeBtn.className).toContain("[&_svg]:size-4");
+	});
 });

@@ -200,7 +200,21 @@ describe("StudyAnnotationProvider, StudyAnnotationToolbar & AnnotatableTextSurfa
 		expect(penToggle.getAttribute("aria-pressed")).toBe("false");
 		fireEvent.click(penToggle);
 		expect(penToggle.getAttribute("aria-pressed")).toBe("true");
+		for (const color of ["yellow", "green", "pink", "blue"] as const) {
+			const swatchBtn = screen.getByTestId(`highlighter-color-${color}`);
+			expect(swatchBtn.className).toContain("size-7");
+			expect(swatchBtn.className).not.toContain("opacity-80");
+			expect(swatchBtn.className).not.toContain("scale-110");
+			const dot = swatchBtn.querySelector('span[aria-hidden="true"]');
+			expect(dot).not.toBeNull();
+			expect(dot?.className).toContain("size-5");
+		}
 		fireEvent.click(screen.getByTestId("highlighter-color-green"));
+		expect(
+			screen
+				.getByTestId("highlighter-color-green")
+				.querySelector('span[aria-hidden="true"]')?.className,
+		).toContain("scale-110");
 
 		// Drag-select on question 1 stem -> instantly highlights in green without opening floating toolbar
 		const q0StemSurface = container.querySelector(
@@ -250,7 +264,11 @@ describe("StudyAnnotationProvider, StudyAnnotationToolbar & AnnotatableTextSurfa
 
 		// Clear all via sticky toolbar confirmation
 		fireEvent.click(screen.getByTestId("study-clear-all-button"));
-		fireEvent.click(screen.getByTestId("study-clear-all-confirm"));
+		const confirmClearBtn = screen.getByTestId("study-clear-all-confirm");
+		expect(confirmClearBtn.className).toContain("min-h-6");
+		const cancelClearBtn = screen.getByRole("button", { name: "Huỷ" });
+		expect(cancelClearBtn.className).toContain("min-h-6");
+		fireEvent.click(confirmClearBtn);
 		expect(passageSurface.querySelectorAll("mark.reading-hl")).toHaveLength(0);
 		expect(screen.queryByTestId("study-annotation-count")).toBeNull();
 	});

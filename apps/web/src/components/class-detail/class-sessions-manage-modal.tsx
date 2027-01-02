@@ -21,6 +21,7 @@ import {
 	lessonDotClassFor,
 } from "@/components/syllabus/lesson-status";
 import {
+	SYLLABUS_ACTION_BTN_CLASS,
 	SyllabusMutationButtons,
 	useSyllabusMutations,
 } from "@/components/syllabus/syllabus-mutations";
@@ -351,7 +352,7 @@ export function ClassSessionsManageModal({
 												type="button"
 												onClick={() => setEditModuleId(m.id)}
 												disabled={busy}
-												className="rounded-sm px-1.5 py-0.5 text-muted-foreground text-xs transition-colors duration-[150ms] hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+												className={SYLLABUS_ACTION_BTN_CLASS}
 											>
 												Sửa
 											</button>
@@ -406,7 +407,7 @@ export function ClassSessionsManageModal({
 																})
 															}
 															disabled={busy}
-															className="rounded-sm px-1.5 py-0.5 text-muted-foreground text-xs transition-colors duration-[150ms] hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+															className={SYLLABUS_ACTION_BTN_CLASS}
 														>
 															Sửa
 														</button>

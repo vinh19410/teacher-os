@@ -459,18 +459,22 @@ function DebtsRoute() {
 				) : (
 					<DataTable
 						headers={[
-							<input
+							<label
 								key="select-all"
-								type="checkbox"
-								aria-label="Chọn tất cả học viên đang nợ hiển thị"
-								disabled={debtorRows.length === 0}
-								checked={
-									debtorRows.length > 0 &&
-									effectiveSelectedIds.length === debtorRows.length
-								}
-								onChange={toggleSelectAll}
-								className="size-4 cursor-pointer rounded border-input accent-primary disabled:cursor-not-allowed disabled:opacity-40"
-							/>,
+								className="-m-2 inline-flex size-8 cursor-pointer items-center justify-center rounded-md align-middle has-[:disabled]:cursor-not-allowed"
+							>
+								<input
+									type="checkbox"
+									aria-label="Chọn tất cả học viên đang nợ hiển thị"
+									disabled={debtorRows.length === 0}
+									checked={
+										debtorRows.length > 0 &&
+										effectiveSelectedIds.length === debtorRows.length
+									}
+									onChange={toggleSelectAll}
+									className="size-4 cursor-pointer rounded border-input accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-40"
+								/>
+							</label>,
 							"Học viên",
 							"Lớp",
 							"Phải đóng",
@@ -506,18 +510,20 @@ function DebtsRoute() {
 											}
 										}}
 									>
-										<input
-											type="checkbox"
-											aria-label={`Chọn học viên ${row.name}`}
-											data-testid={`select-debtor-${row.studentId}`}
-											disabled={row.remaining <= 0}
-											checked={
-												row.remaining > 0 &&
-												effectiveSelectedIds.includes(row.studentId)
-											}
-											onChange={() => toggleSelectRow(row.studentId)}
-											className="size-4 cursor-pointer rounded border-input accent-primary disabled:cursor-not-allowed disabled:opacity-40"
-										/>
+										<label className="-m-2 inline-flex size-8 cursor-pointer items-center justify-center rounded-md has-[:disabled]:cursor-not-allowed">
+											<input
+												type="checkbox"
+												aria-label={`Chọn học viên ${row.name}`}
+												data-testid={`select-debtor-${row.studentId}`}
+												disabled={row.remaining <= 0}
+												checked={
+													row.remaining > 0 &&
+													effectiveSelectedIds.includes(row.studentId)
+												}
+												onChange={() => toggleSelectRow(row.studentId)}
+												className="size-4 cursor-pointer rounded border-input accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-40"
+											/>
+										</label>
 									</div>
 								),
 								<div key="stu" className="flex items-center gap-2 font-medium">

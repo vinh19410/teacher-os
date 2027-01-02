@@ -1143,8 +1143,8 @@ function AssignmentBank({
 														)}
 													>
 														{/* Title + sub */}
-														<div className="grid min-w-0 gap-0.5">
-															<h3 className="min-w-0 truncate font-semibold text-foreground text-sm">
+														<div className="grid min-w-0">
+															<h3 className="min-w-0 font-semibold text-foreground text-sm">
 																<button
 																	ref={(el) => {
 																		if (el) {
@@ -1163,7 +1163,7 @@ function AssignmentBank({
 																	onKeyDown={(ev) =>
 																		handleRowKeyDown(ev, index)
 																	}
-																	className="block w-full truncate rounded-xs text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+																	className="block min-h-6 w-full truncate rounded-xs text-left leading-6 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 																>
 																	{prompt.title}
 																</button>

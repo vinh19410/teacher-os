@@ -323,7 +323,7 @@ export function StudyAnnotationToolbar({
 
 						<fieldset
 							aria-label="Chọn màu bút tô sáng"
-							className="m-0 inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-1.5 py-0.5"
+							className="m-0 inline-flex items-center gap-0.5 rounded-md border border-border bg-muted/40 px-1 py-0"
 						>
 							{READING_HIGHLIGHT_COLORS.map((color) => {
 								const meta = COLOR_SWATCH_META[color];
@@ -341,14 +341,19 @@ export function StudyAnnotationToolbar({
 											ctx.setPenTool("highlight");
 											ctx.setPenEnabled(true);
 										}}
-										className={cn(
-											"inline-flex size-5 items-center justify-center rounded-full border transition-transform focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
-											meta.dotClass,
-											active
-												? "scale-110 ring-2 ring-primary ring-offset-1 ring-offset-background"
-												: "opacity-80 hover:opacity-100",
-										)}
-									/>
+										className="group inline-flex size-7 items-center justify-center rounded-full focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+									>
+										<span
+											aria-hidden="true"
+											className={cn(
+												"size-5 rounded-full border transition-transform",
+												meta.dotClass,
+												active
+													? "scale-110 ring-2 ring-primary ring-offset-1 ring-offset-background"
+													: "opacity-80 group-hover:opacity-100",
+											)}
+										/>
+									</button>
 								);
 							})}
 						</fieldset>
@@ -400,14 +405,14 @@ export function StudyAnnotationToolbar({
 									ctx.clearAll();
 									setConfirmClearAll(false);
 								}}
-								className="rounded bg-destructive px-1.5 py-0.5 font-medium text-primary-foreground hover:opacity-90 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+								className="inline-flex min-h-6 items-center justify-center rounded bg-destructive px-2 font-medium text-primary-foreground hover:opacity-90 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 							>
 								Xoá
 							</button>
 							<button
 								type="button"
 								onClick={() => setConfirmClearAll(false)}
-								className="rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+								className="inline-flex min-h-6 items-center justify-center rounded px-2 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 							>
 								Huỷ
 							</button>
