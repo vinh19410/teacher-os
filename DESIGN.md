@@ -233,6 +233,7 @@ có chủ đích theo token hệ có sẵn, không phải sót quét:
 - **Một khung làm bài:** màn làm bài của học viên và bản xem trước cùng render `QuizTakeLayout` (`packages/ui/src/components/quiz/quiz-take-layout.tsx`) với header `QuizRuntimeHeaderBar`. Đổi giao diện làm bài thì đổi ở đây, không vẽ lại ở `apps/web`.
 - **Một nguồn nội dung:** `buildStudentQuizContent` (`packages/api`) dựng đề không kèm đáp án cho cả route của học viên và `student-preview.ts` của giáo viên.
 - **Phần của giáo viên:** `StudentTakePreview` phủ toàn màn hình; chỉ có một thanh mỏng phía trên với nút quay lại và dòng «Bản xem trước — bài làm không được lưu.». Bài làm chỉ nằm trong bộ nhớ.
+- **Bộ đề (#1486):** «Xem trước» ở trang soạn bộ đề mở chính `StudentTakePreview` cho từng phần (`test-take-preview.tsx`), ngay trong trang để nội dung chưa lưu không mất. Dải nút chuyển phần nằm trên thanh của giáo viên, một hàng và cuộn ngang khi nhiều phần; phần chưa có đề hiện nút mờ. Mỗi phần đánh số từ câu 1 vì học viên làm và nộp riêng từng phần. Bài làm thử của từng phần còn nguyên tới khi đóng.
 - **Chỗ hẹp:** panel ngân hàng và hộp giao bài dùng `PromptStudentPaper` (chính `QuizPaper`), kèm lối mở bản xem trước toàn màn hình.
 - **Khác học viên có chủ đích:** ô tra từ báo «Bản xem trước không tra từ.», bấm ghi âm ở bài shadowing chỉ hiện thông báo, đề không tự chấm không nộp được, không có dòng hạn nộp.
 
@@ -322,7 +323,7 @@ Nguồn đối chiếu: [open-design/vocab-progress-preview.html](open-design/vo
 
 ## Speaking Word Bank (`SpeakingWordBankCard` & `SpeakingWordBankEditor`) (#1140)
 
-- **Thẻ danh sách chunks (`SpeakingWordBankCard`):** Hiển thị trong bài Speaking ở `QuizPaper`, `PromptStudentPaper`, `TestPreviewPaper` và màn chấm bài `SubmissionView`.
+- **Thẻ danh sách chunks (`SpeakingWordBankCard`):** Hiển thị trong bài Speaking ở `QuizPaper`, `PromptStudentPaper` và màn chấm bài `SubmissionView`.
 - **Token màu & tương phản WCAG AA / 1.4.11 (Light & Dark):** Khung card dùng full-strength `border-reading-highlight-border bg-warn-soft`, từng chip dùng `border-reading-highlight-border bg-reading-highlight`. Header `subtitle` và badge đếm `N cụm` (`aria-hidden="true"`) dùng `text-muted-foreground dark:text-foreground/80` để bảo đảm độ tương phản ≥ 4.5:1 trên nền tối.
 - **Nhấn cụm chính vs chỗ điền (`tokenizeSpeakingChunk`):** Cụm chính dùng `font-semibold text-foreground`; phần chỗ điền (`…`, `+ noun`, `sb`, `sth`, `s.b.`, `s.th.`, `[…]`, `<…>`, `____`, `V-ing`/`N/V-ing`) dùng `font-normal italic text-muted-foreground dark:text-foreground/80`.
 - **Tách dữ liệu giáo viên:** `parseSpeakingGuidance` tự động tách block Word Bank legacy (`>= 2` cụm) khi `wordBank` cấu trúc trống và ẩn dòng `Answer key:` / `Đáp án:` / `Đáp án gợi ý:` / `Hướng dẫn chấm:` / `Teacher's note:` khỏi các màn học viên (`hideTeacherAnswerKey: true`).

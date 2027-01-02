@@ -27,6 +27,15 @@ export function installmentInvoiceType(
 	return `Học phí lần ${installment}`;
 }
 
+/** Lần đóng của hóa đơn đã lưu; null = hóa đơn tự nhập số tiền. */
+export function installmentOfInvoiceType(
+	type: string,
+): TuitionInstallment | null {
+	return (
+		TUITION_INSTALLMENTS.find((n) => installmentInvoiceType(n) === type) ?? null
+	);
+}
+
 /** Chỉ xét tiền; việc giáo viên mở tay do nơi gọi xét riêng. */
 export function isTuitionMilestoneLocked(input: {
 	tuitionFee: number | null;

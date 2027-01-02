@@ -19,9 +19,9 @@ import { fillRichEditor, signUpViaApi } from "./helpers";
  * 3. Answers checking: paste a 40-line key with 2 deliberately wrong
  *    lines → exactly 2 mismatches → fix the 2 lines → Apply patches the
  *    2 source prompts → 40/40 match.
- * 4. Save (→ edit route) → full-test preview ("Questions 1–40", all 3
- *    passages, no answer leakage) → back → reload → slots + corrected
- *    key persist from the server snapshot.
+ * 4. Save (→ edit route) → preview each passage on the student take
+ *    screen (numbered from 1, no answer leakage) → back → reload → slots +
+ *    corrected key persist from the server snapshot.
  */
 const TITLE = "Reading - Test E2E - Trainer 2";
 const P1_TITLE = "E2E Reading P1 — Otters";
@@ -271,38 +271,36 @@ test("build a 3-part/40-question reading test end-to-end", async ({ page }) => {
 	);
 	await expect(page.getByText("3/3 parts · 40 questions")).toBeVisible();
 
-	// --- Full-test preview: student paper, continuous numbering, no key. ---
+	// --- Preview: the student take screen per passage, no key. ---
 	await page.getByRole("button", { name: "Xem trước" }).click();
-	await expect(page).toHaveURL(/\/teacher\/assignments\/tests\/preview$/, {
-		// First-ever hit compiles the lazily-loaded preview route on the
-		// cold vite dev server — can outrun the default 15s expect timeout.
-		timeout: 30_000,
+	const preview = page.getByRole("dialog", { name: /Xem trước phía học viên/ });
+	const passages = preview.getByRole("navigation", {
+		name: "Các phần của bộ đề",
 	});
-	await expect(page.getByRole("heading", { name: TITLE })).toBeVisible();
-	await expect(page.getByText("Time: 60 minutes")).toBeVisible();
-	await expect(page.getByText("Questions 1–40")).toBeVisible();
-	await expect(
-		page.getByRole("heading", { name: "READING PASSAGE 1" }),
-	).toBeVisible();
-	await expect(
-		page.getByRole("heading", { name: "READING PASSAGE 2" }),
-	).toBeVisible();
-	await expect(
-		page.getByRole("heading", { name: "READING PASSAGE 3" }),
-	).toBeVisible();
-	await expect(page.getByText(P1_TITLE).first()).toBeVisible();
-	await expect(page.getByText(P3_TITLE).first()).toBeVisible();
-	// Answers never leak into the student-facing paper.
-	await expect(page.getByText("TRUE", { exact: true })).toHaveCount(0);
-	await expect(page.getByText("YES", { exact: true })).toHaveCount(0);
-	await expect(page.getByText("Đáp án đúng")).toHaveCount(0);
+	for (const [passage, title, lastQuestion] of [
+		["Passage 1", P1_TITLE, 14],
+		["Passage 2", P2_TITLE, 14],
+		["Passage 3", P3_TITLE, 12],
+	] as const) {
+		await passages.getByRole("button", { name: passage }).click();
+		await expect(
+			preview.locator('[data-slot="quiz-take-layout"] h1'),
+		).toHaveText(title);
+		// Students hand in each passage on its own, so numbering restarts at 1.
+		await expect(preview.getByRole("button", { name: /^Câu \d+/ })).toHaveCount(
+			lastQuestion,
+		);
+		await expect(
+			preview.getByRole("button", { name: /^Câu 1\b/ }),
+		).toBeVisible();
+		// No answer is filled in or shown. The keys here are also the option texts,
+		// so assignment-preview-parity.spec.ts checks for leaked text.
+		await expect(preview.getByRole("radio", { checked: true })).toHaveCount(0);
+		await expect(preview.getByText("Đáp án đúng")).toHaveCount(0);
+	}
 
-	await page.getByRole("button", { name: "Quay lại soạn" }).click();
-	await page.waitForURL(
-		(url) =>
-			/^\/teacher\/assignments\/tests\/[^/]+$/.test(url.pathname) &&
-			!url.pathname.endsWith("/new"),
-	);
+	await preview.getByRole("button", { name: "Quay lại soạn" }).click();
+	await expect(preview).toBeHidden();
 	await expect(page.getByText("3/3 parts · 40 questions")).toBeVisible();
 
 	// --- Reload: slots + applied key survive from the server snapshot. ---
