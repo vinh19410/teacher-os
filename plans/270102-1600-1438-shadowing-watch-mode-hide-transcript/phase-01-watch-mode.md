@@ -1,7 +1,7 @@
 ---
 phase: 1
 title: "Trình phát, chế độ xem, ẩn transcript"
-status: pending
+status: completed
 priority: P1
 effort: ""
 dependencies: []
@@ -14,7 +14,7 @@ Workspace có ba tab, phụ đề bám theo video, ẩn được transcript và 
 
 ## Files to Create / Modify
 Tất cả trong `packages/ui/src`.
-- Create: `components/quiz/use-shadowing-watch.ts`, `components/quiz/shadowing-view-tabs.tsx`, `components/quiz/shadowing-watch-caption.tsx`, `components/quiz/shadowing-lesson-media.tsx`, `components/quiz/shadowing-watch-mode.test.tsx`
+- Create: `components/quiz/use-shadowing-watch.ts`, `components/quiz/shadowing-view-tabs.tsx`, `components/quiz/shadowing-watch-panel.tsx`, `components/quiz/shadowing-lesson-media.tsx`, `components/quiz/shadowing-watch-mode.test.tsx`
 - Modify: `lib/youtube-embed.ts`, `lib/youtube-embed.test.ts`, `components/quiz/use-shadowing-segment.ts`, `components/quiz/shadowing-video-panel.tsx`, `components/quiz/shadowing-sentence-list.tsx`, `components/quiz/shadowing-lesson-workspace.tsx`
 
 ## Tasks & Steps

@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: "E2E, kiểm tra giao diện, tài liệu"
-status: pending
+status: completed
 priority: P1
 effort: ""
 dependencies: [1]

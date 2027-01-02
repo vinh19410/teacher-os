@@ -1,7 +1,7 @@
 ---
 title: "Shadowing: chế độ xem video và ẩn transcript"
 description: "Tab «Xem» phát trọn video với phụ đề chạy theo, nút ẩn transcript cho cả «Xem» và «Luyện», công tắc video lớn"
-status: pending
+status: completed
 priority: P1
 effort: "2 phases"
 branch: "vinh19410/feat-shadowing-them-che-do-xem-video-va-an-trans"
@@ -32,8 +32,8 @@ Học viên xem trọn video với phụ đề chạy theo trước khi luyện,
 - **Nhóm tab:** tách `ShadowingViewTabs`, roving `tabIndex`, `←/→/Home/End` chuyển cả lựa chọn và focus.
 - **Khung video ở «Xem»:** có lời báo riêng cho bị chặn, chậm, đã tắt và hỏng; không mời đổi sang MP3 hay giọng máy; có «Thử lại video»/«Bật lại video».
 - **Phụ đề:** theo công tắc «IPA» của câu đang luyện (nút có ngay trên phụ đề) và «Bản dịch». IPA tải ở cả «Xem». Không đặt `aria-live` vì sẽ đọc đè lên video.
-- **Ẩn transcript:** gỡ khỏi DOM chứ không giấu bằng CSS. «Xem»: gỡ phụ đề và danh sách. «Luyện»: gỡ danh sách. Cả hai: gỡ chữ trong khung toàn bài, audio vẫn nghe được; bài không có audio thì gỡ cả khung. «Tổng kết»: «Câu cần luyện thêm» chỉ ghi số câu. Nút nằm cùng hàng với thanh tiến độ và có ở cả ba tab, để luôn bật lại được. Khi danh sách bị gỡ ở «Luyện», nút «Bản dịch» chuyển lên thẻ luyện.
-- **Video lớn:** công tắc ở «Luyện», hiện từ bề rộng khung 600px. Trần chiều cao: 60dvh ở «Luyện» để còn thấy thẻ luyện, `100dvh - 13rem` ở «Xem».
+- **Ẩn transcript:** gỡ khỏi DOM chứ không giấu bằng CSS. «Xem»: gỡ phụ đề và danh sách. «Luyện»: gỡ danh sách. Cả hai: gỡ chữ trong khung toàn bài, audio vẫn nghe được; bài không có audio thì gỡ cả khung. «Tổng kết»: «Câu cần luyện thêm» chỉ ghi số câu. Nút nằm cùng hàng với thanh tiến độ và có ở cả ba tab, để luôn bật lại được. Khi danh sách bị gỡ ở «Luyện», nút «Bản dịch» chuyển lên thẻ luyện. Phụ đề của chính YouTube cũng bị tắt (`setCaptionsOff`), vì trình duyệt tiếng Anh được YouTube tự bật phụ đề máy.
+- **Video lớn:** công tắc ở «Luyện», hiện từ bề rộng khung 600px. Trần chiều cao: 60dvh ở «Luyện» để còn thấy thẻ luyện, `100dvh - 19rem` ở «Xem» để còn thấy nút phát.
 - **Ghi nhớ:** `useStoredFlag` với khóa `shadowing-transcript-hidden` và `shadowing-video-large`, mặc định tắt. Tab không được nhớ.
 
 ## Decisions taken without asking
@@ -41,32 +41,33 @@ Học viên xem trọn video với phụ đề chạy theo trước khi luyện,
 1. Phụ đề ở «Xem» là chữ thường, không bấm tra từ: issue không yêu cầu và câu đổi liên tục dưới con trỏ.
 2. Bài có mã video nhưng không câu nào có mốc thì không có tab «Xem», vì hiện tại bài đó cũng không hiện video.
 3. «Xem» luôn vào ở 1×, không có nút tốc độ riêng; đổi tốc độ bằng menu của YouTube.
-4. Lượt ghi âm đã nói xong và đang chấm khi chuyển sang «Xem» vẫn được tính, vì đó là lượt luyện thật.
+4. Đổi qua lại «Xem» thì file «Audio toàn bài» đang nghe dở về đầu. Giữ được vị trí thì phải xếp khung này bằng CSS, làm thứ tự bàn phím lệch với thứ tự nhìn thấy.
+5. Lượt ghi âm đã nói xong và đang chấm khi chuyển sang «Xem» vẫn được tính, vì đó là lượt luyện thật.
 
 ## Phases
 
 | # | Phase | Depends | Status |
 |---|-------|---------|--------|
-| 1 | [Trình phát, chế độ xem, ẩn transcript](./phase-01-watch-mode.md) | - | Pending |
-| 2 | [E2E, kiểm tra giao diện, tài liệu](./phase-02-verify-ui.md) | 1 | Pending |
+| 1 | [Trình phát, chế độ xem, ẩn transcript](./phase-01-watch-mode.md) | - | Completed |
+| 2 | [E2E, kiểm tra giao diện, tài liệu](./phase-02-verify-ui.md) | 1 | Completed |
 
 ## Success Criteria
 
-- [ ] AC1: Xem trọn trailer Kiki, phụ đề và danh sách chuyển đúng cả 12 câu, lệch không quá 300 ms.
-- [ ] AC2: Ẩn transcript thì không còn lời thoại của câu khác trong DOM.
-- [ ] AC3: Chuyển qua lại «Xem»/«Luyện» giữ đúng câu và cùng một phần tử iframe, không tải lại.
-- [ ] AC4: Xem hết video mà không luyện thì không có lệnh ghi tiến độ nào.
-- [ ] AC5: Bài không có video không có tab «Xem» và hoạt động như cũ.
-- [ ] AC6: Ba tab dùng được bằng bàn phím; đúng ở 1440×900, 768×1024, 375×812, light và dark.
-- [ ] AC7: Có test cho ba tab, đồng bộ phụ đề, ẩn transcript và việc không ghi tiến độ khi xem.
-- [ ] AC8: Trạng thái ẩn transcript và video lớn còn sau khi tải lại; mở bài luôn vào «Luyện».
+- [x] AC1: Xem trọn trailer Kiki, phụ đề và danh sách chuyển đúng cả 12 câu, lệch không quá 300 ms.
+- [x] AC2: Ẩn transcript thì không còn lời thoại của câu khác trong DOM.
+- [x] AC3: Chuyển qua lại «Xem»/«Luyện» giữ đúng câu và cùng một phần tử iframe, không tải lại.
+- [x] AC4: Xem hết video mà không luyện thì không có lệnh ghi tiến độ nào.
+- [x] AC5: Bài không có video không có tab «Xem» và hoạt động như cũ.
+- [x] AC6: Ba tab dùng được bằng bàn phím; đúng ở 1440×900, 768×1024, 375×812, light và dark.
+- [x] AC7: Có test cho ba tab, đồng bộ phụ đề, ẩn transcript và việc không ghi tiến độ khi xem.
+- [x] AC8: Trạng thái ẩn transcript và video lớn còn sau khi tải lại; mở bài luôn vào «Luyện».
 
 <!-- agentkit:progress:start -->
 ## Progress snapshot (AgentKit)
 
 Written by an AgentKit hook; edits inside this block are replaced.
-Updated: 2027-01-02T16:02:12.990Z (Stop)
-Branch: vinh19410/feat-shadowing-them-che-do-xem-video-va-an-trans at c4cf35a8
+Updated: 2027-01-02T16:22:19.286Z (Stop)
+Branch: vinh19410/feat-shadowing-them-che-do-xem-video-va-an-trans at 5f72d7c8
 
 Plan phases (from the plan checkboxes): 0 of 3 complete
 - phase-01-watch-mode.md: pending
@@ -81,9 +82,19 @@ Open steps in plan.md:
 - open: AC5: Bài không có video không có tab «Xem» và hoạt động như cũ.
 - more open steps: 3
 
-Uncommitted files: 2
-- plans/270102-1600-1438-shadowing-watch-mode-hide-transcript/phase-01-watch-mode.md
-- plans/270102-1600-1438-shadowing-watch-mode-hide-transcript/phase-02-verify-ui.md
+Uncommitted files: 16
+- CHANGELOG.md
+- DESIGN.md
+- apps/e2e/specs/shadowing-lesson.spec.ts
+- packages/ui/src/components/quiz/shadowing-ipa-toggle.tsx
+- packages/ui/src/components/quiz/shadowing-lesson-workspace.tsx
+- packages/ui/src/components/quiz/shadowing-sentence-list.tsx
+- packages/ui/src/components/quiz/shadowing-video-panel.tsx
+- packages/ui/src/components/quiz/use-shadowing-segment.ts
+- packages/ui/src/lib/youtube-embed.test.ts
+- packages/ui/src/lib/youtube-embed.ts
+- apps/e2e/specs/zz-real-trailer.spec.ts
+- packages/ui/src/components/quiz/shadowing-lesson-media.tsx
 <!-- agentkit:progress:end -->
 
 ## Red Team Review
