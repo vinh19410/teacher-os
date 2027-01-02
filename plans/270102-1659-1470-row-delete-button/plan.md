@@ -1,7 +1,7 @@
 ---
 title: "Dùng một kiểu nút Xóa cho các danh sách"
 description: "Một nút Xóa nhẹ (ghost, icon thùng rác, chữ đỏ) dùng chung cho Self Study Plan, Giáo trình, Khóa học và Mẫu tin nhắn; đỏ đặc chỉ còn ở bước xác nhận."
-status: in-progress
+status: completed
 priority: P3
 issue: 1470
 branch: vinh19410/issue-1470
@@ -23,11 +23,11 @@ Bốn trang `/teacher/assignments/packs`, `/teacher/syllabus`, `/teacher/courses
 
 ## Tiêu chí hoàn tất
 
-- [ ] Bốn trang dùng cùng một kiểu nút Xóa.
-- [ ] Trên bốn trang, nút đỏ đặc chỉ còn ở hộp xác nhận.
-- [ ] Nút chỉ có icon có `aria-label` nêu tên đối tượng.
-- [ ] Nút bị khóa nêu lý do khi rê chuột, khi trình đọc màn hình đọc nút và khi bấm.
-- [ ] `DESIGN.md` có quy ước.
+- [x] Bốn trang dùng cùng một kiểu nút Xóa.
+- [x] Trên bốn trang, nút đỏ đặc chỉ còn ở hộp xác nhận.
+- [x] Nút chỉ có icon có `aria-label` nêu tên đối tượng.
+- [x] Nút bị khóa nêu lý do khi rê chuột, khi trình đọc màn hình đọc nút và khi bấm.
+- [x] `DESIGN.md` có quy ước.
 
 ## Các bước
 

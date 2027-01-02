@@ -23,6 +23,7 @@ describe("RowDeleteButton", () => {
 		expect(classes).not.toContain("bg-destructive");
 		// Nền hover xám của ghost phải bị thay, không đứng cạnh nền đỏ nhạt.
 		expect(classes).not.toContain("hover:bg-accent");
+		expect(classes).not.toContain("hover:text-accent-foreground");
 		expect(classes).not.toContain("dark:hover:bg-accent/50");
 		fireEvent.click(button);
 		expect(onClick).toHaveBeenCalledTimes(1);

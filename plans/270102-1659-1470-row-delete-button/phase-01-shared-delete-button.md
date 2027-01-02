@@ -1,7 +1,7 @@
 ---
 phase: 1
 title: "Nút dùng chung, kiểm chứng và ship beta"
-status: in-progress
+status: completed
 priority: P3
 dependencies: []
 ---
