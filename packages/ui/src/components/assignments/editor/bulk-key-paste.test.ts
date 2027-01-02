@@ -287,3 +287,20 @@ describe("bulk key paste — map by parsed question number (FR7)", () => {
 		});
 	});
 });
+
+describe("bulk key paste — summary rows next to a list of headings", () => {
+	test("keeps the typed word instead of matching it to a bank letter", () => {
+		const result = applyBulkKeyPaste({
+			raw: "1. ii\n2. wood",
+			typeId: "headings",
+			qStart: 1,
+			items: [
+				{ ...emptyItem("headings"), type: "headings" },
+				{ ...emptyItem("summary"), type: "summary" },
+			],
+			optionBank: ["Một", "Hai", "Ba"],
+		});
+		expect(result.errors).toEqual([]);
+		expect(result.items.map((item) => item.answer)).toEqual(["ii", "wood"]);
+	});
+});
