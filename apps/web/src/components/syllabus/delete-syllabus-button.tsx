@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
+import { RowDeleteButton } from "@/components/ui/row-delete-button";
 import { useDirectKernelAction } from "@/lib/use-direct-kernel-action";
 
 export function DeleteSyllabusButton({
@@ -33,27 +34,11 @@ export function DeleteSyllabusButton({
 				if (e.key === " " || e.key === "Enter") e.stopPropagation();
 			}}
 		>
-			<span title={inUseMessage} className="inline-flex">
-				<Button
-					variant={inUse > 0 ? "outline" : "danger"}
-					size="sm"
-					disabled={inUse > 0}
-					aria-describedby={
-						inUse > 0 ? `syllabus-in-use-${syllabusId}` : undefined
-					}
-					onClick={() => {
-						if (inUse > 0) return;
-						setConfirmOpen(true);
-					}}
-				>
-					Xóa
-				</Button>
-			</span>
-			{inUse > 0 && (
-				<span id={`syllabus-in-use-${syllabusId}`} className="sr-only">
-					{inUseMessage}
-				</span>
-			)}
+			<RowDeleteButton
+				label={`Xóa giáo trình ${name}`}
+				lockedReason={inUseMessage}
+				onClick={() => setConfirmOpen(true)}
+			/>
 			<Modal
 				open={confirmOpen}
 				onClose={busy ? () => undefined : () => setConfirmOpen(false)}

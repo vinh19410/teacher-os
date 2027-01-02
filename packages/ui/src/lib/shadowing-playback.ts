@@ -1,5 +1,8 @@
 import type { ShadowingTiming } from "@teacher-os/api/lib/shadowing";
-import { SEGMENT_LOOP_GAP_MS } from "@teacher-os/ui/lib/youtube-embed";
+import {
+	rollsIntoNext,
+	SEGMENT_LOOP_GAP_MS,
+} from "@teacher-os/ui/lib/youtube-embed";
 
 export type ShadowingSource = "video" | "audio" | "speech";
 
@@ -38,6 +41,8 @@ const SHORT_FILE_MS = 300;
 export interface AudioSegmentOptions extends ShadowingTiming {
 	rate: number;
 	loops: number;
+	/** Hỏi khi phát hết câu: trả câu kế tiếp để phát liền, `null` để dừng. */
+	next?: () => (ShadowingTiming & { loops: number }) | null;
 	onEnd: () => void;
 	/** Trình duyệt chặn phát: nguồn vẫn tốt, cần một lần bấm nữa. */
 	onBlocked: () => void;
@@ -53,15 +58,16 @@ export interface AudioSegmentOptions extends ShadowingTiming {
 export function playAudioSegment(
 	element: HTMLAudioElement,
 	{
-		startMs,
-		endMs,
 		rate,
 		loops,
+		next,
 		onEnd,
 		onBlocked,
 		onError,
+		...first
 	}: AudioSegmentOptions,
 ): () => void {
+	let { startMs, endMs } = first;
 	let done = false;
 	let seeked = false;
 	let passesLeft = Math.max(1, loops);
@@ -69,8 +75,7 @@ export function playAudioSegment(
 	let gapTimer: ReturnType<typeof setTimeout> | undefined;
 	let startTimer: ReturnType<typeof setTimeout> | undefined;
 	let unmutedAt = 0;
-	// Người học có thể đổi tốc độ giữa chừng; lượt lặp sau phải giữ tốc độ đó.
-	let passRate = rate;
+	let wantedRate: number | null = rate;
 	const fail = () => finish(() => onError(false));
 
 	const finish = (callback?: () => void) => {
@@ -98,6 +103,10 @@ export function playAudioSegment(
 	const startPass = () => {
 		seeked = false;
 		element.muted = true;
+		// Người học có thể đổi tốc độ giữa chừng hoặc lúc nghỉ: lượt sau giữ tốc độ
+		// đang có trên thẻ. Đọc trước `load()` vì nó đặt lại tốc độ.
+		const passRate = wantedRate ?? element.playbackRate;
+		wantedRate = null;
 		// Lần trước tải hỏng thì `play()` không tự tải lại.
 		if (element.error) element.load();
 		element.playbackRate = passRate;
@@ -118,13 +127,34 @@ export function playAudioSegment(
 	const endPass = () => {
 		clearTimeout(stopTimer);
 		if (!seeked) return;
-		seeked = false;
-		passRate = element.playbackRate;
 		passesLeft -= 1;
 		if (passesLeft <= 0) {
-			finish(onEnd);
+			const following = next?.();
+			if (!following) {
+				finish(onEnd);
+				return;
+			}
+			const rolls =
+				!element.paused &&
+				!element.ended &&
+				rollsIntoNext(
+					endMs,
+					following,
+					element.currentTime * 1000,
+					element.playbackRate,
+				);
+			({ startMs, endMs } = following);
+			passesLeft = Math.max(1, following.loops);
+			if (rolls) {
+				arm();
+				return;
+			}
+			seeked = false;
+			element.pause();
+			startPass();
 			return;
 		}
+		seeked = false;
 		element.pause();
 		gapTimer = setTimeout(startPass, SEGMENT_LOOP_GAP_MS);
 	};

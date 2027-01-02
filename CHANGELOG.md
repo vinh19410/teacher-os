@@ -11,14 +11,22 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2027-01-03
+
+### Changed
+- **Email hóa đơn ghi rõ khoản này trả cho những buổi nào (`apps/server`, `packages/api`):** với hóa đơn học phí lần 1 hoặc lần 2, email tạo hóa đơn và email nhắc học phí có thêm lần đóng, các buổi được học và lịch dự kiến. Lần 1 là buổi 1 đến buổi thi giữa kỳ, lần 2 là các buổi sau đó đến hết khóa. Lớp chưa có buổi giữa kỳ trong lịch thì email chỉ ghi lần đóng. Hóa đơn tự nhập số tiền giữ nguyên như cũ. (#1490)
+
 ## 2027-01-02
 
 ### Added
 - **Gộp các bài Reading cùng bài đọc thành một bài (`apps/web`):** ở ngân hàng bài tập, chọn một bài Reading rồi bấm «Gộp bài». Hệ thống tìm các bài dùng cùng bài đọc; giáo viên chọn bài, sắp thứ tự nhóm câu, đặt tên, xem trước rồi tạo một bản nháp mới có một bài đọc và nhiều nhóm câu hỏi. Mỗi nhóm giữ hướng dẫn và đáp án riêng, số câu đánh nối tiếp. Bài gốc và bài đã giao không đổi. Hai bài có hai ngân hàng lựa chọn khác nhau thì chưa gộp được và màn hình nói rõ lý do. (#1446)
 - **Shadowing phát video gốc trên YouTube theo từng câu (`apps/student`, `apps/web`, `apps/admin`, `apps/server`):** bấm một câu là video phát đúng đoạn đó rồi tự dừng, chỉnh tốc độ và lặp lại như trước. Video bị gỡ hay bị chặn thì bài tự chuyển sang file MP3 rồi giọng máy, học viên vẫn nộp bài được. 13 bài cũ của First Step (GT2) có giọng gốc cho từng câu, và có thêm bộ đề mẫu từ trailer *Kiki's Delivery Service*. Trong trang quản trị, admin dán link YouTube, lấy mốc và nghe thử từng đoạn. (#1433)
 - **Phiên âm và tra từ ngay trong bài Shadowing (`apps/student`, `apps/web`, `apps/server`, `packages/ui`):** dưới mỗi từ của câu đang luyện có phiên âm IPA giọng Mỹ, và bấm vào một từ là hiện nghĩa tiếng Việt cùng nút nghe mà không rời bài. Nút «IPA» bật hoặc tắt phiên âm, riêng cho câu đang luyện và cho danh sách câu, và được nhớ cho lần sau. Từ không có dữ liệu thì để trống. Bài tính giờ vẫn khóa từ điển. Giọng máy và nhận diện giọng nói của bài Shadowing chuyển sang giọng Mỹ cho khớp phiên âm. Ô tra từ ở bài Reading và Listening cũng có nghĩa cho dạng viết tắt (`I'm`, `don't`) và dạng thêm `s` (`problems`). (#1434)
+- **Tốc độ, phát liền mạch và phím tắt ở bài Shadowing (`apps/student`, `apps/web`, `packages/ui`):** có tám mức tốc độ từ 0.25× đến 2× cho video, file MP3 và giọng máy. Tắt «Tự động dừng» thì bài phát liền từ câu này sang câu khác và danh sách câu chạy theo; lặp đủ số lượt rồi mới sang câu. Nút «Phím tắt» mở bảng liệt kê các phím, cho đổi phím và khôi phục mặc định, có thêm phím `P` phát lại câu từ đầu và `L` nghe lại bản ghi của mình. Các lựa chọn được nhớ trên trình duyệt. (#1437)
 
 ### Changed
+- **Xem trước bộ đề bằng đúng màn làm bài của học viên (`apps/web`):** nút «Xem trước» ở trang soạn bộ đề mở cùng giao diện với xem trước bài tập, có nút chuyển giữa các phần, làm thử và nộp thử được từng phần. Trước đây cả bộ dồn vào một tờ chỉ để đọc, không có ảnh và trình phát file nghe. Số câu ở mỗi phần tính từ 1 như học viên thấy. Đóng bản xem trước thì nội dung đang soạn vẫn còn. (#1486)
+- **Nhắc học phí lần 2 đúng lúc (`apps/student`):** ở «Hành trình học», dòng «Hoàn thành học phí lần 2 để mở khóa» chỉ hiện sau khi buổi ngay trước buổi giữa kỳ kết thúc, không còn hiện từ đầu khóa. Các buổi sau giữa kỳ vẫn có ổ khóa như trước. (#1487)
 - **Danh sách câu Shadowing hiện trọn câu kèm bản dịch (`packages/ui`, `apps/student`, `apps/web`):** đọc được mọi câu và nghĩa tiếng Việt ngay trong danh sách, không phải bấm vào từng câu. Nút «Bản dịch» ở đầu danh sách ẩn hoặc hiện nghĩa cho cả bài, thay cho nút «Nghĩa tiếng Việt» của từng câu; lựa chọn được nhớ trên trình duyệt. Đổi câu thì danh sách tự cuộn tới câu đang luyện. Màn xem lại và tab «Làm thử» của giáo viên cũng vậy. (#1436)
 
 ### Fixed

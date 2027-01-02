@@ -9,6 +9,7 @@ import {
 	createYoutubeEmbed,
 	type YoutubeEmbedController,
 	type YoutubeEmbedStatus,
+	type YoutubeSegment,
 } from "@teacher-os/ui/lib/youtube-embed";
 import {
 	type RefObject,
@@ -39,9 +40,24 @@ export interface UseShadowingSegmentOptions {
 	hasSpeech: boolean;
 	/** `false` khi đang ghi âm hoặc đang chờ quyền micro. */
 	canPlay: () => boolean;
-	speak: (text: string, rate: number, loops: number) => void;
+	/** Tốc độ đang chọn, cho cả khi người học bấm nút phát của chính YouTube. */
+	rate: number;
+	speak: (text: string, rate: number, loops: number, onEnd: () => void) => void;
+	/**
+	 * Hỏi khi phát hết một câu: chuyển bài sang câu kế tiếp mà `playable` cho phép
+	 * rồi trả yêu cầu phát câu đó, hoặc trả `null` để dừng.
+	 */
+	next: (
+		playable: (timing: ShadowingTiming | null) => boolean,
+	) => ShadowingModelRequest | null;
 	/** Nơi nhận lại focus sau khi người học bấm chuột vào video. */
 	workspaceRef: RefObject<HTMLElement | null>;
+}
+
+interface StartOptions {
+	alsoSkip?: ShadowingSource;
+	/** Bài tự phát tiếp, không phải người học vừa bấm. */
+	chained?: boolean;
 }
 
 /**
@@ -53,7 +69,9 @@ export function useShadowingSegment({
 	audioSrc,
 	hasSpeech,
 	canPlay,
+	rate: chosenRate,
 	speak,
+	next,
 	workspaceRef,
 }: UseShadowingSegmentOptions) {
 	const [status, setStatus] = useState<YoutubeEmbedStatus>(IDLE);
@@ -72,15 +90,16 @@ export function useShadowingSegment({
 	const requestRef = useRef<ShadowingModelRequest | null>(null);
 	const pointerInVideoRef = useRef(false);
 	const audioFailsRef = useRef(0);
+	/** Nguồn đã tắt. Ghi cùng lúc với state vì nơi gọi chuyển nguồn ngay, chưa chờ render. */
+	const offRef = useRef(new Set<ShadowingSource>());
 
 	const showVideo = youtubeId !== null && videoOff === null;
 	const sourcesFor = (
 		timing: ShadowingTiming | null,
 		alsoSkip?: ShadowingSource,
 	): ShadowingSource[] => {
-		const skipped = new Set<ShadowingSource>(alsoSkip ? [alsoSkip] : []);
-		if (videoOff !== null) skipped.add("video");
-		if (audioOff) skipped.add("audio");
+		const skipped = new Set(offRef.current);
+		if (alsoSkip) skipped.add(alsoSkip);
 		return listShadowingSources({
 			timing,
 			youtubeId,
@@ -126,21 +145,57 @@ export function useShadowingSegment({
 		}
 	};
 
+	/**
+	 * Gọi khi `from` vừa phát hết một câu. Câu sau dùng cùng trình phát thì trả mốc
+	 * để nó chạy tiếp không ngắt; nguồn khác thì tự bắt đầu sau khi nguồn cũ nhả quyền.
+	 */
+	const takeNext = (from: ShadowingSource) => {
+		if (from === "audio") audioFailsRef.current = 0;
+		const off = offRef.current;
+		const original =
+			(youtubeId !== null && !off.has("video")) ||
+			(audioSrc !== null && !off.has("audio"));
+		const following = original
+			? nextRef.current((timing) => sourcesFor(timing).length > 0)
+			: null;
+		if (!following) return null;
+		requestRef.current = following;
+		const { timing, rate, loops } = following;
+		if (timing && from !== "speech" && sourcesFor(timing)[0] === from) {
+			return { ...timing, rate, loops };
+		}
+		queueMicrotask(() => {
+			if (requestRef.current !== following || !canPlayRef.current()) return;
+			startRef.current(following, { chained: true });
+		});
+		return null;
+	};
+	const nextInVideo = (): YoutubeSegment | null => {
+		const following = takeNextRef.current("video");
+		return following && { ...following, next: nextInVideo };
+	};
+
 	const start = (
 		request: ShadowingModelRequest,
-		alsoSkip?: ShadowingSource,
+		{ alsoSkip, chained = false }: StartOptions = {},
 	) => {
 		const source = sourcesFor(request.timing, alsoSkip)[0];
 		const { timing, rate, loops, text } = request;
 		if (source === "video" && timing) {
 			if (!controllerRef.current) {
-				startRef.current(request, "video");
+				startRef.current(request, { alsoSkip: "video", chained });
 				return;
 			}
 			requestRef.current = request;
 			claim(null);
-			scrollVideoIntoView();
-			controllerRef.current.playSegment({ ...timing, rate, loops });
+			// Bài tự sang câu thì không kéo trang khỏi chỗ người học đang đọc.
+			if (!chained) scrollVideoIntoView();
+			controllerRef.current.playSegment({
+				...timing,
+				rate,
+				loops,
+				next: nextInVideo,
+			});
 			return;
 		}
 		const audio = audioRef.current;
@@ -157,6 +212,7 @@ export function useShadowingSegment({
 				...timing,
 				rate,
 				loops,
+				next: () => takeNextRef.current("audio"),
 				onEnd: () => {
 					audioFailsRef.current = 0;
 					settle();
@@ -169,18 +225,31 @@ export function useShadowingSegment({
 					settle();
 					audioFailsRef.current += 1;
 					if (unusable || audioFailsRef.current >= AUDIO_FAIL_LIMIT) {
+						offRef.current.add("audio");
 						setAudioOff(true);
 					}
-					startRef.current(request, "audio");
+					// Bài có thể đã sang câu khác, hoặc người học vừa đổi tốc độ.
+					startRef.current(requestRef.current ?? request, {
+						alsoSkip: "audio",
+						chained: true,
+					});
 				},
 			});
 			return;
 		}
-		if (source && hasSpeech) speak(text, rate, loops);
+		if (!source || !hasSpeech) return;
+		requestRef.current = null;
+		speak(text, rate, loops, () => takeNextRef.current("speech"));
 	};
 	// Callback của trình phát sống lâu hơn một lần render.
 	const startRef = useRef(start);
 	startRef.current = start;
+	const takeNextRef = useRef(takeNext);
+	takeNextRef.current = takeNext;
+	const chosenRateRef = useRef(chosenRate);
+	chosenRateRef.current = chosenRate;
+	const nextRef = useRef(next);
+	nextRef.current = next;
 	const claimRef = useRef(claim);
 	claimRef.current = claim;
 	const canPlayRef = useRef(canPlay);
@@ -197,8 +266,9 @@ export function useShadowingSegment({
 	const turnVideoOff = (reason: ShadowingVideoOff) => {
 		const pending = requestRef.current;
 		stop();
+		offRef.current.add("video");
 		setVideoOff(reason);
-		if (pending) startRef.current(pending, "video");
+		if (pending) startRef.current(pending, { alsoSkip: "video" });
 	};
 	const turnVideoOffRef = useRef(turnVideoOff);
 	turnVideoOffRef.current = turnVideoOff;
@@ -243,6 +313,7 @@ export function useShadowingSegment({
 			},
 		});
 		controllerRef.current = controller;
+		controller.setRate(chosenRateRef.current);
 
 		let lastTabAt = 0;
 		const onKeyDown = (event: KeyboardEvent) => {
@@ -259,7 +330,11 @@ export function useShadowingSegment({
 		};
 		document.addEventListener("keydown", onKeyDown, true);
 		window.addEventListener("blur", onBlur);
+		// Bấm nút âm lượng hay cài đặt của YouTube không đổi trạng thái video: chờ
+		// chuột rời đi rồi mới lấy lại bàn phím, khỏi đóng bảng đang mở của nó.
+		frame.addEventListener("mouseleave", returnFocus);
 		return () => {
+			frame.removeEventListener("mouseleave", returnFocus);
 			document.removeEventListener("keydown", onKeyDown, true);
 			window.removeEventListener("blur", onBlur);
 			controller.destroy();
@@ -271,6 +346,7 @@ export function useShadowingSegment({
 
 	const allowAudio = useCallback(() => {
 		audioFailsRef.current = 0;
+		offRef.current.delete("audio");
 		setAudioOff(false);
 	}, []);
 	// Nút vừa bấm biến mất cùng dòng báo: đưa focus về màn luyện để phím tắt còn chạy.
@@ -302,6 +378,9 @@ export function useShadowingSegment({
 		play,
 		stop,
 		setRate: (rate: number) => {
+			if (requestRef.current) {
+				requestRef.current = { ...requestRef.current, rate };
+			}
 			controllerRef.current?.setRate(rate);
 			if (cancelAudioRef.current && audioRef.current) {
 				audioRef.current.playbackRate = rate;
@@ -320,6 +399,7 @@ export function useShadowingSegment({
 			stop();
 			allowAudio();
 			focusWorkspace();
+			offRef.current.delete("video");
 			setVideoOff(null);
 			setVideoKey((key) => key + 1);
 		},

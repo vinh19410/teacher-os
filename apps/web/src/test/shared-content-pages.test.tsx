@@ -174,7 +174,7 @@ describe("study packs", () => {
 		const own = await card("Bộ tôi sửa");
 		expect(own.getByText("Của bạn")).toBeTruthy();
 		expect(own.getByRole("button", { name: "Chỉnh sửa" })).toBeTruthy();
-		expect(own.getByRole("button", { name: "Xoá" })).toBeTruthy();
+		expect(own.getByRole("button", { name: "Xóa Bộ tôi sửa" })).toBeTruthy();
 		for (const title of ["Lộ trình của trung tâm", "Bộ có sẵn"]) {
 			const other = await card(title);
 			expect(other.queryByRole("button", { name: "Chỉnh sửa" })).toBeNull();
@@ -350,7 +350,7 @@ describe("study packs", () => {
 		const own = await card("Lộ trình của trung tâm");
 		expect(own.getAllByRole("button").map((el) => el.textContent)).toEqual([
 			"Chỉnh sửa",
-			"Xoá",
+			"Xóa",
 		]);
 		expect(button(/^Của tôi/)).toBeNull();
 		expect(button(/Nhân bản/)).toBeNull();
@@ -399,7 +399,11 @@ describe("syllabus templates", () => {
 		expect(button(/Tạo syllabus/)).toBeNull();
 		expect(button("Nhân bản giáo trình Giáo trình chung")).toBeTruthy();
 		expect(button("Nhân bản giáo trình Giáo trình riêng")).toBeTruthy();
-		expect(screen.getAllByRole("button", { name: "Xóa" })).toHaveLength(1);
+		expect(
+			screen
+				.getAllByRole("button", { name: /^Xóa giáo trình/ })
+				.map((b) => b.getAttribute("aria-label")),
+		).toEqual(["Xóa giáo trình Giáo trình riêng"]);
 		expect(button(/Đưa vào kho chung/)).toBeNull();
 	});
 
@@ -553,7 +557,7 @@ describe("syllabus templates", () => {
 		await open("syllabus/index.tsx", { snapshot: legacy });
 		await screen.findByText("Giáo trình chung");
 		expect(button("+ Tạo syllabus")).toBeTruthy();
-		expect(button("Xóa")).toBeTruthy();
+		expect(button("Xóa giáo trình Giáo trình chung")).toBeTruthy();
 		expect(document.body.textContent).not.toMatch(/Của |kho chung/);
 		cleanup();
 		const server = await open("syllabus/$syllabusId.tsx", {

@@ -23,6 +23,7 @@ const mockSearch = vi.hoisted(() => ({ current: {} as MockSearch }));
 const toastMock = vi.hoisted(() => ({
 	success: vi.fn(),
 	error: vi.fn(),
+	info: vi.fn(),
 }));
 const reauthMock = vi.hoisted(() => vi.fn());
 const financeGuardState = vi.hoisted(() => ({ canAccessFinance: true }));
@@ -220,6 +221,7 @@ beforeEach(() => {
 	mockSearch.current = {};
 	toastMock.success.mockReset();
 	toastMock.error.mockReset();
+	toastMock.info.mockReset();
 	reauthMock.mockReset();
 	financeGuardState.canAccessFinance = true;
 });
@@ -415,17 +417,26 @@ describe("màn quản trị /courses", () => {
 		renderCourses();
 		await screen.findByText("Thiếu Nhi");
 
-		// Nhóm còn khóa học -> nút xóa bị disabled
+		// Nhóm còn khóa học -> nút xóa bị khóa và nêu lý do
 		const deleteCommBtn = screen.getByLabelText(
 			"Xóa nhóm Giao Tiếp",
 		) as HTMLButtonElement;
-		expect(deleteCommBtn.disabled).toBe(true);
+		expect(deleteCommBtn.getAttribute("aria-disabled")).toBe("true");
+		expect(deleteCommBtn.title).toBe(
+			"Chỉ xóa được nhóm không còn khóa học nào bên trong",
+		);
+		fireEvent.click(deleteCommBtn);
+		expect(screen.queryByTestId("course-delete-confirm-btn")).toBeNull();
+		expect(toastMock.info).toHaveBeenCalledWith(
+			"Chỉ xóa được nhóm không còn khóa học nào bên trong",
+			expect.anything(),
+		);
 
 		// Nhóm rỗng -> nút xóa bật, bấm mở confirm modal và xóa thành công
 		const deleteEmptyBtn = screen.getByLabelText(
 			"Xóa nhóm Thiếu Nhi",
 		) as HTMLButtonElement;
-		expect(deleteEmptyBtn.disabled).toBe(false);
+		expect(deleteEmptyBtn.getAttribute("aria-disabled")).toBeNull();
 		fireEvent.click(deleteEmptyBtn);
 		fireEvent.click(screen.getByTestId("course-delete-confirm-btn"));
 

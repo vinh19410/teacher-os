@@ -82,6 +82,12 @@ giấy trên nền trắng (shadcn neutral), hành động chính = mực đậm
 - **Nút chính = mực:** `Button primary` = `bg-primary text-primary-foreground` (mực), hover
     đậm nhạt theo token. `secondary` = `bg-secondary`/outline. `danger` = `bg-destructive`
     (đỏ, chỉ phá hủy).
+- **Nút Xóa trong danh sách (`RowDeleteButton`, `apps/web/src/components/ui/row-delete-button.tsx`, #1470):** mỗi hàng/thẻ
+  dùng nút `ghost` có icon thùng rác và chữ `--destructive`, đứng cuối nhóm thao tác. Hàng mà các nút bên cạnh chỉ có icon
+  thì dùng `iconOnly`. `label` luôn nêu tên đối tượng ("Xóa giáo trình IELTS 6.5"). Hàng/thẻ không dùng đỏ đặc (`danger`);
+  kiểu đó dành cho nút ở bước xác nhận và nút xoá hàng loạt của `VocabDeckList` (#1188). Hàng đã có menu «…» thì Xóa là mục
+  `variant="destructive"` ở cuối menu; không mở menu chỉ để chứa mỗi Xóa. Chưa xóa được thì truyền `lockedReason`, không
+  dùng `disabled`: nút vẫn focus được và nêu lý do khi rê chuột, khi đọc bằng trình đọc màn hình và khi bấm.
 - **Nút quay lại (`BackButton` / `backButtonVariants`, #1123):** dùng chung từ `@teacher-os/ui/components/back-button` với viền `border-input bg-background shadow-xs hover:bg-accent dark:bg-input-surface dark:hover:bg-input-surface-hover` (WCAG 1.4.11 ≥ 3:1), focus ring `--focus-ring`, `w-fit`, và icon `<BackButtonIcon />` (`<ArrowLeft aria-hidden="true" />`, bỏ tiền tố chữ `"← "` để accessible name sạch). Hai kích thước: `default` (`min-h-11 px-4 py-2 sm:min-h-10`) cho đầu trang (đặt góc trên trái phía trên `PageHead`), card not-found/error và form auth; `compact` (`min-h-10 px-3 py-1.5 sm:min-h-9`) cho sticky header `h-14` và toolbar modal. Riêng thanh đầu màn làm bài `QuizRuntimeHeaderBar` (#1449) thu gọn nút thoát về ô vuông `40×40` chỉ hiện mũi tên dưới `sm` (`quizRuntimeExitClassName` + `QuizRuntimeExitContent` với `sr-only sm:not-sr-only sm:whitespace-nowrap`) để tiêu đề đề thi hiển thị rõ trên điện thoại mà vẫn giữ accessible name đầy đủ và parity học viên–giáo viên (#1419). **Lệch có chủ đích so với `teacheros-design-v2@7a53fc0`:** nâng cấp toàn bộ back link chữ trần / `ghost sm` / breadcrumb nhỏ thành nút outlined vùng chạm ≥ 44px mobile và ≥ 36–40px desktop (người dùng phản hồi nút cũ quá nhỏ và khó thao tác).
 - **PageHead v2:** tiêu đề `text-2xl md:text-3xl font-semibold tracking-tight`; dòng phụ
   `text-muted-foreground` (`kicker` map vào đây, không còn mono cam uppercase). `action` căn
@@ -233,6 +239,7 @@ có chủ đích theo token hệ có sẵn, không phải sót quét:
 - **Một khung làm bài:** màn làm bài của học viên và bản xem trước cùng render `QuizTakeLayout` (`packages/ui/src/components/quiz/quiz-take-layout.tsx`) với header `QuizRuntimeHeaderBar`. Đổi giao diện làm bài thì đổi ở đây, không vẽ lại ở `apps/web`.
 - **Một nguồn nội dung:** `buildStudentQuizContent` (`packages/api`) dựng đề không kèm đáp án cho cả route của học viên và `student-preview.ts` của giáo viên.
 - **Phần của giáo viên:** `StudentTakePreview` phủ toàn màn hình; chỉ có một thanh mỏng phía trên với nút quay lại và dòng «Bản xem trước — bài làm không được lưu.». Bài làm chỉ nằm trong bộ nhớ.
+- **Bộ đề (#1486):** «Xem trước» ở trang soạn bộ đề mở chính `StudentTakePreview` cho từng phần (`test-take-preview.tsx`), ngay trong trang để nội dung chưa lưu không mất. Dải nút chuyển phần nằm trên thanh của giáo viên, một hàng và cuộn ngang khi nhiều phần; phần chưa có đề hiện nút mờ. Mỗi phần đánh số từ câu 1 vì học viên làm và nộp riêng từng phần. Bài làm thử của từng phần còn nguyên tới khi đóng.
 - **Chỗ hẹp:** panel ngân hàng và hộp giao bài dùng `PromptStudentPaper` (chính `QuizPaper`), kèm lối mở bản xem trước toàn màn hình.
 - **Khác học viên có chủ đích:** ô tra từ báo «Bản xem trước không tra từ.», bấm ghi âm ở bài shadowing chỉ hiện thông báo, đề không tự chấm không nộp được, không có dòng hạn nộp.
 
@@ -244,6 +251,14 @@ có chủ đích theo token hệ có sẵn, không phải sót quét:
 - **Focus khi đóng từ điển:** đóng bằng Esc hoặc nút X thì về nút từ nếu mở bằng bàn phím, về khung bài nếu mở bằng chuột (để `Space` vẫn là «Nghe mẫu»). Bấm ra ngoài thì focus thuộc về chỗ vừa bấm.
 - **Hai công tắc «IPA»:** một cho câu đang luyện (mặc định bật), một cho danh sách câu (mặc định tắt), cùng kiểu với nút «Bản dịch» (`shadowingToggleClassName`). Bật hay tắt ở danh sách giữ nguyên vị trí câu đang luyện (`useSentenceListScroll`).
 - **Bản «Làm thử»:** popover vẫn mở và có phiên âm, phần nghĩa báo «Bản xem trước không tra từ.».
+
+## Tốc độ, tự động dừng và phím tắt ở bài shadowing (#1437)
+
+- **Thanh điều khiển:** tốc độ là `<select>` tám mức để không chiếm một hàng nút; số lượt lặp vẫn là nút. «Tự động dừng» dùng `shadowingToggleClassName` và chỉ hiện khi bài còn video hoặc MP3 có mốc.
+- **Phát liền mạch:** tắt «Tự động dừng» thì lặp đủ số lượt rồi mới sang câu. Hai câu cách nhau không quá 2 giây nghe thì tiếng chạy thẳng, xa hơn thì tua. Bài không tự sang câu khi học viên đang gõ dở, đang chờ tự chấm hoặc có hộp thoại mở.
+- **Focus trong phần luyện:** bấm nút hay câu trong danh sách bằng chuột, hoặc đổi tốc độ bằng chuột, thì focus về khung bài để `Space` không bấm lại đúng nút đó. Đi bằng bàn phím thì giữ nguyên focus, `Esc` đưa về khung bài. Mở ô gõ thì focus vào thẳng ô.
+- **Bảng «Phím tắt»:** mở là dừng phát. `Esc` khi đang chờ phím thì hủy lần đổi, `Esc` lần nữa thì đóng; đóng xong focus về khung bài. Phím trùng bị từ chối kèm tên việc đang giữ phím đó.
+- **Nhãn phím trên trang** đọc từ cài đặt của học viên (`ShortcutKey`), không viết cứng.
 
 ## Lệch có chủ đích so với design mẫu — trang ngân hàng bài tập (/teacher/assignments) (#1043)
 
@@ -314,7 +329,7 @@ Nguồn đối chiếu: [open-design/vocab-progress-preview.html](open-design/vo
 
 ## Speaking Word Bank (`SpeakingWordBankCard` & `SpeakingWordBankEditor`) (#1140)
 
-- **Thẻ danh sách chunks (`SpeakingWordBankCard`):** Hiển thị trong bài Speaking ở `QuizPaper`, `PromptStudentPaper`, `TestPreviewPaper` và màn chấm bài `SubmissionView`.
+- **Thẻ danh sách chunks (`SpeakingWordBankCard`):** Hiển thị trong bài Speaking ở `QuizPaper`, `PromptStudentPaper` và màn chấm bài `SubmissionView`.
 - **Token màu & tương phản WCAG AA / 1.4.11 (Light & Dark):** Khung card dùng full-strength `border-reading-highlight-border bg-warn-soft`, từng chip dùng `border-reading-highlight-border bg-reading-highlight`. Header `subtitle` và badge đếm `N cụm` (`aria-hidden="true"`) dùng `text-muted-foreground dark:text-foreground/80` để bảo đảm độ tương phản ≥ 4.5:1 trên nền tối.
 - **Nhấn cụm chính vs chỗ điền (`tokenizeSpeakingChunk`):** Cụm chính dùng `font-semibold text-foreground`; phần chỗ điền (`…`, `+ noun`, `sb`, `sth`, `s.b.`, `s.th.`, `[…]`, `<…>`, `____`, `V-ing`/`N/V-ing`) dùng `font-normal italic text-muted-foreground dark:text-foreground/80`.
 - **Tách dữ liệu giáo viên:** `parseSpeakingGuidance` tự động tách block Word Bank legacy (`>= 2` cụm) khi `wordBank` cấu trúc trống và ẩn dòng `Answer key:` / `Đáp án:` / `Đáp án gợi ý:` / `Hướng dẫn chấm:` / `Teacher's note:` khỏi các màn học viên (`hideTeacherAnswerKey: true`).
