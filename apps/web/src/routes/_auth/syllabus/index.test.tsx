@@ -100,6 +100,8 @@ describe("syllabus gallery", () => {
 		expect(usedDelete.title).toContain("Đang dùng 1 lớp");
 		expect(freeDelete.getAttribute("aria-disabled")).toBeNull();
 		fireEvent.click(usedDelete);
+		fireEvent.keyDown(usedDelete, { key: "Enter" });
+		fireEvent.keyDown(usedDelete, { key: " " });
 		expect(screen.queryByRole("dialog")).toBeNull();
 		expect(routerState.navigate).not.toHaveBeenCalled();
 

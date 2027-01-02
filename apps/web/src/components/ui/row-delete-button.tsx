@@ -46,8 +46,10 @@ export function RowDeleteButton({
 				data-testid={testId}
 				className={cn(
 					locked
-						? "cursor-not-allowed text-muted-foreground opacity-50 hover:bg-transparent hover:text-muted-foreground dark:hover:bg-transparent"
-						: "text-destructive hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/20",
+						? // Làm nhạt màu chữ thay vì cả nút, để vòng focus vẫn rõ.
+							"cursor-not-allowed text-muted-foreground/60 hover:bg-transparent hover:text-muted-foreground/60 dark:hover:bg-transparent"
+						: // Nền đỏ nhạt làm chữ đỏ tụt dưới 4.5:1, nên lúc rê thì chữ pha thêm màu mực.
+							"text-destructive hover:bg-destructive/10 hover:text-[color:color-mix(in_oklab,var(--destructive)_80%,var(--foreground))] dark:hover:bg-destructive/20",
 				)}
 				onClick={() => {
 					if (locked) {
@@ -62,7 +64,7 @@ export function RowDeleteButton({
 				{!iconOnly && "Xóa"}
 			</Button>
 			{locked && (
-				<span id={reasonId} className="sr-only">
+				<span id={reasonId} hidden>
 					{lockedReason}
 				</span>
 			)}

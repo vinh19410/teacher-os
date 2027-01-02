@@ -195,15 +195,15 @@ describe("StudyPacksRoute (/assignments/packs/)", () => {
 
 		expect(
 			await screen.findByText(
-				/Bạn có chắc muốn xóa Self Study Plan "Bộ đề Trung tâm B1"/,
+				/Bạn có chắc muốn xoá Self Study Plan "Bộ đề Trung tâm B1"/,
 			),
 		).toBeTruthy();
 		expect(mockDeleteStudyPack).not.toHaveBeenCalled();
 
-		fireEvent.click(screen.getByRole("button", { name: "Xác nhận xóa" }));
+		fireEvent.click(screen.getByRole("button", { name: "Xác nhận xoá" }));
 		expect(
 			await screen.findByText(
-				"Không thể xóa Self Study Plan đã gán cho lớp học.",
+				"Không thể xoá Self Study Plan đã gán cho lớp học.",
 			),
 		).toBeTruthy();
 		await waitFor(() => {
@@ -235,7 +235,7 @@ describe("StudyPacksRoute (/assignments/packs/)", () => {
 
 		const deleteButtons = screen.getAllByRole("button", { name: /^Xóa Bộ đề/ });
 		fireEvent.click(deleteButtons[0] as HTMLButtonElement);
-		fireEvent.click(screen.getByRole("button", { name: "Xác nhận xóa" }));
+		fireEvent.click(screen.getByRole("button", { name: "Xác nhận xoá" }));
 
 		await waitFor(() => {
 			expect(

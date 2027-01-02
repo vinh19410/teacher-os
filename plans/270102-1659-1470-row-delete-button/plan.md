@@ -26,7 +26,7 @@ Bốn trang `/teacher/assignments/packs`, `/teacher/syllabus`, `/teacher/courses
 - [ ] Bốn trang dùng cùng một kiểu nút Xóa.
 - [ ] Trên bốn trang, nút đỏ đặc chỉ còn ở hộp xác nhận.
 - [ ] Nút chỉ có icon có `aria-label` nêu tên đối tượng.
-- [ ] Nút bị khóa nêu lý do khi rê chuột, focus và bấm.
+- [ ] Nút bị khóa nêu lý do khi rê chuột, khi trình đọc màn hình đọc nút và khi bấm.
 - [ ] `DESIGN.md` có quy ước.
 
 ## Các bước

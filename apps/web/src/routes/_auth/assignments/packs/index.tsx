@@ -216,7 +216,7 @@ function StudyPacksRoute() {
 		setBusyId(target.id);
 		try {
 			await deleteStudyPack(target.id);
-			toast.success("Đã xóa Self Study Plan.");
+			toast.success("Đã xoá Self Study Plan.");
 			queryClient.removeQueries({
 				queryKey: studyPackDetailQueryKey(target.id),
 			});
@@ -238,10 +238,10 @@ function StudyPacksRoute() {
 				err && typeof err === "object" && "status" in err ? err.status : null;
 			const message =
 				status === 409
-					? "Không thể xóa Self Study Plan đã gán cho lớp học."
+					? "Không thể xoá Self Study Plan đã gán cho lớp học."
 					: isWriteLockedError(err)
 						? WRITE_LOCKED_MESSAGE
-						: "Không thể xóa Self Study Plan. Vui lòng thử lại.";
+						: "Không thể xoá Self Study Plan. Vui lòng thử lại.";
 			setDeleteError(message);
 			// Lúc bị khóa ghi thì lời báo chung đã hiện.
 			if (!isWriteLockedError(err)) toast.error(message);
@@ -497,10 +497,10 @@ function StudyPacksRoute() {
 				onClose={() => {
 					if (!deleting) setDeletingPack(null);
 				}}
-				title="Xóa Self Study Plan"
+				title="Xoá Self Study Plan"
 				description={
 					deletingPack
-						? `Bạn có chắc muốn xóa Self Study Plan "${deletingPack.title}"? Hành động này không thể hoàn tác.`
+						? `Bạn có chắc muốn xoá Self Study Plan "${deletingPack.title}"? Hành động này không thể hoàn tác.`
 						: undefined
 				}
 			>
@@ -523,7 +523,7 @@ function StudyPacksRoute() {
 							disabled={deleting}
 							onClick={() => void handleConfirmDelete()}
 						>
-							{deleting ? "Đang xóa…" : "Xác nhận xóa"}
+							{deleting ? "Đang xoá…" : "Xác nhận xoá"}
 						</Button>
 					</div>
 				</div>
