@@ -339,6 +339,18 @@ describe("results scored before phonetic scoring", () => {
 		expect(summarizeShadowingProgress(2, {}).passScore).toBeNull();
 	});
 
+	test("states no threshold for an old pass that was practised again", () => {
+		const again = commitShadowingAttempt(read(OLD_PASS), {
+			mode: "typed",
+			text: "a",
+			score: 60,
+		});
+		expect(again).toMatchObject({ status: "pass", legacyPass: true });
+		expect(shadowingPassScore(again)).toBeNull();
+		const summary = summarizeShadowingProgress(1, { 0: again });
+		expect(summary).toMatchObject({ passScore: null, weakIndices: [] });
+	});
+
 	test("a build that predates the new keys can rewrite a new result and it still reads", () => {
 		const fresh = commitShadowingAttempt(null, {
 			mode: "speech",

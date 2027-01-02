@@ -26,6 +26,7 @@ import type {
 	QuizTakeDetail,
 	QuizTakeModel,
 } from "@teacher-os/ui/lib/quiz-take-model";
+import type { ShadowingRecognizer } from "@teacher-os/ui/lib/shadowing-recognizer";
 import { shouldShowReadingIllustration } from "@teacher-os/ui/lib/study-pack-images";
 import { cn } from "@teacher-os/ui/lib/utils";
 import {
@@ -69,6 +70,9 @@ export interface QuizTakeLayoutProps {
 	shortcutsDisabled?: boolean;
 	/** Bài shadowing: nhận cú bấm ghi âm thay cho micro (bản xem trước). */
 	onRecordAttempt?: () => void;
+	/** Bài shadowing: nhận diện dự phòng và báo khi đang chấm một lượt nói. */
+	shadowingRecognizer?: ShadowingRecognizer | null;
+	onShadowingScoringChange?: (scoring: boolean) => void;
 	speaking: {
 		/** Khu vực nộp file; null khi chưa có lượt làm bài. */
 		panel: ReactNode;
@@ -108,6 +112,8 @@ export function QuizTakeLayout({
 	submitDisabled,
 	shortcutsDisabled = false,
 	onRecordAttempt,
+	shadowingRecognizer,
+	onShadowingScoringChange,
 	speaking,
 	annotationsEditable = true,
 	annotationStorage,
@@ -225,6 +231,8 @@ export function QuizTakeLayout({
 					}
 				}}
 				onRecordAttempt={onRecordAttempt}
+				recognizer={shadowingRecognizer}
+				onScoringChange={onShadowingScoringChange}
 				shortcutsDisabled={shortcutsDisabled}
 				dictionary={
 					dictionaryEnabled

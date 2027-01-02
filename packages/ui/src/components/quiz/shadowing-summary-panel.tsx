@@ -2,7 +2,6 @@ import type {
 	ShadowingProgressSummary,
 	ShadowingSentenceProgress,
 } from "@teacher-os/api/lib/shadowing";
-import { SHADOWING_PASS_SCORE } from "@teacher-os/api/lib/shadowing";
 import { Button } from "@teacher-os/ui/components/button";
 import { cn } from "@teacher-os/ui/lib/utils";
 import type { ReactNode } from "react";
@@ -46,6 +45,7 @@ export function ShadowingSummaryPanel({
 		averageBest,
 		retryIndices,
 		weakIndices,
+		passScore,
 	} = summary;
 
 	const isTeacher = perspective === "teacher";
@@ -90,7 +90,7 @@ export function ShadowingSummaryPanel({
 				</div>
 				<div className="rounded-lg border border-border bg-muted/40 p-3">
 					<dt className="font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
-						Đạt (&ge;{SHADOWING_PASS_SCORE}%)
+						Đạt{passScore !== null ? ` (≥${passScore}%)` : null}
 					</dt>
 					<dd
 						data-testid="shadowing-kpi-pass"
@@ -185,14 +185,16 @@ export function ShadowingSummaryPanel({
 				</div>
 			) : todoCount === 0 && weakIndices.length === 0 ? (
 				<p className="rounded-lg border border-success/30 bg-verdict-correct-soft px-3.5 py-2.5 text-sm text-verdict-correct">
-					Không còn câu nào dưới ngưỡng {SHADOWING_PASS_SCORE}%. Tuyệt vời!
+					Không còn câu nào dưới ngưỡng
+					{passScore !== null ? ` ${passScore}%` : " đạt"}. Tuyệt vời!
 				</p>
 			) : todoCount > 0 &&
 				todoCount < totalCount &&
 				weakIndices.length === 0 ? (
 				<p className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-muted-foreground text-sm">
-					Các câu đã luyện đều đạt ngưỡng {SHADOWING_PASS_SCORE}%. Còn{" "}
-					{todoCount} câu chưa luyện.
+					Các câu đã luyện đều đạt ngưỡng
+					{passScore !== null ? ` ${passScore}%` : ""}. Còn {todoCount} câu chưa
+					luyện.
 				</p>
 			) : null}
 

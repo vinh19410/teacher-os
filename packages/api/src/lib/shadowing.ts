@@ -382,10 +382,14 @@ export function scoreShadowingAttempt(
 	};
 }
 
-/** Ngưỡng đạt của cách chấm đã dùng cho câu này. */
+/**
+ * Ngưỡng đạt của cách chấm đã dùng cho câu này; `null` khi câu đạt theo ngưỡng cũ
+ * rồi mới có lượt theo ngưỡng mới, vì không con số nào đúng cho cả hai.
+ */
 export function shadowingPassScore(
-	progress: Pick<ShadowingSentenceProgress, "scoring">,
-): number {
+	progress: Pick<ShadowingSentenceProgress, "scoring" | "legacyPass">,
+): number | null {
+	if (progress.legacyPass) return null;
 	return progress.scoring === undefined
 		? SHADOWING_LEGACY_PASS_SCORE
 		: SHADOWING_PASS_SCORE;
@@ -647,7 +651,7 @@ export function summarizeShadowingProgress(
 	let scoreCount = 0;
 	const retryIndices: number[] = [];
 	const weakIndices: number[] = [];
-	const passScores = new Set<number>();
+	const passScores = new Set<number | null>();
 
 	const isMap = progressByIndex instanceof Map;
 	const readEntry = (index: number): ShadowingSentenceProgress | undefined =>
@@ -672,14 +676,15 @@ export function summarizeShadowingProgress(
 			continue;
 		}
 		totalAttempts += p.attempts;
-		passScores.add(shadowingPassScore(p));
+		const passAt = shadowingPassScore(p);
+		passScores.add(passAt);
 		if (p.best !== null) {
 			scoreSum += p.best;
 			scoreCount += 1;
 		}
 		if (p.status === "pass") {
 			passedCount += 1;
-			if (p.best !== null && p.best < shadowingPassScore(p) && !p.legacyPass) {
+			if (p.best !== null && passAt !== null && p.best < passAt) {
 				weakIndices.push(i);
 			}
 		} else {

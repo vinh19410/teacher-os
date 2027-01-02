@@ -7,6 +7,7 @@ import {
 	fireEvent,
 	render,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -197,7 +198,7 @@ describe("shadowing lesson with the original video", () => {
 		expect(sent("pauseVideo")).toHaveLength(1);
 	});
 
-	it("falls back to the machine voice when the video is gone, and the lesson still takes answers", () => {
+	it("falls back to the machine voice when the video is gone, and the lesson still takes answers", async () => {
 		renderLesson();
 		connectPlayer();
 		fireEvent.click(listenButton());
@@ -213,7 +214,7 @@ describe("shadowing lesson with the original video", () => {
 			target: { value: "Look at this city" },
 		});
 		fireEvent.click(screen.getByRole("button", { name: "Chấm thử" }));
-		expect(onCommitProgress).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(onCommitProgress).toHaveBeenCalledTimes(1));
 
 		fireEvent.click(screen.getByRole("button", { name: "Thử lại video" }));
 		expect(document.querySelector("iframe")).not.toBeNull();

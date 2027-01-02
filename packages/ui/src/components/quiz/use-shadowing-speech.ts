@@ -1,8 +1,14 @@
-import { scoreShadowingAttempt } from "@teacher-os/api/lib/shadowing";
+import {
+	type ShadowingNotice,
+	type ShadowingScorePayload,
+	type UseShadowingScoringOptions,
+	useShadowingScoring,
+} from "@teacher-os/ui/components/quiz/use-shadowing-scoring";
 import {
 	claimAudioPlayback,
 	stopAllAppAudio,
 } from "@teacher-os/ui/lib/audio-playback-coordinator";
+import type { ShadowingRecognizer } from "@teacher-os/ui/lib/shadowing-recognizer";
 import {
 	selectBestSpeechVoice,
 	warmSpeechVoices,
@@ -39,6 +45,7 @@ interface SpeechRecognitionLike {
 	interimResults: boolean;
 	continuous: boolean;
 	maxAlternatives: number;
+	onstart: (() => void) | null;
 	onresult: ((event: SpeechRecognitionEventLike) => void) | null;
 	onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
 	onend: (() => void) | null;
@@ -47,7 +54,13 @@ interface SpeechRecognitionLike {
 	abort: () => void;
 }
 
-type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+interface SpeechRecognitionCtor {
+	new (): SpeechRecognitionLike;
+	available?: (options: {
+		langs: string[];
+		processLocally: boolean;
+	}) => Promise<string>;
+}
 
 const MAX_RECORDING_MS = 20_000;
 const STOP_SETTLE_TIMEOUT_MS = 1_500;
@@ -60,6 +73,21 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
 		webkitSpeechRecognition?: SpeechRecognitionCtor;
 	};
 	return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+/** Trình duyệt tự khai là lúc này không nhận dạng được tiếng Anh. */
+async function reportsNoRecognition(
+	SR: SpeechRecognitionCtor,
+): Promise<boolean> {
+	try {
+		const status = await SR.available?.({
+			langs: ["en-US"],
+			processLocally: false,
+		});
+		return status === "unavailable";
+	} catch {
+		return false;
+	}
 }
 
 function hasSpeechSynthesisSupport(): boolean {
@@ -99,14 +127,10 @@ function computeWordOffsets(text: string): number[] {
 	return offsets;
 }
 
-export interface ShadowingSpeechScorePayload {
-	sentenceIndex: number;
-	text: string;
-	score: number;
-}
-
 interface RecordingSession {
 	seq: number;
+	/** Lệch với mã hiện tại nghĩa là tiến độ đã bị xóa sau khi ghi. */
+	epoch: number;
 	sentenceIndex: number;
 	stream: MediaStream | null;
 	recorder: MediaRecorder | null;
@@ -116,6 +140,14 @@ interface RecordingSession {
 	interimText: string;
 	segmentAlternatives: string[][];
 	srError: string | null;
+	/** Hết giờ chờ mà nhận dạng vẫn chưa báo kết thúc. */
+	srStalled: boolean;
+	srStartFailed: boolean;
+	/** Nhận dạng đã báo `start`, tức là thật sự bắt đầu nghe. */
+	srStarted: boolean;
+	/** Chính trình duyệt khai là không nhận dạng được. */
+	srUnavailable: boolean;
+	startedAt: number;
 	srDone: boolean;
 	recDone: boolean;
 	stopping: boolean;
@@ -124,30 +156,71 @@ interface RecordingSession {
 	timeoutId: ReturnType<typeof setTimeout> | null;
 	settleTimeoutId: ReturnType<typeof setTimeout> | null;
 	audioUrl: string | null;
+	clip: Blob | null;
 	hasSr: boolean;
+}
+
+/** Trình duyệt từ chối nhận dạng giọng nói dù micro vẫn mở: thử lại cũng vậy. */
+const BLOCKED_SR_ERRORS = new Set([
+	"not-allowed",
+	"service-not-allowed",
+	"language-not-supported",
+]);
+/** Nhận dạng chạy bình thường nhưng không có lời nói hoặc không có micro. */
+const SPEAKER_SR_ERRORS = new Set(["no-speech", "aborted", "audio-capture"]);
+
+/** Lượt ngắn hơn mức này có thể dừng trước khi nhận dạng kịp báo `start`. */
+const SILENT_SR_MIN_MS = 1000;
+
+/**
+ * Vì sao nhận dạng của trình duyệt không cho ra chữ; `null` khi nó vẫn hoạt động.
+ * `transient` có thể tự hết ở lượt sau (mất mạng) nên không đáng tự tải mô hình.
+ * `silent` là có API mà không hề nghe: Firefox khi chưa cài gói ngôn ngữ không báo
+ * `start` lẫn lỗi, chỉ kết thúc khi bị dừng. Im lặng thôi thì chưa đủ để kết luận,
+ * vì nhận dạng đang tốt cũng có thể khởi động chậm.
+ */
+function speechFailure(
+	s: RecordingSession,
+): "unsupported" | "blocked" | "silent" | "transient" | null {
+	if (s.srStartFailed) return "transient";
+	if (!s.hasSr) return "unsupported";
+	if (s.srError !== null && BLOCKED_SR_ERRORS.has(s.srError)) return "blocked";
+	if (
+		s.srError === null &&
+		!s.srStarted &&
+		Date.now() - s.startedAt >= SILENT_SR_MIN_MS
+	) {
+		return s.srUnavailable ? "silent" : "transient";
+	}
+	if (s.srStalled) return "transient";
+	return s.srError !== null && !SPEAKER_SR_ERRORS.has(s.srError)
+		? "transient"
+		: null;
 }
 
 export interface UseShadowingSpeechOptions {
 	disabled?: boolean;
 	disableMicrophone?: boolean;
 	onBeforeAudioStart?: () => void;
-	onScored: (payload: ShadowingSpeechScorePayload) => void;
+	ipa: UseShadowingScoringOptions["ipa"];
+	/** Nhận diện bản ghi khi trình duyệt không có hoặc chặn nhận dạng giọng nói. */
+	recognizer?: ShadowingRecognizer | null;
+	onScored: (payload: ShadowingScorePayload) => void;
 }
 
 export function useShadowingSpeech({
 	disabled = false,
 	disableMicrophone = false,
 	onBeforeAudioStart,
+	ipa,
+	recognizer = null,
 	onScored,
 }: UseShadowingSpeechOptions) {
 	const [speaking, setSpeaking] = useState(false);
 	const [activeWordIndex, setActiveWordIndex] = useState(-1);
 	const [recPhase, setRecPhase] = useState<ShadowingRecordingPhase>("idle");
 	const [liveTranscript, setLiveTranscript] = useState("");
-	const [micNotice, setMicNotice] = useState<{
-		message: string;
-		openTyped?: boolean;
-	} | null>(null);
+	const [micNotice, setMicNotice] = useState<ShadowingNotice | null>(null);
 	const [needsSelfAssess, setNeedsSelfAssess] = useState(false);
 	const [audioUrls, setAudioUrls] = useState<Record<number, string>>({});
 
@@ -156,8 +229,8 @@ export function useShadowingSpeech({
 	disabledRef.current = disabled;
 	const onBeforeAudioStartRef = useRef(onBeforeAudioStart);
 	onBeforeAudioStartRef.current = onBeforeAudioStart;
-	const onScoredRef = useRef(onScored);
-	onScoredRef.current = onScored;
+	const recognizerRef = useRef(recognizer);
+	recognizerRef.current = recognizer;
 
 	const speakTokenRef = useRef(0);
 	const speakLoopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -167,6 +240,9 @@ export function useShadowingSpeech({
 	const releaseSpeakClaimRef = useRef<(() => void) | null>(null);
 
 	const recSeqRef = useRef(0);
+	const epochRef = useRef(0);
+	// Đã biết trình duyệt chặn nhận dạng và recognizer dùng được: khỏi thử lại.
+	const skipSpeechRecognitionRef = useRef(false);
 	const recPhaseRef = useRef<ShadowingRecordingPhase>("idle");
 	const speakingRef = useRef(false);
 	speakingRef.current = speaking;
@@ -174,6 +250,23 @@ export function useShadowingSpeech({
 	const audioUrlsRef = useRef<Record<number, string>>({});
 	const playbackAudioRef = useRef<HTMLAudioElement | null>(null);
 	const releasePlaybackClaimRef = useRef<(() => void) | null>(null);
+
+	const scoring = useShadowingScoring({
+		ipa,
+		recognizer,
+		viewSeqRef: recSeqRef,
+		onScored,
+		onNotice: setMicNotice,
+		onSelfAssess: setNeedsSelfAssess,
+	});
+	const {
+		isBusy: isScoring,
+		submit: submitForScoring,
+		recognize: recognizeClip,
+		dismissOffer,
+		reportFailure,
+		reset: resetScoring,
+	} = scoring;
 
 	const updateRecPhase = useCallback((phase: ShadowingRecordingPhase) => {
 		recPhaseRef.current = phase;
@@ -274,7 +367,7 @@ export function useShadowingSpeech({
 				clearTimeout(s.settleTimeoutId);
 				s.settleTimeoutId = null;
 			}
-			if (s.discard || !mountedRef.current) {
+			if (s.discard || s.epoch !== epochRef.current || !mountedRef.current) {
 				if (s.audioUrl && typeof URL.revokeObjectURL === "function") {
 					URL.revokeObjectURL(s.audioUrl);
 				}
@@ -282,8 +375,9 @@ export function useShadowingSpeech({
 			}
 			if (sessionRef.current === s) {
 				sessionRef.current = null;
+				// Phiên đã rời màn hình kết thúc muộn: không đụng vào lượt ghi mới.
+				updateRecPhase("idle");
 			}
-			updateRecPhase("idle");
 
 			const hasNewAudio = Boolean(s.audioUrl);
 			if (s.audioUrl) {
@@ -296,19 +390,6 @@ export function useShadowingSpeech({
 					[s.sentenceIndex]: s.audioUrl,
 				};
 				setAudioUrls(audioUrlsRef.current);
-			}
-
-			if (
-				s.hasSr &&
-				(s.srError === "not-allowed" || s.srError === "service-not-allowed")
-			) {
-				setMicNotice({
-					message:
-						"Trình duyệt chặn nhận dạng giọng nói. Bạn có thể tự đánh giá hoặc gõ lại câu để chấm điểm.",
-					openTyped: true,
-				});
-				if (hasNewAudio) setNeedsSelfAssess(true);
-				return;
 			}
 
 			const candidates: string[] = [];
@@ -340,45 +421,65 @@ export function useShadowingSpeech({
 			) {
 				candidates.push(s.interimText);
 			}
+			const target = {
+				sentenceIndex: s.sentenceIndex,
+				targetSentence,
+				mode: "speech" as const,
+			};
 			if (s.hasSr && candidates.length > 0) {
-				let bestScore = -1;
-				let bestText = "";
-				for (const candidate of candidates) {
-					const scored = scoreShadowingAttempt(targetSentence, candidate);
-					if (scored.score > bestScore) {
-						bestScore = scored.score;
-						bestText = candidate;
-					}
+				submitForScoring(target, candidates, s.seq);
+				return;
+			}
+
+			const failure = speechFailure(s);
+			const showManualOptions = () => {
+				if (recSeqRef.current !== s.seq) {
+					reportFailure(target, s.seq, "");
+					return;
 				}
-				setMicNotice(null);
-				setNeedsSelfAssess(false);
-				onScoredRef.current({
-					sentenceIndex: s.sentenceIndex,
-					text: bestText.trim(),
-					score: Math.max(0, bestScore),
+				if (failure === "blocked") {
+					setMicNotice({
+						message:
+							"Trình duyệt chặn nhận dạng giọng nói. Bạn có thể tự đánh giá hoặc gõ lại câu để chấm điểm.",
+						openTyped: true,
+					});
+					if (hasNewAudio) setNeedsSelfAssess(true);
+					return;
+				}
+				if (hasNewAudio) {
+					setNeedsSelfAssess(true);
+					setMicNotice(
+						s.hasSr
+							? {
+									message:
+										"Chưa nhận ra lời bạn nói. Hãy nghe lại bản ghi và tự đánh giá, hoặc nói lại rõ hơn.",
+								}
+							: null,
+					);
+					return;
+				}
+				setMicNotice({
+					message:
+						"Chưa thu được giọng nói. Hãy thử lại hoặc gõ câu để kiểm tra.",
+				});
+			};
+
+			if (failure && s.clip && recognizerRef.current) {
+				recognizeClip(target, s.clip, {
+					viewSeq: s.seq,
+					transient: failure === "transient",
+					onUsable: () => {
+						if (failure === "blocked" || failure === "silent") {
+							skipSpeechRecognitionRef.current = true;
+						}
+					},
+					onUnavailable: showManualOptions,
 				});
 				return;
 			}
-
-			if (hasNewAudio) {
-				setNeedsSelfAssess(true);
-				setMicNotice(
-					s.hasSr
-						? {
-								message:
-									"Chưa nhận ra lời bạn nói. Hãy nghe lại bản ghi và tự đánh giá, hoặc nói lại rõ hơn.",
-							}
-						: null,
-				);
-				return;
-			}
-
-			setMicNotice({
-				message:
-					"Chưa thu được giọng nói. Hãy thử lại hoặc gõ câu để kiểm tra.",
-			});
+			showManualOptions();
 		},
-		[updateRecPhase],
+		[recognizeClip, reportFailure, submitForScoring, updateRecPhase],
 	);
 
 	const finalizeStop = useCallback(
@@ -419,6 +520,7 @@ export function useShadowingSpeech({
 			if (!s.finished && (!s.srDone || !s.recDone)) {
 				// Chặn kẹt "scoring" vĩnh viễn khi Safari/WebKit hoặc mic bị ngắt bỏ qua onend/onstop.
 				s.settleTimeoutId = setTimeout(() => {
+					s.srStalled = !s.srDone;
 					s.srDone = true;
 					s.recDone = true;
 					if (s.stream) {
@@ -550,10 +652,12 @@ export function useShadowingSpeech({
 			if (
 				disableMicrophone ||
 				disabledRef.current ||
-				recPhaseRef.current !== "idle"
+				recPhaseRef.current !== "idle" ||
+				isScoring()
 			) {
 				return;
 			}
+			dismissOffer();
 			stopSpeaking();
 			stopPlaybackAudio();
 			stopAllAppAudio();
@@ -564,7 +668,9 @@ export function useShadowingSpeech({
 			updateRecPhase("starting");
 
 			const mySeq = ++recSeqRef.current;
-			const SR = getSpeechRecognitionCtor();
+			const SR = skipSpeechRecognitionRef.current
+				? null
+				: getSpeechRecognitionCtor();
 
 			let stream: MediaStream | null = null;
 			if (
@@ -612,6 +718,7 @@ export function useShadowingSpeech({
 
 			const session: RecordingSession = {
 				seq: mySeq,
+				epoch: epochRef.current,
 				sentenceIndex,
 				stream,
 				recorder: null,
@@ -621,6 +728,11 @@ export function useShadowingSpeech({
 				interimText: "",
 				segmentAlternatives: [],
 				srError: null,
+				srStalled: false,
+				srStartFailed: false,
+				srStarted: false,
+				srUnavailable: false,
+				startedAt: Date.now(),
 				srDone: SR === null,
 				recDone: true,
 				stopping: false,
@@ -629,6 +741,7 @@ export function useShadowingSpeech({
 				timeoutId: null,
 				settleTimeoutId: null,
 				audioUrl: null,
+				clip: null,
 				hasSr: SR !== null,
 			};
 			sessionRef.current = session;
@@ -653,6 +766,7 @@ export function useShadowingSpeech({
 								session.chunks,
 								mimeType ? { type: mimeType } : undefined,
 							);
+							session.clip = blob;
 							if (typeof URL.createObjectURL === "function") {
 								session.audioUrl = URL.createObjectURL(blob);
 							}
@@ -681,7 +795,11 @@ export function useShadowingSpeech({
 					recog.interimResults = true;
 					recog.continuous = false;
 					recog.maxAlternatives = 3;
+					recog.onstart = () => {
+						session.srStarted = true;
+					};
 					recog.onresult = (event) => {
+						session.srStarted = true;
 						let finalAcc = "";
 						let interimAcc = "";
 						const segAlts: string[][] = [];
@@ -715,14 +833,29 @@ export function useShadowingSpeech({
 						session.srDone = true;
 						if (session.stopping) {
 							maybeFinishSession(session, targetSentence);
-						} else {
-							finalizeStop(session, targetSentence, false);
+							return;
 						}
+						// Recognizer cần trọn câu nói: lỗi nhận dạng không được cắt bản ghi.
+						if (
+							recognizerRef.current &&
+							session.recorder &&
+							!session.recDone &&
+							!session.finalText &&
+							!session.interimText &&
+							(speechFailure(session) || !session.srStarted)
+						) {
+							return;
+						}
+						finalizeStop(session, targetSentence, false);
 					};
+					void reportsNoRecognition(SR).then((unavailable) => {
+						session.srUnavailable = unavailable;
+					});
 					recog.start();
 					session.recog = recog;
 				} catch {
 					session.srDone = true;
+					session.srStartFailed = true;
 					session.hasSr = false;
 				}
 			}
@@ -748,7 +881,9 @@ export function useShadowingSpeech({
 		},
 		[
 			disableMicrophone,
+			dismissOffer,
 			finalizeStop,
+			isScoring,
 			maybeFinishSession,
 			stopPlaybackAudio,
 			stopSpeaking,
@@ -808,16 +943,23 @@ export function useShadowingSpeech({
 		[stopPlaybackAudio, stopSpeaking],
 	);
 
+	/** Tiến độ vừa bị xóa: bỏ cả lượt đang chấm lẫn bản ghi chưa kịp kết thúc. */
+	const discardAttempts = useCallback(() => {
+		epochRef.current += 1;
+		resetScoring();
+	}, [resetScoring]);
+
 	const resetSentenceTransient = useCallback(() => {
 		stopSpeaking();
 		abortRecording();
+		dismissOffer();
 		stopPlaybackAudio();
 		if (mountedRef.current) {
 			setMicNotice(null);
 			setNeedsSelfAssess(false);
 			setLiveTranscript("");
 		}
-	}, [abortRecording, stopPlaybackAudio, stopSpeaking]);
+	}, [abortRecording, dismissOffer, stopPlaybackAudio, stopSpeaking]);
 
 	const canPlayModel = useCallback(
 		() => !disabledRef.current && recPhaseRef.current === "idle",
@@ -870,6 +1012,8 @@ export function useShadowingSpeech({
 			playRecording,
 			resetSentenceTransient,
 			revokeAllAudioUrls,
+			scoring,
+			discardAttempts,
 		}),
 		[
 			hasTTS,
@@ -890,6 +1034,8 @@ export function useShadowingSpeech({
 			playRecording,
 			resetSentenceTransient,
 			revokeAllAudioUrls,
+			scoring,
+			discardAttempts,
 		],
 	);
 }
