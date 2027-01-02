@@ -44,6 +44,7 @@ import {
 	lessonActionSchema,
 	lessonEditSchema,
 	MAX_EMAIL_ATTEMPTS,
+	milestoneTwoUnlockSchema,
 	normalizeClassLevel,
 	ORG_MERGE_UNVERIFIED_ERROR,
 	occurrenceEditSchema,
@@ -69,8 +70,16 @@ import {
 	parseStartDateStrict,
 	parseStoredSchedule,
 } from "@teacher-os/api/skeleton";
+import {
+	installmentInvoiceType,
+	splitTuitionFee,
+} from "@teacher-os/api/tuition-milestone";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
-import { canManageClassStatus, canPublishGrade } from "@teacher-os/auth/role";
+import {
+	canManageClassSessions,
+	canManageClassStatus,
+	canPublishGrade,
+} from "@teacher-os/auth/role";
 import { user as authUser } from "@teacher-os/db/schema/auth";
 import { classTable } from "@teacher-os/db/schema/class";
 import {
@@ -5871,6 +5880,45 @@ export function kernelRoutes(deps: {
 		});
 	});
 
+	/**
+	 * PUT /api/classes/:id/students/:studentId/milestone-two
+	 *
+	 * Giáo viên mở (hoặc bỏ mở) chặng 2 cho một học viên chưa đóng quá nửa học
+	 * phí. Gắn với enrollment: học viên rời lớp rồi ghi danh lại thì theo học
+	 * phí như ban đầu.
+	 */
+	kernel.put("/classes/:id/students/:studentId/milestone-two", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canManageClassSessions(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const body = await readBody(c, milestoneTwoUnlockSchema);
+		if (!body.ok) return body.response;
+		const { unlocked } = body.data;
+		const now = deps.now ? deps.now() : new Date();
+		const updated = await deps
+			.getDb()
+			.update(enrollment)
+			.set({
+				milestoneTwoUnlockedAt: unlocked ? now : null,
+				milestoneTwoUnlockedBy: unlocked ? ctx.userId : null,
+			})
+			.where(
+				and(
+					eq(enrollment.orgId, ctx.orgId),
+					eq(enrollment.classId, c.req.param("id")),
+					eq(enrollment.studentId, c.req.param("studentId")),
+					eq(enrollment.status, "active"),
+				),
+			)
+			.returning({ id: enrollment.id });
+		if (updated.length === 0) {
+			return c.json({ error: "enrollment not found" }, 404);
+		}
+		return c.json({ ok: true });
+	});
+
 	// Issue #60 — creation is non-idempotent, consistent with POST /api/syllabus-templates.
 	kernel.post("/invoices", async (c) => {
 		const ctx = c.get("kernelCtx");
@@ -5888,6 +5936,7 @@ export function kernelRoutes(deps: {
 				studentId: enrollment.studentId,
 				status: enrollment.status,
 				className: classTable.name,
+				tuitionFee: classTable.tuitionFee,
 			})
 			.from(enrollment)
 			.leftJoin(
@@ -5935,6 +5984,24 @@ export function kernelRoutes(deps: {
 		const due = parseStartDateStrict(input.due);
 		if (!due) return c.json({ error: "invalid body" }, 400);
 
+		// Số tiền của từng lần do máy chủ quyết định. Học phí vừa đổi mà form còn
+		// giữ số cũ thì từ chối, để không lập hóa đơn sai số tiền đã hiện ra.
+		if (input.installment !== undefined) {
+			const fee = enrollmentRow.tuitionFee ?? 0;
+			if (fee <= 0) {
+				return c.json(
+					{ error: "Lớp chưa đặt học phí. Hãy nhập số tiền hóa đơn." },
+					409,
+				);
+			}
+			if (splitTuitionFee(fee)[input.installment] !== input.amount) {
+				return c.json(
+					{ error: "Học phí của lớp đã thay đổi. Hãy tải lại trang." },
+					409,
+				);
+			}
+		}
+
 		const invoiceId = crypto.randomUUID();
 		const paymentCode = generatePaymentCode();
 		const payToken = generatePayToken();
@@ -5944,6 +6011,9 @@ export function kernelRoutes(deps: {
 			studentId: enrollmentRow.studentId,
 			enrollmentId: input.enrollmentId,
 			amount: input.amount,
+			...(input.installment !== undefined
+				? { type: installmentInvoiceType(input.installment) }
+				: {}),
 			due,
 			note: input.note,
 			// #320: every new invoice gets its transfer code + public pay token.

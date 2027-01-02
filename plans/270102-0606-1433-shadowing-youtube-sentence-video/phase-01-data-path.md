@@ -20,7 +20,7 @@ Mốc thời gian và mã video đi trọn đường seed → thư viện → b�
 
 ### Task 1.2 — Migration
 - Goal: hai cột nullable.
-- Target files: `packages/db/src/schema/study-pack.ts`, `packages/db/src/schema/assignment-prompt.ts`, `packages/db/src/migrations/0148_*.sql`.
+- Target files: `packages/db/src/schema/study-pack.ts`, `packages/db/src/schema/assignment-prompt.ts`, `packages/db/src/migrations/0149_*.sql`.
 - Steps: sửa schema, chạy `pnpm --filter @teacher-os/db db:generate`, chỉ có hai câu `ALTER TABLE ... ADD`.
 - Success criteria: không có bảng nào bị dựng lại.
 - Verify: file SQL mới chỉ chứa 2 `ALTER TABLE`; test kiểm kê `org-merge` exits 0.

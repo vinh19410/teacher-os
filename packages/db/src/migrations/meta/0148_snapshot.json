@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "428838c6-8109-4f35-865d-222cdf9546bb",
+  "id": "85e1eb66-d6fc-4d66-96ce-4d312c7f54c3",
   "prevId": "979cb53d-f13e-4fc1-af62-597d56de2b57",
   "tables": {
     "ai_grading_draft": {
@@ -457,13 +457,6 @@
         },
         "audio_key": {
           "name": "audio_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "youtube_video": {
-          "name": "youtube_video",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -3049,6 +3042,20 @@
         "removed_at": {
           "name": "removed_at",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "milestone_two_unlocked_at": {
+          "name": "milestone_two_unlocked_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "milestone_two_unlocked_by": {
+          "name": "milestone_two_unlocked_by",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
@@ -11652,13 +11659,6 @@
         },
         "audio_key": {
           "name": "audio_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "youtube_video": {
-          "name": "youtube_video",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

@@ -4,6 +4,7 @@ import { createClient } from "@libsql/client";
 import { expect, type Page, test } from "@playwright/test";
 import { E2E_SEPAY_WEBHOOK_SECRET } from "../src/fake-sepay";
 import {
+	chooseFreeInvoiceAmount,
 	isoInDaysFromTodayVN,
 	orgIdForTeacherEmail,
 	seedStudent,
@@ -45,6 +46,7 @@ async function createInvoiceViaModal(
 		dialog.getByRole("heading", { name: "Tạo hóa đơn" }),
 	).toBeVisible();
 
+	await chooseFreeInvoiceAmount(dialog);
 	const select = dialog.getByLabel("Học viên *");
 	const optionValue = await select
 		.locator("option", { hasText: opts.studentLabelPart })

@@ -7,6 +7,7 @@ import {
 } from "@teacher-os/api/contracts";
 import { formatSchedule } from "@teacher-os/api/format-schedule";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
+import { LockedSessionBadge } from "@/components/class/milestone-lock";
 import { TeacherAvatar } from "@/components/class/teacher-avatar";
 import { ZoomJoinButton } from "@/components/class/zoom-join-button";
 import { AssignmentLink } from "@/components/overview/assignment-link";
@@ -128,6 +129,9 @@ export function ClassCard({
 						<p className="mt-3 truncate font-mono text-foreground text-xs">
 							{nextSessionText}
 						</p>
+						{!isPaused && cls.nextSession?.locked && (
+							<LockedSessionBadge className="mt-2" />
+						)}
 
 						{!isPaused &&
 							cls.nextSession &&

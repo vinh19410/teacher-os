@@ -1,5 +1,10 @@
 import { expect, type Page, type Request, test } from "@playwright/test";
-import { isoInDaysFromTodayVN, seedStudent, signUpViaApi } from "./helpers";
+import {
+	chooseFreeInvoiceAmount,
+	isoInDaysFromTodayVN,
+	seedStudent,
+	signUpViaApi,
+} from "./helpers";
 
 /**
  * QC scenario for issue #61: the "Tạo hóa đơn" modal used to be a no-op —
@@ -95,6 +100,7 @@ async function openCreateInvoiceModal(page: Page) {
 	await expect(
 		dialog.getByRole("heading", { name: "Tạo hóa đơn" }),
 	).toBeVisible();
+	await chooseFreeInvoiceAmount(dialog);
 	return dialog;
 }
 
