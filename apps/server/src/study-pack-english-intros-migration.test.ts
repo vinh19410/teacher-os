@@ -416,6 +416,7 @@ describe("migration 0123: English-only study-pack exercise intros", () => {
 				client,
 				"0129_study_pack_exercise_groups_and_provenance.sql",
 			);
+			await applyFile(client, "0149_slippery_adam_destine.sql");
 			await seedStudyPacks(client);
 
 			for (const id of TARGET_IDS) {

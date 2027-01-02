@@ -247,6 +247,7 @@ describe("migration 0113: format 8 Foun/GT1 plain-text grammar guides", () => {
 				client,
 				"0129_study_pack_exercise_groups_and_provenance.sql",
 			);
+			await applyFile(client, "0149_slippery_adam_destine.sql");
 			await seedStudyPacks(client);
 
 			for (const id of TARGET_IDS) {
