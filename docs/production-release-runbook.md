@@ -556,11 +556,11 @@ to users; nothing opens or closes at those times.
 - If the console cannot be reached, turn it off with
   `UPDATE maintenance_setting SET enabled = 0 WHERE id = 'global';`. No deploy is
   needed; it takes effect within 5 seconds.
-- `0146` reached production before `0144` and `0145`. Migrations are matched by file
-  name, so those two still run with their own release. Every later release must keep
-  the `0146` file unchanged, or the deploy stops. That includes a code rollback: revert
-  the app code but keep the `0146` file. Rolling back while maintenance is on reopens
-  the LMS, because older code ignores the switch.
+- `0146` and `0147` reached production before `0144` and `0145`. Migrations are matched
+  by file name, so those two still run with their own release. Every later release must
+  keep the `0146` and `0147` files unchanged, or the deploy stops. That includes a code
+  rollback: revert the app code but keep both files. Rolling back while maintenance is on
+  reopens the LMS, because older code ignores the switch.
 
 **Restore (Time Travel, in-place, no clone):**
 

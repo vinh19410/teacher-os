@@ -564,14 +564,6 @@
           ],
           "isUnique": false
         },
-        "assignment_prompt_audio_key_idx": {
-          "name": "assignment_prompt_audio_key_idx",
-          "columns": [
-            "audio_key"
-          ],
-          "isUnique": false,
-          "where": "\"assignment_prompt\".\"audio_key\" IS NOT NULL"
-        },
         "assignment_prompt_org_library_ref_uq": {
           "name": "assignment_prompt_org_library_ref_uq",
           "columns": [
@@ -1199,110 +1191,6 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
-    },
-    "center": {
-      "name": "center",
-      "columns": {
-        "org_id": {
-          "name": "org_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "display_name": {
-          "name": "display_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'active'"
-        },
-        "is_default_intake": {
-          "name": "is_default_intake",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
-        "portal_enabled": {
-          "name": "portal_enabled",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
-        }
-      },
-      "indexes": {
-        "center_default_intake_uq": {
-          "name": "center_default_intake_uq",
-          "columns": [
-            "is_default_intake"
-          ],
-          "isUnique": true,
-          "where": "is_default_intake = 1"
-        }
-      },
-      "foreignKeys": {
-        "center_org_id_organization_id_fk": {
-          "name": "center_org_id_organization_id_fk",
-          "tableFrom": "center",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "org_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "center_created_by_user_id_fk": {
-          "name": "center_created_by_user_id_fk",
-          "tableFrom": "center",
-          "tableTo": "user",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "center_status_ck": {
-          "name": "center_status_ck",
-          "value": "\"center\".\"status\" IN ('active', 'inactive')"
-        }
-      }
     },
     "class": {
       "name": "class",
@@ -5848,73 +5736,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "maintenance_setting": {
-      "name": "maintenance_setting",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "enabled": {
-          "name": "enabled",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "starts_at": {
-          "name": "starts_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "ends_at": {
-          "name": "ends_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "updated_by": {
-          "name": "updated_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "maintenance_setting_updated_by_user_id_fk": {
-          "name": "maintenance_setting_updated_by_user_id_fk",
-          "tableFrom": "maintenance_setting",
-          "tableTo": "user",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "class_material": {
       "name": "class_material",
       "columns": {
@@ -6762,184 +6583,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "membership_suspension": {
-      "name": "membership_suspension",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "membership_id": {
-          "name": "membership_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "org_id": {
-          "name": "org_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "role": {
-          "name": "role",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "member_created_at": {
-          "name": "member_created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "holding_org_id": {
-          "name": "holding_org_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "reason": {
-          "name": "reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "suspended_by": {
-          "name": "suspended_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "suspended_at": {
-          "name": "suspended_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "restored_by": {
-          "name": "restored_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "restored_at": {
-          "name": "restored_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "membership_suspension_active_uq": {
-          "name": "membership_suspension_active_uq",
-          "columns": [
-            "membership_id"
-          ],
-          "isUnique": true,
-          "where": "restored_at IS NULL"
-        },
-        "membership_suspension_user_idx": {
-          "name": "membership_suspension_user_idx",
-          "columns": [
-            "user_id"
-          ],
-          "isUnique": false
-        },
-        "membership_suspension_org_idx": {
-          "name": "membership_suspension_org_idx",
-          "columns": [
-            "org_id"
-          ],
-          "isUnique": false
-        },
-        "membership_suspension_holding_uq": {
-          "name": "membership_suspension_holding_uq",
-          "columns": [
-            "holding_org_id"
-          ],
-          "isUnique": true
-        }
-      },
-      "foreignKeys": {
-        "membership_suspension_user_id_user_id_fk": {
-          "name": "membership_suspension_user_id_user_id_fk",
-          "tableFrom": "membership_suspension",
-          "tableTo": "user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "membership_suspension_org_id_organization_id_fk": {
-          "name": "membership_suspension_org_id_organization_id_fk",
-          "tableFrom": "membership_suspension",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "org_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "membership_suspension_suspended_by_user_id_fk": {
-          "name": "membership_suspension_suspended_by_user_id_fk",
-          "tableFrom": "membership_suspension",
-          "tableTo": "user",
-          "columnsFrom": [
-            "suspended_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "membership_suspension_restored_by_user_id_fk": {
-          "name": "membership_suspension_restored_by_user_id_fk",
-          "tableFrom": "membership_suspension",
-          "tableTo": "user",
-          "columnsFrom": [
-            "restored_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "message_template": {
       "name": "message_template",
       "columns": {
@@ -7716,429 +7359,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "org_merge_batch": {
-      "name": "org_merge_batch",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "source_org_id": {
-          "name": "source_org_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "target_org_id": {
-          "name": "target_org_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "teacher_user_id": {
-          "name": "teacher_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'planned'"
-        },
-        "options_json": {
-          "name": "options_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'{}'"
-        },
-        "counts_json": {
-          "name": "counts_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'{}'"
-        },
-        "check_id": {
-          "name": "check_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "checked_at": {
-          "name": "checked_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "check_json": {
-          "name": "check_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
-        },
-        "applied_at": {
-          "name": "applied_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "settle_from": {
-          "name": "settle_from",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "verified_at": {
-          "name": "verified_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "rolled_back_at": {
-          "name": "rolled_back_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "last_failure_json": {
-          "name": "last_failure_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "released_at": {
-          "name": "released_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "released_by": {
-          "name": "released_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "release_json": {
-          "name": "release_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "org_merge_batch_open_source_uq": {
-          "name": "org_merge_batch_open_source_uq",
-          "columns": [
-            "source_org_id"
-          ],
-          "isUnique": true,
-          "where": "status IN ('planned', 'applied', 'verified')"
-        },
-        "org_merge_batch_target_status_idx": {
-          "name": "org_merge_batch_target_status_idx",
-          "columns": [
-            "target_org_id",
-            "status"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "org_merge_batch_source_org_id_organization_id_fk": {
-          "name": "org_merge_batch_source_org_id_organization_id_fk",
-          "tableFrom": "org_merge_batch",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "source_org_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "org_merge_batch_target_org_id_organization_id_fk": {
-          "name": "org_merge_batch_target_org_id_organization_id_fk",
-          "tableFrom": "org_merge_batch",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "target_org_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "org_merge_batch_teacher_user_id_user_id_fk": {
-          "name": "org_merge_batch_teacher_user_id_user_id_fk",
-          "tableFrom": "org_merge_batch",
-          "tableTo": "user",
-          "columnsFrom": [
-            "teacher_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "org_merge_batch_created_by_user_id_fk": {
-          "name": "org_merge_batch_created_by_user_id_fk",
-          "tableFrom": "org_merge_batch",
-          "tableTo": "user",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "org_merge_batch_released_by_user_id_fk": {
-          "name": "org_merge_batch_released_by_user_id_fk",
-          "tableFrom": "org_merge_batch",
-          "tableTo": "user",
-          "columnsFrom": [
-            "released_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "org_merge_batch_status_ck": {
-          "name": "org_merge_batch_status_ck",
-          "value": "\"org_merge_batch\".\"status\" IN ('planned', 'applied', 'verified', 'rolled_back', 'cancelled')"
-        },
-        "org_merge_batch_distinct_orgs_ck": {
-          "name": "org_merge_batch_distinct_orgs_ck",
-          "value": "\"org_merge_batch\".\"source_org_id\" <> \"org_merge_batch\".\"target_org_id\""
-        }
-      }
-    },
-    "org_merge_ledger": {
-      "name": "org_merge_ledger",
-      "columns": {
-        "batch_id": {
-          "name": "batch_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "table_name": {
-          "name": "table_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "row_id": {
-          "name": "row_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "field": {
-          "name": "field",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "action": {
-          "name": "action",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'update'"
-        },
-        "old_value": {
-          "name": "old_value",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "new_value": {
-          "name": "new_value",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "org_merge_ledger_batch_id_org_merge_batch_id_fk": {
-          "name": "org_merge_ledger_batch_id_org_merge_batch_id_fk",
-          "tableFrom": "org_merge_ledger",
-          "tableTo": "org_merge_batch",
-          "columnsFrom": [
-            "batch_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "org_merge_ledger_pk": {
-          "columns": [
-            "batch_id",
-            "table_name",
-            "row_id",
-            "field"
-          ],
-          "name": "org_merge_ledger_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "org_merge_ledger_action_ck": {
-          "name": "org_merge_ledger_action_ck",
-          "value": "\"org_merge_ledger\".\"action\" IN ('update', 'insert')"
-        }
-      }
-    },
-    "user_write_lock": {
-      "name": "user_write_lock",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "batch_id": {
-          "name": "batch_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "locked_by": {
-          "name": "locked_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "locked_at": {
-          "name": "locked_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
-        }
-      },
-      "indexes": {
-        "user_write_lock_batch_idx": {
-          "name": "user_write_lock_batch_idx",
-          "columns": [
-            "batch_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "user_write_lock_user_id_user_id_fk": {
-          "name": "user_write_lock_user_id_user_id_fk",
-          "tableFrom": "user_write_lock",
-          "tableTo": "user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "user_write_lock_batch_id_org_merge_batch_id_fk": {
-          "name": "user_write_lock_batch_id_org_merge_batch_id_fk",
-          "tableFrom": "user_write_lock",
-          "tableTo": "org_merge_batch",
-          "columnsFrom": [
-            "batch_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "user_write_lock_locked_by_user_id_fk": {
-          "name": "user_write_lock_locked_by_user_id_fk",
-          "tableFrom": "user_write_lock",
-          "tableTo": "user",
-          "columnsFrom": [
-            "locked_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -10918,187 +10138,6 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
-    },
-    "staff_invitation": {
-      "name": "staff_invitation",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "org_id": {
-          "name": "org_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "role": {
-          "name": "role",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "token_hash": {
-          "name": "token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'pending'"
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "invited_by": {
-          "name": "invited_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "accepted_by": {
-          "name": "accepted_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "acceptance_id": {
-          "name": "acceptance_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "accepted_at": {
-          "name": "accepted_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
-        },
-        "last_sent_at": {
-          "name": "last_sent_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
-        }
-      },
-      "indexes": {
-        "staff_invitation_token_hash_uq": {
-          "name": "staff_invitation_token_hash_uq",
-          "columns": [
-            "token_hash"
-          ],
-          "isUnique": true
-        },
-        "staff_invitation_org_email_pending_uq": {
-          "name": "staff_invitation_org_email_pending_uq",
-          "columns": [
-            "org_id",
-            "email"
-          ],
-          "isUnique": true,
-          "where": "status = 'pending'"
-        },
-        "staff_invitation_email_idx": {
-          "name": "staff_invitation_email_idx",
-          "columns": [
-            "email"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "staff_invitation_org_id_center_org_id_fk": {
-          "name": "staff_invitation_org_id_center_org_id_fk",
-          "tableFrom": "staff_invitation",
-          "tableTo": "center",
-          "columnsFrom": [
-            "org_id"
-          ],
-          "columnsTo": [
-            "org_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "staff_invitation_invited_by_user_id_fk": {
-          "name": "staff_invitation_invited_by_user_id_fk",
-          "tableFrom": "staff_invitation",
-          "tableTo": "user",
-          "columnsFrom": [
-            "invited_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "staff_invitation_accepted_by_user_id_fk": {
-          "name": "staff_invitation_accepted_by_user_id_fk",
-          "tableFrom": "staff_invitation",
-          "tableTo": "user",
-          "columnsFrom": [
-            "accepted_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "staff_invitation_role_ck": {
-          "name": "staff_invitation_role_ck",
-          "value": "\"staff_invitation\".\"role\" IN ('owner', 'class_teacher')"
-        },
-        "staff_invitation_status_ck": {
-          "name": "staff_invitation_status_ck",
-          "value": "\"staff_invitation\".\"status\" IN ('pending', 'accepted', 'revoked')"
-        },
-        "staff_invitation_email_ck": {
-          "name": "staff_invitation_email_ck",
-          "value": "\"staff_invitation\".\"email\" = lower(trim(\"staff_invitation\".\"email\"))"
-        }
-      }
     },
     "student": {
       "name": "student",
@@ -14329,6 +13368,73 @@
         }
       },
       "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "maintenance_setting": {
+      "name": "maintenance_setting",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "starts_at": {
+          "name": "starts_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "ends_at": {
+          "name": "ends_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "maintenance_setting_updated_by_user_id_fk": {
+          "name": "maintenance_setting_updated_by_user_id_fk",
+          "tableFrom": "maintenance_setting",
+          "tableTo": "user",
+          "columnsFrom": [
+            "updated_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
