@@ -16,6 +16,9 @@ Quy ước khi cập nhật:
 ### Added
 - **Gộp các bài Reading cùng bài đọc thành một bài (`apps/web`):** ở ngân hàng bài tập, chọn một bài Reading rồi bấm «Gộp bài». Hệ thống tìm các bài dùng cùng bài đọc; giáo viên chọn bài, sắp thứ tự nhóm câu, đặt tên, xem trước rồi tạo một bản nháp mới có một bài đọc và nhiều nhóm câu hỏi. Mỗi nhóm giữ hướng dẫn và đáp án riêng, số câu đánh nối tiếp. Bài gốc và bài đã giao không đổi. Hai bài có hai ngân hàng lựa chọn khác nhau thì chưa gộp được và màn hình nói rõ lý do. (#1446)
 
+### Changed
+- **Nhắc học phí lần 2 đúng lúc (`apps/student`):** ở «Hành trình học», dòng «Hoàn thành học phí lần 2 để mở khóa» chỉ hiện sau khi buổi ngay trước buổi giữa kỳ kết thúc, không còn hiện từ đầu khóa. Các buổi sau giữa kỳ vẫn có ổ khóa như trước. (#1487)
+
 ### Fixed
 - **Soạn bài Reading có nhiều dạng câu hỏi (`apps/web`, `apps/admin`, `apps/student`):** câu Summary nằm cùng bài với Matching Headings nhập đáp án bằng chữ như bình thường, trước đây ô đáp án chỉ cho chọn chữ cái. Xóa một lựa chọn không còn xóa đáp án của câu trắc nghiệm. Khi số câu không còn khớp các dòng «Questions X–Y» trong hướng dẫn, trang soạn báo ngay. Danh sách tiêu đề ở đúng nhóm của nó khi câu Summary dùng câu lệnh chuẩn tiếng Việt. (#1446)
 - **Học viên vào lớp sau khi một buổi đã dời nhận đúng ngày mới (`apps/server`):** ở lớp xếp lịch tự động, học viên mới giờ theo đúng các ngày lớp đang học. Trước đây họ nhận buổi đó ở ngày cũ, lớp dư một ngày, số thứ tự các buổi sau bị lệch và buổi thi có thể mất nhãn. Cách tìm các lớp đã bị dư ngày nằm trong `docs/production-release-runbook.md`. (#1423)
