@@ -103,5 +103,3 @@ Kiểm trong trình duyệt thật, dưới đúng chuỗi CSP của `/student`:
 - Firefox desktop từ bản 160 có `SpeechRecognition` chạy trên máy (ghi chú phát hành trên MDN). `start()` không tự tải gói ngôn ngữ, chỉ `install()` mới tải. Đo trên 162.0.2 khi chưa có gói: `start()` không phát sự kiện nào, chỉ có `end` sau `stop()`. Vì vậy không được suy ra «Firefox không có API».
 - Firefox chính thức 162, máy đang quá tải khoảng 2,5 lần: `tiny.en` 4,2–6,1 giây, `base.en` 9,2–13,2 giây cho câu 3 giây. Trên máy rảnh ước còn khoảng một nửa, nên giữ `base.en` cho máy tính.
 - Bản Firefox đi kèm Playwright không có trình biên dịch WASM tối ưu nên mất 43–51 giây cho cùng câu đó. Bằng chứng AC4 phải lấy từ Firefox chính thức.
-
-<!-- agentkit:progress:start -->
