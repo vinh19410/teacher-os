@@ -1,5 +1,10 @@
 import { expect, type Page, test } from "@playwright/test";
-import { isoInDaysFromTodayVN, seedStudent, signUpViaApi } from "./helpers";
+import {
+	chooseFreeInvoiceAmount,
+	isoInDaysFromTodayVN,
+	seedStudent,
+	signUpViaApi,
+} from "./helpers";
 
 /**
  * Issues #216 + #322 + #340 — class-detail roster "Học phí" cell follows the
@@ -86,6 +91,7 @@ async function createInvoice(
 	await expect(
 		dialog.getByRole("heading", { name: "Tạo hóa đơn" }),
 	).toBeVisible();
+	await chooseFreeInvoiceAmount(dialog);
 	await expect(dialog.getByLabel("Học viên *")).toContainText(STUDENT_NAME);
 	await dialog.getByLabel("Số tiền (VND) *").fill(amount);
 	await dialog.getByLabel("Ngày đến hạn *").fill(due);

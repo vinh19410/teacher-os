@@ -1,6 +1,7 @@
 import { createClient } from "@libsql/client";
 import { expect, type Page, test } from "@playwright/test";
 import {
+	chooseFreeInvoiceAmount,
 	isoInDaysFromTodayVN,
 	openAssignedWork,
 	orgIdForTeacherEmail,
@@ -193,6 +194,7 @@ async function createInvoiceForStudent1(page: Page) {
 	await expect(
 		dialog.getByRole("heading", { name: "Tạo hóa đơn" }),
 	).toBeVisible();
+	await chooseFreeInvoiceAmount(dialog);
 	await dialog
 		.getByLabel("Học viên *")
 		.selectOption({ label: `${STUDENT_1} · ${CLASS_NAME}` });

@@ -1032,6 +1032,31 @@ GROUP BY class_id, test_delivery_key, test_title;
 More than one value in `deadlines` after rolling forward means a part was changed on the
 older build; set the deadline again from the class page, which applies to every part.
 
+**Second-stage tuition lock (#1442, migration `0148`).** From this build on, a student who
+has paid half the class fee or less cannot open the sessions after the midterm. It applies
+to current students at once, and money that was collected but never recorded counts as
+unpaid. Before the release, list who will be locked and ask the teacher to record missing
+payments or open the stage by hand afterwards:
+
+```sql
+SELECT e.class_id, e.student_id, c.tuition_fee,
+       COALESCE((SELECT SUM(CASE WHEN i.status = 'paid' THEN i.amount
+                                 ELSE MIN(i.paid_amount, i.amount) END)
+                 FROM invoice i JOIN enrollment p
+                   ON p.id = i.enrollment_id AND p.org_id = i.org_id
+                 WHERE p.class_id = e.class_id AND p.student_id = e.student_id
+                   AND p.org_id = e.org_id), 0) AS paid
+FROM enrollment e JOIN class c ON c.id = e.class_id
+WHERE e.status = 'active' AND c.tuition_fee > 0
+GROUP BY e.id HAVING paid * 2 <= c.tuition_fee;
+```
+
+Only classes whose curriculum has a midterm session are affected. The migration adds two
+nullable columns, so an older build runs on the migrated database; every session is open
+again there, and the stages teachers opened by hand are kept for when the newer build returns.
+When reverting the code, keep migration `0148`, its snapshot, its journal entry and the two
+schema columns, as "Rollback code" above explains.
+
 **Classes left with an extra date (#1423).** In an automatically scheduled class, a
 student who joined after a session was moved used to get that session on its old date.
 The class then has one date too many, later sessions are numbered one too high, and a

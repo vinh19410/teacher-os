@@ -1,6 +1,7 @@
 import { createClient } from "@libsql/client";
 import { expect, type Page, test } from "@playwright/test";
 import {
+	chooseFreeInvoiceAmount,
 	isoInDaysFromTodayVN,
 	orgIdForTeacherEmail,
 	seedStudent,
@@ -126,6 +127,7 @@ test("thu tiền", async ({ page }) => {
 	await page.goto("/teacher/debts");
 	await page.getByTestId("create-invoice").click();
 	const invoice = page.getByRole("dialog");
+	await chooseFreeInvoiceAmount(invoice);
 	const select = invoice.getByLabel("Học viên *");
 	await select.selectOption(
 		(await select

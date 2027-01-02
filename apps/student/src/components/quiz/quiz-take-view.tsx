@@ -12,6 +12,7 @@ import {
 	isShadowingQuiz,
 	parseShadowingProgress,
 } from "@teacher-os/api/lib/shadowing";
+import { MILESTONE_LOCKED_CODE } from "@teacher-os/api/tuition-milestone";
 import {
 	BackButtonIcon,
 	backButtonVariants,
@@ -25,6 +26,7 @@ import {
 import { useQuizTakeModel } from "@teacher-os/ui/lib/quiz-take-model";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { MilestoneLockedNotice } from "@/components/class/milestone-lock";
 import Loader from "@/components/loader";
 import { PracticeIntroScreen } from "@/components/quiz/practice-intro-screen";
 import {
@@ -172,6 +174,20 @@ export function QuizTakeError({ error }: { error: unknown }) {
 	}
 	const notFound = isHttpError(error) && error.status === 404;
 	const code = isHttpError(error) ? error.code : undefined;
+	if (code === MILESTONE_LOCKED_CODE) {
+		return (
+			<div className="flex min-h-svh flex-col items-center justify-center gap-4 bg-background p-6">
+				<h1 className="text-center font-extrabold text-3xl tracking-[-0.045em]">
+					Bài tập đang khóa
+				</h1>
+				<MilestoneLockedNotice className="w-full max-w-lg" />
+				<a href="/student" className={backButtonVariants()}>
+					<BackButtonIcon />
+					Về trang chủ
+				</a>
+			</div>
+		);
+	}
 	return (
 		<div className="flex min-h-svh flex-col items-center justify-center gap-3 bg-background p-6 text-center">
 			<p className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.2em]">

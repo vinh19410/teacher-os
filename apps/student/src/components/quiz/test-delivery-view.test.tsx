@@ -129,6 +129,26 @@ describe("TestDeliveryView", () => {
 		expect(screen.getByText(/Bạn đã nộp tất cả các phần/)).toBeTruthy();
 		expect(screen.queryByRole("link", { name: /^Làm bài/ })).toBeNull();
 	});
+
+	it("does not call a half-locked test finished", () => {
+		const testDelivery = {
+			key: "key-1",
+			title: "Đề giữa khóa",
+			position: 0,
+			lockedParts: 3,
+		};
+		render(
+			<TestDeliveryView
+				delivery={delivery([part(0, { ...SUBMITTED, testDelivery })])}
+				todayISO={TODAY}
+				nowMs={NOW_MS}
+			/>,
+		);
+		expect(screen.getByText(/Đã nộp 1\/4 phần/)).toBeTruthy();
+		expect(screen.getByText(/Còn 3 phần đang khóa/)).toBeTruthy();
+		expect(screen.getByTestId("milestone-locked-notice")).toBeTruthy();
+		expect(screen.queryByText(/đã nộp tất cả/)).toBeNull();
+	});
 });
 
 describe("TestNextStep", () => {
