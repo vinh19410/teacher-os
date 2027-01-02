@@ -534,6 +534,41 @@ describe("sessions after the midterm", () => {
 		expect(quiz.status).toBe(200);
 	});
 
+	test("work started before the lock can still be saved and handed in", async () => {
+		const h = await createHarness();
+		await h.db.update(schema.assignmentPrompt).set({
+			skill: "listening",
+			task: "task2",
+			part: "s1",
+			type: "mcq1",
+			questions: JSON.stringify([
+				{
+					stem: "Where is the station?",
+					opts: ["Left", "Right", "Ahead"],
+					answer: "B",
+					alts: "",
+					type: "mcq1",
+					pin: null,
+				},
+			]),
+		});
+		await h.unlock(true);
+		const quiz = "/api/student/assignments/as-after/quiz";
+		const started = await h.send("s-1", `${quiz}/start`, "POST", {});
+		const { attemptId } = (await started.json()) as { attemptId: string };
+		await h.unlock(false);
+		await expectLocked(await h.send("s-1", quiz));
+		const attempt = `/api/student/attempts/${attemptId}`;
+		const saved = await h.send("s-1", `${attempt}/answer`, "PATCH", {
+			q: 0,
+			value: "A",
+		});
+		expect(saved.status).toBe(200);
+		const handedIn = await h.send("s-1", `${attempt}/submit`, "POST", {});
+		expect(handedIn.status).toBe(200);
+		expect((await h.send("s-1", quiz)).status).toBe(200);
+	});
+
 	test("someone outside the class still gets a 404, not the lock", async () => {
 		const h = await createHarness();
 		await h.db

@@ -324,8 +324,11 @@ async function buildOpenedEvents(
 					classId: first.classId,
 					date: dateById.get(target.assignmentId) ?? null,
 				}));
-			} catch {
+			} catch (error) {
 				// Đề đã mở và chỉ báo một lần: không tra được khóa thì vẫn báo.
+				console.error("[exam-release] lock lookup failed:", {
+					error: error instanceof Error ? error.name : "unknown",
+				});
 				return true;
 			}
 		}),
