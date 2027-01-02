@@ -115,6 +115,7 @@ export function createWhisperRecognizer(options: {
 			const settle = () => {
 				clearTimeout(silenceTimer);
 				signal.removeEventListener("abort", onAbort);
+				document.removeEventListener("visibilitychange", watch);
 				active.onmessage = null;
 				active.onerror = null;
 				setRunning(false);
@@ -122,6 +123,7 @@ export function createWhisperRecognizer(options: {
 			const fail = (code: "download" | "device", message: string) => {
 				settle();
 				stopWorker();
+				console.warn(`[speech] ${stage ?? "start"}: ${code}, ${message}`);
 				// Chưa nghe tới bản ghi mà đã hỏng thì có thể chỉ là tệp chương trình tải
 				// lỗi: cho thử lại một lần trước khi kết luận máy không chạy được.
 				if (code === "device" && stage !== "transcribe") loadFailures += 1;
@@ -141,13 +143,16 @@ export function createWhisperRecognizer(options: {
 			};
 			const watch = () => {
 				clearTimeout(silenceTimer);
-				silenceTimer = setTimeout(
-					() => fail(stage === "download" ? "download" : "device", "timed out"),
-					WORKER_SILENCE_MS,
-				);
+				silenceTimer = setTimeout(() => {
+					// Khóa màn hình hay sang ứng dụng khác thì worker có thể bị ngưng theo:
+					// đếm lại từ lúc học viên quay về.
+					if (document.hidden) return;
+					fail(stage === "download" ? "download" : "device", "timed out");
+				}, WORKER_SILENCE_MS);
 			};
 
 			signal.addEventListener("abort", onAbort);
+			document.addEventListener("visibilitychange", watch);
 			active.onerror = (event) => fail("device", event.message);
 			active.onmessage = ({ data }: MessageEvent<WhisperReply>) => {
 				watch();
@@ -208,8 +213,9 @@ export function createWhisperRecognizer(options: {
 			let samples: Float32Array;
 			try {
 				samples = await decodeClip(clip);
-			} catch {
+			} catch (error) {
 				// Bản ghi rỗng hoặc quá ngắn: mời nói lại.
+				console.warn("[speech] clip could not be decoded", error);
 				return "";
 			}
 			if (runOptions.signal.aborted) {

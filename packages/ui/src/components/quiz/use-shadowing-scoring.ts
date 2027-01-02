@@ -23,6 +23,8 @@ const IPA_WAIT_MS = 8_000;
 export interface ShadowingNotice {
 	message: string;
 	openTyped?: boolean;
+	/** Nói về một câu khác câu đang mở, và đã ghi rõ số câu. */
+	elsewhere?: boolean;
 }
 
 export interface ShadowingAttemptTarget {
@@ -149,6 +151,7 @@ export function useShadowingScoring({
 			}
 			latestRef.current.onNotice({
 				message: `Câu ${target.sentenceIndex + 1} chưa có điểm. Hãy mở lại câu đó để ghi lại hoặc tự đánh giá.`,
+				elsewhere: true,
 			});
 		},
 		[viewSeqRef],

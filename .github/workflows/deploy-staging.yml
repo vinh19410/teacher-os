@@ -560,6 +560,8 @@ jobs:
       - name: Sync speech models to R2
         if: ${{ !inputs.dry_run }}
         timeout-minutes: 10
+        # Quá giờ cũng không được làm đỏ bản deploy đã chạy.
+        continue-on-error: true
         working-directory: packages/db
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

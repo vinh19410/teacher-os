@@ -118,8 +118,10 @@ function fakeRecognizer(over: Partial<ShadowingRecognizer> = {}) {
 function Lesson({
 	recognizer,
 	initial = {},
+	video = false,
 }: {
 	recognizer?: ShadowingRecognizer;
+	video?: boolean;
 	initial?: Record<number, ShadowingSentenceProgress>;
 }) {
 	const [progress, setProgress] =
@@ -128,7 +130,16 @@ function Lesson({
 		<ShadowingLessonWorkspace
 			mode="take"
 			title="Lesson"
-			sentences={SENTENCES}
+			sentences={
+				video
+					? SENTENCES.map((item, index) => ({
+							...item,
+							startMs: index * 2_000,
+							endMs: (index + 1) * 2_000,
+						}))
+					: SENTENCES
+			}
+			youtubeId={video ? "t6-fT0hjTvc" : null}
 			progressByIndex={progress}
 			recognizer={recognizer}
 			onScoringChange={onScoringChange}
@@ -223,6 +234,19 @@ describe("phonetic scoring in the lesson", () => {
 			screen.getAllByText("think", { selector: "p span" })[0]?.className,
 		).toContain("bg-verdict-wrong-soft");
 		expect(screen.queryByText("Gần đúng (nửa điểm)")).toBeNull();
+	});
+
+	it("explains a similar word of a reopened result even with IPA switched off", async () => {
+		window.localStorage.setItem("shadowing-ipa-sentence", "0");
+		const saved = parseShadowingProgress(
+			'{"v":1,"k":2,"s":"pass","b":83,"n":1,"l":{"m":"speech","p":true,"sc":83,"t":"I sink so","w":"csc"}}',
+		);
+		if (!saved) throw new Error("unreadable progress");
+		render(<Lesson initial={{ 0: saved }} />);
+		await settle();
+		expect(
+			document.querySelector("[data-slot='similar-word']")?.textContent,
+		).toContain("lệch phụ âm");
 	});
 
 	it("still scores by spelling when the IPA cannot be loaded", async () => {
@@ -407,6 +431,39 @@ describe("recognition on the device", () => {
 			await vi.advanceTimersByTimeAsync(1_600);
 		});
 		expect(onCommit).toHaveBeenCalledTimes(1);
+	});
+
+	it("names the sentence being scored while watching, and lets it be cancelled", async () => {
+		const transcribe = vi.fn(() => new Promise<string>(() => {}));
+		render(<Lesson video recognizer={fakeRecognizer({ transcribe })} />);
+		await startRecording();
+		await stopRecording();
+		fireEvent.click(screen.getByRole("tab", { name: "Xem" }));
+		await settle();
+		expect(
+			screen.getByTestId("shadowing-scoring-status").textContent,
+		).toContain("Câu 1: ");
+		await click("Hủy");
+		expect(onScoringChange).toHaveBeenLastCalledWith(false);
+		expect(onCommit).not.toHaveBeenCalled();
+	});
+
+	it("still says which sentence has no score after watching", async () => {
+		const heard = deferred<string>();
+		render(
+			<Lesson
+				video
+				recognizer={fakeRecognizer({ transcribe: () => heard.promise })}
+			/>,
+		);
+		await startRecording();
+		await stopRecording();
+		fireEvent.click(screen.getByRole("tab", { name: "Xem" }));
+		await act(async () => heard.resolve(""));
+		expect(screen.getByText(/^Câu 1 chưa có điểm/)).toBeTruthy();
+		fireEvent.click(screen.getByRole("tab", { name: "Luyện từng câu" }));
+		await settle();
+		expect(screen.getByText(/^Câu 1 chưa có điểm/)).toBeTruthy();
 	});
 
 	it("keeps the cancel button within reach on the summary tab", async () => {

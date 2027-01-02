@@ -380,6 +380,8 @@ export function scoreShadowingPhonetic(
 	const ownerByWord: number[] = [];
 	const displayWords: ShadowingWordToken[] = [];
 	for (const token of tokens) {
+		// Nơi tô màu cũng bỏ các token này, nên hai bên phải đếm từ như nhau.
+		if (token.isPunctuationOnly) continue;
 		const words = readWords(
 			normalizeShadowingText(fold(token.raw)),
 			token.raw,

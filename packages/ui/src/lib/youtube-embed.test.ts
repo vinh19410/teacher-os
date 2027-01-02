@@ -234,6 +234,113 @@ describe("youtube embed controller", () => {
 		expectStopNear(player.stoppedAt[0], 4_000);
 	});
 
+	test("plays on past every sentence once started from a position, at the player's own speed", async () => {
+		player.rate = 1.5;
+		embed.playFrom(20_000);
+		expect(phase()).toBe("waiting");
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(phase()).toBe("playing");
+		expect(player.stoppedAt).toHaveLength(0);
+		expect(player.rate).toBe(1.5);
+		expect(Math.abs((embed.currentMs() ?? 0) - player.positionMs)).toBeLessThan(
+			50,
+		);
+		player.setState(2);
+		expect(phase()).toBe("idle");
+	});
+
+	test("sends the chosen speed again once YouTube is ready, even if the video is already running", () => {
+		embed.destroy();
+		const sent: { func?: string; args?: unknown[] }[] = [];
+		const frameWindow = {
+			postMessage: (raw: string) => sent.push(JSON.parse(raw)),
+		};
+		embed = createYoutubeEmbed({
+			frame: { contentWindow: frameWindow } as unknown as HTMLIFrameElement,
+			onStatus: () => {},
+		});
+		const say = (event: string, info?: unknown) =>
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					origin: YOUTUBE_EMBED_ORIGIN,
+					source: frameWindow as unknown as Window,
+					data: JSON.stringify({ event, info }),
+				}),
+			);
+		embed.setRate(1.5);
+		embed.playSegment({ startMs: 1_000, endMs: 2_000, rate: 1.5 });
+		say("initialDelivery", { playerState: 1, currentTime: 0 });
+		sent.length = 0;
+		say("onReady");
+		expect(
+			sent.filter(({ func }) => func === "setPlaybackRate").at(-1)?.args,
+		).toEqual([1.5]);
+	});
+
+	test("reports a stall in the middle of continuous play, and recovers from it", async () => {
+		embed.playFrom(5_000);
+		await vi.advanceTimersByTimeAsync(3_000);
+		player.setState(3);
+		await vi.advanceTimersByTimeAsync(4_000);
+		expect(statuses.at(-1)).toEqual({ phase: "waiting", slow: true });
+		player.setState(1);
+		expect(statuses.at(-1)).toEqual({ phase: "playing", slow: false });
+		// A pause while loading must not count as a failure later
+		player.setState(3);
+		player.setState(2);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(phase()).toBe("idle");
+		embed.resume();
+		await vi.advanceTimersByTimeAsync(1_000);
+		player.setState(3);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(phase()).toBe("failed");
+	});
+
+	test("resumes where it was paused, even right after the pause", async () => {
+		embed.playFrom(5_000);
+		await vi.advanceTimersByTimeAsync(2_000);
+		embed.stop();
+		const paused = player.positionMs;
+		await vi.advanceTimersByTimeAsync(150);
+		embed.resume();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(player.state).toBe(1);
+		expect(phase()).toBe("playing");
+		expect(player.positionMs - paused).toBeGreaterThan(700);
+		expect(player.positionMs - paused).toBeLessThan(1_000);
+	});
+
+	test("starts over when resumed after the end", async () => {
+		embed.playFrom(60_000);
+		await vi.advanceTimersByTimeAsync(1_000);
+		player.setState(0);
+		expect(phase()).toBe("idle");
+		embed.resume();
+		await vi.advanceTimersByTimeAsync(600);
+		expect(phase()).toBe("playing");
+		expect(player.positionMs).toBeLessThan(1_000);
+	});
+
+	test("keeps a start asked for before YouTube answers, and reports a blocked one", async () => {
+		embed.destroy();
+		player = new FakePlayer();
+		player.autoplayAllowed = false;
+		embed = createYoutubeEmbed({
+			frame: frameOf(player),
+			onStatus: (status) => statuses.push(status),
+		});
+		embed.playFrom(3_000);
+		embed.connect();
+		await vi.advanceTimersByTimeAsync(10);
+		expect(phase()).toBe("blocked");
+		// Chạm vào video bị chặn vẫn phát từ đúng chỗ đã chọn.
+		player.nativePlay();
+		await vi.advanceTimersByTimeAsync(600);
+		expect(phase()).toBe("playing");
+		expect(player.positionMs).toBeGreaterThanOrEqual(3_000);
+	});
+
 	describe("running on into the next sentence", () => {
 		type Item = [startMs: number, endMs: number];
 		/** Chuỗi câu phát liền; `asked` ghi lại mỗi lần trình phát hỏi câu kế. */

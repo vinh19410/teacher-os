@@ -20,6 +20,38 @@ const scope = self as unknown as {
 	postMessage: (reply: WhisperReply) => void;
 };
 
+const SLOW_RUNTIME_MS = 500;
+
+/**
+ * Tải phần chạy WebAssembly. Mạng chậm thì báo đang tải và báo tiếp mỗi khi có
+ * thêm dữ liệu, để bên chờ không tưởng máy bị treo.
+ */
+async function fetchRuntime(): Promise<ArrayBuffer> {
+	const report = () =>
+		scope.postMessage({ type: "download", loaded: 0, total: 0 });
+	const timer = setTimeout(report, SLOW_RUNTIME_MS);
+	try {
+		const response = await fetch(ortWasmUrl);
+		if (!response.ok) throw new Error(`runtime HTTP ${response.status}`);
+		if (!response.body) return await response.arrayBuffer();
+		const reader = response.body.getReader();
+		const chunks: Uint8Array<ArrayBuffer>[] = [];
+		let reportedAt = performance.now();
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			chunks.push(value);
+			if (performance.now() - reportedAt > 1_000) {
+				reportedAt = performance.now();
+				report();
+			}
+		}
+		return await new Blob(chunks).arrayBuffer();
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 let recognizer: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
 
 async function load(
@@ -48,10 +80,9 @@ async function load(
 	};
 	// Tự tải để lỗi mạng ở đây được báo là lỗi tải, không phải máy không chạy được.
 	onDownload(true);
-	const runtime = await fetch(ortWasmUrl);
-	if (!runtime.ok) throw new Error(`runtime HTTP ${runtime.status}`);
-	const wasmBinary = await runtime.arrayBuffer();
+	const wasmBinary = await fetchRuntime();
 	onDownload(false);
+	scope.postMessage({ type: "prepare" });
 	const wasm = env.backends.onnx.wasm;
 	if (!wasm) throw new Error("WebAssembly backend is missing");
 	wasm.numThreads = 1;

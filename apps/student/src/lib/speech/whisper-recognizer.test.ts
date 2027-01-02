@@ -204,6 +204,24 @@ describe("whisper recognizer", () => {
 		expect(run.worker.terminate).toHaveBeenCalled();
 	});
 
+	it("waits for a phone that was locked while recognising", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+		const show = (visible: boolean) => {
+			hidden.mockReturnValue(!visible);
+			document.dispatchEvent(new Event("visibilitychange"));
+		};
+		const run = await startRun();
+		run.worker.reply({ type: "transcribe" });
+		show(false);
+		await vi.advanceTimersByTimeAsync(120_000);
+		show(true);
+		await vi.advanceTimersByTimeAsync(30_000);
+		run.worker.reply({ type: "result", text: "I think so" });
+		await expect(run.result).resolves.toBe("I think so");
+		hidden.mockRestore();
+	});
+
 	it("does not retry after the page was killed mid-recognition, even after a reload", async () => {
 		sessionStorage.setItem("shadowing-recognizer-running", "1");
 		expect(await create().check()).toBe("unavailable");

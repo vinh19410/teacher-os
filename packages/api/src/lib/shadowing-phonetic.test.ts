@@ -259,4 +259,22 @@ describe("readShadowingVerdicts", () => {
 		expect(view?.byIndex.get(1)).toBe("missing");
 		expect(view?.details).toEqual([]);
 	});
+
+	it("colours the right words when the sentence has a lone accented letter", () => {
+		const sentence = "We ate à la carte";
+		const { score, verdicts } = scoreShadowingPhonetic(
+			sentence,
+			"we ate la car",
+			null,
+		);
+		const progress = commitShadowingAttempt(null, {
+			mode: "speech",
+			text: "we ate la car",
+			score,
+			verdicts,
+		});
+		const view = readShadowingVerdicts(sentence, progress, null);
+		expect(verdicts).toHaveLength(4);
+		expect(view?.byIndex.get(3)).toBe("correct");
+	});
 });

@@ -103,3 +103,22 @@ Kiểm trong trình duyệt thật, dưới đúng chuỗi CSP của `/student`:
 - Firefox desktop từ bản 160 có `SpeechRecognition` chạy trên máy (ghi chú phát hành trên MDN). `start()` không tự tải gói ngôn ngữ, chỉ `install()` mới tải. Đo trên 162.0.2 khi chưa có gói: `start()` không phát sự kiện nào, chỉ có `end` sau `stop()`. Vì vậy không được suy ra «Firefox không có API».
 - Firefox chính thức 162, máy đang quá tải khoảng 2,5 lần: `tiny.en` 4,2–6,1 giây, `base.en` 9,2–13,2 giây cho câu 3 giây. Trên máy rảnh ước còn khoảng một nửa, nên giữ `base.en` cho máy tính.
 - Bản Firefox đi kèm Playwright không có trình biên dịch WASM tối ưu nên mất 43–51 giây cho cùng câu đó. Bằng chứng AC4 phải lấy từ Firefox chính thức.
+
+## Progress snapshot (AgentKit)
+
+Written by an AgentKit hook; edits inside this block are replaced.
+Updated: 2027-01-02T19:02:37.836Z (Stop)
+Branch: vinh19410/feat-shadowing-cham-phat-am-theo-phien-am-voi-mu at e67ec855
+
+Plan phases (from the plan checkboxes): 0 of 5 complete
+- phase-01-scoring-core.md: pending
+- phase-02-display.md: pending
+- phase-03-speech-fallback.md: pending
+- phase-04-proof-and-ship.md: pending
+- plan.md: in progress (6/7)
+
+Open steps in plan.md:
+- open: AC7: Đã thử bằng giọng người thật trên Chrome, Safari iOS và Firefox; thêm một trình duyệt iOS không phải Safari vì đó mới là nơi nhánh Whisper chạy trên iPh...
+
+Uncommitted files: 1
+- docs/production-release-runbook.md
