@@ -1,7 +1,8 @@
 ---
 title: "Chỉ nhắc học phí lần 2 khi sắp tới buổi giữa kỳ"
 description: "Ở «Hành trình học», cảnh báo «Hoàn thành học phí lần 2 để mở khóa» chỉ hiện sau khi buổi ngay trước buổi giữa kỳ kết thúc."
-status: in-progress
+status: completed
+issue: 1487
 priority: P2
 effort: "2h"
 branch: vinh19410/midterm-warning-timing
@@ -46,7 +47,7 @@ ngay từ đầu khóa, nên cảnh báo có mặt từ buổi 1.
 
 | # | Phase | Status |
 |---|-------|--------|
-| 1 | [Thời điểm hiện cảnh báo](./phase-01-notice-timing.md) | Pending |
+| 1 | [Thời điểm hiện cảnh báo](./phase-01-notice-timing.md) | Done |
 
 ## Success Criteria
 
