@@ -61,7 +61,7 @@ Repo /root/projects/teacher-os @ develop (d6c0f6b5). Mọi dòng cite đã đố
 | Confirm đổi dạng đề: `"Đổi dạng đề sẽ xóa câu hỏi, đáp án và câu lệnh đã soạn của dạng hiện tại. Tiếp tục?"` | `test-builder-shell.tsx:429-434` |
 | Time limit: `"Nhập thời gian theo dạng MM:SS hoặc HH:MM:SS."` | `test-header-form.tsx:89-97` |
 | Field errors: `"Tiêu đề 1–200 ký tự."` … | `test-header-form.tsx:66-73` |
-| Preview rỗng: `"Chưa có bộ đề nào để xem trước."` | `preview.tsx:98-105` |
+| Preview rỗng: thông báo nổi `"Chưa có part nào để xem trước…"` | `test-builder-shell.tsx` (`handlePreview`) |
 | 404 edit: `"Không tìm thấy bộ đề."` | `$id.tsx:9-11` |
 
 ## §4 Rules + hằng số
@@ -78,9 +78,7 @@ Repo /root/projects/teacher-os @ develop (d6c0f6b5). Mọi dòng cite đã đố
 | Diff status | match / mismatch / missing / extra | `test-answer-key.ts:59,206-231` |
 | Match predicate | text: trim + alts chuẩn hóa `" / "`; choice: canonical 2 chiều | `test-answer-key.ts:80-97,236-249` |
 | Draft store key / version / TTL / cap | `teacher-os:test-draft:new` / 2 / 7 ngày / 512KB | `apps/web/src/lib/assignment-test-draft-store.ts:15-23` |
-| Preview handoff key / version / cap | `teacher-os:test-preview-draft` / 1 / 1MB (ref fallback) | `apps/web/src/lib/assignment-test-preview-draft.ts:13-16` |
 | Autosave debounce | 1000ms, chỉ khi có nội dung | `test-builder-shell.tsx:256-277`; `testDraftHasContent` `assignment-test-draft-store.ts:212-226` |
-| Preview heading reading | `READING ${label.toUpperCase()}` | `test-preview-paper.tsx:37-43` |
 | Position slot | `preset.slots.findIndex(slot.part === item.part)` | `tests.ts:292-296` |
 | FK: test cascade, prompt RESTRICT, attempt SET NULL | | `assignment-test.ts:57-66`; `quiz-attempt.ts:57-59` |
 | CHECK attempt | `mode <> 'assignment' OR assignment_id IS NOT NULL` (không CHECK đảo vì chặn SET NULL) | `quiz-attempt.ts:99-106` |
@@ -91,7 +89,7 @@ Repo /root/projects/teacher-os @ develop (d6c0f6b5). Mọi dòng cite đã đố
 - `assignment_test_part`: cột + unique: `assignment-test.ts:53-78`; snapshot group: `snapshot.ts:571-587`; contract row: `contracts.ts:1869-1876`.
 - `assignment_prompt`: ngân hàng nguồn — create `routes/assignments/index.ts:113-153`; content-lock khi test có attempt `index.ts:428-463` (join `assignment_test_part`); hybrid lock `index.ts:297-374`.
 - `quiz_attempt`: FK test + CHECK `packages/db/src/schema/quiz-attempt.ts:57-59,99-106`; attempt khóa parts `tests.ts:264-281`.
-- Web state (không DB): `KernelAssignmentTestRow` map defensive `repos/assignment-tests.ts:21-41`; draft/handoff shapes `assignment-test-draft-store.ts:25-38`, `assignment-test-preview-draft.ts:18-70`.
+- Web state (không DB): `KernelAssignmentTestRow` map defensive `repos/assignment-tests.ts:21-41`; draft shape `assignment-test-draft-store.ts:25-38`.
 
 ## §6 Cross-repo hops
 

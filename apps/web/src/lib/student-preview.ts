@@ -1,5 +1,6 @@
 import {
 	type AssignmentQuestion,
+	isAssignmentImageUrl,
 	type StudentQuizGroup,
 	type StudyPackItemDetailView,
 	sanitizeStudentDisplayTitle,
@@ -9,6 +10,7 @@ import {
 	buildStudentQuizContent,
 	type StudentQuizContentInput,
 } from "@teacher-os/api/lib/student-quiz-content";
+import { isLibraryImageBasedType } from "@teacher-os/api/library-contracts";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import type { QuizTakeDetail } from "@teacher-os/ui/lib/quiz-take-model";
 import {
@@ -18,6 +20,10 @@ import {
 import type { PreviewDraft } from "@/lib/assignment-preview-draft";
 import { isValidPin } from "@/lib/image-pin";
 import type { AssignmentPrompt } from "@/lib/mock-data";
+import {
+	assignmentPromptAudioUrl,
+	assignmentTempAudioUrl,
+} from "@/lib/repos/assignment-audio";
 
 /** Một đề đã dựng đúng như payload học viên nhận, kèm phần chỉ dùng sau khi nộp thử. */
 export interface StudentPreview {
@@ -88,6 +94,41 @@ function buildStudentPreview({
 		note: content.note,
 		transcript,
 	};
+}
+
+/**
+ * Đề reading thông thường giữ nguyên ảnh minh hoạ hợp lệ (`https://`,
+ * `/public/library-images/...`, `/study-pack-images/...`); URL `https://` còn
+ * sót khi giáo viên chuyển từ dạng `diagram`/`map` sang non-reading/non-image
+ * phải bị lọc bỏ ở preview draft (#269).
+ */
+export function sanitizeComposerDraftImageUrl(
+	draft: PreviewDraft,
+): PreviewDraft {
+	const raw = draft.imageUrl?.trim() ?? "";
+	if (!raw) return draft;
+	const skillId = draft.skill ?? "writing";
+	const typeId = draft.type ?? draft.genre ?? "discuss";
+	const hasImageBasedType =
+		isLibraryImageBasedType(skillId, typeId) ||
+		(draft.items ?? []).some(
+			(item) =>
+				Boolean(item.type) && isLibraryImageBasedType(skillId, item.type ?? ""),
+		);
+	if (hasImageBasedType) return draft;
+	if (skillId === "reading" && isAssignmentImageUrl(raw)) return draft;
+	return { ...draft, imageUrl: "" };
+}
+
+/** File nghe của bản nháp: file vừa tải lên, hoặc file đã lưu cùng đề. */
+export function previewAudioUrl(draft: PreviewDraft): string | null {
+	const tempFileId = draft.audioFileId?.trim();
+	if (tempFileId) return assignmentTempAudioUrl(tempFileId);
+	const savedPromptId = draft.savedPromptId ?? draft.promptId;
+	// `null` nghĩa là giáo viên đã gỡ file đã lưu.
+	return draft.audioFileId !== null && draft.hasSavedAudio && savedPromptId
+		? assignmentPromptAudioUrl(savedPromptId)
+		: null;
 }
 
 export function previewFromDraft(

@@ -5,8 +5,10 @@
  */
 import { mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { createClient } from "@libsql/client";
+import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import {
+	expectNoHorizontalOverflow,
 	orgIdForTeacherEmail,
 	signUpViaApi,
 	verifyStudentEmailFromMailLog,
@@ -384,8 +386,9 @@ async function steadyScreen(page: Page): Promise<void> {
 async function openStudentPaper(
 	page: Page,
 	assignmentId: string,
+	search = "",
 ): Promise<void> {
-	await page.goto(`${STUDENT_BASE_URL}/learn/quizzes/${assignmentId}`);
+	await page.goto(`${STUDENT_BASE_URL}/learn/quizzes/${assignmentId}${search}`);
 	const start = page.getByRole("alertdialog", { name: "Bắt đầu làm bài" });
 	await start.getByRole("button", { name: "Bắt đầu" }).click();
 	await expect(start).toBeHidden();
@@ -396,6 +399,97 @@ async function openStudentPaper(
 			.first(),
 	).toBeVisible();
 	await steadyScreen(page);
+}
+
+/**
+ * Thanh của giáo viên nằm trên màn học viên, nên cửa sổ giáo viên cao thêm đúng
+ * phần đó để hai màn có cùng diện tích. Trả về chiều cao của thanh.
+ */
+async function matchViewports(
+	student: Page,
+	teacher: Page,
+	viewport: { width: number; height: number },
+): Promise<number> {
+	await student.setViewportSize(viewport);
+	await teacher.setViewportSize(viewport);
+	const bar = await teacher.getByTestId("student-preview-bar").boundingBox();
+	const barHeight = Math.round(bar?.height ?? Number.NaN);
+	await teacher.setViewportSize({
+		width: viewport.width,
+		height: viewport.height + barHeight,
+	});
+	return barHeight;
+}
+
+/** Ảnh sáng và tối của hai phía, chỉ khi được yêu cầu. */
+async function capturePair(
+	student: Page,
+	teacher: Page,
+	name: string,
+): Promise<void> {
+	if (!POT_DIR) return;
+	mkdirSync(POT_DIR, { recursive: true });
+	for (const theme of ["light", "dark"] as const) {
+		for (const [side, page] of [
+			["student", student],
+			["teacher", teacher],
+		] as const) {
+			await page.evaluate((dark) => {
+				document.documentElement.classList.toggle("dark", dark);
+			}, theme === "dark");
+			await page.screenshot({
+				path: resolve(POT_DIR, `${POT_PREFIX}-${name}-${theme}-${side}.png`),
+			});
+			await page.evaluate(() => {
+				document.documentElement.classList.remove("dark");
+			});
+		}
+	}
+}
+
+/** Tải file nghe mẫu lên kho của giáo viên, trả về mã file. */
+async function uploadTrack(context: BrowserContext): Promise<string> {
+	const upload = await context.request.put(
+		`${API_ORIGIN}/api/assignments/audio`,
+		{
+			headers: {
+				"Content-Type": "audio/mpeg",
+				"X-File-Name": "track.mp3",
+				Origin: LMS_ORIGIN,
+			},
+			data: AUDIO_SAMPLE,
+		},
+	);
+	expect(upload.status()).toBe(201);
+	return ((await upload.json()) as { audioFileId: string }).audioFileId;
+}
+
+async function serveDiagram(context: BrowserContext): Promise<void> {
+	await context.route("https://parity.test/diagram.svg", (route) =>
+		route.fulfill({ contentType: "image/svg+xml", body: DIAGRAM_SVG }),
+	);
+}
+
+/** Ghép các bài đã giao thành một bộ đề, như khi giáo viên giao cả bộ. */
+async function groupAsDelivery(
+	assignmentIds: string[],
+	key: string,
+	title: string,
+): Promise<void> {
+	const db = createClient({
+		url: `file:${new URL("../local.db", import.meta.url).pathname}`,
+	});
+	try {
+		await db.execute("PRAGMA busy_timeout = 5000;");
+		for (const [position, id] of assignmentIds.entries()) {
+			await db.execute({
+				sql: "UPDATE class_assignment SET test_delivery_key = ?, test_title = ?, test_position = ? WHERE id = ?",
+				args: [key, title, position, id],
+			});
+		}
+	} finally {
+		db.close();
+	}
 }
 
 async function signUpStudent(page: Page, email: string): Promise<void> {
@@ -427,19 +521,7 @@ test("teacher preview renders the same screen the student works on", async ({
 	try {
 		const teacherEmail = await signUpViaApi(teacher, { name: "Cô Parity" });
 		const orgId = await orgIdForTeacherEmail(teacherEmail);
-		const upload = await teacherContext.request.put(
-			`${API_ORIGIN}/api/assignments/audio`,
-			{
-				headers: {
-					"Content-Type": "audio/mpeg",
-					"X-File-Name": "track.mp3",
-					Origin: LMS_ORIGIN,
-				},
-				data: AUDIO_SAMPLE,
-			},
-		);
-		expect(upload.status()).toBe(201);
-		const { audioFileId } = (await upload.json()) as { audioFileId: string };
+		const audioFileId = await uploadTrack(teacherContext);
 		const prompts = [
 			...PROMPTS,
 			...MEDIA_PROMPTS.map((prompt) => ({
@@ -450,9 +532,7 @@ test("teacher preview renders the same screen the student works on", async ({
 			})),
 		];
 		for (const context of [teacherContext, studentContext]) {
-			await context.route("https://parity.test/diagram.svg", (route) =>
-				route.fulfill({ contentType: "image/svg+xml", body: DIAGRAM_SVG }),
-			);
+			await serveDiagram(context);
 		}
 		const fixture: QuizFixture = await seedQuizFixture({
 			orgId,
@@ -501,43 +581,15 @@ test("teacher preview renders the same screen the student works on", async ({
 			await steadyScreen(teacher);
 
 			for (const viewport of VIEWPORTS) {
-				await student.setViewportSize(viewport);
-				await teacher.setViewportSize(viewport);
-				// Thanh của giáo viên nằm trên màn học viên, nên cửa sổ giáo viên cao
-				// thêm đúng phần đó để hai màn có cùng diện tích.
-				const barHeight = Math.round(
-					(await bar.boundingBox())?.height ?? Number.NaN,
-				);
-				await teacher.setViewportSize({
-					width: viewport.width,
-					height: viewport.height + barHeight,
-				});
+				await matchViewports(student, teacher, viewport);
 				const label = `${prompt.title} @ ${viewport.name}`;
 				await expectSameScreen(student, teacher, label);
 
-				if (POT_DIR) {
-					mkdirSync(POT_DIR, { recursive: true });
-					const slug = prompt.title.toLowerCase().replaceAll(" ", "-");
-					for (const theme of ["light", "dark"] as const) {
-						for (const [side, page] of [
-							["student", student],
-							["teacher", teacher],
-						] as const) {
-							await page.evaluate((dark) => {
-								document.documentElement.classList.toggle("dark", dark);
-							}, theme === "dark");
-							await page.screenshot({
-								path: resolve(
-									POT_DIR,
-									`${POT_PREFIX}-${slug}-${viewport.name}-${theme}-${side}.png`,
-								),
-							});
-							await page.evaluate(() => {
-								document.documentElement.classList.remove("dark");
-							});
-						}
-					}
-				}
+				await capturePair(
+					student,
+					teacher,
+					`${prompt.title.toLowerCase().replaceAll(" ", "-")}-${viewport.name}`,
+				);
 			}
 
 			// Còn ở cỡ điện thoại: trả lời rồi cuộn, hai màn vẫn phải giống nhau.
@@ -623,4 +675,132 @@ test("preview grades an attempt locally, resets it, and keeps the bank filters",
 
 	await page.getByRole("button", { name: "Quay lại danh sách" }).click();
 	await expect(page).toHaveURL(bankUrl);
+});
+
+test("test set preview shows every part as the student gets it", async ({
+	browser,
+}) => {
+	test.setTimeout(240_000);
+	const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+	const testTitle = `Bộ đề Parity ${token}`;
+	const studentEmail = `parity3.${token}@test.local`;
+	const teacherContext = await browser.newContext({ baseURL: LMS_ORIGIN });
+	const studentContext = await browser.newContext({ baseURL: LMS_ORIGIN });
+	const teacher = await teacherContext.newPage();
+	const student = await studentContext.newPage();
+	student.on("dialog", (dialog) => void dialog.accept());
+
+	try {
+		const teacherEmail = await signUpViaApi(teacher, { name: "Cô Parity" });
+		const orgId = await orgIdForTeacherEmail(teacherEmail);
+		const audioKey = `assignment-audio/${orgId}/${await uploadTrack(teacherContext)}`;
+		await serveDiagram(teacherContext);
+		await serveDiagram(studentContext);
+		const prompts = [
+			"Parity Reading",
+			"Parity Listening Matching",
+			"Parity Diagram",
+			"Parity Grammar Writing",
+		].map((title) => {
+			const prompt = [...PROMPTS, ...MEDIA_PROMPTS].find(
+				(candidate) => candidate.title === title,
+			) as QuizSeedPrompt;
+			return { ...prompt, audioKey: prompt.audioName ? audioKey : null };
+		});
+		const fixture = await seedQuizFixture({
+			orgId,
+			orgName: "unused",
+			className: `Lớp Parity 3 ${token}`,
+			studentName: "Học Viên Parity",
+			studentEmail,
+			prompts,
+		});
+		await groupAsDelivery(fixture.assignmentIds, token, testTitle);
+		await signUpStudent(student, studentEmail);
+
+		const api = `${API_ORIGIN}/api/assignments/tests`;
+		const headers = { Origin: LMS_ORIGIN };
+		const created = await teacherContext.request.post(api, {
+			headers,
+			data: { title: testTitle, skill: "other", timeLimitSeconds: null },
+		});
+		expect(created.status()).toBe(201);
+		const { id } = (await created.json()) as { id: string };
+		const saved = await teacherContext.request.put(`${api}/${id}/parts`, {
+			headers,
+			data: fixture.promptIds.map((promptId, index) => ({
+				part: `o${index + 1}`,
+				promptId,
+			})),
+		});
+		expect(saved.ok()).toBe(true);
+
+		await teacher.goto(`${TEACHER_BASE_URL}/assignments/tests/${id}`);
+		const addPart = teacher.getByRole("button", { name: "Thêm part" });
+		await expect(addPart).toBeVisible();
+		for (let count = prompts.length; count < 10; count += 1) {
+			await addPart.click();
+		}
+		const writes: string[] = [];
+		teacher.on("request", (request) => {
+			if (request.method() !== "GET" && request.url().includes("/api/")) {
+				writes.push(`${request.method()} ${request.url()}`);
+			}
+		});
+		await teacher.getByRole("button", { name: "Xem trước" }).click();
+		await steadyScreen(teacher);
+		const parts = teacher.getByRole("navigation", {
+			name: "Các phần của bộ đề",
+		});
+		await expect(parts.getByRole("button")).toHaveCount(10);
+		await expect(parts.getByRole("button", { name: /^Part 5/ })).toBeDisabled();
+
+		const returnTo = `?returnTo=${encodeURIComponent(`/learn/tests/${token}`)}`;
+		for (const [index, prompt] of prompts.entries()) {
+			await openStudentPaper(
+				student,
+				fixture.assignmentIds[index] as string,
+				returnTo,
+			);
+			await parts
+				.getByRole("button", { name: `Part ${index + 1}`, exact: true })
+				.click();
+			await expect(
+				teacher.locator('[data-slot="quiz-take-layout"] h1'),
+			).toHaveText(prompt.title);
+			for (const viewport of VIEWPORTS) {
+				const barHeight = await matchViewports(student, teacher, viewport);
+				expect(barHeight, `thanh giáo viên @ ${viewport.name}`).toBeLessThan(
+					110,
+				);
+				await expectNoHorizontalOverflow(teacher, viewport.name);
+				await expectSameScreen(
+					student,
+					teacher,
+					`${prompt.title} trong bộ đề @ ${viewport.name}`,
+				);
+				await capturePair(
+					student,
+					teacher,
+					`set-part-${index + 1}-${viewport.name}`,
+				);
+			}
+			await answerSomething(teacher);
+			expect(await teacher.content(), prompt.title).not.toContain("SECRET");
+			await teacher.setViewportSize(VIEWPORTS[0]);
+			await student.setViewportSize(VIEWPORTS[0]);
+		}
+
+		// Quay lại phần đầu: bài làm thử còn nguyên. Đóng rồi vẫn ở trang soạn.
+		await parts.getByRole("button", { name: "Part 1", exact: true }).click();
+		await expect(teacher.getByLabel("Điền đáp án câu 1").first()).toHaveValue(
+			"water supply",
+		);
+		expect(writes, "bản xem trước không được ghi dữ liệu").toEqual([]);
+		await teacher.getByRole("button", { name: "Quay lại soạn" }).click();
+		await expect(teacher.getByText("4/10 parts")).toBeVisible();
+	} finally {
+		await teacherContext.close();
+		await studentContext.close();
+	}
 });

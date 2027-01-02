@@ -56,9 +56,41 @@ export interface StudentTakePreviewProps {
 	audio: QuizTakeAudio;
 	onClose: () => void;
 	closeLabel: string;
+	/** Nhãn nút thoát trong màn học viên, theo nơi học viên mở bài. */
+	exitLabel?: string;
 	/** Nút riêng của giáo viên trên thanh xem trước, ví dụ «Chỉnh sửa». */
 	actions?: ReactNode;
 	closeOnEscape?: boolean;
+	/**
+	 * Mã của đề đang xem khi bản xem trước có nhiều đề. Bài làm thử được nhớ theo
+	 * mã này, để chuyển sang đề khác rồi quay lại vẫn còn.
+	 */
+	slot?: string;
+}
+
+/** Một lượt làm thử. */
+interface PreviewWork {
+	/** `StudentPreview.key` của đề đã làm: nội dung đề đổi thì bỏ bài làm cũ. */
+	key: string;
+	answers: Record<number, string>;
+	essay: string;
+	grade: QuizGrade | null;
+	attempt: number;
+}
+
+const NO_WORK: Omit<PreviewWork, "key"> = {
+	answers: {},
+	essay: "",
+	grade: null,
+	attempt: 0,
+};
+
+function isUnsubmitted({ answers, essay, grade }: PreviewWork): boolean {
+	return (
+		grade === null &&
+		(Object.values(answers).some((value) => isAnsweredValue(value)) ||
+			essay.trim().length > 0)
+	);
 }
 
 /**
@@ -70,14 +102,26 @@ export function StudentTakePreview({
 	audio,
 	onClose,
 	closeLabel,
+	exitLabel = "Danh sách bài tập",
 	actions,
 	closeOnEscape = false,
+	slot = "",
 }: StudentTakePreviewProps) {
 	const overlayRef = useRef<HTMLDivElement>(null);
 	const screenRef = useRef<HTMLDivElement>(null);
 	/** Đường thoát của học viên: hỏi lại khi đang làm dở. Phiên làm thử gán vào. */
 	const exitRef = useRef(onClose);
 	const [notice, setNotice] = useState<string | null>(null);
+	/** Bài làm thử của từng đề, theo `slot`. */
+	const workRef = useRef(new Map<string, PreviewWork>());
+	const sessionKey = `${slot}:${preview.key}`;
+
+	// Đổi đề thì bắt đầu từ đầu màn; focus ở lại nút vừa bấm.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: chạy lại theo đề đang xem
+	useEffect(() => {
+		if (screenRef.current) screenRef.current.scrollTop = 0;
+		setNotice(null);
+	}, [sessionKey]);
 
 	const showScreenTop = useCallback(() => {
 		if (screenRef.current) screenRef.current.scrollTop = 0;
@@ -155,7 +199,7 @@ export function StudentTakePreview({
 				</BackButton>
 				<p
 					role="status"
-					className="order-last w-full text-muted-foreground text-xs sm:order-none sm:w-auto sm:flex-1"
+					className="order-last w-full text-muted-foreground text-xs sm:order-none sm:w-auto sm:min-w-56 sm:flex-1"
 				>
 					{notice ?? "Bản xem trước — bài làm không được lưu."}
 				</p>
@@ -167,12 +211,15 @@ export function StudentTakePreview({
 				className="relative min-h-0 flex-1 overflow-y-auto"
 			>
 				<PreviewSession
-					key={preview.key}
+					key={sessionKey}
 					preview={preview}
 					audio={audio}
 					onClose={onClose}
 					onNotice={setNotice}
+					exitLabel={exitLabel}
 					exitRef={exitRef}
+					slot={slot}
+					work={workRef.current}
 					onScreenChange={showScreenTop}
 				/>
 			</div>
@@ -186,24 +233,37 @@ function PreviewSession({
 	audio,
 	onClose,
 	onNotice,
+	exitLabel,
 	exitRef,
+	slot,
+	work,
 	onScreenChange,
 }: {
 	preview: StudentPreview;
 	audio: QuizTakeAudio;
 	onClose: () => void;
 	onNotice: (notice: string | null) => void;
+	exitLabel: string;
 	exitRef: RefObject<() => void>;
+	slot: string;
+	work: Map<string, PreviewWork>;
 	/** Gọi khi đổi giữa làm bài và kết quả, như khi học viên sang trang mới. */
 	onScreenChange: () => void;
 }) {
 	const { detail } = preview;
 	// Gửi kèm cookie như trình phát của học viên.
 	const takeAudio: QuizTakeAudio = { ...audio, crossOrigin: "use-credentials" };
-	const [answers, setAnswers] = useState<Record<number, string>>({});
-	const [essay, setEssay] = useState("");
-	const [grade, setGrade] = useState<QuizGrade | null>(null);
-	const [attempt, setAttempt] = useState(0);
+	const [restored] = useState(() => {
+		const saved = work.get(slot);
+		return saved?.key === preview.key ? saved : NO_WORK;
+	});
+	const [answers, setAnswers] = useState(restored.answers);
+	const [essay, setEssay] = useState(restored.essay);
+	const [grade, setGrade] = useState(restored.grade);
+	const [attempt, setAttempt] = useState(restored.attempt);
+	useEffect(() => {
+		work.set(slot, { key: preview.key, answers, essay, grade, attempt });
+	}, [work, slot, preview.key, answers, essay, grade, attempt]);
 	const [submitOpen, setSubmitOpen] = useState(false);
 	const [exitOpen, setExitOpen] = useState(false);
 	const model = useQuizTakeModel({ detail, answers, essay });
@@ -219,11 +279,8 @@ function PreviewSession({
 		setAttempt((count) => count + 1);
 	};
 
-	const hasWork =
-		Object.values(answers).some((value) => isAnsweredValue(value)) ||
-		essay.trim().length > 0;
 	const handleExit = () => {
-		if (grade === null && hasWork) setExitOpen(true);
+		if ([...work.values()].some(isUnsubmitted)) setExitOpen(true);
 		else onClose();
 	};
 	useEffect(() => {
@@ -239,6 +296,15 @@ function PreviewSession({
 		onScreenChange();
 	}, [graded, attempt, onScreenChange]);
 
+	const exitDialog = (
+		<QuizExitGuardDialog
+			open={exitOpen}
+			hasUnsavedChanges={false}
+			onContinue={() => setExitOpen(false)}
+			onExit={onClose}
+		/>
+	);
+
 	if (grade) {
 		return (
 			<main className="mx-auto w-full max-w-[960px] px-4 py-6">
@@ -252,6 +318,7 @@ function PreviewSession({
 					shuffleSeed={shuffleSeed}
 					onReset={handleReset}
 				/>
+				{exitDialog}
 			</main>
 		);
 	}
@@ -304,7 +371,7 @@ function PreviewSession({
 							className={backButtonVariants({ size: "compact" })}
 						>
 							<BackButtonIcon />
-							Danh sách bài tập
+							{exitLabel}
 						</button>
 					}
 				>
@@ -348,12 +415,7 @@ function PreviewSession({
 			}}
 			lookupWord={lookupUnavailable}
 		>
-			<QuizExitGuardDialog
-				open={exitOpen}
-				hasUnsavedChanges={false}
-				onContinue={() => setExitOpen(false)}
-				onExit={onClose}
-			/>
+			{exitDialog}
 			<QuizSubmitGuardDialog
 				open={submitOpen}
 				unansweredCount={model.unansweredCount}
