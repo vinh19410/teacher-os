@@ -17,6 +17,7 @@ Quy ước khi cập nhật:
 - **Shadowing phát video gốc trên YouTube theo từng câu (`apps/student`, `apps/web`, `apps/admin`, `apps/server`):** bấm một câu là video phát đúng đoạn đó rồi tự dừng, chỉnh tốc độ và lặp lại như trước. Video bị gỡ hay bị chặn thì bài tự chuyển sang file MP3 rồi giọng máy, học viên vẫn nộp bài được. 13 bài cũ của First Step (GT2) có giọng gốc cho từng câu, và có thêm bộ đề mẫu từ trailer *Kiki's Delivery Service*. Trong trang quản trị, admin dán link YouTube, lấy mốc và nghe thử từng đoạn. (#1433)
 
 ### Fixed
+- **Thẻ lớp học viên hiện đúng số buổi đã học (`apps/student`, `apps/server`, `packages/api`):** thẻ lớp trên `/student/` và `/student/classes` giờ tính số buổi đã diễn ra và tổng số buổi trực tiếp từ bảng `lesson` theo từng ghi danh (qua hàm dùng chung `computeStudentSessionProgress`) thay vì đọc cột cũ `class.sessions_done`, nên luôn khớp với vòng tròn «Buổi học» ở trang chi tiết lớp kể cả khi có buổi vắng, nghỉ lễ, dời lịch, đã huỷ hay lớp tạm dừng. (#1447)
 - **Học viên vào lớp sau khi một buổi đã dời nhận đúng ngày mới (`apps/server`):** ở lớp xếp lịch tự động, học viên mới giờ theo đúng các ngày lớp đang học. Trước đây họ nhận buổi đó ở ngày cũ, lớp dư một ngày, số thứ tự các buổi sau bị lệch và buổi thi có thể mất nhãn. Cách tìm các lớp đã bị dư ngày nằm trong `docs/production-release-runbook.md`. (#1423)
 
 ## 2027-01-01

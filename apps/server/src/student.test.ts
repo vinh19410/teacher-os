@@ -7,6 +7,7 @@ import {
 	type StudentClassDetail,
 	type StudentMe,
 	type StudentOverview,
+	type StudentScheduleResponse,
 	type StudentSessionDetailResponse,
 } from "@teacher-os/api/contracts";
 import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
@@ -2678,6 +2679,566 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 			expect(sessionDetail.class.level).toBe("");
 			expect(sessionDetail.assignments[0]?.classType).toBe("communication");
 			expect(sessionDetail.assignments[0]?.scores).toBeNull();
+		});
+	});
+
+	describe("student class session progress parity across /overview, /classes/:classId, and /schedule (#1447)", () => {
+		test("computes identical sessionsDone/sessionsTotal ignoring stale class.sessions_done across all 8 scenarios", async () => {
+			await libsql.insert(schema.student).values({
+				id: "student-peer-1447",
+				orgId: "org-1",
+				name: "Peer Student",
+				email: "peer1447@test.local",
+			});
+
+			await libsql.insert(schema.classTable).values([
+				{
+					id: "cls-1447-upcoming",
+					orgId: "org-1",
+					name: "1447 Upcoming Only",
+					sessionsDone: 99,
+					sessionsTotal: 12,
+					status: "active",
+				},
+				{
+					id: "cls-1447-empty-active",
+					orgId: "org-1",
+					name: "1447 Empty Active",
+					sessionsDone: 4,
+					sessionsTotal: 6,
+					status: "active",
+				},
+				{
+					id: "cls-1447-empty-invited",
+					orgId: "org-1",
+					name: "1447 Empty Invited",
+					sessionsDone: 7,
+					sessionsTotal: 8,
+					status: "active",
+				},
+				{
+					id: "cls-1447-manual-zero",
+					orgId: "org-1",
+					name: "1447 Manual Zero",
+					sessionsDone: 3,
+					sessionsTotal: 0,
+					schedulingMode: "manual",
+					status: "active",
+				},
+				{
+					id: "cls-1447-mixed",
+					orgId: "org-1",
+					name: "1447 Mixed Status",
+					sessionsDone: 0,
+					sessionsTotal: 20,
+					status: "active",
+				},
+				{
+					id: "cls-1447-holiday",
+					orgId: "org-1",
+					name: "1447 Holiday Shift",
+					sessionsDone: 0,
+					sessionsTotal: 20,
+					status: "active",
+				},
+				{
+					id: "cls-1447-excused-shift",
+					orgId: "org-1",
+					name: "1447 Excused Shift",
+					sessionsDone: 0,
+					sessionsTotal: 20,
+					status: "active",
+				},
+				{
+					id: "cls-1447-paused",
+					orgId: "org-1",
+					name: "1447 Paused Class",
+					sessionsDone: 0,
+					sessionsTotal: 20,
+					status: "paused",
+				},
+				{
+					id: "cls-1447-legacy",
+					orgId: "org-1",
+					name: "1447 Legacy Undated",
+					sessionsDone: 88,
+					sessionsTotal: 20,
+					status: "active",
+				},
+			]);
+
+			await libsql.insert(schema.enrollment).values([
+				{
+					id: "enr-1447-upcoming",
+					orgId: "org-1",
+					classId: "cls-1447-upcoming",
+					studentId: "student-1",
+					status: "active",
+				},
+				{
+					id: "enr-1447-empty-active",
+					orgId: "org-1",
+					classId: "cls-1447-empty-active",
+					studentId: "student-1",
+					status: "active",
+				},
+				{
+					id: "enr-1447-empty-invited",
+					orgId: "org-1",
+					classId: "cls-1447-empty-invited",
+					studentId: "student-1",
+					status: "invited",
+				},
+				{
+					id: "enr-1447-manual-zero",
+					orgId: "org-1",
+					classId: "cls-1447-manual-zero",
+					studentId: "student-1",
+					status: "active",
+				},
+				{
+					id: "enr-1447-mixed",
+					orgId: "org-1",
+					classId: "cls-1447-mixed",
+					studentId: "student-1",
+					status: "active",
+				},
+				// Peer student in the same mixed class: must NOT affect student-1 counts
+				{
+					id: "enr-1447-mixed-peer",
+					orgId: "org-1",
+					classId: "cls-1447-mixed",
+					studentId: "student-peer-1447",
+					status: "active",
+				},
+				{
+					id: "enr-1447-holiday",
+					orgId: "org-1",
+					classId: "cls-1447-holiday",
+					studentId: "student-1",
+					status: "active",
+				},
+				{
+					id: "enr-1447-excused-shift",
+					orgId: "org-1",
+					classId: "cls-1447-excused-shift",
+					studentId: "student-1",
+					status: "active",
+				},
+				{
+					id: "enr-1447-paused",
+					orgId: "org-1",
+					classId: "cls-1447-paused",
+					studentId: "student-1",
+					status: "active",
+				},
+				{
+					id: "enr-1447-legacy",
+					orgId: "org-1",
+					classId: "cls-1447-legacy",
+					studentId: "student-1",
+					status: "active",
+				},
+			]);
+
+			const row = (
+				id: string,
+				classId: string,
+				enrollmentId: string,
+				date: string | null,
+				status: string,
+				attendance: string | null = null,
+				day = 1,
+			) => ({
+				id,
+				orgId: "org-1",
+				classId,
+				enrollmentId,
+				day,
+				time: "19:00",
+				dur: 90,
+				date,
+				status,
+				attendance,
+				topic: id,
+			});
+
+			await libsql.insert(schema.lesson).values([
+				// 1. 0 held, 5 upcoming (DB has stale sessionsDone=99) => 0/5
+				row(
+					"l1447-up-1",
+					"cls-1447-upcoming",
+					"enr-1447-upcoming",
+					"2099-02-01",
+					"upcoming",
+				),
+				row(
+					"l1447-up-2",
+					"cls-1447-upcoming",
+					"enr-1447-upcoming",
+					"2099-02-03",
+					"upcoming",
+				),
+				row(
+					"l1447-up-3",
+					"cls-1447-upcoming",
+					"enr-1447-upcoming",
+					"2099-02-05",
+					"upcoming",
+				),
+				row(
+					"l1447-up-4",
+					"cls-1447-upcoming",
+					"enr-1447-upcoming",
+					"2099-02-08",
+					"upcoming",
+				),
+				row(
+					"l1447-up-5",
+					"cls-1447-upcoming",
+					"enr-1447-upcoming",
+					"2099-02-10",
+					"upcoming",
+				),
+
+				// 2. Stray lesson on invited enrollment MUST be ignored => fallback 0/8
+				row(
+					"l1447-inv-stray",
+					"cls-1447-empty-invited",
+					"enr-1447-empty-invited",
+					"2026-11-01",
+					"completed",
+					"present",
+				),
+
+				// 3. Mixed: present, late, unexcused, absent(excused), absent(null), cancelled, upcoming => held=5, total=7
+				row(
+					"l1447-mix-1",
+					"cls-1447-mixed",
+					"enr-1447-mixed",
+					"2026-11-01",
+					"completed",
+					"present",
+				),
+				row(
+					"l1447-mix-2",
+					"cls-1447-mixed",
+					"enr-1447-mixed",
+					"2026-11-03",
+					"completed",
+					"late",
+				),
+				row(
+					"l1447-mix-3",
+					"cls-1447-mixed",
+					"enr-1447-mixed",
+					"2026-11-05",
+					"completed",
+					"unexcused",
+				),
+				row(
+					"l1447-mix-4",
+					"cls-1447-mixed",
+					"enr-1447-mixed",
+					"2026-11-07",
+					"absent",
+					"excused",
+				),
+				row(
+					"l1447-mix-5",
+					"cls-1447-mixed",
+					"enr-1447-mixed",
+					"2026-11-09",
+					"absent",
+					null,
+				),
+				row(
+					"l1447-mix-6",
+					"cls-1447-mixed",
+					"enr-1447-mixed",
+					"2026-11-11",
+					"cancelled",
+					null,
+				),
+				row(
+					"l1447-mix-7",
+					"cls-1447-mixed",
+					"enr-1447-mixed",
+					"2099-03-01",
+					"upcoming",
+					null,
+				),
+
+				// 8. Peer student in same class: extra completed + absent + excused_shift
+				row(
+					"l1447-peer-1",
+					"cls-1447-mixed",
+					"enr-1447-mixed-peer",
+					"2026-11-01",
+					"completed",
+					"present",
+				),
+				row(
+					"l1447-peer-2",
+					"cls-1447-mixed",
+					"enr-1447-mixed-peer",
+					"2026-11-03",
+					"absent",
+					"excused_shift",
+				),
+				row(
+					"l1447-peer-3",
+					"cls-1447-mixed",
+					"enr-1447-mixed-peer",
+					"2026-11-05",
+					"completed",
+					"present",
+				),
+				row(
+					"l1447-peer-4",
+					"cls-1447-mixed",
+					"enr-1447-mixed-peer",
+					"2026-11-07",
+					"completed",
+					"present",
+				),
+
+				// 4. Holiday + makeup (upcoming & completed) => holiday excluded: held=2, total=3
+				row(
+					"l1447-hol-1",
+					"cls-1447-holiday",
+					"enr-1447-holiday",
+					"2026-11-01",
+					"completed",
+					"present",
+				),
+				row(
+					"l1447-hol-2",
+					"cls-1447-holiday",
+					"enr-1447-holiday",
+					"2026-11-03",
+					"holiday",
+					null,
+				),
+				row(
+					"l1447-hol-3",
+					"cls-1447-holiday",
+					"enr-1447-holiday",
+					"2026-11-05",
+					"completed",
+					"late",
+				),
+				row(
+					"l1447-hol-4",
+					"cls-1447-holiday",
+					"enr-1447-holiday",
+					"2099-03-10",
+					"upcoming",
+					null,
+				),
+
+				// 5. excused_shift + makeup (upcoming & completed) => excused_shift excluded: held=2, total=3
+				row(
+					"l1447-sh-1",
+					"cls-1447-excused-shift",
+					"enr-1447-excused-shift",
+					"2026-11-01",
+					"absent",
+					"excused_shift",
+				),
+				row(
+					"l1447-sh-2",
+					"cls-1447-excused-shift",
+					"enr-1447-excused-shift",
+					"2026-11-03",
+					"completed",
+					"present",
+				),
+				row(
+					"l1447-sh-3",
+					"cls-1447-excused-shift",
+					"enr-1447-excused-shift",
+					"2026-11-05",
+					"absent",
+					"excused",
+				),
+				row(
+					"l1447-sh-4",
+					"cls-1447-excused-shift",
+					"enr-1447-excused-shift",
+					"2099-03-15",
+					"upcoming",
+					null,
+				),
+
+				// 6. Paused class: 2 completed + 3 upcoming => 2/5 even on /schedule
+				row(
+					"l1447-p-1",
+					"cls-1447-paused",
+					"enr-1447-paused",
+					"2026-11-01",
+					"completed",
+					"present",
+				),
+				row(
+					"l1447-p-2",
+					"cls-1447-paused",
+					"enr-1447-paused",
+					"2026-11-03",
+					"completed",
+					"late",
+				),
+				row(
+					"l1447-p-3",
+					"cls-1447-paused",
+					"enr-1447-paused",
+					"2099-04-01",
+					"upcoming",
+					null,
+				),
+				row(
+					"l1447-p-4",
+					"cls-1447-paused",
+					"enr-1447-paused",
+					"2099-04-03",
+					"upcoming",
+					null,
+				),
+				row(
+					"l1447-p-5",
+					"cls-1447-paused",
+					"enr-1447-paused",
+					"2099-04-05",
+					"upcoming",
+					null,
+				),
+
+				// 7. Legacy undated class: 1 completed + 1 absent + 1 cancelled + 1 upcoming => 2/4
+				row(
+					"l1447-leg-1",
+					"cls-1447-legacy",
+					"enr-1447-legacy",
+					null,
+					"completed",
+					"present",
+					1,
+				),
+				row(
+					"l1447-leg-2",
+					"cls-1447-legacy",
+					"enr-1447-legacy",
+					null,
+					"absent",
+					"excused",
+					3,
+				),
+				row(
+					"l1447-leg-3",
+					"cls-1447-legacy",
+					"enr-1447-legacy",
+					null,
+					"cancelled",
+					null,
+					1,
+				),
+				row(
+					"l1447-leg-4",
+					"cls-1447-legacy",
+					"enr-1447-legacy",
+					null,
+					"upcoming",
+					null,
+					3,
+				),
+			]);
+
+			const [overviewRes, scheduleRes] = await Promise.all([
+				app.request("/api/student/overview", {
+					headers: { "x-test-user": "google-verified" },
+				}),
+				app.request("/api/student/schedule", {
+					headers: { "x-test-user": "google-verified" },
+				}),
+			]);
+			expect(overviewRes.status).toBe(200);
+			expect(scheduleRes.status).toBe(200);
+
+			const overview = (await overviewRes.json()) as StudentOverview;
+			const schedule = (await scheduleRes.json()) as StudentScheduleResponse;
+
+			const expectedActive: ReadonlyArray<{
+				classId: string;
+				sessionsDone: number;
+				sessionsTotal: number;
+			}> = [
+				{ classId: "cls-1447-upcoming", sessionsDone: 0, sessionsTotal: 5 },
+				{ classId: "cls-1447-empty-active", sessionsDone: 0, sessionsTotal: 6 },
+				{ classId: "cls-1447-manual-zero", sessionsDone: 0, sessionsTotal: 0 },
+				{ classId: "cls-1447-mixed", sessionsDone: 5, sessionsTotal: 7 },
+				{ classId: "cls-1447-holiday", sessionsDone: 2, sessionsTotal: 3 },
+				{
+					classId: "cls-1447-excused-shift",
+					sessionsDone: 2,
+					sessionsTotal: 3,
+				},
+				{ classId: "cls-1447-paused", sessionsDone: 2, sessionsTotal: 5 },
+				{ classId: "cls-1447-legacy", sessionsDone: 2, sessionsTotal: 4 },
+			];
+
+			for (const exp of expectedActive) {
+				const ovCls = overview.classes.find((c) => c.id === exp.classId);
+				const schCls = schedule.classes.find((c) => c.id === exp.classId);
+				const detailRes = await app.request(
+					`/api/student/classes/${exp.classId}`,
+					{ headers: { "x-test-user": "google-verified" } },
+				);
+				expect(detailRes.status).toBe(200);
+				const detail = (await detailRes.json()) as StudentClassDetail;
+
+				expect(
+					{
+						id: exp.classId,
+						sessionsDone: ovCls?.sessionsDone,
+						sessionsTotal: ovCls?.sessionsTotal,
+					},
+					`overview mismatch for ${exp.classId}`,
+				).toEqual({
+					id: exp.classId,
+					sessionsDone: exp.sessionsDone,
+					sessionsTotal: exp.sessionsTotal,
+				});
+				expect(
+					{
+						id: exp.classId,
+						sessionsDone: detail.class.sessionsDone,
+						sessionsTotal: detail.class.sessionsTotal,
+					},
+					`detail mismatch for ${exp.classId}`,
+				).toEqual({
+					id: exp.classId,
+					sessionsDone: exp.sessionsDone,
+					sessionsTotal: exp.sessionsTotal,
+				});
+				expect(
+					{
+						id: exp.classId,
+						sessionsDone: schCls?.sessionsDone,
+						sessionsTotal: schCls?.sessionsTotal,
+					},
+					`schedule mismatch for ${exp.classId}`,
+				).toEqual({
+					id: exp.classId,
+					sessionsDone: exp.sessionsDone,
+					sessionsTotal: exp.sessionsTotal,
+				});
+			}
+
+			// Invited enrollment on /overview falls back to 0 / class.sessionsTotal
+			const invitedOverview = overview.classes.find(
+				(c) => c.id === "cls-1447-empty-invited",
+			);
+			expect(invitedOverview?.sessionsDone).toBe(0);
+			expect(invitedOverview?.sessionsTotal).toBe(8);
 		});
 	});
 });
