@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { createClient } from "@libsql/client";
 import { expect, type Page, test } from "@playwright/test";
 import {
+	chooseFreeInvoiceAmount,
 	isoInDaysFromTodayVN,
 	orgIdForTeacherEmail,
 	seedStudent,
@@ -46,6 +47,7 @@ async function createInvoiceViaModal(
 		dialog.getByRole("heading", { name: "Tạo hóa đơn" }),
 	).toBeVisible();
 
+	await chooseFreeInvoiceAmount(dialog);
 	const select = dialog.getByLabel("Học viên *");
 	const optionValue = await select
 		.locator("option", { hasText: opts.studentLabelPart })
