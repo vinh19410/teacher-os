@@ -260,6 +260,23 @@ describe("student tabs opened at the same time", () => {
 		expect(mockGetSession).toHaveBeenCalledTimes(2);
 	});
 
+	it("ends on the last student when another tab signs out and signs in as someone else during one check", async () => {
+		window.localStorage.setItem(ACTIVE_STUDENT_USER_KEY, "u-a");
+		const firstAsk = holdNextSessionCheck();
+		const secondAsk = holdNextSessionCheck();
+		mockGetSession.mockResolvedValueOnce(session("u-b"));
+		const opening = openProtectedPage();
+
+		writeFromAnotherTab(null);
+		firstAsk.respond(session("u-a"));
+		await vi.waitFor(() => expect(mockGetSession).toHaveBeenCalledTimes(2));
+		writeFromAnotherTab("u-b");
+		secondAsk.respond(signedOut);
+
+		expect(await opening).toEqual({ session: session("u-b") });
+		expect(mockGetSession).toHaveBeenCalledTimes(3);
+	});
+
 	it("sends the tab to login when another tab signs out mid-check", async () => {
 		window.localStorage.setItem(ACTIVE_STUDENT_USER_KEY, "u-a");
 		const held = holdNextSessionCheck();

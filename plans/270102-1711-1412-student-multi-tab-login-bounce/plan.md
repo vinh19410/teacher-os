@@ -1,7 +1,7 @@
 ---
 title: "fix(student): keep tabs signed in when several open at once (#1412)"
 description: "Stop treating another tab's localStorage write of the same student as a sign-out, and re-ask the server instead of aborting a running session check."
-status: pending
+status: completed
 priority: P1
 effort: "3h"
 tags: [bugfix, student, auth, multi-tab]
@@ -54,12 +54,12 @@ Three material-preview listeners react to the same key and close or restart the 
 
 | # | Phase | Status |
 |---|-------|--------|
-| 1 | [Phase 1: Start](./phase-01-start.md) | Pending |
+| 1 | [Phase 1: Start](./phase-01-start.md) | Completed |
 
 ## Success Criteria
 
-- [ ] Same-student write: no cleared session, no aborted check.
-- [ ] Other student or sign-out in another tab still recognised.
-- [ ] Two-tab test exists and fails on the old code.
+- [x] Same-student write: no cleared session, no aborted check.
+- [x] Other student or sign-out in another tab still recognised.
+- [x] Two-tab test exists and fails on the old code.
 
 <!-- slug: 1412-student-multi-tab-login-bounce -->
