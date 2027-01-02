@@ -7,8 +7,7 @@ export const TUITION_INSTALLMENTS = [1, 2] as const;
 export type TuitionInstallment = (typeof TUITION_INSTALLMENTS)[number];
 
 export const MILESTONE_LOCKED_CODE = "MILESTONE_LOCKED";
-export const MILESTONE_LOCKED_MESSAGE =
-	"Chặng 2 đang khóa vì hệ thống chưa ghi nhận bạn đóng quá một nửa học phí. Hãy liên hệ giáo viên để đóng tiếp, hoặc nếu bạn đã đóng rồi.";
+export const MILESTONE_LOCKED_MESSAGE = "Hoàn thành học phí lần 2 để mở khóa";
 
 /**
  * Số tiền từng lần đóng. Phần lẻ dồn vào lần 2, nên đóng xong lần 1 không bao
