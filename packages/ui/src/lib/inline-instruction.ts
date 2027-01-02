@@ -539,6 +539,88 @@ export function parseInlineInstruction(
 	};
 }
 
+interface RewritableMarker extends InlineMarkerOccurrence {
+	rewrite: (label: string) => void;
+}
+
+/** Cùng thứ tự và điều kiện nhận dấu với `collectDomNode`. */
+function collectRewritableMarkers(
+	node: Node,
+	markers: RewritableMarker[],
+	insideAnchor = false,
+): void {
+	if (node.nodeType === TEXT_NODE) {
+		if (insideAnchor) return;
+		const pieces = (node.textContent ?? "").split(/(\[\d+\])/);
+		for (const [index, piece] of pieces.entries()) {
+			const markerNum = Number(/^\[(\d+)\]$/.exec(piece)?.[1] ?? 0);
+			if (!Number.isSafeInteger(markerNum) || markerNum < 1) continue;
+			markers.push({
+				id: markers.length,
+				markerNum,
+				rewrite: (label) => {
+					pieces[index] = `[${label}]`;
+					node.textContent = pieces.join("");
+				},
+			});
+		}
+		return;
+	}
+	if (node.nodeType !== ELEMENT_NODE) return;
+	const el = node as Element;
+	if (!insideAnchor && el.nodeName === "STRONG" && el.children.length === 0) {
+		const match = LEAF_STRONG_MARKER_RE.exec((el.textContent ?? "").trim());
+		const markerNum = Number(match?.[1] ?? 0);
+		if (Number.isSafeInteger(markerNum) && markerNum >= 1) {
+			markers.push({
+				id: markers.length,
+				markerNum,
+				rewrite: (label) => {
+					el.textContent = `(${label})`;
+				},
+			});
+			return;
+		}
+	}
+	for (const child of Array.from(el.childNodes)) {
+		collectRewritableMarkers(
+			child,
+			markers,
+			insideAnchor || el.nodeName === "A",
+		);
+	}
+}
+
+/**
+ * Đổi số của các chỗ trống `[n]` / `<strong>(n)</strong>` trong hướng dẫn khi
+ * câu hỏi được đánh số lại. Mỗi dấu đang nhận câu nào thì vẫn nhận câu đó; dấu
+ * không gắn với câu nào (năm, chú thích) giữ nguyên chữ.
+ */
+export function renumberInlineMarkers(
+	html: string,
+	eligibleQuestions: readonly InlineQuestionRef[],
+	numberByQ: ReadonlyMap<number, number>,
+): string {
+	if (!html.trim() || eligibleQuestions.length === 0) return html;
+	const doc = new DOMParser().parseFromString(html, "text/html");
+	const markers: RewritableMarker[] = [];
+	for (const child of Array.from(doc.body.childNodes)) {
+		collectRewritableMarkers(child, markers);
+	}
+	const assigned = mapInlineMarkersToQuestions(markers, eligibleQuestions);
+	if (assigned.size === 0) return html;
+	const taken = new Set(numberByQ.values());
+	for (const marker of markers) {
+		const question = assigned.get(marker.id);
+		const next = question && numberByQ.get(question.q);
+		if (next !== undefined) marker.rewrite(String(next));
+		// Ký tự không hiển thị giữ cho chú thích trùng số mới không thành ô trả lời.
+		else if (taken.has(marker.markerNum))
+			marker.rewrite(`\u200B${marker.markerNum}`);
+	}
+	return doc.body.innerHTML;
+}
+
 /**
  * Formats an option bank entry for inline select dropdowns.
  * Returns just `choiceValue` for positional-only/empty entries; otherwise

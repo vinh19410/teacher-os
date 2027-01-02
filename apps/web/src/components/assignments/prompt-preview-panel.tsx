@@ -7,6 +7,7 @@ import {
 	EyeOff,
 	Globe,
 	Loader2,
+	Merge,
 	Pencil,
 	Send,
 	Trash2,
@@ -49,6 +50,7 @@ import {
 	skillOf,
 } from "./assignment-presets";
 import { fmtDayMonth, promptStatus } from "./assignment-status";
+import { canMergePrompt } from "./merge-prompts";
 import {
 	PromptStatusBadge,
 	type PromptStatusBadgeTone,
@@ -78,6 +80,8 @@ export interface PromptPreviewPanelProps {
 	onEdit: (prompt: AssignmentPrompt) => void;
 	onPreviewFull: (prompt: AssignmentPrompt) => void;
 	onDuplicate: (prompt: AssignmentPrompt) => void;
+	/** Gộp với các bài Reading dùng chung bài đọc. */
+	onMerge: (prompt: AssignmentPrompt) => void;
 	onDeleteDraft: (prompt: AssignmentPrompt) => void;
 	/** Tải lại ngân hàng sau khi đưa đề vào kho chung. */
 	onShared?: () => Promise<unknown>;
@@ -108,6 +112,7 @@ export function PromptPreviewPanel({
 	onEdit,
 	onPreviewFull,
 	onDuplicate,
+	onMerge,
 	onDeleteDraft,
 	onShared,
 	onToggleStatus,
@@ -270,6 +275,18 @@ export function PromptPreviewPanel({
 			tabHistoryRef.current?.focus();
 		}
 	}
+
+	const mergeButton = canMergePrompt(prompt) && (
+		<Button
+			type="button"
+			variant="outline"
+			className="flex-1"
+			onClick={() => onMerge(prompt)}
+		>
+			<Merge aria-hidden="true" className="size-4" />
+			Gộp bài
+		</Button>
+	);
 
 	const panelBody = (
 		<>
@@ -600,6 +617,7 @@ export function PromptPreviewPanel({
 								<Copy aria-hidden="true" className="size-4" />
 								Nhân bản
 							</Button>
+							{mergeButton}
 							{canManage && canEdit && (
 								<Button
 									type="button"
@@ -655,6 +673,7 @@ export function PromptPreviewPanel({
 								<Copy aria-hidden="true" className="size-4" />
 								Nhân bản
 							</Button>
+							{mergeButton}
 						</div>
 						{canManage && canEdit && onToggleStatus && (
 							<Button

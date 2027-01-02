@@ -10,6 +10,7 @@ import {
 	kindOf,
 	OPTION_BANK_MAX,
 	type QuestionItem,
+	rowUsesOptionBank,
 } from "./assignment-presets";
 
 /**
@@ -42,6 +43,7 @@ export interface BulkKeyPasteInput {
 	items: QuestionItem[];
 	optionBank?: readonly string[];
 	maxBank?: number;
+	libraryMode?: boolean;
 }
 
 export interface BulkKeyPasteOutcome {
@@ -54,7 +56,8 @@ export interface BulkKeyPasteOutcome {
 export function applyBulkKeyPaste(
 	input: BulkKeyPasteInput,
 ): BulkKeyPasteOutcome {
-	const { raw, typeId, qStart, items, optionBank, maxBank } = input;
+	const { raw, typeId, qStart, items, optionBank, maxBank, libraryMode } =
+		input;
 	const bankCap = maxBank ?? OPTION_BANK_MAX;
 	const bankSize = optionBank?.length ?? 0;
 	const bankLimit = bankSize > 0 ? Math.min(bankSize, bankCap) : bankCap;
@@ -63,7 +66,9 @@ export function applyBulkKeyPaste(
 		opts?: readonly string[] | null,
 	) => {
 		const kind =
-			effectiveType === "summary" && bankSize > 0
+			effectiveType === "summary" &&
+			bankSize > 0 &&
+			rowUsesOptionBank(effectiveType, items, typeId, libraryMode)
 				? "letter"
 				: kindOf(effectiveType);
 		if (effectiveType === CLASSIFY_TYPE) {

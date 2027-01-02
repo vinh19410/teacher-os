@@ -854,3 +854,70 @@ describe("QuestionKeyEditor — Wave 2A (mcq_many & libraryReadingMode)", () => 
 		).toBe(false);
 	});
 });
+
+describe("QuestionKeyEditor — cảnh báo khi các khối Questions X–Y lệch số câu", () => {
+	const row = (type: string) => ({
+		stem: "Statement",
+		answer: "",
+		opts: null,
+		alts: "",
+		type,
+	});
+	const render = (intro: string, types: string[]) =>
+		renderToStaticMarkup(
+			<QuestionKeyEditor
+				skill="reading"
+				partId="reading_other"
+				typeId="tfng"
+				intro={intro}
+				items={types.map(row)}
+				showErrors={false}
+				status="draft"
+				onIntroChange={vi.fn()}
+				onItemsChange={vi.fn()}
+				onBankChange={vi.fn()}
+				imageUrl=""
+				onImageUrlChange={vi.fn()}
+			/>,
+		);
+	const TWO_GROUPS =
+		"<p>Questions 1–2</p><p>TFNG.</p><p>Questions 3–4</p><p>Short.</p>";
+
+	it("không báo khi các khối phủ đúng số câu và mỗi khối một dạng", () => {
+		const html = render(TWO_GROUPS, ["tfng", "tfng", "shortans", "shortans"]);
+		expect(html).not.toContain("data-intro-range-issue");
+	});
+
+	it("báo khi bớt hoặc thêm câu", () => {
+		expect(render(TWO_GROUPS, ["tfng", "tfng", "shortans"])).toContain(
+			"chia nhóm cho 4 câu nhưng bài có 3 câu",
+		);
+		expect(
+			render(TWO_GROUPS, ["tfng", "tfng", "shortans", "shortans", "shortans"]),
+		).toContain("chia nhóm cho 4 câu nhưng bài có 5 câu");
+	});
+
+	it("báo khi một khối chứa hai dạng", () => {
+		expect(
+			render(TWO_GROUPS, ["tfng", "shortans", "tfng", "shortans"]),
+		).toContain("Questions 1–2");
+		expect(
+			render(TWO_GROUPS, ["tfng", "shortans", "tfng", "shortans"]),
+		).toContain("data-intro-range-issue");
+	});
+
+	it("báo khi các khối chồng nhau hoặc bỏ sót câu", () => {
+		const types = ["tfng", "tfng", "shortans", "shortans"];
+		expect(
+			render("<p>Questions 1–3</p><p>A</p><p>Questions 3–4</p>", types),
+		).toContain("chồng lên nhau");
+		expect(
+			render("<p>Questions 1–2</p><p>A</p><p>Questions 4</p>", types),
+		).toContain("bỏ sót câu 3");
+	});
+
+	it("không báo với hướng dẫn chỉ có một khối", () => {
+		const html = render("<p>Questions 1–3 TFNG.</p>", ["tfng", "tfng"]);
+		expect(html).not.toContain("data-intro-range-issue");
+	});
+});

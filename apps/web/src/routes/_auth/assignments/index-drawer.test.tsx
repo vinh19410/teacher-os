@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { KernelViewer } from "@teacher-os/api/contracts";
 import {
 	cleanup,
@@ -1089,5 +1090,95 @@ describe("AssignmentsRoute — quick publish & unpublish actions", () => {
 		expect(toast.success).toHaveBeenCalledWith(
 			"Đã hạ đề về bản nháp. Các lớp đã giao trước đó vẫn giữ bài bình thường.",
 		);
+	});
+});
+
+describe("AssignmentsRoute — merging exercises that share a passage", () => {
+	const passage = `<p>${Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ")}</p>`;
+	const reading = (overrides: Partial<AssignmentPrompt>): AssignmentPrompt => ({
+		...readyPrompt,
+		skill: "reading",
+		part: "p1",
+		type: "tfng",
+		task: "p1",
+		genre: "tfng",
+		prompt: "",
+		passage,
+		...overrides,
+	});
+	const headings = reading({
+		id: "ap-headings",
+		title: "Hire Me! (Headings)",
+		part: "p2",
+		type: "headings",
+		questions: [{ stem: "Paragraph A", opts: null, answer: "i", alts: "" }],
+		optionBank: ["Một", "Hai"],
+	});
+	const tfng = reading({
+		id: "ap-tfng",
+		title: "Hire Me! (TFNG)",
+		questions: [{ stem: "Claim", opts: null, answer: "TRUE", alts: "" }],
+	});
+
+	function MergeHost({ prompts }: { prompts: AssignmentPrompt[] }) {
+		const [search, setSearch] = useState<Record<string, string | undefined>>({
+			status: "ready",
+			part: "p2",
+			q: "Hire",
+		});
+		const [list, setList] = useState(prompts);
+		routeBridge.search = search;
+		routeBridge.setSearch = setSearch;
+		routeBridge.data = {
+			assignmentPrompts: list,
+			classAssignments: [],
+			classes: classesFixture,
+			viewer: { role: "teacher", canAccessFinance: true },
+		};
+		routeBridge.dispatch.mockImplementation(
+			async (action: { payload: Partial<AssignmentPrompt> }) => {
+				setList((current) => [
+					...current,
+					{ ...readyPrompt, ...action.payload, id: "ap-merged" },
+				]);
+				return { kind: "refreshed", id: "ap-merged" };
+			},
+		);
+		return (
+			<QueryClientProvider client={new QueryClient()}>
+				<AssignmentsRoute />
+			</QueryClientProvider>
+		);
+	}
+
+	it("opens the merged draft even when the active filters would hide it", async () => {
+		stubWideViewport();
+		render(<MergeHost prompts={[headings, tfng, readyPrompt]} />);
+		const panel = () =>
+			screen.getByRole("complementary", { name: "Xem trước đề" });
+		fireEvent.click(within(panel()).getByRole("button", { name: "Gộp bài" }));
+		fireEvent.click(screen.getByRole("button", { name: "Tạo bài gộp" }));
+
+		await waitFor(() =>
+			expect(
+				within(panel()).getByText("Hire Me!", { selector: "p" }),
+			).toBeTruthy(),
+		);
+		expect(within(panel()).getByText("Bản nháp")).toBeTruthy();
+		expect(routeBridge.search).toEqual({ skill: "reading" });
+		for (const title of [headings.title, tfng.title])
+			expect(screen.getByRole("button", { name: title })).toBeTruthy();
+	});
+
+	it("offers merging only for reading exercises", () => {
+		stubWideViewport();
+		routeBridge.data = {
+			assignmentPrompts: [readyPrompt],
+			classAssignments: [],
+			classes: classesFixture,
+			viewer: { role: "teacher", canAccessFinance: true },
+		};
+		render(<AssignmentsRoute />);
+		expect(screen.queryByRole("button", { name: "Gộp bài" })).toBeNull();
 	});
 });

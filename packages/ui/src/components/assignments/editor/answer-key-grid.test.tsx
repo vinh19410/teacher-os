@@ -1195,3 +1195,59 @@ describe("AnswerKeyGrid — bảo vệ bàn phím và trần explanation (#571)"
 		expect(overrideHtml).not.toContain('value="classify"');
 	});
 });
+
+describe("AnswerKeyGrid — summary rows next to a list of headings", () => {
+	const headingRow = {
+		stem: "Paragraph A",
+		answer: "ii",
+		opts: null,
+		alts: "",
+		type: "headings",
+	};
+	const summaryRow = {
+		stem: "Made of ____",
+		answer: "wood",
+		opts: null,
+		alts: "",
+		type: "summary",
+	};
+
+	it("edits the summary answer as text and accepts it", () => {
+		const html = renderGrid({
+			typeId: "headings",
+			partId: "reading_other",
+			items: [headingRow, summaryRow],
+			optionBank: ["Một", "Hai", "Ba"],
+			showErrors: true,
+			requireFilled: true,
+		});
+		expect(html).toContain('aria-label="Câu 1: ii"');
+		expect(html).not.toContain('aria-label="Câu 2: A"');
+		expect(html).toContain('value="wood"');
+		expect(html).not.toContain("không thuộc bộ đáp án");
+	});
+
+	it("keeps bank letters for a library group that adds a summary to matching", () => {
+		const html = renderGrid({
+			typeId: "features",
+			partId: "p3",
+			items: [
+				{ ...headingRow, type: "features", answer: "A" },
+				{ ...summaryRow, answer: "B" },
+			],
+			optionBank: ["Ada", "Brunel", "Curie"],
+			libraryMode: true,
+		});
+		expect(html).toContain('aria-label="Câu 28: B"');
+	});
+
+	it("keeps bank letters for a summary that owns the word bank", () => {
+		const html = renderGrid({
+			typeId: "summary",
+			partId: "p2",
+			items: [{ ...summaryRow, answer: "B" }],
+			optionBank: ["wood", "stone", "clay"],
+		});
+		expect(html).toContain('aria-label="Câu 14: B"');
+	});
+});

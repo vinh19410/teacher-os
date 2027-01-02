@@ -257,3 +257,38 @@ describe("OptionBankEditor render", () => {
 		expect(removed.items.map((item) => item.answer)).toEqual(["A", "", ""]);
 	});
 });
+
+describe("removeBankRow — prompts that mix question types", () => {
+	it("keeps the answers of rows that do not read from the bank", () => {
+		const mixed: QuestionItem[] = [
+			{ stem: "P1", answer: "C", opts: null, alts: "", type: "features" },
+			{
+				stem: "M1",
+				answer: "C",
+				opts: ["a", "b", "c", "d"],
+				alts: "",
+				type: "mcq",
+			},
+			{ stem: "S ____", answer: "wood", opts: null, alts: "", type: "summary" },
+			{ stem: "S ____", answer: "C", opts: null, alts: "", type: "summary" },
+		];
+		const result = removeBankRow(["Một", "Hai", "Ba"], mixed, "features", 1);
+		// Đáp án Summary bằng chữ giữ nguyên; đáp án là nhãn thì phải chọn lại.
+		expect(result.items.map((item) => item.answer)).toEqual([
+			"",
+			"C",
+			"wood",
+			"",
+		]);
+	});
+
+	it("still resets summary rows when the bank is their word bank", () => {
+		const result = removeBankRow(
+			["wood", "stone"],
+			[{ stem: "S ____", answer: "B", opts: null, alts: "", type: "summary" }],
+			"summary",
+			0,
+		);
+		expect(result.items[0]?.answer).toBe("");
+	});
+});

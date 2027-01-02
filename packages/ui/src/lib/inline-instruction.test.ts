@@ -10,6 +10,7 @@ import {
 	type InlineQuestionRef,
 	mapInlineMarkersToQuestions,
 	parseInlineInstruction,
+	renumberInlineMarkers,
 } from "./inline-instruction";
 
 function makeQuestions(count: number, startNumber = 1): InlineQuestionRef[] {
@@ -661,4 +662,39 @@ describe("listening IELTS real-dataset sweep", () => {
 		expect(bodyHtmlGroupCount).toBeGreaterThanOrEqual(500);
 		expect(failures).toEqual([]);
 	}, 30_000);
+});
+
+describe("renumberInlineMarkers", () => {
+	const shifted = (questions: readonly InlineQuestionRef[], by: number) =>
+		new Map(questions.map(({ q, number }) => [q, number + by]));
+
+	it("moves every gap to its question's new number", () => {
+		const questions = makeQuestions(2);
+		expect(
+			renumberInlineMarkers(
+				"<ul><li>First [1] and <strong>(2)</strong></li></ul>",
+				questions,
+				shifted(questions, 4),
+			),
+		).toBe("<ul><li>First [5] and <strong>(6)</strong></li></ul>");
+	});
+
+	it("keeps years as written", () => {
+		const questions = makeQuestions(1);
+		expect(
+			renumberInlineMarkers(
+				"<p>In [1998] the [1] opened.</p>",
+				questions,
+				shifted(questions, 2),
+			),
+		).toBe("<p>In [1998] the [3] opened.</p>");
+	});
+
+	it("returns the instruction unchanged when it has no gaps", () => {
+		const html = "<p>Write ONE WORD ONLY.</p>";
+		const questions = makeQuestions(2);
+		expect(renumberInlineMarkers(html, questions, shifted(questions, 3))).toBe(
+			html,
+		);
+	});
 });
