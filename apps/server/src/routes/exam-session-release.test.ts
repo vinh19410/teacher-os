@@ -1009,13 +1009,19 @@ describe("assignments given for a test session", () => {
 					);
 				return h;
 			}
-			const repair = (h: Harness, newDate: string) =>
+			const repair = (
+				h: Harness,
+				newDate: string,
+				students = 1,
+				oldDate = LESSON_DATE,
+			) =>
 				h.db.run(
 					sql.raw(
 						readFileSync(script("move-extra-class-date"), "utf8")
 							.replace("CLASS_ID", "cl-1")
-							.replace("OLD_DATE", LESSON_DATE)
-							.replace("NEW_DATE", newDate),
+							.replace("OLD_DATE", oldDate)
+							.replace("NEW_DATE", newDate)
+							.replace("'STUDENTS'", `'${students}'`),
 					),
 				);
 			const both = [`cl-1 ${LESSON_DATE}`, "cl-1 2026-11-25"];
@@ -1047,14 +1053,15 @@ describe("assignments given for a test session", () => {
 				await leave(h, "enr-new");
 				await invite(h, "stu-new", "enr-again");
 				expect(await extraDates(h)).toContain(`cl-1 ${LESSON_DATE}`);
-				await repair(h, "2026-11-25");
+				await repair(h, "2026-11-25", 0);
 				expect(await extraDates(h)).toEqual([]);
 			});
 
-			test("are not changed by a repair toward a date the class does not have", async () => {
+			test("are not changed by a repair with a wrong date or with the two dates swapped", async () => {
 				const h = await affectedClass();
 				await repair(h, "2026-11-26");
 				await repair(h, "26/11/2026");
+				await repair(h, LESSON_DATE, 1, "2026-11-25");
 				expect(await extraDates(h)).toEqual(both);
 			});
 		});

@@ -1048,12 +1048,15 @@ wrangler d1 execute <db-name> --remote \
 Do not use `--file` here: with `--remote` it imports the file, which prints no rows and
 makes the database unavailable while it runs.
 
-Each row is a date that some active students do not have. An affected class has two such
-dates: the old one and the one the session was moved to. Check on the class page which is
-which; other differences between students also show up here. To repair, back up D1, fill
-in the class id, the old date and the new date in a copy of
-`packages/db/scripts/move-extra-class-date.sql`, and run that copy the same way with
-`--command`. It keeps attendance, homework and invoices, and changes nothing when the
+Each row is a date that some active students do not have. An affected class usually has
+two such dates: the old one and the one the session was moved to. When only students who
+left still hold the old date, it is the only row and `students_on_date` is 0. Check on
+the class page which date is which; other differences between students also show up here.
+To repair, back up D1, fill in the class id, the old date, the new date and the old
+date's `students_on_date` in a copy of `packages/db/scripts/move-extra-class-date.sql`,
+and run that copy the same way with `--command`. Nothing changes when that number does
+not match, which is what stops two swapped dates from moving the whole class back. When
+both dates have the same number of students, check the dates twice. It keeps attendance, homework and invoices, and changes nothing when the
 class has no session on the new date. Run the query again: the class must be gone from
 the list. If its sessions were synced with the curriculum while it was affected, sync them
 again to bring back the last session. Materials attached to the old date stay there, so attach them to the new one.
