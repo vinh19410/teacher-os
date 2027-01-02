@@ -234,6 +234,18 @@ describe("ShadowingSentenceList", () => {
 		expectRowInList(6);
 	});
 
+	it("leaves the list where the learner scrolled while the IPA was loading", () => {
+		const { rerender } = render(<List activeIndex={0} ipaLoaded={false} />);
+		fireEvent.click(
+			screen.getByRole("button", { name: "IPA của danh sách câu" }),
+		);
+		fireEvent.wheel(list());
+		layout.scrollTop = 400;
+		rerender(<List activeIndex={0} />);
+		expect(screen.getByText("ipa 1")).toBeTruthy();
+		expect(layout.scrollTop).toBe(400);
+	});
+
 	it("counts a sentence below the edge of the screen as hidden", () => {
 		layout.listTop = 600;
 		const { rerender } = render(<List activeIndex={0} />);

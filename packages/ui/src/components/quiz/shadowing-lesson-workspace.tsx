@@ -977,7 +977,7 @@ export function ShadowingLessonWorkspace({
 								onLookup={dictionary ? openWord : undefined}
 								lookupPaused={recPhase !== "idle"}
 							/>
-							{showIpa ? (
+							{showIpa || (showListIpa && ipa.failed) ? (
 								<p className="text-muted-foreground text-xs">
 									{ipa.failed ? (
 										<>

@@ -187,6 +187,16 @@ describe("IPA in the shadowing lesson", () => {
 	});
 });
 
+describe("IPA of the sentence list only", () => {
+	it("also says when the data fails to load", async () => {
+		window.localStorage.setItem("shadowing-ipa-sentence", "0");
+		window.localStorage.setItem("shadowing-ipa-list", "1");
+		vi.mocked(loadEnglishIpa).mockRejectedValueOnce(new Error("offline"));
+		await renderLesson();
+		expect(screen.getByText(/Chưa tải được phiên âm/)).toBeTruthy();
+	});
+});
+
 describe("looking up a word in the shadowing lesson", () => {
 	it("opens the dictionary with IPA and meaning, without the punctuation", async () => {
 		await renderLesson();

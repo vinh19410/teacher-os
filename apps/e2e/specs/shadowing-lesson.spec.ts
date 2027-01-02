@@ -867,6 +867,8 @@ test.describe("Shadowing practice UI (#1091)", () => {
 								type: "shadowing",
 								startMs: 2_000,
 								endMs: 9_000,
+								translation:
+									"Chào bạn! Mình là Kiki, mình không đọc biển báo cổ, và dưới kia có một ngôi làng tuyệt vời!",
 							},
 							{
 								stem: "We're having the best problems.",
@@ -876,6 +878,7 @@ test.describe("Shadowing practice UI (#1091)", () => {
 								type: "shadowing",
 								startMs: 9_000,
 								endMs: 10_200,
+								translation: "Chúng ta đang có những vấn đề hay nhất.",
 							},
 						],
 					},

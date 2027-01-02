@@ -213,6 +213,8 @@ export function useSentenceListScroll(
 		if (!list) return;
 		const stopFollowing = () => {
 			followingRef.current = false;
+			// Phiên âm có thể về sau lúc bấm nút: chỗ người học vừa cuộn tới mới là đúng.
+			keepRef.current = null;
 		};
 		const onPointerDown = (event: PointerEvent) => {
 			// Bấm vào thanh cuộn thì đích là chính danh sách, không phải một câu.
