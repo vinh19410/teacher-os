@@ -326,6 +326,93 @@ describe("student dictionary API (GET /api/student/dictionary)", () => {
 		expect(audioBadRangeRes.headers.get("content-range")).toBe("bytes */4");
 	});
 
+	test("answers contractions and -s forms in Vietnamese before the cache and upstream", async () => {
+		fakeUpstream.calls.length = 0;
+		await db.insert(schema.organization).values({
+			id: "org-dict-other",
+			name: "Other org",
+		});
+		await db.insert(schema.vocabDeck).values({
+			id: "deck-org-other",
+			orgId: "org-dict-other",
+			title: "Other class",
+		});
+		await db.insert(schema.vocabWord).values({
+			id: "word-org-other",
+			deckId: "deck-org-other",
+			word: "zorble",
+			translation: "từ của trung tâm khác",
+		});
+		await db.insert(schema.dictionaryViEntry).values([
+			{
+				word: "care",
+				phonetic: "/keə/",
+				translation: "sự chăm sóc",
+				payloadJson: JSON.stringify({ meanings: [], examples: [] }),
+				sourceVersion: "test",
+				updatedAt: clockMs,
+			},
+			{
+				word: "car",
+				phonetic: "/kɑː/",
+				translation: "xe ô tô",
+				payloadJson: JSON.stringify({ meanings: [], examples: [] }),
+				sourceVersion: "test",
+				updatedAt: clockMs,
+			},
+		]);
+		// Kết quả «không tìm thấy» đã lưu từ trước không được che nghĩa mới.
+		await db.insert(schema.dictionaryCache).values({
+			word: "i'm",
+			status: "not_found",
+			payloadJson: null,
+			expiresAt: clockMs + 60_000,
+			updatedAt: clockMs,
+		});
+		const lookup = async (word: string) => {
+			const res = await app.request(
+				`/api/student/dictionary?word=${encodeURIComponent(word)}`,
+				{ headers: headersFor("student1") },
+			);
+			expect(res.status).toBe(200);
+			return dictionaryLookupResponseSchema.parse(await res.json());
+		};
+
+		expect(await lookup("I’m")).toMatchObject({
+			word: "i'm",
+			found: true,
+			source: "vocab_library",
+			translation: "(I am) tôi là, tôi đang",
+		});
+		expect(await lookup("cares")).toMatchObject({
+			word: "care",
+			source: "wiktionary_vi",
+			translation: "sự chăm sóc",
+			phonetic: null,
+		});
+		expect(await lookup("car's")).toMatchObject({
+			word: "car",
+			translation: "xe ô tô",
+			phonetic: null,
+		});
+		expect(await lookup("sustainables")).toMatchObject({
+			word: "sustainable",
+			source: "vocab_library",
+			audioUrl: null,
+		});
+		expect(await lookup("co-workers")).toMatchObject({
+			word: "co-worker",
+			translation: "đồng nghiệp",
+		});
+		expect(fakeUpstream.calls).toEqual([]);
+
+		// Từ gốc chỉ có ở trung tâm khác thì học viên này không thấy.
+		expect(await lookup("zorbles")).toMatchObject({
+			word: "zorbles",
+			found: false,
+		});
+	});
+
 	test("Tier 2 hits dictionary_vi_entry before cache/upstream, and Tier 1 vocab_library_word takes precedence over Tier 2", async () => {
 		fakeUpstream.calls.length = 0;
 

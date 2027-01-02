@@ -14,6 +14,7 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "../../app";
 import { studentCanLookUpDeckCondition } from "../vocab-provision";
+import { baseWordCandidates, writtenMeaning } from "./english-word-forms";
 import type {
 	DictionaryUpstreamClient,
 	DictionaryUpstreamPayload,
@@ -80,23 +81,31 @@ function parseWiktionaryViPayload(raw: string | null): {
 	}
 }
 
-/**
- * Waterfall 4 tầng tra từ điển cho học viên (LMS-FB-24):
- * 1. D1 `vocab_library_word` (ưu tiên kèm R2 `audio_key` first-party nếu có trong `vocab_word` của org).
- * 2. D1 `dictionary_vi_entry` (từ điển Anh–Việt Wiktionary/Kaikki, CC BY-SA 4.0).
- * 3. D1 `dictionary_cache` (TTL 30 ngày cho `found`, 24 giờ cho `not_found`).
- * 4. Upstream server-side (`api.dictionaryapi.dev`, timeout 4s, có DI fake offline) rồi ghi cache.
- */
-export async function lookupStudentDictionaryWord(opts: {
+function writtenMeaningEntry(word: string): DictionaryLookupResponse | null {
+	const translation = writtenMeaning(word);
+	if (!translation) return null;
+	return {
+		word,
+		found: true,
+		source: "vocab_library",
+		phonetic: null,
+		translation,
+		meanings: [
+			{ partOfSpeech: "", definitions: [{ definition: translation }] },
+		],
+		examples: [],
+		audioUrl: null,
+	};
+}
+
+/** Tầng 1 và 2: các nguồn có nghĩa tiếng Việt trên D1. */
+async function lookupVietnameseEntry(opts: {
 	db: Db;
 	orgId: string;
 	studentId: string;
 	word: string;
-	upstream: DictionaryUpstreamClient;
-	now?: () => number;
-}): Promise<DictionaryServiceResult> {
-	const { db, orgId, studentId, word, upstream } = opts;
-	const nowMs = (opts.now ?? Date.now)();
+}): Promise<DictionaryLookupResponse | null> {
+	const { db, orgId, studentId, word } = opts;
 
 	// Tầng 1: Tra `vocab_library_word` trong D1 + đối chiếu R2 `audio_key` first-party từ `vocab_word` (org của học viên).
 	const [libMatch] = await db
@@ -181,17 +190,14 @@ export async function lookupStudentDictionaryWord(opts: {
 		}
 
 		return {
-			ok: true,
-			data: {
-				word,
-				found: true,
-				source: "vocab_library",
-				phonetic,
-				translation,
-				meanings,
-				examples,
-				audioUrl,
-			},
+			word,
+			found: true,
+			source: "vocab_library",
+			phonetic,
+			translation,
+			meanings,
+			examples,
+			audioUrl,
 		};
 	}
 
@@ -214,22 +220,55 @@ export async function lookupStudentDictionaryWord(opts: {
 		const examples = parsed?.examples ?? [];
 		if (translation || meanings.length > 0) {
 			return {
-				ok: true,
-				data: {
-					word,
-					found: true,
-					source: "wiktionary_vi",
-					phonetic: viMatch.phonetic?.trim() || null,
-					translation,
-					meanings,
-					examples,
-					audioUrl: null,
-				},
+				word,
+				found: true,
+				source: "wiktionary_vi",
+				phonetic: viMatch.phonetic?.trim() || null,
+				translation,
+				meanings,
+				examples,
+				audioUrl: null,
 			};
 		}
 	}
 
-	// Tầng 3: Tra `dictionary_cache` (còn hạn TTL).
+	return null;
+}
+
+/**
+ * Waterfall tra từ điển cho học viên (LMS-FB-24):
+ * 1. D1 `vocab_library_word` (ưu tiên kèm R2 `audio_key` first-party nếu có trong `vocab_word` của org).
+ * 2. D1 `dictionary_vi_entry` (từ điển Anh–Việt Wiktionary/Kaikki, CC BY-SA 4.0).
+ * 3. Nghĩa tự soạn, rồi từ gốc của `'s` và `-s` ở các tầng trên (`word` trả về là từ gốc).
+ * 4. D1 `dictionary_cache` (TTL 30 ngày cho `found`, 24 giờ cho `not_found`).
+ * 5. Upstream server-side (`api.dictionaryapi.dev`, timeout 4s, có DI fake offline) rồi ghi cache.
+ */
+export async function lookupStudentDictionaryWord(opts: {
+	db: Db;
+	orgId: string;
+	studentId: string;
+	word: string;
+	upstream: DictionaryUpstreamClient;
+	now?: () => number;
+}): Promise<DictionaryServiceResult> {
+	const { db, word, upstream } = opts;
+	const nowMs = (opts.now ?? Date.now)();
+
+	const exact =
+		(await lookupVietnameseEntry(opts)) ?? writtenMeaningEntry(word);
+	if (exact) return { ok: true, data: exact };
+
+	for (const base of baseWordCandidates(word)) {
+		const entry =
+			(await lookupVietnameseEntry({ ...opts, word: base })) ??
+			writtenMeaningEntry(base);
+		if (entry) {
+			// Nghĩa dùng chung được, còn cách đọc của `names` thì khác `name`.
+			return { ok: true, data: { ...entry, phonetic: null, audioUrl: null } };
+		}
+	}
+
+	// Tầng 4: Tra `dictionary_cache` (còn hạn TTL).
 	const [cached] = await db
 		.select({
 			word: dictionaryCache.word,
@@ -275,7 +314,7 @@ export async function lookupStudentDictionaryWord(opts: {
 		}
 	}
 
-	// Tầng 4: Fallback upstream server-side (`api.dictionaryapi.dev`) + ghi cache D1.
+	// Tầng 5: Fallback upstream server-side (`api.dictionaryapi.dev`) + ghi cache D1.
 	const upstreamResult = await upstream.lookup(word);
 	if (upstreamResult.status === "error") {
 		return {
