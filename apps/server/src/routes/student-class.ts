@@ -23,6 +23,10 @@ import { communicationOverallScore } from "@teacher-os/api/lib/ielts-band";
 import { normalizeObjectiveScore } from "@teacher-os/api/lib/objective-score";
 import { isSafeMaterialUrl } from "@teacher-os/api/material-contracts";
 import {
+	computeStudentSessionProgress,
+	type StudentSessionProgress,
+} from "@teacher-os/api/student-session-progress";
+import {
 	addDaysISO,
 	isRunningPastMidnight,
 	vietnamSessionEndMs,
@@ -68,7 +72,6 @@ export const studentClassColumns = {
 	level: classTable.level,
 	mode: classTable.mode,
 	schedule: classTable.schedule,
-	sessionsDone: classTable.sessionsDone,
 	sessionsTotal: classTable.sessionsTotal,
 	status: classTable.status,
 	enrollmentId: enrollment.id,
@@ -82,7 +85,6 @@ interface StudentClassRow {
 	level: string;
 	mode: string;
 	schedule: string;
-	sessionsDone: number;
 	sessionsTotal: number;
 	status: string;
 	enrollmentId: string;
@@ -246,10 +248,70 @@ export async function loadNextSession(
 	return null;
 }
 
+/**
+ * Tính tiến độ buổi học per-enrollment từ bảng `lesson` cho danh sách lớp
+ * của học viên. Chỉ query `lesson` cho enrollment `active` (chunk theo
+ * `D1_IN_ARRAY_CHUNK` để giữ dưới trần bind param của D1); enrollment `invited`
+ * luôn dùng mảng rỗng để fallback về `0 / class.sessions_total`.
+ */
+export async function loadStudentSessionProgressByEnrollment(
+	db: Db,
+	orgId: string,
+	rows: readonly Pick<
+		StudentClassRow,
+		"enrollmentId" | "enrollmentStatus" | "sessionsTotal"
+	>[],
+): Promise<Map<string, StudentSessionProgress>> {
+	const result = new Map<string, StudentSessionProgress>();
+	if (rows.length === 0) return result;
+
+	const activeEnrollmentIds = [
+		...new Set(
+			rows
+				.filter((r) => r.enrollmentStatus === "active")
+				.map((r) => r.enrollmentId),
+		),
+	];
+
+	const lessonsByEnrollment = new Map<
+		string,
+		{ status: string; attendance: string | null }[]
+	>();
+	for (let i = 0; i < activeEnrollmentIds.length; i += D1_IN_ARRAY_CHUNK) {
+		const slice = activeEnrollmentIds.slice(i, i + D1_IN_ARRAY_CHUNK);
+		const chunkRows = await db
+			.select({
+				enrollmentId: lesson.enrollmentId,
+				status: lesson.status,
+				attendance: lesson.attendance,
+			})
+			.from(lesson)
+			.where(and(eq(lesson.orgId, orgId), inArray(lesson.enrollmentId, slice)));
+		for (const row of chunkRows) {
+			const bucket = lessonsByEnrollment.get(row.enrollmentId) ?? [];
+			bucket.push({ status: row.status, attendance: row.attendance });
+			lessonsByEnrollment.set(row.enrollmentId, bucket);
+		}
+	}
+
+	for (const row of rows) {
+		const enrollmentLessons =
+			row.enrollmentStatus === "active"
+				? (lessonsByEnrollment.get(row.enrollmentId) ?? [])
+				: [];
+		result.set(
+			row.enrollmentId,
+			computeStudentSessionProgress(enrollmentLessons, row.sessionsTotal),
+		);
+	}
+	return result;
+}
+
 export function toStudentClass(
 	row: StudentClassRow,
 	nextSession: StudentNextSession | null,
 	teacher: StudentTeacher | null,
+	progress: Pick<StudentSessionProgress, "held" | "total">,
 ): StudentClass {
 	const type: ClassType =
 		row.type === "communication" ? "communication" : "ielts";
@@ -260,8 +322,8 @@ export function toStudentClass(
 		level: normalizeClassLevel(type, row.level),
 		mode: row.mode,
 		schedule: formatSchedule(row.schedule),
-		sessionsDone: row.sessionsDone,
-		sessionsTotal: row.sessionsTotal,
+		sessionsDone: progress.held,
+		sessionsTotal: progress.total,
 		status: (row.status === "paused"
 			? "paused"
 			: "active") satisfies ClassStatus,

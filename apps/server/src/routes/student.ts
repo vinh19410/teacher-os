@@ -84,6 +84,7 @@ import {
 	type StudentLessonMaterialView,
 } from "@teacher-os/api/material-contracts";
 import { parseStartDateStrict } from "@teacher-os/api/skeleton";
+import { computeStudentSessionProgress } from "@teacher-os/api/student-session-progress";
 import {
 	evaluateZoomJoinWindow,
 	formatZoomJoinWindowMessage,
@@ -193,6 +194,7 @@ import {
 	loadClassAssignmentItems,
 	loadClassTeachers,
 	loadNextSession,
+	loadStudentSessionProgressByEnrollment,
 	orderStudentLessons,
 	studentClassColumns,
 	toStudentClass,
@@ -1458,18 +1460,27 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			loadMilestoneLocks(db, orgId, s.id),
 		]);
 
-		const classes = await Promise.all(
-			enrollmentRows.map(async (cls) =>
-				toStudentClass(
-					cls,
-					cls.status === "active" && cls.enrollmentStatus === "active"
-						? redactLockedNextSession(
-								await loadNextSession(db, orgId, cls.id, now, cls.enrollmentId),
-								milestoneLocks.get(cls.id),
-							)
-						: null,
-					teacherOf(cls.id),
-				),
+		const [progressByEnrollment, ...nextSessions] = await Promise.all([
+			loadStudentSessionProgressByEnrollment(db, orgId, enrollmentRows),
+			...enrollmentRows.map((cls) =>
+				cls.status === "active" && cls.enrollmentStatus === "active"
+					? loadNextSession(db, orgId, cls.id, now, cls.enrollmentId)
+					: Promise.resolve(null),
+			),
+		]);
+
+		const classes = enrollmentRows.map((cls, index) =>
+			toStudentClass(
+				cls,
+				cls.status === "active" && cls.enrollmentStatus === "active"
+					? redactLockedNextSession(
+							nextSessions[index] ?? null,
+							milestoneLocks.get(cls.id),
+						)
+					: null,
+				teacherOf(cls.id),
+				progressByEnrollment.get(cls.enrollmentId) ??
+					computeStudentSessionProgress([], cls.sessionsTotal),
 			),
 		);
 
@@ -1759,6 +1770,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					row,
 					redactLockedNextSession(nextSession, milestoneLock),
 					teacherOf(row.id),
+					computeStudentSessionProgress(lessonRows, row.sessionsTotal),
 				),
 				startDate: row.startDate,
 			},
@@ -2559,28 +2571,15 @@ export function studentRoutes(deps: StudentRouteDeps) {
 
 		const now = deps.now ? deps.now() : new Date();
 		const classIds = classRows.map((r) => r.id);
-		const [teacherOf, milestoneLocks, ...nextSessions] = await Promise.all([
+		const [
+			teacherOf,
+			milestoneLocks,
+			lessonRows,
+			meetingRows,
+			...nextSessions
+		] = await Promise.all([
 			loadClassTeachers(db, orgId),
 			loadMilestoneLocks(db, orgId, s.id),
-			...classRows.map((r) =>
-				r.status === "active"
-					? loadNextSession(db, orgId, r.id, now, r.enrollmentId)
-					: Promise.resolve(null),
-			),
-		]);
-
-		const classes = classRows.map((row, index) =>
-			toStudentClass(
-				row,
-				redactLockedNextSession(
-					nextSessions[index] ?? null,
-					milestoneLocks.get(row.id),
-				),
-				teacherOf(row.id),
-			),
-		);
-
-		const [lessonRows, meetingRows] = await Promise.all([
 			db
 				.select({
 					id: lesson.id,
@@ -2602,6 +2601,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				.where(
 					and(
 						eq(lesson.orgId, orgId),
+						eq(enrollment.orgId, orgId),
 						eq(enrollment.studentId, s.id),
 						eq(enrollment.status, "active"),
 					),
@@ -2630,7 +2630,36 @@ export function studentRoutes(deps: StudentRouteDeps) {
 						inArray(classSessionMeeting.classId, classIds),
 					),
 				),
+			...classRows.map((r) =>
+				r.status === "active"
+					? loadNextSession(db, orgId, r.id, now, r.enrollmentId)
+					: Promise.resolve(null),
+			),
 		]);
+
+		// Gom bài học theo enrollment TRƯỚC khi lọc lớp paused để giữ đúng tiến độ buổi học
+		// và heuristic orderStudentLessons cho lớp legacy.
+		const lessonsByEnrollment = new Map<string, typeof lessonRows>();
+		for (const row of lessonRows) {
+			const list = lessonsByEnrollment.get(row.enrollmentId) ?? [];
+			list.push(row);
+			lessonsByEnrollment.set(row.enrollmentId, list);
+		}
+
+		const classes = classRows.map((row, index) =>
+			toStudentClass(
+				row,
+				redactLockedNextSession(
+					nextSessions[index] ?? null,
+					milestoneLocks.get(row.id),
+				),
+				teacherOf(row.id),
+				computeStudentSessionProgress(
+					lessonsByEnrollment.get(row.enrollmentId) ?? [],
+					row.sessionsTotal,
+				),
+			),
+		);
 
 		const absenceShiftMaps = await loadStudentAbsenceShiftMaps(
 			db,
@@ -2641,19 +2670,13 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			meetingRows.map((m) => [`${m.classId}|${m.date}`, m]),
 		);
 
-		// Gom bài học theo từng lớp để giữ đúng heuristic orderStudentLessons cho lớp legacy
-		const lessonsByClass = new Map<string, typeof lessonRows>();
-		for (const row of lessonRows) {
-			const list = lessonsByClass.get(row.classId) ?? [];
-			list.push(row);
-			lessonsByClass.set(row.classId, list);
-		}
-
 		const datedLessons: StudentScheduleLesson[] = [];
 		const undatedLessons: StudentScheduleLesson[] = [];
 
 		for (const classRow of classRows) {
-			const rawClassLessons = (lessonsByClass.get(classRow.id) ?? []).filter(
+			const rawClassLessons = (
+				lessonsByEnrollment.get(classRow.enrollmentId) ?? []
+			).filter(
 				(l) =>
 					classRow.status === "active" ||
 					l.status === "completed" ||

@@ -222,23 +222,31 @@ describe("toStudentClass", () => {
 			level: "Band 7.0",
 			mode: "Online",
 			schedule: '{"days":[0,2],"start":"19:00","end":"20:30"}',
-			sessionsDone: 1,
 			sessionsTotal: 12,
 			status: "active",
 			enrollmentId: "enr-1",
 			enrollmentStatus: "active",
 		};
+		const progress = { held: 3, total: 10 };
 
 		const comm = toStudentClass(
 			{ ...baseClass, type: "communication" },
 			null,
 			null,
+			progress,
 		);
 		expect(comm.type).toBe("communication");
 		expect(comm.level).toBe("");
+		expect(comm.sessionsDone).toBe(3);
+		expect(comm.sessionsTotal).toBe(10);
 
-		const ielts = toStudentClass({ ...baseClass, type: "ielts" }, null, null);
+		const ielts = toStudentClass({ ...baseClass, type: "ielts" }, null, null, {
+			held: 0,
+			total: 5,
+		});
 		expect(ielts.type).toBe("ielts");
 		expect(ielts.level).toBe("Band 7.0");
+		expect(ielts.sessionsDone).toBe(0);
+		expect(ielts.sessionsTotal).toBe(5);
 	});
 });
