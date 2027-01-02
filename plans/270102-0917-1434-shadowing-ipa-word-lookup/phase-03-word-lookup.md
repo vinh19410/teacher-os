@@ -1,7 +1,7 @@
 ---
 phase: 3
 title: "Tra từ"
-status: pending
+status: completed
 priority: P1
 dependencies: [2]
 ---

@@ -1,7 +1,7 @@
 ---
 phase: 1
 title: "Dữ liệu và module IPA"
-status: pending
+status: completed
 priority: P1
 dependencies: []
 ---

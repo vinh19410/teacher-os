@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: "Hiển thị và công tắc"
-status: pending
+status: completed
 priority: P1
 dependencies: [1]
 ---

@@ -1,7 +1,7 @@
 ---
 title: "Shadowing: phiên âm IPA và bấm vào từ để tra"
 description: "Phiên âm giọng Mỹ dưới từng từ của câu đang luyện, và bấm vào từ để xem nghĩa mà không rời bài"
-status: in-progress
+status: completed
 priority: P1
 effort: "4 phases"
 branch: "vinh19410/feat-shadowing-hien-phien-am-ipa-va-bam-vao-tu-d"
@@ -51,20 +51,20 @@ Học viên thấy phiên âm dưới từng từ của câu đang luyện, và 
 
 | # | Phase | Depends | Status |
 |---|-------|---------|--------|
-| 1 | [Dữ liệu và module IPA](./phase-01-ipa-data.md) | - | Pending |
-| 2 | [Hiển thị và công tắc](./phase-02-display.md) | 1 | Pending |
-| 3 | [Tra từ](./phase-03-word-lookup.md) | 2 | Pending |
-| 4 | [Bằng chứng và tài liệu](./phase-04-proof-and-docs.md) | 1, 2, 3 | Pending |
+| 1 | [Dữ liệu và module IPA](./phase-01-ipa-data.md) | - | Completed |
+| 2 | [Hiển thị và công tắc](./phase-02-display.md) | 1 | Completed |
+| 3 | [Tra từ](./phase-03-word-lookup.md) | 2 | Completed |
+| 4 | [Bằng chứng và tài liệu](./phase-04-proof-and-docs.md) | 1, 2, 3 | Completed |
 
 ## Success Criteria
 
-- [ ] AC1: Ít nhất 95% số từ của 14 bài có phiên âm; danh sách từ thiếu có trong POT.
-- [ ] AC2: `don't`, `I'm`, `my name's` hiện phiên âm đúng.
-- [ ] AC3: Bấm một từ thì popover hiện phiên âm, nghĩa tiếng Việt và nút nghe. Danh sách từ của 14 bài còn thiếu nghĩa Việt có trong POT.
-- [ ] AC4: Bật/tắt IPA giữ nguyên sau khi tải lại trang.
-- [ ] AC5: Bài không phải shadowing không tải dữ liệu IPA.
-- [ ] AC6: Dùng được bằng bàn phím; không vỡ bố cục ở 1440×900, 768×1024, 375×812, cả light và dark.
-- [ ] AC7: Bài tính giờ vẫn khóa từ điển; phím tắt không chạy khi popover mở; mở popover thì audio dừng.
+- [x] AC1: Ít nhất 95% số từ của 14 bài có phiên âm; danh sách từ thiếu có trong POT.
+- [x] AC2: `don't`, `I'm`, `my name's` hiện phiên âm đúng.
+- [x] AC3: Bấm một từ thì popover hiện phiên âm, nghĩa tiếng Việt và nút nghe. Danh sách từ của 14 bài còn thiếu nghĩa Việt có trong POT.
+- [x] AC4: Bật/tắt IPA giữ nguyên sau khi tải lại trang.
+- [x] AC5: Bài không phải shadowing không tải dữ liệu IPA.
+- [x] AC6: Dùng được bằng bàn phím; không vỡ bố cục ở 1440×900, 768×1024, 375×812, cả light và dark.
+- [x] AC7: Bài tính giờ vẫn khóa từ điển; phím tắt không chạy khi popover mở; mở popover thì audio dừng.
 
 ## Risks
 
