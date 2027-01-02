@@ -170,7 +170,7 @@ export function StudentTuitionDetailView({
 	const displayDue = isSettled ? 0 : data.amountDue;
 
 	return (
-		<div className="mx-auto flex w-full max-w-md flex-col gap-6 p-6">
+		<div className="mx-auto flex w-full max-w-md flex-col gap-6 px-0 py-2 sm:p-6">
 			<header>
 				<Link
 					to="/tuition"
@@ -181,25 +181,29 @@ export function StudentTuitionDetailView({
 				</Link>
 				<p className="mt-2 text-muted-foreground text-xs">{studentName}</p>
 				<h1 className="mt-1 font-extrabold text-2xl tracking-[-0.02em]">
-					<span className="font-mono text-primary">{data.invoiceCode}</span>
-					{" · "}
-					{data.amount.toLocaleString("vi-VN")}đ
+					<span className="font-mono text-primary">{data.invoiceCode}</span>{" "}
+					<span className="whitespace-nowrap tabular-nums">
+						· {data.amount.toLocaleString("vi-VN")}đ
+					</span>
 				</h1>
-				<div className="mt-4 grid grid-cols-2 gap-4">
-					<div className="rounded-xl border bg-card p-4 text-card-foreground shadow-sm">
+				<div
+					className="mt-4 flex flex-wrap gap-3 sm:grid sm:grid-cols-2 sm:gap-4"
+					data-testid="student-invoice-stats"
+				>
+					<div className="min-w-max grow basis-[calc(50%-0.5rem)] rounded-xl border bg-card p-3 text-card-foreground shadow-sm sm:min-w-0 sm:basis-auto sm:p-4">
 						<div className="font-mono text-[10px] text-muted-foreground uppercase tracking-[0.18em]">
 							Đã đóng
 						</div>
-						<div className="mt-2 break-words font-medium font-mono text-foreground text-lg tabular-nums leading-none">
+						<div className="mt-2 whitespace-nowrap font-medium font-mono text-base text-foreground tabular-nums leading-none sm:text-lg">
 							{displayPaid.toLocaleString("vi-VN")}đ
 						</div>
 					</div>
-					<div className="rounded-xl border bg-card p-4 text-card-foreground shadow-sm">
+					<div className="min-w-max grow basis-[calc(50%-0.5rem)] rounded-xl border bg-card p-3 text-card-foreground shadow-sm sm:min-w-0 sm:basis-auto sm:p-4">
 						<div className="font-mono text-[10px] text-muted-foreground uppercase tracking-[0.18em]">
 							Còn lại
 						</div>
 						<div
-							className={`mt-2 break-words font-medium font-mono text-lg tabular-nums leading-none ${
+							className={`mt-2 whitespace-nowrap font-medium font-mono text-base tabular-nums leading-none sm:text-lg ${
 								displayDue > 0 ? "text-destructive" : "text-foreground"
 							}`}
 						>

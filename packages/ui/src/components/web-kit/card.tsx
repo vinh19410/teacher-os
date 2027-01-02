@@ -44,9 +44,18 @@ export interface StatCardProps {
 	/** Thẻ cần chú ý: số đỏ text-destructive (design `Stat hot`). */
 	hot?: boolean;
 	className?: string;
+	/** Class tuỳ chọn cho phần tử hiển thị số (vd. `max-sm:whitespace-nowrap`). */
+	numClassName?: string;
 }
 
-export function StatCard({ num, label, sub, hot, className }: StatCardProps) {
+export function StatCard({
+	num,
+	label,
+	sub,
+	hot,
+	className,
+	numClassName,
+}: StatCardProps) {
 	return (
 		<div
 			className={cn(
@@ -60,6 +69,7 @@ export function StatCard({ num, label, sub, hot, className }: StatCardProps) {
 				className={cn(
 					"break-words font-semibold text-2xl tabular-nums tracking-tight",
 					hot && "text-destructive",
+					numClassName,
 				)}
 			>
 				{num}

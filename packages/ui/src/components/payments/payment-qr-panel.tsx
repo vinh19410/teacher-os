@@ -91,7 +91,12 @@ export function PaymentQrPanel({
 				: "open";
 	const showQrInstructions = state === "open" || state === "partial";
 
-	const rows: Array<{ label: string; value: string; mono?: boolean }> =
+	const rows: Array<{
+		label: string;
+		value: string;
+		mono?: boolean;
+		nowrap?: boolean;
+	}> =
 		showQrInstructions && data.bank
 			? [
 					{ label: strings.fields.bank, value: data.bank.brandName },
@@ -105,6 +110,7 @@ export function PaymentQrPanel({
 						label: strings.fields.amount,
 						value: fmt(data.amountDue),
 						mono: true,
+						nowrap: true,
 					},
 					{ label: strings.fields.memo, value: data.memo ?? "", mono: true },
 				]
@@ -138,10 +144,10 @@ export function PaymentQrPanel({
 						<img
 							src={data.qrUrl}
 							alt={`Mã QR chuyển khoản ${fmt(data.amountDue)} cho ${data.bank.holderName}`}
-							className="size-64 rounded-md border bg-white p-2"
+							className="aspect-square w-64 max-w-full rounded-md border bg-white p-2"
 						/>
 					) : (
-						<div className="flex size-64 items-center justify-center rounded-md border text-muted-foreground text-xs">
+						<div className="flex aspect-square w-64 max-w-full items-center justify-center rounded-md border text-muted-foreground text-xs">
 							Không tạo được ảnh QR
 						</div>
 					)}
@@ -149,24 +155,25 @@ export function PaymentQrPanel({
 						{rows.map((row) => (
 							<div
 								key={row.label}
-								className="flex items-center justify-between gap-3 py-1.5"
+								className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1.5"
 							>
 								<dt className="shrink-0 text-muted-foreground text-sm">
 									{row.label}
 								</dt>
-								<dd className="flex items-center gap-2 text-right">
+								<dd className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 text-right">
 									<span
-										className={
+										className={cn(
 											row.mono
 												? "select-all font-medium font-mono text-foreground text-sm tabular-nums"
-												: "select-all text-sm"
-										}
+												: "select-all text-sm",
+											row.nowrap ? "whitespace-nowrap" : "min-w-0 break-words",
+										)}
 									>
 										{row.value}
 									</span>
 									<button
 										type="button"
-										className="rounded-md px-2 py-1 text-primary text-xs outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
+										className="shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-primary text-xs outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
 										onClick={() => copy(row.label, row.value)}
 									>
 										{copied === row.label ? strings.copied : strings.copy}

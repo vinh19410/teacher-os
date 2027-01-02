@@ -207,7 +207,7 @@ function InvoiceDetailContent() {
 			/>
 
 			<div className="grid grid-cols-[minmax(0,1fr)_minmax(0,380px)] gap-6 max-app:grid-cols-1">
-				<div className="flex flex-col gap-6">
+				<div className="flex min-w-0 flex-col gap-6">
 					<Card className="flex flex-col gap-4">
 						<h2 className="font-semibold leading-none">Thông tin hóa đơn</h2>
 						<dl>
@@ -247,13 +247,25 @@ function InvoiceDetailContent() {
 					</Card>
 
 					{/* 3 stat tiles: Số tiền / Đã thu / Còn lại (hot khi còn phải thu) */}
-					<div className="grid grid-cols-3 gap-4">
-						<StatCard num={fmtVND(inv.amount)} label="Số tiền" />
-						<StatCard num={fmtVND(received)} label="Đã thu" />
+					<div
+						className="grid grid-cols-1 gap-4 sm:grid-cols-3"
+						data-testid="invoice-stat-tiles"
+					>
+						<StatCard
+							num={fmtVND(inv.amount)}
+							label="Số tiền"
+							numClassName="max-sm:whitespace-nowrap"
+						/>
+						<StatCard
+							num={fmtVND(received)}
+							label="Đã thu"
+							numClassName="max-sm:whitespace-nowrap"
+						/>
 						<StatCard
 							num={fmtVND(remaining)}
 							label="Còn lại"
 							hot={remaining > 0}
+							numClassName="max-sm:whitespace-nowrap"
 						/>
 					</div>
 					{manuallyPaid && (
@@ -358,7 +370,10 @@ function InvoiceDetailContent() {
 								<span key="d" className="text-muted-foreground text-xs">
 									{tx.transactionDate || "—"}
 								</span>,
-								<span key="a" className="font-mono">
+								<span
+									key="a"
+									className="whitespace-nowrap font-mono tabular-nums"
+								>
 									{fmtVND(tx.amount)}
 								</span>,
 								<span key="c" className="font-mono text-xs">

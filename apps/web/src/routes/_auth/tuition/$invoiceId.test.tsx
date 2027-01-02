@@ -543,4 +543,40 @@ describe("Invoice detail template composer trigger", () => {
 		expect(screen.getByTestId("invoice-open-template-btn")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "Đã nhận" })).toBeNull();
 	});
+
+	it("stacks invoice stat tiles into one column below sm and guards mobile wrapping (#1451)", async () => {
+		storeInvoices = [
+			invoiceFixture({ amount: 128_450_000, paidAmount: 14_900_000 }),
+		];
+		transactionsFixture = [
+			{
+				...TRANSACTIONS[0],
+				amount: 14_900_000,
+			},
+		];
+		await renderDetail();
+
+		const grid = screen.getByTestId("invoice-stat-tiles");
+		expect(grid.classList.contains("grid-cols-1")).toBe(true);
+		expect(grid.classList.contains("sm:grid-cols-3")).toBe(true);
+		expect(grid.classList.contains("grid-cols-3")).toBe(false);
+
+		const leftCol = grid.parentElement;
+		expect(leftCol?.classList.contains("min-w-0")).toBe(true);
+
+		for (const label of ["Số tiền", "Đã thu", "Còn lại"]) {
+			const numEl = grid.querySelectorAll(":scope > div")[
+				["Số tiền", "Đã thu", "Còn lại"].indexOf(label)
+			]?.firstElementChild as HTMLElement | undefined;
+			expect(numEl?.classList.contains("max-sm:whitespace-nowrap")).toBe(true);
+			expect(numEl?.classList.contains("tabular-nums")).toBe(true);
+		}
+		expect(screen.getByText("128.450.000đ")).toBeTruthy();
+		expect(screen.getByText("113.550.000đ")).toBeTruthy();
+
+		const txAmount = screen.getByRole("cell", { name: "14.900.000đ" });
+		const txSpan = txAmount.querySelector("span");
+		expect(txSpan?.classList.contains("whitespace-nowrap")).toBe(true);
+		expect(txSpan?.classList.contains("tabular-nums")).toBe(true);
+	});
 });

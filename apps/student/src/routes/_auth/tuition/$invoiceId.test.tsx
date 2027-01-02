@@ -457,4 +457,69 @@ describe("StudentTuitionDetailView", () => {
 		});
 		expect(fetchPaymentMock).toHaveBeenCalledTimes(atCap);
 	});
+
+	it("keeps large VND amounts unbroken on mobile in heading and stat cards (#1451)", async () => {
+		fetchPaymentMock.mockResolvedValueOnce(
+			makePayment({
+				invoiceCode: "INV-BIG00001",
+				amount: 128_450_000,
+				paidAmount: 14_900_000,
+				amountDue: 113_550_000,
+				status: "unpaid",
+				payable: true,
+			}),
+		);
+		const qc = createTestQueryClient();
+
+		render(
+			<QueryClientProvider client={qc}>
+				<StudentTuitionDetailView
+					invoiceId="inv-big"
+					studentName="Vinh Trần"
+					orgId="org-1"
+				/>
+			</QueryClientProvider>,
+		);
+
+		await flushMicrotasks();
+
+		const heading = screen.getByRole("heading", { level: 1 });
+		expect(heading.textContent).toBe("INV-BIG00001 · 128.450.000đ");
+		const amountSpan = heading.querySelectorAll("span")[1];
+		expect(amountSpan?.classList.contains("whitespace-nowrap")).toBe(true);
+		expect(amountSpan?.classList.contains("tabular-nums")).toBe(true);
+		expect(amountSpan?.textContent).toBe("· 128.450.000đ");
+
+		const stats = screen.getByTestId("student-invoice-stats");
+		for (const cls of [
+			"flex",
+			"flex-wrap",
+			"sm:grid",
+			"sm:grid-cols-2",
+			"sm:gap-4",
+		]) {
+			expect(stats.classList.contains(cls)).toBe(true);
+		}
+
+		for (const labelText of ["Đã đóng", "Còn lại"]) {
+			const card = screen.getByText(labelText).parentElement as HTMLElement;
+			for (const cls of [
+				"min-w-max",
+				"grow",
+				"basis-[calc(50%-0.5rem)]",
+				"p-3",
+				"sm:min-w-0",
+				"sm:basis-auto",
+				"sm:p-4",
+			]) {
+				expect(card.classList.contains(cls)).toBe(true);
+			}
+			const valueEl = card.children.item(1) as HTMLElement;
+			expect(valueEl.classList.contains("whitespace-nowrap")).toBe(true);
+			expect(valueEl.classList.contains("text-base")).toBe(true);
+			expect(valueEl.classList.contains("sm:text-lg")).toBe(true);
+			expect(valueEl.classList.contains("tabular-nums")).toBe(true);
+			expect(valueEl.classList.contains("break-words")).toBe(false);
+		}
+	});
 });

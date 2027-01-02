@@ -2,7 +2,7 @@
 
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { Card } from "./card";
+import { Card, StatCard } from "./card";
 
 afterEach(cleanup);
 
@@ -71,5 +71,31 @@ describe("Card", () => {
 		for (const cls of ["flex", "flex-col", "gap-4", "p-6"]) {
 			expect(classList.contains(cls)).toBe(true);
 		}
+	});
+});
+
+describe("StatCard", () => {
+	it("merges optional numClassName onto the number element while keeping defaults", () => {
+		const { container } = render(
+			<StatCard
+				num="128.450.000đ"
+				label="Số tiền"
+				numClassName="max-sm:whitespace-nowrap"
+			/>,
+		);
+		const numEl = cardOf(container).firstElementChild as HTMLElement;
+		expect(numEl.textContent).toBe("128.450.000đ");
+		expect(numEl.classList.contains("max-sm:whitespace-nowrap")).toBe(true);
+		expect(numEl.classList.contains("tabular-nums")).toBe(true);
+		expect(numEl.classList.contains("font-semibold")).toBe(true);
+		expect(numEl.classList.contains("text-2xl")).toBe(true);
+		expect(numEl.classList.contains("break-words")).toBe(true);
+	});
+
+	it("preserves default classes when numClassName is omitted", () => {
+		const { container } = render(<StatCard num="6.500.000đ" label="Số tiền" />);
+		const numEl = cardOf(container).firstElementChild as HTMLElement;
+		expect(numEl.classList.contains("break-words")).toBe(true);
+		expect(numEl.classList.contains("max-sm:whitespace-nowrap")).toBe(false);
 	});
 });
