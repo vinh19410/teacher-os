@@ -1032,6 +1032,33 @@ GROUP BY class_id, test_delivery_key, test_title;
 More than one value in `deadlines` after rolling forward means a part was changed on the
 older build; set the deadline again from the class page, which applies to every part.
 
+**Classes left with an extra date (#1423).** In an automatically scheduled class, a
+student who joined after a session was moved used to get that session on its old date.
+The class then has one date too many, later sessions are numbered one too high, and a
+midterm or final can lose its label, so papers given for it open at once. Joining now
+follows the dates the class really has, but classes affected earlier keep the extra date,
+and students added to them before the repair can still get it. List them with this
+read-only query:
+
+```bash
+wrangler d1 execute <db-name> --remote \
+  --command="$(cat packages/db/scripts/find-classes-with-extra-dates.sql)"
+```
+
+Do not use `--file` here: with `--remote` it imports the file, which prints no rows and
+makes the database unavailable while it runs.
+
+Each row is a date that some active students do not have. An affected class has two such
+dates: the old one and the one the session was moved to. Check on the class page which is
+which; other differences between students also show up here. To repair, back up D1, fill
+in the class id, the old date and the new date in a copy of
+`packages/db/scripts/move-extra-class-date.sql`, and run that copy the same way with
+`--command`. It keeps attendance, homework and invoices, and changes nothing when the
+class has no session on the new date. Run the query again: the class must be gone from
+the list. If its sessions were synced with the curriculum while it was affected, sync them
+again to bring back the last session. Materials attached to the old date stay there, so attach them to the new one.
+Do this before giving papers for the next test of that class.
+
 **In-app maintenance page (`/platform/maintenance`, migration `0146`).** Turning it
 on shows the notice to teachers, center owners and students at once, and the API
 answers `503 MAINTENANCE` on `/api/*` and `/mcp`. The from/to hours are only shown
