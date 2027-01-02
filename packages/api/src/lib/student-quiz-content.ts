@@ -6,6 +6,7 @@ import {
 	type StudentQuizGroup,
 } from "../contracts";
 import { inferQuestionTypes } from "./infer-question-types";
+import { resolveShadowingMedia } from "./shadowing";
 import { stripSpeakingAnswerKeyLines } from "./speaking-word-bank";
 
 /** Phần nội dung đề trong `StudentQuizDetail` — không gồm định danh lượt giao,
@@ -24,6 +25,7 @@ export type StudentQuizContent = Pick<
 	| "cuePoints"
 	| "audioName"
 	| "hasAudio"
+	| "youtubeId"
 	| "imageUrl"
 	| "optionBank"
 	| "wordBank"
@@ -46,6 +48,7 @@ export interface StudentQuizContentInput {
 	cuePoints: string;
 	audioName: string;
 	hasAudio: boolean;
+	youtubeId?: string | null;
 	imageUrl: string;
 	optionBank: string[];
 	wordBank: string[];
@@ -73,6 +76,14 @@ export function buildStudentQuizContent(
 	// khai type trong đề điền chữ mà đáp án là T/F/NG (hoặc Y/N/NG) được suy ra
 	// tfng/ynng để học viên có lựa chọn.
 	const types = inferQuestionTypes(input.questions, input.type);
+	const { timings, youtubeId } = resolveShadowingMedia(
+		input.questions.map((question, index) => ({
+			...question,
+			type: types[index],
+		})),
+		input.type,
+		input.youtubeId,
+	);
 	return {
 		skill: input.skill,
 		part: input.part,
@@ -86,6 +97,7 @@ export function buildStudentQuizContent(
 		cuePoints: input.cuePoints,
 		audioName: input.audioName,
 		...(input.hasAudio ? { hasAudio: true } : {}),
+		...(youtubeId ? { youtubeId } : {}),
 		imageUrl: input.imageUrl,
 		optionBank: input.optionBank,
 		...(isSpeaking && input.wordBank.length > 0
@@ -101,6 +113,7 @@ export function buildStudentQuizContent(
 			pin: question.pin ?? null,
 			...(question.answerSet ? { answerSet: question.answerSet } : {}),
 			...(question.translation ? { translation: question.translation } : {}),
+			...(timings[index] ?? {}),
 		})),
 		...(input.groups.length > 0 ? { groups: input.groups } : {}),
 		...(input.writing ? { writing: input.writing } : {}),

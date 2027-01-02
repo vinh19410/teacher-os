@@ -453,10 +453,10 @@ const SOURCE_COLUMNS: Record<OptionBankSource, string> = {
 const OPTION_BANK_SOURCES = Object.keys(SOURCE_COLUMNS) as OptionBankSource[];
 
 const SYNC_PROMPT_COLUMNS =
-	"SELECT id, org_id, part, type, title, skill, band, level, intro, passage, transcript, audio_name, audio_url, audio_key, image_url, questions, option_bank, groups, note, status, library_ref FROM assignment_prompt";
+	"SELECT id, org_id, part, type, title, skill, band, level, intro, passage, transcript, audio_name, audio_url, audio_key, youtube_video, image_url, questions, option_bank, groups, note, status, library_ref FROM assignment_prompt";
 
 const SYNC_SOURCE_COLUMNS =
-	"SELECT id, skill, part, type, title, band, level, intro, passage, transcript, audio_url, audio_key, image_url, questions, option_bank, groups, note, status, updated_at FROM study_pack_exercise";
+	"SELECT id, skill, part, type, title, band, level, intro, passage, transcript, audio_url, audio_key, youtube_video, image_url, questions, option_bank, groups, note, status, updated_at FROM study_pack_exercise";
 
 function originOf(
 	source: OptionBankSource,
@@ -1323,6 +1323,9 @@ const syncedFieldsSchema = z
 		audioName: z.string(),
 		audioUrl: z.string(),
 		audioKey: z.string().nullable(),
+		// Bản sao lưu cũ không có trường này: `undefined` nghĩa là không biết, nên
+		// khi khôi phục thì giữ nguyên giá trị đang lưu.
+		youtubeId: z.string().nullable().optional(),
 		imageUrl: z.string(),
 		questions: z.string(),
 		optionBank: z.string(),
@@ -1394,6 +1397,7 @@ function rowToSyncedFields(row: Record<string, unknown>): LibrarySyncFields {
 			row.audio_key === null || row.audio_key === undefined
 				? null
 				: text(row.audio_key),
+		youtubeId: nullableTrimmedText(row.youtube_video),
 		imageUrl: text(row.image_url),
 		questions: text(row.questions),
 		optionBank: text(row.option_bank),
@@ -1425,6 +1429,7 @@ function buildTargetFieldsFromSource(
 			audioName,
 			audioUrl,
 			audioKey,
+			youtubeId: nullableTrimmedText(sourceRow.youtube_video),
 			imageUrl:
 				cloneImageUrl.trim().length > 0 ? cloneImageUrl : sourceImageUrl,
 			questions: text(sourceRow.questions),
@@ -1451,6 +1456,9 @@ function areSyncedFieldsEqual(
 		a.audioName === b.audioName &&
 		a.audioUrl === b.audioUrl &&
 		a.audioKey === b.audioKey &&
+		(a.youtubeId === undefined ||
+			b.youtubeId === undefined ||
+			a.youtubeId === b.youtubeId) &&
 		a.imageUrl === b.imageUrl &&
 		a.questions === b.questions &&
 		a.optionBank === b.optionBank &&
@@ -1576,7 +1584,7 @@ export async function buildLibrarySyncPlan(
 		const statement: SqlStatement = {
 			sql: `UPDATE assignment_prompt
 SET part = ?, type = ?, title = ?, band = ?, level = ?, intro = ?, passage = ?, transcript = ?,
-	audio_name = ?, audio_url = ?, audio_key = ?,
+	audio_name = ?, audio_url = ?, audio_key = ?, youtube_video = ?,
 	image_url = CASE WHEN TRIM(image_url) = '' THEN ? ELSE image_url END,
 	questions = ?, option_bank = ?, groups = ?, note = ?
 WHERE id = ?
@@ -1611,6 +1619,7 @@ WHERE id = ?
 				target.audioName,
 				target.audioUrl,
 				target.audioKey,
+				target.youtubeId ?? null,
 				sourceImageUrl,
 				target.questions,
 				target.optionBank,
@@ -1842,7 +1851,7 @@ export async function buildLibrarySyncRollbackPlan(
 		const statement: SqlStatement = {
 			sql: `UPDATE assignment_prompt
 SET part = ?, type = ?, title = ?, band = ?, level = ?, intro = ?, passage = ?, transcript = ?,
-	audio_name = ?, audio_url = ?, audio_key = ?, image_url = ?,
+	audio_name = ?, audio_url = ?, audio_key = ?, youtube_video = ?, image_url = ?,
 	questions = ?, option_bank = ?, groups = ?, note = ?
 WHERE id = ?
 	AND skill = ?
@@ -1858,6 +1867,7 @@ WHERE id = ?
 	AND audio_name = ?
 	AND audio_url = ?
 	AND audio_key IS ?
+	AND youtube_video IS ?
 	AND image_url = ?
 	AND questions = ?
 	AND option_bank = ?
@@ -1875,6 +1885,9 @@ WHERE id = ?
 				entry.before.audioName,
 				entry.before.audioUrl,
 				entry.before.audioKey,
+				(entry.before.youtubeId === undefined
+					? stored.youtubeId
+					: entry.before.youtubeId) ?? null,
 				entry.before.imageUrl,
 				entry.before.questions,
 				entry.before.optionBank,
@@ -1894,6 +1907,9 @@ WHERE id = ?
 				entry.target.audioName,
 				entry.target.audioUrl,
 				entry.target.audioKey,
+				(entry.target.youtubeId === undefined
+					? stored.youtubeId
+					: entry.target.youtubeId) ?? null,
 				entry.target.imageUrl,
 				entry.target.questions,
 				entry.target.optionBank,

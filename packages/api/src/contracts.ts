@@ -21,6 +21,12 @@ import {
 } from "./lib/ielts-band";
 import { CLOZE_MARKER_SOURCE } from "./lib/infer-question-types";
 import {
+	hasShadowingVideo,
+	readShadowingTiming,
+	SHADOWING_TYPE,
+	YOUTUBE_ID_REGEX,
+} from "./lib/shadowing";
+import {
 	ASSIGNMENT_WORD_BANK_ITEM_MAX,
 	ASSIGNMENT_WORD_BANK_MAX,
 } from "./lib/speaking-word-bank";
@@ -1712,8 +1718,20 @@ export const assignmentQuestionSchema = z
 		 * Nghĩa tiếng Việt tham khảo cho từng câu shadowing (tùy chọn).
 		 */
 		translation: z.string().trim().max(500).optional(),
+		/** Đoạn của câu trong video và MP3 của bài shadowing; có cả hai hoặc không có. */
+		startMs: z.number().int().min(0).optional(),
+		endMs: z.number().int().min(1).optional(),
 	})
-	.strict();
+	.strict()
+	.superRefine((question, ctx) => {
+		if (question.startMs === undefined && question.endMs === undefined) return;
+		if (readShadowingTiming(question)) return;
+		ctx.addIssue({
+			code: "custom",
+			path: [question.startMs === undefined ? "startMs" : "endMs"],
+			message: "startMs and endMs must come together with startMs < endMs",
+		});
+	});
 
 /**
  * Phần Writing đính kèm tuỳ chọn trên đề tự chấm (#574): giáo viên gộp trắc
@@ -3449,6 +3467,9 @@ export interface AssignmentQuestion {
 	answerSet?: string | null;
 	/** Nghĩa tiếng Việt tham khảo cho từng câu shadowing (tùy chọn). */
 	translation?: string;
+	/** Đoạn của câu trong video và MP3 của bài shadowing. */
+	startMs?: number;
+	endMs?: number;
 }
 
 /**
@@ -3487,6 +3508,8 @@ export interface KernelAssignmentPromptRow {
 	audioName: string;
 	audioUrl?: string;
 	hasAudio?: boolean;
+	/** Mã video YouTube — chỉ có ở bài shadowing. */
+	youtubeId?: string;
 	imageUrl: string;
 	questions: AssignmentQuestion[];
 	/** Phase-02 FR7 — structured option bank (labeled choice list). */
@@ -5504,6 +5527,9 @@ export const studentQuizQuestionSchema = z
 		answerSet: z.string().trim().min(1).max(20).nullish(),
 		/** Nghĩa tiếng Việt tham khảo cho từng câu shadowing — optional trên wire. */
 		translation: z.string().optional(),
+		/** Đoạn của câu trong video và MP3 — chỉ gửi cho bài shadowing. */
+		startMs: z.number().int().min(0).optional(),
+		endMs: z.number().int().min(1).optional(),
 	})
 	.strict();
 export type StudentQuizQuestion = z.infer<typeof studentQuizQuestionSchema>;
@@ -5562,6 +5588,8 @@ export const studentQuizDetailSchema = z
 		cuePoints: z.string(),
 		audioName: z.string(),
 		hasAudio: z.boolean().optional(),
+		/** Mã video YouTube — chỉ gửi cho bài shadowing có ít nhất một câu có mốc. */
+		youtubeId: z.string().regex(YOUTUBE_ID_REGEX).optional(),
 		imageUrl: z.string(),
 		optionBank: z.array(z.string()),
 		/** Ngân hàng cụm từ gợi ý (Word Bank) của đề Speaking — chỉ gửi khi khác rỗng. */
@@ -8060,6 +8088,8 @@ const libraryExerciseCoreFields = {
 		.default([]),
 	note: richTextField(2000).default(""),
 	status: z.enum(["draft", "ready"]).default("draft"),
+	/** Mã video YouTube của bài shadowing. Khi cập nhật: `null` là xóa. */
+	youtubeId: z.string().regex(YOUTUBE_ID_REGEX).nullable().optional(),
 };
 
 type LibraryExerciseCandidate = z.infer<
@@ -8197,10 +8227,20 @@ function validateLibraryExercise(
 			message: "sourceUrl must be a valid http(s) URL",
 		});
 	}
+	const isShadowing =
+		value.skill === "listening" && value.type === SHADOWING_TYPE;
+	if (value.youtubeId && !isShadowing) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["youtubeId"],
+			message: "youtubeId only applies to shadowing exercises",
+		});
+	}
 	if (value.skill === "listening") {
 		const trimmedAudioUrl = value.audioUrl.trim();
 		if (
 			requireAudioUrlForListeningReady &&
+			!hasShadowingVideo(value) &&
 			value.status === "ready" &&
 			!isAllowedStudyPackAudioUrl(trimmedAudioUrl)
 		) {
@@ -8979,6 +9019,7 @@ export interface StudyPackItemDetailView extends StudyPackItemView {
 	transcript: string;
 	audioName: string;
 	hasAudio: boolean;
+	youtubeId?: string;
 	imageUrl: string;
 	questions: AssignmentQuestion[];
 	optionBank: string[];
@@ -9000,6 +9041,7 @@ export interface LibraryExerciseView {
 	hasAudio: boolean;
 	audioName: string;
 	audioSource: "none" | "r2" | "external";
+	youtubeId: string | null;
 	imageUrl: string;
 	transcript: string;
 	questions: AssignmentQuestion[];

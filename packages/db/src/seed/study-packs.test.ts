@@ -12,6 +12,7 @@ import {
 } from "../../scripts/seed-study-packs";
 import * as schema from "../schema/index";
 import { validateStudyPackDirectory } from "./content-quality-gate";
+import { loadStudyPackAudioManifest } from "./r2-audio";
 import {
 	EXPECTED_STUDY_PACK_COUNTS,
 	ensureStudyPacksSeeded,
@@ -23,6 +24,13 @@ import {
 
 const MIGRATIONS_DIR = fileURLToPath(
 	new URL("../migrations", import.meta.url).href,
+);
+
+const AUDIO_MANIFEST_PATH = fileURLToPath(
+	new URL(
+		"../../seed-data/study-packs/first-step-gt2.audio-manifest.json",
+		import.meta.url,
+	).href,
 );
 
 async function openMigratedDb(dir: string) {
@@ -42,7 +50,7 @@ describe("study-packs seed pipeline (#702)", () => {
 		}
 	});
 
-	it("loads foun-gt1-discipline, first-step-gt2, and ielts-bridge bundles with 3 packs, 204 exercises, 204 items", () => {
+	it("loads every seed bundle: 4 packs, 205 exercises, 205 items", () => {
 		const data = loadStudyPackSeedData();
 		expect(data.packs).toHaveLength(EXPECTED_STUDY_PACK_COUNTS.pack);
 		expect(data.exercises).toHaveLength(EXPECTED_STUDY_PACK_COUNTS.exercise);
@@ -51,11 +59,13 @@ describe("study-packs seed pipeline (#702)", () => {
 			"syspack-first-step-gt2",
 			"syspack-foun-gt1-discipline",
 			"syspack-ielts-bridge",
+			"syspack-shadowing-samples",
 		]);
 		expect(data.packs.map((p) => p.level)).toEqual([
 			"IELTS First Step",
 			"IELTS Foundation",
 			"IELTS Bridge",
+			"IELTS First Step",
 		]);
 	});
 
@@ -128,6 +138,18 @@ describe("study-packs seed pipeline (#702)", () => {
 				"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
 			);
 
+			// A video changed by hand is drift too, and the seed puts it back
+			await client.execute(
+				"UPDATE study_pack_exercise SET youtube_video = 'AAAAAAAAAAA' WHERE id = 'sysex-first-step-gt2-b02';",
+			);
+			expect(await verifyStudyPackContentParity(client)).toBe(false);
+			await ensureStudyPacksSeeded(client, { ifNeeded: true, verify: true });
+			expect(await verifyStudyPackContentParity(client)).toBe(true);
+			const b02Row = await client.execute(
+				"SELECT youtube_video FROM study_pack_exercise WHERE id = 'sysex-first-step-gt2-b02';",
+			);
+			expect(b02Row.rows[0]?.youtube_video).not.toBe("AAAAAAAAAAA");
+
 			// Mutate groups and provenance columns (migration 0129) to verify drift detection & repair
 			await client.execute(
 				"UPDATE study_pack_exercise SET groups = '[{\"id\":\"drifted\"}]', source_url = 'https://drifted.example.com', content_version = 9 WHERE id = 'sysex-first-step-gt2-b01';",
@@ -188,7 +210,7 @@ describe("study-packs seed pipeline (#702)", () => {
 				},
 			);
 			expect(stdout).toContain("already seeded and content-verified");
-			expect(stdout).toContain("pack 3/3, exercise 204/204, item 204/204");
+			expect(stdout).toContain("pack 4/4, exercise 205/205, item 205/205");
 		} finally {
 			client.close();
 		}
@@ -206,7 +228,43 @@ describe("study-packs seed pipeline (#702)", () => {
 		).toBe(true);
 	});
 
-	it("passes Content Quality Gate (CQG-01..05) fail-closed across all 3 study packs (204 exercises)", () => {
+	it("gives every sentence of every shadowing lesson its own marks, in order", () => {
+		const lessons = loadStudyPackSeedData().exercises.filter(
+			(exercise) => exercise.type === "shadowing",
+		);
+		expect(
+			lessons.filter((lesson) => lesson.id.startsWith("sysex-first-step-gt2-")),
+		).toHaveLength(13);
+		const kiki = lessons.find(
+			(lesson) => lesson.id === "sysex-shadowing-samples-kiki-trailer",
+		);
+		expect(kiki?.questions).toHaveLength(12);
+		expect(kiki?.youtubeId).toBe("t6-fT0hjTvc");
+
+		const videoByAudioKey = new Map(
+			loadStudyPackAudioManifest(AUDIO_MANIFEST_PATH).map((entry) => [
+				entry.audioKey,
+				entry.youtubeId,
+			]),
+		);
+		for (const lesson of lessons) {
+			expect(lesson.youtubeId, lesson.id).toMatch(/^[\w-]{11}$/);
+			// One set of marks serves both, so the MP3 must come from the same video
+			if (lesson.audioKey) {
+				expect(lesson.youtubeId).toBe(videoByAudioKey.get(lesson.audioKey));
+			}
+			let previousEnd = 0;
+			for (const [index, sentence] of lesson.questions.entries()) {
+				const label = `${lesson.id} #${index + 1}`;
+				expect(sentence.startMs, label).toBeTypeOf("number");
+				expect(sentence.endMs, label).toBeGreaterThan(sentence.startMs ?? 0);
+				expect(sentence.startMs, label).toBeGreaterThanOrEqual(previousEnd);
+				previousEnd = sentence.endMs ?? 0;
+			}
+		}
+	});
+
+	it("passes Content Quality Gate (CQG-01..05) fail-closed across all 4 study packs (205 exercises)", () => {
 		const report = validateStudyPackDirectory();
 		expect(report.violations).toEqual([]);
 		expect(report.ok).toBe(true);

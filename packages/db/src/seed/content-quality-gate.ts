@@ -19,6 +19,7 @@ import {
 	libraryQuestionGroupSchema,
 	studyPackCreateSchema,
 } from "@teacher-os/api/contracts";
+import { hasShadowingVideo } from "@teacher-os/api/lib/shadowing";
 import {
 	computeExerciseSourceChecksum,
 	DEFAULT_STUDY_PACK_DATA_DIR,
@@ -540,11 +541,15 @@ export function validateStudyPackBundle(
 			);
 		}
 		if (skill === "listening") {
-			if (!audioUrl && !audioKey) {
+			if (
+				!audioUrl &&
+				!audioKey &&
+				!(updateParsed.success && hasShadowingVideo(updateParsed.data))
+			) {
 				push(
 					"CQG-05",
 					exId,
-					"Listening exercise requires either audioUrl or R2 audioKey.",
+					"Listening exercise requires audioUrl, R2 audioKey or a video with marks.",
 					"audioKey",
 				);
 			}

@@ -97,8 +97,8 @@ describe("promote-study-packs staging -> prod pipeline", () => {
 
 			// 1. Audit staging read-only
 			const audit = await auditStagingStudyPacks(stagingRunner);
-			expect(audit.totalPacks).toBe(3);
-			expect(audit.systemPackCount).toBe(3);
+			expect(audit.totalPacks).toBe(4);
+			expect(audit.systemPackCount).toBe(4);
 			const gt2Audit = audit.packs.find(
 				(p) => p.id === "syspack-first-step-gt2",
 			);
@@ -212,8 +212,8 @@ describe("promote-study-packs staging -> prod pipeline", () => {
 
 			// 6. Test update + rollback SQL with '?' and quotes in values!
 			await staging.client.execute({
-				sql: "UPDATE study_pack_exercise SET title = ? WHERE id = 'sysex-first-step-gt2-b01'",
-				args: ["Updated again? Yes!"],
+				sql: "UPDATE study_pack_exercise SET title = ?, youtube_video = ? WHERE id = 'sysex-first-step-gt2-b01'",
+				args: ["Updated again? Yes!", "AAAAAAAAAAA"],
 			});
 			const updatedSelection = await loadSelectedStagingStudyPacks(
 				stagingRunner,
@@ -226,16 +226,30 @@ describe("promote-study-packs staging -> prod pipeline", () => {
 			expect(updatePlan.diff.exercise.toUpdate).toBe(1);
 			await applyPromoteStudyPackPlan(prodRunner, updatePlan);
 			const afterUpdate = await prod.client.execute(
-				"SELECT title FROM study_pack_exercise WHERE id = 'sysex-first-step-gt2-b01'",
+				"SELECT title, youtube_video FROM study_pack_exercise WHERE id = 'sysex-first-step-gt2-b01'",
 			);
 			expect(afterUpdate.rows[0]?.title).toBe("Updated again? Yes!");
+			expect(afterUpdate.rows[0]?.youtube_video).toBe("AAAAAAAAAAA");
+
+			// A video on its own is a difference the next plan must carry
+			await staging.client.execute(
+				"UPDATE study_pack_exercise SET youtube_video = 'BBBBBBBBBBB' WHERE id = 'sysex-first-step-gt2-b01'",
+			);
+			const videoPlan = await buildPromoteStudyPackPlan(
+				await loadSelectedStagingStudyPacks(stagingRunner, {
+					packTitles: [FIRST_STEP_TITLE],
+				}),
+				prodRunner,
+			);
+			expect(videoPlan.diff.exercise.toUpdate).toBe(1);
 
 			// Execute rendered rollback SQL for the update plan and verify '?' & quotes restored verbatim!
 			const updateRollbackSql = formatStudyPackRollbackSql(updatePlan);
 			await prod.client.executeMultiple(updateRollbackSql);
 			const afterUpdateRollback = await prod.client.execute(
-				"SELECT title, note FROM study_pack_exercise WHERE id = 'sysex-first-step-gt2-b01'",
+				"SELECT title, note, youtube_video FROM study_pack_exercise WHERE id = 'sysex-first-step-gt2-b01'",
 			);
+			expect(afterUpdateRollback.rows[0]?.youtube_video).toBeNull();
 			expect(afterUpdateRollback.rows[0]?.title).toBe(
 				"Buổi 1 — Edited on staging? It's verified!",
 			);

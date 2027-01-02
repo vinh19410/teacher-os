@@ -1573,4 +1573,32 @@ describe("chẩn đoán và đồng bộ an toàn bản sao thư viện (Phase 4
 			.where(eq(schema.assignmentPrompt.id, "p-rb-img"));
 		expect(after?.imageUrl).toBe("/public/library-images/spex-race.png");
 	});
+
+	it("backup cũ chưa có video vẫn hoàn tác được và giữ nguyên video đang lưu", async () => {
+		await insertPrompt("p-rb-video", {});
+		const backupPath = join(tempDir, "rb-video.json");
+		await cli(["--mode", "sync-library-apply", "--backup-file", backupPath], {
+			SYNC_LIBRARY_REFS: promptRef("assignment_prompt", "p-rb-video"),
+		});
+		const backup = readFileSync(backupPath, "utf8");
+		expect(backup).toContain('"youtubeId"');
+		writeFileSync(
+			backupPath,
+			JSON.stringify(
+				JSON.parse(backup, (key, value) =>
+					key === "youtubeId" ? undefined : value,
+				),
+			),
+		);
+		await db
+			.update(schema.assignmentPrompt)
+			.set({ youtubeId: "t6-fT0hjTvc" })
+			.where(eq(schema.assignmentPrompt.id, "p-rb-video"));
+		await cli(["--mode", "sync-library-rollback", "--backup-file", backupPath]);
+		const [after] = await db
+			.select({ youtubeId: schema.assignmentPrompt.youtubeId })
+			.from(schema.assignmentPrompt)
+			.where(eq(schema.assignmentPrompt.id, "p-rb-video"));
+		expect(after?.youtubeId).toBe("t6-fT0hjTvc");
+	});
 });

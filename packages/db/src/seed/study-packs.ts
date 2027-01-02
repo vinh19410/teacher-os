@@ -10,6 +10,12 @@ import {
 	STUDY_PACK_SOURCE_CHECKSUM_MAX_LENGTH,
 	STUDY_PACK_SOURCE_URL_MAX_LENGTH,
 } from "@teacher-os/api/contracts";
+import {
+	hasShadowingVideo,
+	readShadowingTiming,
+	SHADOWING_TYPE,
+	YOUTUBE_ID_REGEX,
+} from "@teacher-os/api/lib/shadowing";
 import { z } from "zod";
 import {
 	assertNonProdD1Database,
@@ -44,22 +50,25 @@ export const MANAGED_PACK_ID_PREFIXES = [
 	"syspack-foun-gt1-",
 	"syspack-first-step-gt2",
 	"syspack-ielts-bridge",
+	"syspack-shadowing-samples",
 ] as const;
 export const MANAGED_EXERCISE_ID_PREFIXES = [
 	"sysex-foun-gt1-",
 	"sysex-first-step-gt2-",
 	"sysex-ielts-bridge-",
+	"sysex-shadowing-samples-",
 ] as const;
 export const MANAGED_ITEM_ID_PREFIXES = [
 	"syspackitem-foun-gt1-",
 	"syspackitem-first-step-gt2-",
 	"syspackitem-ielts-bridge-",
+	"syspackitem-shadowing-samples-",
 ] as const;
 
 export const EXPECTED_STUDY_PACK_COUNTS = {
-	pack: 3,
-	exercise: 204,
-	item: 204,
+	pack: 4,
+	exercise: 205,
+	item: 205,
 } as const;
 
 export function normalizeContentForChecksum(text: string): string {
@@ -179,8 +188,19 @@ const seedQuestionSchema = z
 		explanation: z.string().optional(),
 		answerSet: z.string().trim().min(1).max(20).optional(),
 		translation: z.string().trim().max(500).optional(),
+		startMs: z.number().int().min(0).optional(),
+		endMs: z.number().int().min(1).optional(),
 	})
-	.strict();
+	.strict()
+	.superRefine((question, ctx) => {
+		if (question.startMs === undefined && question.endMs === undefined) return;
+		if (readShadowingTiming(question)) return;
+		ctx.addIssue({
+			code: "custom",
+			path: ["startMs"],
+			message: "startMs and endMs must come together with startMs < endMs",
+		});
+	});
 
 const seedExerciseSchema = z
 	.object({
@@ -195,6 +215,12 @@ const seedExerciseSchema = z
 		passage: z.string(),
 		audioUrl: z.string(),
 		audioKey: z.string().trim().max(500).optional().default(""),
+		youtubeId: z
+			.string()
+			.regex(YOUTUBE_ID_REGEX)
+			.nullable()
+			.optional()
+			.default(null),
 		imageUrl: z.string().trim().max(500).optional().default(""),
 		transcript: z.string(),
 		questions: z.array(seedQuestionSchema).min(1),
@@ -231,8 +257,18 @@ const seedExerciseSchema = z
 	.superRefine((exercise, ctx) => {
 		const hasUrl = exercise.audioUrl.trim() !== "";
 		const hasKey = exercise.audioKey.trim() !== "";
+		if (
+			exercise.youtubeId !== null &&
+			!(exercise.skill === "listening" && exercise.type === SHADOWING_TYPE)
+		) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["youtubeId"],
+				message: "youtubeId only applies to shadowing seed exercises",
+			});
+		}
 		if (exercise.skill === "listening") {
-			if (!hasUrl && !hasKey) {
+			if (!hasUrl && !hasKey && !hasShadowingVideo(exercise)) {
 				ctx.addIssue({
 					code: "custom",
 					path: ["audioUrl"],
@@ -440,11 +476,11 @@ export function buildStudyPackUpsertStatements(
 
 	statements.push(
 		...chunkInsertStatements(
-			"INSERT INTO study_pack_exercise (id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, image_url, transcript, questions, option_bank, groups, source_url, source_checksum, content_version, note, status, created_by, created_at, updated_at) VALUES ",
-			" ON CONFLICT(id) DO UPDATE SET skill = excluded.skill, part = excluded.part, type = excluded.type, title = excluded.title, band = excluded.band, level = excluded.level, intro = excluded.intro, passage = excluded.passage, audio_url = excluded.audio_url, audio_key = excluded.audio_key, image_url = excluded.image_url, transcript = excluded.transcript, questions = excluded.questions, option_bank = excluded.option_bank, groups = excluded.groups, source_url = excluded.source_url, source_checksum = excluded.source_checksum, content_version = excluded.content_version, note = excluded.note, status = excluded.status, updated_at = (cast(unixepoch('subsecond') * 1000 as integer));",
+			"INSERT INTO study_pack_exercise (id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, youtube_video, image_url, transcript, questions, option_bank, groups, source_url, source_checksum, content_version, note, status, created_by, created_at, updated_at) VALUES ",
+			" ON CONFLICT(id) DO UPDATE SET skill = excluded.skill, part = excluded.part, type = excluded.type, title = excluded.title, band = excluded.band, level = excluded.level, intro = excluded.intro, passage = excluded.passage, audio_url = excluded.audio_url, audio_key = excluded.audio_key, youtube_video = excluded.youtube_video, image_url = excluded.image_url, transcript = excluded.transcript, questions = excluded.questions, option_bank = excluded.option_bank, groups = excluded.groups, source_url = excluded.source_url, source_checksum = excluded.source_checksum, content_version = excluded.content_version, note = excluded.note, status = excluded.status, updated_at = (cast(unixepoch('subsecond') * 1000 as integer));",
 			data.exercises.map(
 				(ex) =>
-					`(${sqlQuoteString(ex.id)}, ${sqlQuoteString(ex.skill)}, ${sqlQuoteString(ex.part)}, ${sqlQuoteString(ex.type)}, ${sqlQuoteString(ex.title)}, ${sqlQuoteString(ex.band)}, ${sqlQuoteString(ex.level)}, ${sqlQuoteString(ex.intro)}, ${sqlQuoteString(ex.passage)}, ${sqlQuoteString(ex.audioUrl)}, ${ex.audioKey ? sqlQuoteString(ex.audioKey) : "NULL"}, ${sqlQuoteString(ex.imageUrl)}, ${sqlQuoteString(ex.transcript)}, ${sqlQuoteString(JSON.stringify(ex.questions))}, ${sqlQuoteString(JSON.stringify(ex.optionBank))}, ${sqlQuoteString(JSON.stringify(ex.groups))}, ${ex.sourceUrl ? sqlQuoteString(ex.sourceUrl) : "NULL"}, ${ex.sourceChecksum ? sqlQuoteString(ex.sourceChecksum) : "NULL"}, ${Math.trunc(ex.contentVersion)}, ${sqlQuoteString(ex.note)}, ${sqlQuoteString(ex.status)}, NULL, ${nowExpr}, ${nowExpr})`,
+					`(${sqlQuoteString(ex.id)}, ${sqlQuoteString(ex.skill)}, ${sqlQuoteString(ex.part)}, ${sqlQuoteString(ex.type)}, ${sqlQuoteString(ex.title)}, ${sqlQuoteString(ex.band)}, ${sqlQuoteString(ex.level)}, ${sqlQuoteString(ex.intro)}, ${sqlQuoteString(ex.passage)}, ${sqlQuoteString(ex.audioUrl)}, ${ex.audioKey ? sqlQuoteString(ex.audioKey) : "NULL"}, ${ex.youtubeId ? sqlQuoteString(ex.youtubeId) : "NULL"}, ${sqlQuoteString(ex.imageUrl)}, ${sqlQuoteString(ex.transcript)}, ${sqlQuoteString(JSON.stringify(ex.questions))}, ${sqlQuoteString(JSON.stringify(ex.optionBank))}, ${sqlQuoteString(JSON.stringify(ex.groups))}, ${ex.sourceUrl ? sqlQuoteString(ex.sourceUrl) : "NULL"}, ${ex.sourceChecksum ? sqlQuoteString(ex.sourceChecksum) : "NULL"}, ${Math.trunc(ex.contentVersion)}, ${sqlQuoteString(ex.note)}, ${sqlQuoteString(ex.status)}, NULL, ${nowExpr}, ${nowExpr})`,
 			),
 			maxChunkBytes,
 		),
@@ -632,6 +668,7 @@ function canonicalHashOfSeedData(data: ParsedStudyPackSeedData): string {
 				ex.passage,
 				ex.audioUrl,
 				ex.audioKey,
+				ex.youtubeId ?? "",
 				ex.imageUrl,
 				ex.transcript,
 				JSON.stringify(ex.questions),
@@ -696,7 +733,7 @@ export async function verifyStudyPackContentParity(
 	}
 
 	const exerciseRows = await runner.queryRows(
-		`SELECT id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, image_url, transcript, questions, option_bank, groups, source_url, source_checksum, content_version, note, status FROM study_pack_exercise WHERE ${buildManagedPrefixClause("id", MANAGED_EXERCISE_ID_PREFIXES)} ORDER BY id ASC;`,
+		`SELECT id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, youtube_video, image_url, transcript, questions, option_bank, groups, source_url, source_checksum, content_version, note, status FROM study_pack_exercise WHERE ${buildManagedPrefixClause("id", MANAGED_EXERCISE_ID_PREFIXES)} ORDER BY id ASC;`,
 	);
 	for (const r of exerciseRows) {
 		actualHash.update(
@@ -713,6 +750,7 @@ export async function verifyStudyPackContentParity(
 				String(r.passage),
 				String(r.audio_url),
 				String(r.audio_key ?? ""),
+				String(r.youtube_video ?? ""),
 				String(r.image_url ?? ""),
 				String(r.transcript),
 				String(r.questions),

@@ -79,6 +79,7 @@ export interface StudyPackExerciseRow {
 	passage: string;
 	audioUrl: string;
 	audioKey: string | null;
+	youtubeId: string | null;
 	imageUrl: string;
 	transcript: string;
 	questions: string;
@@ -280,6 +281,7 @@ function parseStudyPackExerciseRow(
 		passage: String(row.passage ?? ""),
 		audioUrl: String(row.audio_url ?? ""),
 		audioKey: toNullableNonEmptyString(row.audio_key),
+		youtubeId: toNullableNonEmptyString(row.youtube_video),
 		imageUrl: String(row.image_url ?? ""),
 		transcript: String(row.transcript ?? ""),
 		questions: String(row.questions ?? "[]"),
@@ -336,6 +338,7 @@ function isExerciseContentEqual(
 		a.passage === b.passage &&
 		a.audioUrl === b.audioUrl &&
 		a.audioKey === b.audioKey &&
+		a.youtubeId === b.youtubeId &&
 		a.imageUrl === b.imageUrl &&
 		a.transcript === b.transcript &&
 		a.questions === b.questions &&
@@ -396,6 +399,7 @@ export function computeStudyPackContentHash(input: {
 				ex.passage,
 				ex.audioUrl,
 				ex.audioKey,
+				ex.youtubeId,
 				ex.imageUrl,
 				ex.transcript,
 				ex.questions,
@@ -578,6 +582,7 @@ async function probeStudyPackSchema(options: {
 			"source_url",
 			"source_checksum",
 			"content_version",
+			"youtube_video",
 		]) {
 			if (!exCols.some((c) => String(c.name) === col)) {
 				missingItems.push(`study_pack_exercise.${col}`);
@@ -1125,7 +1130,7 @@ export async function loadSelectedStagingStudyPacks(
 	const rawExercises = await queryByIdsInChunks(
 		stagingRunner,
 		"study_pack_exercise",
-		"id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, image_url, transcript, questions, option_bank, groups, source_url, source_checksum, content_version, note, status, created_by, created_at, updated_at",
+		"id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, youtube_video, image_url, transcript, questions, option_bank, groups, source_url, source_checksum, content_version, note, status, created_by, created_at, updated_at",
 		"id",
 		libExerciseIds,
 	);
@@ -1324,7 +1329,7 @@ export async function buildPromoteStudyPackPlan(
 		queryByIdsInChunks(
 			prodRunner,
 			"study_pack_exercise",
-			"id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, image_url, transcript, questions, option_bank, groups, source_url, source_checksum, content_version, note, status, created_by, created_at, updated_at",
+			"id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, youtube_video, image_url, transcript, questions, option_bank, groups, source_url, source_checksum, content_version, note, status, created_by, created_at, updated_at",
 			"id",
 			targetExercises.map((e) => e.id),
 		),
@@ -1492,6 +1497,7 @@ export async function buildPromoteStudyPackPlan(
 				"passage",
 				"audio_url",
 				"audio_key",
+				"youtube_video",
 				"image_url",
 				"transcript",
 				"questions",
@@ -1517,6 +1523,7 @@ export async function buildPromoteStudyPackPlan(
 				"passage",
 				"audio_url",
 				"audio_key",
+				"youtube_video",
 				"image_url",
 				"transcript",
 				"questions",
@@ -1542,6 +1549,7 @@ export async function buildPromoteStudyPackPlan(
 				ex.passage,
 				ex.audioUrl,
 				ex.audioKey,
+				ex.youtubeId,
 				ex.imageUrl,
 				ex.transcript,
 				ex.questions,
@@ -1650,7 +1658,7 @@ export async function buildPromoteStudyPackPlan(
 		const prev = existingExerciseById.get(ex.id);
 		if (prev && !isExerciseContentEqual(prev, ex)) {
 			rollbackStatements.push({
-				sql: "UPDATE study_pack_exercise SET skill = ?, part = ?, type = ?, title = ?, band = ?, level = ?, intro = ?, passage = ?, audio_url = ?, audio_key = ?, image_url = ?, transcript = ?, questions = ?, option_bank = ?, groups = ?, source_url = ?, source_checksum = ?, content_version = ?, note = ?, status = ?, updated_at = ? WHERE id = ?",
+				sql: "UPDATE study_pack_exercise SET skill = ?, part = ?, type = ?, title = ?, band = ?, level = ?, intro = ?, passage = ?, audio_url = ?, audio_key = ?, youtube_video = ?, image_url = ?, transcript = ?, questions = ?, option_bank = ?, groups = ?, source_url = ?, source_checksum = ?, content_version = ?, note = ?, status = ?, updated_at = ? WHERE id = ?",
 				args: [
 					prev.skill,
 					prev.part,
@@ -1662,6 +1670,7 @@ export async function buildPromoteStudyPackPlan(
 					prev.passage,
 					prev.audioUrl,
 					prev.audioKey,
+					prev.youtubeId,
 					prev.imageUrl,
 					prev.transcript,
 					prev.questions,
@@ -1916,7 +1925,7 @@ export async function verifyPromotedStudyPacks(
 		queryByIdsInChunks(
 			prodRunner,
 			"study_pack_exercise",
-			"id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, image_url, transcript, questions, option_bank, groups, source_url, source_checksum, content_version, note, status, created_by, created_at, updated_at",
+			"id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, youtube_video, image_url, transcript, questions, option_bank, groups, source_url, source_checksum, content_version, note, status, created_by, created_at, updated_at",
 			"id",
 			plan.targetExercises.map((e) => e.id),
 		),

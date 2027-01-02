@@ -969,3 +969,101 @@ describe("libraryExerciseStatusPatchSchema", () => {
 		);
 	});
 });
+
+describe("assignmentQuestionSchema — mốc thời gian của câu", () => {
+	const base = { stem: "Look at this city!", answer: "PASS" };
+
+	test("nhận đủ cặp mốc và giữ nguyên câu không có mốc", () => {
+		expect(
+			assignmentQuestionSchema.parse({ ...base, startMs: 0, endMs: 1500 }),
+		).toMatchObject({ startMs: 0, endMs: 1500 });
+		const plain = assignmentQuestionSchema.parse(base);
+		expect(Object.keys(plain)).not.toContain("startMs");
+		expect(Object.keys(plain)).not.toContain("endMs");
+	});
+
+	test.each([
+		[{ startMs: 10 }],
+		[{ endMs: 10 }],
+		[{ startMs: -1, endMs: 10 }],
+		[{ startMs: 10, endMs: 10 }],
+		[{ startMs: 11, endMs: 10 }],
+		[{ startMs: 1.5, endMs: 10 }],
+	])("từ chối mốc sai %j", (marks) => {
+		expect(
+			assignmentQuestionSchema.safeParse({ ...base, ...marks }).success,
+		).toBe(false);
+	});
+
+	test("nhận hai câu có mốc chồng nhau", () => {
+		expect(
+			assignmentQuestionSchema.array().safeParse([
+				{ ...base, startMs: 0, endMs: 2000 },
+				{ ...base, startMs: 1500, endMs: 3000 },
+			]).success,
+		).toBe(true);
+	});
+});
+
+describe("libraryExercise schemas — video YouTube của bài shadowing", () => {
+	const lesson = {
+		skill: "listening",
+		part: "s1",
+		type: "shadowing",
+		title: "Trailer",
+		status: "ready",
+		youtubeId: "t6-fT0hjTvc",
+		questions: [
+			{
+				stem: "Look at this city!",
+				answer: "PASS",
+				type: "shadowing",
+				startMs: 10,
+				endMs: 20,
+			},
+		],
+	};
+
+	test("bài shadowing có video không cần audio", () => {
+		expect(libraryExerciseCreateSchema.safeParse(lesson).success).toBe(true);
+		expect(libraryExerciseUpdateSchema.safeParse(lesson).success).toBe(true);
+	});
+
+	test("bài shadowing không có video vẫn cần audio khi tạo sẵn sàng", () => {
+		const { youtubeId: _dropped, ...withoutVideo } = lesson;
+		expect(libraryExerciseCreateSchema.safeParse(withoutVideo).success).toBe(
+			false,
+		);
+	});
+
+	test.each([
+		["https://youtu.be/t6-fT0hjTvc"],
+		["short"],
+		[""],
+		["t6-fT0hjTvc1"],
+	])("từ chối mã video %s", (youtubeId) => {
+		expect(
+			libraryExerciseUpdateSchema.safeParse({ ...lesson, youtubeId }).success,
+		).toBe(false);
+	});
+
+	test("từ chối video ở dạng bài khác", () => {
+		expect(
+			libraryExerciseUpdateSchema.safeParse({
+				...lesson,
+				type: "note",
+				questions: [{ stem: "a ____", answer: "b" }],
+			}).success,
+		).toBe(false);
+	});
+
+	test("phân biệt không gửi và xóa video", () => {
+		const { youtubeId: _dropped, ...absent } = lesson;
+		const parsedAbsent = libraryExerciseUpdateSchema.parse(absent);
+		expect("youtubeId" in parsedAbsent).toBe(false);
+		expect(
+			libraryExerciseUpdateSchema.parse({ ...absent, youtubeId: null })
+				.youtubeId,
+		).toBeNull();
+	});
+});

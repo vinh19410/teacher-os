@@ -112,6 +112,8 @@ export interface AssignmentPrompt {
 	hasAudio?: boolean;
 	/** Diagram image URL (https-only) — diagram prompts render it (#269). */
 	imageUrl?: string;
+	/** Video của bài shadowing. */
+	youtubeId?: string | null;
 	questions?: AssignmentQuestion[];
 	/** Phase-02 FR7 — structured option bank (labeled choice list). */
 	optionBank?: string[];

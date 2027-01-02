@@ -322,12 +322,12 @@ describe("Content Quality Gate (CQG-01..05) — Golden Tests (LMS-FB-23, 25, 27)
 		).toBe(true);
 	});
 
-	it("Golden #8 [POSITIVE]: passes 100% across all 3 real study packs (204 exercises) in seed-data/study-packs", () => {
+	it("Golden #8 [POSITIVE]: passes 100% across all 4 real study packs (205 exercises) in seed-data/study-packs", () => {
 		const report = validateStudyPackDirectory();
 		expect(report.violations).toEqual([]);
 		expect(report.ok).toBe(true);
-		expect(report.packsChecked).toBe(3);
-		expect(report.exercisesChecked).toBe(204);
+		expect(report.packsChecked).toBe(4);
+		expect(report.exercisesChecked).toBe(205);
 		expect(report.audioManifestsChecked).toBe(2);
 		expect(report.referenceDocsChecked).toBeGreaterThanOrEqual(7);
 	});
@@ -341,7 +341,7 @@ describe("Content Quality Gate (CQG-01..05) — Golden Tests (LMS-FB-23, 25, 27)
 		});
 		expect(passRes.ok).toBe(true);
 		expect(okStdout).toContain("PASS");
-		expect(okStdout).toContain("packs=3, exercises=204");
+		expect(okStdout).toContain("packs=4, exercises=205");
 
 		const dir = mkdtempSync(join(tmpdir(), "cqg-dirty-"));
 		tmpDirs.push(dir);

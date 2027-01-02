@@ -5,6 +5,7 @@ import {
 	sanitizeStudentDisplayTitle,
 } from "@teacher-os/api/contracts";
 import { sanitizeAnswerSetKeys } from "@teacher-os/api/lib/grade-quiz";
+import { readShadowingTiming } from "@teacher-os/api/lib/shadowing";
 import {
 	buildStudentQuizContent,
 	type StudentQuizContentInput,
@@ -18,6 +19,7 @@ import {
 import type { PreviewDraft } from "@/lib/assignment-preview-draft";
 import { isValidPin } from "@/lib/image-pin";
 import type { AssignmentPrompt } from "@/lib/mock-data";
+import { PORTAL } from "@/lib/portal";
 
 /** Một đề đã dựng đúng như payload học viên nhận, kèm phần chỉ dùng sau khi nộp thử. */
 export interface StudentPreview {
@@ -57,7 +59,13 @@ function normalizeQuestion(item: QuestionItem): AssignmentQuestion {
 		!isEmptyRichText(item.explanation)
 			? { explanation: item.explanation }
 			: {}),
+		...readShadowingTiming(item),
 	};
+}
+
+/** Khu chủ trung tâm không mở khung YouTube trong CSP: bài ở đó nghe bằng MP3. */
+function previewVideo(youtubeId: string | null | undefined): string | null {
+	return PORTAL === "center" ? null : (youtubeId ?? null);
 }
 
 function buildStudentPreview({
@@ -113,6 +121,7 @@ export function previewFromDraft(
 			draft.audioFileId || (draft.hasSavedAudio && draft.audioFileId !== null),
 		),
 		imageUrl: draft.imageUrl ?? "",
+		youtubeId: previewVideo(draft.youtubeId),
 		optionBank: draft.optionBank ?? [],
 		wordBank: draft.wordBank ?? [],
 		note: draft.note,
@@ -148,6 +157,7 @@ export function previewDraftFromPrompt(prompt: AssignmentPrompt): PreviewDraft {
 		hasSavedAudio: Boolean(prompt.hasAudio || prompt.audioUrl?.trim()),
 		savedPromptId: prompt.id,
 		imageUrl: prompt.imageUrl,
+		youtubeId: prompt.youtubeId,
 		optionBank: prompt.optionBank,
 		wordBank: prompt.wordBank ?? [],
 		items: prompt.questions,
@@ -194,6 +204,7 @@ export function previewFromPackItem(
 		audioName: item.audioName,
 		hasAudio: item.hasAudio,
 		imageUrl: item.imageUrl,
+		youtubeId: previewVideo(item.youtubeId),
 		optionBank: item.optionBank,
 		wordBank: [],
 		note: item.exerciseNote,

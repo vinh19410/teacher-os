@@ -7,6 +7,7 @@ import {
 	EXERCISE_AUDIO_ERROR_CODES,
 	EXERCISE_IMAGE_ERROR_CODES,
 	EXERCISE_STATUS_ERROR_CODES,
+	type LibraryExerciseView,
 } from "@teacher-os/api/contracts";
 import {
 	LIBRARY_AUDIO_MAX_BYTES,
@@ -4699,11 +4700,12 @@ describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () 
 		};
 	}
 
-	test("Invariant #1: round-trips 100% of 204 seed exercises via PUT /exercises/:id, keeps audioName/groups parity, and protects seed + ref-counted R2 audio", async () => {
+	test("Invariant #1: round-trips 100% of 205 seed exercises via PUT /exercises/:id, keeps audioName/groups parity, and protects seed + ref-counted R2 audio", async () => {
 		const bundles = [
 			loadSeedBundle("first-step-gt2.json"),
 			loadSeedBundle("foun-gt1-discipline.json"),
 			loadSeedBundle("ielts-bridge.json"),
+			loadSeedBundle("shadowing-samples.json"),
 		];
 		let totalCount = 0;
 
@@ -4742,6 +4744,7 @@ describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () 
 					passage: String(rest.passage ?? ""),
 					audioUrl: String(rest.audioUrl ?? ""),
 					audioKey: seedAudioKey,
+					youtubeId: typeof rest.youtubeId === "string" ? rest.youtubeId : null,
 					imageUrl: String(imageUrl ?? ""),
 					transcript: String(rest.transcript ?? ""),
 					questions: JSON.stringify(rest.questions ?? []),
@@ -4768,6 +4771,7 @@ describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () 
 					intro: rest.intro,
 					passage: rest.passage,
 					audioUrl: rest.audioUrl ?? "",
+					youtubeId: rest.youtubeId ?? null,
 					transcript: rest.transcript ?? "",
 					questions: rest.questions ?? [],
 					optionBank: rest.optionBank ?? [],
@@ -4797,6 +4801,22 @@ describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () 
 						audioName: string;
 					};
 				};
+				const [savedRow] = await db
+					.select({
+						youtubeId: schema.libraryExercise.youtubeId,
+						questions: schema.libraryExercise.questions,
+					})
+					.from(schema.libraryExercise)
+					.where(eq(schema.libraryExercise.id, id));
+				expect(savedRow?.youtubeId, id).toBe(rest.youtubeId ?? null);
+				const marks = (list: unknown) =>
+					(list as { startMs?: number; endMs?: number }[]).map((q) => [
+						q.startMs,
+						q.endMs,
+					]);
+				expect(marks(JSON.parse(savedRow?.questions ?? "[]")), id).toEqual(
+					marks(rest.questions),
+				);
 				if (seedAudioKey) {
 					expect(data.exercise.audioSource).toBe("r2");
 					expect(data.exercise.hasAudio).toBe(true);
@@ -4810,7 +4830,7 @@ describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () 
 				}
 			}
 		}
-		expect(totalCount).toBe(204);
+		expect(totalCount).toBe(205);
 
 		// Replacing audio on shared seed key b02 must NEVER delete the seed object used by b13
 		const sharedSeedKey =
@@ -4937,6 +4957,7 @@ describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () 
 				title: "Buổi 2 — External Override",
 				audioUrl: "https://listenaminute.com/e/education.mp3",
 				transcript: "Education transcript with enough length.",
+				youtubeId: null,
 				questions: [
 					{
 						stem: "Excuse me.",
@@ -6143,6 +6164,112 @@ describe("PATCH /api/admin/library/exercises/:id/status", () => {
 		expect(notFound.status).toBe(404);
 		expect(await notFound.json()).toMatchObject({
 			code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_NOT_FOUND,
+		});
+	});
+
+	test("saves a video-only shadowing lesson, publishes it, copies edits to given prompts, and refuses a save that would drop its marks", async () => {
+		const sentence = {
+			stem: "Look at this city!",
+			opts: null,
+			answer: "PASS",
+			alts: "",
+			type: "shadowing",
+			startMs: 100,
+			endMs: 900,
+		};
+		const lesson = {
+			skill: "listening",
+			part: "s1",
+			type: "shadowing",
+			title: "Trailer",
+			questions: [sentence],
+			youtubeId: "t6-fT0hjTvc",
+			status: "draft",
+		};
+		const created = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises",
+		)({ user: "admin", body: lesson });
+		expect(created.status).toBe(201);
+		const { exercise } = (await created.json()) as {
+			exercise: LibraryExerciseView;
+		};
+		expect(exercise.youtubeId).toBe("t6-fT0hjTvc");
+		expect(exercise.questions[0]).toMatchObject({ startMs: 100, endMs: 900 });
+
+		const path = `/api/admin/library/exercises/${exercise.id}`;
+		const published = await makeRequest(
+			app,
+			"PATCH",
+			`${path}/status`,
+		)({ user: "admin", body: { status: "ready" } });
+		expect(published.status).toBe(200);
+
+		await db
+			.insert(schema.organization)
+			.values({ id: "org-video", name: "Video" });
+		await db.insert(schema.assignmentPrompt).values({
+			id: "ap-video",
+			orgId: "org-video",
+			task: "task2",
+			genre: "",
+			skill: "listening",
+			part: "s1",
+			type: "shadowing",
+			title: "Trailer",
+			prompt: "",
+			youtubeId: "t6-fT0hjTvc",
+			questions: JSON.stringify([sentence]),
+			status: "ready",
+			libraryRef: `library_exercise:${exercise.id}`,
+		});
+
+		const put = (body: Record<string, unknown>) =>
+			makeRequest(app, "PUT", path)({ user: "admin", body });
+		const { youtubeId: _video, ...oldClient } = {
+			...lesson,
+			status: "ready",
+			title: "Renamed by an old tab",
+			audioUrl: "https://listenaminute.com/a/trailer.mp3",
+			questions: [
+				{
+					stem: sentence.stem,
+					opts: null,
+					answer: "PASS",
+					alts: "",
+					type: "shadowing",
+				},
+			],
+		};
+		const refused = await put(oldClient);
+		expect(refused.status).toBe(409);
+		expect(await refused.json()).toMatchObject({
+			code: EXERCISE_AUDIO_ERROR_CODES.EXERCISE_CHANGED,
+		});
+
+		const swapped = await put({
+			...lesson,
+			status: "ready",
+			youtubeId: "rxUm-2x-2dM",
+			questions: [{ ...sentence, startMs: 200, endMs: 1200 }],
+		});
+		expect(swapped.status).toBe(200);
+		const [given] = await db
+			.select()
+			.from(schema.assignmentPrompt)
+			.where(eq(schema.assignmentPrompt.id, "ap-video"));
+		expect(given?.youtubeId).toBe("rxUm-2x-2dM");
+		expect(JSON.parse(given?.questions ?? "[]")[0]).toMatchObject({
+			startMs: 200,
+			endMs: 1200,
+		});
+
+		// Xóa video mà không có audio nào khác thì bài sẵn sàng bị từ chối.
+		const cleared = await put({ ...lesson, status: "ready", youtubeId: null });
+		expect(cleared.status).toBe(400);
+		expect(await cleared.json()).toMatchObject({
+			code: EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_REQUIRED,
 		});
 	});
 
