@@ -118,8 +118,8 @@ export function PinOverlay({
 							// disabled:opacity-100 — fieldset review disabled không được
 							// làm mờ màu verdict của ô pin (#351).
 							className={cn(
-								"w-16 rounded-sm border border-border border-b-2 bg-background/90 px-1 font-mono text-[11px] disabled:opacity-100",
-								verdict && VERDICT_PIN_CLASSES[verdict],
+								"w-16 rounded-sm border border-b-2 bg-background/90 px-1 font-mono text-[11px] disabled:opacity-100",
+								verdict ? VERDICT_PIN_CLASSES[verdict] : "border-input",
 							)}
 							value={interactive ? (answers?.[key] ?? "") : undefined}
 							onChange={
