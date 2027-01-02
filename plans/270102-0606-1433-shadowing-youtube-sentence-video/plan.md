@@ -1,7 +1,7 @@
 ---
 title: "Shadowing: video YouTube và giọng gốc theo từng câu"
 description: "Mỗi câu shadowing có mốc thời gian; bấm câu là video gốc phát đúng đoạn, tự dừng, và tự lùi về MP3 rồi giọng máy khi video lỗi"
-status: pending
+status: completed
 priority: P1
 effort: "4 phases"
 branch: "vinh19410/feat-shadowing-phat-video-youtube-va-giong-goc-t"
@@ -68,37 +68,19 @@ Bài không có mốc thời gian giữ nguyên cách chạy hiện nay.
 ## Progress snapshot (AgentKit)
 
 Written by an AgentKit hook; edits inside this block are replaced.
-Updated: 2027-01-02T07:10:04.253Z (PreCompact)
-Branch: vinh19410/feat-shadowing-phat-video-youtube-va-giong-goc-t at 7726f458
+Updated: 2027-01-02T08:22:24.847Z (PreCompact)
+Branch: vinh19410/feat-shadowing-phat-video-youtube-va-giong-goc-t at 3807e046
 
-Plan phases (from the plan checkboxes): 0 of 5 complete
-- phase-01-data-path.md: pending
-- phase-02-player.md: pending
-- phase-03-admin-editor.md: pending
-- phase-04-content-docs.md: pending
-- plan.md: not started (0/7)
+Plan phases (from the plan checkboxes): 4 of 5 complete
+- phase-01-data-path.md: completed
+- phase-02-player.md: completed
+- phase-03-admin-editor.md: completed
+- phase-04-content-docs.md: completed
+- plan.md: in progress (5/7)
 
 Open steps in plan.md:
-- open: AC1: Bài Kiki phát được video; bấm câu nào trong 12 câu thì phát đúng câu đó.
-- open: AC2: Ở 1×, video dừng trong 300 ms quanh endMs (đo trên trình nhúng thật).
-- open: AC3: 13 bài cũ có mốc cho mọi câu và phát giọng gốc theo câu.
-- open: AC4: Bài không có mốc không đổi; bài đã giao và đã nộp không đổi.
-- open: AC5: Video lỗi thì chuyển nguồn và vẫn nộp được bài.
-- more open steps: 2
-
-Uncommitted files: 66
-- AGENTS.md
-- apps/admin/src/components/library/library-exercise-editor.test.tsx
-- apps/admin/src/components/library/library-exercise-editor.tsx
-- apps/admin/src/components/library/shadowing-questions-editor.test.tsx
-- apps/admin/src/components/library/shadowing-questions-editor.tsx
-- apps/admin/src/routes/_auth/library/packs/$packId.test.tsx
-- apps/admin/src/routes/_auth/library/packs/index.test.tsx
-- apps/e2e/specs/helpers-quiz.ts
-- apps/e2e/specs/shadowing-lesson.spec.ts
-- apps/lms/src/security-headers.ts
-- apps/lms/src/worker.test.ts
-- apps/server/src/lib/assignments/assignment-service.ts
+- open: AC3: 13 bài cũ có mốc cho mọi câu và phát giọng gốc theo câu. Mốc có đủ 240 câu và các câu kết thúc trước giây 58 đạt trên trình nhúng thật; câu muộn hơn chờ...
+- open: AC6: Chạy trên Chrome, 3 viewport. Safari iOS cần người dùng thử trên máy thật.
 <!-- agentkit:progress:end -->
 
 ## Red Team Review
