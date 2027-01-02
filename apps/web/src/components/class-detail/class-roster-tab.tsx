@@ -1,6 +1,13 @@
 import { useNavigate } from "@tanstack/react-router";
-import { classTypeUsesBand } from "@teacher-os/api/contracts";
-import { canManageClassStatus, isClassScopedRole } from "@teacher-os/auth/role";
+import {
+	classTypeUsesBand,
+	type KernelEnrollmentRow,
+} from "@teacher-os/api/contracts";
+import {
+	canManageClassSessions,
+	canManageClassStatus,
+	isClassScopedRole,
+} from "@teacher-os/auth/role";
 import { AlertTriangle } from "lucide-react";
 import { useState } from "react";
 import { PaymentStatusBadge } from "@/components/students/payment-status-badge";
@@ -27,6 +34,8 @@ export interface ClassRosterTabProps {
 	data: KernelHydratedData;
 	studentById: (id: string) => Student | undefined;
 	rosterDebt: Map<string, RosterDebt>;
+	/** Lớp có buổi thi giữa kỳ, tức là có chặng 2 để khóa. */
+	hasMidterm: boolean;
 	run: DirectKernelAction["run"];
 	busy: boolean;
 }
@@ -89,11 +98,62 @@ export function RosterTargetBandCell({
 	);
 }
 
+/**
+ * Ô "Chặng 2" (#1442): các buổi sau thi giữa kỳ khóa khi học viên chưa đóng quá
+ * nửa học phí; giáo viên của lớp mở hoặc khóa lại được. Không nêu số tiền vì
+ * giáo viên đứng lớp cũng thấy ô này.
+ */
+export function RosterMilestoneTwoCell({
+	state,
+	studentName,
+	onChange,
+	disabled,
+}: {
+	state: KernelEnrollmentRow["milestoneTwo"];
+	studentName: string;
+	/** Vắng mặt = người xem không được đổi. */
+	onChange?: (unlocked: boolean) => void;
+	disabled: boolean;
+}) {
+	if (!state) {
+		return <span className="text-muted-foreground text-xs">—</span>;
+	}
+	if (!state.feeLocked) return <Badge variant="success">Đã mở</Badge>;
+	const unlocked = state.unlockedByTeacher;
+	const label = unlocked ? "Khóa lại" : "Mở chặng 2";
+	return (
+		// biome-ignore lint/a11y/noStaticElementInteractions: wrapper chỉ stopPropagation để nút bấm không kích hoạt điều hướng của row
+		<div
+			className="flex items-center gap-2 whitespace-nowrap"
+			onClick={(e) => e.stopPropagation()}
+			onKeyDown={(e) => {
+				if (e.key === " " || e.key === "Enter") e.stopPropagation();
+			}}
+		>
+			<Badge variant={unlocked ? "success" : "warn"}>
+				{unlocked ? "Giáo viên đã mở" : "Đang khóa"}
+			</Badge>
+			{onChange && (
+				<Button
+					size="sm"
+					variant="secondary"
+					disabled={disabled}
+					aria-label={`${label} cho ${studentName}`}
+					onClick={() => onChange(!unlocked)}
+				>
+					{label}
+				</Button>
+			)}
+		</div>
+	);
+}
+
 export function ClassRosterTab({
 	cls,
 	data,
 	studentById,
 	rosterDebt,
+	hasMidterm,
 	run,
 	busy,
 }: ClassRosterTabProps) {
@@ -111,11 +171,21 @@ export function ClassRosterTab({
 	// Giáo viên đứng lớp không mời, kích hoạt hay gỡ học viên, nên không có cột
 	// thao tác; cột học phí chỉ còn nhãn đóng phí.
 	const isClassScoped = isClassScopedRole(data.viewer?.role);
+	const canUnlockMilestone = canManageClassSessions(
+		data.viewer?.role ?? "teacher",
+	);
+	// Mọi học viên đã đóng đủ, hoặc lớp không thu học phí, thì cột không nói gì.
+	const showMilestoneTwo =
+		hasMidterm &&
+		data.enrollments.some(
+			(e) => e.classId === cls.id && e.milestoneTwo?.feeLocked,
+		);
 	const headers = [
 		"Học viên",
 		"Đăng ký",
 		...(showTargetBand ? ["Band mục tiêu"] : []),
 		"Học phí",
+		...(showMilestoneTwo ? ["Chặng 2"] : []),
 		...(isClassScoped ? [] : ["Thao tác"]),
 	];
 	// Cột học phí nằm ngoài khung nhìn ở điện thoại, nên nhãn đóng phí chuyển sang
@@ -298,6 +368,33 @@ export function ClassRosterTab({
 										isInvited={isInvited}
 									/>
 								),
+								...(showMilestoneTwo
+									? [
+											<RosterMilestoneTwoCell
+												key="m2"
+												state={en?.milestoneTwo}
+												studentName={s.name}
+												disabled={busy}
+												onChange={
+													canUnlockMilestone
+														? (unlocked) =>
+																run(
+																	`milestone-two:${s.id}`,
+																	{
+																		type: "set-milestone-two",
+																		classId: cls.id,
+																		studentId: s.id,
+																		unlocked,
+																	},
+																	unlocked
+																		? `Đã mở chặng 2 cho ${s.name}.`
+																		: `Đã khóa lại chặng 2 của ${s.name}.`,
+																)
+														: undefined
+												}
+											/>,
+										]
+									: []),
 								...(isClassScoped ? [] : [actionsCell]),
 							],
 						};
